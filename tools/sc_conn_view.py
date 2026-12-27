@@ -345,7 +345,9 @@ PATHS_STEP = {
     'on_handshake_complete': ['conn_spin_by(old, new, rand_spin(rand))'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
                       # RFC 9000 §19.16: no ID that the client retired is given again.
-                      'crate::api_spec::ids_held::ids_lived(new, r)', 'conn_owed_unsent(old, new, r is None)', 'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)'],
+                      'crate::api_spec::ids_held::ids_lived(new, r)', 'conn_owed_unsent(old, new, r is None)', 'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)',
+                      # RFC 9000 §13.3: no STREAM frame begins with what a report said the client acknowledged (api_spec/ld_reported.rs).
+                      'crate::api_spec::ld_reported::poll_anew(new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.

@@ -57,6 +57,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
@@ -106,8 +108,9 @@ pub enum Act {
     Reply { id: u64 },
     /// Packet `pn` of `k` is found acknowledged by the packet just opened.
     Acked { k: PacketKind, pn: u64 },
-    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
-    Lost { k: PacketKind, pn: u64 },
+    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1), by the round trip `est` of its path. Persistent congestion is judged by it, however
+    /// late the controller takes the packet (RFC 9002 B.8).
+    Lost { k: PacketKind, pn: u64, est: SpecPathRtt },
     /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
     /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
     Counted { k: PacketKind, pn: u64, grow: bool },
@@ -179,7 +182,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
@@ -725,12 +728,41 @@ pub open spec fn client_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     ||| stopped(h, at)
     ||| remembered(h, ls, at)
     ||| token_in(h, cfg, at) is Stale
-    ||| crowded(h, ls, at)
+    ||| crowded(h, cfg, ls, at)
 }
 
-/// As many connections are there as the server keeps, or as many handshakes are in progress as it lets be before it refuses.
-pub open spec fn crowded(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
-    alive(h, ls, at).len() >= quic::route::MAX_CONNS || unfinished(h, ls, at).len() >= RETRY_THRESHOLD
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.6
+//# QUIC deployments SHOULD provide mitigations for the Slowloris
+//# attacks, such as increasing the maximum number of clients the server
+//# will allow, limiting the number of connections a single IP address is
+//# allowed to make, imposing restrictions on the minimum transfer speed
+//# a connection is allowed to have, and restricting the length of time
+//# an endpoint is allowed to stay connected.
+/// As many connections are there as the server keeps, or as many handshakes are in progress as it lets be before it refuses. Senders that
+/// never showed their address to be theirs do not make it so: at most `retry_hs_at()` (8) of those counted are not `shown`, for from there on the
+/// server answers an Initial without a token by a Retry (RFC 9000 §8.1.2). Without this, 64 datagrams with forged source addresses would excuse a server
+/// that meets no client at all (docs/rca/2026-12-26-crowded-by-strangers.md).
+pub open spec fn crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let met = alive(h, ls, at).filter(|j: int| shown(h, cfg, ls[j], at));
+    ||| alive(h, ls, at).len() >= quic::route::MAX_CONNS && met.len() + quic::api_spec::p10a::retry_hs_at() >= quic::route::MAX_CONNS
+    ||| unfinished(h, ls, at).len() >= RETRY_THRESHOLD && unfinished(h, ls, at).intersect(met).len() + quic::api_spec::p10a::retry_hs_at() >= RETRY_THRESHOLD
+}
+
+/// The client of `l` was more than a sender of one datagram when `h[at]` came: it began with a token of ours for its address (RFC 9000 §8.1.2), or
+/// TLS had verified its Finished.
+pub open spec fn shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
+    token_in(h, cfg, born(l)) is Valid || exists|n: int| 0 <= n <= l.acts.len() && done_before(l.acts, n, at) && #[trigger] tls_over(h, cfg, l, l.acts.take(n))
+}
+
+/// By the acts `a` TLS has answered that the handshake is complete, whatever became of it since. That it failed is not enough: a forged address
+/// can send a ClientHello that the server refuses.
+pub open spec fn tls_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    tls(h, cfg, l, a).1.contains(tls::flight::SpecTlsEvent::Complete)
+}
+
+/// The first `n` acts of `a` are of what came before `h[at]`.
+pub open spec fn done_before(a: Seq<Act>, n: int, at: int) -> bool {
+    forall|i: int| 0 <= i < n && !((#[trigger] a[i]) is Sent) && !(a[i] is Reset) ==> before(a[i], at)
 }
 
 /// The client was told that the handshake is complete.
@@ -1056,7 +1088,7 @@ pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
 pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
     match x {
         Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
-        Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Lost { k, pn, .. } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
         Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
         _ => true,
     }
@@ -1118,7 +1150,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     match a[i] {
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, b, k, pn, est),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
         Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
@@ -1176,7 +1208,7 @@ pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_wired(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, #[trigger] ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, cfg, #[trigger] ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)
@@ -1221,6 +1253,16 @@ pub open spec fn mem_bounded(r: Res) -> bool {
     &&& forall|i: int| 0 <= i < r.conns.len() ==> #[trigger] r.conns[i] <= max_conn_bytes()
     &&& r.mem <= r.conns.fold_left(0nat, |s: nat, x: nat| s + x) + mem_tables()
     &&& r.mem <= MEM_TOTAL()
+}
+
+/// Whose bytes they are: each connection the server counts is one of `ls` that is not over, no two the same. So a connection that has ended holds nothing, and a
+/// server where every one has ended holds its tables and no more (`mem_bounded`). `MAX_CONNS` alone let it keep the bytes of the dead, up to that many.
+pub open spec fn held_for(ls: Seq<Life>, r: Res) -> bool {
+    r.conns.len() <= not_over(ls).len()
+}
+
+pub open spec fn not_over(ls: Seq<Life>) -> Set<int> {
+    vstd::set_lib::set_int_range(0, ls.len() as int).filter(|j: int| !(ls[j].acts.last() is Gone))
 }
 
 /// The positions of the clock reads: turn `i` is `h` from the `i`-th to the next.
@@ -1301,6 +1343,19 @@ pub open spec fn params_ok(cfg: SpecConfig) -> bool {
     &&& cfg.params@.initial_max_streams_uni >= 3 && cfg.params@.initial_max_stream_data_uni >= 1024
     &&& cfg.params@.initial_max_streams_bidi >= 100 && cfg.params@.initial_max_stream_data_bidi_remote > 0
     &&& cfg.params@.initial_max_data > 0
+    &&& 0 < cfg.params@.max_idle_timeout <= idle_most()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its transport
+//# parameters (Section 18.2), the connection is silently closed and its
+//# state is discarded when it remains idle for longer than the minimum of
+//# the max_idle_timeout value advertised by both endpoints.
+/// The longest idle timeout, in milliseconds: ten minutes. An RFC lets a server give none, and then a client that says nothing more keeps its
+/// place for good: as many such as the server has places for, and it refuses everyone else (`crowded`), RFC 9000 §21.6's "restricting the length of time
+/// an endpoint is allowed to stay connected" (docs/rca/2026-12-26-crowded-by-strangers.md).
+pub open spec fn idle_most() -> u64 {
+    600_000
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
@@ -1322,6 +1377,7 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
+    &&& held_for(ls, r)
     &&& cost_ok(h, r)
     &&& peak_ok(h, r.asked)
     &&& r.boot <= BOOT_MEM()

@@ -93,6 +93,9 @@ impl Recovery {
             assert forall|j: int| 1 <= j < self.len implies (#[trigger] self.at(j)).next@ == 0 by {
                 assert(self.at(j) == old(self).at(j));
             }
+            assert forall|j: int| 0 <= j < self.len implies est_ok(#[trigger] self.at(j), self.slots@, self.n as nat) by {
+                assert(self.at(j) == old(self).at(j));
+            }
             assert(self.prefix() == old(self).prefix());
             assert(old(self).space_gen[0] == 0 ==> old(self).td0 is None);
         }
@@ -159,7 +162,7 @@ impl Recovery {
     }
 
     /// Slot `m`'s fold over the batch decides `pc_declared` on its path.
-    pub(in crate::recovery::state) proof fn lemma_pc_hit(s2: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64, m: int)
+    pub(in crate::recovery::state) proof fn lemma_pc_hit(s2: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64, m: int)
         requires
             n <= s2.len(),
             0 <= m < n,
@@ -170,12 +173,12 @@ impl Recovery {
         ensures
             ({
                 let q = s2[m].id;
-                (s2[m].run@.best > pc_duration(s2[m].rtt@, mad)) == pc_declared(
+                (s2[m].run@.best > est_dur(est, q, mad)) == pc_declared(
                     recs,
                     q,
                     d.cc[q],
                     pc_rtt(d.rtt[q], floor),
-                    pc_duration(d.rtt[q], mad),
+                    est_dur(est, q, mad),
                 )
             }),
     {
@@ -183,15 +186,15 @@ impl Recovery {
         lemma_smap_get(s2, n, f_cc(), m);
         lemma_smap_get(s2, n, f_rtt(), m);
         lemma_fold_congr(recs, q, cc_key(s2[m].cc@.epoch), rtt_key(pc_since(s2[m].rtt@.first_sample_time, floor)), d.cc[q], pc_rtt(d.rtt[q], floor));
-        lemma_fold_declared(recs, q, d.cc[q], pc_rtt(d.rtt[q], floor), pc_duration(d.rtt[q], mad));
+        lemma_fold_declared(recs, q, d.cc[q], pc_rtt(d.rtt[q], floor), est_dur(est, q, mad));
     }
 
     /// `pc_all`'s step from `s2` to `s3`.
-    pub open spec fn pc_slots(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, mad: u64) -> bool {
+    pub open spec fn pc_slots(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, bs: Seq<u64>, mad: u64) -> bool {
         forall|m: int| 0 <= m < 4 ==> {
             let o = s2[m];
             let x = #[trigger] s3[m];
-            let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
+            let hit = m < n && o.run@.best > base_dur(bs[m], mad);
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -209,6 +212,11 @@ impl Recovery {
         }
     }
 
+    /// `bs` are the bases of the slots' paths by the estimates `est`.
+    pub open spec fn bases_by(s2: Seq<PathSlot>, n: nat, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>) -> bool {
+        forall|m: int| 0 <= m < n ==> #[trigger] bs[m] == est_base(est, s2[m].id)
+    }
+
     /// Every slot's fold covers the whole batch.
     pub open spec fn pc_runs(s2: Seq<PathSlot>, n: nat, recs: Seq<SpecRecord>, floor: u64) -> bool {
         forall|m: int|
@@ -221,7 +229,7 @@ impl Recovery {
     }
 
     /// The `cc` map after §7.6.2's response, at key `q`.
-    pub(in crate::recovery::state) proof fn lemma_pc_cc_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64, q: u64)
+    pub(in crate::recovery::state) proof fn lemma_pc_cc_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>, mad: u64, q: u64)
         requires
             n <= MAX_PATHS,
             s2.len() == 4,
@@ -231,10 +239,11 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, mad),
+            Self::pc_slots(s2, s3, n, bs, mad),
+            Self::bases_by(s2, n, est, bs),
         ensures
-            smap(s3, n, f_cc()).contains_key(q) == pc_apply(d, recs, floor, mad).cc.contains_key(q),
-            smap(s3, n, f_cc()).contains_key(q) ==> smap(s3, n, f_cc())[q] == pc_apply(d, recs, floor, mad).cc[q],
+            smap(s3, n, f_cc()).contains_key(q) == pc_apply(d, recs, floor, est, mad).cc.contains_key(q),
+            smap(s3, n, f_cc()).contains_key(q) ==> smap(s3, n, f_cc())[q] == pc_apply(d, recs, floor, est, mad).cc[q],
     {
         lemma_smap_total(s3, n, f_cc(), q);
         lemma_smap_total(s2, n, f_cc(), q);
@@ -242,7 +251,8 @@ impl Recovery {
             let m = choose|m: int| 0 <= m < n && (#[trigger] s2[m]).id == q;
             lemma_smap_get(s3, n, f_cc(), m);
             lemma_smap_get(s2, n, f_cc(), m);
-            Self::lemma_pc_hit(s2, n, d, recs, floor, mad, m);
+            Self::lemma_pc_hit(s2, n, d, recs, floor, est, mad, m);
+            assert(bs[m] == est_base(est, s2[m].id));
         }
         if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
             let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
@@ -251,7 +261,7 @@ impl Recovery {
     }
 
     /// The `rtt` map after §7.6.2's response, at key `q`.
-    pub(in crate::recovery::state) proof fn lemma_pc_rtt_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64, q: u64)
+    pub(in crate::recovery::state) proof fn lemma_pc_rtt_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>, mad: u64, q: u64)
         requires
             n <= MAX_PATHS,
             s2.len() == 4,
@@ -261,10 +271,11 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, mad),
+            Self::pc_slots(s2, s3, n, bs, mad),
+            Self::bases_by(s2, n, est, bs),
         ensures
-            smap(s3, n, f_rtt()).contains_key(q) == pc_apply(d, recs, floor, mad).rtt.contains_key(q),
-            smap(s3, n, f_rtt()).contains_key(q) ==> smap(s3, n, f_rtt())[q] == pc_apply(d, recs, floor, mad).rtt[q],
+            smap(s3, n, f_rtt()).contains_key(q) == pc_apply(d, recs, floor, est, mad).rtt.contains_key(q),
+            smap(s3, n, f_rtt()).contains_key(q) ==> smap(s3, n, f_rtt())[q] == pc_apply(d, recs, floor, est, mad).rtt[q],
     {
         lemma_smap_total(s3, n, f_rtt(), q);
         lemma_smap_total(s2, n, f_rtt(), q);
@@ -274,7 +285,8 @@ impl Recovery {
             lemma_smap_get(s3, n, f_rtt(), m);
             lemma_smap_get(s2, n, f_rtt(), m);
             lemma_smap_get(s2, n, f_cc(), m);
-            Self::lemma_pc_hit(s2, n, d, recs, floor, mad, m);
+            Self::lemma_pc_hit(s2, n, d, recs, floor, est, mad, m);
+            assert(bs[m] == est_base(est, s2[m].id));
         }
         if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
             let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
@@ -283,7 +295,7 @@ impl Recovery {
     }
 
     /// The maps after §7.6.2's response are `pc_apply`'s: each slot's fold over the batch decides `pc_declared`.
-    pub(in crate::recovery::state) proof fn lemma_pc_maps(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64)
+    pub(in crate::recovery::state) proof fn lemma_pc_maps(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, bs: Seq<u64>, mad: u64)
         requires
             n <= MAX_PATHS,
             s2.len() == 4,
@@ -292,13 +304,14 @@ impl Recovery {
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
             Self::pc_runs(s2, n, recs, floor),
-            Self::pc_slots(s2, s3, n, mad),
+            Self::pc_slots(s2, s3, n, bs, mad),
+            Self::bases_by(s2, n, est, bs),
         ensures
-            smap(s3, n, f_cc()) == pc_apply(d, recs, floor, mad).cc,
-            smap(s3, n, f_rtt()) == pc_apply(d, recs, floor, mad).rtt,
+            smap(s3, n, f_cc()) == pc_apply(d, recs, floor, est, mad).cc,
+            smap(s3, n, f_rtt()) == pc_apply(d, recs, floor, est, mad).rtt,
             forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s3, n, f_sb(k)) == smap(s2, n, f_sb(k)),
     {
-        let p = pc_apply(d, recs, floor, mad);
+        let p = pc_apply(d, recs, floor, est, mad);
         assert(distinct(s3, n)) by {
             assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] s3[a]).id != (#[trigger] s3[c]).id by {
                 assert(s3[a].id == s2[a].id && s3[c].id == s2[c].id);
@@ -309,7 +322,7 @@ impl Recovery {
             n,
             f_cc(),
         ).contains_key(q) ==> smap(s3, n, f_cc())[q] == p.cc[q]) by {
-            Self::lemma_pc_cc_at(s2, s3, n, d, recs, floor, mad, q);
+            Self::lemma_pc_cc_at(s2, s3, n, d, recs, floor, est, bs, mad, q);
         }
         assert(smap(s3, n, f_cc()) =~= p.cc);
         assert forall|q: u64| #[trigger] smap(s3, n, f_rtt()).contains_key(q) == p.rtt.contains_key(q) && (smap(
@@ -317,7 +330,7 @@ impl Recovery {
             n,
             f_rtt(),
         ).contains_key(q) ==> smap(s3, n, f_rtt())[q] == p.rtt[q]) by {
-            Self::lemma_pc_rtt_at(s2, s3, n, d, recs, floor, mad, q);
+            Self::lemma_pc_rtt_at(s2, s3, n, d, recs, floor, est, bs, mad, q);
         }
         assert(smap(s3, n, f_rtt()) =~= p.rtt);
         assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(s3, n, f_sb(k)) == smap(s2, n, f_sb(k)) by {
@@ -380,6 +393,7 @@ impl Recovery {
             new.fifo@ == old.fifo@.update(old.head as int, fb2),
             bwf(fb2),
             bview(fb2) == (SpecRecBatch { next: bv.next + 1, ..bv }),
+            fb2.bases == old.at(0).bases,
             distinct(s2, old.n as nat),
             ({
                 let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
@@ -387,6 +401,7 @@ impl Recovery {
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
             }),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).id == old.slots@[m].id,
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records.take(bv.next + 1int), bv.floor),
         ensures
             new.wf_r(),
@@ -427,6 +442,14 @@ impl Recovery {
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
             assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+        }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            assert(new.at(j).bases == old.at(j).bases && new.at(j).est@ == old.at(j).est@);
+            assert(est_ok(new.at(j), old.slots@, old.n as nat)) by {
+                reveal(est_ok);
+                assert(est_ok(old.at(j), old.slots@, old.n as nat));
+            }
+            lemma_est_kept(new.at(j), old.slots@, s2, old.n as nat);
         }
         assert(new.prefix() == bv.records.take(bv.next + 1int));
     }
@@ -476,12 +499,13 @@ impl Recovery {
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
             }),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).id == old.slots@[m].id,
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records, bv.floor),
             !(live && bv.lost) ==> s3 == s2,
             (live && bv.lost) ==> forall|m: int| 0 <= m < 4 ==> {
                 let o = s2[m];
                 let x = #[trigger] s3[m];
-                let hit = m < old.n && o.run@.best > pc_duration(o.rtt@, mad);
+                let hit = m < old.n && o.run@.best > base_dur(old.at(0).bases@[m], mad);
                 &&& x.id == o.id
                 &&& x.run == o.run
                 &&& x.bytes@ == o.bytes@
@@ -515,10 +539,14 @@ impl Recovery {
         lemma_maps_same(new.slots@, s3, n);
         if live && bv.lost {
             assert(bv.records.take(bv.next + 1int) =~= bv.records);
-            Self::lemma_pc_maps(s2, s3, n, done, bv.records, bv.floor, mad);
+            assert(Self::bases_by(s2, n, bv.est, old.at(0).bases@)) by {
+                reveal(est_ok);
+                assert(est_ok(old.at(0), old.slots@, n));
+            }
+            Self::lemma_pc_maps(s2, s3, n, done, bv.records, bv.floor, bv.est, old.at(0).bases@, mad);
         }
         let v = new.v();
-        let want = if live && bv.lost { pc_apply(done, bv.records, bv.floor, mad) } else { done };
+        let want = if live && bv.lost { pc_apply(done, bv.records, bv.floor, bv.est, mad) } else { done };
         assert(v.space_bytes =~= want.space_bytes);
         assert(v.probes_owed =~= want.probes_owed);
         assert(v.cc == want.cc);
@@ -556,6 +584,14 @@ impl Recovery {
             assert(new.at(0) == old.at(1));
             assert(new.at(0).recs@.take(0) =~= Seq::<SpecRecord>::empty());
         }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            assert(new.at(j) == old.at(j + 1));
+            assert forall|m: int| 0 <= m < n implies (#[trigger] new.slots@[m]).id == old.slots@[m].id by {
+                assert(same_proj(new.slots@[m], s3[m]));
+                assert(s3[m].id == s2[m].id);
+            }
+            lemma_est_kept(old.at(j + 1), old.slots@, new.slots@, n);
+        }
         assert(new.prefix() =~= Seq::<SpecRecord>::empty());
     }
 
@@ -588,7 +624,7 @@ impl Recovery {
             Self::lemma_front_at(old(self));
         }
         let fb = self.fifo.replace(h, Self::blank());
-        let Batch { tree, space, gen, lost, floor, recs, next } = fb;
+        let Batch { tree, space, gen, lost, floor, bases, est, recs, next } = fb;
         let i = space as usize;
         let ghost bv = bview(fb);
         let ghost r = recs@[next@ as int];
@@ -641,7 +677,7 @@ impl Recovery {
                     lemma_lost_front(old(self).backlog_v(), bv, old(self).space_gen@, i as nat);
                 }
                 self.lost_n[i] = self.lost_n[i] - 1;
-                pc_all(&mut self.slots, self.n, mad, Tracked(b));
+                pc_all(&mut self.slots, self.n, &bases, mad, Tracked(b));
             }
             let ghost s3 = self.slots@;
             reset_runs(&mut self.slots, self.n, Tracked(b));
@@ -650,7 +686,7 @@ impl Recovery {
                 Self::lemma_front_retired(old(self), self, mad, now, live, bv, r, s2, s3);
             }
         } else {
-            let fb2 = Batch { tree: t2, space, gen, lost, floor, recs, next: Ghost(next@ + 1) };
+            let fb2 = Batch { tree: t2, space, gen, lost, floor, bases, est, recs, next: Ghost(next@ + 1) };
             proof {
                 Self::lemma_fb2(fb, fb2, _key, rec);
             }
@@ -954,6 +990,7 @@ impl Recovery {
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
             }),
             distinct(s2, old.n as nat),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).id == old.slots@[m].id,
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records.take(bv.next + 1int), bv.floor),
     {
         let n = old.n as nat;
@@ -990,6 +1027,7 @@ impl Recovery {
             fb2.lost == fb.lost,
             fb2.recs == fb.recs,
             fb2.floor == fb.floor,
+            fb2.est == fb.est,
             fb2.next@ == fb.next@ + 1,
         ensures
             bwf(fb2),

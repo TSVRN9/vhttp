@@ -89,7 +89,7 @@ proof fn lemma_spare_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: 
 }
 
 pub open spec fn slack_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
-    y matches Act::Lost { k, pn } && slack(h, cfg, l, at, a, k, pn)
+    y matches Act::Lost { k, pn, est } && slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at)
 }
 
 /// Packets lost together, each so.
@@ -350,6 +350,29 @@ pub proof fn lemma_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     }
 }
 
+/// Every packet in flight went on a path that has a round trip.
+pub proof fn lemma_flight_pathed(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+    ensures
+        forall|k: PacketKind, x: int| 0 <= x < r.at(i).fl[sp(k)].len() ==> r.at(i).v.rtt.contains_key((#[trigger] r.at(i).fl[sp(k)][x]).path),
+{
+    let s = r.at(i);
+    assert(quic::api_spec::ld_run::ld_fit(s)) by {
+        reveal(ld_ok);
+        quic::api_spec::ld_run::lemma_ld_init_fit(r.first);
+        if i > 0 {
+            assert(quic::api_spec::ld_run::ld_fit(r.steps[i - 1].to));
+        }
+    }
+    reveal(quic::api_spec::ld_run::ld_fit);
+    assert forall|k: PacketKind, x: int| 0 <= x < s.fl[sp(k)].len() implies s.v.rtt.contains_key((#[trigger] s.fl[sp(k)][x]).path) by {
+        assert(quic::rec_link::store_link(s.v, k, s.fl[sp(k)]));
+        assert(s.v.cc.dom().contains(s.fl[sp(k)][x].path));
+    }
+}
+
 /// The step `v`, a loss that a timeout found or a packet given up for a probe: its acts may come.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, addrs: Map<PathId, Addr>, z: PathId, x: Addr)
@@ -368,6 +391,7 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         }),
 {
     quic::api_spec::ld_thm::lemma_at(r, v);
+    lemma_flight_pathed(r, v);
     let (s, act) = (r.at(v), r.steps[v].act);
     let ys = step_acts(s, act, r.steps[v].to, addrs);
     reveal(slack);

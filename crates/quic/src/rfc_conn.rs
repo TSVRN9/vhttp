@@ -1489,13 +1489,14 @@ pub proof fn lemma_marked_has(path: PathId, now: u64, sent: nat, ps: Seq<SpecPla
 }
 
 /// RFC 9000 §8.1, §8.2.3: event `n` of path `q` validated it in this step, so the log has the packet that did: a Handshake packet
-/// received on that path, or one with the PATH_RESPONSE.
+/// received on that path, or one with the PATH_RESPONSE. An ID of ours used there is a packet's too (§9.5).
 pub open spec fn validated_by(old: SpecConn, new: SpecConn, path: PathId, q: PathId, e: crate::amp::AmpEv, k: int) -> bool {
     &&& old.rx_log.len() <= k < new.rx_log.len()
     &&& new.rx_log[k].path == path
     &&& match e {
         crate::amp::AmpEv::Validated => q == path && new.rx_log[k].p.kind is Handshake,
         crate::amp::AmpEv::Answered(x) => new.rx_log[k].p.frames.contains(SpecFrame::PathResponse(x@)),
+        crate::amp::AmpEv::Used(x) => new.rx_log[k].p.dcid == x,
         _ => false,
     }
 }
@@ -1561,7 +1562,8 @@ pub proof fn lemma_validated_by(old: SpecConn, new: SpecConn, path: PathId, len:
     requires
         conn_took_logged(old, new, path, len, now, ps, err, took),
         crate::api_spec::path_heard::tr(old.paths.paths, q).len() <= n < crate::api_spec::path_heard::tr(new.paths.paths, q).len(),
-        crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Validated || crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Answered,
+        crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Validated || crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Answered
+            || crate::api_spec::path_heard::tr(new.paths.paths, q)[n] is Used,
     ensures
         validated_by(old, new, path, q, crate::api_spec::path_heard::tr(new.paths.paths, q)[n], k),
 {
@@ -1572,6 +1574,7 @@ pub proof fn lemma_validated_by(old: SpecConn, new: SpecConn, path: PathId, len:
     assert(crate::api_spec::path_by::ev_by(e, q, path, src));
     let p = match e {
         crate::amp::AmpEv::Answered(x) => choose|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@)),
+        crate::amp::AmpEv::Used(x) => choose|p: SpecPlain| #[trigger] src.contains(p) && p.dcid == x,
         _ => choose|p: SpecPlain| #[trigger] src.contains(p) && p.kind is Handshake,
     };
     old.rx_log.len() + lemma_marked_has(path, rx_time(old, now), old.out_log.len(), ps, took, p)

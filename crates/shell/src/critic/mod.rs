@@ -15,6 +15,7 @@ pub mod caused;
 pub mod clauses;
 pub mod closed;
 pub mod closes;
+pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
 pub mod cut;
@@ -51,6 +52,7 @@ pub mod master_runs;
 pub mod causes;
 pub mod credit;
 pub mod echoes;
+pub mod held_bytes;
 pub mod id_nums;
 pub mod numbers;
 #[cfg(verus_keep_ghost)]
@@ -164,7 +166,8 @@ pub proof fn lemma_open_findings(
         }
     }
     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
-        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
+        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) && (get::run::lossy(r) ==> r.est
+        == crate::master::rtt(crate::critic::get::run::hist(r), r.cfg, get::run::life(r), get::run::upto(r, 17), r.from)) {
         get::built::lemma_good_get_page(r);
     }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);

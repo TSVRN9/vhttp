@@ -381,6 +381,10 @@ pub proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             None => 0,
         };
         lemma_followed_pump(s.q, now, rnd, n.q, ev, prog, path);
+        assert(quictls::api_spec::qs_view::stash_on_path(s.q)) by {
+            reveal(unit_at);
+            reveal(crate::slot_paths::slots_on_paths);
+        }
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
         lemma_came_on(s.q.h3s.conn, n.q.h3s.conn, stash_path(s.q), 0);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
@@ -605,7 +609,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
             assert(plains(b)[i].kind == PacketKind::OneRtt);
         }
     }
-    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames)) by {
+    assert(path_followed(q.paths.paths, q.cids.peer_cids.entries(), path, a[m - 1]->Opened_p.frames)) by {
         reveal(rx_followed);
     }
     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));

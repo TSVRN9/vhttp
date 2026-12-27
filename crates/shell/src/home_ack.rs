@@ -719,6 +719,10 @@ proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     assert(ld_ok(r) && 0 <= i) by {
         reveal(stands);
     }
+    assert(current_path(h, cfg, l, a) == x) by {
+        reveal(stands);
+        lemma_home_path(h, cfg, l, a, x);
+    }
     lemma_ruled_run(h, cfg, l, x, a, y, r, addrs, i, v);
     lemma_steps_rec(r, addrs, i, v);
     lemma_idle_acts(h, a, seq![y]);
@@ -795,7 +799,7 @@ proof fn lemma_decided_more(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
         assert(b[i] == a[i]);
     }
     if is_lost(a, k, pn) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn);
         assert(b[i] == a[i]);
     }
 }

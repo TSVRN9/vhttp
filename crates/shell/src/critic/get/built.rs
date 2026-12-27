@@ -399,6 +399,7 @@ pub proof fn lemma_good_get_page(r: Run)
         sized(r),
         wired_up(r),
         crate::critic::get::lost::waited(r),
+        lossy(r) ==> r.est == rtt(hist(r), r.cfg, life(r), upto(r, 17), r.from),
     ensures
         accounts(hist(r), r.cfg, Seq::empty().push(life(r))),
 {

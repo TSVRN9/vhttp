@@ -222,6 +222,7 @@ proof fn lemma_gone_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     ensures
         act_ok(h, cfg, l, a, x),
 {
+    hide(gone_ok);
 }
 
 /// Of a handshake not complete the deadline is the only ground left.
@@ -376,7 +377,7 @@ pub proof fn lemma_small_challenge_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         0 <= j < ps[i].frames.len(),
         ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse,
         ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM,
-        roomy(h, cfg, l, a, at as nat, ev_peer(h[at])),
+        validated(h, a, ev_peer(h[at])) || full_fits(h, a, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

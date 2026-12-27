@@ -243,15 +243,17 @@ pub proof fn lemma_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 
 /// What `d` asks beside `free`, for each debt the lemmas below name.
 pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    match d {
+    reached_by(h, cfg, l, a, d) && match d {
         Duty::Reset(id) => owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => owes_stop(h, a, id),
         Duty::NewId(n) => owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
-        Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
-        Duty::Challenge(y) => owes_left(h, cfg, l, a, y) && may_reach(h, cfg, l, a, y),
+        Duty::Echo(n, x) => owes_echo(h, a, n, x),
+        Duty::Challenge(y) => owes_left(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
         Duty::Streams(n) => owes_streams(h, cfg, l, a, n),
-        Duty::Retire(q) => owes_retire(h, cfg, a, q),
+        Duty::Retire(seq) => owes_retire(h, cfg, a, seq),
+        Duty::Data(n) => owes_data(h, cfg, a, n),
+        Duty::Done => owes_done(h, cfg, l, a),
         _ => false,
     }
 }
@@ -346,14 +348,47 @@ proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_due_retire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, q: u64)
+proof fn lemma_due_retire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_retire(h, cfg, a, q),
+        owes_retire(h, cfg, a, seq),
     ensures
-        debt(h, cfg, l, a, until, Duty::Retire(q)),
+        debt(h, cfg, l, a, until, Duty::Retire(seq)),
 {
     hide(tls);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_data(h, cfg, a, n),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Data(n)),
+{
+    hide(tls);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_done(h, cfg, l, a),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Done),
+{
+    hide(tls);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_stream(h, cfg, a, l, id, n),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Stream(id, n)),
+{
+    hide(owes_stream);
 }
 
 #[verifier::spinoff_prover]
@@ -374,7 +409,9 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         Duty::Challenge(y) => lemma_due_left(h, cfg, l, a, until, y),
         Duty::StreamData(id, n) => lemma_due_data(h, cfg, l, a, until, id, n),
         Duty::Streams(n) => lemma_due_streams(h, cfg, l, a, until, n),
-        Duty::Retire(q) => lemma_due_retire(h, cfg, l, a, until, q),
+        Duty::Retire(seq) => lemma_due_retire(h, cfg, l, a, until, seq),
+        Duty::Data(n) => lemma_due_credit(h, cfg, l, a, until, n),
+        Duty::Done => lemma_due_done(h, cfg, l, a, until),
         _ => {},
     }
 }
@@ -389,25 +426,6 @@ pub proof fn lemma_free_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     reveal(free);
 }
 
-/// Of `free`, what `able` asks of a frame.
-#[verifier::spinoff_prover]
-proof fn lemma_able_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
-    requires
-        may_go(h, cfg, l, a) && !spent(h, cfg, l, a),
-        match d {
-            Duty::Reset(_) | Duty::Stop(_) | Duty::NewId(_) | Duty::StreamData(..) | Duty::Streams(_) | Duty::Retire(_) => true,
-            Duty::Echo(n, _) => may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
-            Duty::Challenge(y) => may_reach(h, cfg, l, a, y),
-            _ => false,
-        },
-    ensures
-        able(h, cfg, l, a, d),
-{
-    hide(may_go);
-    hide(spent);
-    hide(may_reach);
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
@@ -416,12 +434,57 @@ proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         able(h, cfg, l, a, d),
 {
-    hide(able);
+    lemma_free_unspent(h, cfg, l, a);
     lemma_free_go(h, cfg, l, a);
-    assert(!spent(h, cfg, l, a)) by {
-        reveal(free);
+    lemma_go_flies(h, cfg, l, a);
+    lemma_let_able(h, cfg, l, a, d);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_free_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        free(h, cfg, l, a),
+    ensures
+        !spent(h, cfg, l, a),
+{
+    hide(spent);
+    hide(may_go);
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_go_flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        may_go(h, cfg, l, a),
+    ensures
+        may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA,
+{
+    hide(may_fly);
+}
+
+/// What `able` asks of a duty that goes to a path of its own.
+pub open spec fn reached_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    match d {
+        Duty::Echo(n, _) => may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        Duty::Challenge(y) => may_reach(h, cfg, l, a, y),
+        Duty::Reset(_) | Duty::Stop(_) | Duty::NewId(_) | Duty::StreamData(..) | Duty::Streams(_) | Duty::Retire(_) | Duty::Data(_) | Duty::Done => true,
+        _ => false,
     }
-    lemma_able_frame(h, cfg, l, a, d);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_let_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
+    requires
+        !spent(h, cfg, l, a) && may_go(h, cfg, l, a) && may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA,
+        reached_by(h, cfg, l, a, d),
+    ensures
+        able(h, cfg, l, a, d),
+{
+    hide(spent);
+    hide(may_go);
+    hide(may_fly);
+    hide(may_reach);
+    hide(may_answer);
 }
 
 pub proof fn lemma_free_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
@@ -434,6 +497,68 @@ pub proof fn lemma_free_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     lemma_free_debt(h, cfg, l, a, until, d);
     lemma_free_able(h, cfg, l, a, until, d);
     reveal(owing);
+}
+
+/// So is each of these, of what a lost packet carried or the client is out of.
+pub proof fn lemma_stop_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_stop(h, a, id),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Stop(id)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::Stop(id));
+}
+
+pub proof fn lemma_retire_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_retire(h, cfg, a, seq),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Retire(seq)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::Retire(seq));
+}
+
+pub proof fn lemma_credit_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_data(h, cfg, a, n),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Data(n)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::Data(n));
+}
+
+pub proof fn lemma_window_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_stream_data(h, cfg, a, id, n),
+    ensures
+        owing(h, cfg, l, a, until, Duty::StreamData(id, n)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::StreamData(id, n));
+}
+
+pub proof fn lemma_streams_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
+    requires
+        free(h, cfg, l, a),
+        owes_streams(h, cfg, l, a, n),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Streams(n)),
+{
+    lemma_free_owes(h, cfg, l, a, until, Duty::Streams(n));
+}
+
+pub proof fn lemma_done_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        free(h, cfg, l, a),
+        owes_done(h, cfg, l, a),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Done),
+{
+    hide(owes_done);
+    lemma_free_owes(h, cfg, l, a, until, Duty::Done);
 }
 
 /// The answer to a challenge is a debt, where it may go.

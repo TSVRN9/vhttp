@@ -16,6 +16,8 @@ use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::*;
@@ -181,7 +183,7 @@ pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         ),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
 }
 
@@ -190,7 +192,7 @@ pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         is_acked(a, k, pn),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
     lemma_find_names(pkts(h, a), k, pn);
 }
@@ -627,7 +629,7 @@ pub proof fn lemma_blocked_bidi_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 /// More connection IDs are given than the client keeps (RFC 9000 §5.1.1).
 pub proof fn lemma_too_many_ids_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, seq: u64, retire_prior_to: u64, cid: Seq<u8>, reset_token: Seq<u8>)
     requires
-        our_seqs(s, frames_in(h, a)).insert(seq).len() > their_tp(tls(h, cfg, l, a).1).active_connection_id_limit,
+        our_seqs(s, frames_in(h, a)).insert(seq).filter(|q: u64| q >= retire_prior_to).len() > their_tp(tls(h, cfg, l, a).1).active_connection_id_limit,
     ensures
         !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token }),
 {

@@ -728,7 +728,7 @@ proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lo
         rec_step_push(old, new, k, lost, recs),
     ensures
         new.backlog == old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k) },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k), est: old.rtt },
         ),
         forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == sp(k) {
             recs.len()
@@ -744,7 +744,7 @@ proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lo
         backlog_left(new.backlog) == backlog_left(old.backlog) + recs.len(),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0, floor: pc_floor(old, k) };
+    let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0, floor: pc_floor(old, k), est: old.rtt };
     assert(new.backlog == old.backlog.push(x));
     assert(left_of(x) =~= recs);
     assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == i {
@@ -923,15 +923,15 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
 }
 
 /// §7.6's response keeps both: it lowers windows and changes no count.
-pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64)
+pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64)
     requires
         rec_inv(v),
         rec_acct(v),
     ensures
-        rec_inv(pc_apply(v, recs, floor, mad)),
-        rec_acct(pc_apply(v, recs, floor, mad)),
+        rec_inv(pc_apply(v, recs, floor, est, mad)),
+        rec_acct(pc_apply(v, recs, floor, est, mad)),
 {
-    let w = pc_apply(v, recs, floor, mad);
+    let w = pc_apply(v, recs, floor, est, mad);
     assert(w.cc.dom() =~= v.cc.dom());
     assert(w.rtt.dom() =~= v.rtt.dom());
     assert forall|i: int, j: int|
@@ -1001,7 +1001,7 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
     if b.next + 1 >= b.records.len() && live && b.lost {
-        lemma_pres_pc(done, b.records, b.floor, mad);
+        lemma_pres_pc(done, b.records, b.floor, b.est, mad);
     }
 }
 
@@ -1479,7 +1479,7 @@ pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, 
     ensures
         rec_weight(w) == rec_weight(v),
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }

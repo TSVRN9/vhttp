@@ -74,7 +74,9 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# A sender MUST NOT send a STREAM or
             //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
             //# any terminal state -- that is, after sending a RESET_STREAM frame.
-            &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
+            &&& !reset_by(s, stream_id)
+            // nor in "Data Recvd": there every byte is acknowledged, and so how `f` begins
+            &&& !told_first(h, a, f)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
@@ -147,7 +149,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         //# The sequence number on
         //# each newly issued connection ID MUST increase by 1.
         // it names one ID, and the client holds no more than it allows
-        SpecFrame::NewConnectionId { seq, cid, .. } => {
+        SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } => {
             &&& id_numbered(s, seq, cid)
             &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. }
                 ==> (q == seq) == (d == cid))
@@ -156,7 +158,12 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# MUST NOT be issued more than once on the same connection.
             // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
             &&& !our_id(h, a, 0, cid) && !names_id(l.tp, cid)
-            &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+            //# An endpoint MAY
+            //# send connection IDs that temporarily exceed a peer's limit if the
+            //# NEW_CONNECTION_ID frame also requires the retirement of any excess,
+            //# by including a sufficiently large value in the Retire Prior To field.
+            &&& our_seqs(s, g).insert(seq).filter(|q: u64| q >= retire_prior_to).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
         // eight bytes drawn at random, and anew each time: `fresh_ok`, `asks_anew`
@@ -259,6 +266,27 @@ pub open spec fn reached_them(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> b
 pub open spec fn all_through(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     ||| reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
     ||| exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) && forall|o: nat| o <= n ==> #[trigger] byte_reached(h, a, id, o)
+}
+
+/// Frame `x` carries the first byte of the STREAM frame `f`, or, if `f` has no data, the end of its stream.
+pub open spec fn says_first(x: Fr, f: SpecFrame) -> bool {
+    f matches SpecFrame::Stream { stream_id, offset, data, .. } && (x.f matches SpecFrame::Stream { stream_id: d, offset: o, data: b, fin } && d == stream_id
+        && if data.len() > 0 {
+        o <= offset < o + b.len()
+    } else {
+        fin
+    })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.
+/// A packet that carried how `f` begins is acknowledged, and loss recovery took that in (`Counted`): an acknowledgment waits its turn for
+/// that, one packet at a time, and what is sent until then may repeat.
+pub open spec fn told_first(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame) -> bool {
+    exists|i: int|
+        0 <= i < frames_out(h, a).len() && says_first(#[trigger] frames_out(h, a)[i], f) && is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+            && is_counted(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
 }
 
 /// Byte `o` of stream `id`, or its end there, is acknowledged.
@@ -505,7 +533,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // and §8.2.2 the same of a PATH_RESPONSE
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, to) || full_fits(h, a, at as nat, to))
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
@@ -518,7 +546,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& to == current_path(h, cfg, l, a) || (forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)) || only_closes(ps) && (shut_since(
         a,
     ) || waited_out(h, a, to))
-    &&& amp_ok(h, l, a, at)
+    &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless
@@ -629,6 +657,13 @@ pub open spec fn turn_end(h: Seq<Ev>, a: Seq<Act>) -> nat {
 /// The amplification limit lets a datagram of 1200 bytes go to `to`, as of the first `n` events.
 pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
     validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, cfg, l, n, to)
+}
+
+/// The limit lets a datagram of 1200 bytes go to `to` though it is not validated: what came from there by the first `n` events in datagrams
+/// that opened (`bytes_opened`) is enough for it. No more than 2^64 bytes go to an address that is not validated.
+pub open spec fn full_fits(h: Seq<Ev>, a: Seq<Act>, n: nat, to: Addr) -> bool {
+    let b = bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM;
+    b <= 3 * bytes_opened(h, a, n, to) && b <= u64::MAX
 }
 
 /// What each byte of a pool of random bytes is for, by its offset: no two uses share a byte, and none of what is sent is

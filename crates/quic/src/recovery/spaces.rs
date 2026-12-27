@@ -77,7 +77,7 @@ pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, los
         rec_cnt(w) == rec_cnt(v),
         w.records_total == v.records_total,
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k), est: v.rtt };
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }
@@ -213,7 +213,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
             if live && b.lost {
-                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, mad)));
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, mad)));
             }
         }
     }
@@ -889,7 +889,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         recs_pieces(recs_view(r0.store(k).ents())) == recs_pieces(kept).add(recs_pieces(cut)),
         recs_pieces(recs_view(r1.store(k).ents())) == recs_pieces(kept),
         cut.len() > 0 ==> r1.view().backlog == r0.view().backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt },
         ),
         cut.len() == 0 ==> r1.view().backlog == r0.view().backlog,
         r1.view().space_gen == r0.view().space_gen,
@@ -902,7 +902,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         if sp(k2) == sp(k) {
             assert(k2 == k);
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k) as nat, b);
                 assert(left_of(b) =~= cut);
                 assert(bl_live(b, r0.view().space_gen, sp(k) as nat));
@@ -916,7 +916,7 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
         } else {
             assert(r1.store(k2) == r0.store(k2));
             if cut.len() > 0 {
-                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k) };
+                let b = SpecRecBatch { lost, space: sp(k) as nat, gen: r0.view().space_gen[sp(k)], records: cut, next: 0, floor: pc_floor(r0.view(), k), est: r0.view().rtt };
                 lemma_bl_pieces_push(r0.view().backlog, r0.view().space_gen, sp(k2) as nat, b);
                 assert(!bl_live(b, r0.view().space_gen, sp(k2) as nat));
                 assert(r1.pieces(k2) =~= r0.pieces(k2));

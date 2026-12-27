@@ -131,7 +131,7 @@ pub open spec fn receive_why_at(
     } else {
         ||| rx_why(old.h3s.conn, received_rx(old, d, now), path, d.len() as usize, now, code)
         ||| tls_why(s1, now, r, feed_max(d), code)
-        ||| refeeds(old, s2) && rx_why(s2.h3s.conn, refeed_rx(s2, d, now), path, 0, now, code)
+        ||| refeeds(old, s2) && rx_why(s2.h3s.conn, refeed_rx(s2, d, now), path, quic::api_spec::pipe_step::again_len(s2.h3s.conn, path, d), now, code)
         ||| refeeds(old, s2) && feed_why(s2b, Level::OneRtt, r, feed_max(d), code)
         ||| aead_why(s3, now, code)
     }
@@ -191,7 +191,7 @@ pub open spec fn pump_why_at(
 pub open spec fn stash_why(
     v2: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, r: SpecRand, s2b: SpecQuicServer, s3: SpecQuicServer, code: u64,
 ) -> bool {
-    ||| rx_why(v2.h3s.conn, refeed_rx(v2, d, now), p, 0, now, code)
+    ||| rx_why(v2.h3s.conn, refeed_rx(v2, d, now), p, quic::api_spec::pipe_step::again_len(v2.h3s.conn, p, d), now, code)
     ||| feed_why(s2b, Level::OneRtt, r, d.len(), code)
     ||| aead_why(s3, now, code)
 }
@@ -362,10 +362,10 @@ proof fn lemma_refeed_why(s: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
         b.h3s.conn.v_phase_spec() is Closing,
     ensures
         closing_with(b.h3s.conn, false, code),
-        rx_why(s.h3s.conn, refeed_rx(s, d, now), path, 0, now, code),
+        rx_why(s.h3s.conn, refeed_rx(s, d, now), path, quic::api_spec::pipe_step::again_len(s.h3s.conn, path, d), now, code),
 {
     reveal(h3s_step_refeed_kp);
-    lemma_rx_why(s.h3s.conn, b.h3s.conn, refeed_rx(s, d, now), path, 0, now)
+    lemma_rx_why(s.h3s.conn, b.h3s.conn, refeed_rx(s, d, now), path, quic::api_spec::pipe_step::again_len(s.h3s.conn, path, d), now)
 }
 
 // =====================================================================================================================

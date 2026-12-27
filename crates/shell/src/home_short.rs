@@ -252,7 +252,7 @@ proof fn lemma_frames_from(now: u64, to: Addr, ps: Seq<SpecOutPacket>, z: int) -
 
 /// A STREAM or RESET_STREAM frame sent left in a packet in flight.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
+pub proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
     requires
         0 <= i < frames_out(h, a).len(),
         frames_out(h, a)[i].f is Stream || frames_out(h, a)[i].f is ResetStream,
@@ -288,7 +288,7 @@ proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
 
 /// Two packets that left with one number are one.
 #[verifier::spinoff_prover]
-proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
+pub proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
     requires
         apart_all(pkts(h, a)),
         0 <= m < flights(h, a).len(),
@@ -313,7 +313,7 @@ proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
 
 /// Recovery's record of the packet that left `n`th has its frames' descriptors; each fits.
 #[verifier::spinoff_prover]
-proof fn lemma_record_of(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_record_of(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int)
     requires
         ld_ok(r),
         all_low(r),

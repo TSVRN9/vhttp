@@ -116,7 +116,7 @@ proof fn lemma_stamp_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     if c1 == c0 {
         lemma_stamp_same(c0, c1, now);
     } else {
-        lemma_stamp_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        lemma_stamp_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
     }
 }
 

@@ -113,7 +113,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         let b = a.take(n);
         let x = pkts(h, b)[i];
         assert(is_lost(b, x.k, x.pn));
-        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn } && k == x.k && pn == x.pn);
+        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn, .. } && k == x.k && pn == x.pn);
         assert(a[m] is Lost);
     }
 }
@@ -223,7 +223,7 @@ proof fn lemma_no_burst(r: Run, n: nat)
     assert(burst(hist(r), r.cfg, life(r), upto(r, m), false) == 0 && burst(hist(r), r.cfg, life(r), upto(r, m), true) == 0);
 }
 
-/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-175).
+/// The act that completes the handshake is the sixth of the run, and no other: what `master::completes` names happens (MM-184).
 pub proof fn lemma_completion_elsewhere_rejects(r: Run, n: nat)
     requires
         within(r, n),
@@ -758,13 +758,18 @@ pub proof fn lemma_roomy_for(t: SpecTp, g: Seq<Fr>, id: u64, n: nat, all: nat)
     lemma_unraised(g, id, if id == 0 { t.initial_max_stream_data_bidi_local } else { t.initial_max_stream_data_uni });
 }
 
-/// A stream of which nothing went is not through.
+/// Recovery took in no acknowledgment of anything stream `id` could begin with.
+pub open spec fn none_told(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    forall|f: SpecFrame| f is Stream && f->Stream_stream_id == id ==> !#[trigger] told_first(h, a, f)
+}
+
+/// Of a stream of which nothing went, none was.
 proof fn lemma_not_through(h: Seq<Ev>, a: Seq<Act>, id: u64)
     requires
         forall|i: int| 0 <= i < frames_out(h, a).len() ==> !((#[trigger] frames_out(h, a)[i]).f is ResetStream) && (frames_out(h, a)[i].f matches
             SpecFrame::Stream { stream_id, .. } ==> stream_id != id),
     ensures
-        !all_through(h, a, id),
+        none_told(h, a, id),
 {
 }
 
@@ -774,7 +779,7 @@ proof fn lemma_unbegun(r: Run, n: nat, id: u64)
         good_run(r),
         n == 6 && id == 3 || n == 13 && id == 0,
     ensures
-        !all_through(hist(r), upto(r, n), id),
+        none_told(hist(r), upto(r, n), id),
 {
     lemma_sent(r, n);
     let s = sent(r, n);
@@ -803,7 +808,7 @@ proof fn lemma_in_limits(ev: Seq<tls::flight::SpecTlsEvent>, g: Seq<Fr>, s: Seq<
 proof fn lemma_stream_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, id: u64, data: Seq<u8>, fin: bool)
     requires
         answered(h, cfg, l, a, id),
-        !reset_by(s, id) && !all_through(h, a, id),
+        !reset_by(s, id) && none_told(h, a, id),
         is_piece(data, l.out[id], 0),
         fin ==> id % 4 == 0 && data.len() == l.out[id].len(),
         id == 3 ==> data.len() <= ctrl_preamble().len(),
@@ -825,7 +830,7 @@ pub proof fn lemma_reply_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     requires
         said(h, cfg, l, a, 0),
         l.out[0] == data,
-        !reset_by(s, 0) && !all_through(h, a, 0),
+        !reset_by(s, 0) && none_told(h, a, 0),
         roomy_for(their_tp(tls(h, cfg, l, a).1), frames_in(h, a), 0, data.len(), all),
         high_all(s.push(Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 0, offset: 0, data, fin: true } }))
             == all,
@@ -847,7 +852,7 @@ proof fn lemma_control_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         said(h, cfg, l, a, 3),
         l.out[3] == data,
         data.len() <= ctrl_preamble().len(),
-        !reset_by(s, 3) && !all_through(h, a, 3),
+        !reset_by(s, 3) && none_told(h, a, 3),
         roomy_for(their_tp(tls(h, cfg, l, a).1), frames_in(h, a), 3, data.len(), all),
         high_all(s.push(Fr { k: PacketKind::OneRtt, pn, now: 0, peer: arbitrary(), f: SpecFrame::Stream { stream_id: 3, offset: 0, data, fin: false } }))
             == all,
@@ -968,7 +973,7 @@ proof fn lemma_second_reply_needs(r: Run, n: nat, q: SpecOutPacket, data: Seq<u8
         all == ctrl_preamble().len() + r.resp.len(),
     ensures
         !reset_by(s, 0),
-        !all_through(hist(r), upto(r, n), 0),
+        none_told(hist(r), upto(r, n), 0),
         roomy_for(their_tp(tls(hist(r), r.cfg, life(r), upto(r, n)).1), frames_in(hist(r), upto(r, n)), 0, data.len(), all),
 {
     lemma_second(r, n, q);
@@ -1058,7 +1063,7 @@ proof fn lemma_new_id_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, 0, to, f),
 {
     lemma_none_issued(s);
-    let x = our_seqs(s, frames_in(h, a)).insert(1);
+    let x = our_seqs(s, frames_in(h, a)).insert(1).filter(|q: u64| q >= f->NewConnectionId_retire_prior_to);
     assert(x.subset_of(set![0u64, 1]));
     assert(set![0u64, 1].len() == 2);
     vstd::set_lib::lemma_len_subset(x, set![0u64, 1]);

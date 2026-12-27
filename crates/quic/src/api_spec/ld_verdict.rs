@@ -13,11 +13,12 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What step `w` of `n` detects was in flight in `s` and is not at the end, and the frame `a` of space `k` says what it became.
+/// What step `w` of `n` detects was in flight in `s` and is not at the end, and the frame `a` of space `k` says what it became. A loss is by the
+/// round trip that the frame left.
 pub open spec fn ruled(s: LdState, n: LdRun, w: int, k: PacketKind, a: SpecAck) -> bool {
     let d = detects(n.at(w), n.steps[w].act);
     forall|m: int| 0 <= m < d.len() ==> (#[trigger] d[m]).space == sp(k) && holds(s.fl[sp(k)], d[m].r.pn) && d[m].lost == !ack_contains(a, d[m].r.pn)
-        && !holds(n.now_state().fl[sp(k)], d[m].r.pn)
+        && !holds(n.now_state().fl[sp(k)], d[m].r.pn) && (d[m].lost ==> n.at(w).v.rtt == n.now_state().v.rtt)
 }
 
 /// What is in flight in `t` was in `s`.
@@ -83,7 +84,7 @@ proof fn lemma_ruled_one(s: LdState, n: LdRun, w: int, k: PacketKind, a: SpecAck
         caused(LdCause::Ack { k, a, now, q, mad }, n.steps[w].act),
         thinner(s, n.at(w), k),
         thinner(n.at(w + 1), n.now_state(), k),
-        n.steps[w].act is Lost ==> none_left(n.at(w), k, a),
+        n.steps[w].act is Lost ==> none_left(n.at(w), k, a) && n.at(w).v.rtt == n.now_state().v.rtt,
     ensures
         ruled(s, n, w, k, a),
 {
@@ -94,7 +95,7 @@ proof fn lemma_ruled_one(s: LdState, n: LdRun, w: int, k: PacketKind, a: SpecAck
     assert forall|m: int| 0 <= m < d.len() implies (#[trigger] d[m]).space == sp(k) && holds(s.fl[sp(k)], d[m].r.pn) && d[m].lost == !ack_contains(
         a,
         d[m].r.pn,
-    ) && !holds(n.now_state().fl[sp(k)], d[m].r.pn) by {
+    ) && !holds(n.now_state().fl[sp(k)], d[m].r.pn) && (d[m].lost ==> n.at(w).v.rtt == n.now_state().v.rtt) by {
         match act {
             LdAct::Acked { i, .. } => {
                 assert(d[m].r == f[i + m]);
@@ -150,6 +151,12 @@ pub proof fn lemma_ruled(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, 
             if n.steps[w].act is Lost {
                 assert(w >= cut);
                 lemma_thinner(n, cut, w, k);
+                assert(acks_new(s, k, a));
+                let q = choose|q: u64| #[trigger] ended(n.steps, k, t, q);
+                assert(ended(n.steps, k, t, q));
+                assert(w == z - 2);
+                lemma_step_at(n, w);
+                lemma_step_at(n, z - 1);
             }
             lemma_thinner(n, w + 1, z, k);
             lemma_ruled_one(s, n, w, k, a, t, p, tp.mad);

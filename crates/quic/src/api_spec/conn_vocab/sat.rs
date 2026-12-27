@@ -2925,6 +2925,11 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
         super::unfold::lemma_unfold_v_phase_spec(n);
     }
     assert(n.hs.ids@.client_scid =~= Seq::<u8>::empty());
+    assert(crate::api_spec::ld_caught::all_low(n.ld)) by {
+        reveal(crate::api_spec::ld_caught::all_low);
+        assert(n.ld.steps =~= crate::api_spec::ld_run::sat_ld1().steps);
+        assert(crate::api::recovery::sat_rec().frames =~= Seq::empty());
+    }
     lemma_sat_send_step(o, n);
 }
 
@@ -3057,9 +3062,13 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         sat_ctx(o.crypto.ctx_h),
         o.cids.peer_cids.entries().len() == 1,
         o.cids.peer_cids.entries()[0].2 is None,
+        crate::api_spec::ld_caught::all_low(n.ld),
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {
+    assert(crate::api_spec::ld_reported::dgram_anew(n.ld, sat_ping())) by {
+        reveal(crate::api_spec::ld_reported::dgram_anew);
+    }
     lemma_sat_ping_told(o, n);
     lemma_sat_send_ids(o, n);
     lemma_sat_send_polled(o, n);

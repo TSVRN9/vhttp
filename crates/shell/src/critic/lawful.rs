@@ -17,6 +17,7 @@ use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::loss_delay_spec;
 use quic::api::recovery::BURST;
+use quic::api_spec::conn_api::SpecPathRtt;
 use quic::datagram::{SpecOutPacket, MAX_DATAGRAM};
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -273,7 +274,7 @@ pub proof fn lemma_path_pays_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         fated(h, cfg, l, a.push(x).push(y), z) is None,
     ensures
         probes(h, a.push(x).push(y)) == 2,
-        act_ok(h, cfg, l, a.push(x).push(y), Act::Lost { k, pn }),
+        act_ok(h, cfg, l, a.push(x).push(y), Act::Lost { k, pn, est: rtt(h, cfg, l, a.push(x).push(y), z.to) }),
 {
     let b = a.push(x);
     let c = b.push(y);
@@ -295,7 +296,7 @@ proof fn lemma_evict_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         find_pkt(pkts(h, a), k, pn) == Some(x) && x.counts && x.eliciting && outstanding(h, cfg, l, a, x) && fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, j) && !discarded(h, cfg, l, a, j),
     ensures
-        act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        act_ok(h, cfg, l, a, Act::Lost { k, pn, est: rtt(h, cfg, l, a, x.to) }),
 {
 }
 
@@ -313,7 +314,7 @@ pub proof fn lemma_evict_probed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
             loss_delay_spec(rtt(h, cfg, l, a.push(x), current_path(h, cfg, l, a.push(x)))),
         ),
     ensures
-        !act_ok(h, cfg, l, a.push(x), Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a.push(x), Act::Lost { k, pn, est }),
 {
     let b = a.push(x);
     assert(b.drop_last() =~= a);

@@ -6,6 +6,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::cid_hist::{cid_chain, cid_once, cid_reuse_ok, cid_tied};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_step::conn_step_poll_transmit;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
@@ -193,6 +195,55 @@ pub proof fn lemma_sent_under(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
             lemma_first_unretired(v, o.live.complete);
         }
     }
+}
+
+// ---- More than one address (RFC 9000 §9.5).
+
+/// The client gave `c` as its number `s`.
+pub open spec fn was_given(v: SpecConn, s: u64, c: Seq<u8>) -> bool {
+    exists|t: Option<Seq<u8>>| #[trigger] gave(v.hs.ids@.client_scid, frames_of(rx_of(v.rx_log)), s, c, t)
+}
+
+/// ... under one number.
+pub open spec fn given_once(v: SpecConn, c: Seq<u8>) -> bool {
+    forall|s: u64, t: u64| #[trigger] was_given(v, s, c) && #[trigger] was_given(v, t, c) ==> s == t
+}
+
+/// Two packets that went on two paths under one ID of the client's, not empty and given once: the client's own packets lead from the one path
+/// to the other (`cid_hist::cid_chain`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_one_chain(v: SpecConn, i: int, a: int, j: int, b: int) -> (ch: Seq<PathId>)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        0 <= i < v.out_log.len() && 0 <= a < v.out_log[i].packets.len(),
+        0 <= j < v.out_log.len() && 0 <= b < v.out_log[j].packets.len(),
+        v.out_log[i].packets[a].dcid == v.out_log[j].packets[b].dcid,
+        v.out_log[i].packets[a].dcid.len() > 0,
+        given_once(v, v.out_log[i].packets[a].dcid),
+        v.out_log[i].path != v.out_log[j].path,
+    ensures
+        cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path),
+{
+    let (q, g, l, c) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log), v.out_log[i].packets[a].dcid);
+    assert(conn_tied(v) && cid_reuse_ok(v));
+    assert(rxq_of(v).peer_cids == q);
+    let rc = q.received_cids();
+    assert(cid_once(rc, c)) by {
+        assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
+            reveal(q_tied);
+        }
+        reveal(peer_tied);
+        let cs = v.hs.ids@.client_scid;
+        assert forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == c && rc[t].0 == c implies s == t by {
+            let (x, y) = (crate::rfc_cids::tok_view(rc[s].1), crate::rfc_cids::tok_view(rc[t].1));
+            assert(gave(cs, g, s, c, x));
+            assert(gave(cs, g, t, c, y));
+            assert(was_given(v, s, c) && was_given(v, t, c));
+        }
+    }
+    reveal(cid_reuse_ok);
+    choose|ch: Seq<PathId>| #[trigger] cid_chain(v.paths.paths, c, ch, v.out_log[i].path, v.out_log[j].path)
 }
 
 // ---- What the statement refuses.

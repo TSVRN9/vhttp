@@ -1,6 +1,6 @@
 //! What lets a server wait though it has something to send (`master::able`), and how far each excuse goes: the short pieces and the runs of
 //! acknowledged bytes of a stream (MM-101), a full record of packets in flight and a path too small (MM-102), the window of the path a
-//! challenge goes to (MM-165), and none of these for a probe timeout but the amplification limit (MM-166).
+//! challenge goes to (MM-176), and none of these for a probe timeout but the amplification limit (MM-149).
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -56,17 +56,6 @@ pub open spec fn new_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_stream(h, cfg, a, l, id, n),
-    ensures
-        debt(h, cfg, l, a, until, Duty::Stream(id, n)),
-{
-    hide(tls);
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         may_go(h, cfg, l, a),
@@ -90,7 +79,7 @@ pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     hide(tls);
     hide(owes_stream);
     lemma_free_up(h, cfg, l, a);
-    lemma_due_byte(h, cfg, l, a, id, n, until);
+    crate::critic::debt::lemma_due_byte(h, cfg, l, a, id, n, until);
 }
 
 #[verifier::spinoff_prover]
@@ -115,7 +104,7 @@ pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 /// A new byte that is not held back is a debt.
 #[verifier::spinoff_prover]
-proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         new_due(h, cfg, l, a, id, n),
         !kept_back(h, cfg, l, a, id),
@@ -209,7 +198,7 @@ pub proof fn lemma_few_pieces_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 pub proof fn lemma_full_records_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         tracked(h, cfg, l, a) >= N_DATA,
-        d is Stream || d is Crypto || d is Done || d is Challenge || d is Reset || d is Retire || d is Echo || d is Stop || d is NewId || d is Data
+        d is Stream || d is Crypto || d is Challenge || d is Reset || d is Retire || d is Stop || d is NewId || d is Data
             || d is StreamData || d is Streams,
     ensures
         !owing(h, cfg, l, a, until, d),
@@ -294,7 +283,7 @@ pub proof fn lemma_too_small_close_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// MM-165 (fixed), which was too strict: the window of the path the client left, or from which it probes, is full, and that of the path the connection
+/// MM-176 (fixed), which was too strict: the window of the path the client left, or from which it probes, is full, and that of the path the connection
 /// is on has room. The challenge or the answer to the first was owed, and MUST NOT go.
 #[verifier::spinoff_prover]
 pub proof fn lemma_other_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr, n: int, x: Seq<u8>)
@@ -331,7 +320,7 @@ pub proof fn lemma_echo_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //# no additional data can be sent, the server's PTO timer MUST NOT be
 //# armed until datagrams have been received from the client because
 //# packets sent on PTO count against the anti-amplification limit.
-/// MM-166 (fixed): the address is not validated, the amplification limit has room, and the window is full. The server slept past its probe
+/// MM-149 (fixed): the address is not validated, the amplification limit has room, and the window is full. The server slept past its probe
 /// timeout, though a probe needs no window (RFC 9002 §7): only the amplification limit sets that timer aside.
 pub proof fn lemma_pto_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, t: int)
     requires
@@ -351,7 +340,7 @@ pub proof fn lemma_pto_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# To avoid excessively small idle timeout periods, endpoints MUST
 //# increase the idle timeout period to be at least three times the
 //# current Probe Timeout (PTO).
-/// MM-167 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
+/// MM-150 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
 /// the idle timeout of `m` milliseconds. The connection's idle end was due after three PTOs without the doubling, so a server that waits as long
 /// as RFC 9000 has it wait was refused. It may wait until then,
 pub proof fn lemma_backed_off_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
@@ -381,7 +370,7 @@ pub proof fn lemma_idle_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Sending multiple packets into the network without any delay between them creates a
 //# packet burst that might cause short-term congestion and losses.
-/// MM-168 (fixed), which was too strict: a probe timeout expired, and the two probes and what went after them came to the burst limit. The
+/// MM-177 (fixed), which was too strict: a probe timeout expired, and the two probes and what went after them came to the burst limit. The
 /// probes did not count, so byte `o` of stream `id` was owed at once by a server whose limit was spent.
 pub proof fn lemma_probes_in_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
     requires
@@ -422,7 +411,7 @@ pub proof fn lemma_past_end_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
-/// MM-169 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
+/// MM-178 (fixed), which was too strict: the connection has sent as many 1-RTT packets as there are packet numbers, or a key that has no update
 /// sealed all it may. A probe, a stream's bytes, an answer to a challenge were still owed, and MUST NOT go. Nothing that sends is owed then;
 #[verifier::spinoff_prover]
 pub proof fn lemma_spent_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
@@ -458,7 +447,6 @@ proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
 }
 
 /// but what was received is still to be used: a server that sleeps on a verdict is refused, spent or not.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -466,9 +454,27 @@ pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::rests::lemma_settle_owed(h, cfg, l, a, until, i);
-    reveal(owing);
+    lemma_settle_due(h, cfg, l, a, until, i);
+    lemma_settle_able(h, cfg, l, a, i);
+    lemma_owing(h, cfg, l, a, until, Duty::Settle(i));
     lemma_debt(h, cfg, l, a, until, Duty::Settle(i));
+}
+
+proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    ensures
+        able(h, cfg, l, a, Duty::Settle(i)),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Settle(i)),
+{
+    hide(uncounted);
 }
 
 } // verus!

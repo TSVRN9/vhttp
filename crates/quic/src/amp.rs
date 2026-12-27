@@ -26,6 +26,8 @@ pub enum AmpEv {
     Asked { data: [u8; 8], padded: bool, now: u64 },
     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
     Expired { now: u64, pto_us: u64 },
+    /// A packet processed came on the path under this connection ID of ours (§9.5).
+    Used(Seq<u8>),
 }
 
 pub open spec fn recv_sum(t: Seq<AmpEv>) -> nat
@@ -124,6 +126,12 @@ pub proof fn lemma_amp_push(t: Seq<AmpEv>, e: AmpEv)
 /// §8.1 lets something go to the address: it is validated, or was sent less than three times what came from it.
 pub open spec fn has_room(t: Seq<AmpEv>) -> bool {
     validated_in(t) || sent_sum(t) < 3 * recv_sum(t)
+}
+
+/// §8.1 lets no datagram of `n` bytes go: the address is not validated, and that would be more than three times what came from it (or
+/// more than the counter of what went there holds, 2^64 bytes).
+pub open spec fn lacks_room(t: Seq<AmpEv>, n: nat) -> bool {
+    !validated_in(t) && (3 * recv_sum(t) < sent_sum(t) + n || sent_sum(t) + n > u64::MAX)
 }
 
 /// Events that receive and send nothing and validate nothing leave the room as it is.
@@ -240,6 +248,16 @@ impl AmpBudget {
             has_room(self.trace()),
     {
         assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
+    }
+
+    /// A budget under `n` is no room for `n`, by the history.
+    pub proof fn lemma_budget_lacks(&self, n: nat)
+        requires
+            self.wf(),
+            self.budget_spec() < n <= u64::MAX,
+        ensures
+            lacks_room(self.trace(), n),
+    {
     }
 
     pub fn new() -> (r: AmpBudget)

@@ -322,6 +322,7 @@ pub proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
         u matches Unit::Transmit { slot, .. } ==> slot != c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.rs is Some,
+        crate::slot_paths::slots_on_paths(old),
     ensures
         conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, r.0, r.1),
         !hears(old, u, new, c) ==> r.0 is None,
@@ -337,6 +338,9 @@ pub proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
         if hears(old, u, new, c) {
             let (now, rnd) = (u->Pump_now, u->Pump_rnd);
             let (e, ev, prog) = pumped(old, u, new);
+            assert(quictls::api_spec::qs_view::stash_on_path(a)) by {
+                reveal(crate::slot_paths::slots_on_paths);
+            }
             lemma_feds_pump(a, now, rnd, b, ev, prog);
             (stash_path(a), 0)
         } else {
@@ -650,6 +654,10 @@ pub proof fn lemma_waited_fed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
     let (of, on) = (lapses(old, u, new, c), hears(old, u, new, c));
     lemma_fed_acts(h, cfg, old, u, new, w, w2, fs, c);
     lemma_told_laws(h, old, u, new, w, w2, fs, c);
+    assert(crate::slot_paths::slots_on_paths(old)) by {
+        reveal(wait_facts);
+        reveal(unit_at);
+    }
     let (path, len) = lemma_unit_fed(old, u, new, c);
     lemma_slot_addrs(old, u, new, c);
     let f = Fed { x, y, m, m2, b, g, of, path, len };

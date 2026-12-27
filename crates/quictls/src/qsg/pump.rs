@@ -820,7 +820,9 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     crate::shut::lemma_pump_rest(v1, v2, v3, v4, now, r, ev);
-    super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    if stash_on_path(v0) {
+        super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    }
     super::stamps::lemma_pump_stamps(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }

@@ -1676,7 +1676,7 @@ proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path:
     ensures
         walk_ok(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), r.0, r.1),
         opened_by(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), m.kp, r.0),
-        conn_step_on_datagram(v.h3s.conn, m.h3s.conn, path, 0, r.0, r.1, now, rand),
+        conn_step_on_datagram(v.h3s.conn, m.h3s.conn, path, quic::api_spec::pipe_step::again_len(v.h3s.conn, path, d), r.0, r.1, now, rand),
         kp_ok(v) ==> walk_rests(v.kp, m.kp, dgram_gen(v, d), r.0, r.1),
 {
     reveal(h3s_step_refeed_kp);
@@ -1815,7 +1815,8 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
-        let b = lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand, m.kp);
+        quic::api_spec::pipe_step::lemma_again_len(c0, path, d);
+        let b = lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, quic::api_spec::pipe_step::again_len(c0, path, d), now, rand, m.kp);
         lemma_rests(v.kp, m.kp, n, d, dgram_gen(v, d), ps, e, v.log, b);
         b
     }

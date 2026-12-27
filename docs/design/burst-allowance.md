@@ -15,7 +15,7 @@ window". This server limits; it has no pacer. RCA: docs/rca/2026-12-22-burst-nev
   - a key discard (§6.4, `rec_step_discard`), which removes records from flight without an ACK. A server discards in the
     call that processed the packet confirming it, or on completing the handshake, which may be a call that brought no
     packet: TLS read the last of bytes that waited. The master statement
-    has that one as `master::completes` (MM-175).
+    has that one as `master::completes` (MM-184).
 - A datagram that was dropped, a duplicate or forged packet, and an early `on_timeout` open nothing. Anyone can send the
   first three, and the shell chooses when to make the fourth.
 

@@ -249,8 +249,8 @@ proof fn lemma_passed_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         let ks = seq![None, None, o.keys[2]];
         lemma_rx_ends_at(c, ks, o.kp, o.failed_lh, qs_nn(o), d, now);
         let rx = rx_of_kp(c, ks, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-        lemma_opens_only(c, c2, path, 0, rx.packets, rx.error, now, rand);
-        lemma_passed_dgram(c, c2, path, 0, rx.packets, rx.error, now, rand);
+        lemma_opens_only(c, c2, path, quic::api_spec::pipe_step::again_len(c, path, d), rx.packets, rx.error, now, rand);
+        lemma_passed_dgram(c, c2, path, quic::api_spec::pipe_step::again_len(c, path, d), rx.packets, rx.error, now, rand);
         lemma_passed_told(c, c2, path);
     }
 }

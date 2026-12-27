@@ -19,11 +19,12 @@ pub open spec fn poll_act(act: LdAct) -> bool {
     act is Number || act is Sent || makes_room(act) || act is Limited
 }
 
-/// From step `i` on the history went by polls alone.
+/// From step `i` on the history went by polls alone, and they sent no stream data again that was reported acknowledged.
 #[verifier::opaque]
 pub open spec fn polls_on(n: LdRun, i: int) -> bool {
     &&& forall|v: int| i <= v < n.steps.len() ==> poll_act((#[trigger] n.steps[v]).act)
     &&& room_scarce(n, i)
+    &&& super::ld_reported::sends_anew(n, i)
 }
 
 pub proof fn lemma_polls_none(n: LdRun, i: int)
@@ -33,6 +34,7 @@ pub proof fn lemma_polls_none(n: LdRun, i: int)
         polls_on(n, i),
 {
     reveal(polls_on);
+    reveal(super::ld_reported::sends_anew);
 }
 
 /// One poll more.
@@ -41,11 +43,15 @@ pub proof fn lemma_polls_then(a: LdRun, b: LdRun, c: LdRun, mad: u64, none: bool
         b.grew(a),
         polls_on(b, a.steps.len() as int),
         ld_polled(b, c, mad, none),
+        super::ld_reported::sends_anew(c, b.steps.len() as int),
     ensures
         polls_on(c, a.steps.len() as int),
 {
     reveal(polls_on);
     reveal(ld_polled);
+    assert(super::ld_reported::sends_anew(c, a.steps.len() as int)) by {
+        super::ld_reported::lemma_anew_then(a, b, c);
+    }
     reveal(LdRun::grew);
     let m = b.steps.len() as int;
     assert forall|v: int| 0 <= v < m implies #[trigger] c.steps[v] == b.steps[v] by {

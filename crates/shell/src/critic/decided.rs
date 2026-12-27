@@ -78,7 +78,7 @@ proof fn lemma_act_decides(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
             lemma_find_is(pkts(h, a), k, pn);
             lemma_fated_named(h, cfg, l, a, find_pkt(pkts(h, a), k, pn)->0);
         },
-        Act::Lost { k, pn } => lemma_find_is(pkts(h, a), k, pn),
+        Act::Lost { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         Act::Counted { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         _ => {},
     }
@@ -249,7 +249,7 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# An endpoint MUST NOT set its PTO timer for the Application Data
 //# packet number space until the handshake is confirmed.
-/// MM-170 (fixed): one for 1-RTT packets before the handshake is complete, however late the clock is.
+/// MM-179 (fixed): one for 1-RTT packets before the handshake is complete, however late the clock is.
 pub proof fn lemma_pto_unfinished_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),
@@ -328,8 +328,8 @@ pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     requires
         0 <= j < ls.len(),
         0 <= i < m < ls[j].acts.len(),
-        ls[j].acts[i] == (Act::Acked { k, pn }) || ls[j].acts[i] == (Act::Lost { k, pn }),
-        ls[j].acts[m] == (Act::Acked { k, pn }) || ls[j].acts[m] == (Act::Lost { k, pn }),
+        crate::decided::decides(ls[j].acts[i], k, pn),
+        crate::decided::decides(ls[j].acts[m], k, pn),
     ensures
         !recovery_proved(h, cfg, ls),
 {

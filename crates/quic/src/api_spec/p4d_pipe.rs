@@ -396,7 +396,7 @@ pub open spec fn refeed_kp_step(
                 &&& kp1 == o.1
                 &&& f1 == o.2
                 &&& if all_to_spec(o.0, header_dcid(h)) {
-                    conn_step_on_datagram(c, n, path, 0, o.0.packets, o.0.error, now, rand)
+                    conn_step_on_datagram(c, n, path, crate::api_spec::pipe_step::again_len(c, path, d), o.0.packets, o.0.error, now, rand)
                 } else {
                     n == c
                 }

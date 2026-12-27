@@ -75,10 +75,10 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     assert forall|i: int| 0 <= i < a.len() implies #[trigger] ruled_right(h, cfg, l, a, i) by {
         match a[i] {
             Act::Acked { k, pn } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, true));
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, None));
             },
-            Act::Lost { k, pn } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, false));
+            Act::Lost { k, pn, est } => {
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)));
             },
             Act::Counted { k, pn, .. } => {
                 assert(to_count(h, cfg, l, a.take(i), k, pn));
@@ -241,8 +241,8 @@ proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     reveal(all_verdicts);
     let g = f.push(y);
     assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
-        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, true),
-        Act::Lost { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, false),
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, None),
+        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, g.take(m), k, pn, Some(est)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, g.take(m), k, pn),
         _ => true,
     } by {
@@ -307,6 +307,7 @@ proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         if q.h3s.conn.v_phase_spec() is Open || !quic::conn::only_close(last_dgram(q)) {
             lemma_grew_trans(q0.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld);
             quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+            quictls::qsg::polls::lemma_anew_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
             lemma_polls_then(q0.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.v_peer_mad_spec(), false);
         }
     }
@@ -331,6 +332,7 @@ pub proof fn lemma_open_polls(old: SpecServer, c: ConnId, now: u64, new: SpecSer
     }
     if !(k > 0 && chain[k + 1] == chain[k]) {
         quictls::qsg::polls::lemma_polls_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        quictls::qsg::polls::lemma_anew_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
         lemma_polls_then(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, chain[k].h3s.conn.v_peer_mad_spec(), true);
     }
 }
@@ -1034,6 +1036,7 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
+        one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
@@ -1111,6 +1114,7 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
+        one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),

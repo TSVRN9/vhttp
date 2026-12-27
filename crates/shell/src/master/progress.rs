@@ -322,25 +322,31 @@ pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
 
 /// Nothing but the client's silence keeps a full datagram from going out: there is room for it (`room_on`) and a connection ID to send it
 /// with, and the path carries 1200 bytes (RFC 9000 §14.2, quoted at `too_small`).
-pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+pub open spec fn may_fly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     room_on(h, cfg, l, a, to) && !mute(h, cfg, l, a) && !too_small(h, a, to)
 }
 
-/// The window of the path to `to`, the burst limit, the amplification limit and the record of the packets in flight all have room for a
-/// full datagram.
+/// The window of the path to `to`, the burst limit and the amplification limit all have room for a full datagram.
 pub open spec fn room_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
     // (a probe's datagrams among them, which the connection counts too: RFC 9002 §7.7)
     &&& burst_most(h, a) + MIN_INITIAL_DATAGRAM <= BURST
-    &&& roomy(h, cfg, l, a, h.len(), to) && tracked(h, cfg, l, a) < N_DATA
+    &&& roomy(h, cfg, l, a, h.len(), to)
+}
+
+/// And the server has room to remember one more packet: a client that acknowledges nothing could else have us remember any number.
+/// No excuse where an RFC has the frame sent at once: `able` asks this neither of a PATH_RESPONSE nor of a HANDSHAKE_DONE.
+pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < N_DATA
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.1
 //# To correctly implement congestion control, a QUIC sender tracks every
 //# ack-eliciting packet until the packet is acknowledged or lost
 /// How many packets the server has to remember: those in flight and neither acknowledged nor lost. One that has `N_DATA` may wait until
-/// the client or the loss timer frees one; a probe has places of its own (`Duty::Probe`).
+/// the client or the loss timer frees one. The number is our own, no RFC gives one: a table of `MAX_RECORDS`, whose last `R_P` places are
+/// kept for the probes, which must go whatever is in flight (RFC 9002 §6.2.4, §7.5; `Duty::Probe`).
 #[verifier::opaque]
 pub open spec fn tracked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> nat {
     pkts(h, a).filter(|x: Pkt| x.counts && outstanding(h, cfg, l, a, x)).len()
@@ -423,6 +429,11 @@ pub open spec fn new_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
     if x <= y && x <= z { x } else if y <= z { y } else { z }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13
+//# A sender
+//# MAY wait for a short period of time to collect multiple frames before
+//# sending a packet that is not maximally packed, to avoid sending out
+//# large numbers of small packets.
 /// The server may keep the next new bytes of stream `id` until the client acknowledges more of it: they would make one more short piece
 /// behind `MAX_FLUSH` others, or its record of what was acknowledged out of order has `MAX_SEND_RANGES` runs. No sentence of an RFC has a
 /// byte leave at once; both counts keep what a client can make a server remember small, and both rest on a byte on its way, so that an
@@ -740,14 +751,11 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# When a PTO timer expires, the PTO backoff MUST be increased,
-//# resulting in the PTO period being set to twice its current value.
 /// How long a connection that ends, or is idle, is kept: at least three times the PTO of its path, and with `long` at most
-/// three times the longest of its paths, which each PTO that expired since the last acknowledgement doubled.
+/// three times the longest of its paths.
 pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
     if long {
-        longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a))
+        longest_ptos(h, cfg, l, a, a.len())
     } else {
         three_ptos(h, cfg, l, a)
     }
@@ -806,12 +814,16 @@ pub open spec fn eliciting_since(a: Seq<Act>) -> bool
     }
 }
 
-/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When a PTO timer expires, the PTO backoff MUST be increased,
+//# resulting in the PTO period being set to twice its current value.
+/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs. With `long`, the latest a server may
+/// take it to be: each PTO that expired since the last acknowledgement doubled the current one (RFC 9002 §6.2.1).
 pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;
     let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
-    let p = kept_for(h, cfg, l, a, long);
+    let p = kept_for(h, cfg, l, a, long) * if long { pow2(pto_count(h, cfg, l, a)) } else { 1 };
     if m == 0 {
         None
     } else {
@@ -1338,10 +1350,18 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         Duty::Close(_) => may_answer(h, cfg, l, a),
         Duty::Probe(..) => may_answer(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)),
         Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && kept_back(h, cfg, l, a, id)),
-        // it goes where the challenge came from
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+        //# An endpoint MUST NOT delay transmission of a
+        //# packet containing a PATH_RESPONSE frame unless constrained by
+        //# congestion control.
+        // so a full table of packets sent is no excuse; it goes where the challenge came from
         Duty::Echo(n, _) => may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         // to the path the client is on, or the one it left
-        Duty::Challenge(x) => may_reach(h, cfg, l, a, x),
+        Duty::Challenge(x) => may_reach(h, cfg, l, a, x) && tracked(h, cfg, l, a) < N_DATA,
+        //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+        //# The server MUST send a
+        //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+        Duty::Done => may_fly(h, cfg, l, a),
         _ => may_go(h, cfg, l, a),
     }
 }

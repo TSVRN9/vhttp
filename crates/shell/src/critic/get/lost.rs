@@ -740,7 +740,7 @@ proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, PacketKind::OneRtt) && !discarded(h, cfg, l, a, PacketKind::OneRtt),
     ensures
-        act_fine(h, cfg, l, a, Act::Lost { k, pn }),
+        act_fine(h, cfg, l, a, Act::Lost { k, pn, est: rtt(h, cfg, l, a, x.to) }),
 {
     reveal(act_fine);
 }
@@ -827,7 +827,7 @@ proof fn lemma_none_reached(h: Seq<Ev>, a: Seq<Act>)
         forall|i: int| 0 <= i < frames_out(h, a).len() ==> sent_is(#[trigger] frames_out(h, a)[i]),
         !is_acked(a, PacketKind::OneRtt, 1),
     ensures
-        !all_through(h, a, 0),
+        none_told(h, a, 0),
         !reset_by(frames_out(h, a), 0),
 {
     assert(!byte_reached(h, a, 0, 0));
@@ -840,7 +840,7 @@ proof fn lemma_not_there(r: Run)
         good_run(r),
         lossy(r),
     ensures
-        !all_through(hist(r), upto(r, 19), 0),
+        none_told(hist(r), upto(r, 19), 0),
         !reset_by(sent(r, 16), 0),
 {
     lemma_tail_state(r, 19);

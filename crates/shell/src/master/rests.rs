@@ -1,12 +1,14 @@
-//! E. Progress, of a wait that the connection outlived: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
-//! (`lifted`). That the connection was open when the wait began is told by what became of it
-//! (`open_from`): it went on (`works_on`, slept.rs), or it timed out later.
+//! E. Progress, of a wait of an open connection: what `asleep_ok` asks, duty by duty as each is proved of the server's own lives
+//! (`lifted`). That the connection was open when the wait began is told by what became of it (`open_from`): it went on (`works_on`,
+//! slept.rs), or it timed out later; or by its acts until then, which give no reason why it should be over (`open_then`).
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[allow(unused_imports)]
+use quic::api::recovery::N_DATA;
 
 verus! {
 
@@ -74,7 +76,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID, STOP_SENDING, and
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
+/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
 /// streams are not `all_busy`) for more request streams; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
@@ -84,7 +87,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Retire || d is Stop
+    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Retire || d is Stop
+    ||| d is Done && tracked(h, cfg, l, a) < N_DATA
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
@@ -97,8 +101,8 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
 
 /// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT
 /// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
-/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then). Not of a connection
-/// with no packet number left, which can send no probe.
+/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then), not of a connection
+/// with no packet number left, which can send no probe; or the connection has been idle too long (RFC 9000 §10.1).
 #[verifier::opaque]
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
@@ -111,6 +115,7 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
         }
         ||| hs_pto_at(h, cfg, l, a, t)
         ||| hs_ack_by(h, cfg, l, a, t)
+        ||| idle_at(h, cfg, l, a, true) == Some(t)
     }
 }
 
@@ -184,9 +189,15 @@ pub open spec fn open_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool
     works_on(l.acts, n) || timed_later(h, cfg, l, n)
 }
 
-/// ... of the wait before the clock read `h[at]`, if the open connection outlived it: by the history as it was then, as `life_ok` asks.
+/// Or nothing that it had done or that had come before `h[at]` gives a reason why it should be over (`end_known`): a connection that is not
+/// open has one. So the wait counts whatever became of the connection: its client closed it later, or the history ends.
+pub open spec fn open_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    open_from(h, cfg, l, a.len() as int) || !end_known(h, cfg, l, a, at)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the connection was open then: by the history as it was then, as `life_ok` asks.
 pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
-    until_tick(l, at) matches Some(a) ==> open_from(h, cfg, l, a.len() as int) ==> rested_ok(h.take(at), cfg, l, a, until)
+    until_tick(l, at) matches Some(a) ==> open_then(h, cfg, l, a, at) ==> rested_ok(h.take(at), cfg, l, a, until)
 }
 
 /// The server never waited with one of them to do.

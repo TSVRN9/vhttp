@@ -322,7 +322,9 @@ proof fn lemma_done_found(r: Run, n: nat)
         pkt_of(r.t2, r.from, o_done(r)).counts,
 {
     let xs = packets(r, 12);
-    assert(xs.last() == pkt_of(r.t2, r.from, o_done(r)));
+    let x = pkt_of(r.t2, r.from, o_done(r));
+    assert(xs.last() == x && x.k is OneRtt && x.pn == 0);
+    assert(find_pkt(xs, PacketKind::OneRtt, 0) == Some(x));
     if n == 14 {
         let y = pkt_of(r.t3, r.from, o_resp(r));
         assert(packets(r, 14) == xs.push(y));
