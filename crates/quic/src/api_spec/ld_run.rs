@@ -562,7 +562,7 @@ pub broadcast proof fn lemma_grew_refl(a: LdRun)
 /// The steps of a poll for a datagram to send: numbers, packets sent, and room made for a probe
 /// (a packet given up, and the pump's step, by the peer's `mad`, that frees its record).
 pub open spec fn send_act(act: LdAct, mad: u64) -> bool {
-    act is Number || act is Sent || act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    act is Number || act is Sent || act is Evicted || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Those of the packets themselves.
@@ -570,9 +570,14 @@ pub open spec fn dry_act(act: LdAct) -> bool {
     act is Number || act is Sent
 }
 
-/// Those that make room for a probe.
+/// The packets' own, a packet given up, and the loss time set anew after it: nothing is reported.
+pub open spec fn mute_act(act: LdAct) -> bool {
+    dry_act(act) || act is Evicted || act is LossTime
+}
+
+/// Those that make room for a probe, and set the loss time anew once they did.
 pub open spec fn room_act(act: LdAct, mad: u64) -> bool {
-    act is Evicted || (act matches LdAct::Pump { mad: m, .. } && m == mad)
+    act is Evicted || act is LossTime || (act matches LdAct::Pump { mad: m, .. } && m == mad)
 }
 
 /// Every other call's: it numbers, sends and gives up no packet.
@@ -720,12 +725,12 @@ pub open spec fn ld_dry(o: LdRun, n: LdRun) -> bool {
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act)
 }
 
-/// ... or with packets given up, but no pump's step among them, so nothing reported.
+/// ... or with packets given up and the loss time set anew, but no pump's step among them, so nothing reported.
 #[verifier::opaque]
 pub open spec fn ld_unloaded(o: LdRun, n: LdRun) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
-    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> mute_act((#[trigger] n.steps[i]).act)
 }
 
 /// Nothing was reported from `o` to `n`.
@@ -747,9 +752,9 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
-        forall|mad: u64| room_act(act, mad) && crowded(o.now_state()) ==> #[trigger] ld_room(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
-        act is Evicted ==> ld_unloaded(o, o.then(act, to)),
+        mute_act(act) ==> ld_unloaded(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
         act is Limited ==> ld_marked(o, o.then(act, to)),
 {
@@ -799,6 +804,31 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
             assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
             assert(v > 0 ==> n.steps.subrange(0, m.steps.len() as int)[v - 1] == m.steps[v - 1]);
             assert(n.at(v) == m.at(v));
+        }
+    }
+}
+
+pub proof fn lemma_unloaded_refl(o: LdRun)
+    ensures
+        ld_unloaded(o, o),
+{
+    reveal(ld_unloaded);
+    lemma_grew_refl(o);
+}
+
+pub proof fn lemma_unloaded_chain(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        ld_unloaded(o, m),
+        ld_unloaded(m, n),
+    ensures
+        ld_unloaded(o, n),
+{
+    reveal(ld_unloaded);
+    reveal(LdRun::grew);
+    lemma_grew_trans(o, m, n);
+    assert forall|i: int| o.steps.len() <= i < n.steps.len() implies mute_act((#[trigger] n.steps[i]).act) by {
+        if i < m.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
         }
     }
 }

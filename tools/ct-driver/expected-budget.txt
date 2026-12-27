@@ -434,6 +434,7 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_one_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupported
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
+none quic::conn::rec_room::rs_relose Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
@@ -689,6 +690,7 @@ none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
 none quic::recovery::spaces::RecSpaces::discard_b Unsupported
 none quic::recovery::spaces::RecSpaces::evict_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
+none quic::recovery::spaces::RecSpaces::loss_time_peek_b Unsupported
 none quic::recovery::spaces::RecSpaces::mark_limited_b Unsupported
 none quic::recovery::spaces::RecSpaces::new_b Unsupported
 none quic::recovery::spaces::RecSpaces::on_ack_newly_b Unsupported

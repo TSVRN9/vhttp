@@ -23,21 +23,29 @@ pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
         } && stream_id == id && data.len() > 0)
 }
 
-/// Stream `id` has bytes that the client has yet to acknowledge.
-pub open spec fn busy(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
-    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len()
+/// The client's credit has no room for the next byte of stream `id`, or no full piece is left of the connection's (RFC 9000 §4.1).
+pub open spec fn unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    let ev = tls(h, cfg, l, a).1;
+    let (s, g) = (frames_out(h, a), frames_in(h, a));
+    may_send(ev, g, id) <= high(s, id) || may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR
+}
+
+/// Stream `id` has bytes that the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.
+/// Bytes never sent that have credit are the server's own to send, however many streams have them.
+pub open spec fn busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    airborne(h, a, id) || l.out.contains_key(id) && high(frames_out(h, a), id) < l.out[id].len() && unfunded(h, cfg, l, a, id)
 }
 
 /// Ten other streams have, `js`: as many as we keep bytes to send again for.
-pub open spec fn ten_busy(h: Seq<Ev>, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
+pub open spec fn ten_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64) -> bool {
     &&& js.len() >= quic::streams::BUFFERS && js.no_duplicates() && !js.contains(id)
-    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, l, a, #[trigger] js[i])
+    &&& forall|i: int| 0 <= i < js.len() ==> busy(h, cfg, l, a, #[trigger] js[i])
 }
 
 /// Ten streams have: there is no room for the bytes of another.
 #[verifier::opaque]
-pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, l, a, js, id)
+pub open spec fn all_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    exists|js: Seq<u64>, id: u64| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
 /// Request stream `id` is to be reset for what the client sent on it: its bytes, some of them read, end in a stream error and have no response; or
@@ -46,7 +54,7 @@ pub open spec fn all_busy(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
 pub open spec fn cut_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     !answered(h, cfg, l, a, id) && {
         ||| h3_read(a, id).0 > 0 && stream_error(h, a, id)
-        ||| !clogged(h, l, a) && !all_busy(h, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
+        ||| !clogged(h, l, a) && !all_busy(h, cfg, l, a) && (over_their_limit(h, cfg, l, a, id) || h3_read(a, id).0 > 0 && reset_by(frames_in(h, a), id))
     }
 }
 
@@ -61,8 +69,13 @@ pub open spec fn stuck(h: Seq<Ev>, l: Life, a: Seq<Act>, j: u64) -> bool {
     &&& exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, j, s, o)
 }
 
-/// What new bytes of stream `id` may yet wait for, by what is proved: always the client, whose acknowledgement (or our finding a loss) ends it.
-/// They are `kept_back`, as the statement has it. Or, more than it lets: a whole queue of the stream is out; or the connection's credit has no
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13
+//# A sender
+//# MAY wait for a short period of time to collect multiple frames before
+//# sending a packet that is not maximally packed, to avoid sending out
+//# large numbers of small packets.
+/// What new bytes of stream `id` may wait for (`able`): always the client, whose acknowledgement (or our finding a loss) ends it.
+/// They are `kept_back`; or a whole queue of the stream is out; or the connection's credit has no
 /// full piece left and a stream that has bytes to send is behind its own short pieces; or the control stream is behind its own, however much
 /// `l` writes on it later (a GOAWAY); or ten other streams have bytes the client has yet to acknowledge. A server with nothing in flight and
 /// none of the ten never waits.
@@ -72,15 +85,14 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     ||| exists|o: nat| #[trigger] queue_out(h, a, id, o)
     ||| id == 3 && exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, id, s, o)
     ||| may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
-    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, l, a, js, id)
+    ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
 /// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
-/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
-/// streams are not `all_busy`) for more request streams; and each byte of a
-/// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
+/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
+/// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
 /// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
@@ -94,10 +106,10 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
-    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
-    ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
+    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
+    ||| d is Stream
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
-    ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
+    ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
 

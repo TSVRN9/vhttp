@@ -248,7 +248,7 @@ pub proof fn lemma_set_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathI
         set_held(n, out2, got2),
 {
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted) by {
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> mute_act((#[trigger] n.steps[i]).act)) by {
         reveal(ld_dry);
         reveal(ld_unloaded);
     }
@@ -281,7 +281,7 @@ pub(super) proof fn lemma_packed_carry(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket
 {
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted) by {
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> mute_act((#[trigger] n.steps[i]).act)) by {
         reveal(ld_dry);
         reveal(ld_unloaded);
     }

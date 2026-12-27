@@ -330,6 +330,21 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //# frame, is sent until acknowledged or until all stream data is
 //# acknowledged by the peer (that is, either the "Reset Recvd" or
 //# "Data Recvd" state is reached on the sending part of the stream).
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server can send a complete
+//# response prior to the client sending an entire request if the response
+//# does not depend on any portion of the request that has not been sent
+//# and received.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# For malformed requests, a server MAY send an HTTP response indicating
+//# the error prior to closing or resetting the stream.
+/// The response to request `id` was written when no earlier clock read had shown a stream error in its bytes (`error_known`): we may let it
+/// finish.
+#[verifier::opaque]
+pub open spec fn replied_first(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && !error_known(h, a.take(i), id)
+}
+
 /// Stream `id` is owed a RESET_STREAM: we reset it, in packets all lost; or it has not sent its end, and the client asked us to
 /// stop, its request is one that ends in a stream error, it reset the request and there is no response to it, its SETTINGS
 /// allow no response, or the request came after our GOAWAY (which may wait to be sent).
@@ -337,7 +352,7 @@ pub open spec fn owes_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     &&& id % 4 == 0 && !all_through(h, a, id)
     &&& reset_by(frames_out(h, a), id) || !(exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)) && {
         ||| stopped_by(frames_in(h, a), id)
-        ||| rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))
+        ||| (rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))) && !replied_first(h, a, id)
         ||| reset_by(frames_in(h, a), id) && h3_read(a, id).0 > 0 && !answered(h, cfg, l, a, id)
         ||| over_their_limit(h, cfg, l, a, id) && !was_replied(a, id)
         ||| (turned_away(h, l, a, id) || turns_away(h, l, a, id)) && h3_read(a, id).0 > 0
@@ -401,6 +416,33 @@ pub open spec fn owes_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
     let n = our_seqs(kept_out(h, a), frames_in(h, a)).len();
     &&& n < their_tp(tls(h, cfg, l, a).1).active_connection_id_limit && n < quic::cid::ISSUE_CAP_ACTIVE
     &&& seqs_issued(kept_out(h, a)).len() < quic::cid::ISSUE_CAP_LIFETIME
+}
+
+/// The datagram of the last packet opened, as an index of `h`.
+pub open spec fn last_heard(a: Seq<Act>) -> Option<int>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else {
+        match a.last() {
+            Act::Opened { at, .. } => Some(at),
+            _ => last_heard(a.drop_last()),
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection ID
+//# MUST NOT be issued more than once on the same connection.
+/// Since the turn of the last packet opened, a turn's draw held 8 bytes for a connection ID that had been drawn for one before, or whose reset
+/// token such bytes have: a server may not issue it, and need not draw again before it hears from the client.
+#[verifier::opaque]
+pub open spec fn id_draw_repeated(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    last_heard(a) matches Some(at) && exists|q: int, c: int, p: Seq<u8>, y: Seq<u8>|
+        tick_of(h, at) <= q < h.len() && h[q] is Rand && (p == crate::io::first_of(h[q]->Rand_bytes) || p == crate::io::second_of(h[q]->Rand_bytes))
+            && 0 <= c < n_cands() && #[trigger] was_drawn(h, tick_of(h, q), Use::Id, y) && rfc_reset_token(cfg.reset_key, y)
+            == rfc_reset_token(cfg.reset_key, #[trigger] cand(p, c))
 }
 
 /// Act `n` opened a packet that challenges the address it came from with `x`, and no answer went there since.
@@ -510,7 +552,7 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
 /// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
 /// that takes long keeps no other from being made.
 pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> bool {
-    let c = streams_open(h, l, a, n);
+    let c = streams_open(h, cfg, l, a, n);
     &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
     &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
     &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
@@ -522,8 +564,8 @@ pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
 }
 
 /// How many of the first `n` request streams are not over.
-pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
-    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)).len()
+pub open spec fn streams_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, cfg, l, a, (4 * k) as u64)).len()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
@@ -536,12 +578,12 @@ pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
 //# terminal state.
 /// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
 /// acknowledged our end, or, of one we reset, the reset. (One we reset is not counted while bytes of another response wait to be sent: its
-/// own response may wait behind them, `clogged`.)
-pub open spec fn stream_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+/// own response may wait behind them, `clogged`, or behind ten busy streams, `all_busy`.)
+pub open spec fn stream_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
     &&& all_through(h, a, id)
-    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
+    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && !all_busy(h, cfg, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
         && stream_id == id)
 }
 
@@ -1223,12 +1265,31 @@ pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
     reset_by(g, id) && (id % 4 == 2 && critical(kind_of_bytes(bytes_in(g, id))) ==> reset_early(g, id))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its
+//# transport parameters (Section 18.2), the connection is silently
+//# closed and its state is discarded when it remains idle for longer
+//# than the minimum of the max_idle_timeout value advertised by both
+//# endpoints.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# An endpoint sends a CONNECTION_CLOSE frame (Section 19.19) to
+//# terminate the connection immediately.
+/// The connection is over, though no frame says so: it has been idle too long, or its handshake took too long (the times at which `gone_ok`
+/// lets its state go); or it has a reason to close that an RFC allows (`may_close`) and its address has no room for the CONNECTION_CLOSE
+/// (`may_answer`), so that nothing shows that it closed. Nothing more is due of it.
+#[verifier::opaque]
+pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    ||| idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
+    ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
+    ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a)
+}
+
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the
 /// history so far.
 pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
     let g = frames_in(h, a);
     let ev = tls(h, cfg, l, a).1;
-    let live = !ending(h, cfg, l, a) && !no_path(h, cfg, l, a);
+    let live = !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a);
     let up = live && hs_complete(h, cfg, l, a);
     match d {
         // it wakes in time
@@ -1278,7 +1339,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, cfg, a, seq),
-        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
+        Duty::NewId(n) => up && owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len() && !id_draw_repeated(h, cfg, a),
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
         Duty::StreamData(id, n) => up && owes_stream_data(h, cfg, a, id, n),
@@ -1297,6 +1358,11 @@ pub open spec fn puts_out(d: Duty) -> bool {
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
+/// We reset `id` before, or the client asked us to (§3.5), or its bytes end in a stream error: the reset waits for no other output.
+pub open spec fn stream_reset_due(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || stream_error(h, a, id)
+}
+
 /// Nothing but the server itself keeps it from doing `d`: the client's credit and the limits on sending leave room, and what sends a packet has
 /// a key and a number for it.
 pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
@@ -1308,7 +1374,10 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         // the window does not hold these back, nor a path too small a close (RFC 9000 §14.2)
         Duty::Close(_) => may_answer(h, cfg, l, a),
         Duty::Probe(..) => may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
-        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && kept_back(h, cfg, l, a, id)),
+        // a byte never sent may wait for what is on its way: `held_up`
+        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && held_up(h, cfg, l, a, id)),
+        // a request that the client reset, or whose response it does not allow, is looked at only when no output waits (`Duty::Reply`)
+        Duty::Reset(id) => may_go(h, cfg, l, a) && (stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, cfg, l, a)),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT delay transmission of a
         //# packet containing a PATH_RESPONSE frame unless constrained by

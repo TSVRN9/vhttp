@@ -16,7 +16,7 @@ verus! {
 
 /// A step of a poll for a datagram.
 pub open spec fn poll_act(act: LdAct) -> bool {
-    act is Number || act is Sent || makes_room(act) || act is Limited
+    act is Number || act is Sent || makes_room(act) || act is LossTime || act is Limited
 }
 
 /// From step `i` on the history went by polls alone, and they sent no stream data again that was reported acknowledged.
