@@ -1,5 +1,5 @@
-//! How far the silences go that `master::debt` and `owes_reset` allow (rows mm-ended-owes, mm-id-draw, mm-reset-late): the history next to
-//! each is still refused.
+//! How far the silences go that `master::debt` and `owes_reset` allow (`lapsed`, `id_draw_repeated`, `replied_first`): the history next to each
+//! is still refused.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
