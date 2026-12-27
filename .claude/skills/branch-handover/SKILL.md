@@ -73,6 +73,8 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - A container may restart in the middle of the long seed run of shell (about 33 minutes of Verus, then the replays), and `rlimit-seeds.sh` removes its logs as it is stopped. As soon as
   `target/rlimit-seeds/CRATE/logs.*/done` is there, keep them: `cp -al .../smt KEEP/smt`, `seed-0.json` and `seed-0.err` into `KEEP/out`, `done` into `KEEP`. Then
   `python3 -I tools/rlreplay.py --logs KEEP/smt --out KEEP/out --done KEEP/done --z3 Z3 --seeds 5` does the four seeds alone, and `tools/rlseeds.py` judges `KEEP/out/seed-[0-4].json`.
+- Kept logs are large (shell 11 GB, quic 4, quictls 3) and the disk is a fixed allowance: look at `df -h .` before ct-check. On a full disk it says "the eval/interp tests failed" (rustc stopped, not a test).
+  Where nothing may be deleted, `mv` the logs of a judged run to /dev/shm, but not beside a Verus run, which needs that memory.
 - `rlreplay: ... Z3 exited -9` is the kernel short of memory (`dmesg | grep -i killed`), not a failing fn: something else ran beside quic's Verus. The script would answer with four whole Verus
   runs; the kept logs, replayed alone, take half an hour.
 - While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
