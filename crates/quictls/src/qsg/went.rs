@@ -245,7 +245,7 @@ proof fn lemma_went_same(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 
 /// The slot's estimator is `p`'s alone, and the connection has a recovery.
 spec fn has_one(q: SpecQuicServer, p: PathId) -> bool {
-    q.h3s.conn.v_phase_spec() is Open ==> q.h3s.conn.rs is Some && homed(q.h3s.conn.ld, path_slot(p))
+    q.h3s.conn.rs is Some && homed(q.h3s.conn.ld, path_slot(p))
 }
 
 /// TLS's steps and the glue's.
@@ -256,10 +256,8 @@ proof fn lemma_one_fed(a: SpecQuicServer, b: SpecQuicServer, p: PathId)
     ensures
         has_one(b, p),
 {
-    if b.h3s.conn.v_phase_spec() is Open {
-        reveal(quic::api_spec::conn_on::conn_on);
-        lemma_homed_shed(a.h3s.conn.ld, b.h3s.conn.ld, path_slot(p));
-    }
+    reveal(quic::api_spec::conn_on::conn_on);
+    lemma_homed_shed(a.h3s.conn.ld, b.h3s.conn.ld, path_slot(p));
 }
 
 #[verifier::spinoff_prover]
@@ -274,13 +272,7 @@ proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
     reveal(h3s_step_receive_kp);
     let rx = rx_of_kp(c0, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0;
     let c1 = choose|c1: SpecConn| #[trigger] quic::api_spec::pipe_step::pipe_mid(c0, rx, d, path, now, rand, c1, c2);
-    if c2.v_phase_spec() is Open {
-        lemma_unfold_v_phase_spec(c1);
-        lemma_unfold_v_phase_spec(c2);
-        lemma_unfold_v_phase_spec(c0);
-        quic::api_spec::conn_on::lemma_timed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-        lemma_homed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    }
+    lemma_homed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
 }
 
 #[verifier::spinoff_prover]
@@ -294,8 +286,7 @@ proof fn lemma_one_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
     let (c0, c1) = (a.h3s.conn, b.h3s.conn);
     reveal(h3s_step_refeed_kp);
     let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
-    if c1 != c0 && c1.v_phase_spec() is Open {
-        quic::api_spec::conn_on::lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+    if c1 != c0 {
         lemma_homed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
     }
 }
@@ -342,6 +333,7 @@ pub proof fn lemma_went_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         heard_on(old, new, now),
         reset_right(old, new),
         lone(old, path) ==> lone(new, path),
+        old.h3s.conn.v_phase_spec() is Open && lone(old, path) ==> homed(new.h3s.conn.ld, path_slot(path)),
 {
     lemma_ran_receive(old, d, path, now, r, new, ev);
     lemma_went_ran(old, new, now);
@@ -349,6 +341,11 @@ pub proof fn lemma_went_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         lemma_ran_paired(old.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now));
     }
     if lone(old, path) {
+        assert(new.stash matches Some((_, x)) ==> x == path) by {
+            reveal(receive_step);
+        }
+    }
+    if lone(old, path) && old.h3s.conn.v_phase_spec() is Open {
         assert(exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
             s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c)) by {
             reveal(receive_step);

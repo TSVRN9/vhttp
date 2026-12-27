@@ -431,8 +431,30 @@ proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         }
         if fed_h && fed_i {
             assert(ok1 && v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_phase_spec() is Open) by { reveal(qs_ensures_feed); }
+            assert(unfed(v0.log, v.log) ==> unfed(v0.log, v1.log) && unfed(v1.log, v.log)) by {
+                reveal(qs_ensures_feed);
+                lemma_none_between(v0.log, v1.log, v.log, r.tls);
+            }
         }
         reveal(tls_told);
+    }
+}
+
+/// Two parts that call TLS in all not once do not each.
+proof fn lemma_none_between(a: Seq<crate::glue::TlsCall>, b: Seq<crate::glue::TlsCall>, c: Seq<crate::glue::TlsCall>, rt: Seq<u8>)
+    requires
+        log_by(a, b, None, rt),
+        log_by(b, c, None, rt),
+    ensures
+        unfed(a, c) ==> unfed(a, b) && unfed(b, c),
+{
+    reveal(log_by);
+    reveal(crate::api_spec::qs_held::log_ext);
+    reveal(unfed);
+    if unfed(a, c) {
+        assert forall|i: int| a.len() <= i < b.len() implies !((#[trigger] b[i]) is Fed) by {
+            assert(c[i] == b[i]);
+        }
     }
 }
 
@@ -508,6 +530,7 @@ proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicSer
         cont ==> va == v0,
         !cont ==> vb == va,
         va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
+        uncalled(v0, va),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
         va.h3s.conn.now == v0.h3s.conn.now,
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> !(v0.level is Initial) && allowed_qs_superseded_err(v0) && va.h3s.conn.v_close_spec()
@@ -812,6 +835,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_core_ok(final(self).view()),
+            uncalled(old(self).view(), final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),

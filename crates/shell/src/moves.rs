@@ -1031,7 +1031,7 @@ pub open spec fn all_move(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 }
 
 /// No turn has the clock's last value for its time: no read is it (`clock_ok`), and a turn's time is one that was read.
-proof fn lemma_clock_ends(h: Seq<Ev>, at: int)
+pub proof fn lemma_clock_ends(h: Seq<Ev>, at: int)
     requires
         one_clock(h),
         0 <= at < h.len(),

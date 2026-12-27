@@ -54,8 +54,8 @@ pub open spec fn close_logged(c: SpecConn) -> bool {
 /// that began here ends later than `now` (an end past the clock's range stands at `u64::MAX`), and a close counted as sent is in the log.
 #[verifier::opaque]
 pub open spec fn conn_shut(a: SpecConn, b: SpecConn, now: u64) -> bool {
-    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now)
-    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now))
+    &&& shut_went(a.v_phase_spec(), a.lc.lc.deadline_spec(), a.now, a.v_pto_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), b.now, b.v_pto_spec())
+    &&& a.v_phase_spec() is Open ==> shut_now(a.v_phase_spec(), b.v_phase_spec(), b.lc.lc.deadline_spec(), clamped(now, a.now), b.v_pto_spec())
     // The clock is never ahead of the calls' times.
     &&& !(b.v_phase_spec() is Closed) ==> b.now <= clamped(now, a.now)
     &&& close_logged(a) ==> close_logged(b)
@@ -81,6 +81,7 @@ pub proof fn lemma_shut_same(a: SpecConn, b: SpecConn, now: u64)
         b.lc.lc == a.lc.lc,
         b.now == a.now,
         b.v_out_log() == a.v_out_log(),
+        a.v_phase_spec() is Closing || a.v_phase_spec() is Draining ==> b.v_pto_spec() <= a.v_pto_spec(),
     ensures
         conn_shut(a, b, now),
 {
@@ -110,6 +111,7 @@ proof fn lemma_shut_then(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
 /// A step that leaves the closing state as it is, first.
 proof fn lemma_shut_calm(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
     requires
+        a.v_phase_spec() is Open,
         b.lc.lc == a.lc.lc,
         b.now == clamped(now, a.now),
         c.now == b.now,
@@ -618,6 +620,32 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         let (id, data, fin, e, x) = choose|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
             send_body_step(old, id, data, fin, new, e, x);
         lemma_issues_body(old, id, data, fin, new, e, x);
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
+    }
+}
+
+/// The calls that read no clock leave an open connection open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        still_call(old, new),
+    ensures
+        old.h3s.conn.v_phase_spec() is Open ==> new.h3s.conn.v_phase_spec() is Open,
+{
+    let (a, b) = (old.h3s.conn, new.h3s.conn);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
+    if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
+        reveal(h3s_step_shutdown);
+    } else if exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) {
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    } else {
         reveal(send_body_step);
         reveal(h3s_step_send_body);
     }
