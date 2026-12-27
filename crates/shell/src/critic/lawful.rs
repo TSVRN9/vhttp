@@ -514,6 +514,60 @@ pub proof fn lemma_left_unanswered_rejects(h: Seq<Ev>, a: Seq<Act>, n: int, i: i
     assert(moves_off(h, b, m, x));
 }
 
+/// MM-210 (fixed), which was too strict: a packet from the client's new address has a frame in error, so the server closes for it and never
+/// follows the client there: its close goes where the connection was. The clause had every close go to `current_path`, the new address. RFC 9000
+/// §9.3 has a server move "if the recipient permits the migration", and one that closes need process no frame more (§10.2.1).
+pub proof fn lemma_close_unfollowed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        x matches Act::Opened { p, .. } && p.kind is OneRtt && !probing(p.frames) && largest_opened(a.push(x), p.kind) == Some(p.pn),
+        a.len() > 0 && ev_peer(h[x->Opened_at]) != current_path(h, cfg, l, a),
+    ensures
+        shut_since(a.push(x)),
+        current_path(h, cfg, l, a) != current_path(h, cfg, l, a.push(x)),
+{
+    let b = a.push(x);
+    assert(b.last() == x && b.drop_last() =~= a);
+    assert(quits(b, a.len() as int) && b[a.len() as int] is Opened);
+    reveal(shut_since);
+}
+
+/// ... and so was this server: it ended a connection of itself, held the close back for a client that moved and was sent all it may be until it
+/// answers (§8.1), and gave the new address up (§9.3.2): the close goes to `to`, where the client showed that it is.
+pub proof fn lemma_close_back_rejects(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, to: Addr)
+    requires
+        proven(h, a, to),
+        out_at(h, a, i, d, on_path(h, a)),
+    ensures
+        waited_out(h, a, to),
+{
+    reveal(waited_out);
+}
+
+/// The breach: a connection that has not ended since any packet came, and waits for no answer, closes to another address than the client's.
+pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, m: int, i: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        0 <= i < ps.len() && !probing(ps[i].frames),
+        0 <= m < a.len() && !quits(a, m),
+        forall|n: int| m < n < a.len() ==> !((#[trigger] a[n]) is Opened) && !(a[n] is Refused),
+        forall|n: int, d: Seq<u8>| !(#[trigger] out_at(h, a, n, d, on_path(h, a))),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+    assert(!shut_since(a)) by {
+        reveal(shut_since);
+        if shut_since(a) {
+            let n = choose|n: int| 0 <= n < a.len() && quits(a, n) && ((#[trigger] a[n]) is Opened || a[n] is Refused);
+            assert(n <= m);
+            assert(quits(a, m));
+        }
+    }
+    assert(!waited_out(h, a, ev_peer(h[at]))) by {
+        reveal(waited_out);
+    }
+    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, i);
+}
+
 /// The breach: the new address did not answer in time, and the connection does something else, `y`, than leave it, say send there.
 pub proof fn lemma_stays_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires

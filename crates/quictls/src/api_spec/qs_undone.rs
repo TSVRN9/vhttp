@@ -117,8 +117,6 @@ pub proof fn lemma_log_answers(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<Tl
     ensures
         forall|i: int| 0 <= i < log[n]->Got_p.frames.len() ==> !(#[trigger] log[n]->Got_p.frames[i] is PathResponse),
 {
-    hide(tls_fold);
-    hide(unprotected_at);
     let a = log.take(n);
     if let TlsCall::Got { d, off, gen, seen, p } = log[n] {
         assert(got_ok(cfg, tp, a, d, off, gen, seen, p)) by {

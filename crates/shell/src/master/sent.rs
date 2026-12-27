@@ -514,7 +514,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# packets to the new peer address and MUST initiate path validation
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
-    &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    // which a connection that ends does not wait for: its close may go where it was (`shut_since`, `waited_out`)
+    &&& to == current_path(h, cfg, l, a) || (forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)) || only_closes(ps) && (shut_since(
+        a,
+    ) || waited_out(h, a, to))
     &&& amp_ok(h, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight

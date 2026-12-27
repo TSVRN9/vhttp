@@ -480,6 +480,8 @@ pub mod pathed_probe;
 #[cfg(verus_keep_ghost)]
 pub mod sent_on;
 #[cfg(verus_keep_ghost)]
+pub mod shut_on;
+#[cfg(verus_keep_ghost)]
 pub mod pathed_burst;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

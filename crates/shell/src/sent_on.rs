@@ -1,6 +1,6 @@
 //! Where a connection sends: each datagram of a life goes to the address its acts name (`on_path`), or only probes another path, or only closes
-//! the connection (RFC 9000 §9.3). It is of every life of the run, of one address or more.
-//! The close of a connection that is open no more is left apart: see `mm-rec-paths` in docs/carryovers.tsv.
+//! the connection, which the client's packets may have ended since, or which may have given up the wait for an answer from where it was (RFC 9000
+//! §9.3, §9.3.2, §10.2.1; `shut_on`). It is of every life of the run, of one address or more.
 
 use vstd::prelude::*;
 
@@ -30,11 +30,6 @@ use quictls::qsg::sends::lemma_sent_transmit;
 
 verus! {
 
-/// Every frame is a CONNECTION_CLOSE.
-pub open spec fn closes_only(ps: Seq<SpecOutPacket>) -> bool {
-    forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> (#[trigger] ps[i].frames[j]) is ConnectionClose
-}
-
 /// Every packet is a probing one (§9.1).
 pub open spec fn probes_only(ps: Seq<SpecOutPacket>) -> bool {
     forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
@@ -43,16 +38,22 @@ pub open spec fn probes_only(ps: Seq<SpecOutPacket>) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# If the recipient permits the migration, it MUST send subsequent
 //# packets to the new peer address
-/// The datagram of the act `x` after `a` goes where the acts have the connection, or only probes another path, or only closes.
+/// The datagram to `to` after the acts `a` goes where they have the connection, or only probes another path, or only closes a connection that may
+/// have ended there.
+pub open spec fn goes_right(h: Seq<Ev>, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
+    to == on_path(h, a) || probes_only(ps) || only_closes(ps) && (shut_since(a) || waited_out(h, a, to))
+}
+
+/// The datagram of the act `x` after `a`.
 #[verifier::opaque]
 pub open spec fn sent_on(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
-    x matches Act::Sent { at, ps, .. } ==> ev_peer(h[at]) == on_path(h, a) || probes_only(ps) || closes_only(ps)
+    x matches Act::Sent { at, ps, .. } ==> goes_right(h, a, ev_peer(h[at]), ps)
 }
 
 /// The same of the send of `h[at]`.
 #[verifier::opaque]
 pub open spec fn went_on(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    ev_peer(h[at]) == on_path(h, a) || probes_only(ps) || closes_only(ps)
+    goes_right(h, a, ev_peer(h[at]), ps)
 }
 
 /// Every act of `f`.
@@ -61,9 +62,9 @@ pub open spec fn all_on(h: Seq<Ev>, f: Seq<Act>) -> bool {
     forall|n: int| 0 <= n < f.len() ==> sent_on(h, f.take(n), #[trigger] f[n])
 }
 
-/// The act `y` is no send, or one that is right wherever the connection is on `x`; with `on` false it is right wherever it is.
+/// The act `y` is no send, or one from a connection on `x`: to there, or one that only probes; and one that only closes, if it was not open (`on`).
 pub open spec fn on_at(h: Seq<Ev>, on: bool, x: Addr, y: Act) -> bool {
-    y matches Act::Sent { at, ps, .. } ==> closes_only(ps) || on && (ev_peer(h[at]) == x || probes_only(ps))
+    y matches Act::Sent { at, ps, .. } ==> (on || only_closes(ps)) && (ev_peer(h[at]) == x || probes_only(ps))
 }
 
 // =====================================================================================================================
@@ -72,7 +73,7 @@ pub open spec fn on_at(h: Seq<Ev>, on: bool, x: Addr, y: Act) -> bool {
 
 /// The datagram `d` of a transmit of the slot `s`, to `to`.
 pub open spec fn dgram_on(s: SpecSlot, to: Addr, d: SpecOutDatagram) -> bool {
-    closes_only(d.packets) || s.q.h3s.conn.v_phase_spec() is Open && (to == s.addrs[road_id(s.q)] || probes_only(d.packets))
+    (s.q.h3s.conn.v_phase_spec() is Open || only_closes(d.packets)) && (to == s.addrs[road_id(s.q)] || probes_only(d.packets))
 }
 
 /// The first `i` datagrams of the chain.
@@ -84,7 +85,7 @@ proof fn lemma_chain_on(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<
         forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),
     ensures
         road_id(chain[i]) == road_id(s0.q),
-        chain[i].h3s.conn.v_phase_spec() is Open ==> s0.q.h3s.conn.v_phase_spec() is Open,
+        s0.q.h3s.conn.v_phase_spec() is Open || !(chain[i].h3s.conn.v_phase_spec() is Open),
         chain[i].h3s.conn.v_out_log().len() == s0.q.h3s.conn.v_out_log().len() + i,
         forall|r: int| 0 <= r < i ==> dgram_on(s0, ev_peer(h[n0 + r]), #[trigger] chain[i].h3s.conn.v_out_log()[s0.q.h3s.conn.v_out_log().len() + r]),
     decreases i,
@@ -104,8 +105,9 @@ proof fn lemma_chain_on(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<
         assert(dgram_on(s0, ev_peer(e), d)) by {
             if !(a.h3s.conn.v_phase_spec() is Open) {
                 assert(quic::conn::only_close(d));
-                assert(closes_only(d.packets));
-            } else if d.path != road_id(a) {
+                assert(only_closes(d.packets));
+            }
+            if d.path != road_id(a) {
                 assert forall|j: int| 0 <= j < d.packets.len() implies probing((#[trigger] d.packets[j]).frames) by {
                     assert(quic::api_spec::conn_paths::frames_probe(d.packets[j].frames));
                 }
@@ -192,13 +194,19 @@ pub open spec fn tx_act(h: Seq<Ev>, on: bool, x: Addr, y: Act) -> bool {
     !(y is Opened) && !is_silent(y) && on_at(h, on, x, y)
 }
 
+/// The acts `b` have the connection on `x`, or it is not open and may be there still.
+pub open spec fn may_be_on(h: Seq<Ev>, b: Seq<Act>, on: bool, x: Addr) -> bool {
+    ||| !on && shut_since(b)
+    ||| b.len() > 0 && (on_path(h, b) == x || !on && waited_out(h, b, x))
+}
+
 #[verifier::spinoff_prover]
-proof fn lemma_all_sent(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, on: bool)
+proof fn lemma_all_sent(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, on: bool, x: Addr)
     requires
         all_on(h, b),
-        on ==> b.len() > 0,
+        may_be_on(h, b, on, x),
         b.len() <= g.len() && g.take(b.len() as int) == b,
-        forall|i: int| b.len() <= i < g.len() ==> tx_act(h, on, on_path(h, b), #[trigger] g[i]),
+        forall|i: int| b.len() <= i < g.len() ==> tx_act(h, on, x, #[trigger] g[i]) && (on || g[i] is Sent),
     ensures
         all_on(h, g),
 {
@@ -209,13 +217,25 @@ proof fn lemma_all_sent(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, on: bool)
         if n < m {
             assert(g[n] == b[n]);
             assert(g.take(n) =~= b.take(n));
-        } else if on {
+        } else {
             let a = g.take(n);
-            assert forall|i: int| m <= i < a.len() implies !is_silent(#[trigger] a[i]) && !(a[i] is Opened) by {
+            assert forall|i: int| m <= i < a.len() implies tx_act(h, on, x, #[trigger] a[i]) && (on || a[i] is Sent) by {
                 assert(a[i] == g[i]);
             }
-            lemma_still(h, a, m);
             assert(a.take(m) =~= b);
+            assert(b.is_prefix_of(a));
+            assert(tx_act(h, on, x, g[n]));
+            if !on && shut_since(b) {
+                crate::shut_on::lemma_shut_more(b, a);
+            } else {
+                assert forall|i: int| m <= i < a.len() implies !is_silent(#[trigger] a[i]) && !(a[i] is Opened) by {
+                    assert(tx_act(h, on, x, a[i]));
+                }
+                lemma_still(h, a, m);
+                if on_path(h, b) != x {
+                    crate::shut_on::lemma_out_more(h, b, a, x);
+                }
+            }
         }
     }
 }
@@ -384,7 +404,7 @@ proof fn lemma_tx_puts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         u is Transmit,
         tx_facts(h, old, u, new, w, w2),
         on == (old.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open),
-        on ==> x == road(old, u->Transmit_slot),
+        x == road(old, u->Transmit_slot),
     ensures
         puts_all(w2.ls[w.who[u->Transmit_slot]].acts.skip(w.ls[w.who[u->Transmit_slot]].acts.len() as int), |y: Act| tx_act(h, on, x, y)),
 {
@@ -406,13 +426,88 @@ proof fn lemma_tx_puts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
     }
 }
 
+/// ... each of them a send.
+#[verifier::spinoff_prover]
+proof fn lemma_tx_sends(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
+    requires
+        u is Transmit,
+        tx_facts(h, old, u, new, w, w2),
+    ensures
+        ({
+            let c = u->Transmit_slot;
+            let xs = w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int);
+            &&& w.who.contains_key(c)
+            &&& forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Sent && on_at(h, old.slots[c].q.h3s.conn.v_phase_spec() is Open, road(old, c), xs[i])
+        }),
+{
+    hide(sent_ok);
+    hide(sent_acts);
+    hide(on_at);
+    reveal(tx_facts);
+    let c = u->Transmit_slot;
+    lemma_acts_on(old, c, u->Transmit_now, new, crate::sealed::unit_gens(old, c, u->Transmit_now, new), h);
+}
+
+/// The acts of a transmit after which the connection is open no more are its sends alone.
+#[verifier::spinoff_prover]
+pub proof fn lemma_tx_plain(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+    requires
+        u is Transmit,
+        tx_facts(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w2.who.contains_key(u->Transmit_slot),
+        !(new.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open),
+    ensures
+        ({
+            let c = u->Transmit_slot;
+            let (b, g) = (fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]]);
+            &&& w2.who[c] == w.who[c]
+            &&& b.is_prefix_of(g)
+            &&& forall|i: int| b.len() <= i < g.len() ==> (#[trigger] g[i]) is Sent && on_at(h, old.slots[c].q.h3s.conn.v_phase_spec() is Open, road(old, c), g[i])
+        }),
+{
+    hide(on_at);
+    let c = u->Transmit_slot;
+    let j = w.who[c];
+    let on = old.slots[c].q.h3s.conn.v_phase_spec() is Open;
+    lemma_tx_sends(h, old, u, new, w, w2);
+    assert(unit_at(h, old, u, new, w, w2)) by {
+        reveal(tx_facts);
+    }
+    crate::shut_on::lemma_put_one(h, old, u, new, w, w2, fs, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_put_sent(h, fs[j], xs, on, road(old, c));
+}
+
+proof fn lemma_put_sent(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, on: bool, x: Addr)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] xs[i] is Sent && on_at(h, on, x, xs[i]),
+    ensures
+        b.is_prefix_of(put_all(b, xs)),
+        forall|i: int| b.len() <= i < put_all(b, xs).len() ==> (#[trigger] put_all(b, xs)[i]) is Sent && on_at(h, on, x, put_all(b, xs)[i]),
+{
+    hide(on_at);
+    assert forall|i: int| 0 <= i < xs.len() implies !is_rec(#[trigger] xs[i]) by {
+        assert(xs[i] is Sent);
+    }
+    crate::home_end::lemma_put_all_at(b, xs);
+    let g = put_all(b, xs);
+    assert forall|i: int| b.len() <= i < g.len() implies (#[trigger] g[i]) is Sent && on_at(h, on, x, g[i]) by {
+        assert(blank(g[b.len() + (i - b.len())]) == blank(xs[i - b.len()]));
+        assert(xs[i - b.len()] is Sent && on_at(h, on, x, xs[i - b.len()]));
+    }
+}
+
 /// The transmit of its own slot.
 #[verifier::spinoff_prover]
 proof fn lemma_own_next(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         u is Transmit,
         tx_facts(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w2.who.contains_key(u->Transmit_slot),
         paths_named(h, old, w, fs),
+        crate::shut_on::all_shut(h, old, w, fs),
         all_on(h, fs[w.who[u->Transmit_slot]]),
     ensures
         all_on(h, whole_next(old, u, new, w, w2, fs)[w.who[u->Transmit_slot]]),
@@ -421,24 +516,42 @@ proof fn lemma_own_next(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
     let j = w.who[c];
     let b = fs[j];
     let on = old.slots[c].q.h3s.conn.v_phase_spec() is Open;
-    let x = on_path(h, b);
-    assert(unit_at(h, old, u, new, w, w2) && w.who.contains_key(c) && 0 <= j < w.ls.len() && w2.ls.len() == w.ls.len()) by {
+    let x = road(old, c);
+    assert(unit_at(h, old, u, new, w, w2) && w.who.contains_key(c) && 0 <= j < w.ls.len() && w2.ls.len() == w.ls.len() && sent_ok(old, c, u->Transmit_now, new)) by {
         reveal(tx_facts);
     }
-    assert(on ==> b.len() > 0 && x == road(old, c)) by {
+    assert(may_be_on(h, b, on, x)) by {
         reveal(paths_named);
+        reveal(crate::shut_on::all_shut);
     }
-    let q = |y: Act| tx_act(h, on, x, y);
-    lemma_tx_puts(h, old, u, new, w, w2, on, x);
-    lemma_gained(h, old, u, new, w, w2, fs, j, q);
     let g = whole_next(old, u, new, w, w2, fs)[j];
-    assert(b.len() <= g.len() && g.take(b.len() as int) == b && forall|i: int| b.len() <= i < g.len() ==> q(#[trigger] g[i])) by {
-        reveal(goes_on);
+    if new.slots[c].q.h3s.conn.v_phase_spec() is Open {
+        assert(on) by {
+            lemma_sends_open(old, c, u->Transmit_now, new);
+        }
+        let q = |y: Act| tx_act(h, on, x, y);
+        lemma_tx_puts(h, old, u, new, w, w2, on, x);
+        lemma_gained(h, old, u, new, w, w2, fs, j, q);
+        assert(b.len() <= g.len() && g.take(b.len() as int) == b && forall|i: int| b.len() <= i < g.len() ==> q(#[trigger] g[i])) by {
+            reveal(goes_on);
+        }
+        assert forall|i: int| b.len() <= i < g.len() implies tx_act(h, on, x, #[trigger] g[i]) && (on || g[i] is Sent) by {
+            assert(q(g[i]));
+        }
+    } else {
+        lemma_tx_plain(h, old, u, new, w, w2, fs);
     }
-    assert forall|i: int| b.len() <= i < g.len() implies tx_act(h, on, x, #[trigger] g[i]) by {
-        assert(q(g[i]));
-    }
-    lemma_all_sent(h, b, g, on);
+    lemma_all_sent(h, b, g, on, x);
+}
+
+proof fn lemma_sends_open(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+{
+    let ps = crate::proved_sent::lemma_unit_vals(old, c, now, new);
 }
 
 /// ... at its place in the run.
@@ -461,15 +574,17 @@ proof fn lemma_own_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     lemma_led_acts(run, units, i);
     lemma_whole_next(run, units, i);
     lemma_paths_named(h, cfg, run, units, i);
+    crate::shut_on::lemma_all_shut(h, cfg, run, units, i);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     lemma_tx_acts(run[i], units[i], run[i + 1], w, w2, h);
     assert(0 <= j < w.ls.len()) by {
         reveal(tx_facts);
     }
+    crate::home_end::lemma_transmit_acts(h, cfg, run, units, i, j);
     lemma_own_next(h, run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i));
 }
 
-proof fn lemma_led_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_led_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i,
     ensures

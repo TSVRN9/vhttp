@@ -207,7 +207,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 | MC-2 a free first view | no view appears; Version Negotiation is owed (`received_ok`) |
 | MC-3, MC-6 clocks | `clock_ok`: one clock, monotone, and every time in the history is its turn's |
 | MC-4 every Initial refused | `opens_conn`: one that opens is accepted unless `MAX_CONNS` or `RETRY_THRESHOLD` is reached |
-| MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; only probes elsewhere than the newest path |
+| MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; elsewhere than the newest path only probes, and the close of a connection that ended before it followed |
 | MC-7 the size of the cost bound | `x_turn` is as it was; costcid and costtls lower its constants |
 | MC-8 a new run each turn | the run and the lives are the server's own ghost (`Server::story`), ending at its own state, and each call's are the last one's and more (`goes_on`, with `grows`; shell/story.rs). Of the lives it has what `accounted` has; the finished theorem asks `accounts` of them |
 | MC-9 constant randomness | `fresh_ok`, `tls_rand`, `rand_apart` |
@@ -393,6 +393,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-174 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
 | MM-175 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
 | MM-210 a connection was back at its last validated address by the clock alone, so one that went back by its own timer, later, was refused, and so was all it did in between | `Act::Lapsed` says when a validation was given up (`lapse_ok`, RFC 9000 §8.2.4); right after it the connection leaves the path or ends (`left_stranded`, §9.3.2 MUST), to the address validated last (`back_to`); it wakes for it (`lapse_by`) |
+| MM-210 a close had to go to the client's newest address, also where the packet from there ended the connection, or where the server had given that address up while the close waited | `sent_allowed`: a datagram of closes alone may go elsewhere if `shut_since` (RFC 9000 §9.3, §10.2.1) or `waited_out` (§9.3.2) |
 | MM-176 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |
 | MM-177 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
 | MM-178 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |

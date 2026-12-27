@@ -92,6 +92,35 @@ pub open spec fn path_back(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     may_leave(h, a) && to != on_path(h, a) && back_to(h, a, to)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint that is closing is not required to process any received
+//# frame.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# While in the closing state, an endpoint could receive packets from a
+//# new source address, possibly indicating a connection migration; see
+//# Section 9.  An endpoint in the closing state MUST either discard
+//# packets received from an unvalidated address or limit the cumulative
+//# size of packets it sends to an unvalidated address to three times the
+//# size of packets it receives from that address.
+/// Since some datagram came, the connection only closes: that one, or one after it, may have ended it, and the server need not follow the
+/// client from then on. (Where else the close may go is as ever an address the client used, within `amp_ok`.)
+#[verifier::opaque]
+pub open spec fn shut_since(a: Seq<Act>) -> bool {
+    exists|n: int| 0 <= n < a.len() && quits(a, n) && ((#[trigger] a[n]) is Opened || a[n] is Refused)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// The server waits for an answer from where the connection is, and the client showed that it is at `to`: a connection that ended itself, whose
+/// close waits still (for `amp_ok`, say), may give that validation up and go back to `to`. No act tells of it, since `Act::Lapsed` and `Act::Path`
+/// are of a connection that goes on; and no time is asked, since the timer of a validation is a SHOULD (§8.2.4, quoted at `lapse_ok`).
+#[verifier::opaque]
+pub open spec fn waited_out(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    proven(h, a, to) && exists|i: int, d: Seq<u8>| #[trigger] out_at(h, a, i, d, on_path(h, a))
+}
+
 /// The last act gave up the validation of the address the connection is on, and it has to leave: the address was not validated before, or
 /// was found to carry no QUIC packet (`small_sure`).
 #[verifier::opaque]

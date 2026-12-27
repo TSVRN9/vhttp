@@ -236,7 +236,7 @@ proof fn lemma_chain_still(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
     }
 }
 
-proof fn lemma_sends_still(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+pub proof fn lemma_sends_still(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
     ensures
@@ -251,10 +251,9 @@ proof fn lemma_sends_still(old: SpecServer, c: ConnId, now: u64, new: SpecServer
 }
 
 /// The shell's own calls.
-proof fn lemma_calls_still(a: SpecSlot, b: SpecSlot)
+pub proof fn lemma_calls_still(a: SpecSlot, b: SpecSlot)
     requires
         b.addrs == a.addrs,
-        b.q.h3s.conn.v_phase_spec() is Open,
         shell_moved(a.q, b.q) || exists|end: bool, now: u64| #[trigger] part_step(a.q, end, now, b.q),
     ensures
         stays_on(a, b),
@@ -268,7 +267,7 @@ proof fn lemma_calls_still(a: SpecSlot, b: SpecSlot)
 }
 
 /// A datagram that is none of the slot's own, or resets it.
-proof fn lemma_dgram_still(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+pub proof fn lemma_dgram_still(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
         !(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)),
@@ -388,7 +387,7 @@ pub proof fn lemma_road_still(old: SpecServer, u: Unit, new: SpecServer, c: Conn
 // =====================================================================================================================
 
 /// A path that the connection holds is one the slot has the address of.
-proof fn lemma_held(s: SpecServer, c: ConnId)
+pub proof fn lemma_held(s: SpecServer, c: ConnId)
     requires
         slots_on_paths(s),
         s.slots.contains_key(c),
@@ -555,7 +554,7 @@ proof fn lemma_addr_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q
     }
 }
 
-proof fn lemma_plains_none(a: Seq<Act>, n: int)
+pub proof fn lemma_plains_none(a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
         forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
@@ -675,7 +674,7 @@ proof fn lemma_on_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
 }
 
 /// Stripped of what `woven.rs` put in, a life that begins with none of it begins as it did.
-proof fn lemma_strip_first(a: Seq<Act>)
+pub proof fn lemma_strip_first(a: Seq<Act>)
     requires
         starts(a),
     ensures

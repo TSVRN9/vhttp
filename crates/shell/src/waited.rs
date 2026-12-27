@@ -316,7 +316,7 @@ proof fn lemma_dgram_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -
 
 /// What it does to the connection of a slot that was there.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (Option<PathId>, nat))
+pub proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (Option<PathId>, nat))
     requires
         unit_ok(old, u, new),
         u matches Unit::Transmit { slot, .. } ==> slot != c,

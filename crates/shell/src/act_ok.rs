@@ -45,7 +45,7 @@ use crate::home_fits::{none_kept, weighs_any};
 use crate::went_back_run::{all_back, lemma_not_stranded, lemma_path_after, lemma_whole_back};
 use crate::lapsed_run::{all_lapsed, lemma_all_lapse, lemma_whole_lapsed, waited_enough};
 use crate::pathed_burst::{act_bursts, all_bursts, bursts_at};
-use crate::sent_on::{all_on, closes_only, probes_only, sent_on, went_on};
+use crate::sent_on::{all_on, goes_right, probes_only, sent_on, went_on};
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -157,8 +157,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         // mm-persist-all
         weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
     } else {
-        // carryover mm-rec-paths: of the path, only where the close of a connection goes is not proved (`sent_on::all_on` has the rest)
-        &&& closes_only(ps) ==> to == current_path(h, cfg, l, a) || probes_only(ps)
+        // carryover mm-rec-paths: where it goes is proved (`sent_on::all_on`)
         &&& weighs_any(h, at, ps) ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(
             h,
             a,
@@ -890,7 +889,9 @@ proof fn lemma_plain_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 #[verifier::opaque]
 spec fn window_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
-    &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    &&& to == current_path(h, cfg, l, a) || (forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)) || only_closes(ps) && (shut_since(
+        a,
+    ) || waited_out(h, a, to))
     &&& weighs_any(h, at, ps) ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0
         && can_probe(ps)
     &&& weighs_any(h, at, ps) ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)

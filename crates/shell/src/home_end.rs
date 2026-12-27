@@ -89,7 +89,7 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// What `put_all` puts where.
-proof fn lemma_put_all_at(b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_put_all_at(b: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> !is_rec(#[trigger] xs[i]),
     ensures

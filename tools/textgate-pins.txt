@@ -1657,6 +1657,7 @@ mod crates/shell/src/lib.rs pub path_told ;
 mod crates/shell/src/lib.rs pub pathed ;
 mod crates/shell/src/lib.rs pub pathed_probe ;
 mod crates/shell/src/lib.rs pub sent_on ;
+mod crates/shell/src/lib.rs pub shut_on ;
 mod crates/shell/src/lib.rs pub pathed_burst ;
 mod crates/shell/src/lib.rs pub roads ;
 mod crates/shell/src/lib.rs pub woven ;

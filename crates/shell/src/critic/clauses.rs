@@ -351,11 +351,13 @@ pub proof fn lemma_to_a_stranger_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-/// More than probes goes to an address that is not the path in use (RFC 9000 §9.3).
+/// More than probes goes to an address that is not the path in use (RFC 9000 §9.3), and it is no close of a connection that may have ended
+/// before it followed its client there.
 pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
         0 <= i < ps.len() && !probing(ps[i].frames),
+        !only_closes(ps) || !shut_since(a) && !waited_out(h, a, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
