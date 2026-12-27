@@ -530,6 +530,17 @@ proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         busy(h, cfg, l, a, id),
 {
     lemma_unfunded(h, cfg, l, a, v, id);
+    lemma_busy_unsent(h, cfg, l, a, id);
+}
+
+proof fn lemma_busy_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        l.out.contains_key(id),
+        high(frames_out(h, a), id) < l.out[id].len(),
+        unfunded(h, cfg, l, a, id),
+    ensures
+        busy(h, cfg, l, a, id),
+{
 }
 
 /// What the history says of the credit is what quic does.

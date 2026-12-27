@@ -70,13 +70,24 @@ pub proof fn lemma_version_answer(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at
     reveal(answered_ok);
 }
 
-/// `answered_ok` excuses whatever `received_ok` does by a token.
-pub proof fn lemma_token_is_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+/// An ID that the endpoint retired, or never sent to, gives no excuse, whether or not the connection is over (RFC 9000 §10.3.1:
+/// its token is not to be compared): every ID the token came with, at every connection there, we sent RETIRE_CONNECTION_ID for, or
+/// none of our packets went to.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retired_token_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        ends_in_token(h, ls, at),
+        forall|j: int, m: int, i: int| #![trigger had_by(ls[j], at, m), frames_in(h, ls[j].acts.take(m))[i]]
+            had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && 0 <= i < frames_in(h, ls[j].acts.take(m)).len() ==> (frames_in(
+            h,
+            ls[j].acts.take(m),
+        )[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } ==> (reset_token == ev_data(h[at]).skip(ev_data(h[at]).len() - 16)
+            ==> times_in(frames_out(h, ls[j].acts.take(m)), SpecFrame::RetireConnectionId(seq)) > 0 || forall|n: int, to: Addr|
+            0 <= n < ls[j].acts.take(m).len() ==> !#[trigger] sent_with(h, ls[j].acts.take(m)[n], cid, to))),
     ensures
-        ends_in_given(h, cfg, ls, at),
+        !ends_in_given(h, cfg, ls, at),
 {
+    assert forall|j: int, m: int, to: Addr| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) implies !#[trigger] is_reset_to(
+        h, ls[j].acts.take(m), ev_data(h[at]), to) && !is_held_to(h, ls[j].acts.take(m), ev_data(h[at]), to) by {}
 }
 
 /// A token excuses nothing if the connection there whose client gave it could not take it (nothing was sent to its ID, or the ID is retired) and
