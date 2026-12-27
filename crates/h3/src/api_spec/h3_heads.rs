@@ -162,11 +162,12 @@ proof fn lemma_req_out(
 }
 
 /// A call that feeds the stream's machine: its requests are the one its bytes, continued by `data`, carry.
-proof fn lemma_heads_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
+pub(super) proof fn lemma_heads_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>)
     requires
         v_req_fed(old, new, id, data, fin, o),
     ensures
         h3_heads_ok(new, o),
+        forall|j: int| 0 <= j < o.len() && (#[trigger] o[j]) is Request ==> o[j]->Request_stream_id == id,
         old.v_req_receiving(id) ==> h3_head_kept(old, new, id),
 {
     hide(rfc_req);
@@ -182,7 +183,7 @@ proof fn lemma_heads_fed(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: 
         lemma_request_head_stays(old.v_req_hist(id).0, data);
     }
     lemma_request_head_fin(h.0, fin);
-    assert forall|j: int| 0 <= j < o.len() && (#[trigger] o[j]) is Request implies rfc_request_head(
+    assert forall|j: int| 0 <= j < o.len() && (#[trigger] o[j]) is Request implies o[j]->Request_stream_id == id && rfc_request_head(
         new.v_req_hist(o[j]->Request_stream_id).0,
     ) == Some(o[j]->Request_head) by {
         let k = lemma_req_out(id, ne, t0, req_err(h.0, fin), cx, o, j);

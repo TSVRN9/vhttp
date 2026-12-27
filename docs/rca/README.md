@@ -133,6 +133,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-bad-draw-cost-a-turn.md`: a turn whose random draw was no good did no work and still counted as the slot's turn, so each cost a round; the rotation now stays where it is (C35).
 - `2026-12-26-crowded-stream.md`: a step read 4,096 bytes of one stream and went on to the next, so 99 busy streams kept a window unread for 1,600 steps where E6 allows 1,283; a step reads 8,192, and the wait of each byte is bounded (C35).
 - `2026-12-26-clock-last-value.md`: at 2^64 - 1 microseconds no timer can be moved past the clock, and the lift of E6 left that value out; the clock now stops one before it (C35).
+- `2026-12-26-dead-entries-hold-replies.md`: output queued for streams already reset stayed in the way of a response, sixteen entries a flush; dropped before each flush, and what waits before a response is only what the client holds back (C35).
+- `2026-12-26-goaway-holds-replies.md`: a GOAWAY that waited for memory kept every response of its connection back; what waits on the control stream no longer counts (C35).
 - `2026-12-22-schedule-invented-views.md`: the first `turns_fair` bound its views by an `exists` alone, so made-up views met it; they are now those of `server_ok`'s run (C28's shape).
 - `2026-12-22-ack-delay-exponent.md`: the peer's ACK Delay was used without its ack_delay_exponent, spec and code sharing the reading, behind a citation at the parser; `ack_delay_us` in the recovery step, and every QUIC and TLS citation read against its ensures (C6).
 - `2026-12-22-second-probe.md`: three paths validated below 1200 bytes in one datagram, and the third never probed at 1200; `after_one_rtt` owes a due probe (C7).
@@ -192,6 +194,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-current-pto-without-backoff.md`: the statement's idle and closing deadlines took the PTO without its backoff, so they refused our server after a PTO; withdrawn: the server was at fault (C6).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
+- `2026-12-26-twin-in-error-owed-a-close.md`: the statement owed a close for a packet in error whose number a good packet of the same datagram had; §12.3 has it discarded (C6).
+- `2026-12-27-first-that-opened.md`: a packet was held to the ID of the first packet that opened, not of the datagram's first (§12.2), and the statement had that as an excuse (C6).
+- `2026-12-26-walk-before-the-gate.md`: the walk over a datagram ended at a packet in error that the gate then dropped, and the good packets behind it were lost.
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
 - `2026-12-27-old-keys-dropped-unanswered.md`: the statement let the old read keys go three PTOs after our own key update though the client had not used the new ones; the time now counts only once it has (C6).
 - `2026-12-27-exception-wider-than-its-reason.md`: a close could go to a second address under one ID, since the exception for retired IDs let go of §9.5 too; and a malformed request could be answered as a good one, the duty being loosened and the act not looked at (C6).
