@@ -416,7 +416,7 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
     &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
-        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.heard == v0.h3s.heard
+        && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.parts == v0.h3s.parts && va.h3s.heard == v0.h3s.heard
         && va.h3s.started == v0.h3s.started
     &&& !drained ==> va == v0
 }
@@ -452,6 +452,7 @@ proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuic
         step_post(va, v1),
     ensures
         v1.h3s.emitted == v0.h3s.emitted,
+        v1.h3s.parts == v0.h3s.parts,
         v1.h3s.heard == v0.h3s.heard,
         v1.h3s.started == v0.h3s.started,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
@@ -672,6 +673,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         v1.h3s.conn.now == quic::api_spec::ld_run::clamped(now, v0.h3s.conn.now),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
+        crate::api_spec::tls_broke::tls_told(v0, v2),
         kp_step(va, v1),
         kp_step(v1, v2),
         kp_step(v3, v4),
@@ -688,6 +690,9 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
     lemma_kp_step_glue(v0, v1);
     lemma_kp_step_glue(v1, v2);
     lemma_kp_step_glue(v3, v4);
+    assert(crate::api_spec::tls_broke::tls_told(v1, v2)) by {
+        reveal(crate::api_spec::tls_broke::tls_told);
+    }
 }
 
 /// The progress, measure and CIDs of a pump (`qs_ensures_pump_backlog`), and that its steps before the crypto one leave
@@ -711,6 +716,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
             pump_refeed_post(was, v2, now, r, s2b, s3, v3),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
+        v4.h3s.parts == v0.h3s.parts,
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         qs_left_kept(v0, v4),
         crate::told::h3s_told_kept(v0.h3s, v4.h3s),
@@ -775,12 +781,14 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         kp_step(v3, v4),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
         h3s_own_kept(v0.h3s, v4.h3s),
+        v4.h3s.parts == v0.h3s.parts,
         v4.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         crate::api_spec::qs_tls::ran_ok(v4.log, v4.tls),
         crate::api_spec::tls_broke::unbroken(v4),
         crate::api_spec::qs_credit::few_told(v4),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
         crate::api_spec::qs_gone::gone_told(v4),
+        quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
@@ -867,6 +875,7 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         crate::api_spec::tls_broke::unbroken(v4),
         crate::api_spec::qs_credit::few_told(v4),
         crate::api_spec::qs_gone::gone_told(v4),
+        quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
     ensures
@@ -1606,6 +1615,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::tls_broke::unbroken(self.view()),
             crate::api_spec::qs_credit::few_told(self.view()),
             crate::api_spec::qs_gone::gone_told(self.view()),
+            quic::conn::conn_ld_ok(self.view().v_conn_spec()),
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
     {
         self.s.lemma_wf();
@@ -1634,7 +1644,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_settle(qs_events(old(self).view())),
             run_to(g.0, g.1, g.2, g.3, old(self).view(), drained, refed, was, now, qs_rand(*r)),
-            crate::api_spec::qs_gone::timer_told(g.0),
+            crate::api_spec::qs_gone::timer_told(g.0) && quic::conn::conn_ld_ok(g.0.v_conn_spec()),
         ensures
             final(self).wf(),
             ev.wf(),

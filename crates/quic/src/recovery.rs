@@ -9,6 +9,8 @@ pub mod slots;
 pub mod state;
 pub mod api_impl;
 pub mod spaces;
+#[cfg(verus_keep_ghost)]
+pub mod riding;
 
 verus! {
 
@@ -29,18 +31,6 @@ pub open spec fn sat_shl(v: u64, n: nat) -> u64
         v
     } else {
         sat_add(sat_shl(v, (n - 1) as nat), sat_shl(v, (n - 1) as nat))
-    }
-}
-
-pub proof fn lemma_shl_grows(v: u64, a: nat, b: nat)
-    requires
-        a <= b,
-    ensures
-        sat_shl(v, a) <= sat_shl(v, b),
-    decreases b - a,
-{
-    if a < b {
-        lemma_shl_grows(v, a, (b - 1) as nat);
     }
 }
 

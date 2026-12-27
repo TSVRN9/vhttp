@@ -768,6 +768,8 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -812,6 +814,8 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
@@ -838,6 +842,8 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         one_clock(h),
         clocks(h).len() < 1024,
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -861,6 +867,8 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         ls.len() == 1 && ls[0] == l,
         life_ok(h, cfg, l),
         gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         woken_by(h, cfg, l),
     ensures
         recovery_proved(h, cfg, ls),
@@ -871,6 +879,7 @@ pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
     }
     crate::critic::decided::lemma_life_used(h, cfg, l);
     crate::critic::decided::lemma_life_let(h, cfg, l);
+    crate::critic::rests::lemma_life_rests(h, cfg, l);
     lemma_recovery_one(h, cfg, ls);
 }
 
@@ -882,7 +891,10 @@ proof fn lemma_recovery_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         probes_let(h, cfg, ls[0]),
         grows_met(h, cfg, ls[0]),
         gone_waited(h, cfg, ls[0]),
+        gone_kept(h, cfg, ls[0]),
+        gone_took(h, cfg, ls[0]),
         woken_by(h, cfg, ls[0]),
+        rests(h, cfg, ls[0]),
     ensures
         recovery_proved(h, cfg, ls),
 {
@@ -898,7 +910,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& goaways_ok(h, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && decided_once(h, l)
     &&& crate::rested::acts_rested(h, l) && crate::client_reset::acts_reset(h, l)
-    &&& crate::spent::dgrams_unspent(h, cfg, l)
+    &&& crate::spent::dgrams_unspent(h, cfg, l) && stays_home(h, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
 }
@@ -934,6 +946,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     crate::critic::decided::lemma_life_decided(h, cfg, l);
     crate::critic::room::lemma_life_room(h, cfg, l);
     crate::critic::amp::lemma_life_amp(h, cfg, l);
+    crate::critic::homes::lemma_life_home(h, cfg, l);
     crate::critic::reads::lemma_life_reads(h, cfg, l);
     crate::critic::owed::lemma_life_owed(h, cfg, l);
     crate::critic::spoken::lemma_life_spoken(h, cfg, l);
@@ -962,6 +975,8 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         one_clock(h),
         begins_with(h, cfg),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),

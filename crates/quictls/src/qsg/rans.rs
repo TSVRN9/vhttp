@@ -180,7 +180,7 @@ proof fn lemma_ran_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 }
 
 /// `v_fed_kept`'s steps: TLS's and the glue's.
-proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
+pub(super) proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         no_rx(a.log, b.log),
         v_fed_kept(b.h3s.conn, a.h3s.conn),
@@ -238,7 +238,7 @@ proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServe
 
 /// A refeed.
 #[verifier::spinoff_prover]
-proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub(super) proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),
@@ -266,7 +266,7 @@ proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
 
 /// `receive`'s refeed and the feed after it.
 #[verifier::spinoff_prover]
-proof fn lemma_ran_again(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_ran_again(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
     requires
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
         rx_logged(s2, s2b, d),
@@ -325,7 +325,7 @@ proof fn lemma_ran_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
 
 /// The datagram's first pass.
 #[verifier::spinoff_prover]
-proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+pub(super) proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
         rx_logged(a, b, d),
@@ -352,7 +352,7 @@ proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
 
 /// A call that finds the connection no longer open leaves it so.
 #[verifier::spinoff_prover]
-proof fn lemma_ran_ended(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
+pub(super) proof fn lemma_ran_ended(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
     requires
         !(s2.h3s.conn.v_phase_spec() is Open),
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
@@ -438,7 +438,7 @@ pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     ensures
         o.steps.len() == 0,
         q.h3s.conn.v_phase_spec() is Open ==> log_ran(o, q.h3s.conn.ld, q.log, 1, now) && q.log.len() >= 1 && q.log[0] is Born,
-        q.h3s.conn.v_phase_spec() is Open && q.h3s.conn.rx_log.len() > 0 ==> q.h3s.conn.rx_log.last().now == now,
+        q.h3s.conn.v_phase_spec() is Open ==> forall|i: int| 0 <= i < q.h3s.conn.rx_log.len() ==> (#[trigger] q.h3s.conn.rx_log[i]).now == now,
 {
     assert(exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)) by {
@@ -453,13 +453,13 @@ pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
 
 /// What `accept`'s steps give, each alone.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2),
     ensures
         born_logged(s1, d),
-        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now && (s1.h3s.conn.rx_log.len() > 0 ==> s1.h3s.conn.rx_log.last().now == now),
+        s1.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.now == now && (forall|i: int| 0 <= i < s1.h3s.conn.rx_log.len() ==> (#[trigger] s1.h3s.conn.rx_log[i]).now == now),
         ran(s1, s2, now),
         within(s1, s2, now),
         ran(s2, q, now),
@@ -477,7 +477,7 @@ pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand:
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         c.now == now,
-        c.v_phase_spec() is Open && c.rx_log.len() > 0 ==> c.rx_log.last().now == now,
+        c.v_phase_spec() is Open ==> forall|i: int| 0 <= i < c.rx_log.len() ==> (#[trigger] c.rx_log[i]).now == now,
 {
     reveal(accept_datagram_step);
     let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);

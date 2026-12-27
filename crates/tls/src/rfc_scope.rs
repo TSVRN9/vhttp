@@ -128,11 +128,11 @@ pub open spec fn rfc_ch_oid_filters_abort(x: Seq<SpecExt>) -> bool {
 //# receiving a Hello message with ClientHello.legacy_version or
 //# ServerHello.legacy_version set to 0x0300 MUST abort the handshake
 //# with a "protocol_version" alert.
-/// The legacy_version values no client may send, "0x0300 or less". The receiver's MUST names 0x0300 alone; a smaller
-/// value breaks the sender's MUST NOT, so refusing it refuses no conforming client. 0x0301 and up, 0x0304 and up
-/// included, is never refused for its legacy_version (§4.2.1).
-pub open spec fn rfc_any_version_ch_ssl30_abort(legacy_version: u16) -> bool {
-    legacy_version <= 0x0300
+/// RFC 9846 (obsoletes RFC 8446) §4.2.2: "A server which receives a legacy_version value not equal to 0x0303 MUST abort the
+/// handshake with a "protocol_version" alert." 0x0300 (above) is one of them, and so are 0x0301, 0x0302 and 0x0304 up. No
+/// conforming client is refused: "the legacy_version field MUST be set to 0x0303" (RFC 8446 §4.1.2, RFC 9846 §4.2.2).
+pub open spec fn rfc_server_ch_legacy_version_abort(legacy_version: u16) -> bool {
+    legacy_version != 0x0303
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.2
@@ -262,7 +262,7 @@ pub open spec fn rfc_server_ch_fields_abort(f: SpecChFields, e: u64) -> bool {
         ||| rfc_tls13_cookieless_server_cookie_abort(x)
     }
     ||| e == ALERT_PROTOCOL_VERSION && {
-        ||| rfc_any_version_ch_ssl30_abort(f.legacy_version)
+        ||| rfc_server_ch_legacy_version_abort(f.legacy_version)
         ||| rfc_tls13_only_server_version_abort(x)
     }
     ||| e == PROTOCOL_VIOLATION && rfc_quic_server_session_id_abort(x, f.legacy_session_id)
@@ -984,14 +984,13 @@ proof fn lemma_witness_find(sv: Seq<u8>, ks: Seq<u8>, t: SpecExt)
 
 /// The content rules, one ClientHello inside and one outside each scope. `t` is an extension of a type this server does
 /// not recognize, `e` any alert:
-/// - the conforming hello, the same with `t` added, with an empty key_share (§9.2 permits it) or with legacy_version
-///   0x0301 allow no alert;
-/// - legacy_version 0x0300 allows protocol_version alone;
+/// - the conforming hello, the same with `t` added or with an empty key_share (§9.2 permits it) allow no alert;
+/// - any legacy_version `v` but 0x0303 allows protocol_version alone;
 /// - a non-null compression allows illegal_parameter alone, and in a TLS 1.2 offer protocol_version alone;
 /// - a cookie allows illegal_parameter alone; a session id PROTOCOL_VIOLATION alone, and in a TLS 1.2 offer
 ///   protocol_version alone.
 #[verifier::spinoff_prover]
-proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u64)
+proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, v: u16, e: u64)
     requires
         t.ty == 0x0a0a || t.ty == EXT_PADDING || t.ty >= 0x1000,
         rfc_cookie_ok(ck),
@@ -1003,8 +1002,7 @@ proof fn lemma_rfc_server_ch_fields_abort_rejects(t: SpecExt, ck: Seq<u8>, e: u6
             &&& !rfc_server_ch_fields_abort(f, e)
             &&& !rfc_server_ch_fields_abort(witness_fields(x.push(t)), e)
             &&& !rfc_server_ch_fields_abort(witness_fields(witness_exts(sv13(), ks_none())), e)
-            &&& !rfc_server_ch_fields_abort(SpecChFields { legacy_version: 0x0301, ..f }, e)
-            &&& rfc_server_ch_fields_abort(SpecChFields { legacy_version: 0x0300, ..f }, e) == (e
+            &&& rfc_server_ch_fields_abort(SpecChFields { legacy_version: v, ..f }, e) == (v != 0x0303 && e
                 == ALERT_PROTOCOL_VERSION)
             &&& rfc_server_ch_fields_abort(SpecChFields { compression: seq![1u8, 0], ..f }, e) == (e
                 == ALERT_ILLEGAL_PARAMETER)
@@ -1096,7 +1094,7 @@ proof fn lemma_witness_ch_rejects(c: SpecCertChain, h: bool)
     lemma_witness_parse();
     if let Err(e) = rfc_client_hello(witness_ch()) {
         lemma_ch_fields_scope(witness_ch(), e);
-        lemma_rfc_server_ch_fields_abort_rejects(SpecExt { ty: 0x0a0a, data: seq![] }, ck, e);
+        lemma_rfc_server_ch_fields_abort_rejects(SpecExt { ty: 0x0a0a, data: seq![] }, ck, 0x0301, e);
     } else {
         let ch = rfc_client_hello(witness_ch())->Ok_0;
         if let Err(e) = rfc_negotiate(ch, seq![c], h) {

@@ -352,6 +352,21 @@ proof fn lemma_highs(fs: Seq<SpecFrame>)
     }
 }
 
+/// Frames that reach `m[id]` on each stream spend at least `m`'s sum.
+pub proof fn lemma_highs_ge(fs: Seq<SpecFrame>, m: Map<u64, nat>)
+    requires
+        m.dom().finite(),
+        forall|id: u64| #[trigger] m.contains_key(id) && m[id] > 0 ==> m[id] <= rfc_high(fs, id),
+    ensures
+        ends_sum(m) <= rfc_high_all(fs),
+{
+    lemma_highs(fs);
+    assert forall|k: u64| #[trigger] m.contains_key(k) && m[k] > 0 implies highs(fs).contains_key(k) && m[k] <= highs(fs)[k] by {
+        assert(rfc_high(fs, k) > 0);
+    }
+    lemma_ends_le(m, highs(fs));
+}
+
 /// Frames that reach at most `m[id]` on each stream spend at most `m`'s sum.
 pub proof fn lemma_high_all(fs: Seq<SpecFrame>, m: Map<u64, nat>)
     requires

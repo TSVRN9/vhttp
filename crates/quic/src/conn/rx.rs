@@ -73,6 +73,7 @@ impl Connection {
     pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
         &&& Connection::shut_rx(o, c)
         &&& c.ids == o.ids
+        &&& c.live_h == o.live_h
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.idle == o.idle
@@ -334,6 +335,7 @@ impl Connection {
             cx.len == n,
             old(self).wf(),
             old(self).settled(),
+            old(self).phase_spec() is Open,
             !old(self).paths.has(path),
             old(self).complete,
             cx.path == path,
@@ -479,6 +481,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
+            // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
+            old(self).phase_spec() is Open,
         ensures
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             paths_idle(old(self).paths, final(self).paths),
@@ -610,6 +614,7 @@ impl Connection {
             self.rs.add_path_core(slot_of(path));
             proof {
                 self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+                lemma_crypt_did(self.ctx_i, self.ctx_h, r0.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
                 let r = self.rs;
                 reveal(parts::wf_pn);
                 reveal(rs_pend_of);
@@ -825,7 +830,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
@@ -833,7 +838,7 @@ impl Connection {
         assert(o.paths.has(id));
         self.lemma_path_edit(o, id);
         self.lemma_dcids_same(o, id);
-        if self.rs == o.rs {
+        if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_validated_grew(o.paths, self.paths, id);
             Connection::lemma_epoch_kept(o, *self);
         }
@@ -880,14 +885,14 @@ impl Connection {
             self.wf_log_paths(),
             self.paths.amp_trace(id) == o.paths.amp_trace(id) ==> crate::api_spec::path_heard::tr_same(o.paths, self.paths),
             // QC6CUT6-R7: `id` kept validated if it was, `rs` alone.
-            self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id)
-                is Validated) ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id)
+                is Validated ==> self.paths.state_spec(id) is Validated) ==> self.wf_epoch(),
     {
         if self.paths.amp_trace(id) == o.paths.amp_trace(id) {
             crate::api_spec::path_heard::lemma_tr_edit(o.paths, self.paths, id);
         }
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
-        if self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id) is Validated) {
+        if self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id) is Validated) {
             assert forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated implies self.paths.state_spec(q) is Validated by {
                 if q != id {
                     assert(self.paths.path(q) == o.paths.path(q));
@@ -1113,6 +1118,10 @@ impl Connection {
             }
             assert(self.recv(k).received_pns().contains(pn));
             assert(Connection::idle_rx(o, *self));
+            assert(self.wf_epoch()) by {
+                assert(o.wf_epoch());
+                reveal(parts::wf_epoch);
+            }
         }
     }
 
@@ -1193,7 +1202,6 @@ impl Connection {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
                 Connection::lemma_shut_logs_none(o_rk, *self, path, datagram_len, now, pv, crate::protect::error_view(error));
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
-                Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
             }
         };
@@ -1235,7 +1243,9 @@ impl Connection {
             Connection::moved_asked(o, m) ==> Connection::moved_asked(o, c),
             Connection::paths_within(o, m, path) ==> Connection::paths_within(o, c, path),
             m.error_ends(path, len, ps, e) ==> c.error_ends(path, len, ps, e),
+            Connection::shut_after(o, m) ==> conn_shut_now(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_shut_view(o, c);
         assert(forall|k: PacketKind| #[trigger] c.sent(k) == m.sent(k));
     }
 
@@ -1305,6 +1315,7 @@ impl Connection {
     {
         let took = m.lemma_n_open(o, path, len, ps, e);
         assert(o.view_spec().ld == o.ld_run() && m.view_spec().ld == m.ld_run());
+        super::bridge::lemma_bridge_peer_ack_tp_spec();
         let l = crate::rfc_conn::lemma_rx_logged(o.view_spec(), m.view_spec(), path, len, now, ps, e, took);
         let c = Connection { rx_log: Ghost(l), ..m };
         Connection::lemma_relogged(o, m, c, path);
@@ -2141,6 +2152,7 @@ impl Connection {
             Connection::lemma_dupto_work(s1, *self, evs, cx, dn);
             if error is None {
                 crate::api_spec::ld_from::lemma_from_refl(self.ld_run(), ISet::empty());
+                crate::api_spec::ld_frames::lemma_idle_refl(self.ld_run());
                 crate::api_spec::path_by::lemma_by_self(self.paths, path, ISet::empty());
                 Connection::lemma_n_after(s1, *self, *self, path, datagram_len, first@, cx.packets, None, g);
             }
@@ -2526,6 +2538,7 @@ impl Connection {
         Connection::lemma_in_pre(o, o, o, cx.packets[i], false);
         crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], false));
         crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], false));
+        Connection::lemma_cut_nil(o, cx.packets[i]);
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
@@ -2598,6 +2611,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] b.recv(j) == o.recv(j),
             b.now == o.now,
             c.now == o.now,
+            cx.now == o.now && cx.tp == o.peer_ack_tp_spec(),
             Connection::dgram_frame(o, c),
             c.paths.has(path),
             r is Ok,
@@ -2627,6 +2641,7 @@ impl Connection {
         Connection::lemma_gate_moved(o, b, c, path, len, p);
         assert(o.paths.wf()) by { reveal(parts::wf_parts); }
         Connection::lemma_gate_follows(o, b, c, path, p@, r);
+        assert(Connection::cut_one(o, c, p@, true)) by { Connection::lemma_dgram_frame_keys(o, c); }
         Connection::lemma_one_taken(o, b, c, c, path, len, first, p, r, Some(true));
         Connection::lemma_one(o, c, path, len, first, p@, true);
     }
@@ -2707,6 +2722,7 @@ impl Connection {
             b.rxq() == o.rxq(),
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
+            Connection::cut_one(o, c, p@, true),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             c.paths.has(path),
         ensures
@@ -2741,6 +2757,7 @@ impl Connection {
             b.rxq() == o.rxq(),
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
+            Connection::cut_one(o, c, p@, true),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             c.paths.has(path),
         ensures
@@ -3000,6 +3017,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
+            final(self).paths.state_spec(final(self).hs_path) is Validated,
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -3052,6 +3070,8 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            // The discard moves no round trip, and `pto_spec` has no backoff.
+            s0.lemma_pto_spec_kept(*self);
             crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);
             assert forall|p: PathId| #[trigger] paths_took(s0.paths, self.paths, s0.hs_path, p, Seq::empty()) by {
                 lemma_took_idle(s0.paths, self.paths, s0.hs_path, p);
@@ -3350,6 +3370,8 @@ impl Connection {
             assert(s1.rs.store(PacketKind::Handshake).next_pn_spec() == s01.rs.store(PacketKind::Handshake).next_pn_spec());
             assert(s1.rs.store(PacketKind::OneRtt).next_pn_spec() == s01.rs.store(PacketKind::OneRtt).next_pn_spec());
             assert(s1.rxq() == s00.rxq());
+            s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
+            lemma_crypt_did(s1.ctx_i, s1.ctx_h, s01.rs.ld(), s1.rs.ld(), crate::api_spec::ld_run::LdAct::Burst);
         }
         proof {
             Connection::lemma_fixed_frame(s01, s1);

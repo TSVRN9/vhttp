@@ -1,5 +1,5 @@
 //! What `master::woken_by` refuses: a wait set to end after the connection has been idle too long, or after the handshake's deadline,
-//! when the open connection outlived it. The good run (critic/get) sleeps once with its connection open, and is let.
+//! of a connection that was open when it began: it outlived the wait, or nothing had ended it. The good run (critic/get) sleeps once with its connection open, and is let.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -14,6 +14,8 @@ use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -34,11 +36,11 @@ proof fn lemma_read_at(h: Seq<Ev>, l: Life, at: int, i: int, until: Option<u64>)
     assert(exists|n: int| 0 <= n < l.acts.len() && l.acts[n] == (Act::Tick { at }));
 }
 
-/// The connection worked on after a wait that its idle timeout could not have ended: refused.
+/// A wait of an open connection that its idle timeout could not have ended: refused.
 pub proof fn lemma_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        waits_open(h, l, l.acts.take(i), at),
         idle_end(h, cfg, l, l.acts.take(i)) matches Some(t) && !(until matches Some(u) && u <= t),
     ensures
         !woken_by(h, cfg, l),
@@ -56,7 +58,7 @@ pub proof fn lemma_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: i
 pub proof fn lemma_slow_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
-        works_on(l.acts, i),
+        waits_open(h, l, l.acts.take(i), at),
         !hs_complete(h, cfg, l, l.acts.take(i)),
         !(until matches Some(u) && u <= hs_deadline(time_of(h, l.acts.take(i).take(1)))),
     ensures
@@ -102,10 +104,25 @@ pub proof fn lemma_woken_late_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
 {
 }
 
-/// A life whose connection does no more after a clock read has no wait to answer for.
+/// The server slept on past the end of a connection that fell silent, and dropped it when it woke: its last wait, refused too.
+pub proof fn lemma_last_wait_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr, at: int, i: int)
+    requires
+        0 <= j < ls.len(),
+        one_address(h, ls[j], x),
+        read_at(h, ls[j], at, i, None),
+        !works_on(ls[j].acts, i),
+        !gone_else(h, ls[j].acts.take(i), at),
+        idle_end(h, cfg, ls[j], ls[j].acts.take(i)) is Some,
+    ensures
+        !recovery_proved(h, cfg, ls),
+{
+    lemma_overslept_rejects(h, cfg, ls[j], at, i, None);
+}
+
+/// A life whose connection does no more after a clock read, and had ended before it, has no wait to answer for.
 pub proof fn lemma_no_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
-        forall|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] is Tick ==> !works_on(l.acts, i),
+        forall|i: int| 0 <= i < l.acts.len() && #[trigger] l.acts[i] is Tick ==> !works_on(l.acts, i) && forall|at: int| #[trigger] gone_else(h, l.acts.take(i), at),
     ensures
         woken_by(h, cfg, l),
 {

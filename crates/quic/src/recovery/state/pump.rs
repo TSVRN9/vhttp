@@ -188,7 +188,7 @@ impl Recovery {
 
     /// `pc_all`'s step from `s2` to `s3`.
     pub open spec fn pc_slots(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, mad: u64) -> bool {
-        forall|m: int| 0 <= m < 4 ==> {
+        forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = s2[m];
             let x = #[trigger] s3[m];
             let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
@@ -224,8 +224,8 @@ impl Recovery {
     pub(in crate::recovery::state) proof fn lemma_pc_cc_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64, q: u64)
         requires
             n <= MAX_PATHS,
-            s2.len() == 4,
-            s3.len() == 4,
+            s2.len() == MAX_PATHS,
+            s3.len() == MAX_PATHS,
             distinct(s2, n),
             distinct(s3, n),
             d.cc == smap(s2, n, f_cc()),
@@ -254,8 +254,8 @@ impl Recovery {
     pub(in crate::recovery::state) proof fn lemma_pc_rtt_at(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64, q: u64)
         requires
             n <= MAX_PATHS,
-            s2.len() == 4,
-            s3.len() == 4,
+            s2.len() == MAX_PATHS,
+            s3.len() == MAX_PATHS,
             distinct(s2, n),
             distinct(s3, n),
             d.cc == smap(s2, n, f_cc()),
@@ -286,8 +286,8 @@ impl Recovery {
     pub(in crate::recovery::state) proof fn lemma_pc_maps(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64)
         requires
             n <= MAX_PATHS,
-            s2.len() == 4,
-            s3.len() == 4,
+            s2.len() == MAX_PATHS,
+            s3.len() == MAX_PATHS,
             distinct(s2, n),
             d.cc == smap(s2, n, f_cc()),
             d.rtt == smap(s2, n, f_rtt()),
@@ -468,8 +468,8 @@ impl Recovery {
             forall|j: int| 0 <= j < FIFO_CAP && j != old.head ==> #[trigger] new.fifo@[j] == old.fifo@[j],
             new.fifo@.len() == FIFO_CAP,
             distinct(s2, old.n as nat),
-            s2.len() == 4,
-            s3.len() == 4,
+            s2.len() == MAX_PATHS,
+            s3.len() == MAX_PATHS,
             ({
                 let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
@@ -478,7 +478,7 @@ impl Recovery {
             }),
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records, bv.floor),
             !(live && bv.lost) ==> s3 == s2,
-            (live && bv.lost) ==> forall|m: int| 0 <= m < 4 ==> {
+            (live && bv.lost) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
                 let o = s2[m];
                 let x = #[trigger] s3[m];
                 let hit = m < old.n && o.run@.best > pc_duration(o.rtt@, mad);
@@ -497,7 +497,7 @@ impl Recovery {
                     o.rtt@
                 }
             },
-            forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] new.slots@[m], s3[m]),
+            forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] new.slots@[m], s3[m]),
             forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).run@ == run_empty(),
         ensures
             new.wf_r(),
@@ -569,7 +569,7 @@ impl Recovery {
             old(self).td1 is None,
             old(self).td2 is None,
             old(self).len > 0,
-            old(b).n() >= c_pop() * 22 + 20,
+            old(b).n() >= c_pop() * 22 + 4 * MAX_PATHS,
         ensures
             final(self).wf_r(),
             rec_step_pump(old(self).v(), final(self).v(), mad, now),
@@ -579,7 +579,7 @@ impl Recovery {
                     && i as nat == old(self).v().backlog[0].space,
                 _ => false,
             },
-            old(b).n() - final(b).n() <= c_pop() * 22 + 20,
+            old(b).n() - final(b).n() <= c_pop() * 22 + 4 * MAX_PATHS,
             final(b).asked() <= old(b).asked(),
     {
         let ghost o = old(self).v();
@@ -797,7 +797,7 @@ impl Recovery {
             v.cc.contains_key(r.path),
             v.space_count[i as int] >= 1,
             v.records_total >= 1,
-            old(b).n() >= 5,
+            old(b).n() >= MAX_PATHS,
         ensures
             ({
                 let w = pump_account(v, bv, r, now);
@@ -810,7 +810,7 @@ impl Recovery {
             }),
             distinct(final(self).slots@, final(self).n as nat),
             forall|m: int|
-                0 <= m < 4 ==> {
+                0 <= m < MAX_PATHS ==> {
                     let x = #[trigger] final(self).slots@[m];
                     let o = old(self).slots@[m];
                     &&& x.id == o.id
@@ -836,7 +836,7 @@ impl Recovery {
             final(self).td0 == old(self).td0,
             final(self).td1 == old(self).td1,
             final(self).td2 == old(self).td2,
-            old(b).n() - final(b).n() <= 5,
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(b).asked() <= old(b).asked(),
     {
         let ghost os0 = self.slots@;
@@ -928,9 +928,9 @@ impl Recovery {
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s1, old.n as nat, f_sb(k)) == w.space_bytes[k]
                 &&& distinct(s1, old.n as nat)
             }),
-            s1.len() == 4,
+            s1.len() == MAX_PATHS,
             forall|m: int|
-                0 <= m < 4 ==> {
+                0 <= m < MAX_PATHS ==> {
                     let x = #[trigger] s1[m];
                     let o = old.slots@[m];
                     &&& x.id == o.id
@@ -938,14 +938,14 @@ impl Recovery {
                     &&& x.rtt == o.rtt
                     &&& x.cc@.epoch == o.cc@.epoch
                 },
-            forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] s2[m], s1[m]),
+            forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] s2[m], s1[m]),
             forall|m: int|
                 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == run_step(
                     s1[m].run@,
                     r,
                     pc_eligible(r, s1[m].id, cc_key(s1[m].cc@.epoch), rtt_key(pc_since(s1[m].rtt@.first_sample_time, bv.floor))),
                 ),
-            s2.len() == 4,
+            s2.len() == MAX_PATHS,
         ensures
             ({
                 let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };

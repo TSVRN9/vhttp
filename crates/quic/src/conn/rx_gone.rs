@@ -79,6 +79,8 @@ impl Connection {
                 assert(self.live_h == o.live_h);
                 assert(self.frames_same(o));
                 Connection::lemma_retired_same(o, *self);
+                // The discard moves no round trip, and `pto_spec` has no backoff.
+                o.lemma_pto_spec_kept(*self);
                 assert(forall|q: PathId| #[trigger] self.is_home(q) == o.is_home(q));
             }
         }
@@ -158,6 +160,12 @@ impl Connection {
                 reveal(Connection::moved_discard);
             }
             reveal(Connection::rx_one_work);
+            assert(Connection::ld_cut(o, d, cx, i)) by {
+                assert(crate::api_spec::ld_heard::did_one(x.ld_run(), d.ld_run(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::Initial })) by { reveal(Connection::initial_gone); }
+                crate::api_spec::ld_frames::lemma_idle_one(x.ld_run(), d.ld_run(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::Initial });
+                crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
+                crate::api_spec::ld_frames::lemma_upto_idle(o.ld_run(), o.ld_run(), x.ld_run(), d.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp);
+            }
             Connection::lemma_work_cat(o, x, d, e, seq![g], cx);
             let w = e + seq![g];
             assert forall|a: int| 0 <= a < w.len() implies rx_ev_pos(cx.packets, #[trigger] w[a]).0 == i
@@ -209,6 +217,7 @@ impl Connection {
             d.crypto_kept_g(o, g),
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, d, e, cx, i),
             crate::api_spec::ld_from::ld_from(o.ld_run(), d.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], true)),
+            Connection::ld_cut(o, d, cx, i),
     {
         Connection::lemma_dgram_frame_keys(o, x);
         Connection::lemma_gone_work(o, b, m, x, d, e0, e1, cx, i, hs);
@@ -260,6 +269,8 @@ impl Connection {
             cx.packets[i] == p@,
             cx.path == path,
             m.paths.has(path),
+            cx.now == o.now && cx.tp == o.peer_ack_tp_spec(),
+            m.now == o.now,
             // `on_packet_b`'s, from `b`.
             Connection::rx_add_work(o, b, e0, cx),
             Connection::rx_frames_work(b, m, e1, cx, i, false),
@@ -328,6 +339,7 @@ impl Connection {
             Connection::lemma_gated_gone(o, b, m, x, *self, path, g, e0, e1, cx, i, hs, cx.rand);
             let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(o, *self, e, cx, i);
             Connection::lemma_one_by(o, *self, e, cx, i);
+            assert(Connection::cut_one(o, *self, p@, true)) by { Connection::lemma_dgram_frame_keys(o, *self); }
             if r is Err {
                 Connection::lemma_gated_err(o, b, m, x, *self, path, len, first, cx, i, p, r);
             } else {

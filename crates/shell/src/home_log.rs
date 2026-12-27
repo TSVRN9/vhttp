@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::home_near::*;
 use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
@@ -510,7 +512,7 @@ pub proof fn lemma_tp_same(c: Seq<TlsCall>)
     assert(quic::lifecycle::spec_ms_to_us(m) == (m * 1000) as u64);
 }
 
-proof fn lemma_answers_got(c: Seq<TlsCall>, s: int, d: Seq<u8>)
+pub proof fn lemma_answers_got(c: Seq<TlsCall>, s: int, d: Seq<u8>)
     requires
         0 <= s <= c.len(),
         forall|i: int| s <= i < c.len() ==> got_from(#[trigger] c[i], d),
@@ -722,6 +724,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
         lemma_rulings_add(g.h, g.cfg, g.l, g.x, a, ys);
         lemma_owing_more(a, ys, g.r.at(i));
+        lemma_nears_add(g.h, g.cfg, g.l, a, ys, g.r.at(i), g.x);
     }
     lemma_slot_addr(g);
     lemma_timely_none(g.h, g.cfg, g.l, a + ys, g.r, i, j);

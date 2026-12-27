@@ -61,6 +61,8 @@ pub mod home;
 #[cfg(verus_keep_ghost)]
 pub mod home_wait;
 #[cfg(verus_keep_ghost)]
+pub mod home_near;
+#[cfg(verus_keep_ghost)]
 pub mod late;
 #[cfg(verus_keep_ghost)]
 pub mod home_load;
@@ -93,15 +95,69 @@ pub mod tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_tally;
 #[cfg(verus_keep_ghost)]
+pub mod probed;
+#[cfg(verus_keep_ghost)]
+pub mod home_probe;
+#[cfg(verus_keep_ghost)]
+pub mod home_road;
+#[cfg(verus_keep_ghost)]
+pub mod home_fits;
+#[cfg(verus_keep_ghost)]
+pub mod home_held;
+#[cfg(verus_keep_ghost)]
+pub mod home_frames;
+#[cfg(verus_keep_ghost)]
+pub mod home_retires;
+#[cfg(verus_keep_ghost)]
+pub mod home_streams;
+#[cfg(verus_keep_ghost)]
+pub mod home_begun;
+#[cfg(verus_keep_ghost)]
+pub mod home_reset;
+#[cfg(verus_keep_ghost)]
+pub mod home_sent;
+#[cfg(verus_keep_ghost)]
+pub mod came_when;
+#[cfg(verus_keep_ghost)]
+pub mod home_idle;
+#[cfg(verus_keep_ghost)]
+pub mod home_wake;
+#[cfg(verus_keep_ghost)]
+pub mod home_new;
+#[cfg(verus_keep_ghost)]
+pub mod home_early;
+#[cfg(verus_keep_ghost)]
+pub mod home_crypto;
+#[cfg(verus_keep_ghost)]
+pub mod home_over;
+#[cfg(verus_keep_ghost)]
+pub mod home_replies;
+#[cfg(verus_keep_ghost)]
+pub mod home_short;
+#[cfg(verus_keep_ghost)]
+pub mod rest_held;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod gone;
 #[cfg(verus_keep_ghost)]
+pub mod gone_first;
+#[cfg(verus_keep_ghost)]
+pub mod gone_kept;
+#[cfg(verus_keep_ghost)]
+pub mod gone_lift;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tied;
+#[cfg(verus_keep_ghost)]
 pub mod gone_told;
 #[cfg(verus_keep_ghost)]
+pub mod gone_took;
+#[cfg(verus_keep_ghost)]
 pub mod gone_waited;
+#[cfg(verus_keep_ghost)]
+pub mod open_until;
 #[cfg(verus_keep_ghost)]
 pub mod slept;
 #[cfg(verus_keep_ghost)]
@@ -136,6 +192,8 @@ pub mod once;
 pub mod opens_here;
 #[cfg(verus_keep_ghost)]
 pub mod met_run;
+#[cfg(verus_keep_ghost)]
+pub mod stays;
 #[cfg(verus_keep_ghost)]
 pub mod record;
 pub mod shut;
@@ -310,6 +368,12 @@ pub mod no_reply_lost;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod waited_lives;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod cut_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod resting;
 pub mod owed;
 pub mod sourced;
 pub mod spoken;

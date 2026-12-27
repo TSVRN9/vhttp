@@ -16,6 +16,32 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
+/// Before the handshake is confirmed the 1-RTT probe timer has no time.
+#[verifier::spinoff_prover]
+proof fn lemma_pto_unset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !hs_complete(h, cfg, l, a),
+    ensures
+        pto_at(h, cfg, l, a, PacketKind::OneRtt) is None,
+{
+}
+
+/// A probe timeout is only at a time its timer has.
+#[verifier::spinoff_prover]
+proof fn lemma_pto_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        act_ok(h, cfg, l, a, Act::Pto { k }),
+    ensures
+        pto_at(h, cfg, l, a, k) is Some,
+{
+    hide(pto_at);
+    let x = Act::Pto { k };
+    assert(match x {
+        Act::Pto { k: j } => pto_at(h, cfg, l, a, j) is Some,
+        _ => true,
+    });
+}
+
 /// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pto_unconfirmed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -26,30 +52,10 @@ pub proof fn lemma_pto_unconfirmed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
     hide(act_ok);
     hide(pto_at);
-    lemma_no_pto_yet(h, cfg, l, a);
+    lemma_pto_unset(h, cfg, l, a);
     if act_ok(h, cfg, l, a, Act::Pto { k: PacketKind::OneRtt }) {
-        lemma_pto_set(h, cfg, l, a, PacketKind::OneRtt);
+        lemma_pto_timed(h, cfg, l, a, PacketKind::OneRtt);
     }
-}
-
-/// A probe timeout that expires was set.
-#[verifier::spinoff_prover]
-proof fn lemma_pto_set(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
-    requires
-        act_ok(h, cfg, l, a, Act::Pto { k }),
-    ensures
-        pto_at(h, cfg, l, a, k) is Some,
-{
-}
-
-/// No probe timeout is set for 1-RTT packets before the handshake is complete.
-#[verifier::spinoff_prover]
-proof fn lemma_no_pto_yet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        !hs_complete(h, cfg, l, a),
-    ensures
-        pto_at(h, cfg, l, a, PacketKind::OneRtt) is None,
-{
 }
 
 /// MM-25 (fixed): a probe timeout expires while a packet waits for its loss time (§6.2.1).

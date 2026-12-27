@@ -117,6 +117,8 @@ impl Connection {
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
         &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        // A report comes before it (`free_room_b`).
+        &&& crate::api_spec::ld_run::ld_dry(o.rs.ld(), c.rs.ld())
         // A send processes no packet; of the Handshake space, `initial_done` reads it (RFC 9001 §4.9.1).
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
@@ -184,7 +186,7 @@ impl Connection {
 
     /// The closing or draining period, once it begins, has a fixed end (`shut_went`).
     pub(super) open(super) spec fn shut_on(o: Connection, c: Connection) -> bool {
-        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, c.phase_spec(), c.lc.deadline_spec(), c.now)
+        shut_went(o.phase_spec(), o.lc.deadline_spec(), o.now, o.pto_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
     }
 
     /// `shut_on` of an op that sends nothing: it sends no close either.
@@ -204,7 +206,7 @@ impl Connection {
 
     /// ... and that end is after the call that began it (`conn_shut_now`).
     pub(super) open(super) spec fn shut_after(o: Connection, c: Connection) -> bool {
-        shut_now(o.phase_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now)
+        shut_now(o.phase_spec(), c.phase_spec(), c.lc.deadline_spec(), c.now, c.pto_spec())
     }
 
     pub(super) proof fn lemma_shut_view(o: Connection, c: Connection)
@@ -212,6 +214,7 @@ impl Connection {
             Connection::shut_after(o, c) <==> conn_shut_now(o.view_spec(), c.view_spec()),
     {
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_pto_spec();
     }
 
     /// No packet number was recorded.
@@ -257,6 +260,7 @@ impl Connection {
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
+        &&& c.live_h == o.live_h
         &&& c.complete == o.complete
         &&& c.hs_dl == o.hs_dl
         &&& c.hs_done == o.hs_done

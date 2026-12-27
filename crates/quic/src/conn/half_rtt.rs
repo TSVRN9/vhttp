@@ -62,6 +62,7 @@ impl Connection {
             Connection::freed_frame(o, m),
             Connection::streams_quiet(o, m),
     {
+        reveal(crate::api_spec::ld_held::told_held);
     }
 
     /// `is_live`, for `tx_live`.

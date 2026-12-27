@@ -111,6 +111,7 @@ pub open spec fn owed_all(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 pub open spec fn holds_on(l: Life, m: Life) -> bool {
     &&& l.acts.is_prefix_of(m.acts)
     &&& forall|id: u64| id % 4 == 0 && #[trigger] l.out.contains_key(id) ==> m.out.contains_key(id) && m.out[id] == l.out[id]
+    &&& l.out.contains_key(3) ==> m.out.contains_key(3) && l.out[3].len() <= m.out[3].len()
 }
 
 /// The acts there were stay as they should be.
@@ -548,6 +549,7 @@ proof fn lemma_kept_out(p: SpecQuicServer, q: SpecQuicServer)
         went_on(p, q),
     ensures
         forall|id: u64| id % 4 == 0 && #[trigger] out_of(p).contains_key(id) ==> out_of(q).contains_key(id) && out_of(q)[id] == out_of(p)[id],
+        out_of(p).contains_key(3) ==> out_of(q).contains_key(3) && out_of(p)[3].len() <= out_of(q)[3].len(),
 {
     reveal(went_on);
     lemma_out_grows(p, q);

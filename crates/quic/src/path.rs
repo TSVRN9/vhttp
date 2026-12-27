@@ -11,7 +11,7 @@ use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran};
+use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran, val_of, val_run};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::{path_id_max, path_slot, paths_replace, slot_free};
 use crate::amp::*;
@@ -24,9 +24,9 @@ verus! {
 
 // `Connection` adds a path only for a packet that passes its gate, so spoofed garbage and replays take
 // no slot, but an on-path attacker racing first copies of authentic packets from other addresses still
-// can. `evict_for_new` makes room; no connection or shell calls it yet, so a 5th distinct path is
+// can. `evict_for_new` makes room; no connection or shell calls it yet, so a path past the MAX_PATHS-th is
 // still dropped (carryover sc-cf-path-evict). An ID is never used twice (`fresh_id`).
-pub const MAX_PATHS: usize = 4;
+pub const MAX_PATHS: usize = 16;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.9
 //# Endpoints MAY respond to this condition with a connection
@@ -509,7 +509,7 @@ impl Paths {
         requires
             self.wf(),
         ensures
-            self.drop_work() <= 64,
+            self.drop_work() <= 129,
     {
         let m = MAX_RESPONSES as nat + 3;
         assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| p.drop_work())(
@@ -520,10 +520,10 @@ impl Paths {
         }
         crate::mem::lemma_sum_of_le(self.paths@, |p: Path| p.drop_work(), m);
         let n = self.paths@.len();
-        assert(MAX_PATHS == 4 && m == 7);
-        assert(n * m <= 28) by (nonlinear_arith)
+        assert(MAX_PATHS == 16 && m == 7);
+        assert(n * m <= 112) by (nonlinear_arith)
             requires
-                n <= 4,
+                n <= 16,
                 m == 7,
         ;
     }
@@ -1422,7 +1422,8 @@ impl Paths {
             }
             assert(a.ids().index_of(v) == i);
             assert(path_slot(q) == path_slot(v)) by {
-                assert((v + 4) % 4 == v % 4) by (nonlinear_arith);
+                assert(MAX_PATHS == 16);
+                assert((v + 16) % 16 == v % 16) by (nonlinear_arith);
             }
             assert(!a.ever(q)) by {
                 assert(a.next@[path_slot(v) as int] <= v + 1);
@@ -1474,6 +1475,25 @@ impl Paths {
         assert(self.ids()[i] == id);
         assert(path_wf(self.paths@[i]));
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
+    }
+
+    /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
+    pub proof fn lemma_free(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).state is Validated,
+        ensures
+            self.path(id).budget == u64::MAX,
+            validated_in(self.path(id).amp_trace),
+            val_of(self.path(id)) == val_run(self.path(id).amp_trace),
+            self.path(id).dcid matches Some(c) ==> c.len() <= MAX_CID_LEN,
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        self.paths@[i].amp.lemma_budget_free();
     }
 
     /// A path that is validated or has a budget has room by its history (§8.1).

@@ -431,8 +431,30 @@ proof fn lemma_hs_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
         }
         if fed_h && fed_i {
             assert(ok1 && v0.h3s.conn.v_phase_spec() is Open ==> v1.h3s.conn.v_phase_spec() is Open) by { reveal(qs_ensures_feed); }
+            assert(unfed(v0.log, v.log) ==> unfed(v0.log, v1.log) && unfed(v1.log, v.log)) by {
+                reveal(qs_ensures_feed);
+                lemma_none_between(v0.log, v1.log, v.log, r.tls);
+            }
         }
         reveal(tls_told);
+    }
+}
+
+/// Two parts that call TLS in all not once do not each.
+proof fn lemma_none_between(a: Seq<crate::glue::TlsCall>, b: Seq<crate::glue::TlsCall>, c: Seq<crate::glue::TlsCall>, rt: Seq<u8>)
+    requires
+        log_by(a, b, None, rt),
+        log_by(b, c, None, rt),
+    ensures
+        unfed(a, c) ==> unfed(a, b) && unfed(b, c),
+{
+    reveal(log_by);
+    reveal(crate::api_spec::qs_held::log_ext);
+    reveal(unfed);
+    if unfed(a, c) {
+        assert forall|i: int| a.len() <= i < b.len() implies !((#[trigger] b[i]) is Fed) by {
+            assert(c[i] == b[i]);
+        }
     }
 }
 
@@ -508,6 +530,7 @@ proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicSer
         cont ==> va == v0,
         !cont ==> vb == va,
         va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
+        uncalled(v0, va),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
         va.h3s.conn.now == v0.h3s.conn.now,
         !cont && v0.h3s.conn.v_phase_spec() is Open ==> !(v0.level is Initial) && allowed_qs_superseded_err(v0) && va.h3s.conn.v_close_spec()
@@ -713,6 +736,67 @@ proof fn lemma_tls_step_end(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuic
     }
 }
 
+/// Both ends of the step at once: what it did, and what TLS was told.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_step_close(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer,
+    now: u64, r: SpecRand, max: nat, was: bool, cont: bool)
+    requires
+        was == v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v_loads_ok(v0.h3s.conn),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
+        va == (SpecQuicServer { h3s: h3s_moved(v0.h3s, va.h3s), ..v0 }),
+        v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        va.h3s.conn.now == v0.h3s.conn.now,
+        h3s_conn_only(v0.h3s, va.h3s),
+        va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+        !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
+            ==> !(va.h3s.conn.v_phase_spec() is Open) && vb == va,
+        levels_post(va, vb, was, r.tls),
+        cont ==> va == v0,
+        !cont ==> !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end,
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> va.h3s.conn.v_phase_spec() is Closing
+            && va.h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+        feed_stop_ok(va, vb, now, r, max, was),
+        feeds_stopped(va, vb, now, r, max, was),
+        cids_kept(v0.h3s.conn, va.h3s.conn),
+        conn_cids_by(va.h3s.conn, vb.h3s.conn, qs_rand_cids(r)),
+        conn_inv(vb.h3s.conn),
+        v.h3s == vb.h3s,
+        v == (SpecQuicServer { keys: v.keys, kp: v.kp, sec: v.sec, ..vb }),
+        vb.h3s.conn.v_live(PacketKind::OneRtt) || vb.h3s.conn.v_phase_spec() is Open ==> v.keys[2] == vb.keys[2],
+        forall|i: int| 0 <= i < 3 ==> #[trigger] v.keys[i] == vb.keys[i] || v.keys[i] is None,
+        kp_step(vb, v),
+        qsg_core_ok(v0),
+        conn_inv(v0.h3s.conn),
+        cont && !(v0.level is Initial) ==> v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.init_end,
+        tls::api_spec::tls_left_ok(v0.tls),
+        !cont ==> vb == va,
+        uncalled(v0, va),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> allowed_qs_superseded_err(v0),
+    ensures
+        kp_step(v0, v),
+        qs_ensures_tls_step(v0, v, now, r, max),
+        qsg_core_ok(v),
+        v.tls.cfg == v0.tls.cfg,
+        v == (SpecQuicServer {
+            h3s: h3s_moved(v0.h3s, v.h3s),
+            tls: v.tls,
+            keys: v.keys, kp: v.kp, sec: v.sec,
+            level: v.level,
+            init_end: v.init_end,
+            fed_i: v.fed_i,
+            fed_h: v.fed_h,
+            init_rx: v.init_rx,
+            log: v.log,
+            ..v0
+        }),
+        ended_hs(v0) ==> ended_ok(v),
+        kp_ok(v0) ==> tls_told(v0, v),
+{
+    lemma_tls_step_end(v0, va, vb, v, now, r, max, was, cont);
+    lemma_step_told(v0, va, vb, v, was, r.tls, cont);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# *  If the packet is from a previously installed encryption level, it
@@ -738,6 +822,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
             qsg_core_ok(final(self).view()),
+            uncalled(old(self).view(), final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
@@ -1040,8 +1125,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         self.sync_keys(Tracked(b));
         proof {
-            lemma_tls_step_end(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
-            lemma_step_told(v0, va, vb, self.view(), was, r.tls@, cont);
+            lemma_tls_step_close(v0, va, vb, self.view(), now, qs_rand(*r), max as nat, was, cont);
         }
     }
 }

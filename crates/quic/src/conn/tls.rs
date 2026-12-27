@@ -711,7 +711,8 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_turn_served(old(self).view_spec(), final(self).view_spec()),
-            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judged(old(self).view_spec(), final(self).view_spec()),
+            super::conn_told_report(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some_b`).
             h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
@@ -738,6 +739,7 @@ impl Connection {
         proof {
             lemma_rs_kept_view(o_rk, *self);
             super::rec_view::lemma_ld_pumped(o_rk, *self);
+            self.lemma_pumped_pto_spec(o_rk);
             Connection::lemma_retired_same(o_rk, *self);
             Connection::lemma_rx_ended_kept(o_rk, *self);
             self.lemma_rx_ok();
@@ -1144,6 +1146,77 @@ impl Connection {
         }
     }
 
+    /// `backlog_step_body_b`'s progress: the pump frees a record when it has work, else leaves the recovery as it was, so the 1-RTT
+    /// records left are still there for the move, which lowers the weight (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_bstep_weighs(c0: Connection, c2: Connection, c3: Connection, c4: Connection)
+        requires
+            c2.rs == c0.rs,
+            c2.phase_spec() == c0.phase_spec(),
+            c3.phase_spec() == c2.phase_spec(),
+            c3.rec_w() <= c2.rec_w(),
+            c2.rec_pump_spec() ==> c3.rec_w() < c2.rec_w(),
+            super::rec_room::pump_round(c2.rs, c3.rs),
+            c4.rec_w() <= c3.rec_w(),
+            c3.rec_left_spec() ==> c4.rec_w() < c3.rec_w(),
+        ensures
+            c4.rec_w() <= c0.rec_w(),
+            c0.rec_backlog_spec() ==> c4.rec_w() < c0.rec_w(),
+    {
+        Connection::lemma_rec_same(c0, c2);
+        c0.lemma_rec_parts();
+        c2.lemma_rec_parts();
+        c3.lemma_rec_parts();
+        if !c2.rec_pump_spec() {
+            assert(c3.rs.view() == c2.rs.view());
+            assert(c3.rec_left_spec() == c2.rec_left_spec());
+        }
+    }
+
+    /// `backlog_step_body_b`'s recovery pump keeps the CRYPTO streams (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_bstep_kept(c0: Connection, c2: Connection, c3: Connection, c4: Connection)
+        requires
+            c2.crypto_kept(c0),
+            c3 == (Connection {
+                streams: c3.streams,
+                ctx_i: c3.ctx_i,
+                ctx_h: c3.ctx_h,
+                hs_done: c3.hs_done,
+                peer_cids: c3.peer_cids,
+                local_cids: c3.local_cids,
+                rs: c3.rs,
+                ..c2
+            }),
+            c3.written_same(c2),
+            c4 == (Connection { rs: c4.rs, ..c3 }),
+            c4.rs.ld() == c3.rs.ld() || crate::api_spec::ld_heard::did_one(c3.rs.ld(), c4.rs.ld(), crate::api_spec::ld_run::LdAct::Discard {
+                k: PacketKind::OneRtt,
+            }),
+        ensures
+            c4.crypto_kept(c0),
+            drained_kept(c4, c2),
+            c4.crypto_backlog() == c2.crypto_backlog(),
+            c4.crypto_td_total() == c2.crypto_td_total(),
+            c4.out_log() == c2.out_log(),
+            c4.phase_spec() == c2.phase_spec(),
+            c4.close_spec() == c2.close_spec() && c4.closes() == c2.closes(),
+            forall|k: PacketKind| #[trigger] c4.crypto_end_spec(k) == c2.crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] c4.crypto_held(k) == c2.crypto_held(k),
+            forall|k: PacketKind| #[trigger] c4.crypto_contiguous_spec(k) == c2.crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] c4.crypto_base_spec(k) == c2.crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] c4.crypto_received(k, p) == c2.crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] c4.live(k) == c2.live(k),
+            c4.peer_tp_known_spec() == c2.peer_tp_known_spec(),
+    {
+        if c4.rs.ld() != c3.rs.ld() {
+            lemma_crypt_did(c3.ctx_i, c3.ctx_h, c3.rs.ld(), c4.rs.ld(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::OneRtt });
+        }
+        Connection::lemma_rec_pump_frame(c2, c4);
+        Connection::lemma_crypto_kept_trans(c0, c2, c4);
+    }
+
+    #[verifier::spinoff_prover]
     pub(super) fn backlog_step_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1175,6 +1248,7 @@ impl Connection {
             final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
             ids_report(old(self).peer_cids, old(self).local_cids, crate::api::recovery::pump_report(old(self).rs.view()), final(self).peer_cids, final(self).local_cids),
+            super::told_report(old(self).streams, crate::api::recovery::pump_report(old(self).rs.view()), final(self).streams),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1229,22 +1303,10 @@ impl Connection {
             Connection::lemma_pns_trans(c0, c1, c2);
             Connection::lemma_pns_trans(c0, c2, c3);
             Connection::lemma_pns_trans(c0, c3, *self);
-            Connection::lemma_rec_pump_frame(c2, *self);
-            Connection::lemma_crypto_kept_trans(c0, c2, *self);
-            Connection::lemma_rec_same(c0, c2);
+            Connection::lemma_bstep_kept(c0, c2, c3, *self);
+            Connection::lemma_bstep_weighs(c0, c2, c3, *self);
             Connection::lemma_delivered_quiet(c0, c1, *self);
-            assert(Connection::pns_kept(c2, c0));
-            Connection::lemma_pns_trans(c0, c2, c3);
-            Connection::lemma_pns_trans(c0, c3, *self);
-            // The step's progress: the pump frees a record when it has work, else leaves the recovery as it was, so
-            // the 1-RTT records left are still there for the move, which lowers the weight.
-            c0.lemma_rec_parts();
-            c2.lemma_rec_parts();
-            c3.lemma_rec_parts();
-            if !c2.rec_pump_spec() {
-                assert(c3.rs.view() == c2.rs.view());
-                assert(c3.rec_left_spec() == c2.rec_left_spec());
-            }
+            super::lemma_told_report_same(c0.streams, c2.streams, crate::api::recovery::pump_report(c0.rs.view()), c3.streams);
         }
         self.turn_to(now);
     }
@@ -1264,6 +1326,7 @@ impl Connection {
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
+            super::streams_told(old(self).streams, final(self).streams),
             old(self).streams is None ==> final(self).streams is None && final(self).events == old(self).events,
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
@@ -1468,6 +1531,8 @@ impl Connection {
         self.ctx_i.reap_b(B_PUMP, Tracked(bud));
         proof {
             self.ctx_i.lemma_same_but_td(c0.ctx_i);
+            lemma_grew_refl(c0.rs.ld());
+            lemma_crypt_step(c0.ctx_i, c0.ctx_h, c0.rs.ld(), self.ctx_i, self.ctx_h, c0.rs.ld());
             Connection::lemma_ctx_frame(c0, *self);
             Connection::lemma_ctx_measure(c0, *self);
         }
@@ -1504,6 +1569,8 @@ impl Connection {
         self.ctx_h.reap_b(B_PUMP, Tracked(bud));
         proof {
             self.ctx_h.lemma_same_but_td(c0.ctx_h);
+            lemma_grew_refl(c0.rs.ld());
+            lemma_crypt_step(c0.ctx_i, c0.ctx_h, c0.rs.ld(), self.ctx_i, self.ctx_h, c0.rs.ld());
             Connection::lemma_ctx_frame(c0, *self);
             Connection::lemma_ctx_measure(c0, *self);
         }
@@ -2045,6 +2112,8 @@ impl Connection {
             reveal(parts::wf_written);
             assert(old(self).wf_written());
             lemma_log_wrote(old(self).out_log@, old(self).tls_out@, level, data@);
+            lemma_grew_refl(self.rs.ld());
+            lemma_crypt_step(old(self).ctx_i, old(self).ctx_h, self.rs.ld(), self.ctx_i, self.ctx_h, self.rs.ld());
             // Writes only reach a live space's context; a flush keeps the state and the sets.
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
@@ -2092,6 +2161,7 @@ impl Connection {
             } else {
                 old(self).tls_out@
             },
+            forall|o: nat| #[trigger] final(self).ctx_i.ackd(o) ==> old(self).ctx_i.ackd(o),
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -2101,6 +2171,7 @@ impl Connection {
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
             final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
             final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
+            forall|o: nat| #[trigger] final(self).ctx_h.ackd(o) ==> old(self).ctx_h.ackd(o),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -2158,6 +2229,7 @@ impl Connection {
             old(self).ctx_h.wf(),
         ensures
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            forall|o: nat| #[trigger] final(self).ctx_i.ackd(o) ==> old(self).ctx_i.ackd(o),
             final(self).ctx_i.wf(),
             final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
             final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
@@ -2169,6 +2241,7 @@ impl Connection {
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
             final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
             final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
+            forall|o: nat| #[trigger] final(self).ctx_h.ackd(o) ==> old(self).ctx_h.ackd(o),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),

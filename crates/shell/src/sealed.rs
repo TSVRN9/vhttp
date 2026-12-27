@@ -374,6 +374,7 @@ pub(crate) proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Lif
     ensures
         forall|k: quic::payload::PacketKind, g: nat| #[trigger] keys_of(h, cfg, m, a, k, g) == keys_of(h, cfg, l, a, k, g),
 {
+    hide(tls);
     lemma_tls_life(h, cfg, l, m, a);
 }
 

@@ -52,7 +52,7 @@ Twenty-eight are proved. Three are left: `life_ok`, `moves`, `received_ok`. `lif
   `names_given` says that the datagram named nothing. That is chance, no fault of the server (RFC 9000 §10.2.1 lets it answer what it attributes to the connection), but it cannot be proved: `heard_since` must first allow an ID of the life's own `ids`.
 - **D1, D2** (`close_ok`, `ending`): `closes_known` and `errors_end` have every cause (docs/areas/cl-causes.md).
 - **B2** (`wire`): proved of every datagram (`dgrams_sealed`, cl-tlsens2 and cl-owes2).
-- **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). Left: how long a closed connection is kept (row e5-deadlines).
+- **E5** (`gone_ok`): the ground of every drop and the idle deadline are done (`gone_known`, `gone_waited`; docs/areas/cl-r7.md). How long a connection is kept that ended by itself, or for a packet it refused: `gone_kept`; for the last packet it took, the first of its datagram: `gone_took` ([cl-wake](cl-wake.md)). Left: a later packet of a datagram, and an end with TLS (row e5-deadlines).
 - **E2** (`Duty::Reply`, `Duty::Tls`): what it needs is in docs/areas/cl-fed.md.
 - **E6** (`moves`): row moves-lift; docs/areas/cl-tlsens3.md, E6, says what each duty needs.
 - **E4** (`received_ok`): `all_came` gives that each act was in time. The reason of every drop is proved over the run (cl-quicens3.md); what the lives still need is there.

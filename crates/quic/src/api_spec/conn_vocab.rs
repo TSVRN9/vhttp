@@ -55,6 +55,12 @@ use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_ot
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::lemma_grew_refl;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_crypt::{conn_crypt, crypt, lemma_crypt_ack, lemma_crypt_did, lemma_crypt_none, lemma_crypt_on, lemma_crypt_ran, lemma_crypt_step, lemma_crypt_took, lemma_rec_piece, lemma_report_took, piece_heard, rec_heard};
+#[allow(unused_imports)]
 use crate::api_spec::evict::*;
 #[allow(unused_imports)]
 use crate::recv_stream::*;
@@ -365,6 +371,7 @@ impl SpecConn {
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.v_tp_same(o)
+        &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(self.crypto.ctx_i, self.crypto.ctx_h, self.ld)
     }
 
     /// Level `k`'s positions held plus its slot's nodes.
@@ -882,7 +889,7 @@ impl SpecConn {
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
-                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                let room = crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(q));
                 &&& self.paths.paths.path(q).dcid is Some
                 &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1023,7 +1030,7 @@ impl SpecConn {
         }
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// The 1-RTT probe timeout, without the probes' backoff (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
@@ -1438,11 +1445,12 @@ impl SpecConn {
         self.cids.cid_updates
     }
 
-    /// TLS wrote nothing between `o` and `self`.
+    /// TLS wrote nothing between `o` and `self`, and what of it counts as acknowledged was, if so it was at `o` (`conn_crypt`).
     pub closed spec fn v_written_same(&self, o: SpecConn) -> bool {
         &&& self.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
         &&& self.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
         &&& self.v_tls_out() == o.v_tls_out()
+        &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(self.crypto.ctx_i, self.crypto.ctx_h, self.ld)
     }
 }
 

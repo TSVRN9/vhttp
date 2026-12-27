@@ -676,6 +676,32 @@ proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u
     }
 }
 
+/// Another life opened a packet of `h[7]`.
+#[verifier::spinoff_prover]
+proof fn lemma_token_beside_last(l: Life, p: SpecPlain)
+    ensures
+        opened_by_one(seq![l, opens_last(p)], 7),
+{
+    let two = seq![l, opens_last(p)];
+    assert(two[1].acts[0] is Opened && two[1].acts[0]->Opened_at == 7);
+    lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
+}
+
+/// The life with the token opened none.
+#[verifier::spinoff_prover]
+proof fn lemma_token_alone(c: Seq<u8>, t: Seq<u8>)
+    ensures
+        !opened_by_one(seq![token_life(c, t)], 7),
+{
+    let ls = seq![token_life(c, t)];
+    assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
+        at: n,
+        ..
+    } && n == 7) by {
+        assert(i == 0 || i == 1 || i == 2);
+    }
+}
+
 /// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When none did, it
 /// is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
 #[verifier::spinoff_prover]
@@ -695,21 +721,12 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     let h = token_run(cfg, pool, from, d, w, z);
     let t = z.skip(z.len() - 16);
     let l = token_life(c, t);
-    let two = seq![l, opens_last(p)];
-    assert(two[1].acts[0] is Opened && two[1].acts[0]->Opened_at == 7);
-    lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
+    lemma_token_beside_last(l, p);
     let ls = seq![l];
     lemma_token_turn(cfg, pool, from, d, w, z, c, t);
     lemma_token_resets(cfg, pool, from, d, w, z, c);
     lemma_token_going(h, cfg, c, t);
-    assert(!opened_by_one(ls, 7)) by {
-        assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
-            at: n,
-            ..
-        } && n == 7) by {
-            assert(i == 0 || i == 1 || i == 2);
-        }
-    }
+    lemma_token_alone(c, t);
     lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 7);
 }
 
@@ -850,11 +867,11 @@ proof fn lemma_filter_all<A>(s: Seq<A>, f: spec_fn(A) -> bool)
 
 /// Our ends are on the way, so no stream is over.
 #[verifier::spinoff_prover]
-proof fn lemma_none_over(h: Seq<Ev>, m: u64, id: u64)
+proof fn lemma_none_over(h: Seq<Ev>, l: Life, m: u64, id: u64)
     requires
         m < vstd::arithmetic::power2::pow2(60),
     ensures
-        !stream_over(h, ended_acts(m), id),
+        !stream_over(h, l, ended_acts(m), id),
 {
     let a = ended_acts(m);
     lemma_ended_frames(h, m, a);
@@ -863,16 +880,16 @@ proof fn lemma_none_over(h: Seq<Ev>, m: u64, id: u64)
             assert(i == 0 || i == 1);
         }
     }
-    lemma_unacked_stream_not_over(h, a, id);
+    lemma_unacked_stream_not_over(h, l, a, id);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_one_over(h: Seq<Ev>, m: u64, k: int)
+proof fn lemma_one_over(h: Seq<Ev>, l: Life, m: u64, k: int)
     requires
         m < vstd::arithmetic::power2::pow2(60),
         0 <= k < m,
     ensures
-        stream_over(h, told_acts(m), (4 * k) as u64),
+        stream_over(h, l, told_acts(m), (4 * k) as u64),
 {
     let b = told_acts(m);
     let id = (4 * k) as u64;
@@ -887,6 +904,11 @@ proof fn lemma_one_over(h: Seq<Ev>, m: u64, k: int)
     assert(byte_reached(h, b, id, 0)) by {
         assert(covers(s[k], id, 0));
     }
+    assert(!reset_by(s, id)) by {
+        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).f is ResetStream) by {
+            assert(s[i].f == all_ended(m).frames[i]);
+        }
+    }
 }
 
 /// MM-113: all `m` request streams are used up. While our ends are on the way none is over, and no more streams are owed. Once the client
@@ -898,8 +920,8 @@ pub proof fn lemma_no_streams_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, m: 
         0 < m < vstd::arithmetic::power2::pow2(60),
         cfg.params@.initial_max_streams_bidi == m,
     ensures
-        forall|n: u64| !#[trigger] owes_streams(h, cfg, ended_acts(m), n),
-        owes_streams(h, cfg, told_acts(m), m),
+        forall|l: Life, n: u64| !#[trigger] owes_streams(h, cfg, l, ended_acts(m), n),
+        forall|l: Life| #[trigger] owes_streams(h, cfg, l, told_acts(m), m),
         m >= 100 ==> forall|l: Life, until: Option<u64>|
             free(h, cfg, l, told_acts(m)) ==> !#[trigger] asleep_ok(h, cfg, l, told_acts(m), until),
 {
@@ -908,14 +930,16 @@ pub proof fn lemma_no_streams_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, m: 
     lemma_ended_frames(h, m, b);
     let all = vstd::set_lib::set_int_range(0, m as int);
     vstd::set_lib::lemma_int_range(0, m as int);
-    assert(all.filter(|k: int| !stream_over(h, a, (4 * k) as u64)) =~= all) by {
-        assert forall|k: int| all.contains(k) implies !stream_over(h, a, (4 * k) as u64) by {
-            lemma_none_over(h, m, (4 * k) as u64);
+    assert forall|l: Life| (#[trigger] streams_open(h, l, a, m)) == m && streams_open(h, l, b, m) == 0 by {
+        assert(all.filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)) =~= all) by {
+            assert forall|k: int| all.contains(k) implies !stream_over(h, l, a, (4 * k) as u64) by {
+                lemma_none_over(h, l, m, (4 * k) as u64);
+            }
         }
-    }
-    assert(all.filter(|k: int| !stream_over(h, b, (4 * k) as u64)) =~= Set::empty()) by {
-        assert forall|k: int| all.contains(k) implies stream_over(h, b, (4 * k) as u64) by {
-            lemma_one_over(h, m, k);
+        assert(all.filter(|k: int| !stream_over(h, l, b, (4 * k) as u64)) =~= Set::empty()) by {
+            assert forall|k: int| all.contains(k) implies stream_over(h, l, b, (4 * k) as u64) by {
+                lemma_one_over(h, l, m, k);
+            }
         }
     }
     vstd::arithmetic::power2::lemma2_to64_rest();
@@ -925,10 +949,16 @@ pub proof fn lemma_no_streams_after_end_rejects(h: Seq<Ev>, cfg: SpecConfig, m: 
     assert(top % 4 == 0);
     assert(stream_of(frames_in(h, b)[m - 1].f) == Some(top));
     assert(opened_up_to(frames_in(h, b), (4 * (m - 1)) as u64));
+    assert forall|l: Life, n: u64| !#[trigger] owes_streams(h, cfg, l, a, n) by {
+        assert(streams_open(h, l, a, m) == m);
+    }
+    assert forall|l: Life| #[trigger] owes_streams(h, cfg, l, b, m) by {
+        assert(streams_open(h, l, a, m) == m);
+    }
     if m >= 100 {
         assert forall|l: Life, until: Option<u64>| free(h, cfg, l, b) implies !#[trigger] asleep_ok(h, cfg, l, b, until) by {
-            assert forall|k: int| 0 <= k < m && k != -1 implies #[trigger] stream_over(h, b, (4 * k) as u64) by {
-                lemma_one_over(h, m, k);
+            assert forall|k: int| 0 <= k < m && k != -1 implies #[trigger] stream_over(h, l, b, (4 * k) as u64) by {
+                lemma_one_over(h, l, m, k);
             }
             lemma_one_stream_holds_all_rejects(h, cfg, l, b, until, m, -1);
         }
@@ -986,6 +1016,7 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     requires
         xs.len() == quic::path::MAX_PATHS,
         xs.no_duplicates() && !xs.contains(y),
+        y.local == xs[0].local,
     ensures
         ({
             let h = moved_run(cfg, xs, d);
@@ -1000,6 +1031,9 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     lemma_moved(cfg, xs, d, p, xs.len());
     assert(0 <= 0 < xs.len() && xs[0] == xs[0]);
     assert(addrs(h, a).contains(xs[0]));
+    assert(at_home(h, a, y)) by {
+        assert(a[0]->Opened_at == 1 && ev_peer(h[1]) == xs[0]);
+    }
     lemma_forgotten_makes_room(h, cfg, l, a, xs[0], y, xs[1]);
 }
 

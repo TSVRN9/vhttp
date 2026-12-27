@@ -10,6 +10,7 @@ use crate::exact::*;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::heard_step::acts_idle;
+use crate::master::at_home;
 use crate::master::progress::{addrs, takes_from};
 use crate::master::*;
 use crate::recs::addrs_grew;
@@ -261,18 +262,22 @@ pub proof fn lemma_addrs_came(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-/// Four addresses, each another, are no fewer than `MAX_PATHS`.
-proof fn lemma_four(s: Set<Addr>, m: Map<PathId, Addr>)
+/// The addresses of the paths below `n`, each another, are `n` at least.
+proof fn lemma_apart_len(s: Set<Addr>, m: Map<PathId, Addr>, n: u64)
     requires
-        forall|p: PathId| p < MAX_PATHS ==> #[trigger] m.contains_key(p) && s.contains(m[p]),
+        forall|p: PathId| p < n ==> #[trigger] m.contains_key(p) && s.contains(m[p]),
         forall|p: PathId, q: PathId| #[trigger] m.contains_key(p) && #[trigger] m.contains_key(q) && p != q ==> m[p] != m[q],
     ensures
-        s.len() >= MAX_PATHS,
+        s.len() >= n,
+    decreases n,
 {
-    assert(m.contains_key(0) && m.contains_key(1) && m.contains_key(2) && m.contains_key(3));
-    let t = Set::<Addr>::empty().insert(m[0]).insert(m[1]).insert(m[2]).insert(m[3]);
-    assert(t.len() == 4);
-    vstd::set_lib::lemma_len_subset(t, s);
+    if n > 0 {
+        let q = (n - 1) as u64;
+        assert(m.contains_key(q));
+        let t = s.remove(m[q]);
+        assert forall|p: PathId| p < q implies #[trigger] m.contains_key(p) && t.contains(m[p]) by {}
+        lemma_apart_len(t, m, q);
+    }
 }
 
 /// The shell finds no path for a datagram from `from`: nor does the connection take from there by its acts.
@@ -286,10 +291,14 @@ pub proof fn lemma_full_shut(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, from: Addr)
         s.q.h3s.conn.v_phase_spec() is Open,
         crate::slot_paths::slot_on_paths(s),
         crate::slot_paths::addrs_apart(s.addrs),
-        paths_full(s, from),
+        shut_out(s, from),
     ensures
         !takes_from(h, a, from),
 {
+    if elsewhere(s, from) {
+        assert(!at_home(h, a, from));
+        return;
+    }
     lemma_addrs_came(h, a);
     reveal(heard_from);
     let c = s.q.h3s.conn;
@@ -302,7 +311,7 @@ pub proof fn lemma_full_shut(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, from: Addr)
             assert(is_from(h, a[0], s.addrs[0]));
         }
     }
-    lemma_four(addrs(h, a), s.addrs);
+    lemma_apart_len(addrs(h, a), s.addrs, MAX_PATHS as u64);
     if addrs(h, a).contains(from) {
         let i = choose|i: int| 0 <= i < a.len() && is_from(h, #[trigger] a[i], from);
         let p = choose|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from;

@@ -19,9 +19,12 @@ pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
 pub mod cut;
+#[cfg(verus_keep_ghost)]
+pub mod cut_short;
 pub mod decided;
 pub mod debt;
 pub mod drops;
+pub mod ended;
 pub mod ends;
 pub mod exact;
 pub mod first;
@@ -32,13 +35,15 @@ pub mod get;
 pub mod goaway;
 pub mod gone;
 pub mod goodbye;
+pub mod held;
 pub mod hello;
+pub mod homes;
 pub mod http;
 pub mod idlimit;
 pub mod keys;
+pub mod lawful;
 #[cfg(verus_keep_ghost)]
 pub mod left;
-pub mod lawful;
 pub mod master_rejects;
 pub mod received;
 #[cfg(verus_keep_ghost)]
@@ -60,6 +65,8 @@ pub mod shut;
 pub mod outgoing;
 pub mod paths;
 pub mod peak;
+#[cfg(verus_keep_ghost)]
+pub mod premises;
 pub mod random;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
@@ -76,6 +83,10 @@ pub mod rtt;
 pub mod runs;
 pub mod settled;
 pub mod silent;
+pub mod rests;
+pub mod rests_begun;
+pub mod rests_sent;
+pub mod rests_wake;
 pub mod slept;
 pub mod stuck;
 pub mod theirs;
@@ -160,6 +171,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
+    debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);

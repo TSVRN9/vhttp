@@ -14,6 +14,7 @@ One file per RCA, `docs/rca/<date>-<slug>.md`, or one bullet in `catalog.md` for
 - **Escape**: which check should have caught it and why it did not.
 - **Class**: a catalog class (C1..C22), or a new one.
 - **Catch**: the check that now fails on the whole class, not only on the instance.
+- **Statement**, for a bug of the server that broke a MUST: the clause of `master` that refuses the bug's history, or the open row that says there is none.
 - **Evidence**: proof that the catch fires on the original bug (a gate demo in `scripts/gate-demos.sh`, a mutant that fails, or the failing output).
 
 ## Order of preference for a catch
@@ -42,6 +43,11 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `2026-12-25-close-from-a-spent-connection.md`: a close went out though the 1-RTT numbers, not yet written in, were used up; every datagram now comes from a connection of which each space in use can number a packet more (C12).
 - `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
+- `2026-12-27-legacy-version-superseded.md`: a rule of RFC 8446 that RFC 9846 had tightened; the successor's new sentences are read one by one (C20).
+- `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
+- `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
+- `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
+- `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refuses: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6; open).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -154,6 +160,10 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-logged-not-sent.md`: quic logged a Handshake close for which there were no keys yet, and quictls sent the datagram without it: the log had a packet that was never sent; and closes without bound became empty datagrams.
 - `2026-12-25-goaway-zero-refused.md`: the master theorem refused a lawful GOAWAY of 0, whose bytes are also those of a number no varint holds; the clause now reads varints only (C12).
 - `2026-12-24-slot-before-open.md`: a datagram no packet of which opened took one of a connection's 4 address slots for good, so three made-up addresses shut out a client whose address changes; the slots are now quic's paths, by an invariant that is an equality (C6).
+- `2026-12-25-room-of-another-path.md`: one predicate for "it may send" served duties that go to different paths under different limits, so waiting was refused where it is lawful and let through where it is not (C6).
+- `2026-12-25-budget-ran-out-validated.md`: a validated path kept an amplification budget that ran out after 2^64 bytes, and the connection fell silent (C12).
+- `2026-12-25-owed-with-no-number-left.md`: a probe was owed by a connection with no packet number left, and past a clock of 2^62 a 1-RTT timeout before the handshake passed (C6).
+- `2026-12-25-idle-without-backoff.md`: the idle end that wakes a server left out the PTO backoff, and bytes past the end of a stream were owed a reading (C6).
 - `2026-12-25-count-of-another-moment.md`: three clauses on loss recovery's acts counted a burst, the bytes come and the losses judged by another fold than the RFC's limit does, and refused our server (C6).
 - `2026-12-25-path-it-cannot-use.md`: the statement had the connection follow its client to a path it has no connection ID for, or one too small, and read the timers there; `Act::Path` says that it stayed, and why (C6).
 - `2026-12-25-reply-while-held-back.md`: the master statement owed a reading of bytes past a stream's end, and a response to a request that its later bytes had made malformed, until our reset went out, and one to a request turned away by a GOAWAY that waits; the exceptions name the decision now, and the reset is owed in its place (C6).
@@ -168,12 +178,30 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
 - `2026-12-26-deadline-read-and-ignored.md`: the master theorem had the server wake at a handshake's deadline and not give the handshake up; now no wait begins with one that is past it (C6).
 - `2026-12-26-lawful-closes-refused.md`: the master theorem refused four things that an RFC lets a server do, a wait, a close for a stale token, new connection IDs and an answer to a returned token among them; each clause now follows the RFC's text (C6).
-- `2026-12-26-small-pieces-owed.md`: the master theorem had a server send a small piece for each few bytes of credit, and remember packets in flight without end; `dripping` and `sent_unsettled` say when it may wait (C6).
+- `2026-12-26-small-pieces-owed.md`: the master theorem had a server send a small piece for each few bytes of credit, and remember packets in flight without end; `kept_back` and `tracked` say when it may wait (C6).
 - `2026-12-26-crowded-by-strangers.md`: the master theorem excused a server that forged Initials had filled, let one keep silent clients for good, and counted the bytes of connections that had ended; the excuse and the bounds now say whose they are (C6).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
+- `2026-12-25-slept-on-queued-bytes.md`: a bounded step left response bytes in a queue and the caller that decides to sleep was not told, so the server slept on bytes it could send (C9).
+- `2026-12-26-short-write-not-flushed.md`: a write that the queue took only in part left its last short piece behind the flush point, so it waited for the next write (C9).
+- `2026-12-26-cut-stream-counted-over.md`: the master statement counted a stream we reset as over while the reset was on its way, and refused a server that kept its credit one round trip more (C6).
 - `2026-12-25-violation-behind-the-close.md`: the statement refused a close for one frame when a later one of the same datagram broke a rule, though the server had not read it; a violation counts against the code now once something later was taken in (C6).
 - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
+- `2026-12-26-end-of-a-life-unbounded.md`: the clauses proved of the lives let a server sleep past the end of a silent connection, and forget one right after its close; both are bounded now (C6).
+- `2026-12-26-closing-packet-cut.md`: the closing period was reckoned as if the packet that ended the connection were taken whole, and its ACK frame not yet, so a lawful server was refused (C6).
+- `2026-12-26-current-pto-without-backoff.md`: the statement's idle and closing deadlines took the PTO without its backoff, so they refused our server after a PTO; withdrawn: the server was at fault (C6).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-27-old-keys-dropped-unanswered.md`: the statement let the old read keys go three PTOs after our own key update though the client had not used the new ones; the time now counts only once it has (C6).
+- `2026-12-27-exception-wider-than-its-reason.md`: a close could go to a second address under one ID, since the exception for retired IDs let go of §9.5 too; and a malformed request could be answered as a good one, the duty being loosened and the act not looked at (C6).
+- `2026-12-27-second-validation-unstated.md`: a path validated by a short PATH_CHALLENGE never needed the second validation at 1200 bytes; it is a duty now, and an RCA of a server bug names the clause of the statement that refuses it (C6).
+- `2026-12-27-keys-asked-too-early.md`: the statement asked for a packet's keys as of its datagram, so an Initial packet behind a Handshake packet could be processed; now as of the packet (C6).
+- `2026-12-27-backoff-outruns-idle.md`: the idle timeout counted the PTO with its backoff, so probes to a vanished client moved it away for good; found twice, mended in `2026-12-26-idle-timeout-that-never-comes.md` (C6).
+- `2026-12-27-crypto-slow-as-proved.md`: the P-256 and AES code was proved and did 17 and 19 times the work it needed, so a crowd's datagrams were dropped by the kernel, where no log sees them; the proved costs are now exact (C10, C15).
+- `2026-12-27-rebound-client-shut-out.md`: a client's fifth address was dropped for ever, as the statement allowed, since it was written from the table's size; sixteen now, and the row says what eviction must do for a client that validates each path (C6).
+- `2026-12-26-come-back-and-given-up.md`: the statement has a server leave the path its client came back to, once a challenge from when the client was away is too old, and send to the address the client left; and it has none go back to the last validated address when that one's challenge is unanswered too; open (C6).
+- `2026-12-26-earlier-challenge-forgotten.md`: the server takes the answer to the newest PATH_CHALLENGE of a path alone, where RFC 9000 §8.2.3 takes that to any it sent; open (C6).
+- `2026-12-26-validation-that-never-fails.md`: the server's deadline for a PATH_RESPONSE grows with the backoff of the probes it sends meanwhile, so to a silent client the validation never failed and the server never went back (RFC 9000 §9.3.2); mended (C6).
+- `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged kept its slot for ever, and 102 of them shut the server; mended: three PTOs without backoff (C10).
+- `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.

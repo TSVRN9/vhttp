@@ -423,7 +423,33 @@ proof fn lemma_clocked_transmit(old: SpecServer, slot: ConnId, now: u64, new: Sp
     lemma_clocked_sends(old.hist, new.hist, old.last_now);
 }
 
-/// One unit keeps the history clocked.
+/// One unit keeps the history clocked: a datagram's or a send's.
+#[verifier::spinoff_prover]
+proof fn lemma_clocked_io(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        clocked(old.hist, old.last_now),
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        new.hist.len() >= old.hist.len(),
+        new.hist.take(old.hist.len() as int) == old.hist,
+        u is Datagram || u is Transmit,
+    ensures
+        clocked(new.hist, new.last_now),
+{
+    let _ = crate::compose::lemma_units_frame(old, u, new);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            lemma_clocked_datagram(old, d, from, now, rnd, new);
+        },
+        Unit::Transmit { slot, now } => {
+            lemma_clocked_transmit(old, slot, now, new);
+        },
+        _ => {},
+    }
+}
+
+/// ... and any.
+#[verifier::spinoff_prover]
 proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     requires
         clocked(old.hist, old.last_now),
@@ -434,16 +460,14 @@ proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
     ensures
         clocked(new.hist, new.last_now),
 {
+    if u is Datagram || u is Transmit {
+        lemma_clocked_io(old, u, new);
+        return ;
+    }
     if !(u is Observe) {
         let _ = crate::compose::lemma_units_frame(old, u, new);
     }
     match u {
-        Unit::Datagram { d, from, now, rnd } => {
-            lemma_clocked_datagram(old, d, from, now, rnd, new);
-        },
-        Unit::Transmit { slot, now } => {
-            lemma_clocked_transmit(old, slot, now, new);
-        },
         Unit::Observe { e } => {
             lemma_clocked_push(old.hist, old.last_now, e, new.last_now);
         },
@@ -477,6 +501,21 @@ proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         assert(run[i].hist.len() <= run[i + 1].hist.len());
         lemma_clocked_unit(run[i], units[i], run[i + 1]);
     }
+}
+
+/// The clock of a view is below the last value, for no read is it (`clock_ok`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_clock_low(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < run.len(),
+    ensures
+        run[k].last_now < u64::MAX,
+{
+    let g = run[k].hist;
+    lemma_clocked_run(h, cfg, run, units, k);
+    reveal(clocked);
+    crate::moves::lemma_clock_ends(g, g.len() - 1);
 }
 
 /// T: one clock through the whole history, monotone; every datagram in and out has its turn's time.

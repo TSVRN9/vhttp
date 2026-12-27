@@ -318,6 +318,17 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 104. **One `forall`, one kind of fact.** When: a push lemma over "each offset is in bounds and a packet opens there" fails with "postcondition not satisfied" or runs out, though each half is plain. Move: two `forall`s, the bound
     triggered on `offs[i]`, the opening on `ps[i]`, and `hide` of the opening's spec in the push lemma. `quic::api_spec::walk_order::lemma_placed_more` 127% to under 17% (dev, seed 0).
 
+105. **When every `hide` is chaos, make the arm's spec opaque.** `shell::critic::debt::lemma_due_stream` (one arm of `master::debt`) stood at 4.1M to 7.5M over the seeds; twenty-five sets of `hide`s gave 50% to 150%, and `hide(owes_stream)` with
+    `hide(tls)` ran out though each alone passed. `#[verifier::opaque]` on `owes_stream`, revealed in the one lemma that reads it: 5% on all five seeds (dev). And a `forall` over keys (`sealed::lemma_keys_life`, 4.0M to 7.8M) needed
+    only `hide(tls)`: the recursion was already said equal by the lemma called.
+
+106. **Try every `hide` on five seeds in a minute, on the crate's own query.** `dev.sh` said 18% for `critic::debt::lemma_reply_due` alone, 120% beside other modules, and the crate 10.8M. Move: quick.sh's Verus command for the one fn with
+    `--log smt --log-dir D`; in the `.smt2` swap the name in `(= id fuel%..)` of the `_nondefault_fuel_definition` axiom and the `random_seed` of its head, and give each text to the pinned `z3 -smt2 -in` (first against last `:rlimit-count`).
+    There: `owed_reply` 74% to 136%, `tls` 51% to 59%, `ending` 45% to 53%, and every pair of names out of budget on every seed. So look for the one name; do not add a second.
+
+107. **A lemma about a packet's bytes unfolds its AEAD tag.** `shell::critic::caused::lemma_retry_gives` (a Retry gives one ID) 3.4M on seed 0 and out on seed 1 after an edit elsewhere; `hide(crypto::gcm::spec_gcm_seal)` with `spinoff_prover`:
+    under 0.3M on five seeds.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.
@@ -470,6 +481,45 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
   changed modules was green, the whole shell run red. The history they build may be one the clause now rightly refuses: then narrow the history and its row, not the clause.
 - **`forall` with an exemption: two facts, two `forall`s.** One quantifier with triggers for both the exempt stream and the others found neither; a twin for each (`h3s_quits::ends_kept`) passes.
 
+## From cl-owes3
+- **A small lemma that runs out: first without any `hide`.** `hide(cut_told)` alone took a lemma of two calls from a few percent to 150%; four lemmas of `shell::home_replies` fell from 150% to 10% when every `hide` but
+  `hide(server_ok_run)` went. A hidden spec fn cannot be matched by its body, and Z3 looks elsewhere.
+- **`hide` helps where the body is dear and not needed**: `rfc_request_stream` in a lemma that only asks whether its result is an error (150% to under 10%), the entry's specs in `send_op_at`.
+- **The names of the server's run cost by themselves.** In shell, a lemma over `run[k].slots[c].q` that also reasons on `q` runs out; state the reasoning of any `q` with the facts it needs, and call that (`lemma_gone_cut`, then `lemma_view_gone`).
+- **Find a dear branch with a temporary `assume(false)`** at its start, in a copy: if the fn turns cheap, split that branch off.
+- **Take out calls before you split.** Lemma calls left from an earlier version are the cheapest cut: each brings its `ensures`.
+- **A step's lemma over a fold** (`ld_step`): prove what the step does to the one field in a lemma of its own, then `hide(ld_step)` in the lemma over the run.
+- **A refutation of a clause with quantifiers in it** (`if owes_data(..) { .. }` in a lemma over the run's names) ran out at 150% whatever was hidden, and fell under 7% in three lemmas: one takes the clause apart
+  into plain facts and one opaque predicate for its quantifiers, one shows the server's facts from that predicate, and the last, with the clause itself hidden, only calls them (`home_streams::lemma_data_kept`,
+  `home_over::lemma_opens_kept`). The same for a list of ten `requires` handed on: one opaque predicate (`slot_view`).
+- **"Holds nothing" as `forall|q| !s.contains(q)`**, not `s == Set::empty()`: the equation needs extensionality at each use.
+- **A conjunct in a relation used both ways** (what a poll sent and what a loss took back) must hold both ways; put it in the caller's relation else.
+- **A ghost mark in place of a `requires`**: a precondition that would go through many exec fns can be a field of the ghost state, set where it is known.
+- **A stronger spec that many modules share: dev.sh on every module that names it, then the whole crate before the push.** dev.sh prints `NOT RECHECKED`; grep those names.
+- **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
+
+- **`reveal(tx_frame)` at the top of an exec fn, once more.** `Connection::build_space_packet_b` 95% on all five seeds, 46% with the reveal inside `assert(..) by` at the two facts that read it and
+  `lemma_tx_frame_trans` for the relation it ensures.
+- **A long postcondition shared by two halves of a split fn is a spec fn with a name** (`Connection::collected`): the halves then hand on one fact, not twenty (150% to 49%).
+- **An assert chain that a merge breaks on one seed of five** (`SendStream::lemma_idle_parts`) usually repeats a lemma that is there (`lemma_empty_window`): call it.
+- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module
+  type-checks the names and signatures of its crate in a minute, but not the bodies outside its targets: a call with the old arguments passes (`lemma_next_woven`). Before the merge is pushed, type-check all of it:
+  `cd crates/CRATE && cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify` (5 min on shell). An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
+- **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
+  Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
+
+## `hide` of an opaque function can crash a whole run
+
+`hide(f)` where `f` is already `#[verifier::opaque]` says nothing, and in a module that reaches `f` in no other way Verus stops the
+whole crate with `internal error: generated ill-typed AIR code: ... undeclared variable fuel%...`. `scripts/dev.sh` does not show it.
+Leave such a `hide` out.
+
+## A step relation that carries an invariant
+
+To carry an invariant through many ops that already have a step relation (`written_same`, `crypto_kept`), add the conjunct
+`inv(old) ==> inv(new)` to the relation. It is reflexive and transitive by its form, so the composition lemmas hold as they are, and only
+the ops that move what the invariant reads have something to prove.
+
 ## From cl-peak
 - **A premise about a type's size can be asked at run time.** vstd specifies `core::mem::size_of`: its answer is the spec `size_of`. An exec `sizes_ok() -> r` with `r ==> sized()`, called once before
   boot, makes `sized()` a fact where a theorem had it as a hypothesis (`loader::load::boot_mem::sizes_ok`, `Units::lays`). It folds to a constant.
@@ -512,6 +562,50 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - `dev.sh` does not run the borrow checker: `match r { Some(d) => Some(d@), .. }` in a ghost argument moves `r`, and only `cargo check`'s neighbour, the whole Verus run, says so. Write `(r->0)@`.
 - **`reveal` of an opaque conjunction for the whole body lets every conjunct loose.** `key_early::lemma_came_acts` needed three of `told_by`'s four and died on three seeds of five after a merge that did not touch it (150% in dev). Splits and
   hides gave 9% to 50%, by the seed; `assert(the three) by { reveal(told_by); }` gave 5.5% on all of seven.
+
+## From cl-wake
+- **Life and acts as parameters, not `let`s in the ensures.** A glue lemma whose contract said `let j = w.who[c]; let f = whole_of(run, units, m)[j]` in each clause ran out at 150%, with any choice of `hide`; with `j` and `f` as
+  parameters and `f == whole_of(..)[j]` in the requires it took 10% (`gone_kept::lemma_end_late`, `lemma_ender_read`).
+- **`hide` can cost more than it saves**: hiding `unit_ok`, `unit_turn` or `holds_back` in a lemma that calls lemmas over them took it over 150%; hiding the recursive folds (`time_of`, `closed_by_us`) in a lemma that only opens a definition took
+  one from 150% to less than half the cap (`gone_tied::lemma_lasted`). Try each alone.
+- **`hide(X)` in a `spinoff_prover` lemma from which nothing reaches `X` crashes the whole crate's check** (`undeclared variable fuel%..`), not dev.sh, which says "reaches nothing here and was left out": take it out. An opaque predicate with `X` inside does not reach it unless the body reveals it, a `requires` of it neither (`run_told`
+  over `server_ok_run`). dev.sh remembers the line per set of targets: name one target more to see whether it still holds, and grep dev's output for it before a whole run (17 minutes lost).
+- **A fact of one unit, over the run, for one field more in an existing record**: `gone::Else` had `till`, got `mute`, and the induction that was there carried it (one conjunct in `state_told`, one in quictls' `call_over`).
+- **A lemma whose requires grew needs its users checked**: dev.sh takes a callee's contract as met. `grep -rn NAME crates` and give the users as targets.
+- **A lemma over the run that a neighbour can push over is two lemmas in one.** `gone_tied::lemma_sent_in_turn` and `lemma_tied` (5% and 24% alone, 150% beside two new specs), `gone_kept::lemma_ender` (150%): hides, no hides and a module of their
+  own did not steady them. One lemma for each fact of one unit, with `hide(server_ok_run)` as its only hide; the induction and the reasoning over sequences in another, whose requires have the facts flat. Then 2%, 20%, 10%, whatever stands beside them.
+- **`reveal` one opaque relation in a body that carries the whole run, and it loops** (`gone_first::lemma_slot_after` 221%): a lemma of three lines that reveals it over its own arguments, called there.
+- **A lemma near the cap is measured on five seeds in a minute: `for i in 0 1 2 3 4; do SEED=$i scripts/dev.sh TARGET; done`.** One seed misleads: a statement `assert` that is true by itself, `hide(due_at)` and `hide(hs_complete)` each looked like a gain on
+  one and were 65% to 130% over five. Put the variants beside each other as lemmas of their own (`lemma_x_a`, `lemma_x_b`) and run them all at once.
+- **Over a big `match` spec (`debt`, `act_ok`) find the one `hide` that counts.** `critic::cut::lemma_fin_debt`: `hide(tls)` alone 6% on all five seeds; hiding the frames, `ending` and `no_path`, or `tls` with twenty others: 150% on all five.
+- **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+- **dev passes what real Verus refuses, both ways of `hide`**: a `hide` left behind when a step moved to its own lemma crashes the whole crate (`fuel%`), and a two-line wrapper with `hide(lifted); hide(owes)` ran out (150%)
+  that passes with none. After any change to `hide`s run real Verus on the module: `cargo verus focus $vf -- --rlimit 4 --verify-only-module M` takes many `--verify-only-module` at once (40 of shell: 8 min).
+- **Seeds of one module in three minutes.** One whole-crate Verus run of the module (`--verify-only-module M --log smt --log-dir D`), then `z3` on `D/*.smt2` once per seed with `random_seed 0` replaced: 15 lemmas on seeds 1 to 4
+  in seconds. `dev.sh` passed `shell::critic::cut_short`, whose lemmas `lemma_come_back_rejects` and `lemma_back_to_the_last_rejects` ran out at 12M in the whole crate. Splitting them with hides made four more run out; the same split with none, and the one
+  `reveal` in a lemma of its own, gave 0.7M (moves 10, 14). Do this before the crate's seed run, which takes an hour and more.
+- **A match over the acts of a run is dear for the one act that cuts a sequence.** `quic::api_spec::ld_thm::lemma_came`: 8.4M to 10.9M by seed. One lemma per kind of act, and the cut stated over plain sequences (`lemma_cut_kept`), gave 1.3M at most.
+- **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
+  instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
+
+## A lemma about one arm of a big `match` (cl-audit)
+`master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
+- State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).
+- Bind the duty and assert `debt(..)` and `able(..)` before `reveal(owing)`: about 53%, where five `hide`s gave 150% (`lemma_fin_due`).
+- Move the lemma to the module that imports little: under 17%, same text plus `hide(ending)` (`critic::debt::lemma_fin_due`). Look there first for a lemma that already says it.
+- `hide(tls)` in `critic::debt::lemma_reply_due`: 97% to 52%. A `hide` helps or hurts; measure each by itself.
+- rlimit-seeds.sh run in the background inside `r=0; .. || r=$?; echo` ends with exit code 0 whatever it found: read the `seeds rc` line.
+
+## From cl-interop
+- **A bitsliced circuit against a table**: do not reason about bits of the packed words. One lane lemma (each AND, XOR and NOT commutes with "take bit i of every plane", `by (bit_vector)`) says that the circuit on 16 lanes is 16 copies of the circuit
+  on one byte; `by (compute_only)` then runs that one on all 256 values, sixteen to a chunk (chunks of 32 ran out). `crypto::aes_sbox`.
+- **Exec against a formula that is proved already** (`p256_group::rcb`): give the exec fn the ensures `pj(res) == rcb(..)`, field operation by field operation, and use the group lemma in the caller only. Where the loop carries `valid` and the decoded point, hide `fe`, `fe_ok`, `rcb`, `valid` and `dec`:
+  `scalar_mult_ct` went from 96% of the cap to 18%. A constant built under hidden definitions needs a fn of its own (`proj_o`).
+- **A table's size raised** (MAX_PATHS 4 to 16) breaks where 4 was written as a number: satisfiability witnesses (`seq![0, 1, 2, 3]`: build the table by a loop, prove "no slot is free" by induction and not by `reveal_with_fuel`), costs and bytes asked (`<= 5`, `+ 160`), `(v + 4) % 4`.
+  `[x; N]` of a `Copy` struct: dev.sh knew its elements, the whole-crate run did not; write the elements out. A test may have the old size in it too: `cargo test -p CRATE` before the long runs.
+  Write the constant's name when you write the bound. `path_slot(q) == q` for q below the size needs `lemma_small_mod` once, behind one quantified lemma.
+- **Two worktrees and one `--target-dir`**: cargo hashes a workspace's crates by their relative path, so the second worktree links the first one's library if its files are older. A test "passed" on the code it was written to fail on. One target dir for each tree.
+- **Reading a changed binary**: build the commit before on the same machine too (`git worktree add`, `scripts/ct-binary.sh` there) and compare per function with the counters of `anon.N` taken out. Against the tracked digests alone every fn looks changed when a line number moved.

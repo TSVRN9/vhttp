@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/client_hello.rs b/crates/tls/src/client_hello.rs
-index 52e468b3..5dc0fb4e 100644
+index 11c32e615..f148fc9d2 100644
 --- a/crates/tls/src/client_hello.rs
 +++ b/crates/tls/src/client_hello.rs
-@@ -551,7 +551,7 @@ pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
+@@ -553,7 +553,7 @@ pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
  //# length) MUST terminate the connection with a "decode_error" alert.
  /// Rule 5: a ClientHello's error is `rfc_client_hello`'s (each alert cited at its branch there).
  pub open spec fn allowed_ch_err(body: Seq<u8>, e: u64) -> bool {

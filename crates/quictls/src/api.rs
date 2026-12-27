@@ -138,6 +138,10 @@ pub open spec fn qs_reset_step(
     &&& crate::api_spec::qs_view::h3_on(new)
     // The streams the client allows us are those its log says.
     &&& crate::api_spec::qs_credit::few_told(new)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& crate::api_spec::qs_gone::timer_told(old)
 }
 
 /// `retire()`: today's `retire_closed` ensures (a Closed connection's structures to its teardown slots, the backlog
@@ -200,6 +204,10 @@ pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64)
     &&& crate::api_spec::qs_view::h3_on(new)
     // HTTP/3 had started if the handshake was complete.
     &&& old.v_conn_spec().v_phase_spec() is Open && crate::api_spec::qs_credit::log_done(old.tls.cfg, old.tls.tp, old.log) ==> old.h3s.started
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& crate::api_spec::qs_gone::timer_told(old)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -668,7 +676,7 @@ pub trait QuicServerApi<'a>: Sized {
             self.wf(),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
-            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s)),
+            r == (self.view().v_has_backlog_spec() || h3s_req_due(self.view().h3s) || h3s_flush_due(self.view().h3s)),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
@@ -878,6 +886,7 @@ pub proof fn sat_qs_transmit(c: SpecConn, c2: SpecConn, t: SpecTls, now: u64) ->
         quic::rfc_conn::ids_logged(c2),
         quic::api_spec::conn_fed::trs_lawful(c2),
         quic::api_spec::p9c::closes_ok(c2),
+        quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(c2),
         quic::api_spec::numbered::numbered(c),
         crate::api_spec::qs_view::tp_told(c2, t),
         // ... and what persistent congestion is judged by is what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
@@ -939,6 +948,7 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         h3s_silent(c1),
+        quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(c1),
         crate::api_spec::qs_view::tp_told(c1, t),
         // ... and the loss detection timer reads what `conn_inv(c)` has (`qs_gone::lemma_timer_told`)
         c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
@@ -1001,6 +1011,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
         v_crypto_held_ok(c),
         sat_tls_ok(c, t),
         h3s_silent(c),
+        quic::conn::conn_ld_ok(c),
         !(c.v_phase_spec() is Open),
         !c.v_td_pending(),
         !quic::conn::v_rec_backlog(c),
@@ -1181,7 +1192,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         s1.h3s.conn.rx_log == c0.rx_log,
         quic::api_spec::conn_rx::conn_rx_run(c0, s1.h3s.conn, Seq::empty()),
         c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
-        s1.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, s1.h3s.conn.ld),
+        c0.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, s1.h3s.conn.ld),
         qs_inv(old),
         new.v_one_rtt_forgotten(),
     ensures
@@ -1219,6 +1230,8 @@ proof fn sat_qs_receive_ends(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQ
         crate::api_spec::tls_broke::unbroken(new),
         crate::api_spec::qs_credit::few_told(new),
         crate::api_spec::qs_gone::gone_told(new),
+        crate::api_spec::qs_gone::timer_told(old),
+        quic::conn::conn_ld_ok(old.h3s.conn) && quic::conn::conn_ld_ok(new.h3s.conn),
     ensures
         receive_step(old, d, path, now, r, new, Seq::empty()),
 {
@@ -1303,11 +1316,14 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         sat_tls_ok(c1, t),
         h3s_silent(c1),
         v_loads_ok(c1),
+        c0.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c0),
+        crate::api_spec::qs_ran::tp_logged(c0, sat_log()),
+        quic::conn::conn_ld_ok(c0) && quic::conn::conn_ld_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
         // `ConnApi::lemma_wf`'s of an open connection: its records of packet numbers are its logs'
         c0.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(c0) && quic::api_spec::refusals::recs_plain(c0),
         // it holds no ACK frame, so loss recovery took no step
-        c1.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
+        c0.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(c0.ld, c1.ld),
         // ... and which spaces are gone is as `conn_inv(c1)` has it (`qs_gone::lemma_gone`)
         c1.v_phase_spec() is Open ==> crate::api_spec::qs_gone::gone_by(c1.ld, sat_log(), t.hs.phase),
         // no packet of the datagram closes it: the log has none
@@ -1337,6 +1353,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(crate::api_spec::qs_gone::gone_told(new)) by {
         reveal(crate::api_spec::qs_gone::gone_told);
     }
+    crate::api_spec::qs_gone::lemma_timer_told(old);
     sat_qs_receive_ends(old, s1, new, d, path, now, r);
     (old, new)
 }
@@ -1408,6 +1425,9 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         v_crypto_held_ok(c1),
         sat_tls_ok(c1, t),
         h3s_silent(c1),
+        c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
+        crate::api_spec::qs_ran::tp_logged(c, sat_log()),
+        quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(c1),
         crate::api_spec::qs_view::tp_told(c1, t),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
@@ -1428,6 +1448,7 @@ pub proof fn sat_qs_on_reset_candidate(c: SpecConn, c1: SpecConn, t: SpecTls, ta
         reveal(sat_tls_ok);
         crate::api_spec::qs_credit::lemma_few_told(q1);
     }
+    crate::api_spec::qs_gone::lemma_timer_told(q);
     reveal(qs_reset_step);
     quic::h3s_once::lemma_once_same(q.h3s, m);
     crate::talked::lemma_quiet_pump(q.h3s, m, m, Seq::empty());
@@ -1522,6 +1543,9 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
         conn_step_close(c, c1, H3_NO_ERROR, true, Seq::empty(), now),
         h3s_silent(c),
         h3s_silent(c1),
+        c.v_phase_spec() is Open ==> quic::api::conn::conn_inv(c),
+        crate::api_spec::qs_ran::tp_logged(c, sat_log()),
+        quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(c1),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_end_step(r.0, r.1, now),
@@ -1529,6 +1553,7 @@ pub proof fn sat_qs_end(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64) -> (r: 
     let q = sat_qs_inv(c, t);
     lemma_sat_unfinished(q);
     crate::api_spec::qs_credit::lemma_on_told(q);
+    crate::api_spec::qs_gone::lemma_timer_told(q);
     (q, sat_qs_forward(c, c1, t))
 }
 
@@ -1619,6 +1644,9 @@ pub proof fn sat_QuicServerApi(
         sat_tls_ok(ce, t),
         h3s_silent(cx),
         h3s_silent(ce),
+        // `conn_inv`'s, of the connection each call leaves
+        quic::conn::conn_ld_ok(c) && quic::conn::conn_ld_ok(cr) && quic::conn::conn_ld_ok(cp) && quic::conn::conn_ld_ok(ct),
+        quic::conn::conn_ld_ok(cx) && quic::conn::conn_ld_ok(ce),
     ensures
         qs_inv(qs_around(h3s_around(c), t)),
         allowed_accept_err(d, tp, accept_keys(d)) ==> accepted_ok(d, path, now, rnd, tp, None, Seq::empty()),
