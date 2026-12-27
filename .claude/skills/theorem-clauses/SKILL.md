@@ -281,3 +281,8 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
+
+## From cl-echofits
+- **The statement's runs may be wider than the server's.** A clause over `server_ok_run` must hold of every run it admits. Before you prove a case no execution has (a transmit unit with several datagrams that then closed), say in `run_ok` what the story's run does (`theorem::one_send`); it strengthens the statement and takes the case away.
+- **A ghost built by `choose` picks any witness.** `recovered::chain_of` had to prefer the chain that ends with its last send, or a fact about the real chain said nothing of it.
+- **A gate that differs by the packet breaks a lemma about the whole datagram.** State it once per gate (`ld_fits::lemma_fits`, `lemma_fits_path`) and show which packets travel together (`ld_sent::path_single`).

@@ -27,5 +27,10 @@ A server bug found on the way: a spare connection ID of the client's was marked 
 
 §9.5 has one rule, `master::id_goes` in `cid_for`, and a close keeps to it as any packet does (`one_road::road_let` of every datagram); only the retirement of the ID is no matter to a close.
 
-At the merge of phase-srv-int 8ca48573c: MM-210 mends three findings of cl-falsify (rows mm-return-given-up, mm-both-given-up, mm-close-from-new-path, closed). Open and red in quic: `ld_fits::lemma_poll_step` (row mm-echo-fits), since a path datagram may
-take of the records kept for probes. A cap that is raised has its multiples written out as well: `share::share_at` had 64 and 8 times the old one, and dev.sh said "150%" of a lemma that was false.
+At the merge of phase-srv-int 8ca48573c: MM-210 mends three findings of cl-falsify (rows mm-return-given-up, mm-both-given-up, mm-close-from-new-path, closed).
+
+Row mm-echo-fits (closed, cl-echofits): a path datagram may take of the records kept for probes, so it may follow a record given up for a probe in
+the same transmit. It fits as its own step found the window (`ld_fits::lemma_fits_path`; `home_fits::lemma_fits_load` over the acts with recovery's
+among them). A datagram with a PATH frame has one packet (`path_single`), so none of data comes with it.
+
+A cap that is raised has its multiples written out as well: `share::share_at` had 64 and 8 times the old one, and dev.sh said "150%" of a lemma that was false.
