@@ -532,3 +532,5 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+- **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
+  instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
