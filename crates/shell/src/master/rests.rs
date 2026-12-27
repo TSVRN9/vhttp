@@ -8,7 +8,7 @@ use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[allow(unused_imports)]
-use quic::api::recovery::N_DATA;
+use quic::api::recovery::{MAX_RECORDS, N_DATA};
 
 verus! {
 
@@ -92,38 +92,37 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     ||| exists|js: Seq<u64>| #[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
-/// As many of the client's IDs as twice our active_connection_id_limit have a RETIRE_CONNECTION_ID in a packet not lost, acknowledged or not:
-/// `retires_out` with those acknowledged counted too. Our server holds further ones back while so many wait by its own count, which has one
-/// acknowledged as waiting still where that came before the client asked for it (an ID retired with its path).
-#[verifier::opaque]
-pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
-    told_seqs(frames_in(h, a)).filter(|q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64))).len() >= 2
-        * cfg.params@.active_connection_id_limit
-}
-
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
-/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID (until so many went,
-/// `retires_said`), STOP_SENDING, and
+/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID, STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
 /// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
-/// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
+/// sent, excluded (not yet one of which only a FIN came, nor one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
-/// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
+/// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). No PATH_RESPONSE is owed while the table of packets sent holds any
+/// place (`tracked` below MAX_RECORDS; row echo-held-records). The wait ends by the time
 /// of `timer_at`.
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
-/// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
+/// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
+/// while none of it is out (`crypto_out`), that all of it was sent.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
     ||| d is Done && tracked(h, cfg, l, a) < N_DATA
-    ||| d is Retire && !retires_said(h, cfg, a)
+    ||| d is Echo && tracked(h, cfg, l, a) < MAX_RECORDS
+    ||| d is Retire
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
     ||| d is Stream
-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
+        h,
+        l,
+        a,
+        id,
+    ) && h3_read(a, id).0 > 0)
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }
@@ -187,11 +186,17 @@ pub open spec fn crypto_out(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
         && data.len() > 0) && !is_acked(a, k, frames_out(h, a)[i].pn) && !is_lost(a, k, frames_out(h, a)[i].pn)
 }
 
-/// A probe of the handshake's packets, or their CRYPTO data while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// Some packet of `k` sent carried byte `o` of its CRYPTO data.
+pub open spec fn crypto_sent(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, o: nat) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).k == k && (frames_out(h, a)[i].f matches SpecFrame::Crypto { offset, data }
+        && offset <= o < offset + data.len())
+}
+
+/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent or while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
 /// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
 /// packets.
 pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, _) && !(k is OneRtt) && !crypto_out(h, a, k))
+    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o)))
     &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
     &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
 }
@@ -232,6 +237,82 @@ pub open spec fn rested_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until:
 #[verifier::opaque]
 pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until))
+}
+
+
+/// The duties of `lifted` that are said of any client, one that moved too (row mm-left-path): what was received is used, and HTTP/3's
+/// control stream is written; and once the handshake is complete, no CRYPTO data and no probe of the handshake's packets is owed.
+pub open spec fn anywhere(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    d is Tls || d is Read || d is Fin || d is Control || past_handshake(h, cfg, l, a, d)
+}
+
+#[verifier::opaque]
+pub open spec fn anywhere_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| anywhere(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+}
+
+/// Up to the clock read `h[at]`, by the acts `a`, the client of `l` had stayed at the address `x`: `one_address`, of what had come and been
+/// done by then.
+pub open spec fn stayed_till(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, x: Addr) -> bool {
+    &&& forall|e: int| 0 <= e < at && #[trigger] h[e] is Recv && came_for(h, l, e) ==> ev_peer(h[e]) == x
+    &&& forall|i: int| 0 <= i < a.len() ==> match #[trigger] a[i] {
+        Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
+        Act::Refused { at, .. } => ev_peer(h[at]) == x,
+        Act::Dropped { .. } | Act::Path { .. } => false,
+        _ => true,
+    }
+}
+
+/// Every duty of `lifted`, at a wait before which the client had not moved, whatever it did later.
+pub open spec fn rested_till(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, until: Option<u64>) -> bool {
+    forall|x: Addr| #[trigger] stayed_till(h, l, a, at, x) ==> rested_ok(h.take(at), cfg, l, a, until)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the connection was open then: it went on, or nothing gives a reason why it should be
+/// over. The duties of `anywhere`, and all of `lifted` while the client had not moved. Not said, unlike `rested_by`: of one that had such a reason, did no more and timed out later (`timed_later`).
+pub open spec fn anywhere_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
+    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) ==> anywhere_ok(h.take(at), cfg, l, a, until) && rested_till(
+        h,
+        cfg,
+        l,
+        a,
+        at,
+        until,
+    )
+}
+
+/// The server never waited with one of them to do, wherever its client was.
+#[verifier::opaque]
+pub open spec fn rests_anywhere(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> anywhere_by(h, cfg, l, at, until))
+}
+
+/// `rests` says it of the lives it is said of: the critics' lawful history needs no more.
+pub proof fn lemma_rests_anywhere_too(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        rests(h, cfg, l),
+    ensures
+        rests_anywhere(h, cfg, l),
+{
+    reveal(rests);
+    reveal(rests_anywhere);
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> anywhere_by(h, cfg, l, at, until)) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            assert(rested_by(h, cfg, l, at, until));
+            if until_tick(l, at) is Some {
+                let a = until_tick(l, at)->0;
+                if works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) {
+                    assert(open_then(h, cfg, l, a, at));
+                    reveal(rested_ok);
+                    reveal(anywhere_ok);
+                    assert forall|d: Duty| anywhere(h.take(at), cfg, l, a, d) implies !#[trigger] owes(h.take(at), cfg, l, a, until, d) by {
+                        assert(lifted(h.take(at), cfg, l, a, d));
+                    }
+                    assert(rested_till(h, cfg, l, a, at, until));
+                }
+            }
+        }
+    }
 }
 
 } // verus!

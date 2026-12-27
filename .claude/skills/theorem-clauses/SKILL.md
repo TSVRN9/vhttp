@@ -45,7 +45,7 @@ A new conjunct of `accounts_proved` also goes into `critic::get::whole::life_pro
   "Each packet in the list opened" (`walk_ok`) is met by an empty list: let the list be a function of the state and the datagram (`qs_drops::opened_by`), not a bound variable.
 - **Free witness.** An `exists` or an unbound variable claims nothing. Name the witness from the views before and after the step
   (docs/rca/2026-12-23-free-witness-closes.md).
-- **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past.
+- **Wide excuse.** For each "or it was dropped, gone, full", ask what a server that always takes that way out gets past. An arm proved of a connection that has ended tends to say what came in (any token given); ask what the server still holds there, and if no invariant says it in that phase, extend the invariant (`rfc_tokens::tokens_given`).
 
 ## Three ways it says too much
 Until someone tries the proof nothing shows that our own server breaks a clause. For each duty ask what a lawful server does with:
@@ -283,11 +283,21 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
 
+## From cl-asleep
+- **A `choose` in the statement needs its witness.** `goaways_in` had none before SETTINGS went out, so the excuse that read it held of anything. Write `if <witness exists> { choose } else { .. }` and prove the lemma that unfolds it.
+- **A predicate under `forall` in a lemma's `ensures` whose body unfolds a `choose` or a recursive spec loops.** `lemma_turned_quiet` went to 150% with every fact hidden; `#[verifier::opaque]` on the predicate made it under 10%.
+
 ## From cl-debt
 - **A row that says "the code lets it go" may be wrong about where.** Read the gate before the queue: quic drops a whole packet that would overflow a path's answers, unacknowledged, and
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
 - **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
   (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
+
+## From cl-shake
+- **"Sent until acknowledged" needs "sent" tied to the state.** That a lost byte goes again at once needs that no frame ever sent ends past the context's sent mark, or a byte lost is not told
+  from one never sent. It is an invariant of the log against the mark (`crypto_below`), not of the records, which forget a lost packet. A duty can then be lifted for every byte sent
+  before the question of the never-sent ones (held back by piece and range caps) is ruled on.
+
 - An excuse in `able` that counts OTHER things (ten busy streams) can be circular: each of eleven excused by the ten others, nothing moving, asleep for ever. Each counted thing must rest on something that ends without the server (a byte in flight, the client's credit). Give the excuse a `_rejects` critic whose premises are facts of the run, never `!the_excuse`.
 
 ## From cl-closed
@@ -296,3 +306,16 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **From a view of the run to a whole life at its clock read**: `turn_lives::lemma_slot_ticks` gives the acts until then in the final lives, and `blind::lemma_same_at` of the `Tick`'s place gives those of the lives
   with recovery's acts. No induction.
 - A new `mod` line in lib.rs inserted above a module takes that module's `#[cfg(verus_keep_ghost)]`: `cargo check` then fails in the module below.
+## From cl-earlier
+- **Before you make the server send less (none while one is out), find the duties that are judged later than the server decides.** `owes_left` asks at the wait whether a challenge is out; the server asked at the move. One that expires in
+  between is owed and never sent (row mm-left-outlived), though no proof fails: the duty over those lives is not proved yet.
+
+## From cl-recacts2: "not done for these before"
+- A clause that bars judging the same things twice needs a fact of the run, not of the acts alone. Look for where the things are while they are being taken (here the front batch of recovery's queue, the only one with `next > 0`) and carry just that:
+  what is taken was counted, and no judging since (`home_lasting::taken_new`). The act that judges then empties the place, so the fact costs nothing to keep there. What is still waiting is uncounted by `decided::agrees`, which the weave already has.
+
+## From cl-newid
+- **"Sent until acknowledged" by identity is not "sent until acknowledged" by the sender's count.** `set_held` lets a frame go once any packet with it was
+  acknowledged; a count the server keeps of what waits (`retire_unacked`) may hold one again after that (queued anew by Retire Prior To). Where a clause
+  excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
+  and word the excuse by copies on their way (`flies_with`), which is what the count bounds.

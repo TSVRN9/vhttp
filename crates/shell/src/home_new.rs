@@ -361,7 +361,7 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
         known(h, cfg, m, q),
         q.h3s.conn.v_phase_spec() is Open,
         forall|id: u64| id % 4 == 0 && #[trigger] m.out.contains_key(id) ==> l.out.contains_key(id) && l.out[id] == m.out[id],
-        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].len() <= l.out[3].len(),
+        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].is_prefix_of(l.out[3]),
     ensures
         wrote_as(q, l),
 {
@@ -493,7 +493,11 @@ pub proof fn lemma_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         lemma_air(h, cfg, ls, run, units, k, c, x, id);
     } else {
         assert(id % 4 == 0 || id == 3);
-        lemma_unsent_busy(h, cfg, ls, run, units, k, c, x, id);
+        if quic::h3s_new::uncredited(q.h3s.conn, id) {
+            lemma_unsent_busy(h, cfg, ls, run, units, k, c, x, id);
+        } else {
+            lemma_pinched_busy(h, cfg, ls, run, units, k, c, x, id);
+        }
     }
 }
 
@@ -506,20 +510,49 @@ proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         id % 4 == 0 || id == 3,
         ls[led_of(run, units, k).0.who[c]].out.contains_key(id),
         high_in(run[k].slots[c].q.h3s.conn, id) < ls[led_of(run, units, k).0.who[c]].out[id].len(),
-        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
-        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id) || exists|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i),
+        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
     ensures
         busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
-    hide(server_ok_run);
+    hide(sent_all);
     let j = led_of(run, units, k).0.who[c];
-    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
-    let v = q.h3s.conn;
-    if quic::h3s_new::uncredited(v, id) {
-        lemma_out_unfunded(h, cfg, ls, run, units, k, c, x, id);
-    } else {
-        lemma_pinched_unfunded(h, cfg, ls, run, units, k, c, x, id);
-    }
+    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
+    lemma_counts(h, cfg, ls, run, units, k, c, x, id);
+    lemma_unfunded_busy(h, cfg, l, a, v, id);
+}
+
+/// ... so its stream is `busy`: by itself, since with the run's facts beside it the query goes past the cap.
+#[verifier::spinoff_prover]
+proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+    requires
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        quic::h3s_new::uncredited(v, id),
+        id % 4 == 0 || id == 3,
+        l.out.contains_key(id),
+        high_in(v, id) < l.out[id].len(),
+    ensures
+        busy(h, cfg, l, a, id),
+{
+    lemma_unfunded(h, cfg, l, a, v, id);
+}
+
+/// One with bytes written and not sent, behind the short pieces of a stream while the connection's credit has no full piece left.
+#[verifier::spinoff_prover]
+proof fn lemma_pinched_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
+        id % 4 == 0 || id == 3,
+        ls[led_of(run, units, k).0.who[c]].out.contains_key(id),
+        high_in(run[k].slots[c].q.h3s.conn, id) < ls[led_of(run, units, k).0.who[c]].out[id].len(),
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        exists|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i),
+    ensures
+        busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a) = (ls[j], whole_of(run, units, k)[j]);
+    lemma_pinched_unfunded(h, cfg, ls, run, units, k, c, x, id);
     lemma_busy_unsent(h, cfg, l, a, id);
 }
 
@@ -531,25 +564,6 @@ proof fn lemma_busy_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id
     ensures
         busy(h, cfg, l, a, id),
 {
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_out_unfunded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
-    requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
-        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
-        id % 4 == 0 || id == 3,
-        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
-    ensures
-        unfunded(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
-        high(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id) == high_in(run[k].slots[c].q.h3s.conn, id),
-{
-    hide(server_ok_run);
-    let j = led_of(run, units, k).0.who[c];
-    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
-    lemma_counts(h, cfg, ls, run, units, k, c, x, id);
-    lemma_high_is(h, cfg, l, a, v, id);
-    lemma_unfunded(h, cfg, l, a, v, id);
 }
 
 #[verifier::spinoff_prover]
