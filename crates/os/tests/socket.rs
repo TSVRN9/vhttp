@@ -23,6 +23,9 @@ fn the_socket_has_its_options() {
     assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER), libc::IP_PMTUDISC_PROBE);
     assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_RECVERR), 0);
     assert_eq!(getsockopt(v4, libc::IPPROTO_IP, libc::IP_RECVTOS), 0);
+    // the kernel doubles what it is asked for, for its own bookkeeping (socket(7))
+    let max: i32 = std::fs::read_to_string("/proc/sys/net/core/rmem_max").unwrap().trim().parse().unwrap();
+    assert_eq!(getsockopt(v4, libc::SOL_SOCKET, libc::SO_RCVBUF), 2 * shell::sys::RCVBUF.min(max));
     let Some(v6) = started("[::]:0") else {
         eprintln!("no IPv6 here: its half is skipped");
         return;

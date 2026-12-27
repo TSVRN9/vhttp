@@ -14,8 +14,6 @@ use quic::api::recovery::rtt_base;
 use quic::api_spec::p10a::hs_deadline;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -34,12 +32,13 @@ pub open spec fn works_on(a: Seq<Act>, n: int) -> bool {
 //# increase the idle timeout period to be at least three times the
 //# current Probe Timeout (PTO).
 /// When the connection has been idle too long: the smaller of the two advertised timeouts, a zero standing for none, but at least three
-/// times the current PTO, which each PTO that expired since the last acknowledgement doubled (RFC 9002 §6.2.1).
+/// times the PTO, which is RFC 9002 §6.2.1's period without the backoff of the probes (`kept_for` says why). It does not move
+/// while probes go out and nothing comes back.
 pub open spec fn idle_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;
     let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
-    let p = three_ptos(h, cfg, l, a) * pow2(pto_count(h, cfg, l, a));
+    let p = three_ptos(h, cfg, l, a);
     if m == 0 {
         None
     } else {

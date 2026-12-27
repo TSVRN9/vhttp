@@ -49,9 +49,9 @@ pub open spec fn has_room(s: SpecServer) -> bool {
 /// The datagram `d` for connection `c`: each packet of it that opens under the keys the connection holds is the next in the connection's
 /// log, or was dropped for a reason that RFC 9000 or RFC 9001 gives, read off its logs (`quic::api_spec::refusals::dropped_for`: not
 /// its ID, address or keys; the connection ended; a number received before, or too old to tell). Or `from` is a further
-/// address than it keeps.
+/// address than it keeps, or the datagram came to another address of the server's than the connection's.
 pub open spec fn drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
-    ||| paths_full(old.slots[c], from)
+    ||| shut_out(old.slots[c], from)
     ||| exists|path: PathId| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] drops_told(old.slots[c].q, new.slots[c].q, d, path, now)
 }
 
@@ -170,7 +170,7 @@ pub(crate) proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, fr
     ensures
         old.slots.contains_key(c) ==> drops_known(old, c, d, from, now, new),
 {
-    if old.slots.contains_key(c) && !paths_full(old.slots[c], from) {
+    if old.slots.contains_key(c) && !shut_out(old.slots[c], from) {
         let (path, ev) = choose|path: PathId, ev: Seq<quic::h3s_event::AppEvent>|
             path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
         quictls::api_spec::qs_drops::lemma_receive_drops(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);

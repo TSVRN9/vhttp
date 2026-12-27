@@ -435,6 +435,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.v_tp_same(o)
+            &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(this.crypto.ctx_i, this.crypto.ctx_h, this.ld)
         }),
 {
 }
@@ -1136,7 +1137,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
         this.v_path_fits(q) == ({
             match this.rs {
                 Some(v) => {
-                    let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                    let room = crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(q));
                     &&& this.paths.paths.path(q).dcid is Some
                     &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
                     &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1918,6 +1919,7 @@ pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
             &&& this.crypto.ctx_i.all_written() == o.crypto.ctx_i.all_written()
             &&& this.crypto.ctx_h.all_written() == o.crypto.ctx_h.all_written()
             &&& this.v_tls_out() == o.v_tls_out()
+            &&& crypt(o.crypto.ctx_i, o.crypto.ctx_h, o.ld) ==> crypt(this.crypto.ctx_i, this.crypto.ctx_h, this.ld)
         }),
 {
 }

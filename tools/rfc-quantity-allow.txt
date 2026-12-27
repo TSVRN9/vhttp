@@ -15,7 +15,7 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2c7e476a06641c0
-root	quic::recv_allowed_err	d4c3d9d24f4d5331d3e84ba839ef42209749edbc78647398c6ea376594524954
+root	quic::recv_allowed_err	3897050699cfb37057d737c5b366aaa51215da989858531f7566feb80914adaa
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
 root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6
@@ -134,7 +134,7 @@ name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 conne
 call	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	quic::allowed_h3s_send_err	the glue's acceptance predicate for a refused response, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
 name	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
 name	tls::allowed_tls_err	tls::allowed_tls_err	e	the alert on_crypto fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
-root	tls::allowed_tls_err	018faf59012880d3a7ad39303b579e2ef5cf48d3fdeaebea2fc13931a3b804d0
+root	tls::allowed_tls_err	e7d6ea1e596394d86db8ea9280d3b5f254a0d5fe5f5f3764cd246616ad951daf
 call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
 name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
@@ -147,18 +147,18 @@ call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHel
 name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
 call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
 name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
-root	tls::allowed_step_err	ff1ba57489e14476dc83034af2b5a8846faa4fb15b444ef3f3c9398c5b148276
+root	tls::allowed_step_err	4b530333ec19b39e62acded20aac7bf75840597e362f47c69e774d77c01c71da
 call	tls::ch2_allowed_err	tls::ch2_allowed_err	tls::spec_ch2_same	CH2 repeats CH1 as RFC 8446 §4.1.2 requires: every ClientHello field but the key shares, and every extension but key_share, early_data, cookie and pre_shared_key (§4.1.2 bullets) and padding (RFC 7685 §3 lets the padding length change), each cited at its site in server.rs
 name	tls::ch2_allowed_err	tls::ch2_allowed_err	e	the alert CH2 is refused with, illegal_parameter (RFC 8446 §4.1.2 MUST NOT modify, §6.2 alert codes; 0x100 plus the AlertDescription, as tls::codes encodes alerts)
 root	tls::ch2_allowed_err	5774690378dcbdd6e575f88d5d313198e4c77395addf7ec9cdb9ebeccc04d871
 root	tls::allowed_flight_err	572ae0056dc758de23b8f843b2f60e4c1ed364f5abef44b50175ff14742e7bca
-root	tls::allowed_negotiate_err	26e457d4b19bca9f2e4f6e0acc1b6f748a829e9fadf3a56f050a7240c4b26d13
+root	tls::allowed_negotiate_err	47930305f10d74f448896440b8d7149460a39a618198f6bd29a1bb92c9dfe53b
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
-root	tls::allowed_ch_err	278e29c752e2514a9e43056eab36f7c283d57f3993e007d94a0ea284d25bbb26
+root	tls::allowed_ch_err	c9ed3de360696a0dd6f4ac79971b17dcd0e728bf09ec9a9d596676f123da15a7
 root	tls::allowed_finished_err	61f46bb399ffe07491ca78a7e87f41bdb8c32cab149537bbbba59f5b64968dce
 call	loader::load::allowed_key_err	loader::load::allowed_key_err	loader::load::spec_key	the operator's key file read as RFC 5208 §5's PrivateKeyInfo holding RFC 5915 §3's ECPrivateKey on P-256 (RFC 5480 §2.1.1.1) or RFC 8017 A.1.2's RSAPrivateKey, whose clauses RFC 8017 §3.1-3.2 state, primality certified (load::pratt); the key RFC 8446 §4.4.2.2 requires the end-entity certificate to carry, each refusal the clause it misses
 name	loader::load::allowed_key_err	loader::load::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
-call	loader::load::allowed_chain_err	loader::load::allowed_chain_err	loader::load::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
+call	loader::load::allowed_chain_err	loader::load::allowed_chain_err	loader::load::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature, a last self-signed one (issuer and subject one name, no other key named by its authorityKeyIdentifier, RFC 5280 §4.2.1.1) left out
 name	loader::load::allowed_chain_err	loader::load::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2), whose end-entity certificate names a host in subjectAltName (LoadErr::CertName: RFC 5280 §4.2.1.6, RFC 9110 §7.4)
 name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or §4.2.1.6 (CertName, with RFC 9110 §7.4) or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
@@ -176,8 +176,8 @@ call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field sect
 call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
 root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
-root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
-root	loader::load::allowed_load_err	f302faa045982818a55d2d4a6bb7b4215d02841f9c0f8d95ea9a45420928fcdb
+root	loader::load::allowed_chain_err	bbecf126aa765729a0a0a3c94de0080dcee2344e8f0d9dfbd8c608ced4304f61
+root	loader::load::allowed_load_err	5c7ed33ee91ba51f5467cadaa0ecd95841d816280a4f93dfbcb94aef466ff9fb
 root	h3::allowed_h3_response_err	17de31631145f1a9c50cb2278f57a94481fad9e4276debec0f5dcba74965534c
 root	quic::allowed_h3s_send_err	9a2cbb1c1426ce515e0630072e438ceae035f795f689c13b5742d664a22b01d8
 root	quictls::allowed_qs_send_err	0430d4ed9270f609b79d059b648e43e3997a242998dacdfa453831a1a37c75a8
@@ -221,20 +221,20 @@ root	quic::stream_check_allowed_err	c1d89963c855b0a9b39576aaaa569b8753f2da87bf47
 root	quic::h3s_pump::allowed_h3s_wire_err	ec0fb8851fd72d559585dab5c60984d34558db36bdfe55b860d375df882986cc
 root	quic::h3_server_api::allowed_h3s_start_err	e026f61527ca2ffc7a5804504511c0a238a6148cc3d0418d441df5fdd57ae0ed
 root	h3::control_header_allowed_err	cfca99e8f4f3b75c8618382a0e3a6b306443567974155f14c187c29c74041a5b
-root	tls::pick_allowed_err	c957dd0048b86c07b3b864d72aa61fb6aad7589aece2af808eb18a73d1706d02
+root	tls::pick_allowed_err	83f69b277d082e3752398537311a355b819aea7936d9a1dbeb05136389d61c71
 call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
 root	shell::allowed_refuse_err	e782a13f1c644d0e8c968b020c34510df6b255864f95f15fd4c43d50b5e301e3
 root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103ec3e2bf65aab9bdc957
 root	quic::allowed_open_1rtt_err	981f4414ba5c5f0ba215183f37749642f99e3543a6095fbe0be02c6acc2a3b07
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
 root	quictls::allowed_qs_aead_err	572d0ee58321ad7886d96985bf010c74b1e8dd3c1e59d9570fb209014d9a2061
-root	quictls::allowed_qs_superseded_err	61f6e0c70403a61493cc850f63c2a8179cbe6202a1cefbc090504ce904f52926
+root	quictls::allowed_qs_superseded_err	b55abc25e661d59e8fac69270c27ca23c548a57f19405dd429725d8c23bb303a
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
 call	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.init_end	the end of the Initial data received when TLS left Initial: to_handshake and on_complete (its only writers after accept's 0) set it from crypto_end(Initial) as the level leaves Initial, and qsg_init_ok keeps every Initial byte received by then below it, the byte before it received, and it equal to fed_i: the end of previously received data in that flow (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_key_changes_err	cab1cfdc2d6e7fad9e6837927bfbdee226e617c5dbb07f67121c7fdb76c04328
+root	quictls::allowed_qs_key_changes_err	40148d1920214b7cd00921a1f48ca87282e0a13d08db9ca51e79295d71d40b65
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls
@@ -243,7 +243,7 @@ call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	tls::spec_rea
 call	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	s.tls	TLS's handshake state, read only through spec_reader, TLS's reader at that level (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_key_changes_err	quictls::v_tls_unconsumed	l	the encryption level whose data is checked, Level::Initial or Level::Handshake as allowed_qs_key_changes_err passes it, naming the level v_fed_spec counts (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_tp_err	1fc1423715c7b4dd6438b8b845440aca38f6f24473cba0b89dbb35fc1ce02f83
+root	quictls::allowed_qs_tp_err	7b5b3da4e6dc978189a91fae28a29b9f482d887ae1d2cce4a0f2a902860a06a0
 pin	quictls::allowed_qs_tp_err	quic::conn_step_accept
 pin	quictls::allowed_qs_tp_err	quic::lemma_tp_err_allowed
 call	quictls::allowed_qs_tp_err	quictls::allowed_qs_tp_err	quic::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)
@@ -255,7 +255,7 @@ call	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	quictls::allowe
 name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	code	the code the connection closes with, compared with PROTOCOL_VIOLATION (RFC 9001 §4.1.3) and TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4)
 name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	ev	TLS's batch of events from one call, in the order TLS delivers them (RFC 9001 §4.1.3, §8.2)
 name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	i	a position in TLS's batch of events (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_feed_err	3016891e0f98ddc9f3e35c0369dd9a0b9babb97d85b48f44fd7c7cd70cdc5af4
+root	quictls::allowed_qs_feed_err	b00dfc72838eb77dfed7866eb2b2b5702769bdaddb62e9c87eed37a62dfb3520
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	tls::spec_on_crypto	the handshake's outcome for this input, the RFC 8446 §4 handshake as spec_on_crypto transcribes it (each alert cited at its site there; RFC 8446 §6.2)
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	tls::allowed_tls_err	allowed_tls_err is itself a root predicate, its reads vouched under root tls::allowed_tls_err: the alerts on_crypto may fail with (RFC 8446 §6.2)
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	quictls::allowed_qs_apply_err	allowed_qs_apply_err is itself a root predicate, its reads vouched under its own root: the refusals of the batch's application (RFC 9001 §4.1.3, RFC 9000 §7.4)
@@ -431,4 +431,4 @@ root	quic::allowed_accept_err	4934adb889147d7b4feaaeae05204ba3e9a1b0d2f422443adb
 root	shell::allowed_file_err	6085b93f09b39774d5a59d5a4c4f29377305f35fc946df12901e3635fa1eafb4
 root	shell::allowed_socket_err	072e1dbc26f609b147659684503ad28ada4700159d2b8f1b97b6530445315815
 root	shell::allowed_signal_err	15ea5ce140eba45c9a4642c69364b6f823a7478a7da63e3fa24030189134cbd7
-root	shell::allowed_start_err	d0574ea03d82115fcbaff968274de073e62298dc02fd161654c79ae20238ab45
+root	shell::allowed_start_err	428c86fd1eedc699e69d696aa894cf6de623ae05d4cdfd7cfdb9123bdda25fe2

@@ -568,6 +568,7 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     &&& h3s_own_kept(old.h3s, new.h3s)
     // No response of the application was refused in it.
     &&& new.h3s.refused == old.h3s.refused
+    &&& new.h3s.parts == old.h3s.parts
     // Only `goaway` sends a GOAWAY.
     &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
     // In any phase, what h3 told only grows.
@@ -659,6 +660,7 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& h3s_own_kept(old.h3s, new.h3s)
     // No response of the application was refused in it.
     &&& new.h3s.refused == old.h3s.refused
+    &&& new.h3s.parts == old.h3s.parts
     // Only `goaway` sends a GOAWAY.
     &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
 }

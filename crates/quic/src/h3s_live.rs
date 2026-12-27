@@ -337,6 +337,7 @@ pub proof fn lemma_tx_swept(c: SpecConn, h: SpecH3, es: Option<Streams>, p0: Seq
         h3s_tx_all(c, h, es, p0, em, bt, ex),
         !pq_has(p1, id),
         forall|x: u64| x != id ==> #[trigger] pq_has(p1, x) == pq_has(p0, x),
+        forall|x: u64| x != id && fin_waits(p0, x) ==> #[trigger] fin_waits(p1, x),
         forall|i: int| 0 <= i < p1.len() ==> p0.contains(#[trigger] p1[i]),
     ensures
         h3s_tx_all(c, h, es, p1, em, bt, ex),
@@ -352,10 +353,10 @@ pub proof fn lemma_tx_swept(c: SpecConn, h: SpecH3, es: Option<Streams>, p0: Seq
             0 <= j < p0.len() && p0[j] == p1[i] by {
             assert(p0.contains(p1[i]));
         }
-        if em(x).len() <= VARINT_MAX {
-            assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x implies tx_entry(s, em(x), p1[i]) by {
+        if em.at(x).len() <= VARINT_MAX {
+            assert forall|i: int| 0 <= i < p1.len() && (#[trigger] p1[i]).id == x implies tx_entry(s, em.at(x), p1[i]) by {
                 let j = choose|j: int| 0 <= j < p0.len() && p0[j] == p1[i];
-                assert(tx_entry(s, em(x), p0[j]));
+                assert(tx_entry(s, em.at(x), p0[j]));
             }
         }
     }
@@ -379,7 +380,7 @@ pub proof fn lemma_swept_ask(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
         assert(tx_one(c, h, es, p, em, Seq::empty(), None, id));
         assert(pq_has(p, id));
         s.lemma_removed_released();
-        crate::streams::lemma_part_reset(s, id);
+        crate::streams::lemma_reset_flag(s, id);
     }
 }
 

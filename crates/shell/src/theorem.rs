@@ -275,9 +275,11 @@ pub open spec fn in_handshake(q: SpecQuicServer) -> bool {
 
 /// The path `from` takes on slot `c`: one it already has, or a free one (aud-s6: at most MAX_PATHS). Its address is held iff
 /// the path is the connection's after the step: a datagram no packet of which opened leaves no trace here (RFC 9000 §9;
-/// docs/rca/2026-12-24-slot-before-open.md; `slot_paths::lemma_slots_on_paths`).
+/// docs/rca/2026-12-24-slot-before-open.md; `slot_paths::lemma_slots_on_paths`). None, if the datagram came to another address of
+/// the server's than the connection's (`elsewhere`).
 pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot) -> bool {
     &&& path < MAX_PATHS
+    &&& !elsewhere(old, from)
     &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
     &&& !old.addrs.contains_key(path) ==> forall|q: PathId| #[trigger] old.addrs.contains_key(q) ==> old.addrs[q] != from
     &&& new.addrs == if quic::api_spec::conn_paths::conn_paths(new.q.v_conn_spec()).contains(path) {
@@ -291,6 +293,20 @@ pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
 /// no path to take, and is dropped.
 pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
     forall|p: PathId| p < MAX_PATHS ==> #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6
+//# Migrating a connection to a new server address mid-connection is not
+//# supported by the version of QUIC specified in this document.
+/// The datagram came to another address of the server's than the one slot `s`'s connection began at (path 0). An answer leaves from
+/// where the datagram came to, so taking it would move the connection's packets to a new local address (master clause `stays_home`).
+pub open spec fn elsewhere(s: SpecSlot, from: Addr) -> bool {
+    s.addrs.contains_key(0) && s.addrs[0].local != from.local
+}
+
+/// Slot `s` has no path for a datagram from `from`, which is dropped.
+pub open spec fn shut_out(s: SpecSlot, from: Addr) -> bool {
+    elsewhere(s, from) || paths_full(s, from)
 }
 
 /// The Destination Connection ID of datagram `d`, by which the table routed it to connection `q`, is `q`'s own: a draw of its, or the
@@ -569,7 +585,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     &&& new.route == old.route
     &&& match route_spec(old.route, d) {
         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
-            delivered(old, c, d, from, now, rnd, new) || (paths_full(old.slots[c], from) && units_frame(old, new, None)
+            delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
                 && new.slots == old.slots)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
@@ -1271,6 +1287,8 @@ pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
     &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
     // A request was cancelled for a response refused only if that response is the one it is owed.
     &&& all_refused_so(the_answer(cfg), v)
+    // Each response was given to HTTP/3 whole.
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// Every connection of `s` has said on every request stream only what the bytes it heard there are owed, whatever else the

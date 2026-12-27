@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::home_near::*;
 use crate::acked_run::lemma_acks_count;
 use crate::exact::*;
 use crate::fated::*;
@@ -774,7 +776,7 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         reveal(home_slot);
     }
     lemma_home_path(h, cfg, l, b, x);
-    assert(waits(h, cfg, l, b, p.now_state()) && p.now_state().v.rtt[0] == rtt(h, cfg, l, b, x)) by {
+    assert(waits(h, cfg, l, b, p.now_state()) && nears(h, cfg, l, b, p.now_state(), x) && p.now_state().v.rtt[0] == rtt(h, cfg, l, b, x)) by {
         reveal(sync);
     }
     reveal(spaces_told);
@@ -829,6 +831,7 @@ pub proof fn lemma_pto_some(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int) -> (k:
         r.steps[i].act == (LdAct::Pto { e, t }),
     ensures
         quic::api::ld_timer::rfc_pto_time_and_space(r.at(i).v, e) matches Some(y) && y.1 == k,
+        e.live[sp(k)],
 {
     quic::api_spec::ld_thm::lemma_at(r, i);
     let y = quic::api::ld_timer::rfc_pto_time_and_space(r.at(i).v, e)->0;
@@ -1179,7 +1182,7 @@ pub open spec fn viewed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Se
 pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1202,7 +1205,7 @@ pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 proof fn lemma_viewed_home(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1248,7 +1251,7 @@ pub proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 proof fn lemma_viewed_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1293,7 +1296,7 @@ proof fn lemma_good_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServe
 proof fn lemma_viewed_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1327,7 +1330,7 @@ proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 proof fn lemma_viewed_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,

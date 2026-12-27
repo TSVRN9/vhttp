@@ -50,7 +50,7 @@ pub proof fn lemma_unread_byte_rejects(cfg: SpecConfig, run: Seq<SpecServer>, un
         open_wait(run, units, k, c),
         ({
             let l = led_life(run, units, k, c);
-            &&& owes(run[k].hist, cfg, l, l.acts, slept_at(units, k)->0, Duty::Read(id, n)) && !h3_read(l.acts, id).1
+            &&& owes(run[k].hist, cfg, l, l.acts, slept_at(units, k)->0, Duty::Read(id, n))
         }),
     ensures
         !used_told(cfg, run, units),

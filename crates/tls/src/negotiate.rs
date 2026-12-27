@@ -156,7 +156,7 @@ pub open spec fn scan_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass: 
 // (TRUSTED.md, config row); the key's scheme must be in signature_algorithms (`key_usable`).
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
 //= type=exception
-//= reason=a client SHOULD; this server selects without server_name
+//= reason=Client-only SHOULD. This server requires no name (`lemma_name_refused_rejects`).
 //# As servers
 //# MAY require the presence of the "server_name" extension, clients
 //# SHOULD send this extension, when applicable.
@@ -253,6 +253,42 @@ proof fn lemma_allowed_negotiate_err_rejects(ch: SpecClientHello, cfg: Seq<SpecC
         !allowed_negotiate_err(ch, cfg, h, ALERT_ILLEGAL_PARAMETER),
         allowed_negotiate_err(ch, cfg, h, ALERT_HANDSHAKE_FAILURE),
 {
+}
+
+/// A ClientHello with the same offers but for its server_name.
+pub open spec fn named(ch: SpecClientHello, name: Option<Seq<u8>>) -> SpecClientHello {
+    SpecClientHello { server_name: name, ..ch }
+}
+
+proof fn lemma_scan_named(cfg: Seq<SpecCertChain>, ch: SpecClientHello, name: Option<Seq<u8>>, pass: u8, k: nat)
+    ensures
+        scan_chain(cfg, named(ch, name), pass, k) == scan_chain(cfg, ch, pass, k),
+    decreases cfg.len() - k,
+{
+    if k < cfg.len() {
+        assert(chain_ok(named(ch, name), cfg[k as int], pass) == chain_ok(ch, cfg[k as int], pass));
+        lemma_scan_named(cfg, ch, name, pass, k + 1);
+    }
+}
+
+/// What RFC 8446 §9.2's "applications capable of using it" comes to here: a name the client gives, or gives none, neither selects a
+/// certificate nor refuses the handshake. There is one certificate chain to select (`loader::load::lemma_config_wf`), so the handshake
+/// has no use for the name. The application has its own, better one: HTTP/3 lets one connection carry requests for every name of the
+/// certificate (RFC 9114 §3.3), so each request is judged by its own `:authority` against those names, and answered 421 if none covers
+/// it (`shell::handler::spec_answer`). A name refused here for not being in the certificate would refuse a client whose requests are
+/// good ones; RFC 6066 §3 allows a server to go on.
+pub proof fn lemma_name_refused_rejects(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, name: Option<Seq<u8>>, e: u64)
+    ensures
+        rfc_negotiate(named(ch, name), cfg, h) == rfc_negotiate(ch, cfg, h),
+        rfc_negotiate(ch, cfg, h) is Ok ==> !allowed_negotiate_err(named(ch, name), cfg, h, e),
+{
+    let ch2 = named(ch, name);
+    assert(p256_share(ch2) == p256_share(ch));
+    lemma_scan_named(cfg, ch, name, 0, 0);
+    lemma_scan_named(cfg, ch, name, 1, 0);
+    lemma_scan_named(cfg, ch, name, 2, 0);
+    lemma_scan_named(cfg, ch, name, 3, 0);
+    assert(rfc_select_chain(cfg, ch2) == rfc_select_chain(cfg, ch));
 }
 
 /// `after_hrr`: `ch` is the ClientHello that answers our HelloRetryRequest.

@@ -39,8 +39,8 @@ wait that could block began with no acknowledgement due at the server's clock (`
 ## Found in `master.rs`
 
 - **MM-100, fixed**: `due_at` asked for an acknowledgement though §8.1's limit leaves no room for it. `ack_room`: an ACK of the runs of numbers opened does not fit; docs/rca/2026-12-24-ack-past-amplification.md.
-- **MM-101, fixed** (cl-redteam): `Duty::Stream` wanted every byte the credit lets go at once; ours holds new bytes back while four short pieces are unacknowledged. `dripping`.
-- **MM-102, half fixed** (cl-redteam): `may_go` knows a full record table now (`sent_unsettled`). Open (row `mm-held-records`): a path that failed its 1200 bytes.
+- **MM-101, fixed** (docs/areas/cl-owes3.md): `Duty::Stream` wanted every byte the credit lets go at once; ours holds new bytes back while four short pieces are unacknowledged.
+- **MM-102, fixed** (docs/areas/cl-owes3.md): `may_go` did not know a full record table or a path that failed its 1200 bytes.
 
 ## Found in quic's spec
 

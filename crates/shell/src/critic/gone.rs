@@ -5,8 +5,6 @@
 use quic::api_spec::numbered::spent_count;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 use crate::critic::get::calm::*;
@@ -270,7 +268,7 @@ pub proof fn lemma_answered_path_rejects(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-/// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts with their backoff at least:
+/// Of a connection to one address the server may not say less than the whole idle timeout, three probe timeouts at least:
 /// dropped earlier, with no other ground, the history is refused.
 pub proof fn lemma_dropped_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr)
     requires
@@ -474,21 +472,49 @@ pub proof fn lemma_hasty_kept_rejects(r: Run)
     assert(a.last() == act(r, 13) && a[13] == a.last() && a.len() == 14);
     assert(spoke_last(a, 13));
     assert(a.take(14) =~= a);
-    lemma_kept_some(h, r.cfg, l, a);
     assert forall|n: int| !#[trigger] lasted_at(h, r.cfg, l, a, n) by {
-        if lasted_at(h, r.cfg, l, a, n) && n < 14 {
-            assert(live_act(a[13]));
-            assert(works_on(a, n));
-        }
+        lemma_last_lasts(h, r.cfg, l, a, n);
     }
     assert forall|n: int| !#[trigger] waited_at(h, r.cfg, l, a, n) by {
-        if waited_at(h, r.cfg, l, a, n) {
-            if n < 14 {
-                assert(live_act(a[13]));
-                assert(works_on(a, n));
-            }
-            lemma_waited_up(h, r.cfg, l, a);
+        lemma_last_waits(h, r.cfg, l, a, n);
+    }
+}
+
+/// The wait from act `n` is over neither before a connection's last act, a live one, nor right after it.
+#[verifier::spinoff_prover]
+proof fn lemma_last_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+    requires
+        a.len() > 0 && live_act(a.last()),
+    ensures
+        !lasted_at(h, cfg, l, a, n),
+{
+    hide(kept_for);
+    assert(a.take(a.len() as int) =~= a);
+    lemma_kept_some(h, cfg, l, a);
+    if 0 <= n < a.len() {
+        assert(live_act(a[a.len() - 1]));
+        assert(works_on(a, n));
+    }
+}
+
+/// Nor is its idle or handshake time, when it is not up.
+#[verifier::spinoff_prover]
+proof fn lemma_last_waits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+    requires
+        a.len() > 0 && live_act(a.last()),
+        !times_up(h, cfg, l, a),
+    ensures
+        !waited_at(h, cfg, l, a, n),
+{
+    hide(times_up);
+    hide(idle_end);
+    hide(hs_complete);
+    if waited_at(h, cfg, l, a, n) {
+        if n < a.len() {
+            assert(live_act(a[a.len() - 1]));
+            assert(works_on(a, n));
         }
+        lemma_waited_up(h, cfg, l, a);
     }
 }
 
@@ -497,13 +523,6 @@ proof fn lemma_kept_some(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ensures
         kept_for(h, cfg, l, a, false) > 0,
 {
-    let n = pto_count(h, cfg, l, a);
-    vstd::arithmetic::power2::lemma_pow2_pos(n);
-    assert(three_ptos(h, cfg, l, a) * pow2(n) > 0) by (nonlinear_arith)
-        requires
-            three_ptos(h, cfg, l, a) > 0,
-            pow2(n) > 0,
-    ;
 }
 
 /// What waited in full had its time up.

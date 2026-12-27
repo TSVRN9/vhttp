@@ -2134,6 +2134,38 @@ impl PeerCids {
         }
     }
 
+    /// Those sent and not yet acknowledged are as many IDs as they count, each told to be retired, and none of them is owed again: with
+    /// `retired`, the three kinds are as many as the numbers below the largest Retire Prior To.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_unacked_apart(&self)
+        requires
+            self.wf(),
+        ensures
+            self.retire_unacked_spec().no_duplicates(),
+            forall|s: u64| #[trigger] self.retire_unacked_spec().contains(s) ==> s < self.largest_rpt_spec() && !self.retire_pending_spec().contains(s),
+    {
+        let (p, u, a, n) = (self.retire_pending_spec(), self.retire_unacked@, self.acked@, self.largest_rpt);
+        let (ps, us) = (p.to_set(), u.to_set());
+        let all = Set::<u64>::range(0, n);
+        vstd::set_lib::range_set_properties::<u64>(0, n);
+        p.lemma_cardinality_of_set();
+        u.lemma_cardinality_of_set();
+        vstd::set_lib::lemma_len_union(ps, us);
+        vstd::set_lib::lemma_len_union(ps.union(us), a);
+        assert forall|s: u64| all.contains(s) implies ps.union(us).union(a).contains(s) by {
+            assert(self.retired(s));
+        }
+        vstd::set_lib::lemma_len_subset(all, ps.union(us).union(a));
+        assert(us.len() == u.len());
+        u.lemma_no_dup_set_cardinality();
+        assert forall|s: u64| #[trigger] u.contains(s) implies s < n && !p.contains(s) by {
+            if p.contains(s) {
+                assert(ps.union(us) =~= ps.union(us.remove(s)));
+                vstd::set_lib::lemma_len_union(ps, us.remove(s));
+            }
+        }
+    }
+
     pub fn new(scid0: &[u8]) -> (r: PeerCids)
         requires
             scid0@.len() <= MAX_CID_LEN,
@@ -2146,12 +2178,13 @@ impl PeerCids {
             r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
+            crate::api_spec::conn_held::unmarked(r),
             r.retire_pending_spec().len() + r.retire_unacked_spec().len() == 0,
             r.evict_pending_spec().len() + r.evict_unacked_spec().len() == 0,
             r.evict_room(),
             forall|s: u64| !#[trigger] r.evicted(s),
     {
-        proof { reveal(rings_of); reveal(ev_ok); }
+        proof { reveal(rings_of); reveal(ev_ok); reveal(crate::api_spec::conn_held::unmarked); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
         active.push((0u64, exact_copy(scid0), None, true, false));
         let r = PeerCids {

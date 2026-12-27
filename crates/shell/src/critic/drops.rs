@@ -159,16 +159,37 @@ pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
-/// MM-45 (fixed), which was too strict: three PTOs after our own first packet `i` under the new keys, the old ones need not be tried,
-/// whether or not the client has used the new ones.
+/// MM-45 (fixed), which was too strict: once a packet under the new keys was opened, the old ones need not be tried for longer than three PTOs
+/// after our own first packet `i` under the new keys, also if the client's came later.
 pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat, pn: u64)
     requires
-        gen + 1 == gen_sent(a) && gen_got(a) <= gen_sent(a),
+        gen + 1 == gen_sent(a) && gen_got(a) == gen_sent(a),
         0 <= i < a.len() && has_gen(a[i], gen + 1),
         time_of(h, a) >= time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)),
     ensures
         !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
 {
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// MM-190 (fixed), let in by the first cure of MM-45: the server updated its keys, however long ago, no packet of the client under the new ones has
+/// come, and it passes over the packet `p` that opens under the old ones. A client that hears of the update late sends such packets.
+pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+    requires
+        gen_sent(a) == gen_got(a) + 1,
+        p.kind is OneRtt,
+        taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    lemma_owed_open(h, cfg, l, a, b, at, off, gen_got(a), p);
 }
 
 /// `tries_gen` was too strict: a second update that no client may send yet, for none of its packets under the keys in use was opened with a lower number

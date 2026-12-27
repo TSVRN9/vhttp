@@ -39,7 +39,7 @@ histories are argued from the code, not proved as critic lemmas. (Ruled on phase
    sent and acknowledged, and the stream is removed. Then comes STREAM id, offset 10, 5 bytes. quic drops it (`streams::rx_outcome`:
    a removed stream is `Ok`). RFC 9000 §4.5 asks for FINAL_SIZE_ERROR and adds that "Generating these errors is not mandatory", since an
    endpoint need not keep state for closed streams. `bytes_in` is now 15 and `h3_read` 10, so at the next wait `Read(id, 10)` is owed for
-   ever. Wanted: `&& !h3_read(a, id).1` in the duty, as `Fin` has it.
+   ever. Wanted: `&& !h3_read(a, id).1` in the duty, as `Fin` has it. (Fixed: MM-151.)
 2. **A stream our side reset, whose RESET_STREAM waits for the window.** `stream_stopped` looks at the frames sent, so `Reply(id)` is owed
    while the reset waits, though the congestion window or the amplification limit holds it back. (`Duty::Reset` owes the frame, with
    `may_go`.)

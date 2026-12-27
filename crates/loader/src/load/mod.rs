@@ -237,10 +237,19 @@ pub open spec fn order_ok(c: Seq<SpecCertInfo>) -> bool {
     forall|i: int| 0 <= i < c.len() - 1 ==> (#[trigger] c[i]).issuer == c[i + 1].subject
 }
 
-/// The certificates `chain_schemes` covers: all but a last, self-issued one (the anchor, RFC 8446 §4.4.2.2:
+/// The certificate is self-signed (RFC 5280 §3.2: a self-issued one whose signature its own public key verifies), as its
+/// fields say it: issuer and subject are one name, and the authority key identifier names its own key or none
+/// (`x509::own_key`). Self-issued alone is not enough: a CA that changes its key certifies the old one with the new, under
+/// one name (RFC 5280 §3.2: "Self-issued certificates are generated to support changes in policy or operations"). The
+/// signature itself is not verified here.
+pub open spec fn self_signed(c: SpecCertInfo) -> bool {
+    c.issuer == c.subject && c.own_key
+}
+
+/// The certificates `chain_schemes` covers: all but a last, self-signed one (the anchor, RFC 8446 §4.4.2.2:
 /// "certificates that are self-signed ... MAY be signed with any algorithm").
 pub open spec fn covered(c: Seq<SpecCertInfo>) -> int {
-    if c.len() > 0 && c.last().issuer == c.last().subject {
+    if c.len() > 0 && self_signed(c.last()) {
         c.len() - 1
     } else {
         c.len() as int
@@ -1775,7 +1784,7 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>, Tracked(lv): Tracked<&mut 
         work = work + w0;
         assert(w0 <= cd[last as int].len());
     }
-    let m = if same {
+    let m = if same && l.own_key {
         last
     } else {
         v.len()
@@ -2405,6 +2414,29 @@ pub proof fn lemma_allowed_key_err_rejects()
     reveal(spec_key);
 }
 
+/// `covered` tells a self-issued certificate from a self-signed one. With the authority's key identifier and none or
+/// another of its own, a last certificate's signature scheme is in `chain_schemes`; with its own, or without extensions,
+/// it is not.
+pub proof fn lemma_covered_rejects(b: Seq<u8>, x: ExtsR, c: SpecCertInfo, s: int, e: int, p: int, q: int)
+    requires
+        c.issuer == c.subject,
+        c.sig is EcdsaSha1,
+        c.own_key == own_key(b, x),
+    ensures
+        x == (ExtsR { ku: None, ski: Some((p, q)), aki: Some(Some((s, e))) }) && b.subrange(s, e) != b.subrange(p, q)
+            ==> covered(seq![c]) == 1 && schemes(seq![c]) == seq![0x0203u16],
+        x == (ExtsR { ku: None, ski: None, aki: Some(Some((s, e))) }) ==> covered(seq![c]) == 1,
+        x == (ExtsR { ku: None, ski: Some((s, e)), aki: Some(Some((s, e))) }) ==> covered(seq![c]) == 0,
+        x == no_exts() ==> covered(seq![c]) == 0,
+{
+    let l = seq![c];
+    assert(l.last() == c && l[0] == c);
+    reveal(schemes);
+    if !c.own_key {
+        assert(schemes(l) =~= seq![0x0203u16]);
+    }
+}
+
 pub proof fn lemma_allowed_chain_err_rejects()
     ensures
         !allowed_chain_err(seq![Seq::empty()], SpecSpki::Other, LoadErr::Address),
@@ -2436,6 +2468,10 @@ mod tests {
     const RSA_NOSAN: &[u8] = include_bytes!("../../tests/data/rsa-nosan-cert.pem");
     // KEY, `-subj /CN=cn.test`, `subjectAltName=email:a@localhost,DNS:Example.com,URI:https://uri.test/,DNS:*.Wild.test,DNS:w*.bad.test,DNS:*,DNS:a.*.mid.test,IP:192.0.2.7,IP:2001:db8::1`
     const NAMES: &[u8] = include_bytes!("../../tests/data/names-cert.pem");
+    // KEY's certificate (SHA-256) under "CN=test root", then that name's certificate: ANCHOR's is self-signed (SHA-384, no
+    // authorityKeyIdentifier); ROLLOVER's holds the same key and is signed by the name's next key (SHA-384, that key's identifier)
+    const ANCHOR: &[u8] = include_bytes!("../../tests/data/anchor-cert.pem");
+    const ROLLOVER: &[u8] = include_bytes!("../../tests/data/rollover-cert.pem");
     const RSA_KEY: &[u8] = include_bytes!("../../tests/data/rsa-key.pem");
 
     fn budget() -> Tracked<&'static mut Budget> {
@@ -2569,6 +2605,26 @@ mod tests {
         assert!(!l.names.covers(&[b'a'; 600], budget()));
         let l = run(&[], CERT, KEY).unwrap_or_else(|_| panic!("p256 refused"));
         assert!(l.names.covers(b"localhost:4433", budget()) && l.names.covers(b"127.0.0.1", budget()) && !l.names.covers(b"[::1]", budget()));
+    }
+
+    /// `chain_schemes` of a PEM chain for KEY's certificate.
+    fn chain_of(pem: &[u8]) -> Vec<u16> {
+        let chain = certs_x(pem, Tracked::assume_new()).0.unwrap();
+        let c = cert(&chain[0]).0.unwrap();
+        let Spki::P256 { s, e } = c.spki else { panic!("not a P-256 certificate") };
+        let pk = PubKey::P256(chain[0][s..e].try_into().unwrap());
+        chain_x(&chain, &pk, Tracked::assume_new()).0.unwrap_or_else(|_| panic!("chain refused"))
+    }
+
+    /// RFC 8446 §4.4.2.2 frees a self-signed certificate's signature alone: the last one of ROLLOVER has one name for
+    /// issuer and subject, and another key signed it (RFC 5280 §3.2).
+    #[test]
+    fn rollover_certificate_is_no_anchor() {
+        assert!(run(&[], ANCHOR, KEY).is_ok() && run(&[], ROLLOVER, KEY).is_ok());
+        assert_eq!(chain_of(ANCHOR), [0x0403]);
+        assert_eq!(chain_of(ROLLOVER), [0x0403, 0x0503]);
+        // self-signed, its authority key identifier its own
+        assert!(chain_of(CERT).is_empty());
     }
 
     #[test]

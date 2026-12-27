@@ -1,8 +1,8 @@
 diff --git a/crates/crypto/src/p256.rs b/crates/crypto/src/p256.rs
-index 92fbf7bc..15bdbc91 100644
+index 1e027c956..6e2f5091a 100644
 --- a/crates/crypto/src/p256.rs
 +++ b/crates/crypto/src/p256.rs
-@@ -211,7 +211,6 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
+@@ -213,7 +213,6 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
      // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
      let ok = scalar_in_range(d);
      proof {

@@ -77,6 +77,8 @@ pub open spec fn answered(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Se
     &&& forall|x: u64| x % 4 == 0 ==> #[trigger] said(ans, v.v_heard(x), v.v_emitted(x))
     &&& h3s_own_ok(v)
     &&& all_refused_so(ans, v)
+    // Each response was given whole.
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// The glue's part of a step in which the application answers nothing and is not told to stop.
@@ -85,6 +87,7 @@ pub open spec fn h3s_quiet(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_own_kept(o, n)
     &&& n.h3.v_goaways() == o.h3.v_goaways()
     &&& n.refused == o.refused
+    &&& n.parts == o.parts
 }
 
 proof fn lemma_quiet_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -106,6 +109,7 @@ proof fn lemma_quiet_conn(o: SpecH3Server, n: SpecH3Server)
         n.emitted == o.emitted,
         n.refused == o.refused,
         n.heard == o.heard,
+        n.parts == o.parts,
     ensures
         h3s_quiet(o, n),
 {
@@ -275,6 +279,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     requires
         v1.h3s.emitted == v0.h3s.emitted,
         v1.h3s.heard == v0.h3s.heard,
+        v1.h3s.parts == v0.h3s.parts,
         v1.h3s.started == v0.h3s.started,
         v1.h3s.refused == v0.h3s.refused,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
@@ -285,7 +290,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     ensures
         h3s_quiet(v0.h3s, v4.h3s),
 {
-    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
+    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.parts == v1.h3s.parts && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
         == v1.h3s.started && v2.h3s.refused == v1.h3s.refused) by {
         reveal(pump_feed);
     }
@@ -359,6 +364,7 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
         h3s_own_kept(o, n),
         n.refused == o.refused,
+        n.parts == o.parts,
     ensures
         answered(ans, n),
 {
@@ -557,10 +563,10 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
     let (o, n) = (old.h3s, new.h3s);
-    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.refused == o.refused {
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused {
         lemma_answered_quiet(ans, o, n);
     }
-    if n.emitted == o.emitted && n.heard == o.heard && n.h3 == o.h3 && n.started == o.started && n.refused == o.refused {
+    if n.emitted == o.emitted && n.heard == o.heard && n.parts == o.parts && n.refused == o.refused && n.h3 == o.h3 && n.started == o.started {
         lemma_quiet_conn(o, n);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -584,7 +590,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         lemma_quiet_transmit(old, now, new, p, x);
     }
     assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
-        && h3s_own_kept(o, n) && n.refused == o.refused by {
+        && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused by {
         reveal(h3s_step_shutdown);
         reveal(h3s_talked);
         assert forall|x: u64| x % 4 == 0 implies #[trigger]

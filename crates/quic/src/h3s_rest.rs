@@ -19,7 +19,7 @@ verus! {
 
 /// Stream `x` of a connection with no event held and nothing queued to deliver.
 #[verifier::spinoff_prover]
-proof fn lemma_part_rests(c: SpecConn, x: u64)
+pub proof fn lemma_part_rests(c: SpecConn, x: u64)
     requires
         conn_inv(c),
         c.streams.streams matches Some(s) && !s.stream_backlog_spec(),
@@ -31,6 +31,7 @@ proof fn lemma_part_rests(c: SpecConn, x: u64)
             &&& !recv_ready(r)
             &&& recv_inv(x, r)
         }),
+        c.streams.streams->0.wf(),
 {
     let s = c.streams.streams->0;
     s.lemma_none_ready(x);

@@ -37,7 +37,7 @@ pub open spec fn m_peer_cids() -> nat {
 
 /// A new `Paths`: its slots and the first path.
 pub open spec fn m_paths() -> nat {
-    4 * crate::path::PATH_BYTES as nat + crate::ask::m_new_path()
+    crate::path::MAX_PATHS as nat * crate::path::PATH_BYTES as nat + crate::ask::m_new_path()
 }
 
 /// The lists of the updates and of the events that a connection's calls return.
@@ -451,11 +451,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 5556) by (compute_only);
+    assert(small_mem() == 8628) by (compute_only);
     assert(ctx_mem() == 156608) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 18) by (compute_only);
-    assert(conn_mem_sum() == 2152241 + 2147016) by (compute_only);
+    assert(conn_mem_sum() == 2155313 + 2147016) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

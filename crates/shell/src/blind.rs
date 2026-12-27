@@ -1079,7 +1079,7 @@ proof fn lemma_blind_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// What HTTP/3 had read, and TLS been given.
-proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
+pub proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
     ensures
         h3_read(a, id) == h3_read(strip(a), id),
         tls_fed(a, lv) == tls_fed(strip(a), lv),
@@ -1093,7 +1093,7 @@ proof fn lemma_blind_reads(a: Seq<Act>, id: u64, lv: Level)
     }
 }
 
-proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_blind_replied(a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
         was_replied(a, id),
@@ -1230,6 +1230,24 @@ proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         if m.acts[i] is Sent {
             let k = lemma_same_at(h, cfg, l, m, i);
             assert(speaks_tls(h, cfg, l, l.acts.take(k), l.acts[k]));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_blind_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        stays_home(h, l),
+    ensures
+        stays_home(h, m),
+{
+    lemma_blind_ends(h, l, m);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, .. } ==> at_home(h, m.acts, ev_peer(h[at]))) by {
+        if m.acts[i] is Sent {
+            let n = lemma_same_at(h, cfg, l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            assert(ev_peer(h[born(l)]) == ev_peer(h[born(m)]));
         }
     }
 }

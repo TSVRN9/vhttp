@@ -528,6 +528,7 @@ proof fn lemma_streams_out(r: Run, id: u64, o: nat)
     ensures
         !owes_stream(hist(r), r.cfg, upto(r, 15), life(r), id, o),
 {
+    reveal(owes_stream);
     let c = |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
         && o == offset + data.len());
     let s = sent(r, 15);
@@ -695,12 +696,12 @@ proof fn lemma_no_stream_data_owed(r: Run, id: u64, n: u64)
 }
 
 /// and for more requests.
-proof fn lemma_no_streams_owed(r: Run, n: u64)
+proof fn lemma_no_streams_owed(r: Run, l: Life, n: u64)
     requires
         calm_run(r),
         r.short,
     ensures
-        !owes_streams(hist(r), r.cfg, upto(r, 15), n),
+        !owes_streams(hist(r), r.cfg, l, upto(r, 15), n),
 {
     lemma_got(r, 15);
     lemma_limits(kept_out(hist(r), upto(r, 15)), 0, r.cfg.params@.initial_max_streams_bidi);
@@ -834,6 +835,18 @@ proof fn lemma_left_none(r: Run, x: Addr)
     }
 }
 
+/// No path was validated by a challenge.
+proof fn lemma_none_wide(r: Run, x: Addr)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !owes_wide(hist(r), r.cfg, life(r), upto(r, 15), x),
+{
+    lemma_unchallenged(r, 15);
+    reveal(owes_wide);
+}
+
 /// All the client sent is its request and its control stream.
 proof fn lemma_high_all(r: Run)
     requires
@@ -897,6 +910,7 @@ spec fn all_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& forall|k: PacketKind, o: nat| !#[trigger] owes_crypto(h, cfg, l, a, k, o)
     &&& !owes_done(h, cfg, l, a)
     &&& !owes_challenge(h, cfg, l, a)
+    &&& forall|x: Addr| !#[trigger] owes_wide(h, cfg, l, a, x)
     &&& forall|id: u64| !#[trigger] owes_reset(h, cfg, l, a, id)
     &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
     &&& forall|x: Addr| !#[trigger] owes_left(h, cfg, l, a, x)
@@ -904,7 +918,7 @@ spec fn all_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !owes_id(h, cfg, l, a)
     &&& forall|n: u64| !#[trigger] owes_data(h, cfg, a, n)
     &&& forall|id: u64, n: u64| !#[trigger] owes_stream_data(h, cfg, a, id, n)
-    &&& forall|n: u64| !#[trigger] owes_streams(h, cfg, a, n)
+    &&& forall|n: u64| !#[trigger] owes_streams(h, cfg, l, a, n)
     &&& forall|n: int, x: Seq<u8>| !#[trigger] owes_echo(h, a, n, x)
 }
 
@@ -980,6 +994,9 @@ proof fn lemma_all_out(r: Run)
     lemma_done_out(r);
     lemma_path(r, 15);
     lemma_validated(r, 15);
+    assert forall|x: Addr| !#[trigger] owes_wide(h, r.cfg, l, a, x) by {
+        lemma_none_wide(r, x);
+    }
     assert forall|id: u64| !#[trigger] owes_reset(h, r.cfg, l, a, id) by {
         lemma_no_reset(r, id);
     }
@@ -999,8 +1016,8 @@ proof fn lemma_all_out(r: Run)
     assert forall|id: u64, n: u64| !#[trigger] owes_stream_data(h, r.cfg, a, id, n) by {
         lemma_no_stream_data_owed(r, id, n);
     }
-    assert forall|n: u64| !#[trigger] owes_streams(h, r.cfg, a, n) by {
-        lemma_no_streams_owed(r, n);
+    assert forall|n: u64| !#[trigger] owes_streams(h, r.cfg, l, a, n) by {
+        lemma_no_streams_owed(r, l, n);
     }
     assert forall|n: int, x: Seq<u8>| !#[trigger] owes_echo(h, a, n, x) by {
         lemma_no_echo(r, n, x);

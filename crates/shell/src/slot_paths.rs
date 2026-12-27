@@ -38,8 +38,10 @@ pub open spec fn slot_on_paths(s: SpecSlot) -> bool {
     &&& stash_on_path(s.q)
 }
 
-/// The addresses are of the first `MAX_PATHS` paths, no two of them the same.
+/// The addresses are of the first `MAX_PATHS` paths, no two of them the same; and the server's own is the same in all, that of path 0.
 pub open spec fn addrs_apart(m: Map<PathId, Addr>) -> bool {
+    &&& m.contains_key(0)
+    &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> m[p].local == m[0].local
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> p < MAX_PATHS
     &&& forall|p: PathId, q: PathId| #[trigger] m.contains_key(p) && #[trigger] m.contains_key(q) && p != q ==> m[p] != m[q]
 }
@@ -258,7 +260,7 @@ pub proof fn lemma_slots_step(old: SpecServer, u: Unit, new: SpecServer)
 }
 
 /// At every view of a run, each connection's addresses are those of its paths (`slot_on_paths`), no two the same. So a datagram
-/// is dropped for want of a path (`paths_full`) only by a connection that holds all `MAX_PATHS` paths, at as many addresses.
+/// is dropped for want of a path (`shut_out`), if it came to the connection's own address, only by one that holds all `MAX_PATHS` paths, at as many addresses.
 pub proof fn lemma_slots_on_paths(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -284,6 +286,17 @@ pub proof fn lemma_unopened_slot_rejects(old: SpecSlot, from: Addr, path: PathId
         !old.addrs.contains_key(path),
         new.addrs.contains_key(path),
     ensures
+        !path_of(old, from, path, new),
+{
+}
+
+/// So is one that takes a datagram that came to another address of the server's than the connection's.
+pub proof fn lemma_moved_server_rejects(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot)
+    requires
+        old.addrs.contains_key(0),
+        old.addrs[0].local != from.local,
+    ensures
+        shut_out(old, from),
         !path_of(old, from, path, new),
 {
 }

@@ -72,7 +72,7 @@ use crate::api_spec::h3s_rr::{pq_call, pq_has};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_rxall::{h3s_rx_ok, rx_left};
 #[cfg(verus_keep_ghost)]
-use crate::h3s_tx::tx_match;
+use crate::h3s_tx::{tx_done, tx_match};
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
@@ -203,6 +203,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_tops::tops_ok(v.h3, v.emitted, v.heard)
     // No request stream is left silent: h3 still owes it an answer, or our sending part of it was reset.
     &&& crate::h3s_quits::h3s_quits_ok(v)
+    // RFC 9000 §4.6: a request stream read to its end, with no more to write there, is let go of.
+    &&& crate::h3s_over::h3s_left_ok(v)
     // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
     &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
     // RFC 9114 §7.2.4.1: the limit kept of the client is what its SETTINGS say.
@@ -227,7 +229,8 @@ pub open spec fn h3s_shut_ok(v: SpecH3Server) -> bool {
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
 /// The bytes of every stream: what the transport was given to send is a prefix of what h3 emitted, the rest is queued
-/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream.
+/// (unless the stream was reset), and a FIN goes only after all of it, on a request stream; the end of a response not given in
+/// parts (`parts`) is written or queued too.
 #[verifier::opaque]
 pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
     forall|x: u64| #[trigger] h3s_bytes_on(v, x)
@@ -241,6 +244,7 @@ pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
             &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x) && v.v_emitted(x).len() > 0
+            &&& x % 4 == 0 ==> tx_done(s, v.pending, v.em(), x)
         },
         None => v.conn.v_phase_spec() is Open ==> v.v_emitted(x).len() == 0 && (x % 4 == 0 ==> !pq_has(v.pending, x)),
     }
@@ -253,6 +257,20 @@ pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
     &&& !v.h3.v_closed()
     &&& v.v_idle_spec()
     &&& v.held.dom().len() > 0
+}
+
+/// Response bytes the glue holds can go on to the connection now: it is open, and the send queue of a stream they are for
+/// has room, or only the end of the stream is left. One call moves at most `B_PUMP` bytes (`flush`), so it can leave such
+/// bytes behind, and no datagram need come to move them.
+#[verifier::opaque]
+pub open spec fn h3s_flush_due(v: SpecH3Server) -> bool {
+    &&& v.conn.v_phase_spec() is Open
+    &&& exists|i: int| 0 <= i < v.pending.len() && entry_goes(v.conn, #[trigger] v.pending[i])
+}
+
+/// The connection takes something of `e`.
+pub open spec fn entry_goes(c: SpecConn, e: SpecPending) -> bool {
+    c.v_send_room_spec(e.id) > 0 || e.off >= e.data.len()
 }
 
 /// The order the application answers in: a request is due (so no earlier output waits: `send_response` won't be
@@ -304,7 +322,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& v.refused == Map::<u64, crate::api_spec::h3s_view::SpecRefusal>::empty()
     &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
-    &&& v.dropped == Set::<u64>::empty()
+    &&& v.parts == Set::<u64>::empty()
 }
 
 /// The error packet's view, as `on_datagram` reads it.
@@ -1005,7 +1023,8 @@ pub trait H3ServerApi: Sized {
     ;
 
     /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4), or a held
-    /// request is due (`h3s_req_due`, C34: the application takes it with `next_request`).
+    /// request is due (`h3s_req_due`, C34: the application takes it with `next_request`), or bytes held can go on to the
+    /// connection (`h3s_flush_due`: `pump` moves them).
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
@@ -1013,7 +1032,7 @@ pub trait H3ServerApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
-            r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view())),
+            r == (conn_has_backlog(self.view().conn) || h3s_req_due(self.view()) || h3s_flush_due(self.view())),
     ;
 
     /// C34 (ruling COORD-R6): the held request of least stream ID, when one is due (`h3s_req_due`), as quiche's
@@ -1261,7 +1280,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
-        dropped: Set::empty(),
+        parts: Set::empty(),
         held: Map::empty(),
     }
 }
@@ -1308,6 +1327,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     lemma_sat_bytes(h3s_around(c));
     crate::h3s_live::lemma_live_ctrl(c, h3s_around(c).pending);
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
+    crate::h3s_over::lemma_left_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
     crate::h3s_once::lemma_roomed_none(h3s_around(c));
@@ -1544,6 +1564,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
         reveal(crate::api_spec::h3s_view::pend_live);
     }
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
     crate::h3s_once::lemma_roomed_none(r);
@@ -1583,6 +1604,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
         reveal(crate::api_spec::h3s_view::pend_live);
     }
     crate::h3s_rxall::lemma_rx_unread(r);
+    crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
     crate::h3s_once::lemma_roomed_none(r);

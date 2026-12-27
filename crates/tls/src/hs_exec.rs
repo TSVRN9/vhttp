@@ -353,7 +353,7 @@ proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
     crate::api::lemma_tls_cost_values();
     assert(C_STEP == 16);
     let x = x_step() + 0x100;
-    assert(x == 0x695_4784);
+    assert(x == 0x690_c9c4);
     assert(done * x <= x) by (nonlinear_arith)
         requires
             done <= 1,

@@ -204,7 +204,7 @@ pub fn hp_mask(hp: &[u8; 16], sample: &[u8]) -> (m: ([u8; 5], Ghost<nat>))
     ensures
         m.0@ == rfc_hp_mask(hp@, sample@),
         // one AES block (crypto's work units, AEAD-R2)
-        m.1@ <= 36289,
+        m.1@ <= 865,
 {
     hide(spec_aes128_encrypt);
     let (r, w) = aes128_encrypt_block_work(hp.as_slice(), sample);
@@ -313,7 +313,7 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
             rfc_hp_mask(hp@, rfc_sample(old(buf)@.skip(start as int), pn_offset as nat)),
         ),
         // the mask; xor_header's four fixed iterations are straight-line (AEAD-R5)
-        w@ <= 36289,
+        w@ <= 865,
 {
     hide(spec_aes128_encrypt);
     let ghost w = buf@.skip(start as int);
@@ -337,7 +337,7 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
         pn_offset + 20 <= pkt@.len(),
     ensures
         // the mask and the copy of the packet (n + 1, AEAD-R2)
-        u.1@ <= 36289 + pkt@.len() + 1,
+        u.1@ <= 865 + pkt@.len() + 1,
         u.0@ == rfc_hp_remove(
             pkt@,
             pn_offset as nat,

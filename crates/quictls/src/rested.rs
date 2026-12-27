@@ -291,6 +291,20 @@ proof fn lemma_read_none(v: SpecQuicServer, x: u64)
     lemma_contiguous_le(m, 0);
 }
 
+/// Once the handshake is complete HTTP/3 runs.
+pub proof fn lemma_runs(v: SpecQuicServer)
+    requires
+        qs_inv(v),
+        conn_inv(v.h3s.conn),
+        pumped(v.h3s),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.tls.hs.phase is Complete,
+    ensures
+        v.h3s.started,
+{
+    lemma_unfold_v_streams_known_spec(v.h3s.conn);
+}
+
 /// Something of stream `x` waits to be read: HTTP/3 has started, and was fed every event made so far.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unread(v: SpecQuicServer, x: u64)

@@ -126,6 +126,7 @@ impl Connection {
         }
         assert(rs_freed(m.rs, n.rs));
         lemma_rets_acked_same(m.rs_view(), m.peer_cids, n.peer_cids);
+        super::lemma_crypt_ran(m.ctx_i, m.ctx_h, m.rs.ld(), n.rs.ld());
         assert(Connection::freed_part(m, n));
         Connection::lemma_freed_timers(m, n);
         assert forall|k: PacketKind| #[trigger] n.sent(k) == m.sent(k) && n.live(k) == m.live(k) by {}
