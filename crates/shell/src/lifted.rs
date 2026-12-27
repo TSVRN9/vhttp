@@ -696,7 +696,7 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= j < ls.len(),
     ensures
         life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
-        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
+        close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && crate::theirs::theirs_framed(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
 {
     hide(server_ok_run);
@@ -708,6 +708,7 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::timely::lemma_lift_timely(h, cfg, run, units, ls, j);
     crate::ends_on::lemma_lift_ends(h, cfg, run, units, ls, j);
     crate::theirs::lemma_lift_theirs(h, cfg, run, units, ls, j);
+    crate::theirs::lemma_framed_last(h, cfg, ls[j]);
     crate::drained::lemma_lift_drained(h, cfg, run, units, ls, j);
     crate::h3_run::lemma_lift_reads(h, cfg, run, units, ls, j);
     crate::owed::lemma_lift_replies(h, cfg, run, units, ls, j);
@@ -715,6 +716,24 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::spoken::lemma_lift_given(h, cfg, ls[j]);
     if crate::tp_ids::params_plain(cfg) {
         crate::sourced::lemma_lift_params(h, cfg, run, units, ls, j);
+    }
+}
+
+/// Each life of a run sends a close again only for a frame (`theirs::theirs_framed`, more than `theirs_last` asks).
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_framed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+    ensures
+        forall|j: int| 0 <= j < ls.len() ==> crate::theirs::theirs_framed(h, cfg, #[trigger] ls[j]),
+{
+    hide(server_ok_run);
+    assert forall|j: int| 0 <= j < ls.len() implies crate::theirs::theirs_framed(h, cfg, #[trigger] ls[j]) by {
+        crate::theirs::lemma_lift_theirs(h, cfg, run, units, ls, j);
     }
 }
 

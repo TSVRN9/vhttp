@@ -541,25 +541,54 @@ pub proof fn lemma_after_theirs_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     }
 }
 
-/// Or it is a second close that tells of no error, or is an application's.
+/// Or it is a second close that tells of no error.
+#[verifier::spinoff_prover]
 pub proof fn lemma_answers_again_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int, n: int, m: int, x: int)
     requires
         0 <= k < ls.len(),
         0 <= n < ls[k].acts.len(),
         last_close(frames_in(h, ls[k].acts.take(n))) is Some && closed_by_us(h, ls[k].acts.take(n)) is Some,
-        ls[k].acts[n] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x] matches SpecFrame::ConnectionClose {
-            app,
-            error_code,
-            ..
-        } && (app || error_code == NO_ERROR || error_code == APPLICATION_ERROR)),
+        ls[k].acts[n] is Sent,
+        0 <= m < ls[k].acts[n]->Sent_ps.len(),
+        0 <= x < ls[k].acts[n]->Sent_ps[m].frames.len(),
+        tells_nothing(ls[k].acts[n]->Sent_ps[m].frames[x], ls[k].acts[n]->Sent_ps[m].kind),
     ensures
         !accounts_proved(h, cfg, ls),
 {
     if theirs_last(h, cfg, ls[k]) {
-        let ps = ls[k].acts[n]->Sent_ps;
-        assert(after_theirs(h, cfg, ls[k], ls[k].acts.take(n), ps));
-        assert(ps[m].frames[x] is ConnectionClose);
+        lemma_silent_again(h, cfg, ls[k], n, m, x);
     }
+}
+
+/// Close frame `f` in a packet of kind `k` tells of no error.
+#[verifier::opaque]
+pub open spec fn tells_nothing(f: SpecFrame, k: quic::payload::PacketKind) -> bool {
+    f matches SpecFrame::ConnectionClose { app, error_code, .. } && (app && error_code == h3::codes::H3_NO_ERROR || !app && (error_code == NO_ERROR
+        || error_code == APPLICATION_ERROR && k is OneRtt))
+}
+
+/// Of a life that `theirs_last` accepts.
+#[verifier::spinoff_prover]
+proof fn lemma_silent_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, m: int, x: int)
+    requires
+        theirs_last(h, cfg, l),
+        0 <= n < l.acts.len(),
+        last_close(frames_in(h, l.acts.take(n))) is Some && closed_by_us(h, l.acts.take(n)) is Some,
+        l.acts[n] is Sent,
+        0 <= m < l.acts[n]->Sent_ps.len(),
+        0 <= x < l.acts[n]->Sent_ps[m].frames.len(),
+        tells_nothing(l.acts[n]->Sent_ps[m].frames[x], l.acts[n]->Sent_ps[m].kind),
+    ensures false,
+{
+    hide(close_in_front);
+    hide(frames_in);
+    hide(last_close);
+    hide(closed_by_us);
+    hide(theirs_last);
+    reveal(tells_nothing);
+ crate::theirs::lemma_again_named(h, cfg, l, n, l.acts.take(n), l.acts[n]->Sent_ps, m, x);
+ let ps = l.acts[n]->Sent_ps;
+ crate::theirs::lemma_no_error_no_reason(h, cfg, l, l.acts.take(n), ps[m].kind, ps[m].frames[x]->ConnectionClose_app, ps[m].frames[x]->ConnectionClose_error_code);
 }
 
 /// Once it refused a packet, took in a frame that must end it, or TLS failed, a life that sends anything but a close is refused.

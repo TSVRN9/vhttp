@@ -88,8 +88,7 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
         only_closes(ps),
-        in_error(ps),
-        ours_first(h, cfg, l, a, ps),
+        frame_theirs(h, cfg, l, a, ps),
 {
     hide(broke_first);
     hide(first_ended);
@@ -129,6 +128,135 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// What the server's own lives keep, which is more than `master::after_theirs` asks: a close goes out again only for a frame.
+pub open spec fn frame_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    &&& in_error(ps)
+    &&& forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose {
+        error_code,
+        ..
+    } ==> broke_first(h, cfg, l, a, error_code))
+}
+
+pub open spec fn theirs_framed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n))) is Some
+        ==> only_closes(ps) && (closed_by_us(h, l.acts.take(n)) is Some ==> frame_theirs(h, cfg, l, l.acts.take(n), ps))))
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_frame_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        frame_theirs(h, cfg, l, a, ps),
+    ensures
+        ours_first(h, cfg, l, a, ps),
+{
+    hide(broke_first);
+    assert forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() implies (#[trigger] ps[m].frames[x] matches
+        SpecFrame::ConnectionClose { app, error_code, .. } ==> close_in_front(h, cfg, l, a, ps[m].kind, app, error_code)) by {
+    }
+}
+
+/// What `after_theirs` says of one close frame sent once the server had closed: it has a reason in front of the client's close.
+#[verifier::spinoff_prover]
+pub proof fn lemma_again_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, m: int, x: int)
+    requires
+        after_theirs(h, cfg, l, a, ps),
+        closed_by_us(h, a) is Some,
+        0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
+    ensures
+        close_in_front(h, cfg, l, a, ps[m].kind, ps[m].frames[x]->ConnectionClose_app, ps[m].frames[x]->ConnectionClose_error_code),
+{
+    hide(close_in_front);
+    hide(closed_by_us);
+}
+
+/// `theirs_last` of one datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_last_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        theirs_last(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+        last_close(frames_in(h, l.acts.take(n))) is Some,
+    ensures
+        after_theirs(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    hide(after_theirs);
+    hide(only_closes);
+    hide(frames_in);
+    hide(last_close);
+}
+
+/// The same of `theirs_last`, for the close frame `ps[m].frames[x]`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_again_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, a: Seq<Act>, ps: Seq<SpecOutPacket>, m: int, x: int)
+    requires
+        theirs_last(h, cfg, l),
+        0 <= n < l.acts.len(),
+        a == l.acts.take(n),
+        l.acts[n] is Sent && ps == l.acts[n]->Sent_ps,
+        last_close(frames_in(h, a)) is Some,
+        closed_by_us(h, a) is Some,
+        0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
+    ensures
+        close_in_front(h, cfg, l, a, ps[m].kind, ps[m].frames[x]->ConnectionClose_app, ps[m].frames[x]->ConnectionClose_error_code),
+{
+    hide(theirs_last);
+    hide(close_in_front);
+    hide(after_theirs);
+    hide(frames_in);
+    hide(last_close);
+    hide(closed_by_us);
+    lemma_last_at(h, cfg, l, n);
+    lemma_again_frame(h, cfg, l, a, ps, m, x);
+}
+
+/// `theirs_last` of the statement, of one life.
+pub proof fn lemma_proved_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int)
+    requires
+        accounts_proved(h, cfg, ls),
+        0 <= k < ls.len(),
+    ensures
+        theirs_last(h, cfg, ls[k]),
+{
+    hide(theirs_last);
+}
+
+/// No close that tells of no error has a reason in front of the client's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_no_error_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: quic::payload::PacketKind, app: bool, c: u64)
+    requires
+        app && c == h3::codes::H3_NO_ERROR || !app && (c == NO_ERROR || c == APPLICATION_ERROR && k is OneRtt),
+    ensures
+        !close_in_front(h, cfg, l, a, k, app, c),
+{
+    hide(broke_first);
+    if app {
+        assert(!h3_stopped_first(h, l, a, c)) by {
+            reveal(h3_stopped_first);
+        }
+    }
+}
+
+/// So of the statement's own clause.
+#[verifier::spinoff_prover]
+pub proof fn lemma_framed_last(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        theirs_framed(h, cfg, l),
+    ensures
+        theirs_framed(h, cfg, l),
+{
+    hide(broke_first);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n)))
+        is Some ==> only_closes(ps) && after_theirs(h, cfg, l, l.acts.take(n), ps))) by {
+        if let Act::Sent { ps, .. } = l.acts[n] {
+            let a = l.acts.take(n);
+            if last_close(frames_in(h, a)) is Some && closed_by_us(h, a) is Some {
+                lemma_frame_first(h, cfg, l, a, ps);
+            }
+        }
+    }
+}
+
 /// A life with a connection behind each datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
@@ -138,10 +266,10 @@ proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
         l.acts[0] is Opened || l.acts[0] is Refused,
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
-        theirs_last(h, cfg, l),
+        theirs_framed(h, cfg, l),
 {
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> (last_close(frames_in(h, l.acts.take(n)))
-        is Some ==> only_closes(ps) && after_theirs(h, cfg, l, l.acts.take(n), ps))) by {
+        is Some ==> only_closes(ps) && (closed_by_us(h, l.acts.take(n)) is Some ==> frame_theirs(h, cfg, l, l.acts.take(n), ps)))) by {
         assert(grounded(h, cfg, o, j, l, n));
         if l.acts[n] is Sent && last_close(frames_in(h, l.acts.take(n))) is Some {
             let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
@@ -168,7 +296,7 @@ pub proof fn lemma_lift_theirs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         lives_told(h, cfg, ls),
         0 <= j < ls.len(),
     ensures
-        theirs_last(h, cfg, ls[j]),
+        theirs_framed(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     let o = crate::exact::led_of(run, units, units.len() as int).0.owner;

@@ -245,6 +245,7 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
         accounts_proved(h, cfg, ls),
+        forall|j: int| 0 <= j < ls.len() ==> crate::theirs::theirs_framed(h, cfg, #[trigger] ls[j]),
     ensures
         same_lives(ls, whole(run, units, ls)),
         accounts_proved(h, cfg, whole(run, units, ls)),

@@ -349,23 +349,47 @@ pub proof fn lemma_loss_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 /// The rule was "a client that closed is never answered twice". It refused this lawful server: a packet has a frame in error and, behind it,
 /// the client's CONNECTION_CLOSE; the server closes for the error (RFC 9000 §11), so it is closing and not draining, and sends that close
 /// again when more comes (§10.2.1).
+#[verifier::spinoff_prover]
 pub proof fn lemma_answered_but_once_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
     requires
         closed_by_them(h, a) && closed_by_us(h, a) is Some,
-        in_error(ps) && ours_first(h, cfg, l, a, ps),
+        crate::theirs::frame_theirs(h, cfg, l, a, ps),
     ensures
         after_theirs(h, cfg, l, a, ps),
         !(closed_by_them(h, a) ==> closed_by_us(h, a) is None),
 {
+    crate::theirs::lemma_frame_first(h, cfg, l, a, ps);
+}
+
+/// Of a close that `after_theirs` accepts.
+#[verifier::spinoff_prover]
+proof fn lemma_silent_second(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, m: int, x: int)
+    requires
+        after_theirs(h, cfg, l, a, ps),
+        closed_by_us(h, a) is Some,
+        0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } && (app && error_code
+            == h3::codes::H3_NO_ERROR || !app && error_code == NO_ERROR)),
+    ensures false,
+{
+    hide(close_in_front);
+    hide(closed_by_us);
+    crate::theirs::lemma_again_frame(h, cfg, l, a, ps, m, x);
+    crate::theirs::lemma_no_error_no_reason(h, cfg, l, a, ps[m].kind, ps[m].frames[x]->ConnectionClose_app, ps[m].frames[x]->ConnectionClose_error_code);
 }
 
 /// A client that closed is answered with a second close that tells of no error (RFC 9000 §10.2.2).
-pub proof fn lemma_drains_aloud_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+#[verifier::spinoff_prover]
+pub proof fn lemma_drains_aloud_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, m: int, x: int)
     requires
-        closed_by_them(h, a) && closed_by_us(h, a) is Some && !in_error(ps),
+        closed_by_them(h, a) && closed_by_us(h, a) is Some,
+        0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && (ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } && (app && error_code
+            == h3::codes::H3_NO_ERROR || !app && error_code == NO_ERROR)),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    if after_theirs(h, cfg, l, a, ps) {
+        lemma_silent_second(h, cfg, l, a, ps, m, x);
+    }
 }
 
 /// Anything is sent after a Stateless Reset came (RFC 9000 §10.3.1), or over the limit of the keys.
