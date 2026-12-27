@@ -213,8 +213,15 @@ pub open spec fn frame_gives(f: SpecFrame, s: u64, x: (Seq<u8>, Option<[u8; 16]>
 /// Every connection ID that `p2` records, with its token, `p` records too, or one of the frames `fs` gave it.
 #[verifier::opaque]
 pub open spec fn given_by(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids) -> bool {
-    forall|s: u64| #[trigger] p2.received_cids().dom().contains(s) ==> recorded_as(p, s, p2.received_cids()[s]) || exists|i: int|
+    // Retire Prior To only rises (§19.15).
+    &&& p.largest_rpt_spec() <= p2.largest_rpt_spec()
+    &&& forall|s: u64| #[trigger] p2.received_cids().dom().contains(s) ==> recorded_as(p, s, p2.received_cids()[s]) || exists|i: int|
         0 <= i < fs.len() && #[trigger] frame_gives(fs[i], s, p2.received_cids()[s])
+}
+
+/// A NEW_CONNECTION_ID frame `f` asks for no more to be retired than what is below `b`.
+pub open spec fn frame_retires_below(f: SpecFrame, b: u64) -> bool {
+    f matches SpecFrame::NewConnectionId { retire_prior_to, .. } ==> retire_prior_to <= b
 }
 
 /// `p` records the ID and token `x` as number `s`.
@@ -225,6 +232,7 @@ pub open spec fn recorded_as(p: PeerCids, s: u64, x: (Seq<u8>, Option<[u8; 16]>)
 pub proof fn lemma_given_same(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids)
     requires
         p2.received_cids() == p.received_cids(),
+        p2.largest_rpt_spec() == p.largest_rpt_spec(),
     ensures
         given_by(p, fs, p2),
 {
@@ -294,6 +302,7 @@ pub proof fn lemma_given_run(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecF
         frames_run(q, k, dcid, fs, q2),
     ensures
         given_by(q.peer_cids, fs, q2.peer_cids),
+        forall|j: int| 0 <= j < fs.len() ==> frame_retires_below(#[trigger] fs[j], q2.peer_cids.largest_rpt_spec()),
     decreases fs.len(),
 {
     reveal(frames_run);
@@ -312,6 +321,14 @@ pub proof fn lemma_given_run(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecF
         }
         assert(fs.drop_last() =~= fs.take(n));
         lemma_given_on(q.peer_cids, fs, n, m.peer_cids, q2.peer_cids);
+        assert(m.peer_cids.largest_rpt_spec() <= q2.peer_cids.largest_rpt_spec()) by { reveal(given_by); }
+        assert forall|j: int| 0 <= j < fs.len() implies frame_retires_below(#[trigger] fs[j], q2.peer_cids.largest_rpt_spec()) by {
+            if j < n {
+                assert(fs.drop_last()[j] == fs[j]);
+            } else {
+                reveal(frame_moves);
+            }
+        }
     }
 }
 
@@ -1143,6 +1160,7 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
         } else {
             &&& ended_by(new, error_code_v(err)) && err_taken(v, path, len, ps[0].dcid, err)
             &&& new.cids.peer_cids.received_cids() == v.cids.peer_cids.received_cids()
+            &&& new.cids.peer_cids.largest_rpt_spec() == v.cids.peer_cids.largest_rpt_spec()
         }
     }
 }
@@ -1164,7 +1182,9 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1204,12 +1224,14 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 /// A datagram without packets has no frame to judge.
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
-        !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids(),
+        !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+            && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
                 && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+                && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
         },
     ensures
         conn_frames_judged(old, new, path, len, Seq::empty(), err),
@@ -1731,7 +1753,7 @@ impl Connection {
 
     /// `ended_by` and `err_taken` on the connection, `m` before the close.
     pub(super) open(super) spec fn err_ended(m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, err: Option<(u64, SpecPlain)>) -> bool {
-        c.phase_spec() is Closing && c.peer_cids.received_cids() == m.peer_cids.received_cids() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+        c.phase_spec() is Closing && c.peer_cids.received_cids() == m.peer_cids.received_cids() && c.peer_cids.largest_rpt_spec() == m.peer_cids.largest_rpt_spec() && err_taken(m.view_spec(), path, len, first, err) && (err matches Some((e, _)) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
     }
 
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.

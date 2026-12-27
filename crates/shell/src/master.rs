@@ -414,14 +414,19 @@ pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
     &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) is Tick || l.acts[i] is Sent ==> !before(l.acts[i], at))
 }
 
-/// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that the client of
-/// a connection there gave in a NEW_CONNECTION_ID frame, and that connection was over (`was_over`).
+/// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that a
+/// connection that was over (`was_over`) still had when it ended: of an ID it had sent to and not retired (`is_held_to`). RFC 9000
+/// §10.3.1 has it a Stateless Reset, which nothing answers.
 pub open spec fn ends_in_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && token_given_by(
+    ends_in_token(h, ls, at) || exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && held_to(
         h,
         ls[j].acts.take(m),
         ev_data(h[at]),
     ) && was_over(h, cfg, ls[j], m, at)
+}
+
+pub open spec fn held_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
+    exists|to: Addr| #[trigger] is_held_to(h, a, d, to)
 }
 
 /// Life `l` was over when `h[at]` came, after its first `m` acts: from there on it took in nothing, and sent nothing but its close (`over_since`), and
@@ -429,12 +434,6 @@ pub open spec fn ends_in_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: i
 #[verifier::opaque]
 pub open spec fn was_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int) -> bool {
     crate::over::over_since(l, m) && end_known(h, cfg, l, l.acts.take(m), at)
-}
-
-/// `d` ends in a token that the client gave by the acts `a`, whatever became of the ID it is for.
-pub open spec fn token_given_by(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
-    d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
-        SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16))
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -688,15 +687,15 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# If the version selected by the client is not acceptable to the
         //# server, the server responds with a Version Negotiation packet; see
         //# Section 17.2.1.
-        &&& names_none(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+        &&& names_none(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
         //# An endpoint that receives packets that it cannot process sends a
         //# packet in the following layout (see Section 1.3):
         &&& rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
-            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1 < h.len() && h[at + 1] is Sent
+            alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_given(h, cfg, ls, at) ==> at + 1 < h.len() && h[at + 1] is Sent
             && stateless_reset(h, cfg, ls, at + 1))
-        &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> client_met(h, cfg, ls, at)
+        &&& opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> client_met(h, cfg, ls, at)
     }
 }
 

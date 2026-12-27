@@ -13,16 +13,13 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-/// `received_ok` has the clause in it, with one excuse less.
+/// `received_ok` has the clause in it.
 pub proof fn lemma_received_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         received_ok(h, cfg, ls, at),
     ensures
         begun_ok(h, cfg, ls, at),
 {
-    if ends_in_token(h, ls, at) {
-        crate::critic::answers::lemma_token_is_given(h, cfg, ls, at);
-    }
     reveal(begun_ok);
 }
 

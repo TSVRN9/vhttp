@@ -668,3 +668,7 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 ## From cl-recacts2
 - **A conjunct added to a spec that a proof rebuilds on another state** needs, for both states, the unfold of each field the conjunct reads: `quic::rfc_conn::lemma_rx_logged` takes `refused_new` to the connection with its log set, and failed only in the
   whole crate, with `dev.sh` green on every module that was edited. `grep -rn lemma_unfold_v_NAME` finds these users.
+## From cl-resets
+- **Module checks on seeds 1-4 find what a whole-crate run does not**: a fn that shares its module's solver process passes there and runs out alone (`shell::token_lives::lemma_tokens_given`, passing whole, 11.6M alone on three seeds).
+  Run `dev.sh` on the changed modules and their users on every seed before the handover, not after it. A block added to a big lemma goes in a lemma of its own from the start (`quic::rfc_conn::lemma_sent_tied`, 9.1M on one seed of five).
+- **A recursion over a run**: `hide(run_ok)` with `reveal` in the base case only took that lemma to 5.1M.
