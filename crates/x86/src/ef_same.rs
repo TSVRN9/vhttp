@@ -19,7 +19,7 @@ pub const NEST: u8 = 4;
 /// The two terms have one value where the facts hold.
 pub open spec fn same(ns: Seq<Node>, fs: Seq<Fact>, x: usize, y: usize) -> bool { forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> val(ns, q, x) == val(ns, q, y) }
 
-/// The first comparison that `x` or `y` is made of and the facts do not know.
+/// The first comparison that `x` or `y` is made of and the facts do not know; without any, the first lowest bit of a word (`v & 1`), which a mask is made of.
 fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
     ensures r matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
@@ -35,9 +35,11 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
         on.push(i == x || i == y);
     }
     let mut best: Option<usize> = None;
+    let mut low: Option<usize> = None;
     let mut i = n;
     while i > 0
         invariant a.wf(), i <= n, n <= a.ns@.len(), on@.len() == n, facts_in(a.ns@, fs@), best matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
+            low matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
         decreases i,
     {
         i -= 1;
@@ -47,13 +49,33 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
             Node::Bin(_, u, w) => {
                 on.set(u, true);
                 on.set(w, true);
-                if cmp_node(a, i) && known(a, fs, i).is_none() { best = Some(i); }
+                if cmp_node(a, i) { if known(a, fs, i).is_none() { best = Some(i); } }
+                else if best.is_none() && is_bit(a, i) && known(a, fs, i).is_none() { low = Some(i); }
             },
             Node::Low(_, u) => { on.set(u, true); },
             _ => {},
         }
     }
-    best
+    if best.is_some() { best } else { low }
+}
+
+/// Is `i` the lowest bit of something?
+fn is_bit(a: &Arena, i: usize) -> (r: bool)
+    requires a.wf(), a.has(i),
+    ensures r ==> forall|q: Rho| #[trigger] val(a.ns@, q, i) <= 1,
+{
+    let (x, w) = match a.ns[i] { Node::Bin(Op::And, x, w) => (x, w), _ => return false };
+    proof { lemma_node_bin(*a, i, Op::And, x, w); }
+    match as_const(a, w) { Some(1) => {}, _ => return false }
+    proof {
+        lemma_node_const(*a, w, 1);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, i) <= 1 by {
+            let v = val(a.ns@, q, x);
+            assert(v & 1 <= 1) by (bit_vector);
+            assert(val(a.ns@, q, w) == 1);
+        }
+    }
+    true
 }
 
 /// `p + c` with `d` less: `p` itself if that is all.
@@ -522,7 +544,7 @@ pub fn clash(a: &Arena, fs: &Vec<Fact>) -> (r: bool)
 }
 
 /// The facts with one more, which they give.
-fn also(a: &Arena, facts: Vec<Fact>, f: Fact) -> (r: Vec<Fact>)
+pub fn also(a: &Arena, facts: Vec<Fact>, f: Fact) -> (r: Vec<Fact>)
     requires a.wf(), facts_in(a.ns@, facts@), a.has(f.t), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> val(a.ns@, q, f.t) == f.v,
     ensures r@ == facts@.push(f), facts_in(a.ns@, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, facts@) ==> facts_ok(a.ns@, q, r@), forall|q: Rho| #[trigger] facts_ok(a.ns@, q, r@) ==> facts_ok(a.ns@, q, facts@),
 {
@@ -615,13 +637,19 @@ fn one_case(a: &mut Arena, fs: &Vec<Fact>, c: usize, v: u64, u: usize, w: usize,
         // two that the case makes the same: of one of them the facts may know what is asked of the other
         let few = if v == 0 { evens(a, &g, c) } else { None };
         if let Some(few) = few { g = restated(a, g, 0, &few); } else { g = fixed(a, g, c); }
+        let ghost (a4, g4) = (*a, g@);
+        proof { lemma_facts_ext(a0, a4, g0); }
+        g = crate::ef_taken::taken(a, g, c);
         let ghost a1 = *a;
-        proof { lemma_ext(a0, a0); lemma_facts_ext(a0, a1, g0); }
+        proof { lemma_ext(a0, a0); lemma_ext_trans(a0, a4, a1); lemma_facts_ext(a0, a1, g0); lemma_facts_ext(a4, a1, g4); lemma_facts_ext(a4, a1, g0); }
         r = clash(a, &g) || same_val(a, &g, u, w, depth);
         proof {
             if r {
                 assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, g0) implies val(a0.ns@, q, u) == val(a0.ns@, q, w) by {
                     assert(facts_ok(a1.ns@, q, g0));
+                    assert(facts_ok(a4.ns@, q, g0));
+                    assert(facts_ok(a4.ns@, q, g4));
+                    assert(facts_ok(a1.ns@, q, g4));
                     assert(facts_ok(a1.ns@, q, g@));
                     lemma_ext_val(a0, a1, q, u);
                     lemma_ext_val(a0, a1, q, w);

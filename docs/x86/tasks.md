@@ -166,7 +166,7 @@ runs: a function is lost where a cut that one more caller proposed says less tha
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).
 
-Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437, 524 and 441 (0946b251f), 530 and 445 (c6cc73127: `aes::encrypt_rk`, the terms that are equal bit by bit), 532 and 445 (beb6549f0): facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
+Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437, 524 and 441 (0946b251f), 530 and 445 (c6cc73127: `aes::encrypt_rk`, the terms that are equal bit by bit), 532 and 445 (beb6549f0, and 57f7f0209): facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
 a function that is lost where such ways had one cut is tried again with a cut for each).
 
 Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.

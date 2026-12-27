@@ -337,6 +337,45 @@ fn over(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(
     sums(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks))
 }
 
+proof fn lemma_turned(z: u64, c: u64)
+    requires z <= c,
+    ensures op_val(Op::Add, op_val(Op::Mul, z, u64::MAX), c) == c - z,
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    let p = z * u64::MAX;
+    assert(p == z * m - z) by (nonlinear_arith) requires p == z * u64::MAX, m == u64::MAX + 1;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(p % m, c as int, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(p, c as int, m);
+    vstd::arithmetic::div_mod::lemma_mod_twice(p, m);
+    vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(z as int, c - z, m);
+    assert(p + c == m * z + (c - z)) by (nonlinear_arith) requires p == z * m - z;
+    vstd::arithmetic::div_mod::lemma_small_mod((c - z) as nat, m as nat);
+}
+
+/// `x + y` is `y - z`, where `x` is `z * -1` and `z` is no more than `y`: MIR's index beside a counter that goes down.
+fn less_it(ls: &Vec<Ln>, s: &St, x: usize, y: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>) -> (r: Option<Iv>)
+    requires listed(a, ks, ls@), so(a.ns@, fs, ks, *s), x < ks.len(), y < ks.len(),
+    ensures r matches Some(i) ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> isin(i, op_val(Op::Add, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int))),
+{
+    let (z, w) = match ls[x] { Ln::Bin(Op::Mul, z, w) => (z, w), _ => return None };
+    proof { assert(like(a.ns@, ks, ls@[x as int], x as int)); }
+    match ls[w] { Ln::Is(c) => if c != u64::MAX { return None; }, _ => return None }
+    let (t, c) = (s.iv[z], s.iv[y]);
+    if t.lo > t.hi || t.hi > c.lo { return None; }
+    let i = Iv { lo: c.lo - t.hi, hi: c.hi.wrapping_sub(t.lo) };
+    if c.hi < c.lo { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) implies isin(i, op_val(Op::Add, at(a.ns@, ks, q, x as int), at(a.ns@, ks, q, y as int))) by {
+            assert(holds(a.ns@, ks, *s, q));
+            lemma_ln(a, ks, ls@, q, x as int);
+            lemma_ln(a, ks, ls@, q, w as int);
+            assert(isin(s.iv@[z as int], at(a.ns@, ks, q, z as int)) && isin(s.iv@[y as int], at(a.ns@, ks, q, y as int)));
+            lemma_turned(at(a.ns@, ks, q, z as int), at(a.ns@, ks, q, y as int));
+        }
+    }
+    Some(i)
+}
+
 /// The term from its operands.
 fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)), k < ks.len(),
@@ -387,6 +426,7 @@ fn up1(ls: &Vec<Ln>, s: &mut St, k: usize, Ghost(a): Ghost<Arena>, Ghost(fs): Gh
                 }
                 narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks));
             }
+            if op_eq(op, Op::Add) { if let Some(i) = less_it(ls, s, x, y, Ghost(a), Ghost(fs), Ghost(ks)) { narrow(s, k, i, Ghost(ns), Ghost(fs), Ghost(ks)); } }
             if let Some(l) = passed(op, u, v) { join(s, k, if l { x } else { y }, Ghost(ns), Ghost(fs), Ghost(ks)); }
             else if op_eq(op, Op::Xor) {
                 proof { assert(forall|c: u64, d: u64| #[trigger] (c ^ d) == (d ^ c)) by (bit_vector); }

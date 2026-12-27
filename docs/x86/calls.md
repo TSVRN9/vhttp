@@ -261,6 +261,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | the low bytes of `sum >> 8`, where the two sums add the same up in another order | `tv_span::one_sum` |
 | `saturating_add`, `saturating_sub` are the choice that a `cmov` is | `ef_sat` |
 | `x * m + c - x * m`, and `((x * m) << k) - ..`: a remainder that LLVM makes with a multiplication is `x % k`; `x % k OR c` is their sum where `c` has no bit below what `x % k` can be; a shift under facts is the product or the sum it stands for | `ef_shls::{r_rem, r_digit, shift, sum_of}` |
+| `x OR c` is `x + c`, and `(x + c) & m` is `c & m`, where a fact says that `x` has none of these bits: the place of a block that begins at a multiple of its size | `tv_orb` |
+| a bit that a branch asked for as `y & (1 << s)` is the same as `(y >> s) & 1`, which the other side may have asked for | `ef_taken` |
+| with no comparison left to tell two ways apart by, the lowest bit of a word does: a mask made of it as `b - 1` or as `-b` | `ef_same::open_cmp` |
+| `c - x` lies between the differences of the bounds where `x` is no more than `c`: an index beside a counter that goes down | `ef_iv::less_it` |
 | the variant of an enum whose tag is in the unused values of a field, `((x + a < n) * (x + b)) == k`, is a question of `x` | `tv_rule_tag` |
 | a load whose upper bytes are cut off is a load of fewer bytes; a byte moved up inside a wider load, and a question of some bits of `c - x`, are of the byte and of `x` | `tv_rule_swap` |
 | a sum whose parts are cut to 1, 2 or 4 bytes, and which fits, is the sum without the cuts; `b ^ 1` and `1 - b` of a bit are `b == 0`: the borrow of a subtraction byte by byte | `tv_span::uncut` |
@@ -358,6 +362,7 @@ named by its halves in the join.
 - A cut may be made at an earlier node of the same way than the one that asked for it, but at none that knows more (`sooner`).
 - Of two loops one after the other in a third, MIR is at the one where it has made what the machine has (`LOOPS` in `tests/walk.rs`): the compiler may have unrolled the first whole.
 - Before the rules are asked for a proof that two terms are the same, both are worked out in a few states that the facts allow (`tests/walks/trial.rs`). A difference ends it. This saves time only: the walk never sees it.
+- A register whose word MIR has too, put together in another way, takes MIR's term at a cut once `ef_same::same_val` has proved the two equal (`ALIKE` under `SHOW` names those it could not). Of the laps that ask for a cut, those where MIR has made much less of what the machine has are left out (`holds`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
 one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.

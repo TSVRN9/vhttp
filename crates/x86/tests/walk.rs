@@ -261,6 +261,21 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
                 }
             }
         }
+        // and what comes to the same in every state tried, each side having put it together in its own way: a word of bytes, say
+        let made = |a: &x86::tv_term::Arena, t: usize| matches!(a.ns[t], x86::tv_term::Node::Bin(..));
+        let words: Vec<usize> = has.iter().filter(|x| x.1 == 8 && made(&h.a, x.0)).map(|x| x.0).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        let regs: Vec<usize> = (0..16).filter(|r| *r != 4 && made(&h.a, h.m.g[*r]) && !has.iter().any(|x| x.0 == h.m.g[*r])).collect();
+        if !words.is_empty() && !regs.is_empty() {
+            let vs = walks::trial::prints(&h.a, &h.facts, words.iter().copied());
+            let rs = walks::trial::prints(&h.a, &h.facts, regs.iter().map(|r| h.m.g[*r]).collect::<Vec<_>>().into_iter());
+            for (r, v) in regs.iter().zip(rs) {
+                let Some(k) = vs.iter().position(|w| *w == v) else { continue };
+                let t = h.m.g[*r];
+                let ok = walks::trial::same(&mut h.a, &h.facts, t, words[k], x86::ef_same::NEST);
+                if std::env::var("SHOW").is_ok() && !ok { eprintln!("  ALIKE {:x} r{r}: {} and {}", h.m.pc, term(&h.a, t), term(&h.a, words[k])); }
+                if ok { h.m.g[*r] = words[k]; }
+            }
+        }
         // an address that MIR has too, as MIR has it, and so what the machine has added up of it already
         let mut made: Vec<usize> = vec![];
         for f in &h.st.frs { for l in &f.locs { if let x86::ef_state::LK::Pub(t, ..) = l { made.push(*t); } } }
@@ -331,33 +346,40 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     let out = |h: &x86::ef_walk::Hit| h.st.obs.iter().filter(|o| o.live && o.pos > 0).count();
     if clear.is_none() { same.sort_by_key(|h| (out(h), std::cmp::Reverse(made(h)))); }
     // MIR goes round a loop with a counter that it knows without a stop, and is at one place many times: first where it holds the most of what is in the machine's registers
+    // (by what they come to: each side has its own words for the same; and of these, where the most of MIR's own places have one: a loop begins with copies of what it was given)
     let holds = |h: &x86::ef_walk::Hit| {
-        let has: std::collections::BTreeSet<usize> = h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).collect();
-        h.m.g.iter().filter(|t| !matches!(h.a.ns[**t], x86::tv_term::Node::Const(_)) && has.contains(t)).collect::<std::collections::BTreeSet<_>>().len()
+        let made = |t: &usize| !matches!(h.a.ns[*t], x86::tv_term::Node::Const(_));
+        let has = walks::trial::prints(&h.a, &h.facts, h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).filter(|t| made(t)));
+        let regs: std::collections::BTreeSet<_> = walks::trial::prints(&h.a, &h.facts, h.m.g.iter().copied().filter(|t| made(t))).into_iter().collect();
+        (regs.iter().filter(|t| has.contains(t)).count(), has.iter().filter(|t| regs.contains(*t)).count())
     };
-    if clear.is_none() { for i in 0..same.len() {
-        let w = way(&same[i].st);
-        let Some(k) = (i..same.len()).filter(|k| way(&same[*k].st) == w).max_by_key(|k| (holds(same[*k]), std::cmp::Reverse(*k))) else { continue };
-        if k > i && holds(same[k]) > holds(same[i]) { same.swap(i, k); }
-    } }
+    if clear.is_none() && same.len() > 1 {
+        let mut hs: Vec<((usize, usize), Vec<(usize, usize)>)> = same.iter().map(|h| (holds(h), way(&h.st))).collect();
+        for i in 0..same.len() {
+            let Some(k) = (i..same.len()).filter(|k| hs[*k].1 == hs[i].1).max_by_key(|k| (hs[*k].0, std::cmp::Reverse(*k))) else { continue };
+            if k > i && hs[k].0 > hs[i].0 { same.swap(i, k); hs.swap(i, k); }
+        }
+        // the laps where MIR has less of it are none to join the machine's with
+        let keep: Vec<bool> = hs.iter().map(|h| !hs.iter().any(|g| g.1 == h.1 && g.0.0 > h.0.0 + 1)).collect();
+        let mut k = 0;
+        same.retain(|_| { k += 1; keep[k - 1] });
+    }
     // of the beginnings of two loops, one after the other in a third, the one where MIR has made what the machine has: the machine may have unrolled the first
     let ways: std::collections::BTreeSet<_> = same.iter().filter(|h| head(h)).map(|h| way(&h.st)).collect();
-    if clear.is_none() && on.is_empty() && ways.len() > 1 && ways.len() <= 4 {
+    if clear.is_none() && ways.len() > 1 && ways.len() <= 4 {
         use x86::tv_term::Node;
         let score = |h: &x86::ef_walk::Hit| -> usize {
-            let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
-            let made = |a: &x86::tv_term::Arena, t: usize| matches!(a.ns[t], Node::Bin(..));
-            let has: std::collections::BTreeSet<usize> = h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).filter(|t| made(&a, *t)).collect();
-            let ms: std::collections::BTreeSet<usize> = h.m.g.iter().copied().enumerate().filter(|x| x.0 != 4).map(|x| x.1).chain(h.m.stk.iter().map(|s| s.t)).filter(|t| made(&a, *t)).collect();
-            ms.iter().filter(|t| has.iter().take(12).any(|u| u == *t || walks::trial::same(&mut a, &h.facts, *u, **t, 1))).count()
+            let made = |t: &usize| matches!(h.a.ns[*t], Node::Bin(..));
+            let has: std::collections::BTreeSet<_> = walks::trial::prints(&h.a, &h.facts, h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).filter(|t| made(t))).into_iter().collect();
+            walks::trial::prints(&h.a, &h.facts, h.m.g.iter().copied().enumerate().filter(|x| x.0 != 4).map(|x| x.1).chain(h.m.stk.iter().map(|s| s.t)).filter(|t| made(t))).into_iter().filter(|t| has.contains(t)).collect::<std::collections::BTreeSet<_>>().len()
         };
         // each where it is first
-        let ss: Vec<(Vec<(usize, usize)>, usize)> = ways.into_iter().map(|w| { let h = same.iter().find(|h| way(&h.st) == w).unwrap(); let n = score(h); (w, n) }).collect();
+        let ss: Vec<(Vec<(usize, usize)>, usize)> = ways.into_iter().map(|w| { let h = same.iter().find(|h| way(&h.st) == w).unwrap(); let n = 2 * score(h) + on.iter().any(|(_, c)| alike(&c.st, &h.st)) as usize; (w, n) }).collect();
         if std::env::var("SHOW").is_ok() { eprintln!("  LOOPS {:x} {ss:?}", v[0].m.pc); }
         same.sort_by_key(|h| std::cmp::Reverse(ss.iter().find(|x| x.0 == way(&h.st)).map_or(0, |x| x.1)));
     }
     if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
-    if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} out {} made {} {} {} {}", h.m.pc, way(&h.st), out(h), made(h), same.iter().any(|g| std::ptr::eq(*g, h)), h.facts.len(), h.facts.last().map_or(String::new(), |f| format!("{} = {:x}", term(&h.a, f.t), f.v))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
+    if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} out {} made {} holds {:?} {} {} {}", h.m.pc, way(&h.st), out(h), made(h), holds(h), same.iter().any(|g| std::ptr::eq(*g, h)), h.facts.len(), h.facts.last().map_or(String::new(), |f| format!("{} = {:x}", term(&h.a, f.t), f.v))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
     // a cut that refuses the state it is made of is made badly
     let own = |h: &x86::ef_walk::Hit, y: &mut x86::ef_cut::Stop| {
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };

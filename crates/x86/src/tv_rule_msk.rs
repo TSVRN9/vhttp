@@ -186,6 +186,23 @@ proof fn lemma_bit_low(v: u64, w: u64, j: u64, n: u8)
     assert(j < 32 && v % 0x1_0000_0000 == w % 0x1_0000_0000 ==> (v >> j) & 1 == (w >> j) & 1) by (bit_vector);
 }
 
+/// Bit `j` of `x` is 0.
+fn nil(a: &Arena, x: usize, j: u64) -> (r: bool)
+    requires a.wf(), a.has(x), j < 64,
+    ensures r ==> forall|q: Rho| bit(#[trigger] val(a.ns@, q, x), j) == 0,
+{
+    let m = bound(a, x, 16);
+    if m >> j == 0 {
+        proof { assert forall|q: Rho| bit(#[trigger] val(a.ns@, q, x), j) == 0 by { let d = val(a.ns@, q, x); assert(d <= m && m >> j == 0 && j < 64 ==> (d >> j) & 1 == 0) by (bit_vector); } }
+        return true;
+    }
+    if j == 0 && crate::ef_taken::even(a, x, 8) {
+        proof { assert forall|q: Rho| bit(#[trigger] val(a.ns@, q, x), j) == 0 by { let d = val(a.ns@, q, x); assert(d & 1 == 0 ==> (d >> 0) & 1 == 0) by (bit_vector); } }
+        return true;
+    }
+    false
+}
+
 /// Bit `j` of `x`.
 pub fn bit_of(a: &mut Arena, x: usize, j: u64, fuel: u8) -> (r: usize)
     requires old(a).wf(), old(a).has(x), j < 64,
@@ -261,6 +278,32 @@ pub fn bit_of(a: &mut Arena, x: usize, j: u64, fuel: u8) -> (r: usize)
                         assert forall|q: Rho| #[trigger] bit(val(a0.ns@, q, v), j) == bit(val(a0.ns@, q, x0), j) by {
                             let (c, d) = (val(a0.ns@, q, u), val(a0.ns@, q, v));
                             assert(c <= m && m >> j == 0 && j < 64 ==> ((c ^ d) >> j) & 1 == (d >> j) & 1) by (bit_vector);
+                            assert(bit(val(a0.ns@, q, x), j) == bit(val(a0.ns@, q, x0), j));
+                        }
+                    }
+                    return bit_of(a, v, j, fuel - 1);
+                }
+            },
+            Node::Bin(Op::Or, u, v) => {
+                if nil(a, v, j) {
+                    proof {
+                        lemma_node_bin(*a, x, Op::Or, u, v);
+                        assert forall|q: Rho| #[trigger] bit(val(a0.ns@, q, u), j) == bit(val(a0.ns@, q, x0), j) by {
+                            let (c, d) = (val(a0.ns@, q, u), val(a0.ns@, q, v));
+                            assert(bit(val(a0.ns@, q, v), j) == 0);
+                            assert((d >> j) & 1 == 0 && j < 64 ==> ((c | d) >> j) & 1 == (c >> j) & 1) by (bit_vector);
+                            assert(bit(val(a0.ns@, q, x), j) == bit(val(a0.ns@, q, x0), j));
+                        }
+                    }
+                    return bit_of(a, u, j, fuel - 1);
+                }
+                if nil(a, u, j) {
+                    proof {
+                        lemma_node_bin(*a, x, Op::Or, u, v);
+                        assert forall|q: Rho| #[trigger] bit(val(a0.ns@, q, v), j) == bit(val(a0.ns@, q, x0), j) by {
+                            let (c, d) = (val(a0.ns@, q, u), val(a0.ns@, q, v));
+                            assert(bit(val(a0.ns@, q, u), j) == 0);
+                            assert((c >> j) & 1 == 0 && j < 64 ==> ((c | d) >> j) & 1 == (d >> j) & 1) by (bit_vector);
                             assert(bit(val(a0.ns@, q, x), j) == bit(val(a0.ns@, q, x0), j));
                         }
                     }

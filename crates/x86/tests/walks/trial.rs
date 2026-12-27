@@ -78,3 +78,13 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> Option<u64> {
     }
     x86::tv_case::decide(a, fs, t)
 }
+
+/// What terms come to in three states: two that are equal by any rule have the same, and others hardly ever.
+pub fn prints(a: &Arena, fs: &Vec<Fact>, ts: impl Iterator<Item = usize> + Clone) -> Vec<[u64; 3]> {
+    let mut r = vec![[0; 3]; ts.clone().count()];
+    for (k, seed) in [2, 3, 6].into_iter().enumerate() {
+        let mut at = At { a, fs, seed, v: BTreeMap::new() };
+        for (i, t) in ts.clone().enumerate() { r[i][k] = at.val(t); }
+    }
+    r
+}

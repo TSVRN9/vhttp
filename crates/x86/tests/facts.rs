@@ -435,3 +435,73 @@ fn the_last_bits_some_steps_on() {
         for w in 0..4 { assert_eq!(x86::ef_same::like_fact(&mut a, &fs, t, w), want == Some(w), "{d} {w}"); }
     }
 }
+
+/// What `neg` leaves of a counter, MIR's index: `0x7f - v` is below 0x80 where `v` is, and no such state is one where it is not.
+#[test]
+fn a_number_less_a_counter() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(30));
+    let l = x86::tv_term::low(&mut a, 1, v);
+    let (f1, f2) = (bin_c(&mut a, Op::Lt, v, 0x100, 8), bin_c(&mut a, Op::Lt, l, 0x80, 8));
+    let n = bin_c(&mut a, Op::Mul, v, u64::MAX, 8);
+    let x = bin_c(&mut a, Op::Add, n, 0x7f, 8);
+    let t = bin_c(&mut a, Op::Lt, x, 0x80, 8);
+    let fs = vec![Fact { t: f1, v: 1 }, Fact { t: f2, v: 1 }];
+    let u = bin_c(&mut a, Op::Lt, x, 0x7f, 8);
+    let mut gs = fs.clone();
+    gs.push(Fact { t: u, v: 0 });
+    assert!(!x86::ef_iv::refute(&a, &gs, 400));
+    let fs = vec![Fact { t: f1, v: 1 }, Fact { t: f2, v: 1 }, Fact { t, v: 0 }];
+    assert!(x86::ef_iv::refute(&a, &fs, 400));
+}
+
+/// A bit of a number of two words, shifted by a count that the facts make 0, chooses a word: the last lap of `gf128_mul`.
+#[test]
+fn the_last_lap_of_a_shift() {
+    let mut a = x86::tv_term::Arena { ns: Vec::new() };
+    let n = |a: &mut x86::tv_term::Arena, i| intern(a, Node::Var(i));
+    let (v29, v30, v31, v36, v37) = (n(&mut a, 29), n(&mut a, 30), n(&mut a, 31), n(&mut a, 36), n(&mut a, 37));
+    let m1 = u64::MAX;
+    let b = bin_c(&mut a, Op::And, v36, 1, 8);
+    let k = bin_c(&mut a, Op::Add, b, m1, 8);
+    let p = bin(&mut a, Op::Xor, v30, v31, 8);
+    let q = bin(&mut a, Op::And, v30, k, 8);
+    let mir = bin(&mut a, Op::Xor, p, q, 8);
+    let c = bin_c(&mut a, Op::And, v29, 0x3f, 8);
+    let hi = bin(&mut a, Op::Shr, v37, c, 8);
+    let lo = bin(&mut a, Op::Shr, v36, c, 8);
+    let d = bin_c(&mut a, Op::Mul, v37, 2, 8);
+    let e = bin_c(&mut a, Op::Xor, c, 0x3f, 8);
+    let d = bin(&mut a, Op::Shl, d, e, 8);
+    let w = bin(&mut a, Op::Or, lo, d, 8);
+    let big = bin_c(&mut a, Op::And, v29, 0x40, 8);
+    let z = bin_c(&mut a, Op::Eq, big, 0, 8);
+    let zero = konst(&mut a, 0);
+    let ones = bin(&mut a, Op::Sub, zero, z, 8);
+    let x = bin(&mut a, Op::Xor, w, hi, 8);
+    let x = bin(&mut a, Op::And, ones, x, 8);
+    let x = bin(&mut a, Op::Xor, hi, x, 8);
+    let x = bin_c(&mut a, Op::And, x, 1, 8);
+    let y = bin_c(&mut a, Op::Mul, x, m1, 8);
+    let y = bin(&mut a, Op::And, v30, y, 8);
+    let y = bin(&mut a, Op::Xor, v31, y, 8);
+    let fs = vec![Fact { t: v29, v: 0 }];
+    assert!(x86::ef_same::same_val(&mut a, &fs, x, b, x86::ef_same::NEST));
+    assert!(x86::ef_same::same_val(&mut a, &fs, y, mir, x86::ef_same::NEST));
+}
+
+/// A step of a whole block keeps the place a multiple of the block's size, and an index put into the block with `|` is a sum.
+#[test]
+fn a_block_begins_at_a_multiple() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(40));
+    let n = intern(&mut a, Node::Var(13));
+    let t = bin_c(&mut a, Op::And, v, 15, 8);
+    let fs = vec![Fact { t, v: 0 }];
+    let w = bin_c(&mut a, Op::Add, v, 16, 8);
+    for c in [15, 7, 3, 1] { let u = bin_c(&mut a, Op::And, w, c, 8); assert_eq!(x86::tv_case::decide(&mut a, &fs, u), Some(0), "{c}"); }
+    let (x, y) = (bin_c(&mut a, Op::Or, v, 11, 8), bin_c(&mut a, Op::Add, v, 11, 8));
+    let (x, y) = (bin(&mut a, Op::Lt, x, n, 8), bin(&mut a, Op::Lt, y, n, 8));
+    let fs = vec![fs[0], Fact { t: y, v: 1 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, x), Some(1));
+}

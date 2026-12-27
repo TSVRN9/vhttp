@@ -707,7 +707,7 @@ impl J<'_> {
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }
             if made { let t = bin_c(&mut self.out, Op::Eq, x, 0, 8); v.push(Fact { t, v: 0 }); }
-            for c in [7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
+            for c in [15, 7, 3, 1] { let t = bin_c(&mut self.out, Op::And, x, c, 8); v.push(Fact { t, v: 0 }); }
             // (a cut inside a lap of the machine's that is two of MIR's has the odd ones)
             if made { let t = bin_c(&mut self.out, Op::And, x, 1, 8); v.push(Fact { t, v: 1 }); }
             // the capacity 0 and the one that stands for no vector: the machine asks for both at once, whether it is above 0
@@ -1257,6 +1257,9 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
     }
     if !mir_same(&c.a, &c.st, &ids, Ghost::assume_new(), &mut a, &fs, st, &ps) {
         if std::env::var("MERGE").is_ok() {
+            for (f, g) in c.st.frs.iter().zip(&st.frs) { for (i, (x, y)) in f.locs.iter().zip(&g.locs).enumerate() { if let (x86::ef_state::LK::Pub(x, _, h), x86::ef_state::LK::Pub(y, _, j)) = (x, y) {
+                if *h && !*j || !term_same(&c.a, *x, &ids, Ghost::assume_new(), &mut a, &fs, *y) { eprintln!("  LOCAL {}:{i}: {} ({h}) is not {} ({j})", f.inst, show(&c.a, *x, 9), show(&a, *y, 9)); }
+            } } }
             for (i, o) in c.st.obs.iter().enumerate() { if ps[i] >= st.obs.len() || !ob_join(&c.a, o, &ids, Ghost::assume_new(), &mut a, &fs, &st.obs[ps[i]], &ps) { eprintln!("  OBJECT {i}: {} is not {}; {:?}", cks(&c.a, &o.cs), st.obs.get(ps[i]).map(|o| cks(&a, &o.cs)).unwrap_or_default(), ids[V_CUT..].iter().enumerate().map(|(k, x)| format!("v{} = {}", V_CUT + k, show(&a, *x, 8))).collect::<Vec<_>>()); } }
         }
         return Some("MIR");

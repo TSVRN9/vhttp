@@ -296,7 +296,7 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     ensures
         grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
         forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
-    decreases fuel, 2nat,
+    decreases fuel, 3nat,
 {
     let ghost a0 = *a;
     let n = c.len();
@@ -347,7 +347,7 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     ensures
         grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
         forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
-    decreases fuel, 1nat,
+    decreases fuel, 2nat,
 {
     let ghost a0 = *a;
     if fuel == 0 { return i; }
@@ -365,18 +365,42 @@ fn simp2(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     let t = crate::tv_was::told(a, facts, i);
     let t = if t != i { t } else { crate::tv_chosen::chosen(a, facts, i) };
     if t != i { return simp1(a, facts, t, fuel - 1, c); }
-    if let Some(k) = match crate::tv_was::ordered(a, facts, i) { Some(k) => Some(k), None => match crate::tv_was::begins(a, facts, i) { Some(k) => Some(k), None => crate::tv_rule_bit::told(a, facts, i) } } {
+    if let Some(k) = match crate::tv_was::ordered(a, facts, i) { Some(k) => Some(k), None => match crate::tv_was::begins(a, facts, i) { Some(k) => Some(k), None => match crate::tv_rule_bit::told(a, facts, i) { Some(k) => Some(k), None => crate::tv_orb::stepped(a, facts, i) } } } {
         let r = konst(a, k);
         proof { lemma_memo_ext(a0, *a, facts@, c@); }
         return r;
     }
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
+        Node::Bin(Op::Or, _, _) => simp_or(a, facts, i, fuel, c),
         Node::Bin(_, _, _) => simp_bin(a, facts, i, fuel, c),
         Node::Low(_, _) => simp_low(a, facts, i, fuel, c),
         Node::Load(_, _) => simp_load(a, facts, i, fuel, c),
         _ => i,
     }
+}
+
+/// `simp2` of an `|`, as a sum where the facts tell that it is one.
+fn simp_or(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
+    requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, facts@), memo_ok(old(a).ns@, facts@, old(c)@), fuel > 0,
+    ensures
+        grew(*old(a), *final(a), r), memo_ok(final(a).ns@, facts@, final(c)@),
+        forall|q: Rho| facts_ok(old(a).ns@, q, facts@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
+    decreases fuel, 1nat,
+{
+    let ghost a0 = *a;
+    let t = crate::tv_orb::beside(a, facts, i);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); lemma_memo_ext(a0, a1, facts@, c@); }
+    let r = simp_bin(a, facts, t, fuel, c);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
+            assert(facts_ok(a1.ns@, q, facts@));
+            assert(val(a1.ns@, q, t) == val(a0.ns@, q, i));
+        }
+    }
+    r
 }
 
 /// `simp2` of an operation.
