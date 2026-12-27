@@ -112,8 +112,8 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
 
 /// By `t` a packet that an acknowledged one passed is lost; or an ACK of a 1-RTT packet is due (RFC 9000 §13.2.1); or `t` is when the 1-RTT
 /// probe timeout expires, by which a loss timer, had an ACK set one, would have run too: some packet in flight is older than the threshold
-/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then). Not of a connection
-/// with no packet number left, which can send no probe.
+/// (RFC 9002 §6.2.1 has the probe wait for that timer, and one set for a packet since given up may stand until then), not of a connection
+/// with no packet number left, which can send no probe; or the connection has been idle too long (RFC 9000 §10.1).
 #[verifier::opaque]
 pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     let k = PacketKind::OneRtt;
@@ -126,6 +126,7 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
         }
         ||| hs_pto_at(h, cfg, l, a, t)
         ||| hs_ack_by(h, cfg, l, a, t)
+        ||| idle_at(h, cfg, l, a, true) == Some(t)
     }
 }
 

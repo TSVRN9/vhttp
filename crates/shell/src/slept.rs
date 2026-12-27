@@ -1038,7 +1038,7 @@ proof fn lemma_thrice(x: int, b: int, p: int)
 
 /// The timers of a slot whose connection was open when the wait began: the wait ended by both.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
+pub proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
     requires
         wait_seen(h, cfg, l, s, c, a, until, x),
     ensures
@@ -1278,7 +1278,7 @@ pub proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 pub proof fn lemma_read_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= k < units.len(),
+        0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,

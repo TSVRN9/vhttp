@@ -1182,7 +1182,7 @@ pub open spec fn viewed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Se
 pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1205,7 +1205,7 @@ pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 proof fn lemma_viewed_home(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1251,7 +1251,7 @@ pub proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 proof fn lemma_viewed_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1296,7 +1296,7 @@ proof fn lemma_good_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServe
 proof fn lemma_viewed_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -1330,7 +1330,7 @@ proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 proof fn lemma_viewed_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
+        0 <= i <= units.len(),
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,

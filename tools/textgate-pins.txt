@@ -1460,6 +1460,7 @@ mod crates/shell/src/lib.rs pub home_begun ;
 mod crates/shell/src/lib.rs pub home_reset ;
 mod crates/shell/src/lib.rs pub home_sent ;
 mod crates/shell/src/lib.rs pub came_when ;
+mod crates/shell/src/lib.rs pub home_idle ;
 mod crates/shell/src/lib.rs pub home_wake ;
 mod crates/shell/src/lib.rs pub home_new ;
 mod crates/shell/src/lib.rs pub home_early ;

@@ -15,7 +15,7 @@
 | owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done, but for the four reasons of row mm-held-up |
 | owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done; left: a request our GOAWAY excluded, an empty one (row mm-reset-late has two cases for a ruling) |
 | owes-lift | `Reply` (`home_replies.rs`) | done, when a full datagram may go and no ten streams are busy |
-| owes-lift | `Wake`: a loss time, an acknowledgement due, the 1-RTT probe timeout (`home_wake.rs`, `home_near.rs`, `came_when.rs`) | done; left: row mm-loss-time-kept, the handshake's spaces |
+| owes-lift | `Wake`: a loss time, an acknowledgement due, the probe timeouts of 1-RTT and Handshake, the idle end (`home_wake.rs`, `home_near.rs`, `came_when.rs`, `home_idle.rs`) | done; left: row mm-loss-time-kept, the Initial space |
 | owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
 | owes-streams-lift | `Streams` (`home_over.rs`; quic's h3s_over.rs, streams/over.rs) | done, under `params_ok`, when no ten streams are busy |
 | (none) | MM-175, a stream we reset is over once the reset is acknowledged | done, docs/rca/2026-12-26-cut-stream-counted-over.md |

@@ -823,6 +823,11 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             lemma_slot_early(g, cfg, l, a, run[k], c, until, x, t);
         } else if hs_ack_by(g, cfg, l, a, t) {
             lemma_view_hs_acks(g, cfg, ls, r2, u2, k, c, x, until, t);
+        } else if idle_at(g, cfg, l, a, true) == Some(t) {
+            assert(quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@)) by {
+                reveal(crate::home_streams::fed);
+            }
+            crate::home_idle::lemma_view_idle(g, cfg, ls, r2, u2, k, c, x, until, t);
         } else {
             lemma_slot_probe(g, cfg, l, a, run[k], c, until, x, t);
         }
