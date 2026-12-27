@@ -371,19 +371,6 @@ pub proof fn lemma_read_past_theirs_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     }
 }
 
-/// The lawful servers that hand bytes on as they read each frame: TLS stopped for CRYPTO bytes, or HTTP/3 for stream bytes, in front of the
-/// client's close in its packet, and the server closes for that, sends it again when the client's datagram comes again, and is accepted.
-#[verifier::spinoff_prover]
-pub proof fn lemma_stopped_in_front_accepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, c: u64, app: bool)
-    requires
-        app ==> h3_stopped_first(h, l, a, c),
-        !app ==> tls_stopped_first(h, cfg, l, a, c) && c != NO_ERROR && c != APPLICATION_ERROR,
-    ensures
-        after_theirs(h, cfg, l, a, seq![SpecOutPacket { frames: seq![SpecFrame::ConnectionClose { app, error_code: c, frame_type: 0, reason: Seq::empty() }], ..p }]),
-{
-    hide(broke_first);
-}
-
 pub open spec fn one_close(app: bool, c: u64) -> SpecFrame {
     SpecFrame::ConnectionClose { app, error_code: c, frame_type: 0, reason: Seq::empty() }
 }

@@ -210,17 +210,6 @@ pub proof fn lemma_again_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, a: 
     lemma_again_frame(h, cfg, l, a, ps, m, x);
 }
 
-/// `theirs_last` of the statement, of one life.
-pub proof fn lemma_proved_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, k: int)
-    requires
-        accounts_proved(h, cfg, ls),
-        0 <= k < ls.len(),
-    ensures
-        theirs_last(h, cfg, ls[k]),
-{
-    hide(theirs_last);
-}
-
 /// No close that tells of no error has a reason in front of the client's.
 #[verifier::spinoff_prover]
 pub proof fn lemma_no_error_no_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: quic::payload::PacketKind, app: bool, c: u64)

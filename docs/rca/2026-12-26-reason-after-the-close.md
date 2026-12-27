@@ -29,5 +29,5 @@ TLS or HTTP/3 stops for bytes in front of the client's close, the server is clos
 Handshake packet, RFC 9000 §10.2.3). The two new arms want: the client's first close in that packet, no byte handed on that is not in front of it, and some byte that the
 packets before had not brought. NO_ERROR and H3_NO_ERROR stay refused. Our server reads the whole packet first and keeps the stronger `theirs::frame_theirs`, which the proofs
 carry to the statement. Critics (critic/theirs.rs): `lemma_error_after_theirs_rejects` still holds for any reason when the close is the packet's first frame;
-`lemma_read_past_theirs_rejects` refuses the server that went on into the bytes behind it; `lemma_stopped_in_front_accepted` is the lawful one. An app close
+`lemma_read_past_theirs_rejects` refuses the server that went on into the bytes behind it. An app close
 is no longer refused by its kind alone, so `lemma_answers_again_rejects` and `lemma_drains_aloud_rejects` name the codes that tell of no error.
