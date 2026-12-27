@@ -195,6 +195,24 @@ proof fn lemma_unprotected(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
     ));
 }
 
+/// What was opened by the time the datagram's packets were looked at, in both.
+#[verifier::spinoff_prover]
+proof fn lemma_seen_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        same_life(l, m),
+        alike(l, m, a, b),
+    ensures
+        largest_opened(a, k) == largest_opened(b, k),
+        discarded(h, cfg, m, b, k) ==> discarded(h, cfg, l, a, k),
+{
+    if discarded(h, cfg, m, b, k) {
+        lemma_turn(l, m, a, b);
+        lemma_discarded(h, cfg, m, l, b, a, k);
+    }
+    lemma_strip_gens(a, k);
+    lemma_strip_gens(b, k);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_heard_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, n: int, i: int, at: int, off: nat, gen: nat, s: nat, t: nat, p: SpecPlain)
     requires
@@ -209,22 +227,18 @@ proof fn lemma_heard_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, n: int,
         taken_heard(h, cfg, m, m.acts.take(i), at, off, gen, t, p),
         largest_opened(l.acts.take(n).take(s as int), p.kind) == largest_opened(m.acts.take(i).take(t as int), p.kind),
 {
+    hide(discarded);
     let (a, b) = (l.acts.take(n), m.acts.take(i));
     assert(s <= n);
     reveal(seen_as);
     assert(a.take(s as int) =~= l.acts.take(s as int) && b.take(t as int) =~= m.acts.take(t as int));
     lemma_between(l, m, n, i, s, t, at);
     lemma_folds(h, cfg, l, m, a, b);
-    if discarded(h, cfg, m, b.take(t as int), p.kind) {
-        lemma_turn(l, m, a.take(s as int), b.take(t as int));
-        lemma_discarded(h, cfg, m, l, b.take(t as int), a.take(s as int), p.kind);
-    }
+    lemma_seen_same(h, cfg, l, m, a.take(s as int), b.take(t as int), p.kind);
     if was_opened(b, p.kind, p.pn) {
         lemma_opened(b, a, p.kind, p.pn);
     }
     lemma_unprotected(h, cfg, l, m, a, b, ev_data(h[at]), off, p.kind, gen, None);
-    lemma_strip_gens(a.take(s as int), p.kind);
-    lemma_strip_gens(b.take(t as int), p.kind);
 }
 
 #[verifier::spinoff_prover]

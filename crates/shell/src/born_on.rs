@@ -17,6 +17,22 @@ use quic::route::SpecRoute;
 
 verus! {
 
+/// An observation adds what it observed, a dropped datagram itself.
+#[verifier::spinoff_prover]
+proof fn lemma_stop_one(old: SpecServer, u: Unit, new: SpecServer, i: int)
+    requires
+        unit_step(old, u, new),
+        u is Observe || u is Dropped,
+        old.hist.len() <= i < new.hist.len(),
+        new.hist[i] is Stop,
+    ensures
+        u == (Unit::Observe { e: Ev::Stop }),
+{
+    hide(dispatch_ok);
+    hide(sent_ok);
+    hide(units_frame);
+}
+
 /// Only an observation adds a request to stop.
 #[verifier::spinoff_prover]
 proof fn lemma_stop_unit(old: SpecServer, u: Unit, new: SpecServer, i: int)
@@ -27,13 +43,25 @@ proof fn lemma_stop_unit(old: SpecServer, u: Unit, new: SpecServer, i: int)
     ensures
         u == (Unit::Observe { e: Ev::Stop }),
 {
+    hide(unit_step);
     hide(dispatch_ok);
     hide(sent_ok);
-    hide(units_frame);
+    hide(crate::taken::took);
+    hide(crate::taken::sent_by);
     match u {
-        Unit::Datagram { d, from, now, rnd } => crate::taken::lemma_dispatch_adds(old, d, from, now, rnd, new),
-        Unit::Transmit { slot, now } => crate::taken::lemma_transmit_adds(old, slot, now, new),
-        Unit::Observe { .. } | Unit::Dropped { .. } => {},
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new)) by {
+                reveal(unit_step);
+            }
+            crate::taken::lemma_dispatch_adds(old, d, from, now, rnd, new);
+        },
+        Unit::Transmit { slot, now } => {
+            assert(sent_ok(old, slot, now, new)) by {
+                reveal(unit_step);
+            }
+            crate::taken::lemma_transmit_adds(old, slot, now, new);
+        },
+        Unit::Observe { .. } | Unit::Dropped { .. } => lemma_stop_one(old, u, new, i),
         _ => crate::taken::lemma_quiet_unit(old, u, new),
     }
 }

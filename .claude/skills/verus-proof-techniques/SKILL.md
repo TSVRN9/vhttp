@@ -673,3 +673,9 @@ the ops that move what the invariant reads have something to prove.
   Write the constant's name when you write the bound. `path_slot(q) == q` for q below the size needs `lemma_small_mod` once, behind one quantified lemma.
 - **Two worktrees and one `--target-dir`**: cargo hashes a workspace's crates by their relative path, so the second worktree links the first one's library if its files are older. A test "passed" on the code it was written to fail on. One target dir for each tree.
 - **Reading a changed binary**: build the commit before on the same machine too (`git worktree add`, `scripts/ct-binary.sh` there) and compare per function with the counters of `anon.N` taken out. Against the tracked digests alone every fn looks changed when a line number moved.
+
+## From cl-actok
+- **A lemma of nothing but calls, near the cap: a `forall` that it hands over in a `requires`.** `shell::attributed::lemma_for_dgram` took 86% to 126% for one call, though every premise asserted alone cost under 1%. The premise
+  `forall|j| 0 <= j < ls.len() ==> ticks_ok(h, ls[j])` was proved again at each call; `hide`s and splits only moved the cost. One opaque name for it (`all_tick`): under 5%.
+- **The numbers of `dev.sh` are for the modules named with it**: the same lemma read 86% alone and 126% beside two more modules, and only the four dearest are printed. Compare variants in one run, and give a margin.
+- **A cap summed over the parts that a constant raises**: search the shell for the total (`theorem_mem_shipped`) before you raise it. The dev runs of the changed modules do not see it.
