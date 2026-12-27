@@ -1085,13 +1085,13 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc) && sat_unsent(w.za.lc.lc)
     &&& w.zx.lc.lc.phase_spec() is Closing
     &&& w.zx.lc.lc.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty()))
-    &&& w.zx.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.zx.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& w.zc.lc.lc.phase_spec() is Closing
     &&& w.zc.lc.lc.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty()))
-    &&& w.zc.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.zc.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& w.za.lc.lc.phase_spec() is Closing
     &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
-    &&& w.za.lc.lc.deadline_spec() matches Some(d) && d > 0
+    &&& w.za.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& sat_open_path(w.zd.paths.paths, seq![AmpEv::Recv(400)], 1200)
     &&& sat_open_path(w.zy.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200)], 0)
     &&& sat_open_path(w.zs.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)], w.zs.paths.paths.path(0).budget)
@@ -3224,6 +3224,8 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     assert(z.ld == sat_ld2());
     crate::api_spec::ld_from::lemma_from_one(z.ld, zs.ld, crate::api_spec::ld_run::LdAct::Burst, crate::api_spec::ld_from::took_set(seq![k], seq![true]));
     lemma_sat_recs(zs);
+    lemma_sat_frames_one(k, zs.now, zs.v_peer_ack_tp_spec());
+    crate::api_spec::ld_frames::lemma_kinds_all(z.ld, zs.ld, seq![k], seq![true], zs.now, zs.v_peer_ack_tp_spec());
     assert(z.paths.paths.ids()[0] == 0u64 && zs.paths.paths.ids()[0] == 0u64);
     assert(z.paths.paths.amp_trace(0).push(AmpEv::Recv(1200)) =~= zs.paths.paths.amp_trace(0));
     crate::api_spec::path_by::lemma_by_one(z.paths.paths, zs.paths.paths, 0, AmpEv::Recv(1200), 0, crate::api_spec::path_by::taken_set(seq![k], seq![true]));
@@ -3231,25 +3233,36 @@ proof fn lemma_sat_open_judged(w: SatOpen, p: SatOpenParts)
     crate::rfc_conn::lemma_ends_last(z, zs, 0, 1200, 0, seq![k], None);
 }
 
-/// `lemma_sat_open_app_a`'s last step.
-proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
+/// The pump in loss recovery's log.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_pump_ld(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_step_backlog_step(w.ze, w.zb),
+        conn_ld_pumped(w.ze, w.zb),
 {
-    reveal(crate::api::recovery::burst_ok);
     lemma_sat_open_limits(w, p);
     crate::api::recovery::lemma_sat_rec_chain();
-    reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
-    assert(conn_ld_pumped(w.ze, w.zb)) by {
-        reveal(conn_ld_pumped);
-        super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
-        assert(sat_ldb().now_state().clock == 0);
-        assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
-    }
-    // The record the pump reports carried no frame.
+    reveal(conn_ld_pumped);
+    super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
+    assert(sat_ldb().now_state().clock == 0);
+    assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
+}
+
+/// The record the pump reports carried no frame.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_pump_told(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        done_kept(w.ze.v_done_state(), w.zb.v_done_state()),
+        w.ze.rs matches Some(v) ==> w.zb.v_done_state() == done_report(w.ze.v_done_state(), crate::api::recovery::pump_report(v)),
+        w.ze.rs matches Some(v) ==> ids_report(w.ze.v_peer_ids(), w.ze.v_local_ids(), crate::api::recovery::pump_report(v), w.zb.v_peer_ids(), w.zb.v_local_ids()),
+{
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    crate::api_spec::ld_run::lemma_sat_ld();
     super::unfold::lemma_unfold_v_peer_ids(w.ze);
     super::unfold::lemma_unfold_v_peer_ids(w.zb);
     crate::conn::lemma_ids_idle(w.ze.rs, w.ze.cids.peer_cids, w.ze.cids.local_cids, None);
@@ -3258,6 +3271,58 @@ proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
     super::unfold::lemma_unfold_v_done_state(w.ze);
     super::unfold::lemma_unfold_v_done_state(w.zb);
     reveal(done_rec_to);
+}
+
+/// The pump leaves the streams alone.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_pump_streams(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_peer_step(w.ze, w.zb),
+        conn_hist_step(w.ze, w.zb, ISet::empty(), None),
+        conn_turn_served(w.ze, w.zb),
+        conn_judges_kept(w.ze, w.zb),
+        h3s_events_load(ev_pushed(w.ze.streams.events, w.zb.streams.events)) <= crate::conn::B_PUMP as nat + 1,
+{
+    lemma_sat_open_limits(w, p);
+    let eb = p.evb;
+    assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));
+}
+
+/// The pump's progress in loss recovery.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_pump_rec(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_rec_step(w.ze, w.zb),
+{
+    reveal(crate::api::recovery::burst_ok);
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
+/// `lemma_sat_open_app_a`'s last step.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_backlog_step(w.ze, w.zb),
+{
+    hide(conn_rec_step);
+    reveal(crate::conn::conn_rec_kept);
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_pump_rec(w, p);
+    lemma_sat_open_pump_ld(w, p);
+    lemma_sat_open_pump_told(w, p);
+    lemma_sat_open_pump_streams(w, p);
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(eb) + ev_pushed(eb, eb) =~= event_views(eb));

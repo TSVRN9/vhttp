@@ -186,6 +186,12 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
 - **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.
 
+## From cl-wake
+- **An `exists n` for "when it ended" has to be tied to something seen.** "Kept for three PTOs from some point after which it did nothing" is met by the last word before a long silence. Tie it to the act that shows the end (the first close is sent at that time).
+- **The moment may lie inside an act** (`Act::Opened` is a whole packet): state the least and the greatest over the frames (`kept_upto`), or leave that case out of the clause and say so in its comment and its row.
+- **Prove the bound of your own server early; it finds the clause's mistakes.** `kept_cut` counted a backoff that recovery had dropped before the packet's first frame (MM-186): no critic had thought of it, and the first try at the lemma did.
+- **State a new clause for the part that is provable, with a guard in the acts' own words** (`took_last`: the last packet taken, its datagram's first), thread it through the critics, and only then lift: the guard says in the row what is still missing.
+
 ## From cl-redteam
 - **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
   itself (`shown`, `tls_over`) or to a life that is not over.

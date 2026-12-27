@@ -585,30 +585,17 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(end_known);
 }
 
-/// The clock is at its end.
+/// The clock is not at its last value.
 #[verifier::spinoff_prover]
-proof fn lemma_last_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, at: int)
+proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].last_now == u64::MAX,
     ensures
-        ({
-            let w = led_of(run, units, k).0;
-            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
-        }),
+        run[k].last_now < u64::MAX,
 {
-    hide(server_ok_run);
     reveal(run_told);
-    let w = led_of(run, units, k).0;
-    let a = w.ls[w.who[c]].acts;
-    crate::idled::lemma_idled(h, cfg, run, units, k);
-    assert(time_of(h, a) == u64::MAX) by {
-        reveal(crate::idled::idled_at);
-    }
-    assert(a.take(a.len() as int) =~= a);
-    lemma_shown_now(h, cfg, ls[w.who[c]], a, a, at);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, k);
 }
 
 /// The state it is in.
@@ -666,7 +653,8 @@ pub proof fn lemma_end_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
         lemma_timed_end(h, cfg, run, units, ls, m, k, c, at);
     } else {
-        lemma_last_end(h, cfg, run, units, ls, k, c, at);
+        // the clock is never at its last value
+        lemma_clock_short(h, cfg, run, units, ls, k);
     }
 }
 

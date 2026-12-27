@@ -232,7 +232,7 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }
 
-/// What `act_ok` asks of the act that drops the state.
+/// Of an act that drops the state, `gone_ok` is what is left to say.
 #[verifier::spinoff_prover]
 proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
@@ -245,8 +245,9 @@ proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     hide(gone_ok);
 }
 
+/// Of a handshake not complete the deadline is the only ground left.
 #[verifier::spinoff_prover]
-proof fn lemma_gone_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !hs_complete(h, cfg, l, a),
         end_at(h, cfg, l, a, false) is None,
@@ -271,9 +272,8 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
-    hide(act_ok);
+    lemma_early_ground(h, cfg, l, a);
     lemma_gone_act(h, cfg, l, a, at);
-    lemma_gone_early(h, cfg, l, a);
 }
 
 /// The last act counted no packet.
