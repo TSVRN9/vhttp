@@ -113,7 +113,6 @@ pub open spec fn dropped_all(c: SpecConn, n: SpecConn, path: PathId, len: usize,
 }
 
 /// `on_datagram` on what the walk opened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, d: Seq<u8>, path: PathId,
     len: usize, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
     requires
@@ -161,7 +160,6 @@ pub proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathI
 }
 
 /// The middle state of the pipeline's pass (split from `lemma_pass_drops` for the rlimit).
-#[verifier::spinoff_prover]
 pub proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (c1: SpecConn)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -173,7 +171,6 @@ pub proof fn lemma_pass_mid(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The walk over the datagram, of the packets `opened_by` names (split from `lemma_pass_drops` for the rlimit).
-#[verifier::spinoff_prover]
 pub proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         o.keys.len() == 3,
@@ -185,7 +182,6 @@ pub proof fn lemma_walk_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 }
 
 /// The reset tail, if there is one, processes no packet and reopens nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn, c2: SpecConn)
     requires
         pipe_mid(c0, rx, d, path, now, rand, c1, c2),
@@ -197,7 +193,6 @@ pub proof fn lemma_tail_quiet(c0: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8
 }
 
 /// The pipeline's pass: the datagram, then a reset tail, which processes no packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
     requires
         o.h3s.conn.v_phase_spec() is Open,
@@ -324,7 +319,6 @@ pub proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 }
 
 /// The pass from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         rx_logged(o, m, d),
@@ -370,7 +364,6 @@ pub proof fn lemma_receive_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_mid_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires

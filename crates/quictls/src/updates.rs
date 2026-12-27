@@ -71,7 +71,6 @@ pub open spec fn early_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, lb: Seq<T
 }
 
 /// A packet refused came.
-#[verifier::spinoff_prover]
 pub proof fn lemma_bad_came(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, i: int)
     requires
         acts_ok(cfg, tp, log),
@@ -126,7 +125,6 @@ pub open spec fn kp_went(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<Sp
 }
 
 /// `came_by` over two steps.
-#[verifier::spinoff_prover]
 proof fn lemma_came_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, lc: Seq<TlsCall>,
     d: Option<Seq<u8>>, z: (u64, nat))
     requires
@@ -143,7 +141,6 @@ proof fn lemma_came_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<S
 }
 
 /// An entry of the first step, or of the second, in terms of what came before both.
-#[verifier::spinoff_prover]
 proof fn lemma_early_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, c: Option<SpecKeyPhase>,
     lc: Seq<TlsCall>, d: Option<Seq<u8>>, i: int)
     requires
@@ -193,7 +190,6 @@ spec fn g_began(a: Option<SpecKeyPhase>, log: Seq<TlsCall>, d: Option<Seq<u8>>, 
 }
 
 /// One step after another.
-#[verifier::spinoff_prover]
 pub proof fn lemma_went_trans(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, b: Option<SpecKeyPhase>, lb: Seq<TlsCall>, c: Option<SpecKeyPhase>,
     lc: Seq<TlsCall>, d: Option<Seq<u8>>)
     requires
@@ -256,7 +252,6 @@ pub proof fn lemma_went_refl(a: Option<SpecKeyPhase>, l: Seq<TlsCall>, d: Option
 }
 
 /// A step that opens nothing: the keys are kept, forgotten, or installed.
-#[verifier::spinoff_prover]
 proof fn lemma_went_glue(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>>)
     requires
         qs_kp_glue(a, b),
@@ -274,7 +269,6 @@ proof fn lemma_went_glue(a: SpecQuicServer, b: SpecQuicServer, d: Option<Seq<u8>
 }
 
 /// The packets of `d`.
-#[verifier::spinoff_prover]
 proof fn lemma_went_rx(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(a, b, d),
@@ -354,7 +348,6 @@ proof fn lemma_went_more(o: SpecQuicServer, a: SpecQuicServer, b: SpecQuicServer
 }
 
 /// AEAD_LIMIT_REACHED's close keeps the key phase and the log.
-#[verifier::spinoff_prover]
 proof fn lemma_close_same(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
         qs_aead_close(a, b, now),
@@ -371,7 +364,6 @@ pub open spec fn part_ok(refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuic
     if refed { rx_logged(a, m, d) && qs_kp_glue(m, b) } else { b == a }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_part(o: SpecQuicServer, refed: bool, d: Seq<u8>, a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServer)
     requires
         o.kp is Some ==> installed(o.log, Level::OneRtt),
@@ -389,7 +381,6 @@ proof fn lemma_part(o: SpecQuicServer, refed: bool, d: Seq<u8>, a: SpecQuicServe
 }
 
 /// The close and what follows it.
-#[verifier::spinoff_prover]
 proof fn lemma_end_part(o: SpecQuicServer, d: Option<Seq<u8>>, a: SpecQuicServer, c: SpecQuicServer, now: u64, b: SpecQuicServer)
     requires
         o.kp is Some ==> installed(o.log, Level::OneRtt),
@@ -404,7 +395,6 @@ proof fn lemma_end_part(o: SpecQuicServer, d: Option<Seq<u8>>, a: SpecQuicServer
 }
 
 /// `receive_mid_kp`'s steps that bear on the key phase.
-#[verifier::spinoff_prover]
 pub proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
@@ -442,7 +432,6 @@ proof fn lemma_receive_updates(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
 }
 
 /// `pump_mid_kp`'s.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pump_front(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
@@ -518,7 +507,6 @@ proof fn lemma_only_updates(a: SpecQuicServer, b: SpecQuicServer)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_timeout_updates(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -578,7 +566,6 @@ pub proof fn lemma_update_step(old: SpecQuicServer, new: SpecQuicServer)
 // ---- transmit ------------------------------------------------------------------------------------------------------------
 
 /// A datagram polled of a connection whose handshake is complete has 1-RTT packets alone.
-#[verifier::spinoff_prover]
 proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_tx_kp(m, now, new, r, out),
@@ -602,7 +589,6 @@ proof fn lemma_polled_1rtt(m: SpecQuicServer, now: u64, new: SpecQuicServer, r: 
 }
 
 /// A datagram polled holds a packet, and a 1-RTT packet only as its last (RFC 9000 §12.2), whatever the connection's phase.
-#[verifier::spinoff_prover]
 pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
     requires
         transmit_step(old, now, new, Some(p), out),
@@ -622,7 +608,6 @@ pub proof fn lemma_transmit_shape(old: SpecQuicServer, now: u64, new: SpecQuicSe
 }
 
 /// `tx_turned` of a transmit from `old`: AEAD_LIMIT_REACHED's close when due (`m0`), the key update (`m`), the poll.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, m: SpecQuicServer, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         qs_complete_ok(old),
@@ -645,7 +630,6 @@ pub proof fn lemma_tx_turned(old: SpecQuicServer, now: u64, m0: SpecQuicServer, 
 }
 
 /// AEAD_LIMIT_REACHED's close keeps the spaces.
-#[verifier::spinoff_prover]
 proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
         qs_aead_close(a, b, now),
@@ -804,7 +788,6 @@ pub proof fn lemma_transmit_went(old: SpecQuicServer, now: u64, new: SpecQuicSer
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_went_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         qs_tx_kp(m, now, new, p, out),
@@ -831,7 +814,6 @@ pub open spec fn none_early(log: Seq<TlsCall>) -> bool {
 }
 
 /// So of a connection just accepted.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_early(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
@@ -859,7 +841,6 @@ pub proof fn lemma_accept_early(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
 }
 
 /// A connection just accepted: nothing taken under a newer generation than the first, which nothing was sent in.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
@@ -886,7 +867,6 @@ pub proof fn lemma_accept_gens(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     lemma_gens_cat(Seq::empty(), s1.log, new.log, 0, 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_early(n: SpecQuicServer, d: Seq<u8>)
     requires
         born_logged(n, d),
@@ -942,7 +922,6 @@ proof fn lemma_accept_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: q
 }
 
 /// No 1-RTT packet is taken before the keys are installed (RFC 9001 §5.7).
-#[verifier::spinoff_prover]
 proof fn lemma_born_gens(a: Seq<TlsCall>, new: SpecQuicServer, d: Seq<u8>)
     requires
         exists|e: TlsCall| rx_ext(#[trigger] seq![e], a, d) && e is Born,
@@ -975,7 +954,6 @@ proof fn lemma_born_gens(a: Seq<TlsCall>, new: SpecQuicServer, d: Seq<u8>)
 }
 
 /// A 1-RTT packet taken came after the keys' install.
-#[verifier::spinoff_prover]
 proof fn lemma_got_keyed(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, b: Seq<TlsCall>, i: int) -> (j: int)
     requires
         acts_ok(cfg, tp, b),
@@ -1007,7 +985,6 @@ proof fn lemma_got_key(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, y: Seq
     lemma_take_key(cfg, tp, y, d, off, gen, seen, p, key);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_take_key(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, y: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain,
     key: SpecKeyPair)
     requires

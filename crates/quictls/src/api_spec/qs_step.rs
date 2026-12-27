@@ -206,7 +206,6 @@ pub open spec fn transmit_step(
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
-#[verifier::spinoff_prover]
 pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
     requires
         transmit_step(old, now, new, Some(path), out),
@@ -300,7 +299,6 @@ pub proof fn lemma_receive_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
 }
 
 /// `accepted_ok`'s clauses on the log, from its intermediate states.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_heard(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
     ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
@@ -326,7 +324,6 @@ pub open spec fn tls_accepted(t: SpecTls, rand: Seq<u8>) -> bool {
 }
 
 /// `accepted_ok`'s TLS clause, from its intermediate states.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_tls(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer,
     ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires

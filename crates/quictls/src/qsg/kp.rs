@@ -309,7 +309,6 @@ proof fn lemma_slot_next(a: SpecKeyPhase, b: SpecKeyPhase, sec: (Seq<u8>, Seq<u8
 }
 
 /// `kp_ok`'s slots when TLS's Handshake keys are installed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slots_hs(o: SpecQuicServer, n: SpecQuicServer, s: (Seq<u8>, Seq<u8>))
     requires
         qs_slots_ok(o.keys, o.kp, o.sec, o.tls.wire),
@@ -327,7 +326,6 @@ pub proof fn lemma_slots_hs(o: SpecQuicServer, n: SpecQuicServer, s: (Seq<u8>, S
 }
 
 /// `kp_ok`'s slots when TLS's 1-RTT keys are installed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slots_ap(o: SpecQuicServer, n: SpecQuicServer, s: (Seq<u8>, Seq<u8>))
     requires
         qs_slots_ok(o.keys, o.kp, o.sec, o.tls.wire),
@@ -516,7 +514,6 @@ proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
     super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, super::pipe::dgram_g(d));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_refeed_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -688,7 +685,6 @@ proof fn lemma_unprotect_moved(
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_walk_moved(
     d: Seq<u8>,
     off: nat,
@@ -725,7 +721,6 @@ proof fn lemma_walk_moved(
 }
 
 /// The datagram's walk: the key phase moves at most one phase, the failed count by at most its bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rx_moved(
     d: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -756,7 +751,6 @@ pub proof fn lemma_keys_hp(s: (Seq<u8>, Seq<u8>), a: SpecKeyPair, b: SpecKeyPair
 }
 
 /// `lemma_moved_ok`'s slots.
-#[verifier::spinoff_prover]
 proof fn lemma_moved_slots(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair)
     requires
         kp_held(s0),
@@ -973,7 +967,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The secrets one phase on when the phase bit flipped from `p0` (`sec_after`).
-    #[verifier::spinoff_prover]
     pub(super) fn advance_sec(&mut self, p0: Option<bool>, Ghost(k0): Ghost<Option<SpecKeyPhase>>, Tracked(b): Tracked<
         &mut Budget,
     >)

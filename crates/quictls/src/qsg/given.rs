@@ -84,7 +84,6 @@ proof fn lemma_feed_tls(v1: SpecQuicServer, v2: SpecQuicServer, l: Level, now: u
 }
 
 /// `pump_backlog` feeds the level that waits.
-#[verifier::spinoff_prover]
 proof fn lemma_level_fed(v1: SpecQuicServer, m: Level, l: Level)
     requires
         feeds_at(v1, l),
@@ -119,7 +118,6 @@ proof fn lemma_feed_there(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: S
 }
 
 /// The feed of a pump of an open connection for which bytes wait: one was made, and TLS read `wb`.
-#[verifier::spinoff_prover]
 proof fn lemma_feed_made(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level) -> (wb: Seq<u8>)
     requires
         feeds_at(v1, l),
@@ -145,7 +143,6 @@ proof fn lemma_feed_made(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: Sp
 }
 
 /// A feed's read at the level that waits: byte `n` is read, or `B_PUMP` nearer.
-#[verifier::spinoff_prover]
 proof fn lemma_fed_len(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand, l: Level, n: nat)
     requires
         feeds_at(v1, l),
@@ -244,7 +241,6 @@ proof fn lemma_given_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
 }
 
 /// A pump's log goes on.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_log(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, prog),

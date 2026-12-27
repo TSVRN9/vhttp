@@ -31,7 +31,6 @@ pub open spec fn no_data(fs: Seq<SpecFrame>) -> bool {
 }
 
 /// The frames of a packet that opens are those its payload parses to.
-#[verifier::spinoff_prover]
 proof fn lemma_open_frames(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
     ensures
         rfc_open(pkt, kind, o, k, largest) matches Some((_, Ok(fs))) ==> frames_received(fs, kind),
@@ -43,7 +42,6 @@ proof fn lemma_open_frames(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_opened_frames(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, p: SpecPlain)
     requires
         rfc_unprotect(b, keys, largest) matches Ok((Some(q), _)) && q == p,
@@ -63,7 +61,6 @@ proof fn lemma_opened_frames(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest
 }
 
 /// What opens under Initial or Handshake keys holds none.
-#[verifier::spinoff_prover]
 proof fn lemma_long_frames(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>, p: SpecPlain)
     requires
         unprotected_at(d, off, k, key, lg) matches Ok((Some(q), _)) && q == p,

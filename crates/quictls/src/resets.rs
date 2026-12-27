@@ -195,7 +195,6 @@ proof fn lemma_drained_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 }
 
 /// TLS's step closes with a code.
-#[verifier::spinoff_prover]
 pub proof fn lemma_drained_tls(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
@@ -239,7 +238,6 @@ pub open spec fn tail_of(d: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// The pipeline's pass over `d`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -343,7 +341,6 @@ pub proof fn lemma_accept_drained(d: Seq<u8>, path: PathId, now: u64, r: SpecRan
 }
 
 /// TLS's feed in `pump_backlog` closes with a code.
-#[verifier::spinoff_prover]
 proof fn lemma_drained_fed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand)
     requires
         pump_feed(v1, v2, now, r),
@@ -404,7 +401,6 @@ pub proof fn lemma_pump_drained(old: SpecQuicServer, now: u64, r: SpecRand, new:
 }
 
 /// `on_timeout`: nothing drains, and what it ends in silence the connection's own timers ended.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timeout_drained(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),

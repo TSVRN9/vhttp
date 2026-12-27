@@ -66,3 +66,11 @@ five seeds twice. What is checked is unchanged (the seed gate's seed 0 passes th
 Saved, by this machine's one-seed times: one seed-0 run of each of the 12 crates (over 55 min here) and h3's second five-seed run.
 Without `VERIFY_SEEDS`, `verify.sh` does what it did. Tried on textgate and byteq (`rlimit-seeds.sh`, then `rl.py --gate` on its
 `seed-0.json`); not run end to end.
+
+### Cheap fns share their module's solver (quictls landed)
+
+`#[verifier::spinoff_prover]` is dropped from fns under 500k rlimit in the baseline; a file that then failed a proof, or in which a fn
+got dear (over 5M, or over 3M and 1.3 times its old cost), keeps what it had. No statement, body or limit changes, so nothing is
+proved less: only which Z3 process gets which query. quictls: 447 attributes dropped less the reverted files' (407 lines in the diff),
+all five seeds pass, max `qsg::QuicServerG::tls_step` 7,304,333 (baseline seed 0: 7,218,042). One-seed wall here 468 s before, 384 s after.
+A new fn should be spun off only if it needs it: a heavy proof, or one that fails beside its neighbours.

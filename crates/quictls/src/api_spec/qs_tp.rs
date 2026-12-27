@@ -38,7 +38,6 @@ pub open spec fn tp_source(sent: Seq<u8>, id: Seq<u8>) -> bool {
 }
 
 /// The accepted connection's own parameters, before its first datagram and after it.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -55,7 +54,6 @@ proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     assert(c.hs.local_tp == c0.hs.local_tp);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_mid_ids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>,
     k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
@@ -87,7 +85,6 @@ pub proof fn lemma_tp_names(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
 }
 
 /// The accepted connection's own parameters name the first ID of its draw as ours.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),

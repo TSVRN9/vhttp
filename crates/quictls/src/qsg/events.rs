@@ -228,7 +228,6 @@ pub open spec fn level_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
 }
 
 /// The pre-checks keep what the batch owes the level.
-#[verifier::spinoff_prover]
 proof fn lemma_due_kept(o: SpecQuicServer, n: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
         level_due(o, dv),
@@ -627,7 +626,6 @@ proof fn lemma_done_due(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
 }
 
 /// `apply` stopped at an event (`v`), past the pre-checks (`s1`).
-#[verifier::spinoff_prover]
 proof fn lemma_apply_stopped(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
         s1 == (SpecQuicServer { log: s1.log, ..s0 }),
@@ -646,7 +644,6 @@ proof fn lemma_apply_stopped(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuic
 }
 
 /// `apply` through every event (`v`), past the pre-checks (`s1`).
-#[verifier::spinoff_prover]
 proof fn lemma_apply_done(s0: SpecQuicServer, s1: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
     requires
         s1 == (SpecQuicServer { log: s1.log, ..s0 }),
@@ -793,7 +790,6 @@ pub proof fn lemma_hs_known_ids(c: SpecConn, o: SpecConn)
 }
 
 /// TLS's bytes written, and logged: a step of the key phase.
-#[verifier::spinoff_prover]
 proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, e: TlsCall)
     requires
         super::kp::kp_step(s, v0),

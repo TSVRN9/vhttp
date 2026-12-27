@@ -17,7 +17,6 @@ use quic::rfc_resets::{lemma_held_on, tokens_held};
 verus! {
 
 /// `transmit`: one datagram, or none.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         tokens_held(old.v_conn_spec()),
@@ -53,7 +52,6 @@ proof fn lemma_transmit_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p
 }
 
 /// The shell's answer to a request.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_respond(old: SpecQuicServer, id: u64, resp: h3::message::SpecResponse, fin: bool, new: SpecQuicServer, e: Seq<AppEvent>, x: Result<
     (),
     quic::h3_server_api::SendError,

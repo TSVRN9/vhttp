@@ -232,7 +232,6 @@ pub open spec fn log_may_send(log: Seq<TlsCall>, l: Level) -> bool {
 }
 
 /// `qsg_new_data_ok` as `c` joins the log and TLS goes on to `t1`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_data_push(log: Seq<TlsCall>, t0: SpecTls, t1: SpecTls, c: TlsCall)
     requires
         qsg_new_data_ok(log, t0),
@@ -361,7 +360,6 @@ pub open spec fn ended_hs(v: SpecQuicServer) -> bool {
 
 /// The pipeline takes a datagram's CRYPTO frames (`g` bytes at most): none at Handshake once the handshake is complete,
 /// and none at Initial then either.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_pipe(n: SpecQuicServer, o: SpecQuicServer, g: nat)
     requires
         ended_ok(o),
@@ -556,7 +554,6 @@ pub proof fn lemma_told_all(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// Both, of a call that leaves TLS alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_h3_on_quiet(o: SpecQuicServer, n: SpecQuicServer)
     requires
         h3_on(o),
@@ -596,7 +593,6 @@ pub proof fn lemma_h3_on_pumped(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// The glue installed the keys of TLS's flight.
-#[verifier::spinoff_prover]
 pub proof fn lemma_keys_given(v: SpecQuicServer)
     requires
         v.h3s.conn.v_phase_spec() is Open ==> level_told(v) && v.h3s.conn.v_tls_out() == tls_out_of(v.tls.wire, v.h3s.conn.v_tls_out().key),
@@ -645,7 +641,6 @@ proof fn lemma_received_arrived(c: SpecConn, k: PacketKind, p: nat)
 /// `v_crypto_kept_sent` (a CRYPTO write's frame) opened over the vocabulary: the Initial read offset and end do not go
 /// back, the Initial history only grows, completion is not undone, the connection does not reopen, no space comes back, a live Initial or
 /// Handshake space's read offset stays while open, no level holds more, and no transport parameters appear.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_elim(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept_sent(o),
@@ -769,7 +764,6 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
 }
 
 /// A connection step that keeps the CRYPTO state keeps `qsg_batch_ok`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_batch_ok(v0),
@@ -798,7 +792,6 @@ pub proof fn lemma_batch_kept(v0: SpecQuicServer, v1: SpecQuicServer)
 }
 
 /// A CRYPTO write that leaves the connection room for what TLS may still send keeps `qsg_batch_ok`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_batch_sent(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_batch_ok(v0),
@@ -852,7 +845,6 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
 
 /// A connection step that keeps the CRYPTO state (`v_crypto_kept`) keeps every part but the key slots; the new
 /// connection's invariant (`ConnApi::lemma_wf`, through `H3ServerApi::lemma_wf`) gives the read offset's bound.
-#[verifier::spinoff_prover]
 pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_conn_ok(v0),
@@ -880,7 +872,6 @@ pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
 
 /// `settle`'s held bound: a step that keeps the CRYPTO state from a view within its loads, and held within bound
 /// while open; once not open, every level's positions are dropped.
-#[verifier::spinoff_prover]
 pub proof fn lemma_settle_held(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept(o),
@@ -920,7 +911,6 @@ pub proof fn lemma_kept_backlog(c: SpecConn, o: SpecConn)
 
 /// `v_crypto_kept_but(o, skip)` opened over the vocabulary, as `lemma_kept_elim` but the read offset of `skip` may
 /// move, with `v_read_same`'s received history and completion.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     requires
         c.v_crypto_kept_but(o, skip),
@@ -1068,7 +1058,6 @@ pub proof fn lemma_kept_base_of(c: SpecConn, o: SpecConn)
 }
 
 /// `lemma_kept_elim` from `v_crypto_kept_base`, less the transport-parameters frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
     requires
         c.v_crypto_kept_base(o),
@@ -1152,7 +1141,6 @@ pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
 
 /// `lemma_batch_kept` from `v_crypto_kept_base`: the peer's parameters may appear, while TLS is past its ClientHello
 /// phases.
-#[verifier::spinoff_prover]
 pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_batch_ok(v0),
@@ -1184,7 +1172,6 @@ pub proof fn lemma_batch_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
 
 /// TLS leaves Initial (to `l`): `init_end` and `init_rx` record what the connection has received there, which TLS was
 /// handed whole and read.
-#[verifier::spinoff_prover]
 pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Level)
     requires
         qsg_batch_ok(v0),

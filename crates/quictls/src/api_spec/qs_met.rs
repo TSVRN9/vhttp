@@ -103,7 +103,6 @@ pub open spec fn met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: Pat
     !bad && got_pkts(n.log).skip(got_pkts(o.log).len() as int).contains(p) || unmet(o, n, d, path, now, off, p, bad)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<nat>, nat))
     requires
         o.keys.len() == 3,
@@ -187,7 +186,6 @@ pub open spec fn kind_at(d: Seq<u8>, off: nat) -> PacketKind {
 }
 
 /// What a packet opens to, or its header in error, is of its header's kind; a header in error has no frames.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_kind_at(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>)
     ensures
         match unprotected_at(d, off, k, key, lg) {
@@ -278,7 +276,6 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
 
 /// `receive` of an open connection: each packet of the datagram under a key that the connection's log gives and the RFC has it try (`lemma_key_tried`)
 /// was met.
-#[verifier::spinoff_prover]
 pub proof fn lemma_packet_met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, k: PacketKind, key: SpecKeyPair, p: SpecPlain)
     requires
         o.h3s.conn.v_phase_spec() is Open,
@@ -308,7 +305,6 @@ pub proof fn lemma_packet_met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, 
 }
 
 /// `lemma_packet_met`, of any key the connection tries.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tried_met(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool)
     requires
         tries_it(q, d, off, p, bad),
