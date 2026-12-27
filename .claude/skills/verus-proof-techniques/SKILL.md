@@ -625,3 +625,5 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
   `--verify-only-module heard_out` gives the gate's numbers to the unit: `cargo clean -q -p shell --target-dir D/verus-partial`, then in `crates/shell` `CARGO_TARGET_DIR=D cargo verus focus $(../../scripts/verus-features.sh shell) --
   --rlimit 4 --no-cheating --smt-option smt.random_seed=N --verify-only-module MOD --output-json --time-expanded`. Without the clean it prints nothing and returns 0. The cure was the choice of the one `hide`: `run_ok` (which a callee
   wants whole) in place of `server_ok_run`: 1.0M on seeds 0 to 2; both hidden 105% in dev.
+- **Before a `hide`, measure with none (moves 14, 24, once more).** `shell::critic::cut_short`: `lemma_shuts` 88% to 150% with its hides, under 8% with none; `lemma_silent_with_room_rejects` 150% with eight, 30% with none; `lemma_none_unsaid` 135% with six, under 8% with none (dev, seeds 0 and 2). What did the work was
+  `#[verifier::opaque]` on the new arm (`shut_unsaid`), revealed in one lemma that only says what it is.

@@ -23,6 +23,8 @@ use quic::api_spec::p10a::hs_deadline;
 #[allow(unused_imports)]
 use quic::codes::*;
 #[allow(unused_imports)]
+use quic::conn::CLOSE_DATAGRAM_MAX;
+#[allow(unused_imports)]
 use quic::datagram::SpecPlain;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
@@ -44,8 +46,13 @@ verus! {
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
 /// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
-/// once validating that one failed, the last validated. Where it cannot go there, `Act::Path` says where it is.
+/// once validating that one failed, the last validated. An address that was validated is no new one: that a challenge there has no answer (the client
+/// had left when it went out, §9.3.3, and came back) takes the connection away only if it was the check that the path carries 1200 bytes
+/// (`path_failed`). Where it cannot go there, `Act::Path` says where it is.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
     decreases a.len(), 1nat, 0nat, 0nat,
 {
@@ -60,7 +67,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             Act::Path { to } => to,
             _ => {
                 let x = current_path(h, cfg, l, a.drop_last());
-                if given_up(h, cfg, l, a, x) {
+                if path_failed(h, cfg, l, a, x) {
                     match last_valid(h, cfg, l, a, a.len()) {
                         Some(y) => y,
                         None => x,
@@ -135,14 +142,15 @@ pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
     &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
 }
 
-/// The address validated last by the first `n` acts, of those not given up by the end of `a`.
+/// The address validated last by the first `n` acts, given up since or not: a client that is gone answers no challenge, neither where it went nor
+/// where it was (§9.3.3), and the server reverts all the same. Not one that is `path_failed`: it carries no 1200 bytes, or was forgotten.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
     decreases a.len(), 0nat, n, 1nat,
 {
     if n == 0 || n > a.len() {
         None
-    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x))
+    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x) {
+        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x))
     } else {
         last_valid(h, cfg, l, a, (n - 1) as nat)
     }
@@ -751,6 +759,19 @@ pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
     }
 }
 
+/// `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
+/// carries 1200 bytes (§14.2, as in `too_small`).
+pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
+    decreases a.len(), 0nat, 0nat, 0nat,
+{
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        &&& t <= time_of(h, a)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
+    }
+}
+
 /// Act `i` opened a 1-RTT packet from `x`, no probe, at time `t` or later.
 pub open spec fn came_from(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr, t: int) -> bool {
     a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && t <= time_of(h, a.take(i + 1))
@@ -814,6 +835,29 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
     //# length of time an endpoint is allowed to stay connected.
     // a handshake not complete in `hs_timeout_us()`
     ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
+    // or it closed for what it may close for, and the close could not go
+    ||| exists|n: int| #[trigger] shut_unsaid(h, cfg, l, a, n)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// Once it had done `n` of the acts `a` the server could close for an error that it need not close for, or because it was asked to stop
+/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and by the last reading of the clock the limit of §8.1 had no room for its
+/// CONNECTION_CLOSE where the client is. Of an error that must end the connection `end_at` tells the time, said or not.
+#[verifier::opaque]
+pub open spec fn shut_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    let to = current_path(h, cfg, l, a);
+    &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
+    &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
+    &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+    &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+}
+
+/// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.
+pub open spec fn close_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
+    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_from(h, cfg, l, n, to)
 }
 
 /// `x` was known when the turn that drew the pool `h[at]` began: drawn as an ID in an earlier turn, or a client's first choice,
