@@ -376,6 +376,71 @@ proof fn lemma_first_homed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd
     lemma_slot_zero();
 }
 
+/// The slot of a connection with one address has path 0 alone.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_lone(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, s: SpecSlot, now: u64, x: Addr)
+    requires
+        counts_seen(h, cfg, l, q, s, now, x),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        s.q.h3s.conn.rs is Some,
+    ensures
+        quictls::qsg::went::lone(s.q, 0),
+{
+    reveal(counts_seen);
+    reveal(home_slot);
+}
+
+/// What the call logged, and the client's transport parameters by then.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
+    k: int)
+    requires
+        receive_step(o, d, 0, now, rnd, n, ev),
+        o.tls.cfg == cfg.chains && o.tls.tp == l.tp,
+        tls(h, cfg, l, q) == tls_fold(cfg.chains, l.tp, o.log),
+        one_got(o.log, n.log, k),
+    ensures
+        log_ext(o.log, n.log),
+        n.log[k]->Got_seen <= k,
+        tp_is(h, cfg, l, q, ack_tp_in(n.log.take(n.log[k]->Got_seen as int))),
+{
+    crate::heard_step::lemma_receive_rx(o, d, 0, now, rnd, n, ev);
+    assert(log_ext(o.log, n.log)) by {
+        reveal(quictls::api_spec::qs_heard::log_by);
+    }
+    lemma_first_tp(h, cfg, l, q, o, n, k, Some(d), rnd.tls);
+}
+
+/// Its PTO.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
+    x: Addr, k: int)
+    requires
+        receive_step(s.q, d, 0, now, rnd, n.q, ev),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        !(n.q.h3s.conn.v_phase_spec() is Open),
+        one_got(s.q.log, n.q.log, k),
+        y is Opened && y->Opened_p == n.q.log[k]->Got_p,
+        home_act(h, y, x),
+        counts_seen(h, cfg, l, q, s, now, x),
+        s.q.h3s.conn.now <= now && s.q.h3s.conn.ld.now_state().clock <= now,
+        s.q.h3s.conn.rs is Some,
+        n.q.log[k]->Got_seen <= k,
+        tp_is(h, cfg, l, q, ack_tp_in(n.q.log.take(n.q.log[k]->Got_seen as int))),
+        crate::slot_paths::slot_on_paths(n),
+        n.addrs.contains_key(0),
+    ensures
+        ({
+            let p = n.q.h3s.conn.v_pto_spec();
+            p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
+        }),
+{
+    let f = lemma_one_heard(s.q, d, 0, now, rnd, n.q, ev, k);
+    lemma_slot_lone(h, cfg, l, q, s, now, x);
+    lemma_first_homed(s.q, n.q, d, rnd, ev, now);
+    lemma_first_pto(h, cfg, l, q, y, s, n, now, x, k, f);
+}
+
 /// The call.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, s: SpecSlot, n: SpecSlot, d: Seq<u8>, rnd: SpecRand, ev: Seq<AppEvent>, now: u64,
@@ -398,21 +463,10 @@ proof fn lemma_slot_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
     ensures
         first_ended(h, cfg, l, q, y, s, n, now),
 {
-    let (o, c) = (s.q.h3s.conn, n.q.h3s.conn);
-    crate::heard_step::lemma_receive_rx(s.q, d, 0, now, rnd, n.q, ev);
-    assert(log_ext(s.q.log, n.q.log)) by {
-        reveal(quictls::api_spec::qs_heard::log_by);
-    }
-    lemma_first_tp(h, cfg, l, q, s.q, n.q, k, Some(d), rnd.tls);
-    let f = lemma_one_heard(s.q, d, 0, now, rnd, n.q, ev, k);
-    assert(quictls::qsg::went::lone(s.q, 0)) by {
-        reveal(counts_seen);
-        reveal(home_slot);
-    }
-    lemma_first_homed(s.q, n.q, d, rnd, ev, now);
-    lemma_first_pto(h, cfg, l, q, y, s, n, now, x, k, f);
+    lemma_slot_log(h, cfg, l, q, s.q, n.q, d, rnd, ev, now, k);
+    lemma_slot_pto(h, cfg, l, q, y, s, n, d, rnd, ev, now, x, k);
     lemma_first_ends(s.q, n.q, d, 0, rnd, ev, now);
-    if last_retires(o, c) {
+    if last_retires(s.q.h3s.conn, n.q.h3s.conn) {
         lemma_first_retires(s.q, n.q, k, y);
     }
     reveal(first_ended);
