@@ -376,6 +376,45 @@ pub proof fn lemma_free_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     reveal(owing);
 }
 
+/// Bytes of a stream that are not kept back with a reason are a debt.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stream_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat, until: Option<u64>)
+    requires
+        free(h, cfg, l, a),
+        owes_stream(h, cfg, a, l, id, o),
+        has_credit(h, cfg, l, a, id, o),
+        !dripping(h, cfg, l, a, id, o),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Stream(id, o)),
+{
+    hide(debt);
+    lemma_free_up(h, cfg, l, a);
+    lemma_free_go(h, cfg, l, a);
+    lemma_due_stream(h, cfg, l, a, until, id, o);
+    reveal(owing);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_due_stream(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, o: nat)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        owes_stream(h, cfg, a, l, id, o),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Stream(id, o)),
+{
+    hide(owes_stream);
+}
+
+/// MM-101 (fixed), which was too strict: bytes that would go in one more small piece were owed at once.
+pub proof fn lemma_drip_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat, until: Option<u64>)
+    requires
+        dripping(h, cfg, l, a, id, o),
+    ensures
+        !owing(h, cfg, l, a, until, Duty::Stream(id, o)),
+{
+    reveal(owing);
+}
+
 /// The answer to a challenge is a debt, where it may go.
 #[verifier::spinoff_prover]
 pub proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)

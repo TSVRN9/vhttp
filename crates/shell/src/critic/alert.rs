@@ -899,7 +899,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         current_path(h, cfg, l, a) == ev_peer(h[4]),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
-        amp_ok(h, l, a, 4),
+        amp_ok(h, cfg, l, a, 4),
         !closed_by_them(h, a),
         closed_by_us(h, a) is None,
         !was_reset(a),
