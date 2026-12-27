@@ -599,6 +599,7 @@ spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: Wor
 }
 
 /// ... of all its packets.
+#[verifier::spinoff_prover]
 proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         road_facts(h, old, u, new, w, w2, fs),
