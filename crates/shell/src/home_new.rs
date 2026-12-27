@@ -360,7 +360,7 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
         known(h, cfg, m, q),
         q.h3s.conn.v_phase_spec() is Open,
         forall|id: u64| id % 4 == 0 && #[trigger] m.out.contains_key(id) ==> l.out.contains_key(id) && l.out[id] == m.out[id],
-        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].len() <= l.out[3].len(),
+        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].is_prefix_of(l.out[3]),
     ensures
         wrote_as(q, l),
 {

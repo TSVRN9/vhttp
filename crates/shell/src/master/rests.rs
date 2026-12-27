@@ -91,7 +91,8 @@ pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool 
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
 /// streams are not `all_busy`) for more request streams; and each byte of a
 /// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
-/// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
+/// sent, one the client asked for (§3.5), one of a request in error or given up (`cut_ground`), and one of a request read of that a GOAWAY of ours,
+/// sent, excluded (not yet one of which only a FIN came, nor one that a GOAWAY not yet sent excludes: `turns_away`). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
 /// of `timer_at`.
@@ -107,7 +108,12 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| under_way(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
     ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
-    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
+    ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
+        h,
+        l,
+        a,
+        id,
+    ) && h3_read(a, id).0 > 0)
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
 }

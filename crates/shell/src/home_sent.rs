@@ -314,7 +314,7 @@ pub proof fn lemma_bytes_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// The responses of `w`'s lives are those `ls` have, and `ls` wrote no less on the control stream.
 pub open spec fn outs_as(w: World, ls: Seq<Life>) -> bool {
-    &&& forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].len() <= ls[j].out[3].len()
+    &&& forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].is_prefix_of(ls[j].out[3])
     &&& forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) ==> ls[j].out.contains_key(id)
         && ls[j].out[id] == w.ls[j].out[id]
 }
@@ -340,8 +340,8 @@ pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
             assert(g.ls[j].out.contains_key(id));
         }
-        assert forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) implies ls[j].out.contains_key(3) && w.ls[j].out[3].len()
-            <= ls[j].out[3].len() by {
+        assert forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) implies ls[j].out.contains_key(3) && w.ls[j].out[3].is_prefix_of(
+            ls[j].out[3]) by {
             assert(life_grows(w.ls[j], g.ls[j]));
             lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
             assert(g.ls[j].out.contains_key(3));

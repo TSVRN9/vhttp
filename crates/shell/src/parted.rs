@@ -160,6 +160,32 @@ pub proof fn lemma_first_goaways(a: Seq<u64>, b: Seq<u64>)
     }
 }
 
+/// There are such GOAWAYs as `goaways_in` takes: the longest.
+pub proof fn lemma_goaways_in(l: Life, n: nat)
+    requires
+        goaways_by(l, n, Seq::empty()),
+    ensures
+        goaways_by(l, n, goaways_in(l, n)),
+{
+    lemma_longest(l, n, Seq::empty());
+}
+
+proof fn lemma_longest(l: Life, n: nat, g: Seq<u64>)
+    requires
+        goaways_by(l, n, g),
+    ensures
+        exists|gs: Seq<u64>| #[trigger] goaways_by(l, n, gs) && forall|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) ==> goaway_frames(g2).len()
+            <= goaway_frames(gs).len(),
+    decreases n - goaway_frames(g).len(),
+{
+    if exists|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len() {
+        let g2 = choose|g2: Seq<u64>| #[trigger] goaways_by(l, n, g2) && goaway_frames(g2).len() > goaway_frames(g).len();
+        lemma_longest(l, n, g2);
+    } else {
+        assert(goaways_by(l, n, g));
+    }
+}
+
 /// The first frame's payload, read from the bytes.
 proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
     requires
@@ -177,7 +203,7 @@ proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
 }
 
 /// h3's GOAWAYs name varints.
-proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
+pub proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
     requires
         h3_ctrl_ok(v),
     ensures
