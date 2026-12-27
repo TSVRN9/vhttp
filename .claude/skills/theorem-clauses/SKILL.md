@@ -208,6 +208,13 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
   passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
 
+## From cl-audit
+- **Put the time that passes into both sides of a deadline.** `idle_end` read well ("three times the current PTO") and never comes: the PTO doubles while one waits. Write when the next step is due and when the deadline is, after n steps, and compare.
+- **An upper bound copied from the code's own formula says nothing of the code.** Take it from the RFC's sentence, and cite the one that bounds from above, not only the one from below.
+- **"As of the datagram" and "as of the packet" are two moments** (MM-195): the keys that open are the first, what may still be processed the second.
+- **Neither `scripts/dev.sh MOD/FN` nor `cargo check` compiles the caller of a new critic lemma**: a missing import in `critic/mod.rs` was pushed twice. Keep the finding's guard beside its lemma, and see `quick.sh shell` past its first two minutes before the push.
+- **To show that a premise is not vacuous, prove that the statement implies it** (`critic::premises`): then every accepted history meets it.
+
 ## From cl-final
 - **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
   say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.
@@ -221,3 +228,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 `master::stays_home` (every datagram of a life leaves from the address of its first act) in the order that worked: the exec check in the one fn that finds a path; the step relation (`path_of`, `shut_out`); the slot invariant (`addrs_apart`);
 then the lives, by induction over the run in a module of its own (`stays.rs`), the blindness lemma, the lift, one conjunct of `accounts_proved`. The progress clause must give way at the same place (`takes_from`), or the server owes an answer it may not send;
 and the critic lemmas that build an address from nothing then need it to share `local`. An exception that says "we never .." is such a clause not yet written: cite the lemma or prove one.
+
+## From cl-audit
+- **An "or" beside a predicate of several conjuncts lets go of all of them.** `cid_for || (theirs && only closes)` was meant for "not retired" and dropped "to one address" too (MM-191). Name each conjunct, and put the exception on the one it is for.
+- **When a duty gets an excuse, look at the act of the same name.** The response was not owed after a stream error, but still allowed, and once sent it paid the reset off (MM-193).
+- **A critic named after an old strict rule can prove a breach as a feature.** Read its `requires` for the case that the RFC's MUST covers: `gen_got(a) <= gen_sent(a)` had "the client never answered" in it (MM-190).
+- **A limit in time starts at an event: ask that the event took place.**

@@ -14,6 +14,7 @@ One file per RCA, `docs/rca/<date>-<slug>.md`, or one bullet in `catalog.md` for
 - **Escape**: which check should have caught it and why it did not.
 - **Class**: a catalog class (C1..C22), or a new one.
 - **Catch**: the check that now fails on the whole class, not only on the instance.
+- **Statement**, for a bug of the server that broke a MUST: the clause of `master` that refuses the bug's history, or the open row that says there is none.
 - **Evidence**: proof that the catch fires on the original bug (a gate demo in `scripts/gate-demos.sh`, a mutant that fails, or the failing output).
 
 ## Order of preference for a catch
@@ -184,3 +185,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-27-old-keys-dropped-unanswered.md`: the statement let the old read keys go three PTOs after our own key update though the client had not used the new ones; the time now counts only once it has (C6).
+- `2026-12-27-exception-wider-than-its-reason.md`: a close could go to a second address under one ID, since the exception for retired IDs let go of §9.5 too; and a malformed request could be answered as a good one, the duty being loosened and the act not looked at (C6).
+- `2026-12-27-second-validation-unstated.md`: a path validated by a short PATH_CHALLENGE never needed the second validation at 1200 bytes; it is a duty now, and an RCA of a server bug names the clause of the statement that refuses it (C6).
+- `2026-12-27-keys-asked-too-early.md`: the statement asked for a packet's keys as of its datagram, so an Initial packet behind a Handshake packet could be processed; now as of the packet (C6).
+- `2026-12-27-backoff-outruns-idle.md`: the idle timeout counted the PTO with its backoff, so probes to a vanished client moved it away for good; open, since the fix lowers a proven bound (C6).

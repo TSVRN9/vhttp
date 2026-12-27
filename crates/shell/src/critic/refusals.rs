@@ -305,4 +305,47 @@ proof fn lemma_sent_away_no_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     reveal(owing);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# Malformed requests or responses that are
+//# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+/// MM-193 (fixed): a request that HTTP/3 had read as malformed before the clock read `a[n]` gets the response of a good one after it. With that response's end sent,
+/// no duty asks for the reset any more (`owes_reset`).
+pub proof fn lemma_malformed_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: int)
+    requires
+        0 <= n < a.len() && a[n] is Tick,
+        stream_error(h, a.take(n), id),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
+{
+    reveal(error_known);
+}
+
+/// There is such a request, and the old clause took its response: a GET whose HEADERS frame comes twice.
+#[verifier::spinoff_prover]
+pub proof fn lemma_malformed_get_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: int)
+    requires
+        0 <= n < a.len() && a[n] is Tick && a.len() > 0,
+        id % 4 == 0 && !h3_read(a.take(n), id).1,
+        read_bytes(h, a.take(n), id) == get_bytes() + get_bytes(),
+        read_bytes(h, a, id) == get_bytes() + get_bytes(),
+    ensures
+        owed_reply(h, cfg, a, id) is Some,
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
+{
+    hide(act_ok);
+    lemma_malformed_get_rejects(h, cfg, l, a.take(n), None, id);
+    lemma_malformed_answered_rejects(h, cfg, l, a, id, n);
+    lemma_get_twice_reply(cfg);
+}
+
+/// The clause nearest to it is too strict: in one turn the head may be answered, and the bytes behind it found malformed after.
+pub proof fn lemma_error_of_the_turn_rejects(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        forall|n: int| 0 <= n < a.len() && #[trigger] a[n] is Tick ==> !stream_error(h, a.take(n), id),
+    ensures
+        !error_known(h, a, id),
+{
+    reveal(error_known);
+}
+
 } // verus!
