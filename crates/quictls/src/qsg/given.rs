@@ -270,8 +270,6 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
 {
     hide(pump_mid);
     hide(qs_ensures_pump_backlog);
-    hide(crate::api_spec::qs_kp::pump_mid_kp);
-    hide(pump_chals);
     reveal(pump_step);
     let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
         pump_mid(old, now, r, new, ev, v1, v2, v3);
