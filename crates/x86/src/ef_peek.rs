@@ -1,5 +1,5 @@
 //! **What the machine would write next.** At a store the machine waits until MIR has shown that the place may be written, so MIR's write comes first, and MIR says nothing of the padding in what it writes
-//! (`ef_store::log_un`). Here the machine goes on over a copy of the facts to which each such place is added. Nothing is claimed of the writes that come out: they are hints.
+//! (`ef_store::log_un`). Here the machine goes on over a copy of the facts to which each such place, and each that it reads, is added. Nothing is claimed of the writes that come out: they are hints.
 use crate::decode::decode;
 use crate::isa::{Instr, Mem, Opnd};
 #[cfg(verus_keep_ghost)]
@@ -19,7 +19,7 @@ verus! {
 /// How many instructions are looked at.
 const FAR: usize = 64;
 
-/// How many bytes from its address on a store is taken to be allowed.
+/// How many bytes from its address on a store or a load is taken to be allowed.
 const ROOM: u64 = 64;
 
 /// The place that an instruction stores to.
@@ -30,7 +30,15 @@ fn dst_of(i: &Instr) -> Option<Mem> {
     }
 }
 
-/// The facts with the permission for the store at `m.pc`, if it is one.
+/// The place that an instruction loads from: what the machine reads of MIR's memory it may read once MIR's block has shown so.
+fn src_of(i: &Instr) -> Option<Mem> {
+    match *i {
+        Instr::Mov { src: Opnd::Mem(mm), .. } | Instr::Movx { src: Opnd::Mem(mm), .. } | Instr::Alu { src: Opnd::Mem(mm), .. } | Instr::Sse { src: Opnd::Mem(mm), .. } => Some(mm),
+        _ => None,
+    }
+}
+
+/// The facts with the permission for the store or the load at `m.pc`, if it is one.
 fn allow(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, old(fs)@),
     ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(fs)@),
@@ -40,13 +48,14 @@ fn allow(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
     let p = m.pc;
     if p < g.sym || g.code.len() < 15 || p - g.sym > (g.code.len() - 15) as u64 { return; }
     let o = (p - g.sym) as usize;
-    let mm = match decode(vstd::slice::slice_subrange(g.code.as_slice(), o, o + 15), p) { Some((i, _)) => match dst_of(&i) { Some(mm) => mm, None => return }, None => return };
+    let mm = match decode(vstd::slice::slice_subrange(g.code.as_slice(), o, o + 15), p) { Some((i, _)) => match dst_of(&i) { Some(mm) => (mm, true), None => match src_of(&i) { Some(mm) => (mm, false), None => return } }, None => return };
+    let (mm, w) = mm;
     if mm.rip { return; }
     let x = sym_ea(a, g.stk, m, mm);
     let ghost a1 = *a;
     let k = konst(a, ROOM);
     let ghost a2 = *a;
-    let t = intern(a, Node::Can(true, x, k));
+    let t = intern(a, Node::Can(w, x, k));
     fs.push(Fact { t, v: 1 });
     proof {
         lemma_ext_trans(a0, a1, a2);

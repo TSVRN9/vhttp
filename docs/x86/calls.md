@@ -195,7 +195,7 @@ an enum around the struct keeps its variant: without them the walk follows varia
 | and MIR writes it only after the call | the site of the call lists the bytes (`Site::bare`): no object that others may see is there at the call (`ef_sight::pubs_off`), and none can come there while the caller waits, so nothing above writes them (`ef_act::lemma_bare_same`); after the return the machine's log has them | `ef_bared` |
 | keeps values in the frame over a call that gives blocks back, or in registers what it has written to the frame and to a new block | what is in a hole is held, and may be read: the frame is no block, and a block that is made next lies elsewhere | `ef_outright` |
 | reads a field after a store through an index | the two places are apart if the facts bound their distance | `tv_gap` |
-| has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning | `ef_beneath` |
+| has a callee write through a pointer while the callee's own frame is in use | what the caller hands over with a permission is off the callee's frame and return address, as facts at the callee's beginning. Where the function calls itself, what it needs of the stack is not all there is: MIR is not past its last level (`sunk` ends the piece), so one level more is there | `ef_beneath`, `ef_led::lemma_led_deep` |
 | passes a pointer to a by-value argument that the callee sees as any other object | a place that the facts put off the frame may be where such an object lies | `ef_sight::clear` |
 | writes a word over bytes that MIR may write one after the other | write permissions side by side are one, if one read permission covers them (which rules out that they wrap) | `tv_step_rg::parts_w` |
 | reads a local of MIR that has been moved from, or whose callee is done with it | a local's place that is known to be alive stays so (`LK::Pub`'s flag), until MIR ends its life | `ef_ahead::alive_x`, `ef_frame::once` |
@@ -297,6 +297,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | `a ^ b` is below the power of two that `a` and `b` are below | `tv_term::top` |
 | an address of the frame that has the number in the base register and the frame in the index register | `tv_step_rg::turned` |
 | what the machine is to write next, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::placed` |
+| writes into a hole of its frame, past what MIR's next block reads | the read is off the hole where no local lies (`ef_hole`). What the machine is about to write counts as well as what it has written, and running it ahead goes past loads whose permission is not known yet, since it is a hint only | `ef_walk::mir_on`, `ef_peek` |
 | an object that nothing has been written to and nothing points to stays MIR's own wherever the two sides are compared, until a block cannot go on without its address: its place may be lent to a call for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
 | a number put together from its bytes that MIR branches on: as a sum too | `ef_same::restate` |
@@ -369,6 +370,8 @@ named by its halves in the join.
 - Before the rules are asked for a proof that two terms are the same, both are worked out in a few states that the facts allow (`tests/walks/trial.rs`). A difference ends it. This saves time only: the walk never sees it.
 - The bounds that a cut tries for a counter are those that a branch back is made by, and those that the counter itself is compared with; a number that a lap has gone past is not followed by the next (`BOUNDS`, `with` in `tests/walks/join.rs`).
 - The producer asks whether a callee's entry fits a call with what the check of the call knows, the facts of `ef_beneath` too (`fits` in `tests/walks/args.rs`).
+- An index into a ring, `if i < n { i } else { i - n }`, is a difference with a choice in it whose two words are both still in memory, or counted on by a constant since. A cut keeps its form instead of a new variable, and two cuts are joined piece by piece (`ring` in `tests/walks/mod.rs`, `ringed` in `tests/walks/join.rs`): the bounds check after it needs both.
+- A value that the machine has put into a hole of its frame before a call of the allocator, while MIR has it in a private local, gives that local its place there (`spilled` in `tests/walks/mod.rs`). A value that nobody reads again is known by its size only.
 - A register whose word MIR has too, put together in another way, takes MIR's term at a cut once `ef_same::same_val` has proved the two equal (`ALIKE` under `SHOW` names those it could not). Of the laps that ask for a cut, those where MIR has made much less of what the machine has are left out (`holds`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and

@@ -310,6 +310,25 @@ pub proof fn lemma_led_begun(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Se
     }
 }
 
+/// The same at a call, where MIR may have gone too deep, which ends the piece.
+pub proof fn lemma_led_deep(z: Wk, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, st: SSt)
+    requires m.pc != OUT, led(z, f, ns, f1, m, st, Went { mir: true, mach: true }), crate::ef_beneath::also_at(tab(z.t), f, st, ns, f0, f1),
+    ensures led(z, f, ns, f0, m, st, Went { mir: true, mach: true }),
+{
+    let h = Went { mir: true, mach: true };
+    reveal(led);
+    assert forall|w: Side, we: We, n: (nat, nat)| #[trigger] runs(z, w, we, n) implies seg(w, inv_at(z.t, we, w, m.pc, n), hy_at(z.t, we, f, m.pc, n), gl(z, f), ns, f0, m, st, h) by {
+        let (inv, hy, g) = (inv_of(z.t, we, w), hy_of(z.t, we, f), gl(z, f));
+        assert(seg(w, inv, hy, g, ns, f1, m, st, h));
+        reveal(seg);
+        assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
+            assert(begun(tab(z.t), we, f, b));
+            lemma_sane(tab(z.t), we, w, f, ns, m, b, p);
+            if sunk(p.c.stk) { assert(inv(p)); lemma_arrive(w, inv, p); }
+        }
+    }
+}
+
 /// **A step of the machine.**
 pub proof fn thm_led_mach(z: Wk, f: nat, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went)
     requires

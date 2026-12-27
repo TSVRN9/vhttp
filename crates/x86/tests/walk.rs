@@ -639,7 +639,6 @@ fn all() {
     // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
     let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 40 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
-    for k in 0..n { if us[k].rec > 0 { unframed(&mut cuts[k]); } }
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
     let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
@@ -763,6 +762,13 @@ fn all() {
                                 }
                                 // a call that what was made of it does not take: more ways do not help
                                 let e = join::missed_leaf(&t.c, t.t.funs, &n, &c, h);
+                                if e.starts_with("the writes: ") {
+                                    let ps: Vec<_> = walks::spilled(h).into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                                    if !ps.is_empty() {
+                                        if std::env::var("SHOW").is_ok() { eprintln!("SPILLED {} {:?}", s.name, ps.iter().map(|(p, n)| (p.up, p.inst, p.loc, p.pos, *n)).collect::<Vec<_>>()); }
+                                        moved.extend(ps); fresh.insert(f); continue;
+                                    }
+                                }
                                 if e.starts_with("the writes: ") || e.starts_with("the cut before it") {
                                     let e = if e.starts_with("the writes") { "a leaf's writes" } else { "a leaf's own cut" };
                                     let w = unfit.entry(k).or_insert(0);

@@ -227,6 +227,7 @@ impl J<'_> {
                 return r;
             }
         }
+        if let Some(r) = self.ringed(o, n) { return r; }
         if let Some(r) = self.chosen(o, n) { self.to.insert((o, n), r); return r; }
         if let Some(r) = self.wrapped(o, n) { self.to.insert((o, n), r); return r; }
         if !self.busy.contains(&(o, n)) {
@@ -247,6 +248,20 @@ impl J<'_> {
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
         self.name(o, n)
+    }
+    /// The place in a ring on both sides, made in one way of pairs that have names or that memory tells.
+    fn ringed(&mut self, o: usize, n: usize) -> Option<usize> {
+        let is = |a: &Arena, t: usize| matches!(a.ns[t], Node::Bin(Op::Sub, ..)) && chooses(a, t, 4);
+        if !is(&self.a[0], o) || !is(&self.a[1], n) { return None; }
+        let (mut todo, mut of) = (vec![(o, n)], vec![]);
+        while let Some((x, y)) = todo.pop() {
+            match (self.a[0].ns[x], self.a[1].ns[y]) {
+                (Node::Bin(p, x, u), Node::Bin(q, y, v)) if p == q && todo.len() < 12 => todo.extend([(u, v), (x, y)]),
+                _ => { alike(self, x, y, 0)?; if !of.contains(&(x, y)) { of.push((x, y)); } }
+            }
+        }
+        for w in of { self.term(w.0, w.1); }
+        self.exact(o, n)
     }
     /// The pair as the sum of two that MIR has as words, and a constant: the machine's place in an array where MIR has the place that a copy begins at and a counter, though on one side one of them is
     /// a number and the sum is written without it.
@@ -1361,7 +1376,7 @@ pub fn missed_enter(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> St
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return "no return address".into() };
     // what the walk knows of the arguments there (`ef_beneath`)
-    let fs = &x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, fs, &h.m, c, d, u2.g.stk);
+    let fs = &x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, fs, &h.m, &h.st, c, d, u2.g.stk);
     let Some(e) = x86::ef_match::at_call(s, 0, c, d, u2.area.is_some(), x86::ef_bare::argc_x(&u2.g.gs), &mut a, &h.facts, &h.m, &h.st) else { return "no proposal".into() };
     if !x86::ef_enter::has_left_x(u, u2, s.to == s.f, d) { return format!("the stack: need {:x} of {:x}, at {d:x}, rec {:x}", u2.need, u.need, u2.rec); }
     let mut s2 = entry_ids(&mut a, h);

@@ -112,7 +112,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Optio
     let mut fs = h.facts.clone();
     fs.push(Fact { t: ids[x86::tv_sym::V_BASE], v: 0 });
     // what the check of the call knows of the callee's frame
-    if let Some(d) = x86::ef_match::past(&a, h.m.g[4], V_RSP).map(|p| 0u64.wrapping_sub(p)) { fs = x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, &fs, &h.m, c, d, stk); }
+    if let Some(d) = x86::ef_match::past(&a, h.m.g[4], V_RSP).map(|p| 0u64.wrapping_sub(p)) { fs = x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, &fs, &h.m, &h.st, c, d, stk); }
     let fs = &fs;
     let below = |a: &Arena, t: usize| x86::ef_match::past(a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).is_some_and(|p| p > 0 && p < 1 << 28);
     let mut v = Fits { of: vec![vec![]; c.st.obs.len()], not: vec![], via: vec![], hi: vec![vec![]; c.st.obs.len()] };

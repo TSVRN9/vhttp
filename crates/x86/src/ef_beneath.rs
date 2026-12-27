@@ -6,9 +6,18 @@ use crate::ef_cut::Stop;
 #[cfg(verus_keep_ghost)]
 use crate::ef_cut::{begun, footing, may_has, stands, We};
 #[cfg(verus_keep_ghost)]
+use crate::ef_act::{down, sunk, times, lemma_times, LEVELS};
+#[cfg(verus_keep_ghost)]
 use crate::ef_logs::lit;
 #[cfg(verus_keep_ghost)]
-use crate::ef_seg::{free, pinned, Bk};
+use crate::ef_sim::Pt;
+use crate::ef_state::SSt;
+#[cfg(verus_keep_ghost)]
+use crate::ef_seg::{free, mir_ok, pinned, Bk};
+#[cfg(verus_keep_ghost)]
+use crate::ef_state::fr_ok;
+#[cfg(verus_keep_ghost)]
+use crate::ef_val::Vw;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
 #[cfg(verus_keep_ghost)]
@@ -20,9 +29,40 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `f1` holds at every beginning of a piece of the function where `f0` does.
-pub open spec fn also(t: Tab, f: nat, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>) -> bool {
-    forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1)
+/// The piece that began with `b` is `more` bytes above the end of the stack beyond what its function needs.
+pub open spec fn room(t: Tab, we: We, f: nat, b: Bk, more: u64) -> bool { we.floor + t.funs[f as int].need + more <= b.lay.rsp }
+
+/// `f1` holds at every beginning of a piece of the function, with so much room, where `f0` does.
+pub open spec fn also(t: Tab, f: nat, more: u64, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>) -> bool {
+    forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && room(t, we, f, b, more) && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1)
+}
+
+/// The same where MIR is at `st`, not too deep.
+pub open spec fn also_at(t: Tab, f: nat, st: SSt, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<Fact>) -> bool {
+    forall|we: We, b: Bk, v: Vw, p: Pt| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && #[trigger] mir_ok(ns, st, b, v, p) && !sunk(p.c.stk) && facts_ok(ns, b.q, f0) ==> facts_ok(ns, b.q, f1)
+}
+
+/// The last activation of `st` is one of `u` as the first is: the function has called itself.
+pub open spec fn again(u: Fun, st: SSt) -> bool { let n = st.frs@.len(); n >= 2 && st.frs@[0].inst == u.inst && st.frs@[n - 1].inst == u.inst }
+
+/// **A function that has called itself is not at its last level yet**: the stack of one level is there beyond what it needs.
+proof fn lemma_room(t: Tab, we: We, f: nat, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires begun(t, we, f, b), mir_ok(ns, st, b, v, p), !sunk(p.c.stk), again(t.funs[f as int], st),
+    ensures room(t, we, f, b, t.funs[f as int].rec),
+{
+    let u = t.funs[f as int];
+    let (stk, lo, n, i) = (p.c.stk, b.low.len() as int, st.frs@.len() as int, u.inst as nat);
+    let c = times(b.low, i);
+    assert(footing(t, we, f, b)) by { reveal(begun); }
+    assert(c < LEVELS && we.floor + down(u, c) <= b.lay.rsp) by { reveal(stands); }
+    assert(stk.take(lo) == b.low && stk.len() == lo + n);
+    assert(fr_ok(v, ns, b.q, st.frs@[0], stk[lo + 0]) && fr_ok(v, ns, b.q, st.frs@[n - 1], stk[lo + (n - 1)]));
+    assert(times(stk, i) <= LEVELS);
+    assert(stk.take(stk.len() as int) =~= stk);
+    lemma_times(stk, lo, lo + 1, i);
+    lemma_times(stk, lo + 1, stk.len() as int, i);
+    let r = u.rec as int;
+    assert(r * (LEVELS - 1 - c) >= r) by (nonlinear_arith) requires r >= 0, LEVELS - 1 - c >= 1;
 }
 
 /// No hole reaches to within `d` bytes of the entry's stack pointer from below.
@@ -43,13 +83,12 @@ fn holes_over_x(hs: &Vec<Hole>, d: u64) -> (r: bool)
 }
 
 /// The `g` bytes that begin `l` below the stack pointer, and end no higher than `d` below it, meet nothing that may be read.
-proof fn lemma_beneath(t: Tab, we: We, f: nat, b: Bk, x: u64, n: u64, d: u64, l: u64, g: u64)
-    requires begun(t, we, f, b), pinned(b), may_at(b.q.may, x, n, false), n > 0, 0 < g <= l, l - g == d, l <= t.funs[f as int].need, holes_over(t.funs[f as int].hs@, d),
+proof fn lemma_beneath(t: Tab, we: We, f: nat, b: Bk, x: u64, n: u64, d: u64, l: u64, g: u64, more: u64)
+    requires begun(t, we, f, b), pinned(b), may_at(b.q.may, x, n, false), n > 0, 0 < g <= l, l - g == d, room(t, we, f, b, more), l <= t.funs[f as int].need + more, holes_over(t.funs[f as int].hs@, d),
     ensures l <= b.lay.rsp, wrap(b.lay.rsp - l - x) >= n, wrap(x - (b.lay.rsp - l)) >= g,
 {
     let u = t.funs[f as int];
     assert(footing(t, we, f, b)) by { reveal(begun); }
-    assert(we.floor + u.need <= b.lay.rsp) by { reveal(stands); }
     let y = b.lay.rsp - l;
     assert(may_has(b, u.hs@));
     if x < y + g && y < x + n {
@@ -61,12 +100,19 @@ proof fn lemma_beneath(t: Tab, we: We, f: nat, b: Bk, x: u64, n: u64, d: u64, l:
     }
 }
 
+proof fn lemma_two(ns: Seq<Node>, v: Rho, r0: Seq<Fact>, r: Seq<Fact>, k: usize, h: usize)
+    requires facts_ok(ns, v, r0), r == r0.push(Fact { t: k, v: 0 }).push(Fact { t: h, v: 0 }), val(ns, v, k) == 0, val(ns, v, h) == 0,
+    ensures facts_ok(ns, v, r),
+{
+    assert forall|j: int| 0 <= j < r.len() implies val(ns, v, (#[trigger] r[j]).t) == r[j].v by { if j < r0.len() { assert(r[j] == r0[j]); } }
+}
+
 /// Two facts more, about the place `x`.
-fn one_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Ghost(f0): Ghost<Seq<Fact>>, r: &mut Vec<Fact>, x: usize, n: u64, d: u64, g: u64)
+fn one_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, Ghost(more): Ghost<u64>, u: &Fun, a: &mut Arena, Ghost(f0): Ghost<Seq<Fact>>, r: &mut Vec<Fact>, x: usize, n: u64, d: u64, g: u64)
     requires
-        old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, f0), facts_in(old(a).ns@, old(r)@), also(t, f, old(a).ns@, f0, old(r)@), old(a).has(x), 0 < g, d + g <= u.need,
+        old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, f0), facts_in(old(a).ns@, old(r)@), also(t, f, more, old(a).ns@, f0, old(r)@), old(a).has(x), 0 < g, d + g <= u.need + more, d + g <= u64::MAX,
         holes_over(u.hs@, d),
-    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(r)@), also(t, f, final(a).ns@, f0, final(r)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(r)@), also(t, f, more, final(a).ns@, f0, final(r)@),
 {
     let ghost (a0, r0) = (*a, r@);
     proof { lemma_ext_refl(*a); }
@@ -97,18 +143,14 @@ fn one_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, Gho
         crate::tv_cut::lemma_facts_ext(a0, *a, f0);
         crate::tv_cut::lemma_facts_ext(a0, *a, r0);
         let ns = a.ns@;
-        assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && facts_ok(ns, b.q, f0) implies facts_ok(ns, b.q, r@) by {
-            let v = b.q;
-            assert(facts_ok(a0.ns@, v, f0));
-            assert(facts_ok(a0.ns@, v, r0));
-            assert(facts_ok(ns, v, r0));
-            let vx = val(a0.ns@, v, x);
-            assert(lit(v, None)) by { reveal(pinned); assert(pin(v, b.lay, b.s0)); }
-            assert(may_at(v.may, vx, n, false));
-            assert(v.vars[V_RSP as int] == b.lay.rsp) by { reveal(pinned); }
-            lemma_beneath(t, we, f, b, vx, n, d, l, g);
-            lemma_vals(a0, a1, a2, a3, a4, a5, *a, v, x, sp, low, p, k, q, h, l, n, g);
-            assert forall|j: int| 0 <= j < r@.len() implies val(ns, v, (#[trigger] r@[j]).t) == r@[j].v by { if j < r0.len() { assert(r@[j] == r0[j]); } }
+        assert forall|we: We, b: Bk| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && room(t, we, f, b, more) && facts_ok(ns, b.q, f0) implies facts_ok(ns, b.q, r@) by {
+            assert(facts_ok(a0.ns@, b.q, r0)) by { crate::tv_cut::lemma_facts_ext(a0, *a, f0); }
+            assert(facts_ok(ns, b.q, r0));
+            assert(may_at(b.q.may, val(a0.ns@, b.q, x), n, false)) by { assert(lit(b.q, None)) by { reveal(pinned); assert(pin(b.q, b.lay, b.s0)); } }
+            lemma_beneath(t, we, f, b, val(a0.ns@, b.q, x), n, d, l, g, more);
+            assert(b.q.vars[V_RSP as int] == b.lay.rsp) by { reveal(pinned); }
+            lemma_vals(a0, a1, a2, a3, a4, a5, *a, b.q, x, sp, low, p, k, q, h, l, n, g);
+            lemma_two(ns, b.q, r0, r@, k, h);
         }
     }
 }
@@ -142,21 +184,45 @@ proof fn lemma_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a4: Arena, a5: A
     lemma_ext_val(a4, a, v, k);
 }
 
+fn again_x(u: &Fun, st: &SSt) -> (r: bool)
+    ensures r == again(*u, *st),
+{
+    let n = st.frs.len();
+    n >= 2 && st.frs[0].inst == u.inst && st.frs[n - 1].inst == u.inst
+}
+
 /// **The facts of a call**, for the callee whose entry is the cut `c`: `d` is how far below the caller's entry its stack pointer is there, `stk` how far its frame goes down.
-pub fn beneath_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, facts: &Vec<Fact>, m: &MS, c: &Stop, d: u64, stk: u64) -> (r: Vec<Fact>)
+pub fn beneath_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, c: &Stop, d: u64, stk: u64) -> (r: Vec<Fact>)
     requires old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, facts@),
-    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), also(t, f, final(a).ns@, facts@, r@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), also_at(t, f, *st, final(a).ns@, facts@, r@),
+{
+    let more = if again_x(u, st) { u.rec } else { 0 };
+    let r = beneath_by(Ghost(t), Ghost(f), u, a, facts, m, c, d, stk, more);
+    proof {
+        let ns = a.ns@;
+        assert forall|we: We, b: Bk, v: Vw, p: Pt| #[trigger] begun(t, we, f, b) && pinned(b) && b.q.vars.len() >= V_CUT && #[trigger] mir_ok(ns, *st, b, v, p) && !sunk(p.c.stk) && facts_ok(ns, b.q, facts@)
+            implies facts_ok(ns, b.q, r@) by {
+            if again(*u, *st) { lemma_room(t, we, f, ns, *st, b, v, p); } else { assert(footing(t, we, f, b)) by { reveal(begun); } assert(room(t, we, f, b, 0)) by { reveal(stands); } }
+        }
+    }
+    r
+}
+
+/// The same where there is so much `more` room.
+fn beneath_by(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Arena, facts: &Vec<Fact>, m: &MS, c: &Stop, d: u64, stk: u64, more: u64) -> (r: Vec<Fact>)
+    requires old(a).wf(), f < t.funs.len(), t.funs[f as int] == *u, facts_in(old(a).ns@, facts@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), also(t, f, more, final(a).ns@, facts@, r@),
 {
     let ghost a0 = *a;
     proof { lemma_ext_refl(*a); }
     let mut r = facts_clone(facts);
     // the return address is the callee's too
-    if d < 8 || stk > 0xffff_ffff || d > 0xffff_ffff || d + stk > u.need || !holes_over_x(&u.hs, d - 8) { return r; }
+    if d < 8 || stk > 0xffff_ffff || d > 0xffff_ffff || d + stk > u.need.saturating_add(more) || !holes_over_x(&u.hs, d - 8) { return r; }
     let mut i: usize = 0;
     while i < c.cans.len()
         invariant
-            a.wf(), ext(a0, *a), f < t.funs.len(), t.funs[f as int] == *u, facts_in(a0.ns@, facts@), facts_in(a.ns@, facts@), facts_in(a.ns@, r@), also(t, f, a.ns@, facts@, r@), 8 <= d,
-            stk <= 0xffff_ffff, d + stk <= u.need, holes_over(u.hs@, (d - 8) as u64),
+            a.wf(), ext(a0, *a), f < t.funs.len(), t.funs[f as int] == *u, facts_in(a0.ns@, facts@), facts_in(a.ns@, facts@), facts_in(a.ns@, r@), also(t, f, more, a.ns@, facts@, r@), 8 <= d,
+            stk <= 0xffff_ffff, d <= 0xffff_ffff, d + stk <= u.need + more, holes_over(u.hs@, (d - 8) as u64),
         decreases c.cans.len() - i,
     {
         let (e, n) = (c.cans[i].t, c.cans[i].n);
@@ -164,7 +230,7 @@ pub fn beneath_x(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, u: &Fun, a: &mut Ar
             if let Node::Var(v) = c.a.ns[e] {
                 if v >= V_GPR && v < V_GPR + 16 && v - V_GPR < m.g.len() && m.g[v - V_GPR] < a.ns.len() {
                     let ghost a1 = *a;
-                    one_x(Ghost(t), Ghost(f), u, a, Ghost(facts@), &mut r, m.g[v - V_GPR], n, d - 8, stk + 8);
+                    one_x(Ghost(t), Ghost(f), Ghost(more), u, a, Ghost(facts@), &mut r, m.g[v - V_GPR], n, d - 8, stk + 8);
                     proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a0, *a, facts@); }
                 }
             }

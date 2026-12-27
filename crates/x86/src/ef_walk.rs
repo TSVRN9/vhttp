@@ -281,7 +281,7 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         let c = &z.t.cuts[i];
         if c.f == s.to && c.m.pc == m.pc {
             let ghost a1 = *a;
-            let more = crate::ef_beneath::beneath_x(Ghost(tab(z.t)), Ghost(f as nat), u, a, facts, m, c, d, u2.g.stk);
+            let more = crate::ef_beneath::beneath_x(Ghost(tab(z.t)), Ghost(f as nat), u, a, facts, m, st, c, d, u2.g.stk);
             let ghost a3 = *a;
             proof {
                 lemma_ext_trans(a0, a1, a3);
@@ -301,7 +301,7 @@ fn call_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
                     proof {
                         thm_led_enter(*z, i as int, x, a2.ns@, more@, *m, *st);
                         lemma_led_back(*z, f as nat, a3, a2, more@, *m, *st, Went { mir: true, mach: true });
-                        crate::ef_led::lemma_led_begun(*z, f as nat, a3.ns@, facts@, more@, *m, *st, Went { mir: true, mach: true });
+                        crate::ef_led::lemma_led_deep(*z, f as nat, a3.ns@, facts@, more@, *m, *st);
                         lemma_led_back(*z, f as nat, a0, a3, facts@, *m, *st, Went { mir: true, mach: true });
                     }
                     return true;
@@ -1436,9 +1436,9 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     decreases fuel, 0nat, 1nat,
 {
     let ghost (a0, s0) = (*a, st);
-    // what the block reads is off what the machine has put where no local lies
+    // what the block reads is off what the machine has put where no local lies, or is about to: later on MIR is past the block that shows it
     proof { reveal(z_ok); }
-    if let Some(f1) = crate::ef_hole::hole_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), z.rd, &z.t.funs[f], a, &z.c, facts, &m.log, &st) {
+    if let Some(f1) = crate::ef_hole::hole_x(Ghost(crate::ef_led::tab(z.t)), Ghost(f as nat), z.rd, &z.t.funs[f], a, &z.c, facts, if hint.len() > m.log.len() { hint } else { &m.log }, &st) {
         let ghost (a2, g1) = (*a, f1@);
         proof { lemma_node_ext(*z, f, bs@, a0, a2, facts@, *m, s0); }
         let m2 = ms_clone(m, m.pc);

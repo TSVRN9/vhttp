@@ -284,7 +284,7 @@ pub fn row(c: &Cx, img: &Image, s: &Sym, f: usize) -> Result<(Fun, Stop), &'stat
         }
     }
     // what comes by its address is off the function's own frame and its return address (`ef_beneath`)
-    if u.rec == 0 && u.g.stk > 0 {
+    if u.g.stk > 0 {
         let sp = var(&mut a, V_RSP);
         let k = konst(&mut a, 0u64.wrapping_sub(u.g.stk));
         let low = intern(&mut a, Node::Bin(Op::Add, sp, k));
@@ -411,6 +411,39 @@ pub fn arrays(h: &x86::ef_walk::Hit) -> (usize, Vec<(x86::ef_state::Spot, u64)>)
     (sure, placed(&h.a, &h.facts, m, st, todo))
 }
 
+/// A private local whose value the machine has put into a hole of its frame ahead of MIR, as where it keeps a value over a call of the allocator: with its place there MIR writes the same bytes. Of
+/// several that hold it, as a value goes from hand to hand, the outermost.
+pub fn spilled(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
+    let (st, m) = (&h.st, &h.m);
+    let mut a = Arena { ns: h.a.ns.clone() };
+    let below = |t: usize| x86::ef_match::past(&h.a, t, V_RSP).map(|p| 0u64.wrapping_sub(p)).filter(|p| *p > 0 && *p < 1 << 28);
+    let ws: Vec<(u64, u8, usize)> = m.log.iter().filter(|w| !st.log.iter().any(|x| x.at == w.at)).filter_map(|w| Some((below(w.at)?, w.n, w.t))).collect();
+    let mut todo: Vec<(usize, u64)> = vec![];
+    for l in st.frs.iter().flat_map(|f| &f.locs) {
+        let LK::Priv(o) = l else { continue };
+        let ob = &st.obs[*o];
+        if !ob.live || ob.cs.is_empty() || ob.cs.iter().map(|c| c.n).sum::<usize>() < 16 { continue; }
+        for (p, _, _) in &ws {
+            if todo.iter().any(|x| x.1 == *p) { continue; }
+            let mut d = 0;
+            let all = ob.cs.iter().all(|c| {
+                let q = p.wrapping_sub(d);
+                d += c.n as u64;
+                // (what nobody reads any more is not known)
+                if let CK::Any = c.k { return ws.iter().any(|w| w.0 == q && w.1 as usize == c.n); }
+                let (CK::Int(t) | CK::Word(t)) = c.k else { return false };
+                // (a part of what one write has put there)
+                let Some(w) = ws.iter().rev().find(|w| q <= w.0 && q + w.1 as u64 >= w.0 + c.n as u64) else { return false };
+                let x = bin_c(&mut a, Op::Shr, w.2, 8 * (w.0 - q), 8);
+                let x = if c.n < 8 { x86::tv_term::low(&mut a, c.n as u8, x) } else { x };
+                trial::same(&mut a, &h.facts, x, t, x86::ef_same::NEST)
+            });
+            if all { todo.push((*o, *p)); }
+        }
+    }
+    placed(&h.a, &h.facts, m, st, todo)
+}
+
 /// The locals of `todo`, each at so many bytes below the return address, and those that they point to.
 fn placed(a: &Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, mut todo: Vec<(usize, u64)>) -> Vec<(x86::ef_state::Spot, u64)> {
     let n = st.frs.len() - 1;
@@ -444,14 +477,6 @@ pub fn forget(c: &mut Stop, gone: &[usize]) {
     c.cans.retain(|e| !gone.contains(&e.t));
     let has = |t: usize| gone.iter().any(|g| reaches(&c.a, t, *g, 6));
     let keep: Vec<bool> = c.facts.iter().map(|f| !(f.v == 0 && matches!(c.a.ns[f.t], Node::Bin(Op::Lt, d, _) if matches!(c.a.ns[d], Node::Bin(..))) && has(f.t))).collect();
-    let mut i = 0;
-    c.facts.retain(|_| { i += 1; keep[i - 1] });
-}
-
-/// What the entry `c` says of the function's own frame, which a function that calls itself cannot say: its calls of itself are below what `need` counts.
-pub fn unframed(c: &mut Stop) {
-    let has = |t: usize| (0..c.a.ns.len()).any(|s| matches!(c.a.ns[s], Node::Var(V_RSP)) && reaches(&c.a, t, s, 6));
-    let keep: Vec<bool> = c.facts.iter().map(|f| !has(f.t)).collect();
     let mut i = 0;
     c.facts.retain(|_| { i += 1; keep[i - 1] });
 }
@@ -1271,10 +1296,47 @@ impl Tr<'_> {
         if x86::tv_term::ub(self.a, t, 8) <= 1 { if let Some(r) = self.asks(t, 5) { self.to.insert(t, r); return r; } }
         // or a sum of such with what is in memory, which MIR is yet to read
         if let Some(r) = self.sum(t) { self.to.insert(t, r); return r; }
+        // or the place in a ring
+        if let Some(r) = self.ring(t) { return r; }
         let r = intern(&mut self.b, Node::Var(V_CUT + self.nv));
         self.nv += 1;
         self.to.insert(t, r);
         r
+    }
+    /// A sum less what a condition of it chooses, where all that it is made of is in memory still: the place in a ring, which MIR works out from there. One of the words may have been counted
+    /// on since the machine or MIR read it.
+    fn ring(&mut self, t: usize) -> Option<usize> {
+        let log = self.mem?;
+        if !matches!(self.a.ns[t], Node::Bin(Op::Sub, ..)) || !chooses(self.a, t, 4) { return None; }
+        let (mut todo, mut seen, mut of) = (vec![t], std::collections::BTreeSet::new(), vec![]);
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue; }
+            match self.a.ns[x] { Node::Const(_) => {} Node::Bin(_, y, z) => todo.extend([z, y]), _ => of.push(x) }
+        }
+        if of.len() > 4 || seen.len() > 24 { return None; }
+        let mut new: Vec<(usize, u64)> = vec![];
+        for x in of {
+            if self.old(x).is_some() { continue; }
+            if self.kept(x, log).is_some_and(|k| k.1 == 8) { new.push((x, 0)); continue; }
+            let Node::Load(8, at) = self.a.ns[x] else { return None };
+            self.near(at)?;
+            let mut a = Arena { ns: self.a.ns.clone() };
+            let r = x86::ef_logs::read(&mut a, self.fs, log, at, 8)?;
+            let Node::Bin(Op::Add, y, c) = a.ns[r] else { return None };
+            let Node::Const(c) = a.ns[c] else { return None };
+            if y != x { return None; }
+            new.push((x, c));
+        }
+        for (x, c) in new {
+            let v = intern(&mut self.b, Node::Var(V_CUT + self.nv));
+            self.nv += 1;
+            let v = if c == 0 { v } else { x86::tv_term::bin_c(&mut self.b, Op::Add, v, c.wrapping_neg(), 8) };
+            self.to.insert(x, v);
+        }
+        let r = self.old(t)?;
+        let r = x86::tv_mx::simp(&mut self.b, &vec![], r, 16);
+        self.to.insert(t, r);
+        Some(r)
     }
     /// A sum of up to four, of which one at least is still at its place in memory, and the others get names of their own.
     fn sum(&mut self, t: usize) -> Option<usize> {
