@@ -716,10 +716,9 @@ proof fn lemma_walk_moved(
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
         lemma_unprotect_moved(b, keys, a, kp, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_walk_moved(d, off + n, keys, a, u.1, u.2, largest, nn, now, pto);
-            }
+        let n = quic::protect::walk_step(d.skip(off as int), u.0).1;
+        if !(n == 0 || off + n > d.len()) {
+            lemma_walk_moved(d, off + n, keys, a, u.1, u.2, largest, nn, now, pto);
         }
     }
 }
