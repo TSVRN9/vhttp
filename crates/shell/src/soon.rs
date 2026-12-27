@@ -17,7 +17,7 @@ use crate::heard_step::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::moves::*;
-use crate::shut_owes::close_seen;
+use crate::shut_owes::end_shown;
 use crate::named::{lemma_later, later};
 use crate::owed::*;
 use crate::strip::*;
@@ -801,7 +801,7 @@ proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         reveal(owing);
         reveal(owed_at);
     }
-    if close_seen(v.slots[c].q.h3s.conn) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) {
+    if end_shown(v.slots[c].q.h3s.conn) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) {
         assert(over_all(t.r, h) && woven_at_ok(t) && server_ok_run(h, cfg, t.run, t.units)) by {
             reveal(told_ok);
         }
