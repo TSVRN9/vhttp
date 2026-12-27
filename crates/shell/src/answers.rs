@@ -36,7 +36,7 @@ use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation}
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::drawn::{draws_of, lemma_token_given, token_given};
+use quictls::drawn::{draws_of, token_given};
 
 verus! {
 
