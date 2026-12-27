@@ -116,6 +116,14 @@ pub open spec fn echoes_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         #[trigger] owes_echo(h, a, n, y) ==> !may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at]))
 }
 
+/// The handshake is complete, a record is left and a full datagram may go to `x`.
+#[verifier::opaque]
+pub open spec fn may_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    &&& hs_complete(h, cfg, l, a)
+    &&& tracked(h, cfg, l, a) < MAX_RECORDS
+    &&& room_on(h, cfg, l, a, x)
+}
+
 /// At the wait of unit `k`, by the history as it was then: a challenge of the acts `a` not answered is one of the slot's, on the path of
 /// its address.
 #[verifier::spinoff_prover]
@@ -271,9 +279,7 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         ({
             let j = led_of(run, units, k).0.who[c];
             let (g, a) = (run[k].hist, whole_of(run, units, k)[j]);
-            &&& hs_complete(g, cfg, ls[j], a)
-            &&& tracked(g, cfg, ls[j], a) < MAX_RECORDS
-            &&& room_on(g, cfg, ls[j], a, x)
+            &&& may_answer(g, cfg, ls[j], a, x)
         }),
     ensures
         run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,
@@ -313,6 +319,10 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (r2, u2) = cut(run, units, k);
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
     lemma_echo_path(run[k].hist, cfg, ls, r2, u2, k, c, x, n, y);
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    assert(may_answer(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], x)) by {
+        reveal(may_answer);
+    }
     lemma_echo_gone_wait(h, cfg, run, units, ls, k, c, x, until);
     lemma_queued_at_wait(h, cfg, run, units, k, c, x, n, y);
     let p = choose|p: quic::datagram::PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x && to_echo(s.q.h3s.conn, p, y);
@@ -334,8 +344,7 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         ({
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
-            &&& room_on(h, cfg, ls[j], a, x)
-            &&& tracked(h, cfg, ls[j], a) < MAX_RECORDS
+            &&& may_answer(h, cfg, ls[j], a, x)
         }),
     ensures
         ({
@@ -349,7 +358,9 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
     let j = w.who[c];
     let (l, a, r) = (ls[j], fs[j], s.q.h3s.conn.ld);
+    reveal(may_answer);
     lemma_view_weighs(h, cfg, ls, run, units, k, c, x);
+    lemma_view_in(h, cfg, run, units, k);
     lemma_met_upto(h, cfg, ls, run, units, k, j, x);
     assert(r.now_state().v.burst_sent <= burst_most(h, a)) by {
         reveal(view_met);
@@ -379,15 +390,16 @@ proof fn lemma_echoes_gone_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         ({
             let j = led_of(run, units, k).0.who[c];
             let a = whole_of(run, units, k)[j];
-            &&& hs_complete(h, cfg, ls[j], a)
-            &&& room_on(h, cfg, ls[j], a, x)
-            &&& tracked(h, cfg, ls[j], a) < MAX_RECORDS
+            &&& may_answer(h, cfg, ls[j], a, x)
         }),
     ensures
         run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,
 {
     hide(server_ok_run);
     let q = run[k].slots[c].q;
+    assert(hs_complete(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]])) by {
+        reveal(may_answer);
+    }
     crate::home_road::lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     crate::home_road::lemma_view_road(h, cfg, ls, run, units, k, c, x);
     crate::home_road::lemma_slot_inv(q);
