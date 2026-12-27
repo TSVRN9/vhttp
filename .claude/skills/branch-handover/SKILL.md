@@ -80,6 +80,8 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
   Where nothing may be deleted, `mv` the logs of a judged run to /dev/shm, but not beside a Verus run, which needs that memory.
 - `rlreplay: ... Z3 exited -9` is the kernel short of memory (`dmesg | grep -i killed`), not a failing fn: something else ran beside quic's Verus. The script would answer with four whole Verus
   runs; the kept logs, replayed alone, take half an hour.
+- Compile the whole crate with its ghost code before the seeds: in `crates/CRATE`, `cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify --no-cheating`, five minutes for shell. Two seed runs of shell stopped at such an
+  error (an argument more, a lemma no longer `pub`) in a file neither dev.sh's targets nor `cargo check` had read.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
