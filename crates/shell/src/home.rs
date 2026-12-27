@@ -104,7 +104,7 @@ proof fn lemma_home_last(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     lemma_home_push(h, a.drop_last(), a.last(), x);
 }
 
-proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
+pub proof fn lemma_home_since(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr)
     requires
         homebody(h, a, x),
     ensures

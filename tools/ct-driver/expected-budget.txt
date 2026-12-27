@@ -712,6 +712,7 @@ none quic::recovery::state::Recovery::under_used_b Unsupported
 none quic::recovery::state::Recovery::window_room Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::on_discard Unsupported
 none quic::recovery::state::backlog::<impl quic::recovery::state::Recovery>::push_batch Unsupported
+none quic::recovery::state::helpers::bases_of Unresolved
 none quic::recovery::state::helpers::find_slot Unresolved
 none quic::recovery::state::helpers::pc_all Unresolved
 none quic::recovery::state::ops::<impl quic::recovery::state::Recovery>::ack_only_clear Unsupported
