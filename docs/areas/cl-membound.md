@@ -27,7 +27,7 @@ Offered: ae1d8481, which prepush.sh passes whole (five seeds).
 | Part | Cap | Main terms |
 |---|---|---|
 | QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
-| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,559; 8 peer uni streams at 20,816 |
+| h3 (`mem_h3`) | 4,122,560 | 100 request streams at 39,559; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
 | the glue's pending queue | 1,048,576 | responses not yet written to the transport |
 | TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |
@@ -46,6 +46,7 @@ Offered: ae1d8481, which prepush.sh passes whole (five seeds).
 | The transport parameters' parser lives only while a ClientHello may come, when there are no streams, so it is counted in their share (`lemma_mem_early`). A handshake that failed inside a ClientHello kept the parser until the connection was dropped; it is now freed at the failure | 532,540 | 0 | no |
 | The certificate names' trie is copied once into a buffer of its exact size (`Trie::fit`) | 12,582,936 | 6,291,468 | no |
 | Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 13,774,848 (with the row above) | no |
+| Each batch of lost packets keeps the RTT estimate of each of the 16 paths (128 KiB; RFC 9002 §7.6.2 judges a loss by the estimates it was found with). Paid from the caps' slack: `mem_h3` at its sum, the glue's queue 0xF_D000 (`H3S_PIECE_CAP`, so what a response may be, as before) | 13,774,848 | 13,774,848 | no |
 
 ## Back-pressure for headers: the obstacle
 

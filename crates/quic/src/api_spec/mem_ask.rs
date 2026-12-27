@@ -450,7 +450,7 @@ pub open spec fn m_route_remove() -> nat {
 
 // ---- H3ServerApi ----
 
-/// `flush`: each of at most `H3S_PENDING_CAP` = 104 pieces written, `H3S_PENDING_BYTES` = 1 MiB in all.
+/// `flush`: each of at most `H3S_PENDING_CAP` = 104 pieces written, `H3S_PENDING_BYTES`, under 1 MiB, in all.
 pub open spec fn m_h3s_flush() -> nat {
     104 * (m_c_write(0) + 4 * m_c_small()) + 4 * 0x10_0000 + 0x1000
 }

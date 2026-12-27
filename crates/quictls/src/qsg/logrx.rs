@@ -1373,6 +1373,47 @@ proof fn lemma_rx_bad(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
     b
 }
 
+/// The frames of the packets processed, in the connection and in the log.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_frames(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, c0: SpecConn, c1: SpecConn, d: Seq<u8>, gn: nat, path: PathId, len: usize,
+    ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, took: Seq<bool>)
+    requires
+        conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+        c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
+    ensures
+        conn_rx_run(c0, c1, got_frames(got_run(top, cfg, tp, a, d, gn, ps, took), a.len() as int)),
+{
+    hide(conn_step_on_datagram);
+    lemma_rx_run_took(c0, c1, path, len, ps, e, now, rand, took);
+    lemma_run_frames(top, cfg, tp, a, d, gn, ps, took);
+}
+
+/// Why the connection closed in that call: a packet it processed, or the one refused.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_why(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>, took: Seq<bool>)
+    requires
+        conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+        c0.v_phase_spec() is Open,
+        c1.v_phase_spec() is Closing,
+        c1.v_dgram_in(c0, ps, took, e),
+        quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
+        ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
+            && quic::conn::first_fits(c0, len, (e->0).1),
+    ensures
+        c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
+        ({
+            let code = c1.v_close_spec()->Some_0.1;
+            ||| quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code)
+            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
+        }),
+{
+    hide(conn_step_on_datagram);
+    lemma_dgram_wordless(c0, c1, path, len, ps, e, now, rand);
+    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
+    lemma_unfold_v_closed_for(c1, c0, ps, took, e, c1.v_close_spec()->Some_0.1);
+    reveal(quic::conn::conn_marked);
+}
+
 /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -1415,25 +1456,16 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     lemma_rx_same(top, v, ks, d, ps, e, c1, path, len, now, rand, took, g);
     lemma_gots_none(a, g, d);
     lemma_dgram_ran(top, v, c1, d, path, len, ps, took, e, now, rand);
-    assert(conn_rx_run(c0, c1, got_frames(g, a.len() as int))) by {
-        lemma_rx_run_took(c0, c1, path, len, ps, e, now, rand, took);
-        lemma_run_frames(top, cfg, tp, a, d, gn, ps, took);
-        reveal(conn_rx_run);
-    }
+    lemma_rx_frames(top, cfg, tp, a, c0, c1, d, gn, path, len, ps, e, now, rand, took);
     lemma_rx_first(v, d, ps, e, c1, path, len, now, rand, top, took, g);
     if c1.v_phase_spec() is Closing {
-        lemma_dgram_wordless(c0, c1, path, len, ps, e, now, rand);
-        lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
         let code = c1.v_close_spec()->Some_0.1;
-        lemma_unfold_v_closed_for(c1, c0, ps, took, e, code);
+        lemma_shut_why(c0, c1, path, len, ps, e, now, rand, took);
         if quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code) {
             lemma_rx_framed(v, d, ps, c1, top, took, g, code);
             lemma_enters_gots(c0, c1, path, len, now, rand, d, gn, ps, e, took, a, g);
             g
         } else {
-            assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
-                reveal(quic::conn::conn_marked);
-            }
             assert(none_refused(g)) by {
                 reveal(taken_same);
             }
