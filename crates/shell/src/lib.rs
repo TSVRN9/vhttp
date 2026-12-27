@@ -381,6 +381,8 @@ pub mod over_why;
 pub mod opened_from;
 #[cfg(verus_keep_ghost)]
 pub mod no_id;
+#[cfg(verus_keep_ghost)]
+pub mod stayed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod room_told;
