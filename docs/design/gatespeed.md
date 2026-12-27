@@ -85,3 +85,42 @@ quic and shell the same way, the generator `tools/sc_conn_view.py` with them (it
 | shell | 2023 / 1380 s | 3954 s | 6,897,758 `UnitsG::finish` |
 
 This conflicts with open branches only where they edit the attribute's own line or a neighbour of it.
+
+## What is left, and how far this goes
+
+### Not 100x
+
+A merge that changed a crate's text must run that crate's front end and put its new queries to Z3. One module of quic alone takes about 62 s
+of wall before and beside its queries, and shell as a whole is minutes of front end. A merge of 75 minutes would have to end in 45 s.
+Only a merge that changed nothing a run reads can be that fast (a skip by `tools/incr/cratekey.py`'s key). The changes above are under
+2x on one machine. More machines can give more, as below; that is an estimate, not a measurement.
+
+### Shards by module across machines (plan, not built)
+
+`cargo verus focus -- --verify-only-module A --verify-only-module B ..` sends Z3 the text the whole run sends for A and B
+(docs/design/incremental-verification.md), under any seed. So a crate's gate can be cut into K sets of modules, each run with its five
+seeds on its own machine, and the rows of all K judged by `tools/rlseeds.py` as one run. What it needs:
+
+- the module list from the sources, which `scripts/textgate.sh` already pins, and a check that the K sets are exactly that list: a module
+  left out would be unverified and nothing else would say so;
+- one shard that runs without `--no-lifetime`, for the borrow check;
+- a way for the merge to start K cloud sessions and collect their JSON (a branch each), which is the coordinator's to decide.
+
+Estimate from this machine's numbers, K = 8 machines of 4 cores: shell's five seeds in about 10 minutes instead of 66. The floor is the
+front end of one shard, and the longest module (`server`, about 100 CPU s per seed).
+
+### A crate split of shell (not proposed)
+
+`critic/` (33k of shell's 183k lines, the `*_rejects` lemmas) takes 14% of shell's verify CPU. As a crate of its own it would be skipped
+when nothing it reads changed, but it reads shell's statement, so any change to shell's declarations still re-runs both. It saves only on a
+change confined to `critic/`. It conflicts with every open branch. `server`, `units_g` and the run proofs are one knot of specs. So no split
+is worth its conflicts now; measured shares above are from one seed-0 run.
+
+### Other things tried or seen
+
+- `crypto` without its cheap attributes got slower (132 to 207 CPU s of verify, `ecdsa` 7 to 55 s) and broke
+  `ecdsa::lemma_mont_consts_n`: left as it was. `h3`, `tls`, `ctmir` and `loader` were not tried (each under 2.5 minutes).
+- A merge of others' work can push a fn over its cap in a shared solver that was well under it before:
+  `roads::lemma_road_all`, 242k to 12M, after `phase-srv-int` changed what its module reads. It is spun off again. Expect this: give
+  such a fn its own solver, or split it.
+- Verus uses 3 threads on 4 cores (`--num-threads`); not measured with 4.
