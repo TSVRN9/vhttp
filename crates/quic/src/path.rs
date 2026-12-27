@@ -2410,6 +2410,7 @@ impl Paths {
             final(self).path(id) == (SpecPath {
                 peer_used: Some(d@),
                 peer_dcids: old(self).path(id).peer_dcids.push(d@),
+                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Used(d@)),
                 ..old(self).path(id)
             }),
     {
@@ -2420,9 +2421,10 @@ impl Paths {
         }
         self.paths.at_mut(i).peer_used = Some(exact_copy(d));
         self.paths.at_mut(i).peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
+        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Used(d@)));
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
-            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Used(d@));
             Paths::lemma_set(a, *self, i as int);
         }
     }

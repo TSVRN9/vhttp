@@ -1,6 +1,7 @@
 //! Under which connection ID each packet of a life goes (`master::sent_allowed`; RFC 9000 §5.1.2, §7.2, §19.16): one the client gave; and,
 //! but in a datagram that only closes, one neither we nor the client has retired by then, so a RETIRE_CONNECTION_ID in the packet is for
-//! another number. From quic's `rfc_dcids::lemma_sent_under`. docs/areas/cl-actok.md.
+//! another number; and to another address than before only where the client's packets lead there (`one_road.rs`). From quic's
+//! `rfc_dcids::lemma_sent_under`. docs/areas/cl-actok.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -9,11 +10,12 @@ use crate::came::*;
 use crate::credit::{bare, lemma_in_log, lemma_out_log};
 use crate::frame_ends::lemma_seqs;
 use crate::gens::{chain_acts, lemma_chain_is};
-use crate::exact::lives_are;
+use crate::exact::{led_of, lives_are};
 use crate::heard::*;
 use crate::heard_step::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::one_road::*;
 use crate::outs::*;
 use crate::phases::{keys_ok, kp_rested, slots_installed};
 use crate::recovered::chain_of;
@@ -59,14 +61,14 @@ pub open spec fn packet_under(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket, closes:
 }
 
 #[verifier::opaque]
-pub open spec fn dgram_under(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    forall|j: int| 0 <= j < ps.len() ==> packet_under(h, a, #[trigger] ps[j], only_closes(ps))
+pub open spec fn dgram_under(h: Seq<Ev>, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(h, a, to, ps[j].dcid))
 }
 
 /// Of every datagram of the life.
 #[verifier::opaque]
 pub open spec fn dgrams_under(h: Seq<Ev>, l: Life) -> bool {
-    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_under(h, l.acts.take(n), ps))
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { at, ps, .. } ==> dgram_under(h, l.acts.take(n), ev_peer(h[at]), ps))
 }
 
 // =====================================================================================================================
@@ -237,15 +239,18 @@ proof fn lemma_rx_there(l: Seq<RxPkt>, i: int, x: int) -> (k: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_dgram_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecSlot, o: SpecQuicServer, q: SpecQuicServer, p: PathId)
+proof fn lemma_dgram_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecSlot, o: SpecQuicServer, q: SpecQuicServer, p: PathId,
+    owner: Map<int, int>, j0: int, n0: int)
     requires
         stood(h, cfg, l, n, s, o, q, p),
         l.acts[n] is Sent,
         rest_ok(o),
         all_came(h, cfg, l),
         0 <= n < l.acts.len(),
+        crate::amps::amp_told(h, owner, j0, n0, l.acts.take(n).push(l.acts[n]), q, s.addrs),
+        quic::api_spec::conn_fed::trs_lawful(q.h3s.conn),
     ensures
-        dgram_under(h, l.acts.take(n), l.acts[n]->Sent_ps),
+        dgram_under(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps),
 {
     let (a, at, ps) = (l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps);
     let l0 = Life { acts: a, ..l };
@@ -268,12 +273,18 @@ proof fn lemma_dgram_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: Spec
     lemma_out_log(h, a, o.h3s.conn.out_log);
     lemma_unfold_v_out_log(c);
     lemma_unfold_v_out_log(v);
-    assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, a, #[trigger] ps[j], only_closes(ps)) by {
+    assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(
+        h,
+        a,
+        ev_peer(h[at]),
+        ps[j].dcid,
+    )) by {
         lemma_poll_under(c, v, now, d, j);
         lemma_theirs_acts(h, a, v, ps[j].dcid);
         if v.v_phase_spec() is Open {
             let x = choose|x: u64| #[trigger] unretired(v, x, ps[j].dcid);
             lemma_held(h, a, v, o.h3s.conn.out_log, d, j, x);
+            lemma_road_let(h, owner, j0, n0, a, l.acts[n], q, s.addrs, d, j);
         }
     }
     reveal(dgram_under);
@@ -342,7 +353,7 @@ proof fn lemma_under_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ls[j].acts[n] is Sent,
         all_came(h, cfg, ls[j]),
     ensures
-        dgram_under(h, ls[j].acts.take(n), ls[j].acts[n]->Sent_ps),
+        dgram_under(h, ls[j].acts.take(n), ev_peer(h[ls[j].acts[n]->Sent_at]), ls[j].acts[n]->Sent_ps),
 {
     hide(server_ok_run);
     let (k, i) = lemma_sent_in(h, cfg, run, units, ls, j, n);
@@ -355,7 +366,8 @@ proof fn lemma_under_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_led_there(h, cfg, run, units, k, c);
     assert(kp_rested(run[k].slots[c].q));
     lemma_chain_rest(run[k], c, now, run[k + 1], chain, paths, i);
-    lemma_dgram_under(h, cfg, ls[j], n, s, o, q, p);
+    crate::asks::lemma_amp_after(h, cfg, run, units, ls[j], j, n, k, i);
+    lemma_dgram_under(h, cfg, ls[j], n, s, o, q, p, led_of(run, units, k).0.owner, j, run[k].hist.len() as int);
 }
 
 /// Of the lives of a run, each datagram.
@@ -375,7 +387,7 @@ pub proof fn lemma_dgrams_under(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     assert(run_ok(h, cfg, run, units) && keys_ok(run)) by {
         reveal(server_ok_run);
     }
-    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_under(h, l.acts.take(n), ps)) by {
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { at, ps, .. } ==> dgram_under(h, l.acts.take(n), ev_peer(h[at]), ps)) by {
         if l.acts[n] is Sent {
             lemma_under_at(h, cfg, run, units, ls, j, n);
         }
@@ -393,19 +405,25 @@ pub proof fn lemma_under_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         dgrams_under(h, m),
 {
     reveal(dgrams_under);
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> dgram_under(h, m.acts.take(i), ps)) by {
-        if let Act::Sent { ps, .. } = m.acts[i] {
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, ps, .. } ==> dgram_under(h, m.acts.take(i), ev_peer(h[at]), ps)) by {
+        if let Act::Sent { at, ps, .. } = m.acts[i] {
             let n = lemma_at(l, m, i);
             assert(l.acts[n] == m.acts[i]);
             let (a, b) = (l.acts.take(n), m.acts.take(i));
-            assert(dgram_under(h, a, ps));
+            assert(dgram_under(h, a, ev_peer(h[at]), ps));
             lemma_folds(h, cfg, l, m, a, b);
             reveal(dgram_under);
-            assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, b, #[trigger] ps[j], only_closes(ps)) by {
+            assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, b, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(
+                h,
+                b,
+                ev_peer(h[at]),
+                ps[j].dcid,
+            )) by {
                 assert(packet_under(h, a, ps[j], only_closes(ps)));
                 if !only_closes(ps) {
                     let s = choose|s: u64| #[trigger] held_id(h, a, ps[j], s);
                     assert(held_id(h, b, ps[j], s));
+                    lemma_road_strip(h, a, b, ev_peer(h[at]), ps[j].dcid);
                 }
             }
         }
@@ -421,9 +439,10 @@ pub proof fn lemma_under_packet(h: Seq<Ev>, l: Life, n: int, j: int)
         0 <= j < l.acts[n]->Sent_ps.len(),
     ensures
         packet_under(h, l.acts.take(n), l.acts[n]->Sent_ps[j], only_closes(l.acts[n]->Sent_ps)),
+        only_closes(l.acts[n]->Sent_ps) || road_let(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps[j].dcid),
 {
     reveal(dgrams_under);
-    assert(dgram_under(h, l.acts.take(n), l.acts[n]->Sent_ps));
+    assert(dgram_under(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps));
     reveal(dgram_under);
 }
 

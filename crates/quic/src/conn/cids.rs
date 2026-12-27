@@ -1057,7 +1057,8 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_calm(*old(self), *final(self)),
+            crate::api_spec::path_heard::used_on(old(self).paths, final(self).paths, path, dcid@),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1069,12 +1070,12 @@ impl Connection {
         self.paths.set_peer_used(path, dcid);
         proof {
             assert forall|q: PathId| #[trigger] s0.paths.has(q) implies self.paths.has(q)
-                && self.paths.amp_trace(q) == s0.paths.amp_trace(q) by {
+                && (q != path ==> self.paths.amp_trace(q) == s0.paths.amp_trace(q)) by {
                 if q != path {
                     assert(self.paths.path(q) == s0.paths.path(q));
                 }
             }
-            self.lemma_grew_same(s0);
+            assert(self.paths.amp_trace(path).drop_last() =~= s0.paths.amp_trace(path));
             self.lemma_path_edit(s0, path);
             assert(super::hist::hist_kept(s0.paths, self.paths)) by {
                 assert forall|x: Seq<u8>| #[trigger] s0.paths.path(path).peer_dcids.contains(x) implies self.paths.path(path).peer_dcids.contains(x) by {
@@ -1097,7 +1098,7 @@ impl Connection {
         let ghost s1 = *self;
         self.repair_pairs(path, Tracked(bud));
         proof {
-            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s1.paths, self.paths);
+            crate::api_spec::path_heard::lemma_used_then(s0.paths, s1.paths, self.paths, path, dcid@);
             self.lemma_grew_trans(s1, s0);
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
                 assert(s0.paths.has(q));

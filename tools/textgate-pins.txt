@@ -1407,6 +1407,8 @@ mod crates/shell/src/lib.rs pub placed ;
 mod crates/shell/src/lib.rs pub whole_heard ;
 mod crates/shell/src/lib.rs pub stand ;
 mod crates/shell/src/lib.rs pub sent_ids ;
+mod crates/shell/src/lib.rs pub went ;
+mod crates/shell/src/lib.rs pub one_road ;
 mod crates/shell/src/lib.rs pub sent_known ;
 mod crates/shell/src/lib.rs pub sent_shut ;
 mod crates/shell/src/lib.rs pub sent_from ;

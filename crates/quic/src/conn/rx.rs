@@ -3314,6 +3314,7 @@ impl Connection {
             cx.path == path,
             cx.packets[i].kind == k,
             cx.packets[i].pn == pn,
+            cx.packets[i].dcid == dcid@,
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path),
@@ -3447,8 +3448,7 @@ impl Connection {
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
-            Connection::lemma_still_quiet(s1, s2, path, 0);
-            Connection::lemma_after_still(*old(self), s1, s2, ev, cx, i);
+            Connection::lemma_after_used(*old(self), s1, s2, ev, cx, i);
             assert(paths_took(old(self).paths, s1.paths, old(self).hs_path, path, Seq::empty()));
             Connection::lemma_quiet_took(s1, s2, path, SpecFrame::Ping);
             lemma_took_cat(old(self).paths, s1.paths, s2.paths, old(self).hs_path, path, Seq::empty(), Seq::empty());
@@ -3485,6 +3485,7 @@ impl Connection {
             cx.path == path,
             cx.packets[i].kind == k,
             cx.packets[i].pn == pn,
+            cx.packets[i].dcid == dcid@,
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path),
@@ -3548,7 +3549,7 @@ impl Connection {
                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
                     Connection::lemma_calm_parts(s2, *self, path, 0);
                     crate::api_spec::path_heard::lemma_heard_step(s2.paths, self.paths, Seq::empty(), old(self).hs_path, cx, crate::api_spec::path_heard::PathWhy::Packet, 0, 0);
-                    crate::api_spec::path_by::lemma_by_step(s2.paths, self.paths, old(self).hs_path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand, cx.packets[i], ISet::empty());
+                    crate::api_spec::path_by::lemma_by_step(s2.paths, self.paths, old(self).hs_path, crate::api_spec::path_heard::PathWhy::Packet, cx.now, cx.rand, cx.packets[i], iset![cx.packets[i]]);
                     Connection::lemma_after_moved(*old(self), s2, *self, ev, cx, i);
                     Connection::lemma_proved_on(s2, *self);
                     self.lemma_grew_trans(s2, *old(self));

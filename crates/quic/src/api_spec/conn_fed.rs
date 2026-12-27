@@ -34,20 +34,27 @@ pub open spec fn answers(x: RxPkt, d: Seq<u8>) -> bool {
     x.p.frames.contains(SpecFrame::PathResponse(d))
 }
 
-/// If event `e` validates path `q`, a packet of `l` did.
+/// `x` came on path `q` under the ID `d` of ours.
+pub open spec fn came_under(x: RxPkt, q: PathId, d: Seq<u8>) -> bool {
+    x.path == q && x.p.dcid == d
+}
+
+/// If event `e` validates path `q`, a packet of `l` did; if it is an ID used there, a packet of `l` came there under it.
 pub open spec fn backed(l: Seq<RxPkt>, q: PathId, e: AmpEv) -> bool {
     match e {
         AmpEv::Validated => exists|k: int| 0 <= k < l.len() && #[trigger] hs_on(l[k], q),
         AmpEv::Answered(x) => exists|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], x@),
+        AmpEv::Used(x) => exists|k: int| 0 <= k < l.len() && #[trigger] came_under(l[k], q, x),
         _ => true,
     }
 }
 
-/// From `a` to `b` nothing was sent; at most `n` bytes were received, on `path`; every packet logged came there; each validation is by a
+/// From `a` to `b` nothing was sent (nor logged as sent); at most `n` bytes were received, on `path`; every packet logged came there; each validation is by a
 /// packet logged; no other path is new; no path held is given up, and `path` is held if a packet was logged or it is new (`path_held`).
 #[verifier::opaque]
 pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
     &&& (b.rs is Some) == (a.rs is Some)
+    &&& b.out_log == a.out_log
     &&& a.rx_log.len() <= b.rx_log.len() && b.rx_log.take(a.rx_log.len() as int) == a.rx_log
     &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path)
     &&& forall|i: PathId| #[trigger] b.paths.paths.ever(i) ==> a.paths.paths.ever(i) || path == Some(i)
@@ -92,6 +99,10 @@ pub proof fn lemma_backed_skip(l: Seq<RxPkt>, n: int, q: PathId, e: AmpEv)
             let k = choose|k: int| 0 <= k < m.len() && #[trigger] answers(m[k], x@);
             assert(answers(l[n + k], x@));
         },
+        AmpEv::Used(x) => {
+            let k = choose|k: int| 0 <= k < m.len() && #[trigger] came_under(m[k], q, x);
+            assert(came_under(l[n + k], q, x));
+        },
         _ => {},
     }
 }
@@ -116,6 +127,10 @@ pub proof fn lemma_backed_more(l: Seq<RxPkt>, m: Seq<RxPkt>, q: PathId, e: AmpEv
             let k = choose|k: int| 0 <= k < l.len() && #[trigger] answers(l[k], x@);
             assert(answers(m[k], x@));
         },
+        AmpEv::Used(x) => {
+            let k = choose|k: int| 0 <= k < l.len() && #[trigger] came_under(l[k], q, x);
+            assert(came_under(m[k], q, x));
+        },
         _ => {},
     }
 }
@@ -124,6 +139,7 @@ pub proof fn lemma_backed_more(l: Seq<RxPkt>, m: Seq<RxPkt>, q: PathId, e: AmpEv
 pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
     requires
         (b.rs is Some) == (a.rs is Some),
+        b.out_log == a.out_log,
         b.rx_log == a.rx_log,
         b.paths.paths == a.paths.paths,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
@@ -362,6 +378,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     hs: PathId, cx: crate::conn::RxCx)
     requires
         (b.rs is Some) == (a.rs is Some),
+        b.out_log == a.out_log,
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
         paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
         cx.len == len as nat,
@@ -385,12 +402,16 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         reveal(paths_heard);
         let e = tr(q, i)[m];
         assert(path_ev_ok(e, i, evs, hs, cx));
-        if e is Validated || e is Answered {
+        if e is Validated || e is Answered || e is Used {
             let k = crate::rfc_conn::lemma_validated_by(a, b, cx.path, len, now, cx.packets, error, took, i, m);
             let s = lb.skip(la.len() as int);
             let z = k - la.len();
             assert(s[z] == lb[k] && lb[k].path == cx.path);
-            assert(hs_on(s[z], i) || (e matches AmpEv::Answered(x) && answers(s[z], x@)));
+            match e {
+                AmpEv::Answered(x) => assert(answers(s[z], x@)),
+                AmpEv::Used(x) => assert(came_under(s[z], i, x)),
+                _ => assert(hs_on(s[z], i)),
+            }
         }
     }
     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
@@ -455,9 +476,12 @@ pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagra
     }
 }
 
-/// One poll's step: nothing was received, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
+/// One poll's step: nothing was received, what went is in the log, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
 pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
-    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
+    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && b.out_log == (match r {
+        Some(d) => a.out_log.push(d),
+        None => a.out_log,
+    }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
         && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
@@ -468,6 +492,8 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
         conn_polled(a, b, r, b.now),
 {
     reveal(close_polled);
+    super::conn_vocab::unfold::lemma_unfold_v_out_log(a);
+    super::conn_vocab::unfold::lemma_unfold_v_out_log(b);
     if let Some(d) = r {
         let n = out_datagram_len(d);
         super::conn_vocab::unfold::lemma_unfold_v_close_sent(b, a, n);

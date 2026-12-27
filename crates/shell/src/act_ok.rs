@@ -30,6 +30,7 @@ use crate::credit_open::*;
 #[allow(unused_imports)]
 use crate::close_said::*;
 use crate::ids_count::*;
+use crate::one_road::road_let;
 use crate::sent_ids::*;
 #[allow(unused_imports)]
 use crate::sent_shut::*;
@@ -119,15 +120,11 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     }
 }
 
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved (carryover mm-id-chain).
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-resent-acked).
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    // the second half of `cid_for`
-    &&& (forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose) || (forall|n: int, y: Addr|
-        0 <= n < a.len() && #[trigger] sent_with(h, a[n], p.dcid, y) ==> y == to || p.dcid.len() == 0 || same_id(h, a, to, y)
-        || twice_given(h, a, p.dcid))
-    &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
+    forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
         h,
         cfg,
         l,
@@ -421,7 +418,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
-    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps))
+    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps)) && (only_closes(ps) || road_let(h, a, to, p.dcid))
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, to, #[trigger] p.frames[i])
 }
@@ -622,6 +619,7 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     } else {
         let s = choose|s: u64| #[trigger] held_id(h, a, p, s);
         assert(is_seq(g, a, s, p.dcid));
+        reveal(road_let);
         if !retires_other(h, a, p) {
             let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) && is_seq(g, a, q, p.dcid));
             let q = p.frames[i]->RetireConnectionId_0;

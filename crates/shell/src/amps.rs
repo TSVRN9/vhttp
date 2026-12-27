@@ -110,6 +110,15 @@ pub open spec fn hs_from(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to)
 }
 
+/// `x` is a packet that came from `to` under the ID `d` of ours.
+pub open spec fn is_under(h: Seq<Ev>, x: Act, d: Seq<u8>, to: Addr) -> bool {
+    x matches Act::Opened { at, p, .. } && p.dcid == d && ev_peer(h[at]) == to
+}
+
+pub open spec fn used_by(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    exists|i: int| 0 <= i < a.len() && is_under(h, #[trigger] a[i], d, to)
+}
+
 /// A PATH_CHALLENGE with the data `d` went to `to`.
 pub open spec fn asked_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
     exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).peer == to && frames_out(h, a)[i].f == SpecFrame::PathChallenge(d)
@@ -147,10 +156,15 @@ proof fn lemma_more_acts(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
         a.is_prefix_of(b),
     ensures
         hs_from(h, a, to) ==> hs_from(h, b, to),
+        forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) ==> used_by(h, b, d, to),
         forall|d: Seq<u8>| #[trigger] asked_to(h, a, d, to) ==> asked_to(h, b, d, to),
 {
     if hs_from(h, a, to) {
         let i = choose|i: int| 0 <= i < a.len() && is_hs_from(h, #[trigger] a[i], to);
+        assert(b[i] == a[i]);
+    }
+    assert forall|d: Seq<u8>| #[trigger] used_by(h, a, d, to) implies used_by(h, b, d, to) by {
+        let i = choose|i: int| 0 <= i < a.len() && is_under(h, #[trigger] a[i], d, to);
         assert(b[i] == a[i]);
     }
     lemma_out_prefix(h, a, b);
@@ -217,9 +231,9 @@ pub open spec fn path_counts(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
     recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) <= sent_sum(t)
 }
 
-/// If `x` is a Handshake packet, one came from its path's address.
+/// `x` came from its path's address, under the ID it names; if it is a Handshake packet, one came from there.
 pub open spec fn rx_at(h: Seq<Ev>, a: Seq<Act>, x: RxPkt, m: Map<PathId, Addr>) -> bool {
-    x.p.kind is Handshake ==> m.contains_key(x.path) && hs_from(h, a, m[x.path])
+    m.contains_key(x.path) && used_by(h, a, x.p.dcid, m[x.path]) && (x.p.kind is Handshake ==> hs_from(h, a, m[x.path]))
 }
 
 /// Event `e` of path `p`: a validation is by a packet processed, a challenge went to the path's address.
@@ -266,6 +280,8 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& crate::asked_from::asks_by(h, a, c, m)
     // §9: the addresses it holds are where packets opened from
     &&& crate::opened_from::heard_from(h, a, c, m)
+    // §9.5: each datagram it sent went to the address of the path the log has it on
+    &&& crate::went::outs_went(h, a, c, m)
 }
 
 /// What a step that sends nothing asks of the acts it adds.
@@ -309,6 +325,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     crate::heard_again::lemma_again_fed(h, o, o2, j, n, n2, a, a2, c, c2, path, len);
     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
+    crate::went::lemma_went_fed(h, a, a2, c, c2, m, m2);
     assert forall|p: PathId| m.contains_key(p) implies m2.contains_key(p) && #[trigger] m[p] == m2[p] by {}
     assert forall|to: Addr| #[trigger] bytes_to(h, a2, to) == bytes_to(h, a, to) by {
         lemma_to_idle(h, a, a2, to);
@@ -550,6 +567,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         reveal(amp_told);
         crate::opened_from::lemma_from_sent(h, a, x, c, c2, m);
     }
+    assert(crate::went::outs_went(h, b, c2, m)) by {
+        reveal(amp_told);
+        crate::went::lemma_went_sent(h, a, x, c, c2, dg, m);
+    }
     reveal(amp_told);
     reveal(paths_sent);
     assert(c2.rs is Some) by {
@@ -787,9 +808,10 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
         assert(path == Some(y[k].path));
         assert(rx_pkts(q2.h3s.conn)[k] == y[k].p);
         let e = lemma_got_new(log, q2.log, k);
+        let i = lemma_got_act(q2.log, log.len() as int, q2.log.len() as int, at, r, k0, e);
+        assert(b[a.len() + i] == xs[i]);
+        assert(is_under(h, b[a.len() + i], y[k].p.dcid, m2[y[k].path]));
         if y[k].p.kind is Handshake {
-            let i = lemma_got_act(q2.log, log.len() as int, q2.log.len() as int, at, r, k0, e);
-            assert(b[a.len() + i] == xs[i]);
             assert(is_hs_from(h, b[a.len() + i], m2[y[k].path]));
         }
     }
@@ -1349,6 +1371,7 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     crate::heard_again::lemma_again_none(h, o, j, n, c0);
     crate::asked_from::lemma_asks_none(h, e, c0, m);
     crate::opened_from::lemma_from_none(h, c0, m);
+    crate::went::lemma_went_none(h, c0, m);
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {

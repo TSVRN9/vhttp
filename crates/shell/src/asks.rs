@@ -304,6 +304,63 @@ proof fn lemma_unit_asks(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: 
     paths[i]
 }
 
+/// What `amps.rs` tells of the connection after send `i` of a transmit unit.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_amp(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, o: Map<int, int>, j: int, a: Seq<Act>, i: int)
+    requires
+        sent_ok(old, c, now, new),
+        new.hist.is_prefix_of(h),
+        0 <= i < new.hist.len() - old.hist.len(),
+        crate::amps::amp_told(h, o, j, old.hist.len() as int, a, old.slots[c].q, old.slots[c].addrs),
+    ensures
+        ({
+            let (xs, q) = (chain_acts(old, c, now, new), chain_of(old, c, now, new).0[i + 1]);
+            crate::amps::amp_told(h, o, j, old.hist.len() as int, (a + xs.take(i)).push(xs[i]), q, old.slots[c].addrs) && trs_lawful(q.h3s.conn)
+        }),
+{
+    let (chain, paths) = lemma_chain_is(old, c, now, new);
+    let (s, z, v) = (old.slots[c], old.hist.len() as int, new.hist.len() - old.hist.len());
+    let gs = crate::sealed::unit_gens(old, c, now, new);
+    crate::amps::lemma_chain_amp(h, o, j, z, new.hist, s, now, paths, chain, v, a, gs, i);
+    assert(sent_at(new.hist, z, s, now, paths, chain, i));
+    assert(new.hist[z + i] == h[z + i]);
+    let xs = sent_acts(z, s.q, chain[i], i, gs);
+    crate::amps::lemma_sent_on(h, o, j, z, a + xs, chain[i], chain[i + 1], s.addrs, now, paths[i], z + i, gs[i]);
+    lemma_chain_acts(old, c, now, new, i);
+    let _ = quictls::qsg::feds::lemma_feds_transmit(chain[i], now, chain[i + 1], Some(paths[i]), ev_data(h[z + i]));
+}
+
+/// So after send `i` of unit `k`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_amp_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, j: int, n: int, k: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        sent_in(run, units, l, j, n, k, i),
+    ensures
+        ({
+            let (c, now) = (units[k]->Transmit_slot, units[k]->Transmit_now);
+            let q = chain_of(run[k], c, now, run[k + 1]).0[i + 1];
+            &&& crate::amps::amp_told(h, led_of(run, units, k).0.owner, j, run[k].hist.len() as int, l.acts.take(n).push(l.acts[n]), q, run[k].slots[c].addrs)
+            &&& trs_lawful(q.h3s.conn)
+        }),
+{
+    hide(server_ok_run);
+    reveal(sent_in);
+    let (c, now) = (units[k]->Transmit_slot, units[k]->Transmit_now);
+    let (old, new, w) = (run[k], run[k + 1], led_of(run, units, k).0);
+    crate::why_run::lemma_led_known(h, cfg, run, units, k);
+    assert(run_ok(h, cfg, run, units)) by {
+        reveal(server_ok_run);
+    }
+    crate::amps::lemma_amps_upto(h, cfg, run, units, k);
+    crate::taken::lemma_prefix(h, cfg, run, units, k + 1);
+    assert(unit_ok(old, units[k], new));
+    assert(crate::amps::slot_amp(h, old, w, c)) by {
+        reveal(crate::amps::amps_told);
+    }
+    lemma_unit_amp(h, old, c, now, new, w.owner, j, w.ls[j].acts, i);
+}
+
 /// Send `i` of unit `k`, by the state it left from.
 #[verifier::spinoff_prover]
 proof fn lemma_asks_let_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, j: int, n: int, k: int, i: int) -> (p: PathId)

@@ -24,6 +24,8 @@ pub mod stand;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod sent_ids;
+pub mod went;
+pub mod one_road;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod sent_known;

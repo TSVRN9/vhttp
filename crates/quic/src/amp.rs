@@ -26,6 +26,8 @@ pub enum AmpEv {
     Asked { data: [u8; 8], padded: bool, now: u64 },
     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
     Expired { now: u64, pto_us: u64 },
+    /// A packet processed came on the path under this connection ID of ours (§9.5).
+    Used(Seq<u8>),
 }
 
 pub open spec fn recv_sum(t: Seq<AmpEv>) -> nat

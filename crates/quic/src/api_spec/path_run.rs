@@ -79,7 +79,7 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
 /// The path after event `e`.
 pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
     match e {
-        AmpEv::Recv(_) | AmpEv::Sent(_) => v,
+        AmpEv::Recv(_) | AmpEv::Sent(_) | AmpEv::Used(_) => v,
         // The handshake validated the address (§8.1); its Initial datagrams were 1200 bytes both ways (§14.1).
         AmpEv::Validated => PathVal { state: PathState::Validated, mtu_ok: true, mtu_failed: false, ..v },
         AmpEv::Challenged(x) => PathVal {
@@ -172,10 +172,44 @@ pub open spec fn starts_kept(t: Seq<AmpEv>, c: Seq<(int, Seq<u8>)>) -> bool {
     forall|y: Seq<u8>| #[trigger] started_n(t, y) == drew_n(c, y)
 }
 
+/// The connection IDs of ours that the peer used on the path, a packet each.
+pub open spec fn used_ids(t: Seq<AmpEv>) -> Seq<Seq<u8>>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        Seq::empty()
+    } else if let AmpEv::Used(x) = t.last() {
+        used_ids(t.drop_last()).push(x)
+    } else {
+        used_ids(t.drop_last())
+    }
+}
+
+/// An ID used was used at an event.
+pub proof fn lemma_used_at(t: Seq<AmpEv>, x: Seq<u8>) -> (n: int)
+    requires
+        used_ids(t).contains(x),
+    ensures
+        0 <= n < t.len(),
+        t[n] == AmpEv::Used(x),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    if t.last() == AmpEv::Used(x) {
+        t.len() - 1
+    } else {
+        let k = choose|k: int| 0 <= k < used_ids(t).len() && used_ids(t)[k] == x;
+        assert(used_ids(d)[k] == x);
+        let n = lemma_used_at(d, x);
+        assert(d[n] == t[n]);
+        n
+    }
+}
+
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
@@ -183,6 +217,7 @@ pub proof fn lemma_ran_new(p: SpecPath)
         p.amp_trace == Seq::<AmpEv>::empty(),
         val_of(p) == val0(),
         p.chals.len() == 0,
+        p.peer_dcids == Seq::<Seq<u8>>::empty(),
     ensures
         path_ran(p),
 {
@@ -201,6 +236,7 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
         } else {
             b.chals == a.chals
         },
+        b.peer_dcids == if let AmpEv::Used(x) = e { a.peer_dcids.push(x) } else { a.peer_dcids },
     ensures
         path_ran(b),
 {
@@ -221,6 +257,7 @@ pub proof fn lemma_ran_same(a: SpecPath, b: SpecPath)
         b.amp_trace == a.amp_trace,
         val_of(b) == val_of(a),
         b.chals == a.chals,
+        b.peer_dcids == a.peer_dcids,
     ensures
         path_ran(b),
 {

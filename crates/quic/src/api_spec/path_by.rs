@@ -30,12 +30,13 @@ pub open spec fn one_if(p: SpecPlain, t: bool) -> ISet<SpecPlain> {
 }
 
 /// If event `e` of path `q` validates it, a packet of `src` did: a Handshake packet the handshake's path `hs`, or the
-/// PATH_RESPONSE that answered. A PATH_CHALLENGE that arrived is a frame of one.
+/// PATH_RESPONSE that answered. A PATH_CHALLENGE that arrived is a frame of one, and an ID of ours that was used is one's.
 pub open spec fn ev_by(e: AmpEv, q: PathId, hs: PathId, src: ISet<SpecPlain>) -> bool {
     match e {
         AmpEv::Validated => q == hs && exists|p: SpecPlain| #[trigger] src.contains(p) && p.kind is Handshake,
         AmpEv::Answered(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathResponse(x@)),
         AmpEv::Challenged(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.frames.contains(SpecFrame::PathChallenge(x@)),
+        AmpEv::Used(x) => exists|p: SpecPlain| #[trigger] src.contains(p) && p.dcid == x,
         _ => true,
     }
 }
@@ -136,6 +137,21 @@ pub proof fn lemma_by_cat(a: Paths, b: Paths, c: Paths, hs: PathId, s1: ISet<Spe
             assert(tr(c, q)[0] == tr(b, q)[0]);
         }
     }
+}
+
+/// A packet of `src` under the ID `x` came on `path`, and nothing else happened.
+pub proof fn lemma_by_used(a: Paths, b: Paths, path: PathId, p: SpecPlain, hs: PathId, src: ISet<SpecPlain>)
+    requires
+        super::path_heard::used_on(a, b, path, p.dcid),
+        src.contains(p),
+        a.ever(path),
+    ensures
+        paths_by(a, b, hs, src),
+{
+    reveal(super::path_heard::used_on);
+    reveal(paths_by);
+    assert(ev_by(AmpEv::Used(p.dcid), path, hs, src));
+    assert forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q)) by {}
 }
 
 /// A step for a packet (`paths_step`): a PATH_RESPONSE's packet is one of `src`.
