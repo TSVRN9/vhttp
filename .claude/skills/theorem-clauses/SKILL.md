@@ -276,3 +276,9 @@ and the critic lemmas that build an address from nothing then need it to share `
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
 - **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
   (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
+
+## From cl-newid
+- **"Sent until acknowledged" by identity is not "sent until acknowledged" by the sender's count.** `set_held` lets a frame go once any packet with it was
+  acknowledged; a count the server keeps of what waits (`retire_unacked`) may hold one again after that (queued anew by Retire Prior To). Where a clause
+  excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
+  and word the excuse by copies on their way (`flies_with`), which is what the count bounds.

@@ -212,6 +212,15 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
     )
 }
 
+/// A packet neither acknowledged nor lost carries what `carries` looks for: it is on its way.
+pub open spec fn flies_with(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> bool) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && carries(#[trigger] frames_out(h, a)[i]) && !is_acked(
+        a,
+        frames_out(h, a)[i].k,
+        frames_out(h, a)[i].pn,
+    ) && !is_lost(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+}
+
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
 #[verifier::opaque]
 pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
@@ -371,11 +380,13 @@ pub open spec fn owes_retire(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
 //# An endpoint SHOULD allow for sending and tracking a number of
 //# RETIRE_CONNECTION_ID frames of at least twice the value of the
 //# active_connection_id_limit transport parameter.
-/// That many are on their way, neither acknowledged nor lost: the next may wait, as we SHOULD limit those not acknowledged (§5.1.2).
+/// Of that many IDs a RETIRE_CONNECTION_ID is tracked still, in a packet neither acknowledged nor lost: the next may wait, as we SHOULD
+/// limit those not acknowledged (§5.1.2). An ID that an older packet was acknowledged for counts while another is on its way (one retired
+/// with its path, sent again when Retire Prior To passed it); one whose every packet was acknowledged or lost does not.
 #[verifier::opaque]
 pub open spec fn retires_out(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
     told_seqs(frames_in(h, a)).filter(
-        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+        |q: int| flies_with(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)),
     ).len() >= 2 * cfg.params@.active_connection_id_limit
 }
 
