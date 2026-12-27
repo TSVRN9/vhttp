@@ -431,7 +431,7 @@ impl Client {
             let pkt = &d[i..i + end];
             i += end;
             let k = match &self.keys[idx(l)] {
-                Some(k) => k.rx,
+                Some(k) => k.rx.copied(),
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
             let u = remove_hp(pkt, o, &k.hp).0;
@@ -1091,7 +1091,7 @@ fn consecutive_key_updates_refused() {
     let d = ph.seal(&mut c, (0..=quic::path::MAX_RESPONSES as u8).map(|i| Frame::PathChallenge([i; 8])).collect());
     answer(&mut s, &mut c, &d);
     // the server's close comes under the first update's keys
-    let first = c.keys[2].as_ref().unwrap().rx;
+    let first = c.keys[2].as_ref().unwrap().rx.copied();
     ph.update(&mut c);
     let d = ph.seal(&mut c, vec![Frame::Ping]);
     c.keys[2].as_mut().unwrap().rx = first;

@@ -16,7 +16,7 @@ const KR: [Option<KeyPair>; 3] = [Some(KeyPair { rx: CLIENT, tx: SERVER }), None
 /// Client view: Initial keys only (rx SERVER).
 const KC: [Option<KeyPair>; 3] = [Some(KeyPair { rx: SERVER, tx: CLIENT }), None, None];
 /// Server view with 1-RTT keys only (rx CLIENT).
-const K1: [Option<KeyPair>; 3] = [None, None, KR[0]];
+const K1: [Option<KeyPair>; 3] = [None, None, Some(KeyPair { rx: CLIENT, tx: SERVER })];
 const NL: [Option<u64>; 3] = [None; 3];
 
 const A2_HEADER: &str = "c300000001088394c8f03e5157080000449e00000002";

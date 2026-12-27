@@ -430,7 +430,7 @@ impl Client {
             let pkt = &d[i..i + end];
             i += end;
             let k = match &self.keys[idx(l)] {
-                Some(k) => k.rx,
+                Some(k) => k.rx.copied(),
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
             let u = remove_hp(pkt, o, &k.hp).0;

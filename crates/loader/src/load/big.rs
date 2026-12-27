@@ -499,12 +499,12 @@ pub fn sub_w(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8
 }
 
 /// The value of the last `k` octets of `s`, or of all of it when it is shorter.
-pub open spec fn low(s: Seq<u8>, k: int) -> int {
+pub open spec fn be_suffix(s: Seq<u8>, k: int) -> int {
     os2ip(s.subrange(if k < s.len() { s.len() - k } else { 0 }, s.len() as int)) as int
 }
 
 /// Octet `k` of `s` from its end, 0 past its front.
-pub open spec fn digit(s: Seq<u8>, k: int) -> int {
+pub open spec fn be_octet(s: Seq<u8>, k: int) -> int {
     if k < s.len() { s[s.len() - 1 - k] as int } else { 0 }
 }
 
@@ -513,7 +513,7 @@ proof fn lemma_low_step(s: Seq<u8>, k: int)
     requires
         0 <= k,
     ensures
-        low(s, k + 1) == digit(s, k) * p256(k as nat) + low(s, k),
+        be_suffix(s, k + 1) == be_octet(s, k) * p256(k as nat) + be_suffix(s, k),
 {
     let n = s.len() as int;
     if k < n {
@@ -560,7 +560,7 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
             k <= lb,
             work == n + k * (la + 1),
             forall|q: int| 0 <= q < lb - k ==> acc@[q] == 0,
-            os2ip(acc@.subrange(lb - k, n as int)) == os2ip(a@) * low(b@, k as int),
+            os2ip(acc@.subrange(lb - k, n as int)) == os2ip(a@) * be_suffix(b@, k as int),
         decreases lb - k,
     {
         let j = lb - 1 - k;
@@ -573,7 +573,7 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
         proof {
             assert(a@.subrange(la as int, la as int) =~= Seq::<u8>::empty());
             lemma_os2ip_small(0);
-            assert(low(a@, 0) == 0);
+            assert(be_suffix(a@, 0) == 0);
             lemma_mul_basics(bv * pk);
         }
         while t < la
@@ -592,7 +592,7 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
                 forall|q: int| 0 <= q < j + 1 + la - t ==> #[trigger] acc@[q] == acc0[q],
                 os2ip(acc@.subrange(j + 1 + la - t, n as int)) + c * p256((k + t) as nat) == os2ip(
                     acc0.subrange(j + 1 + la - t, n as int),
-                ) + low(a@, t as int) * bv * pk,
+                ) + be_suffix(a@, t as int) * bv * pk,
             decreases la - t,
         {
             let i = la - 1 - t;
@@ -622,10 +622,10 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
                 lemma_pow_adds(256, k as nat, t as nat);
                 lemma_p256((k + t) as nat);
                 let ai = a@[i as int] as int;
-                assert(digit(a@, t as int) == ai);
+                assert(be_octet(a@, t as int) == ai);
                 let big = p256((k + t) as nat);
                 lemma_row_step(x as int, acc0[p] as int, ai, bv, c as int, big, pk, p256(t as nat),
-                    os2ip(o.subrange(p + 1, n as int)) as int, os2ip(acc0.subrange(p + 1, n as int)) as int, low(a@, t as int));
+                    os2ip(o.subrange(p + 1, n as int)) as int, os2ip(acc0.subrange(p + 1, n as int)) as int, be_suffix(a@, t as int));
                 assert(j + 1 + la - (t + 1) == p);
                 assert((k + (t + 1)) as nat == (k + t) as nat + 1);
                 lemma_p256((k + t) as nat);
@@ -642,11 +642,11 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
             assert((n - 1 - jj) as nat == (k + la) as nat);
             assert(acc0.subrange(jj + 1, n as int) == acc0.subrange(lb - k, n as int));
             assert(a@.subrange(0, la as int) =~= a@);
-            assert(low(a@, la as int) == os2ip(a@));
+            assert(be_suffix(a@, la as int) == os2ip(a@));
             lemma_low_step(b@, k as int);
-            assert(digit(b@, k as int) == bv);
+            assert(be_octet(b@, k as int) == bv);
             let aa = os2ip(a@) as int;
-            let bl = low(b@, k as int);
+            let bl = be_suffix(b@, k as int);
             assert(aa * bl + aa * bv * pk == aa * (bv * pk + bl)) by (nonlinear_arith);
             assert(lb - (k + 1) == jj);
             assert(work + la + 1 == n + (k + 1) * (la + 1)) by (nonlinear_arith)
@@ -660,7 +660,7 @@ pub fn mul(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>,
     proof {
         assert(acc@.subrange(0, n as int) =~= acc@);
         assert(b@.subrange(0, lb as int) =~= b@);
-        assert(low(b@, lb as int) == os2ip(b@));
+        assert(be_suffix(b@, lb as int) == os2ip(b@));
         assert(lb * (la + 1) == b@.len() * (a@.len() + 1));
     }
     (acc, Ghost(work))
@@ -723,7 +723,7 @@ pub fn lt(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Gho
             work == k,
             bo <= 1,
             0 <= d < p256(k as nat),
-            low(a@, k as int) - low(b@, k as int) == d - bo * p256(k as nat),
+            be_suffix(a@, k as int) - be_suffix(b@, k as int) == d - bo * p256(k as nat),
         decreases w - k,
     {
         let x: u8 = if k < la {
@@ -759,8 +759,8 @@ pub fn lt(a: &[u8], b: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (bool, Gho
     proof {
         assert(a@.subrange(0, la as int) =~= a@);
         assert(b@.subrange(0, lb as int) =~= b@);
-        assert(low(a@, w as int) == os2ip(a@));
-        assert(low(b@, w as int) == os2ip(b@));
+        assert(be_suffix(a@, w as int) == os2ip(a@));
+        assert(be_suffix(b@, w as int) == os2ip(b@));
     }
     (bo == 1, Ghost(work))
 }

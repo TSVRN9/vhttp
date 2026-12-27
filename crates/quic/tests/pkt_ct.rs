@@ -66,8 +66,8 @@ fn select_ct_vectors() {
     // (previous keys held, phase, first number opened in it) and the keys named
     for (held, phase, first, code, want) in [
         (true, false, None, 0, CLIENT),
-        (true, true, Some(3), 2, with_hp(prev)),
-        (true, true, None, 2, with_hp(prev)),
+        (true, true, Some(3), 2, with_hp(prev.copied())),
+        (true, true, None, 2, with_hp(prev.copied())),
         (true, true, Some(2), 1, with_hp(SERVER)),
         (true, true, Some(1), 1, with_hp(SERVER)),
         (false, true, None, 1, with_hp(SERVER)),

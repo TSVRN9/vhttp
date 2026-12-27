@@ -36,7 +36,7 @@ const KC: [Option<KeyPair>; 3] = [Some(KeyPair { rx: SERVER, tx: CLIENT }), None
 /// Arbitrary 1-RTT keys, the same both ways.
 const T: PacketKeys = PacketKeys { key: [7; 16], iv: [8; 12], hp: [9; 16] };
 /// Server view with Initial and 1-RTT keys.
-const K1: [Option<KeyPair>; 3] = [K[0], None, Some(KeyPair { rx: T, tx: T })];
+const K1: [Option<KeyPair>; 3] = [Some(KeyPair { rx: CLIENT, tx: SERVER }), None, Some(KeyPair { rx: T, tx: T })];
 const NL: [Option<u64>; 3] = [None; 3];
 
 fn crypto() -> Vec<Frame> {
@@ -139,7 +139,7 @@ fn accept_rejects() {
     let short = ini(&[], 2, crypto(), 916);
     assert_eq!(short.len(), 1199);
     assert!(accept_datagram(&short, 0, 0, &rnd(1), &ltp(), &K).0.is_none());
-    assert!(accept_datagram(&A2, 0, 0, &rnd(1), &ltp(), &[None; 3]).0.is_none());
+    assert!(accept_datagram(&A2, 0, 0, &rnd(1), &ltp(), &[None, None, None]).0.is_none());
     let mut bad = A2;
     bad[1199] ^= 1;
     assert!(accept_datagram(&bad, 0, 0, &rnd(1), &ltp(), &K).0.is_none());
@@ -338,7 +338,8 @@ fn sub1200_error_ignored() {
 /// Arbitrary Handshake keys, the same both ways.
 const HK: PacketKeys = PacketKeys { key: [4; 16], iv: [5; 12], hp: [6; 16] };
 /// Server view with Initial, Handshake and 1-RTT keys.
-const K2: [Option<KeyPair>; 3] = [K[0], Some(KeyPair { rx: HK, tx: HK }), K1[2]];
+const K2: [Option<KeyPair>; 3] =
+    [Some(KeyPair { rx: CLIENT, tx: SERVER }), Some(KeyPair { rx: HK, tx: HK }), Some(KeyPair { rx: T, tx: T })];
 
 fn out(kind: PacketKind, dcid: &[u8], scid: &[u8], pn_len: u8, padding: usize) -> OutPacket {
     OutPacket { kind, dcid: dcid.to_vec(), scid: scid.to_vec(), pn: 0, pn_len, frames: vec![Frame::Ping], padding, spin: false }
