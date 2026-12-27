@@ -574,6 +574,11 @@ pub proof fn lemma_open_act(r: Run, i: nat)
         assert(a[i - 1] == act(r, i - 1));
     }
     lemma_open_fine(r, i);
+    assert(!discarded(hist(r), r.cfg, life(r), a, from_client(r, i).kind)) by {
+        lemma_opened(r, i);
+        lemma_may_take(r, i);
+        assert(a.take(i as int) =~= a);
+    }
     crate::critic::get::settles::lemma_settled(r, i);
     lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, from_client(r, i));
 }

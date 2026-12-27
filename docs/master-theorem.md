@@ -412,7 +412,6 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
 | MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
 | (dq) a connection could go on from another address of the server's, where a client's datagram came to | `stays_home`, asked by `sent_allowed` (RFC 9000 §9, §18.2, §9.6) |
-| MM-192 an ID of the client's could go to a third address only if the client had used one of ours from there and from every earlier address, not from the last | `id_goes`: joined to one address the ID went to (RFC 9000 §9.5; quic's `cid_reuse_ok` has the same chain) |
 | MM-164 a server that never sends a Retry was excused from taking a client by 64 Initials from forged addresses | `crowded`: all but 8 of those in the way are `shown`, by a token of ours or a Finished that TLS verified (RFC 9000 §21.6), proved |
 | MM-165 a server without an idle timeout kept a silent client's place for good | `params_ok`: `0 < max_idle_timeout <= idle_most()`, ten minutes (RFC 9000 §10.1), proved at `boot` |
 | MM-166 the bytes of connections that had ended were within the bound | `held_for` in `master`: the connections counted are no more than the lives not over; ensured by `Server::one_run` |
@@ -444,7 +443,6 @@ Open:
 - `audit-silent-client`, too weak, and ours does it: the idle timeout grows with the PTO's backoff, so a client that vanishes after its handshake keeps its slot (RFC 9002 §6.2.1: the idle timeout limits consecutive PTOs).
 - MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
   (`N_DATA`), 32 short of what `may_go` excuses.
-- `echo-held-records`: our server keeps a PATH_RESPONSE back while its record table is full, which the statement refuses (RFC 9000 §8.2.2).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).

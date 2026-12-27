@@ -66,7 +66,6 @@ proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
         debt(h, cfg, l, a, until, Duty::Reply(id)),
 {
     hide(ending);
-    hide(tls);
 }
 
 #[verifier::spinoff_prover]

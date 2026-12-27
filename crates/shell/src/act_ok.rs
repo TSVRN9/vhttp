@@ -214,7 +214,11 @@ pub open spec fn gone_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
-        Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
+        Act::Tick { .. } | Act::Opened { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reset { .. } => true,
+        // audit-late-initial: that no packet before it in its datagram took its keys
+        Act::Refused { p, .. } => !keys_gone(h, cfg, l, l.acts.take(n), p.kind),
+        // mm-reply-known: that HTTP/3 had not read the request as malformed in an earlier turn
+        Act::Reply { id } => !error_known(h, l.acts.take(n), id),
         // mm-rec-paths: all of it, after the client left its first address
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
             h,
@@ -249,7 +253,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && echoes_kept(h, l) && closes_kept(h, l)
-    &&& young_all(h, cfg, l)
+    &&& young_all(h, cfg, l) && stays_home(h, l) && crate::live_rx::opened_live(h, cfg, l, l.acts)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l)
@@ -801,6 +805,7 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
     &&& shut_had(h, cfg, l, a, ps)
     &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
     &&& dgram_known(h, cfg, l, a, at, ps) && dgram_from(h, cfg, a, at, ps) && dgram_news(a, ps)
+    &&& at_home(h, a, ev_peer(h[at]))
 }
 
 #[verifier::spinoff_prover]
@@ -856,7 +861,8 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_sealed(h, cfg, l) && amp_kept(h, cfg, l) && closes_kept(h, l) && all_fresh(h, cfg, l),
         errors_end(h, cfg, l) && close_last(l) && reads_heard(h, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l),
-        0 <= n < l.acts.len(),
+        stays_home(h, l),
+        0 < n < l.acts.len(),
         l.acts[n] is Sent,
         shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
     ensures
@@ -871,6 +877,9 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(dgrams_news);
     assert(asks_anew(h, l, a, at, ps)) by {
         reveal(crate::asks::dgrams_asked);
+    }
+    assert(at_home(h, a, ev_peer(h[at]))) by {
+        assert(a[0] == l.acts[0]);
     }
     if ending(h, cfg, l, a) {
         lemma_ending_arm(h, cfg, l, n);
@@ -892,7 +901,7 @@ spec fn dgram_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, 
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len() >= MIN_INITIAL_DATAGRAM
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i] is Refused && ev_peer(
         h[a[i]->Refused_at]) == to)
-    &&& amp_ok(h, cfg, l, a, at)
+    &&& amp_ok(h, cfg, l, a, at) && at_home(h, a, to)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
     &&& (exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames)) || only_closes(ps) || acks_news(a, ps)
     &&& !was_reset(a) && !spent(h, cfg, l, a)
@@ -1048,9 +1057,10 @@ proof fn lemma_is_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
 #[verifier::opaque]
 spec fn taken_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     match x {
-        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
+            && !keys_gone(h, cfg, l, a, p.kind),
         Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && refused_ok(
-            h, cfg, l, a, at, off, gen, seen, p, code),
+            h, cfg, l, a, at, off, gen, seen, p, code) && !keys_gone(h, cfg, l, a, p.kind),
         _ => true,
     }
 }
@@ -1059,6 +1069,8 @@ spec fn taken_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) ->
 proof fn lemma_taken_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         all_came(h, cfg, l) && acts_heard(h, cfg, l) && acts_rested(h, l),
+        crate::live_rx::opened_live(h, cfg, l, l.acts),
+        act_left(h, cfg, l, n),
         0 <= n < l.acts.len(),
     ensures
         taken_fine(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1074,6 +1086,10 @@ proof fn lemma_taken_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         Act::Opened { at, off, gen, seen, p } => lemma_heard_rest(h, cfg, l, a, at, off, gen, seen, p, 0),
         Act::Refused { at, off, gen, seen, p, code } => lemma_heard_rest(h, cfg, l, a, at, off, gen, seen, p, code),
         _ => {},
+    }
+    if l.acts[n] is Opened {
+        reveal(crate::live_rx::opened_live);
+        reveal(keys_gone);
     }
 }
 
@@ -1206,7 +1222,7 @@ proof fn lemma_is_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         replies_owed(h, cfg, l),
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
-        l.acts[n] is Reply,
+        l.acts[n] matches Act::Reply { id } && !error_known(h, l.acts.take(n), id),
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
@@ -1968,6 +1984,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_whole_back(h, cfg, y.run, y.units, y.ls, j);
     lemma_whole_stayed(h, cfg, y.run, y.units, y.ls, j);
     lemma_young_all(h, cfg, m);
+    crate::live_run::lemma_whole_live(h, cfg, y.run, y.units, y.ls, j, m);
     reveal(life_had);
 }
 

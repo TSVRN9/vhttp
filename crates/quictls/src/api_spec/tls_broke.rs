@@ -93,11 +93,13 @@ pub open spec fn clean(v: SpecQuicServer) -> bool {
 }
 
 /// While the connection is open its record is `clean`, and HTTP/3 was told all the streams had for it (`h3_on`); and always, no frame it
-/// processed broke a MUST but the last, for which it closed (`conn_lawful`), and every packet refused has the code it closed with.
+/// processed broke a MUST but the last, for which it closed (`conn_lawful`), every packet refused has the code it closed with, and no Initial
+/// packet was taken after a Handshake one (`initials_early`).
 pub open spec fn unbroken(v: SpecQuicServer) -> bool {
     &&& v.h3s.conn.v_phase_spec() is Open ==> clean(v)
     &&& h3_on(v)
     &&& refused_said(v.h3s.conn, v.log)
+    &&& initials_early(got_pkts(v.log))
     &&& quic::rfc_conn::conn_lawful(v.h3s.conn)
 }
 

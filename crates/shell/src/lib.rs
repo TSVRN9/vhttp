@@ -238,6 +238,8 @@ pub mod open_until;
 #[cfg(verus_keep_ghost)]
 pub mod slept;
 #[cfg(verus_keep_ghost)]
+pub mod live_run;
+#[cfg(verus_keep_ghost)]
 pub mod live_rx;
 #[cfg(verus_keep_ghost)]
 pub mod settling;
