@@ -322,6 +322,48 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     assert(v.v_crypto_fits(k));
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+//# An endpoint MUST NOT delay transmission of a
+//# packet containing a PATH_RESPONSE frame unless constrained by
+//# congestion control.
+/// On an open road a poll that found nothing more to send left the active path no PATH_RESPONSE owed, while congestion control leaves
+/// room for a full datagram and a record is left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_echoes_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_paths_out(),
+        v.rs matches Some(r) && {
+            let q = path_slot(v.paths.paths.active_spec());
+            &&& !rec_has_backlog(r)
+            &&& r.space_gen[2] == 0
+            &&& r.space_count[0] + r.space_count[1] + r.space_count[2] < MAX_RECORDS
+            &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+            &&& r.burst_sent + MAX_DATAGRAM <= BURST
+        },
+    ensures
+        v.paths.paths.path(v.paths.paths.active_spec()).responses.len() == 0,
+{
+    reveal(road_ok);
+    let (ps, r) = (v.paths.paths, v.rs->0);
+    let id = ps.active_spec();
+    let p = ps.path(id);
+    assert(free_path(p));
+    assert(ps.ever(id) ==> tr(ps, id) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(r) == 0);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_paths_out(v);
+    lemma_unfold_v_path_owes(v, id);
+    lemma_unfold_v_path_fits(v, id);
+}
+
 /// So a poll that found nothing more to send left no frame owed that may go in a 1-RTT packet.
 pub proof fn lemma_owed_gone(v: SpecConn)
     requires

@@ -140,6 +140,8 @@ pub mod home_short;
 #[cfg(verus_keep_ghost)]
 pub mod rest_held;
 #[cfg(verus_keep_ghost)]
+pub mod rest_echo;
+#[cfg(verus_keep_ghost)]
 pub mod home_pto;
 #[cfg(verus_keep_ghost)]
 pub mod idled;
