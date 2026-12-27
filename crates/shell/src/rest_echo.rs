@@ -287,6 +287,7 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     hide(server_ok_run);
     let (r2, u2) = cut(run, units, k);
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
+    crate::resting::lemma_run_len(h, cfg, run, units);
     lemma_cut_polls(run, units, k);
     lemma_echo_wait(h, cfg, run, units, k, c, x, until);
     lemma_echoes_gone_at(run[k].hist, cfg, ls, r2, u2, k, c, x);
