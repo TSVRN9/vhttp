@@ -88,16 +88,27 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient has no unused
+//# connection IDs from the peer, it will not be able to send anything on
+//# the new path until the peer provides one; see Section 9.5.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
-/// connection is on `path` now, or could not go there.
-pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>) -> bool {
-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path)
+/// connection is on `path` now, or could not go there: the path was found too small, or has no connection ID, and of the peer's active ones `e`
+/// none is left unused.
+pub open spec fn path_followed(c: crate::path::Paths, e: Seq<crate::cid::PeerEntry>, path: PathId, fs: Seq<SpecFrame>) -> bool {
+    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (c.path(path).mtu_failed || ids_spent(e))
 }
 
-/// The connection is on the same path, and could go to the same ones.
+/// Each of the peer's active connection IDs `e` was given to a path.
+pub open spec fn ids_spent(e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
+}
+
+/// The connection is on the same path, and could go to the same ones; the others are too small, or not, as they were.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
-    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q) && a.path(q).mtu_failed == b.path(q).mtu_failed
 }
 
 pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
@@ -107,7 +118,8 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
     ensures
         paths_stand(a, z),
 {
-    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
+    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) && a.path(q).mtu_failed == z.path(q).mtu_failed by {
+        assert(reaches(a, q) == reaches(b, q));
         assert(reaches(b, q) == reaches(z, q));
     }
 }

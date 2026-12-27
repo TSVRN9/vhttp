@@ -671,6 +671,8 @@ impl Connection {
             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
             // RFC 9000 §5.1.1: a peer that chose the zero-length ID can be sent to at `q`.
             crate::api_spec::conn_paths::sends_empty(old(self).paths) ==> final(self).paths.path(q).dcid is Some,
+            // RFC 9000 §9.3: it has none only if no ID of the peer's is unused.
+            final(self).paths.path(q).dcid is None ==> crate::api_spec::conn_paths::ids_spent(final(self).peer_cids.entries()),
             crate::api_spec::conn_paths::sends_empty(final(self).paths) == crate::api_spec::conn_paths::sends_empty(old(self).paths),
     {
         proof { reveal(parts::wf_parts); }
@@ -2312,6 +2314,12 @@ impl Connection {
         }
     }
 
+    /// The connection is on `path`, or could not go there (`conn_paths::path_followed`).
+    pub(super) open(super) spec fn stood_off(&self, path: PathId) -> bool {
+        self.paths.active_spec() == path || !crate::api_spec::conn_paths::reaches(self.paths, path) && (self.paths.path(path).mtu_failed
+            || crate::api_spec::conn_paths::ids_spent(self.peer_cids.entries()))
+    }
+
     /// A 1-RTT packet was processed: assigns `path` a DCID and migrates to it (§9).
     #[verifier::spinoff_prover]
     pub(super) fn after_one_rtt(
@@ -2341,8 +2349,7 @@ impl Connection {
                 && old(self).recv_1.largest_spec() == Some(pn) && final(self).paths.active_spec()
                 == path,
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
-            non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
-                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> final(self).stood_off(path),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -2515,7 +2522,7 @@ impl Connection {
                 old(self).paths.active_spec()
             },
             final(self).paths.active_spec() == path || final(self).paths.path(path).dcid is None || final(self).paths.path(path).mtu_failed,
-            old(self).paths.path(path).dcid is None ==> final(self).paths == old(self).paths,
+            old(self).paths.path(path).dcid is None ==> final(self).paths == old(self).paths && final(self).peer_cids == old(self).peer_cids,
             old(self).paths.path(path).dcid is Some ==> final(self).paths.path(path).dcid is Some,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,

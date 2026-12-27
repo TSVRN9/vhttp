@@ -51,11 +51,12 @@ pub open spec fn passed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     &&& forall|i: int| o.rx_log.len() <= i < n.rx_log.len() ==> o.v_live((#[trigger] n.rx_log[i]).p.kind)
 }
 
-/// A step that processes no packet and moves no path.
+/// A step that processes no packet, moves no path and uses no connection ID.
 pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
     &&& n.rx_log == o.rx_log
     &&& n.paths.paths == o.paths.paths
+    &&& n.cids.peer_cids == o.cids.peer_cids
 }
 
 /// What a call says of the packets it processed on `path`.

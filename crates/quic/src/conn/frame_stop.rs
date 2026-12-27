@@ -705,7 +705,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     } else {
         0
     }) + v_count_ch(p.frames)
-    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames)
+    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, v2.cids.peer_cids.entries(), path, p.frames)
 }
 
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
@@ -971,7 +971,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
         ps.last().kind is OneRtt,
         new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
     ensures
-        path_followed(new.paths.paths, path, ps.last().frames),
+        path_followed(new.paths.paths, new.cids.peer_cids.entries(), path, ps.last().frames),
 {
     reveal(conn_marked);
     let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
@@ -987,6 +987,9 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
     reveal(gate_moves);
     assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
     assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+    assert(rxq_of(new).peer_cids == rxq_of(v).peer_cids) by {
+        reveal(packet_stops);
+    }
 }
 
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)

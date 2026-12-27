@@ -3583,8 +3583,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
-            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
-                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).stood_off(path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
