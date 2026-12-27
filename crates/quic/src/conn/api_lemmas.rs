@@ -55,6 +55,12 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_pn);
     }
     lemma_conn_ld_ok(c);
+    assert(crate::api_spec::held::one_path(c.view_spec())) by {
+        reveal(crate::api_spec::held::one_path);
+        reveal(super::parts::wf_parts);
+        reveal(super::parts::wf_solo);
+        assert(c.wf_solo());
+    }
     lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_contiguous_spec();
