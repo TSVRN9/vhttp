@@ -22,3 +22,9 @@ the challenge, with nothing but the time-out after it. `open_until::lemma_open_l
 | Wake | `home_wake::lemma_woken_at` | the round trip and the timers |
 | Challenge, Done; Crypto before the handshake is complete | `lemma_begun`, `home_crypto` | `lemma_begun` (`validated`, `left_by`), the flight |
 | Retire, Stop, Reset, Stream, Data, StreamData, Streams, Reply | `rest_held::lemma_held_at` | `home_fits::lemma_home_owed` (what is in flight) |
+
+## Handover (1)
+Checked at fccf51a3c (phase-srv-int c1de7fac8 merged): `shell` whole on seed 0 (at 4fd31a34d, which differs only by that merge's
+proof change in `quic::conn::stream_count` and a skill), largest `home_fired::lemma_unit_due` 6.81M; the changed modules and their users
+on seeds 1 to 4, largest 5.01M; the cheap gates of prepush.sh; `cargo test --workspace`. Not run: ct-check (no exec line changed here),
+ct-binary, whole five seeds, mutants.
