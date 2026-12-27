@@ -1099,7 +1099,12 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
         )
 }
 
-/// A packet of the datagram `h[at]` that opens to a connection error ends the connection.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# A receiver MUST discard a newly unprotected packet unless it is
+//# certain that it has not processed another packet with the same packet
+//# number from the same packet number space.
+/// A packet of the datagram `h[at]` that opens to a connection error ends the connection, unless one with its number was opened by the turn's end: `a` has
+/// none (`refused_ok`), so that one came with it.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
         h,
@@ -1109,7 +1114,7 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         p.kind,
         g,
         p.pn,
-    ) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+    ) ==> was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1

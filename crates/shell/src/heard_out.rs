@@ -59,10 +59,10 @@ pub open spec fn placed_by(x: Act, n: int) -> bool {
 }
 
 /// The acts `m`..`e` of life `l` are those of the datagram `h[at]`: before them it did all it did before `h[at]`, and received nothing since the
-/// clock read of that turn; and none up to `e` is of an event after `h[at]`.
+/// clock read of that turn, and gave no address up; and none up to `e` is of an event after `h[at]`.
 pub open spec fn brought(h: Seq<Ev>, l: Life, at: int, m: int, e: int) -> bool {
     &&& at_read(h, l, at).len() <= m <= e <= l.acts.len()
-    &&& forall|i: int| at_read(h, l, at).len() <= i < m ==> !is_rx(#[trigger] l.acts[i]) && !(l.acts[i] is Tick)
+    &&& forall|i: int| at_read(h, l, at).len() <= i < m ==> !is_rx(#[trigger] l.acts[i]) && !(l.acts[i] is Tick) && !(l.acts[i] is Dropped)
     &&& forall|i: int| 0 <= i < m ==> placed_by(#[trigger] l.acts[i], at)
     &&& forall|i: int| 0 <= i < e ==> placed_by(#[trigger] l.acts[i], at + 1)
     &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at: b, .. } ==> at < b)
@@ -319,7 +319,7 @@ pub open spec fn led_here(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId,
     &&& forall|i: int| 0 <= i < m.acts.len() ==> placed_by(#[trigger] m.acts[i], at + 1)
     &&& forall|i: int| l.acts.len() <= i < z.acts.len() ==> ((#[trigger] z.acts[i]) matches Act::Sent { at: b, .. } ==> at < b)
     &&& at_read(h, z, at).is_prefix_of(l.acts)
-    &&& forall|i: int| at_read(h, z, at).len() <= i < l.acts.len() ==> !is_rx(#[trigger] l.acts[i]) && !(l.acts[i] is Tick)
+    &&& forall|i: int| at_read(h, z, at).len() <= i < l.acts.len() ==> !is_rx(#[trigger] l.acts[i]) && !(l.acts[i] is Tick) && !(l.acts[i] is Dropped)
 }
 
 #[verifier::spinoff_prover]
@@ -338,7 +338,7 @@ pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId
     assert forall|i: int| 0 <= i < m.acts.len() implies placed_by(#[trigger] z.acts[i], at + 1) by {
         assert(z.acts[i] == m.acts[i]);
     }
-    assert forall|i: int| at_read(h, z, at).len() <= i < l.acts.len() implies !is_rx(#[trigger] z.acts[i]) && !(z.acts[i] is Tick) by {
+    assert forall|i: int| at_read(h, z, at).len() <= i < l.acts.len() implies !is_rx(#[trigger] z.acts[i]) && !(z.acts[i] is Tick) && !(z.acts[i] is Dropped) by {
         assert(z.acts[i] == l.acts[i]);
     }
 }
@@ -434,7 +434,26 @@ pub proof fn lemma_led_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     assert(!over(w.ls[j]));
     lemma_as_read(h, cfg, run, units, ls, k, j);
     lemma_no_sent(run[k], run[k + 1], w, w2, j);
+    lemma_none_dropped(h, cfg, run, units, k, c);
     lemma_led_views(h, cfg, run[k], run[k + 1], w, w2, ls, c, j, at);
+}
+
+/// The server forgets no path: a life with a slot gave no address up.
+#[verifier::spinoff_prover]
+proof fn lemma_none_dropped(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        no_drop(led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts),
+{
+    hide(server_ok_run);
+    lemma_amps_upto(h, cfg, run, units, k);
+    reveal(amps_told);
+    assert(slot_amp(h, run[k], led_of(run, units, k).0, c));
+    reveal(amp_told);
 }
 
 /// The two views of the unit.
@@ -480,6 +499,7 @@ proof fn lemma_led_views(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, new: Spec
         forall|i: int| w.ls[j].acts.len() <= i < w2.ls[j].acts.len() ==> !((#[trigger] w2.ls[j].acts[i]) is Sent),
         at_read(h, ls[j], at).is_prefix_of(w.ls[j].acts),
         forall|i: int| at_read(h, ls[j], at).len() <= i < w.ls[j].acts.len() ==> !is_rx(#[trigger] w.ls[j].acts[i]) && !(w.ls[j].acts[i] is Tick),
+        no_drop(w.ls[j].acts),
     ensures
         led_here(h, cfg, old, c, w.ls[j], w2.ls[j], ls[j], at),
 {

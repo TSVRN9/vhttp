@@ -63,7 +63,7 @@ pub open spec fn past_limit(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
     rx_over(r.1, r.2)
 }
 
-/// Packet `i` of those that `opened_by` names lies at `offs[i]` of `d`, the walk ends at `stop`, and there is no other before it (`walk_placed`).
+/// Packet `i` of those that `opened_by` names lies at `offs[i]` of `d`, the packet in error at `stop`, and no other is left out (`walk_placed`).
 #[verifier::opaque]
 pub open spec fn walked(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat) -> bool {
     walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now),
@@ -78,7 +78,7 @@ pub open spec fn left_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
 }
 
-/// The walk of `d` ended at a packet in error, `h`, at `stop`, which was dropped for one of the reasons too.
+/// The walk of `d` kept a packet in error, `h`, at `stop`, which was dropped for one of the reasons too.
 pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat) -> bool {
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
     &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop)
@@ -87,14 +87,17 @@ pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
 }
 
 /// Why the packet `p` at `off` of `d`, which opens, or is in error (`bad`; `p` is its header then), is not in the log: the connection ended, or
-/// past the integrity limit nothing more was opened (RFC 9001 §6.6), or it was left out for a reason, or it is, or lies behind, one in error that was.
+/// it is to another connection ID than the datagram's first packet (RFC 9000 §12.2), or
+/// past the integrity limit nothing more was opened (RFC 9001 §6.6), or it was left out for a reason, or it is the packet in error that was; or it is
+/// in error and another one behind it is: of these the last alone is judged (row gate-walk-errors).
 #[verifier::opaque]
 pub open spec fn unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
+    ||| passed_by(d, off)
     ||| !bad && exists|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i)
-    ||| exists|h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat| #[trigger] error_out(o, n, d, path, now, h, took, offs, stop) && (stop < off || stop == off
-        && h == SpecPlain { frames: h.frames, ..p })
+    ||| exists|h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat| #[trigger] error_out(o, n, d, path, now, h, took, offs, stop) && (stop == off
+        && h == SpecPlain { frames: h.frames, ..p } && (bad || p.kind is OneRtt) || bad && off < stop)
 }
 
 /// The packet was entered in the log, or there is a reason why not.
@@ -150,7 +153,7 @@ proof fn lemma_among_new(a: Seq<SpecPlain>, m: Seq<SpecPlain>, b: Seq<SpecPlain>
     assert(b.skip(a.len() as int)[j] == p);
 }
 
-/// Where the walk stands to a packet that opens: it has it, or its packet in error is it or lies before it.
+/// Where the walk stands to a packet that opens: it has it, or it is in error, as is the one at `stop`, no less far on.
 proof fn lemma_found(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, offs: Seq<nat>, stop: nat, off: nat, k: PacketKind)
     requires
@@ -158,8 +161,8 @@ proof fn lemma_found(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::
         opens_at(d, off, ks, kp, largest, k),
     ensures
         offs.len() == ps.len(),
-        off < stop ==> exists|i: int| 0 <= i < ps.len() && #[trigger] offs[i] == off && opened_at(d, off, ks, kp, largest, ps[i]),
-        off >= stop ==> e is Some && refused_at(d, stop, ks, kp, largest, e->Some_0.0, e->Some_0.1),
+        offs.contains(off) ==> exists|i: int| 0 <= i < ps.len() && #[trigger] offs[i] == off && opened_at(d, off, ks, kp, largest, ps[i]),
+        !offs.contains(off) && !passed_by(d, off) ==> e is Some && off <= stop && bad_at(d, off, ks, kp, largest) && refused_at(d, stop, ks, kp, largest, e->Some_0.0, e->Some_0.1),
 {
     hide(opened_at);
     hide(refused_at);
@@ -167,8 +170,7 @@ proof fn lemma_found(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::
     reveal(placed);
     reveal(stops_at);
     reveal(none_missed);
-    if off < stop {
-        assert(offs.contains(off));
+    if offs.contains(off) {
         let i = choose|i: int| 0 <= i < offs.len() && offs[i] == off;
         assert(opened_at(d, offs[i], ks, kp, largest, ps[i]));
     }
@@ -229,6 +231,33 @@ proof fn lemma_same_packet(o: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKin
     lemma_kind_at(d, off, q.kind, key(q.kind), lg[space_idx(q.kind)]);
 }
 
+/// A packet in error in front of another is one whatever the key phase: only a 1-RTT packet can break the rules of key updates (RFC 9001 §6.2, §6.4), and it
+/// is the last of its datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_bad_in_front(o: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, p: SpecPlain, x: nat)
+    requires
+        bad_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn)),
+        p.kind == k,
+        match tries_at(o, d, off, k) {
+            Ok((Some(x), _)) => x == p,
+            Ok((None, _)) => false,
+            Err((_, x)) => x == p,
+        },
+        packet_at(d, x),
+    ensures
+        tries_at(o, d, off, k) is Err || k is OneRtt && x <= off,
+{
+    hide(unprotected_at);
+    hide(keys_at);
+    let (ks, lg) = (rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+    let (c, h) = choose|c: u64, h: SpecPlain| #[trigger] refused_at(d, off, ks, o.kp, lg, c, h);
+    lemma_same_packet(o, d, off, k, p, c, h);
+    lemma_kind_at(d, off, h.kind, keys_at(ks, o.kp, d, off, h.kind, lg[space_idx(h.kind)]), lg[space_idx(h.kind)]);
+    if h.kind is OneRtt {
+        lemma_short_ends(d, off, ks, o.kp, lg, c, h, x);
+    }
+}
+
 /// The packet `p` at `off` of `d`, or the header of one in error, that the walk's keys for `k` give, was met.
 #[verifier::spinoff_prover]
 proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, k: PacketKind, p: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat)
@@ -252,12 +281,12 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
     let c = o.h3s.conn;
     let (ks, lg) = (rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), largest3(c));
     let (ps, e) = (opened_by(o, d, now), error_by(o, d, now));
-    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) {
+    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) && !passed_by(d, off) {
         assert(walk_placed(d, ks, o.kp, lg, ps, e, false, offs, stop)) by {
             reveal(walked);
         }
         lemma_found(d, ks, o.kp, lg, ps, e, offs, stop, off, k);
-        if off < stop {
+        if offs.contains(off) {
             let i = choose|i: int| 0 <= i < ps.len() && #[trigger] offs[i] == off && opened_at(d, off, ks, o.kp, lg, ps[i]);
             lemma_same_packet(o, d, off, k, p, 0, ps[i]);
             if took[i] {
@@ -272,6 +301,7 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
             if off == stop {
                 lemma_same_packet(o, d, off, k, p, code, h);
             }
+            lemma_bad_in_front(o, d, off, k, p, stop);
         }
     }
 }
