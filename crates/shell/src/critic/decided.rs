@@ -202,7 +202,7 @@ proof fn lemma_moved_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     lemma_shuts_quits(h, cfg, l, l.acts.take(i), l.acts[i]);
 }
 
-/// The acts with which the server only closes (`master::act_ok`, row mm-may-close-settled) are followed by its end.
+/// The acts with which the server only closes (`master::act_ok`, `shuts`) are followed by its end.
 proof fn lemma_shuts_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     ensures
         shuts(h, cfg, l, a, x) ==> quits(l.acts, a.len() as int),
