@@ -18,6 +18,8 @@ use crate::cids::initial_od;
 use crate::glue::*;
 use crate::keys::rfc_initial_keys;
 use crate::qsg::reads::*;
+#[cfg(verus_keep_ghost)]
+use quic::walk_own::*;
 use quic::aead::*;
 use quic::api_spec::conn_rx::conn_rx_run;
 use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram};
@@ -273,7 +275,24 @@ spec fn first_walk(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, 
     &&& forall|i: int| 0 <= i < ps.len() ==> first_shows(d, offs[i], #[trigger] ps[i], false)
     &&& forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).kind is Initial && quic::payload::frames_received(ps[i].frames, ps[i].kind)
     &&& e matches Some((_, h)) ==> first_shows(d, stop, h, true) && h.kind is Initial && quic::payload::frames_received(h.frames, h.kind)
-    &&& forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> offs.contains(off) || bad && e is Some && off <= stop
+    &&& forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> offs.contains(off) || initial_od(d) != Some(p.dcid) || bad && e is Some && off <= stop
+}
+
+/// What the walk passes by is to another connection ID than the client's first Initial.
+#[verifier::spinoff_prover]
+proof fn lemma_first_passed(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, off: nat, p: SpecPlain, bad: bool)
+    requires
+        first_keys(d, ks),
+        first_shows(d, off, p, bad),
+        passed_by(d, off),
+    ensures
+        initial_od(d) != Some(p.dcid),
+{
+    hide(unprotected_at);
+    hide(rfc_initial_keys);
+    reveal(first_shows);
+    reveal(quic::walk_own::first_id);
+    lemma_dcid_at(d, off, PacketKind::Initial, rfc_initial_keys(initial_od(d)->0), None);
 }
 
 #[verifier::spinoff_prover]
@@ -301,10 +320,12 @@ proof fn lemma_first_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, ps: Seq<Spec
         lemma_shows(d, ks, stop, h, c);
         assert(h.kind is Initial) by { reveal(first_shows); }
     }
-    assert forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) implies offs.contains(off) || bad && e is Some && off <= stop by {
+    assert forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) implies offs.contains(off) || initial_od(d) != Some(p.dcid) || bad && e is Some && off <= stop by {
         lemma_shows(d, ks, off, p, 0);
         assert(opens_at(d, off, ks, None, none3(), PacketKind::Initial));
-        if !offs.contains(off) {
+        if passed_by(d, off) {
+            lemma_first_passed(d, ks, off, p, bad);
+        } else if !offs.contains(off) {
             let (c, h) = choose|c: u64, h: SpecPlain| #[trigger] refused_at(d, off, ks, None, none3(), c, h);
             lemma_shows(d, ks, off, h, c);
             assert(first_shows(d, off, h, true));
@@ -320,6 +341,7 @@ proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlai
     requires
         first_walk(d, ps, e, offs, stop),
         first_shows(d, off, p, bad),
+        initial_od(d) == Some(p.dcid),
     ensures
         !bad ==> 0 <= i < ps.len() && ps[i] == p,
         bad ==> i == ps.len() && e is Some && (first_behind(d, off) || e->Some_0.1 == p),
@@ -365,6 +387,9 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
     ensures
         first_ok(log, d, off, p, bad),
 {
+    if initial_od(d) != Some(p.dcid) {
+        return;
+    }
     let i = lemma_first_at(d, ps, e, offs, stop, off, p, bad);
     reveal(first_run);
     let len = d.len() as usize;

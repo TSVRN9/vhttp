@@ -15,12 +15,13 @@ use quictls::api_spec::qs_met::{error_out, left_out, past_limit, unmet};
 
 verus! {
 
-/// None of the reasons is there: the connection goes on, under the integrity limit, and neither the packet nor one in error in its place was left
+/// None of the reasons is there: the connection goes on, under the integrity limit, the packet is to the ID of the datagram's first, and neither the packet nor one in error in its place was left
 /// out for one of `dropped_for`'s reasons.
 pub open spec fn no_excuse(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, off: nat, p: SpecPlain) -> bool {
     let (q, n, d, now) = (old.slots[c].q, new.slots[c].q, u->Datagram_d, u->Datagram_now);
     &&& n.h3s.conn.v_phase_spec() is Open
     &&& !past_limit(q, d, now)
+    &&& !quic::api_spec::opened::passed_by(d, off)
     &&& forall|path: PathId, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| !#[trigger] left_out(q, n, d, path, now, off, p, took, offs, stop, i)
     &&& forall|path: PathId, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat|
         #[trigger] error_out(q, n, d, path, now, h, took, offs, stop) ==> stop != off
@@ -68,10 +69,10 @@ proof fn lemma_no_reason(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l
     reveal(unmet);
 }
 
-/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: all the packets in front go to the same ID,
+/// None of the reasons of `excused_run::packets_answered` is there, by the acts of life `l` and the datagram: it goes to the ID of the datagram's first,
 /// it is no odd Initial and not from elsewhere, and at no turn is it one to turn away.
 pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain) -> bool {
-    &&& !crate::whys::mixed(h, cfg, l, a, d, off, p.dcid)
+    &&& !crate::second_out::to_another(d, p.dcid)
     &&& !crate::reason_ids::odd_initial(l.acts, d, p)
     &&& p.kind is OneRtt || from == ev_peer(h[crate::master::born(l)])
     &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, x)

@@ -206,6 +206,32 @@ fn packet_behind_a_dropped_error_is_taken() {
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
 }
 
+/// RFC 9000 §12.2: a packet to another connection ID than the first packet of the datagram is ignored, also when the first does not open: here packet 4, to
+/// another ID of this connection, and an error to it. Packet 3, to the first packet's, is taken (docs/rca/2026-12-27-first-that-opened.md).
+#[test]
+fn other_dcid_behind_an_unopened_first_ignored() {
+    let mut broken = ini(&[], 5, vec![Frame::Ping], 20);
+    *broken.last_mut().unwrap() ^= 1;
+    let to_l0 = |pn, frames| protected(&OutPacket { pn, frames, ..out(PacketKind::Initial, &L0, &[], 4, 20) }, &CLIENT);
+    let fill = |a: Vec<Vec<u8>>| {
+        let n = a.concat().len();
+        [a.concat(), ini(&[], 3, vec![Frame::Ping], 1200 - n - 39)].concat()
+    };
+    let mut c = accepted_a2();
+    receive(&mut c, &fill(vec![broken.clone(), to_l0(4, vec![Frame::Ping])]), 0, 5, &rnd(2), &K);
+    assert_eq!(c.phase(), Phase::Open);
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+    // HANDSHAKE_DONE is no frame of an Initial, and the client's to send in no packet.
+    let mut c = accepted_a2();
+    receive(&mut c, &fill(vec![broken, to_l0(4, vec![Frame::HandshakeDone])]), 0, 5, &rnd(2), &K);
+    assert_eq!(c.phase(), Phase::Open);
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(3));
+    // Alone, the packet to that ID is taken.
+    let mut c = accepted_a2();
+    receive(&mut c, &protected(&OutPacket { pn: 4, ..out(PacketKind::Initial, &L0, &[], 4, 1161) }, &CLIENT), 0, 5, &rnd(2), &K);
+    assert_eq!(c.largest_pn(PacketKind::Initial), Some(4));
+}
+
 /// An error that the gate lets through still closes, whatever lies behind it.
 #[test]
 fn error_in_front_closes() {

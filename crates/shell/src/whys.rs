@@ -57,14 +57,6 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
-//# Senders MUST NOT coalesce QUIC packets
-//# with different connection IDs into a single UDP datagram.
-/// In front of `off` lies a packet to another connection ID than `c`.
-pub open spec fn mixed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, c: Seq<u8>) -> bool {
-    exists|q: SpecPlain| #[trigger] front(h, cfg, l, a, d, off, q) && q.dcid != c
-}
-
 /// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
 /// one datagram the server judges the last alone (row gate-walk-errors).
 pub open spec fn before_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {

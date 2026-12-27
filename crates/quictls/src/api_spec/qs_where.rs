@@ -10,6 +10,8 @@ use super::qs_met::*;
 use super::qs_opens::*;
 use super::qs_view::*;
 use crate::glue::*;
+#[cfg(verus_keep_ghost)]
+use quic::walk_own::*;
 use quic::aead::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -47,7 +49,7 @@ pub open spec fn lies_before(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPla
     exists|x: nat| x < off && #[trigger] lies_at(v, d, x, p, false)
 }
 
-/// Packet `i` of `ps`, `p`, lies at `off` of `d`; those before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
+/// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
 /// one of the reasons that `dropped_for` knows.
 #[verifier::opaque]
 pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int) -> bool {
@@ -56,6 +58,7 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& forall|j: int| 0 <= j < i ==> lies_before(o, d, off, #[trigger] ps[j])
+    &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
 }
 
 /// The packet at `off` is in error, or breaks the rules of key updates (RFC 9001 §6.2, §6.4), which only a 1-RTT packet can.
@@ -82,6 +85,7 @@ pub open spec fn judged_after(d: Seq<u8>, off: nat, bad: bool) -> nat {
 pub open spec fn why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
+    ||| passed_by(d, off)
     ||| exists|q: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int| #[trigger] turn_lost(o, n, d, path, now, judged_after(d, off, bad), q, ps, took, i) && same_head(p, q)
     ||| bad && exists|y: nat| off < y && #[trigger] errs_at(o, d, y)
 }
@@ -267,6 +271,40 @@ proof fn lemma_in_front(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>,
     }
 }
 
+proof fn lemma_three(o: SpecQuicServer)
+    requires
+        opens_ready(o),
+    ensures
+        o.keys.len() == 3,
+{
+    reveal(opens_ready);
+    reveal(rx_ready);
+}
+
+/// All that the walk hands on is to the connection ID of the first packet.
+#[verifier::spinoff_prover]
+proof fn lemma_all_first(o: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        opens_ready(o),
+    ensures
+        forall|j: int| 0 <= j < opened_by(o, d, now).len() ==> first_id(d, (#[trigger] opened_by(o, d, now)[j]).dcid),
+        error_by(o, d, now) matches Some((_, h)) ==> first_id(d, h.dcid),
+{
+    lemma_three(o);
+    lemma_walk_by(o, d, now);
+    lemma_ok_first(d, rx_keys(o.keys, opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now));
+}
+
+proof fn lemma_ok_first(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, lg: Seq<Option<u64>>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
+    requires
+        walk_ok(d, ks, kp, lg, ps, e),
+    ensures
+        forall|j: int| 0 <= j < ps.len() ==> first_id(d, (#[trigger] ps[j]).dcid),
+        e matches Some((_, h)) ==> first_id(d, h.dcid),
+{
+    reveal(walk_ok);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int)
     requires
@@ -278,6 +316,7 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
 {
     assert(offs[i] == off);
     lemma_in_front(o, d, now, offs, stop, i, off);
+    lemma_all_first(o, d, now);
     reveal(turn_lost);
 }
 
@@ -324,6 +363,12 @@ proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     }
     lemma_marked_more(ps, took, h);
     lemma_error_bare(o, d, now, offs, stop);
+    lemma_all_first(o, d, now);
+    assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps.push(h)[j]).dcid) by {
+        if j < i {
+            assert(ps.push(h)[j] == ps[j]);
+        }
+    }
     reveal(turn_lost);
     assert forall|j: int| 0 <= j < i implies lies_before(o, d, d.len(), #[trigger] ps.push(h)[j]) by {
         assert(ps.push(h)[j] == ps[j]);
@@ -366,7 +411,7 @@ pub proof fn lemma_why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, p
     reveal(why_unmet);
     let y = judged_after(d, off, bad);
     assert(y == if bad { d.len() } else { off });
-    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) {
+    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) && !passed_by(d, off) {
         if !bad && exists|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i) {
             let (took, offs, stop, i) = choose|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i);
             lemma_left_turn(o, n, d, path, now, off, p, took, offs, stop, i);

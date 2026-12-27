@@ -434,11 +434,12 @@ proof fn lemma_none_refused(l: Seq<RxPkt>, log: Seq<quic::datagram::SpecOutDatag
     }
 }
 
-/// A `receive` of whose datagram a packet opens, and which says that none did and gives no error, within the integrity limit: refused.
+/// A `receive` of whose datagram a packet opens, to the connection ID of its first, and which says that none did and gives no error, within the integrity limit: refused.
 pub proof fn lemma_left_out_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>, off: nat, k: PacketKind)
     requires
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
+        !passed_by(d, off),
         opened_by(o, d, now).len() == 0,
         error_by(o, d, now) is None,
         ({

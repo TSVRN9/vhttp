@@ -17,7 +17,7 @@ walk goes on (§12.2). None other is taken early.
 (`last_error`). What this changes besides:
 - a packet behind the one in error has its turn first, so the one in error may by then be a duplicate, its keys may be gone, or the connection may be draining after a CONNECTION_CLOSE behind it: it is then dropped, where before it closed the
   connection. Each of these is what the gate says of any late packet (§12.3, RFC 9001 §4.9, §10.2.2);
-- the connection that a datagram begins is that of its first packet that opens; before, one in error in front of it began it and closed it at once. If the good one names another ID than the datagram's first header, no connection is made (row gate-walk-ends, (2));
+- the connection that a datagram begins is that of its first packet that opens; before, one in error in front of it began it and closed it at once. If the good one names another ID than the datagram's first header, no connection is made (since mended: docs/rca/2026-12-27-first-that-opened.md);
 - the count of packets that fail to authenticate, and the key phase, go on past an error.
 The last error is kept, not the first, because only the last packet of a datagram can break the rules of key updates (a 1-RTT packet has no length), and that one is then always judged. Two in error in one datagram: row gate-walk-errors.
 

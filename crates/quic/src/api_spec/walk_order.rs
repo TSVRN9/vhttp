@@ -15,6 +15,8 @@ use crate::datagram::*;
 use crate::header::*;
 use crate::payload::PacketKind;
 use crate::protect::*;
+#[cfg(verus_keep_ghost)]
+use crate::walk_own::*;
 
 verus! {
 
@@ -40,10 +42,10 @@ pub open spec fn stops_at(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option
     }
 }
 
-/// Each packet from `from` on that opens lies at one of `offs`, or it is in error, no further on than the one whose error the walk kept (`bad`: at `stop`).
+/// Each packet from `from` on that opens lies at one of `offs`, or it is to another connection ID than the first of `d`, or it is in error, no further on than the one whose error the walk kept (`bad`: at `stop`).
 #[verifier::opaque]
 pub open spec fn none_missed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, bad: bool, stop: nat) -> bool {
-    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off) || bad && off <= stop && bad_at(d, off, keys, kp, largest)
+    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off) || passed_by(d, off) || bad && off <= stop && bad_at(d, off, keys, kp, largest)
 }
 
 /// All three, of a walk over the whole of `d` whose packets are `ps` and error `e`.
@@ -139,6 +141,8 @@ proof fn lemma_here(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Op
                 n > 0 && off + n == packet_after(d, off) && off + n <= d.len() && (off + n < d.len() ==> u.1 == kp && packet_at(d, off + n))
             })
             &&& u.0 matches Ok((Some(p), n)) ==> opened_at(d, off, keys, kp, largest, p) && (p.kind is OneRtt ==> off + n == d.len())
+            &&& u.0 matches Ok((Some(p), _)) ==> passed_by(d, off) == !first_id(d, p.dcid)
+            &&& u.0 matches Err((_, h)) ==> passed_by(d, off) == !first_id(d, h.dcid)
             &&& u.0 matches Ok((None, _)) ==> forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)
         }),
 {
@@ -151,6 +155,11 @@ proof fn lemma_here(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Op
     lemma_short_last(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
     lemma_after_bounds(d, off);
     lemma_opened_here(d, off, keys, kp, f, largest, nn, now, pto);
+    match u.0 {
+        Ok((Some(p), _)) => lemma_passed(d, off, keys, kp, largest, 0, p),
+        Err((c, h)) => lemma_passed(d, off, keys, kp, largest, c, h),
+        _ => {},
+    }
     if u.0 matches Ok((None, _)) {
         assert forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k) by {
             if opens_at(d, off, keys, kp, largest, k) {
@@ -216,7 +225,7 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     }
     lemma_here(d, off, keys, kp, f, largest, nn, now, pto);
     let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-    let (p, n, x) = walk_step(d.skip(off as int), u.0);
+    let (p, n, x) = walk_own(d, walk_step(d.skip(off as int), u.0));
     assert(x is Some ==> bad_at(d, off, keys, kp, largest));
     let next = (off + n) as nat;
     let r = if next < d.len() {
@@ -286,7 +295,7 @@ proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<S
         opens_at(d, at, keys, kp, largest, k),
         packet_at(d, at),
     ensures
-        offs.contains(at) || bad && at <= stop && bad_at(d, at, keys, kp, largest),
+        offs.contains(at) || passed_by(d, at) || bad && at <= stop && bad_at(d, at, keys, kp, largest),
 {
     hide(opens_at);
     lemma_next_at(d, off, at);
@@ -302,13 +311,13 @@ proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<Spe
         bad ==> bad2 && stop2 == stop,
         packet_at(d, off),
         next == packet_after(d, off),
-        os == offs && ((forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || bad2 && off <= stop2 && bad_at(d, off, keys, kp, largest))
+        os == offs && ((forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || passed_by(d, off) || bad2 && off <= stop2 && bad_at(d, off, keys, kp, largest))
             || os == seq![off] + offs,
     ensures
         none_missed(d, off, keys, kp, largest, os, bad2, stop2),
 {
     hide(opens_at);
-    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) || bad2 && at <= stop2
+    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) || passed_by(d, at) || bad2 && at <= stop2
         && bad_at(d, at, keys, kp, largest) by {
         if at == off {
             if os != offs {

@@ -11,7 +11,7 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | proved (`begun.rs`, `unlucky.rs`) |
 | 5. `all_opened`, `errors_seen` | said of the lives, packets in error too, by `heard_out.rs`, `first_out.rs`, `second_out.rs` (docs/areas/cl-received.md) |
 | 5b. `reset_seen` | said of the lives by `reset_out.rs`, of a datagram whose first bytes name no connection there; the others are open (below) |
-| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the walk goes on behind a packet in error (cl-recvfix); two in error in one datagram: row gate-walk-errors |
+| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the walk goes on behind a packet in error, and holds each packet to the first header's ID (cl-recvfix); two in error in one datagram: row gate-walk-errors |
 
 ## How it goes to the lives
 
@@ -42,7 +42,6 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 |---|---|---|
 | the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
 | a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
-| behind a packet to another ID that opened (`mixed`) | the master compares with the datagram's first packet, the server with the first that opened | §12.2 means the first packet, so the server is to change: row gate-first-id |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | exact offsets in `Opened`, out of quictls' log |
 | of the handshake, the client's address having changed (`current_path`) | the server compares with the address of the first datagram | that `current_path` stays that address until the handshake is complete |

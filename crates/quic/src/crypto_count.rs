@@ -31,6 +31,8 @@ use crate::payload::*;
 use crate::pn::*;
 #[allow(unused_imports)]
 use crate::protect::*;
+#[cfg(verus_keep_ghost)]
+use crate::walk_own::*;
 
 verus! {
 
@@ -262,7 +264,7 @@ proof fn lemma_open_from_crypto(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPa
 {
     if off < d.len() {
         let b = d.skip(off as int);
-        let (p, n, _) = walk_step(b, rfc_unprotect(b, keys, largest));
+        let (p, n, _) = walk_own(d, walk_step(b, rfc_unprotect(b, keys, largest)));
         if !(n == 0 || off + n > d.len()) {
             lemma_open_from_crypto(d, off + n, keys, largest);
             let r = open_from(d, off + n, keys, largest);
@@ -550,7 +552,7 @@ proof fn lemma_open_from_load(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair
 {
     if off < d.len() {
         let b = d.skip(off as int);
-        let (p, n, _) = walk_step(b, rfc_unprotect(b, keys, largest));
+        let (p, n, _) = walk_own(d, walk_step(b, rfc_unprotect(b, keys, largest)));
         if !(n == 0 || off + n > d.len()) {
             lemma_open_from_load(d, off + n, keys, largest);
             let r = open_from(d, off + n, keys, largest);

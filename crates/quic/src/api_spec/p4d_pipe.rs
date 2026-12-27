@@ -27,6 +27,8 @@ use crate::payload::PacketKind;
 use crate::pipeline::*;
 use crate::protect::*;
 #[cfg(verus_keep_ghost)]
+use crate::walk_own::*;
+#[cfg(verus_keep_ghost)]
 use crate::crypto_count::{
     frames_crypto, frames_load, plain_load, plains_crypto, plains_load, lemma_open_crypto, lemma_open_load,
     lemma_plains_crypto_prepend, lemma_plains_load_prepend,
@@ -274,7 +276,7 @@ pub open spec fn open_from_kp(
     } else {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
-        let (p, n, e) = walk_step(b, u.0);
+        let (p, n, e) = walk_own(d, walk_step(b, u.0));
         if n == 0 || off + n > d.len() {
             (Seq::empty(), e, u.1, u.2)
         } else {
@@ -833,7 +835,7 @@ proof fn lemma_open_from_kp_bounds(
     if off < d.len() && !rx_over(kp, f) {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
-        let (p, n, _) = walk_step(b, u.0);
+        let (p, n, _) = walk_own(d, walk_step(b, u.0));
         if !(n == 0 || off + n > d.len()) {
             lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);

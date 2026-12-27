@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use quic::walk_own::*;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::gen_sel;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use quic::api_spec::opened::*;
@@ -170,7 +172,7 @@ proof fn lemma_walked_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     if off < d.len() && !rx_over(kp, f) {
         lemma_one_walked(d, off, keys, kp, f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        let (p, n, _) = walk_step(d.skip(off as int), u.0);
+        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
         if n > 0 && off + n <= d.len() {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             if off + n < d.len() {

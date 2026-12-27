@@ -115,7 +115,6 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 /// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
 /// - the life was over by then (row e4-end-wide);
 /// - the generation is one that `must_try` leaves out (row e4-gen-tried);
-/// - a packet to another connection ID opened in front of it, though not the datagram's first (row gate-first-id);
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
 /// - it was turned away out of order (`turned_oddly`).
 #[verifier::opaque]
@@ -123,7 +122,6 @@ pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: n
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     ||| was_over(h, cfg, l, m, at) || was_over(h, cfg, l, e, at + 1)
     ||| !must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
-    ||| mixed(h, cfg, l, a, d, judged_after(d, off, bad), p.dcid)
     ||| bad && before_error(h, cfg, l, a, d, off)
     ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
 }
@@ -738,6 +736,8 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     lemma_asked_initial(h, cfg, z, a, at, off, g, p, bad);
     lemma_not_odd(h, l, z, a, at, p);
     lemma_room(h, l, z, at, m, e);
+    // The master asks for no packet to another ID than the datagram's first (`addressed`).
+    assert(!crate::second_out::to_another(d, p.dcid));
     lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
     if !bad && act_since(l, c.len(), e as nat, at, p) {
         lemma_act_too(h, l, z, at, m, e, p);
@@ -759,6 +759,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         !packet_corner(h, cfg, l, z, at, off, g, p, bad),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
         !odd_initial(l.acts, ev_data(h[at]), p),
+        !crate::second_out::to_another(ev_data(h[at]), p.dcid),
     ensures
         ({
             let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
@@ -771,8 +772,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 {
     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
-    assert(!was_over(h, cfg, l, m, at) && !was_over(h, cfg, l, e, at + 1) && must_try(h, cfg, l, c, at, off, g, p.kind, p.pn) && !mixed(
-        h, cfg, l, c, d, judged_after(d, off, bad), p.dcid) && !(bad && before_error(h, cfg, l, c, d, off))) by {
+    assert(!was_over(h, cfg, l, m, at) && !was_over(h, cfg, l, e, at + 1) && must_try(h, cfg, l, c, at, off, g, p.kind, p.pn) && !(bad && before_error(h, cfg, l, c, d, off))) by {
         reveal(corner_at);
     }
     assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(

@@ -14,6 +14,8 @@ use crate::datagram::SpecPlain;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::protect::*;
+#[cfg(verus_keep_ghost)]
+use crate::walk_own::*;
 use vstd::prelude::*;
 
 verus! {

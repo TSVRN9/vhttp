@@ -87,12 +87,14 @@ pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
 }
 
 /// Why the packet `p` at `off` of `d`, which opens, or is in error (`bad`; `p` is its header then), is not in the log: the connection ended, or
+/// it is to another connection ID than the datagram's first packet (RFC 9000 §12.2), or
 /// past the integrity limit nothing more was opened (RFC 9001 §6.6), or it was left out for a reason, or it is the packet in error that was; or it is
 /// in error and another one behind it is: of these the last alone is judged (row gate-walk-errors).
 #[verifier::opaque]
 pub open spec fn unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
+    ||| passed_by(d, off)
     ||| !bad && exists|took: Seq<bool>, offs: Seq<nat>, stop: nat, i: int| #[trigger] left_out(o, n, d, path, now, off, p, took, offs, stop, i)
     ||| exists|h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat| #[trigger] error_out(o, n, d, path, now, h, took, offs, stop) && (stop == off
         && h == SpecPlain { frames: h.frames, ..p } && (bad || p.kind is OneRtt) || bad && off < stop)
@@ -160,7 +162,7 @@ proof fn lemma_found(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::
     ensures
         offs.len() == ps.len(),
         offs.contains(off) ==> exists|i: int| 0 <= i < ps.len() && #[trigger] offs[i] == off && opened_at(d, off, ks, kp, largest, ps[i]),
-        !offs.contains(off) ==> e is Some && off <= stop && bad_at(d, off, ks, kp, largest) && refused_at(d, stop, ks, kp, largest, e->Some_0.0, e->Some_0.1),
+        !offs.contains(off) && !passed_by(d, off) ==> e is Some && off <= stop && bad_at(d, off, ks, kp, largest) && refused_at(d, stop, ks, kp, largest, e->Some_0.0, e->Some_0.1),
 {
     hide(opened_at);
     hide(refused_at);
@@ -279,7 +281,7 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
     let c = o.h3s.conn;
     let (ks, lg) = (rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), largest3(c));
     let (ps, e) = (opened_by(o, d, now), error_by(o, d, now));
-    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) {
+    if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) && !passed_by(d, off) {
         assert(walk_placed(d, ks, o.kp, lg, ps, e, false, offs, stop)) by {
             reveal(walked);
         }

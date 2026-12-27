@@ -43,6 +43,7 @@ use byteq::capvec::CapVec;
 use crypto::gcm_sel::*;
 #[allow(unused_imports)]
 use crate::pn::*;
+use crate::walk_own::*;
 
 verus! {
 
@@ -902,7 +903,7 @@ pub open spec fn open_from(
         (Seq::empty(), None)
     } else {
         let b = d.skip(off as int);
-        let (p, n, e) = walk_step(b, rfc_unprotect(b, keys, largest));
+        let (p, n, e) = walk_own(d, walk_step(b, rfc_unprotect(b, keys, largest)));
         if n == 0 || off + n > d.len() {
             (Seq::empty(), e)
         } else {
@@ -964,6 +965,7 @@ pub proof fn lemma_unprotect_first(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, l
     hide(rfc_open);
     lemma_header_bounds(d);
     assert(d.skip(0) =~= d);
+    lemma_unprotect_id(d, keys, largest);
 }
 
 /// The bounds `rfc_header` guarantees: CIDs of at most 20 bytes, a long packet that ends
@@ -1951,7 +1953,7 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
 }
 
 /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
-/// consumes, keeping the packets in order and the last error.
+/// consumes, keeping the packets in order and the last error, but none to another connection ID than the first.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
 #[verifier::spinoff_prover]
 pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rw: (Rx, Ghost<nat>))
@@ -2009,6 +2011,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
             ),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             off == 0 ==> !first_dropped && packets@.len() == 0,
+            0 < off < d.len() ==> goes_on(d@),
             off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             forall|i: int|
@@ -2025,34 +2028,14 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         let ghost err0 = error_view(error);
         let (res, Ghost(wp), Ghost(wd), len) = unprotect(b, keys, largest, Tracked(bud));
         let ghost view = unprotect_view(res);
-        match res {
-            Err(e) => {
-                // Judged once the packets behind it are.
-                error = Some(e);
-            },
-            Ok((p, _)) => {
-                if off == 0 && p.is_none() {
-                    first_dropped = true;
-                }
-                match p {
-                    Some(q) => {
-                        packets.push(q);
-                        proof {
-                            assert(packets@ =~= prev.push(q));
-                            assert(plains_view(packets@) =~= acc.push(q@));
-                            assert forall|i: int| 0 <= i < packets@.len() implies plain_wf(
-                                #[trigger] packets@[i]@,
-                            ) by {
-                                if i < packets@.len() - 1 {
-                                    assert(packets@[i] == prev[i]);
-                                }
-                            }
-                        }
-                    },
-                    None => {},
-                }
-            },
+        proof {
+            lemma_unprotect_id(b@, kd, lv);
+            lemma_goes_on(b@);
         }
+        if off == 0 && matches!(res, Ok((None, _))) {
+            first_dropped = true;
+        }
+        keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
         proof {
             lemma_open_ct_per_byte(len as nat);
             work = work + wp + wd;
@@ -2063,7 +2046,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         off = off + len;
         proof {
             let r = open_from(d@, off as nat, kd, lv);
-            assert(error_view(error) == last_error(err0, walk_step(b@, view).2));
+            assert(error_view(error) == last_error(err0, walk_own(d@, walk_step(b@, view)).2));
             let r0 = open_from(d@, before as nat, kd, lv).0;
             assert(plains_view(packets@) + r.0 =~= acc + r0);
         }
