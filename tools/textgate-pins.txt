@@ -1492,6 +1492,7 @@ mod crates/shell/src/lib.rs pub birthplace ;
 mod crates/shell/src/lib.rs pub heard_out ;
 mod crates/shell/src/lib.rs pub early_home ;
 mod crates/shell/src/lib.rs pub first_out ;
+mod crates/shell/src/lib.rs pub first_met ;
 mod crates/shell/src/lib.rs pub second_pass ;
 mod crates/shell/src/lib.rs pub second_out ;
 mod crates/shell/src/lib.rs pub tokens_here ;

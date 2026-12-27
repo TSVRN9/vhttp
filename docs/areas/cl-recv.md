@@ -49,7 +49,16 @@ A handshake packet from another address than the connection's first is no corner
 these are one address while the handshake lasts (`early_home::all_early`, a conjunct of `story::accounted_by`; critic `critic::met::lemma_early_mover_rejects`). quic has one path until then (`held::one_path`, in `conn_inv`), so every
 packet opened came from there, and none carried a PATH_RESPONSE (`qs_undone::lemma_undone_answers`: only 1-RTT packets may); a datagram that comes later finds the Initial and Handshake keys discarded, or a connection that was over.
 
-And the datagram that begins a connection, whole: `first_heard` reads each packet number with no other known, the master against the first act's.
+The datagram that begins a connection has its own: `first_met::lemma_first_met` does the same with `first_out::all_first_heard`, and the two premises ask for `first_corner`:
+
+| Corner | Why it is not proved | To close |
+|---|---|---|
+| the life was over when it was done with the datagram | as above | row e4-end-wide |
+| an Initial that opens with its number read against the first act's, and not with no number known | the master reads it so, the server with what it knew before the datagram | row gate-first-num |
+| a packet in error in front of another | the last alone is judged | row gate-walk-errors |
+| its number was refused out of order (`full_oddly`) | the acts' offsets, as above | as above |
+
+Proved with it: of that datagram the master asks for Initials alone, since a life has no other keys after its first act (`lemma_initial_alone`); and the ID of the life is the one in the datagram's first header (`first_heard` says it now).
 
 ## How `reset_seen` is said
 

@@ -222,7 +222,7 @@ proof fn lemma_opens_too(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<A
 
 /// Nothing opens without a key.
 #[verifier::spinoff_prover]
-proof fn lemma_no_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>)
+pub proof fn lemma_no_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>)
     requires
         keys_of(h, cfg, l, a, k, g) is None,
     ensures
@@ -234,7 +234,7 @@ proof fn lemma_no_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<
 
 /// The turn's acts are the same but for loss recovery's.
 #[verifier::spinoff_prover]
-proof fn lemma_turn_alike(h: Seq<Ev>, l: Life, z: Life, at: int)
+pub proof fn lemma_turn_alike(h: Seq<Ev>, l: Life, z: Life, at: int)
     requires
         same_life(l, z),
         life_timed(h, l),
@@ -273,7 +273,7 @@ proof fn lemma_brought_in(h: Seq<Ev>, l: Life, at: int, m: int, e: int)
 
 /// `n` acts into the turn `b`, in `c`: no less than `a`, which ends in a clock read, if it was so before.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_past(b: Seq<Act>, c: Seq<Act>, u: int, v: int, n: int) -> (k: int)
+pub proof fn lemma_cut_past(b: Seq<Act>, c: Seq<Act>, u: int, v: int, n: int) -> (k: int)
     requires
         strip(b) == strip(c),
         0 < u <= n <= b.len(),
@@ -348,7 +348,7 @@ proof fn lemma_before_too(c: Seq<Act>, b: Seq<Act>, at: int, off: nat)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_order_too(c: Seq<Act>, b: Seq<Act>, n: int, k: int, at: int, off: nat)
+pub proof fn lemma_order_too(c: Seq<Act>, b: Seq<Act>, n: int, k: int, at: int, off: nat)
     requires
         strip(c) == strip(b),
         0 <= n <= c.len(),
@@ -460,7 +460,7 @@ proof fn lemma_awaited_too(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>, k: PacketKind, 
 
 /// A full record.
 #[verifier::spinoff_prover]
-proof fn lemma_full_too(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_full_too(h: Seq<Ev>, c: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64)
     requires
         strip(c) == strip(b),
         starts(c) && starts(b),

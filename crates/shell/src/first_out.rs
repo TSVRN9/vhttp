@@ -67,17 +67,18 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
     ))
 }
 
-/// Each packet of the datagram `h[at]` that began life `l`: an act, or a reason why not; or what it brought ended the connection at once (`was_over`).
+/// Each packet of the datagram `h[at]` that began life `l`, an Initial to the ID the life has for the client's first choice: an act, or a reason why not; or what it brought ended the
+/// connection at once (`was_over`).
 #[verifier::opaque]
 pub open spec fn first_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
-    exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
+    initial_od(ev_data(h[at])) == Some(l.odcid) && exists|e: int| #[trigger] birth_acts(l, at, e) && (was_over(h, cfg, l, e, at + 1) || forall|off: nat, p: SpecPlain, bad: bool| #[trigger]
         first_shows(ev_data(h[at]), off, p, bad) ==> !bad && act_since(l, 0, e as nat, at, p) || first_reason(h, l, ev_data(h[at]), e, off, p, bad))
 }
 
-/// Every connection's.
+/// Every connection's; and the history starts with `Start`, so no connection begins with its first event.
 #[verifier::opaque]
 pub open spec fn all_first_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(ls[j]) == at ==> first_heard(
+    h.len() > 0 && h[0] is Start && forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(ls[j]) == at ==> first_heard(
         h,
         cfg,
         ls[j],
@@ -462,6 +463,12 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(begun_here);
         lemma_birth(m, z, new.slots[c].q.log, at, draw_ix(old.hist), ss);
     }
+    assert(ev_data(h[at]) == u->Datagram_d) by {
+        assert(crate::taken::took(old, u, new, ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])));
+    }
+    assert(initial_od(u->Datagram_d) == Some(z.odcid)) by {
+        reveal(begun_here);
+    }
     reveal(first_heard);
     if !(new.slots[c].q.h3s.conn.v_phase_spec() is Open) {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k + 1, c, j);
@@ -472,9 +479,6 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
     crate::compose::lemma_run_cfg(h, cfg, run, units, k + 1);
     lemma_view_known(h, cfg, run, units, k + 1, c);
-    assert(ev_data(h[at]) == u->Datagram_d) by {
-        assert(crate::taken::took(old, u, new, ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])));
-    }
     lemma_first_packets(h, cfg, new.slots[c], m, z, u->Datagram_d, at, draw_ix(old.hist), ss);
 }
 
@@ -490,9 +494,8 @@ pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     ensures
         all_first_heard(h, cfg, ls),
 {
-    hide(server_ok_run);
-    hide(run_ok);
     reveal(all_first_heard);
+    crate::lifted::lemma_started(h, cfg, run, units);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(ls[j]) == at implies first_heard(
         h,
         cfg,

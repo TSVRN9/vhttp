@@ -245,6 +245,9 @@ pub mod early_home;
 pub mod first_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod first_met;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod second_pass;
 #[cfg(verus_keep_ghost)]
 pub mod second_out;
