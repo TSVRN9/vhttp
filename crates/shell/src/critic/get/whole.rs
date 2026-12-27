@@ -776,9 +776,12 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
         woken_by(h, cfg, l),
+        crate::critic::begun::one_a_turn(h),
+        0 <= born(l) < h.len() && h[born(l)] is Recv,
     ensures
         accounts(h, cfg, ls),
 {
+    crate::critic::begun::lemma_turn_each(h, cfg, ls);
     reveal(life_fine);
     reveal(received_fine);
     lemma_alone(h, cfg, ls);
@@ -850,6 +853,8 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_fine(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
         woken_by(h, cfg, l),
+        crate::critic::begun::one_a_turn(h),
+        0 <= born(l) < h.len() && h[born(l)] is Recv,
     ensures
         accounts(h, cfg, ls),
 {
@@ -1005,6 +1010,22 @@ proof fn lemma_sent_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, a
     assert(takes(ls[0].acts[i], at));
 }
 
+/// Each of its datagrams is the only one of its turn.
+#[verifier::spinoff_prover]
+proof fn lemma_good_turns(r: Run)
+    requires
+        good_run(r),
+        bytes_good(r),
+    ensures
+        crate::critic::begun::one_a_turn(hist(r)),
+        born(life(r)) == 3 + z(r),
+{
+    reveal(crate::critic::begun::one_a_turn);
+    lemma_event(r);
+    lemma_kinds(r);
+    assert(life(r).acts[0] == act(r, 0));
+}
+
 /// The whole run, on the wire and in between.
 pub proof fn lemma_good_get(r: Run)
     requires
@@ -1070,6 +1091,7 @@ pub proof fn lemma_good_get(r: Run)
     }
     crate::critic::slept::lemma_good_woken(r);
     crate::critic::gone::lemma_good_gone(r);
+    lemma_good_turns(r);
     lemma_accounts_each(h, r.cfg, l, ls);
 }
 

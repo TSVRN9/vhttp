@@ -32,6 +32,8 @@ use crate::resets_left::{lemma_clock_before, lemma_reset_heard, reset_corner};
 #[cfg(verus_keep_ghost)]
 use crate::strip::{same_life, same_lives};
 #[cfg(verus_keep_ghost)]
+use crate::outs::lives_told;
+#[cfg(verus_keep_ghost)]
 use crate::turn_lives::{clock_next, leads, ticks_all};
 #[cfg(verus_keep_ghost)]
 use crate::units::{deadline_ok, slot_due, timer_due};
@@ -628,7 +630,31 @@ proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
 // The theorem
 // =====================================================================================================================
 
-/// The five conjuncts of `accounts`, each by its name.
+/// `born_turns`: no datagram came in the turn that a connection was born in, after its first, for a turn takes one.
+#[verifier::spinoff_prover]
+proof fn lemma_born_turns(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ms: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_told(h, cfg, ys),
+        same_lives(ys, ms),
+        h.len() > 0 && h[0] is Start,
+    ensures
+        born_turns(h, cfg, ms),
+{
+    assert(run_ok(h, cfg, run, units));
+    reveal(born_turns);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies born_turn_heard(h, cfg, ms, at) by {
+        crate::once::lemma_born_apart(h, cfg, run, units, ys, at);
+        assert forall|j: int| 0 <= j < ms.len() implies !born_with(h, #[trigger] ms[j], at) by {
+            reveal(same_lives);
+            assert(same_life(ys[j], ms[j]));
+            crate::blind::lemma_blind_ends(h, ys[j], ms[j]);
+            assert(!born_with(h, ys[j], at));
+        }
+    }
+}
+
+/// The conjuncts of `accounts`, each by its name.
 #[verifier::spinoff_prover]
 proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
@@ -637,6 +663,7 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         lives_fine(h, cfg, ls),
         all_move(h, cfg, ls),
         all_received(h, cfg, ls),
+        born_turns(h, cfg, ls),
     ensures
         accounts(h, cfg, ls),
 {
@@ -674,6 +701,10 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
     lemma_packets_all(h, cfg, y.ls, ms);
     lemma_errors_all(h, cfg, y.ls, ms);
     lemma_all_received(h, cfg, ms);
+    assert(server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && same_lives(y.ls, ms) && begins_with(h, cfg)) by {
+        reveal(accounted_by);
+    }
+    lemma_born_turns(h, cfg, y.run, y.units, y.ls, ms);
     lemma_accounts_are(h, cfg, ms);
 }
 

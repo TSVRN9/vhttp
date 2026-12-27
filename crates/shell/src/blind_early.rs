@@ -178,14 +178,10 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     let k = lemma_act_in(a, b, n);
     assert(sent_with(h, b[k], cid, to));
     assert(is_reset_to(h, b, d, to));
-    if last_tick(b) is None && this_turns(h, a, at) {
-        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: n, .. } ==> n == at) && (b[i] matches
-            Act::Refused { at: n, .. } ==> n == at) by {
-            if b[i] is Opened || b[i] is Refused {
-                let k = lemma_act_in(b, a, i);
-                assert(blank(a[k]) == blank(b[i]));
-            }
-        }
+    if last_tick(b) is None && this_turns(h, a, at) && b.len() > 0 {
+        lemma_strip_len(a);
+        lemma_strip_len(b);
+        assert(blank(a[0]) == blank(b[0]));
     }
 }
 
