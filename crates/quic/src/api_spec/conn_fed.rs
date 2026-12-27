@@ -68,8 +68,9 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
             i,
             tr(b.paths.paths, i)[m],
         )
-    &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
-    // and no less, of a path it held or could take (RFC 9000 §8.1)
+    &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) && (
+        a.paths.paths.has(i) || !a.paths.paths.ever(i)) { n } else { 0 }
+    // and no less, of a path it holds (RFC 9000 §8.1)
     &&& super::conn_counted::counted_fed(a, b, path, n)
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
@@ -146,7 +147,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         b.paths.paths == a.paths.paths,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         crate::conn::conn_owed_kept(a, b),
-        path is None || n == 0,
+        n == 0 || !(path matches Some(p) && b.paths.paths.has(p)),
     ensures
         conn_fed(a, b, path, n),
 {
@@ -187,13 +188,25 @@ pub proof fn lemma_fed_off(a: SpecConn, b: SpecConn, p: PathId, n: nat)
     super::conn_counted::lemma_counted_none(a, b, None);
 }
 
+/// A datagram whose path the connection does not hold after it counted nothing.
+pub proof fn lemma_fed_unheld(a: SpecConn, b: SpecConn, p: PathId, n: nat)
+    requires
+        conn_fed(a, b, Some(p), n),
+        !b.paths.paths.has(p),
+    ensures
+        conn_fed(a, b, Some(p), 0),
+{
+    reveal(conn_fed);
+    super::conn_counted::lemma_counted_none(a, b, Some(p));
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat, m: nat)
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, path, m),
-        // the path was there for the first, or neither had bytes to count
-        n == 0 && m == 0 || (path matches Some(p) ==> c.paths.paths.has(p) && super::conn_counted::takes_on(a, p) ==> b.paths.paths.has(p)),
+        // the path was there for the first, or that had no bytes to count
+        n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
     ensures
         conn_fed(a, c, path, n + m),
 {
@@ -229,11 +242,7 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         }
     }
     assert(super::conn_counted::counted_fed(a, c, path, n + m)) by {
-        if n == 0 && m == 0 {
-            super::conn_counted::lemma_counted_none(a, c, path);
-        } else {
-            super::conn_counted::lemma_counted_trans(a, b, c, path, n, m);
-        }
+        super::conn_counted::lemma_counted_trans(a, b, c, path, n, m);
     }
     let (sb, sc) = (lb.skip(la.len() as int), lc.skip(la.len() as int));
     assert(sc.take(sb.len() as int) =~= sb) by {

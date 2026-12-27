@@ -436,6 +436,7 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     &&& who_kept(w, w2)
     &&& w.owner.submap_of(w2.owner)
     &&& roads_known(old, w) && roads_known(new, w2)
+    &&& crate::slot_paths::slots_on_paths(old)
 }
 
 /// A history that has grown starts where it was.
@@ -957,6 +958,7 @@ pub proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
     lemma_roads_upto(h, cfg, run, units, i);
     lemma_roads_upto(h, cfg, run, units, i + 1);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
     reveal(unit_at);
 }
 

@@ -114,8 +114,8 @@ pub(super) proof fn lemma_recs_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathI
     if c1 == c0 {
         lemma_on_refl(c0);
     } else {
-        lemma_on_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
-        lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        lemma_on_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
+        lemma_timed_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
     }
 }
 

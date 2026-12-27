@@ -849,6 +849,7 @@ pub open spec fn unit_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     &&& grows(w.ls, w2.ls)
     &&& acts_as(w2, moved_next(old, u, new, w))
     &&& amps_told(h, old, w)
+    &&& crate::slot_paths::slots_on_paths(old)
 }
 
 /// From `w` to `w2` on every slot but `e`'s nothing moved, but clock reads.
@@ -1284,6 +1285,10 @@ proof fn lemma_pump_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     }
     assert(addrs_apart(old.slots[c].addrs) && (stash_path(q) matches Some(p) ==> old.slots[c].addrs.contains_key(p))) by {
         reveal(amp_told);
+    }
+    assert(quictls::api_spec::qs_view::stash_on_path(q)) by {
+        reveal(unit_at);
+        reveal(crate::slot_paths::slots_on_paths);
     }
     lemma_feds_pump(q, now, rnd, q2, ev, prog);
     lemma_told_steps(q, Seq::empty(), 0, now, rnd, q2, ev, prog, arbitrary(), Seq::empty());
@@ -1784,6 +1789,7 @@ pub proof fn lemma_moved_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_run_unit(h, cfg, run, units, i);
     let v = lemma_told_moved(run[i], units[i], run[i + 1], r.0);
     lemma_led_heard(h, cfg, run, units, i);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
     reveal(step_of);
     reveal(unit_at);
     v

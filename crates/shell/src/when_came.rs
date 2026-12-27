@@ -626,6 +626,7 @@ proof fn lemma_pump_took(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>,
         rx_told(q),
         h0.is_prefix_of(h),
         none_given(h0, h1, o, o1, j),
+        quictls::api_spec::qs_view::stash_on_path(q),
     ensures
         call_took(h, q.h3s.conn, q2, q.log, stash_path(q), 0, at, now, m),
         stash_came(h1, o1, j, q2, m),
@@ -699,6 +700,11 @@ proof fn lemma_pump_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         reveal(came_told);
     }
     lemma_stash_at(old.hist, w.owner, j, old.slots[c]);
+    assert(quictls::api_spec::qs_view::stash_on_path(q)) by {
+        reveal(turn_at);
+        reveal(unit_at);
+        reveal(crate::slot_paths::slots_on_paths);
+    }
     lemma_pump_took(h, old.hist, new.hist, w.owner, w2.owner, j, w.ls[j].acts, q, now, rnd, q2, ev, prog, m, at);
     lemma_heard_come(h, cfg, old, u, new, w, w2, c, at, draw_ix(old.hist), stash_path(q), 0);
 }

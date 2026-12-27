@@ -265,9 +265,9 @@ proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
         if c1 != c0 {
-            lemma_logged_between(c0, c1, path, 0, now, rx.packets, rx.error);
-            lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
-            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+            lemma_logged_between(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), now, rx.packets, rx.error);
+            lemma_timed_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
+            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
             lemma_unfold_v_now_spec(c0);
             lemma_unfold_v_now_spec(c1);
         }

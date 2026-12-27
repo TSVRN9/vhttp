@@ -221,8 +221,8 @@ proof fn lemma_drained_refed(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     assert(drained_by(a, b, None)) by {
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(a, seq![None, None, s2.keys[2]], s2.kp, s2.failed_lh, qs_nn(s2), d, now).0;
-        if conn_step_on_datagram(a, b, path, 0, rx.packets, rx.error, now, r.refeed) {
-            lemma_drained_packets(a, b, path, 0, rx, now, r.refeed);
+        if conn_step_on_datagram(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx.packets, rx.error, now, r.refeed) {
+            lemma_drained_packets(a, b, path, quic::api_spec::pipe_step::again_len(a, path, d), rx, now, r.refeed);
         }
     }
     lemma_drained_not(b, c);

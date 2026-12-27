@@ -12,21 +12,14 @@ use crate::conn::{RxCx, RxRecEv};
 use crate::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
-#[cfg(verus_keep_ghost)]
-use crate::payload::PacketKind;
 
 verus! {
 
-/// Datagrams on `p` count in `a`: it has the path, or its handshake is complete, so that a packet from there may make it one.
-pub open spec fn takes_on(a: SpecConn, p: PathId) -> bool {
-    a.paths.paths.has(p) || a.v_live(PacketKind::OneRtt)
-}
-
-/// From `a` to `b`, if it is still open and has the datagram's path, at least `n` bytes more are counted there. A path that a second
-/// reading of the datagram added, the handshake having completed in between, is left out: the first reading counted nothing there.
+/// From `a` to `b`, if it is still open and has the datagram's path, at least `n` bytes more are counted there. A path may be added by the
+/// second reading of a datagram, the handshake having completed in between: that reading counts it (`pipe_step::again_len`).
 #[verifier::opaque]
 pub open spec fn counted_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat) -> bool {
-    path matches Some(p) ==> b.v_phase_spec() is Open && b.paths.paths.has(p) && takes_on(a, p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(
+    path matches Some(p) ==> b.v_phase_spec() is Open && b.paths.paths.has(p) ==> recv_sum(tr(b.paths.paths, p)) >= recv_sum(
         tr(a.paths.paths, p),
     ) + n
 }
@@ -68,11 +61,15 @@ pub proof fn lemma_counted_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Op
         counted_fed(a, b, path, n),
         counted_fed(b, c, path, m),
         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
-        path matches Some(p) ==> c.paths.paths.has(p) && takes_on(a, p) ==> b.paths.paths.has(p),
+        n == 0 || (path matches Some(p) ==> c.paths.paths.has(p) ==> b.paths.paths.has(p)),
+        forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)),
     ensures
         counted_fed(a, c, path, n + m),
 {
     reveal(counted_fed);
+    if let Some(p) = path {
+        lemma_sum_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
+    }
 }
 
 /// A datagram received: the path was held, and `on_datagram` counted it, or it is new, and its history begins with the datagram.

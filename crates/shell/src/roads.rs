@@ -369,6 +369,10 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
             None => 0,
         };
         lemma_followed_pump(s.q, now, rnd, n.q, ev, prog, path);
+        assert(quictls::api_spec::qs_view::stash_on_path(s.q)) by {
+            reveal(unit_at);
+            reveal(crate::slot_paths::slots_on_paths);
+        }
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, stash_path(s.q), 0);

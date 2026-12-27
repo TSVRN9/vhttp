@@ -193,7 +193,7 @@ pub(crate) proof fn lemma_reads_refeed(o: SpecQuicServer, d: Seq<u8>, path: Path
         lemma_none_frames();
         took_none()
     } else {
-        let took = lemma_rx_run_dgram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+        let took = lemma_rx_run_dgram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
         Took { ps: rx.packets, took }
     }
 }

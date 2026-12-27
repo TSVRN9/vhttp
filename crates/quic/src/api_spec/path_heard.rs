@@ -270,14 +270,14 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
 
 /// The paths' step over the datagram `cx`, `evs` its packets' work. Each event has its cause there; the challenges that
 /// arrived are those of the PATH_CHALLENGE frames processed, each once, in order; and the datagram's bytes count once,
-/// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it).
+/// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it), and not on one retired.
 #[verifier::opaque]
 pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool) -> bool {
     &&& forall|q: PathId| #[trigger] a.ever(q) ==> b.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> path_ev_ok(#[trigger] tr(b, q)[n], q, evs, hs, cx)
     &&& chals(tr(b, cx.path)) == chals(tr(a, cx.path)) + ev_chals(evs, cx.packets)
-    &&& forall|q: PathId| recv_sum(#[trigger] tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
+    &&& forall|q: PathId| recv_sum(#[trigger] tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) {
         cx.len
     } else {
         0
@@ -408,7 +408,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
         forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         path_ev_ok(e, id, evs, hs, cx),
-        e is Recv ==> first || !a.ever(id),
+        e is Recv ==> first && a.has(id) || !a.ever(id),
         ev_chals(evs, cx.packets) == if e is Challenged {
             seq![e->Challenged_0@]
         } else {
@@ -470,12 +470,12 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
     }
     let (x, y, z) = (chals(tr(a, cx.path)), ev_chals(e1, cx.packets), ev_chals(e2, cx.packets));
     assert(x + y + z =~= x + (y + z));
-    assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
+    assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) {
         cx.len
     } else {
         0
     } by {
-        assert(recv_sum(tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) { cx.len } else { 0 });
+        assert(recv_sum(tr(b, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first && a.has(q) || !a.ever(q)) { cx.len } else { 0 });
         if q == cx.path && !b.ever(q) {
             assert(!a.ever(q));
         }

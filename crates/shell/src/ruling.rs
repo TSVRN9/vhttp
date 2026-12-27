@@ -338,7 +338,28 @@ pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     }
 }
 
+/// The last of them.
+#[verifier::spinoff_prover]
+proof fn lemma_risen_last(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>)
+    requires
+        risen(h, a, xs),
+        xs.len() > 0,
+    ensures
+        risen(h, a, seq![xs.last()]),
+{
+    reveal(risen);
+    let (zs, e) = (xs.drop_last(), seq![xs.last()]);
+    assert(e.drop_last() =~= Seq::<Act>::empty() && e.last() == xs.last());
+    assert(pkts(h, e) =~= pkts(h, xs).skip(pkts(h, zs).len() as int)) by {
+        reveal_with_fuel(pkts, 2);
+    }
+    assert forall|j: int| 0 <= j < pkts(h, e).len() && (#[trigger] pkts(h, e)[j]).counts implies unnamed(h, a, pkts(h, e)[j]) by {
+        assert(pkts(h, e)[j] == pkts(h, xs)[pkts(h, zs).len() + j]);
+    }
+}
+
 /// So one by one.
+#[verifier::spinoff_prover]
 pub proof fn lemma_risen_at(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         risen(h, a, xs),
@@ -347,18 +368,15 @@ pub proof fn lemma_risen_at(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>, n: int)
         risen(h, a, seq![xs[n]]),
     decreases xs.len(),
 {
-    reveal(risen);
-    let (zs, e) = (xs.drop_last(), seq![xs[n]]);
+    let zs = xs.drop_last();
     if n == zs.len() {
-        assert(e.drop_last() =~= Seq::<Act>::empty() && e.last() == xs.last());
-        reveal_with_fuel(pkts, 2);
-        assert(pkts(h, e) =~= pkts(h, xs).skip(pkts(h, zs).len() as int));
-        assert forall|j: int| 0 <= j < pkts(h, e).len() && (#[trigger] pkts(h, e)[j]).counts implies unnamed(h, a, pkts(h, e)[j]) by {
-            assert(pkts(h, e)[j] == pkts(h, xs)[pkts(h, zs).len() + j]);
-        }
+        lemma_risen_last(h, a, xs);
     } else {
-        assert forall|j: int| 0 <= j < pkts(h, zs).len() && (#[trigger] pkts(h, zs)[j]).counts implies unnamed(h, a, pkts(h, zs)[j]) by {
-            assert(pkts(h, zs)[j] == pkts(h, xs)[j]);
+        assert(risen(h, a, zs)) by {
+            reveal(risen);
+            assert forall|j: int| 0 <= j < pkts(h, zs).len() && (#[trigger] pkts(h, zs)[j]).counts implies unnamed(h, a, pkts(h, zs)[j]) by {
+                assert(pkts(h, zs)[j] == pkts(h, xs)[j]);
+            }
         }
         lemma_risen_at(h, a, zs, n);
     }

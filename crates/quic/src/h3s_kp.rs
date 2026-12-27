@@ -228,7 +228,8 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
-        self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        let len = self.again_len_b(d, path, Tracked(b));
+        self.refeed_rx(rx, first.as_slice(), len, path, now, rand, Tracked(b));
         proof { reveal(h3s_step_refeed_kp); }
     }
 
