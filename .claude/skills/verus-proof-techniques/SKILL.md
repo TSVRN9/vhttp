@@ -326,6 +326,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `--log smt --log-dir D`; in the `.smt2` swap the name in `(= id fuel%..)` of the `_nondefault_fuel_definition` axiom and the `random_seed` of its head, and give each text to the pinned `z3 -smt2 -in` (first against last `:rlimit-count`).
     There: `owed_reply` 74% to 136%, `tls` 51% to 59%, `ending` 45% to 53%, and every pair of names out of budget on every seed. So look for the one name; do not add a second.
 
+107. **A lemma about a packet's bytes unfolds its AEAD tag.** `shell::critic::caused::lemma_retry_gives` (a Retry gives one ID) 3.4M on seed 0 and out on seed 1 after an edit elsewhere; `hide(crypto::gcm::spec_gcm_seal)` with `spinoff_prover`:
+    under 0.3M on five seeds.
+
 ## Measure
 - `scripts/quick.sh CRATE/MOD/FN` while proving; `scripts/rlimit-seeds.sh CRATE 5` for all five seeds of a crate; `scripts/prepush.sh CRATE..` before offering a merge.
 - Under 5M on every seed is comfortable. 5M to 8M passes but will drift after the next merge, so split it. At or over 8M on any seed is a failure.

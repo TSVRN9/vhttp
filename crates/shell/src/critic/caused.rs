@@ -115,6 +115,7 @@ pub proof fn lemma_retry_of_an_old_draw_rejects(h: Seq<Ev>, cfg: SpecConfig, at:
 }
 
 /// A Retry packet gives one connection ID.
+#[verifier::spinoff_prover]
 proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: Seq<u8>, od: Seq<u8>)
     requires
         c.len() == d.len(),
@@ -122,6 +123,7 @@ proof fn lemma_retry_gives(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u:
     ensures
         c == d,
 {
+    hide(crypto::gcm::spec_gcm_seal);
     let n = 7 + scid.len() as int;
     assert(rfc_retry_packet(scid, c, t, od).subrange(n, n + c.len()) =~= c);
     assert(rfc_retry_packet(scid, d, u, od).subrange(n, n + d.len()) =~= d);
