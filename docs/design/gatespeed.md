@@ -1,0 +1,57 @@
+# Making the merge verification faster (cl-gatespeed)
+
+Status: work in progress. Numbers here are measured; what is only estimated says so.
+
+The merge gate runs `scripts/verify.sh` (every crate once under seed 0, h3 under five seeds, ct-check, tests, interop) and then
+`scripts/rlimit-seeds.sh CRATE 5` per crate. On the owner's laptop (30 GB): 37 min and, for shell alone, 38 min.
+
+## Profile (2026-12-27, 4 cores, 15 GB, cold, one seed, one crate at a time)
+
+`cargo verus focus -- --rlimit 4 --no-cheating --output-json --time-expanded` of each crate at `origin/phase-srv-int` (22cd726f6).
+Seconds. `verify`, `air`, `smt` and `other` are CPU seconds summed over Verus's threads (3 on 4 cores); `other` is `verify - air - smt`.
+
+| Crate | wall | CPU | rustc and VIR before verification (wall) | verify | air | smt (Z3) | other |
+|---|---|---|---|---|---|---|---|
+| quic | 943 | 2249 | 41 (rustc) + 44 (VIR) | 2449 | 234 | 716 | 1498 |
+| quictls | 468 | 1353 | 16 | 1297 | 191 | 688 | 418 |
+| shell | over 1418 (killed, see below) | over 4018 | | | | | |
+| ctmir | 124 | 298 | | 261 | 25 | 185 | 50 |
+| h3 | 76 | 183 | 13 | 162 | 23 | 88 | 50 |
+| tls | 64 | 168 | | 156 | 13 | 122 | 19 |
+| crypto | 55 | 141 | | 131 | 9 | 41 | 80 |
+| wire, ctcore, loader, byteq, textgate | 41, 21, 18, 7, 4 | 53, 35, 41, 10, 6 | | | | | |
+
+The shell run was killed for memory (8.5 GB resident) by another run started beside it; it is being run again alone.
+
+### Where quic's and quictls's time goes: a Z3 process per `spinoff_prover` fn
+
+quic has 1,343 fns with `#[verifier::spinoff_prover]`, quictls 855, shell 2,520. Each starts its own Z3, and Verus writes and Z3 reads the
+whole context again for it. That time is in no `air` or `smt` column: it is the `other` column.
+
+Two generated modules of quic, each run alone (`--verify-only-module`, `--no-lifetime`), with the attribute and with every one of
+them taken out:
+
+| Module | fns | verify CPU before | after | air before / after | smt before / after |
+|---|---|---|---|---|---|
+| `api_spec::conn_vocab::unfold` | 154 | 90.4 | 2.3 | 18.2 / 0.5 | 1.2 / 1.1 |
+| `conn::bridge` | 175 | 117.8 | 11.7 | 19.1 / 1.8 | 8.6 / 8.8 |
+
+So a spun-off fn costs about 0.6 s of CPU in quic before Z3 has checked anything. All proofs passed without the attribute (seed 0 only so far).
+Taking the attribute out changes no statement: only how the queries are dealt to Z3 processes. It can change a proof's rlimit and
+its steadiness over seeds, so every crate touched needs all five seeds.
+
+Fns by their rlimit in the baseline (matched to the source by name, so approximate):
+
+| Crate | spun off | under 100k | 100k to 500k | 500k to 1M | 1M to 3M | 3M and more |
+|---|---|---|---|---|---|---|
+| quic | 1343 | 499 | 358 | 132 | 245 | 109 |
+| quictls | 855 | 120 | 316 | 155 | 175 | 89 |
+| crypto | 100 | 44 | 35 | 4 | 14 | 3 |
+
+A cheap fn has no use for a solver of its own. Not yet measured: the gain on a whole crate, on shell, and on the seed replays
+(each replayed process parses its context too).
+
+### The floor under one crate run
+
+One module of quic alone still takes about 62 s wall (rustc 22 s, VIR 40 s): Verus loads the whole crate before it verifies anything.
+No cache of Z3 answers removes that; only skipping the crate (an unchanged `tools/incr/cratekey.py` key) or a smaller crate does.
