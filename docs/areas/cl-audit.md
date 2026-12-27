@@ -17,3 +17,9 @@ Read and left as they are:
 
 MM-194 and our server: `on_path_response` starts the second validation, or `after_one_rtt` with the next 1-RTT packet on the path, when one packet answered more challenges than the turn
 has random data for (`chal_used`). So the duty waits for a packet after the answer (`came_after`). It is a premise only (`lives_asleep`); the lift needs row dq-second-probe.
+
+## Can the premises of `assembly::unproved` hold past boot?
+
+Five of seven: yes. `acts_allowed`, `packets_opened`, `errors_answered`, `resets_answered` and `given_answered` are parts of `accounts`, so each history that the statement takes meets them
+(`premises::lemma_no_more_than_accounts`); for a served GET, with datagrams for a life that was there and one that began it, `premises::lemma_vacuous_past_boot_rejects`. A premise stronger than the statement would break that lemma.
+`lives_asleep` and `replies_due` read the server's views: open (row audit-schedule-met). The first is known to be false of some lawful runs (docs/master-theorem.md, "What is left").

@@ -47,7 +47,8 @@ connection whose idle timeout or handshake deadline has passed while its slot is
 the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
-That `unproved` can be met is proved of a server just booted alone (`assembly::lemma_unproved_boot`).
+That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its five premises on the history and the lives hold also of a served GET, and of every history
+that `accounts` takes (`critic::premises`); of `lives_asleep` and `replies_due` nothing is known past boot (row audit-schedule-met).
 
 ## Ensured today
 
