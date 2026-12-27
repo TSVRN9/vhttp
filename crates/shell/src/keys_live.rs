@@ -76,7 +76,136 @@ proof fn lemma_live_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+/// The run, for an induction that only hands it on.
+#[verifier::opaque]
+spec fn runs_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
+}
+
+/// The lives of view `k`.
+#[verifier::opaque]
+spec fn world_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> World {
+    led_of(run, units, k).0
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_live_grown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: int)
+    requires
+        runs_whole(h, cfg, run, units),
+        0 <= z < units.len(),
+    ensures
+        grows(world_at(run, units, z).ls, world_at(run, units, z + 1).ls),
+{
+    hide(server_ok_run);
+    reveal(runs_whole);
+    reveal(world_at);
+    lemma_adds(h, cfg, run, units, z);
+    reveal(unit_adds);
+}
+
+/// Before the first unit there is no life.
+#[verifier::spinoff_prover]
+proof fn lemma_live_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    ensures
+        all_live(h, cfg, world_at(run, units, 0).ls),
+{
+    reveal(all_live);
+    reveal(world_at);
+}
+
+/// Life `m`, the `j`th, opened a packet after `w`.
+spec fn opens_new(w: World, m: Life, j: int) -> bool {
+    exists|i: int| acts_before(w, j).len() <= i < m.acts.len() && (#[trigger] m.acts[i]) is Opened
+}
+
+/// Of a life that the unit opened nothing for.
+#[verifier::spinoff_prover]
+proof fn lemma_live_rest(h: Seq<Ev>, cfg: SpecConfig, w: World, w2: World, j: int)
+    requires
+        grows(w.ls, w2.ls),
+        all_live(h, cfg, w.ls),
+        0 <= j < w2.ls.len(),
+        !opens_new(w, w2.ls[j], j),
+    ensures
+        opened_live(h, cfg, w2.ls[j], w2.ls[j].acts),
+{
+    let m = w2.ls[j];
+    if j < w.ls.len() {
+        assert(life_grows(w.ls[j], m));
+        assert(opened_live(h, cfg, w.ls[j], w.ls[j].acts)) by {
+            reveal(all_live);
+        }
+        lemma_live_grows(h, cfg, w.ls[j], m);
+    } else {
+        reveal(opened_live);
+    }
+}
+
+/// Of the life that the unit opened a packet for.
+#[verifier::spinoff_prover]
+proof fn lemma_live_taker(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: int, j: int)
+    requires
+        runs_whole(h, cfg, run, units),
+        0 <= z < units.len(),
+        0 <= j < world_at(run, units, z + 1).ls.len(),
+        opens_new(world_at(run, units, z), world_at(run, units, z + 1).ls[j], j),
+    ensures
+        opened_live(h, cfg, world_at(run, units, z + 1).ls[j], world_at(run, units, z + 1).ls[j].acts),
+{
+    hide(server_ok_run);
+    reveal(runs_whole);
+    reveal(world_at);
+    let k = z + 1;
+    let (w, w2) = (led_of(run, units, z).0, led_of(run, units, k).0);
+    let i = choose|i: int| acts_before(w, j).len() <= i < w2.ls[j].acts.len() && (#[trigger] w2.ls[j].acts[i]) is Opened;
+    crate::wrote::lemma_led_heard(h, cfg, run, units, k);
+    lemma_led_known(h, cfg, run, units, k);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, k);
+    crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, k);
+    let c = crate::refused_when::lemma_taker_at(h, cfg, run, units, z, j, i);
+    lemma_slot_live(h, cfg, run[k], w2, c);
+}
+
+/// The lives after one unit more.
+#[verifier::spinoff_prover]
+proof fn lemma_live_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: int)
+    requires
+        runs_whole(h, cfg, run, units),
+        0 <= z < units.len(),
+        all_live(h, cfg, world_at(run, units, z).ls),
+    ensures
+        all_live(h, cfg, world_at(run, units, z + 1).ls),
+{
+    let (w, w2) = (world_at(run, units, z), world_at(run, units, z + 1));
+    lemma_live_grown(h, cfg, run, units, z);
+    assert forall|j: int| 0 <= j < w2.ls.len() implies opened_live(h, cfg, #[trigger] w2.ls[j], w2.ls[j].acts) by {
+        if opens_new(w, w2.ls[j], j) {
+            lemma_live_taker(h, cfg, run, units, z, j);
+        } else {
+            lemma_live_rest(h, cfg, w, w2, j);
+        }
+    }
+    reveal(all_live);
+}
+
 /// At every view of a run.
+#[verifier::spinoff_prover]
+proof fn lemma_live_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        runs_whole(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        all_live(h, cfg, world_at(run, units, k).ls),
+    decreases k,
+{
+    if k > 0 {
+        lemma_live_all(h, cfg, run, units, k - 1);
+        lemma_live_on(h, cfg, run, units, k - 1);
+    } else {
+        lemma_live_none(h, cfg, run, units);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_live_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
@@ -85,40 +214,11 @@ proof fn lemma_live_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         0 <= k <= units.len(),
     ensures
         all_live(h, cfg, led_of(run, units, k).0.ls),
-    decreases k,
 {
     hide(server_ok_run);
-    if k > 0 {
-        let z = k - 1;
-        lemma_live_upto(h, cfg, run, units, z);
-        lemma_adds(h, cfg, run, units, z);
-        crate::wrote::lemma_led_heard(h, cfg, run, units, k);
-        lemma_led_known(h, cfg, run, units, k);
-        crate::home_pto::lemma_view_in(h, cfg, run, units, k);
-        crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, k);
-        let (w, w2) = (led_of(run, units, z).0, led_of(run, units, k).0);
-        assert(grows(w.ls, w2.ls)) by {
-            reveal(unit_adds);
-        }
-        assert forall|j: int| 0 <= j < w2.ls.len() implies opened_live(h, cfg, #[trigger] w2.ls[j], w2.ls[j].acts) by {
-            let m = w2.ls[j];
-            let n = acts_before(w, j).len() as int;
-            if exists|i: int| n <= i < m.acts.len() && (#[trigger] m.acts[i]) is Opened {
-                let i = choose|i: int| n <= i < m.acts.len() && (#[trigger] m.acts[i]) is Opened;
-                let c = crate::refused_when::lemma_taker_at(h, cfg, run, units, z, j, i);
-                lemma_slot_live(h, cfg, run[k], w2, c);
-            } else if j < w.ls.len() {
-                assert(life_grows(w.ls[j], m));
-                assert(opened_live(h, cfg, w.ls[j], w.ls[j].acts)) by {
-                    reveal(all_live);
-                }
-                lemma_live_grows(h, cfg, w.ls[j], m);
-            } else {
-                reveal(opened_live);
-            }
-        }
-    }
-    reveal(all_live);
+    reveal(runs_whole);
+    reveal(world_at);
+    lemma_live_all(h, cfg, run, units, k);
 }
 
 // ---- the clause ----------------------------------------------------------------------------------------------------------------

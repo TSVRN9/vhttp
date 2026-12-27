@@ -19,6 +19,9 @@ use crate::api_spec::h3_must::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_refused::*;
 #[allow(unused_imports)]
+use crate::api_spec::h3_limit::*;
+use crate::api_spec::h3_verb::*;
+#[allow(unused_imports)]
 use crate::api_spec::h3_heads::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_height::*;
@@ -202,8 +205,11 @@ proof fn lemma_seen_same(old: H3Conn, new: H3Conn, id: u64)
         uni_kept(old, new, id),
         old.closed() ==> new.closed(),
         new.uni_seen() == old.uni_seen(),
+        h3_lim_ok(old.spec_h3()),
+        new.peer_max_field_section() == old.peer_max_field_section(),
     ensures
         h3_seen_ok(new.spec_h3()),
+        h3_lim_ok(new.spec_h3()),
 {
     lemma_view_acc(old);
     lemma_view_acc(new);
@@ -217,6 +223,7 @@ proof fn lemma_seen_same(old: H3Conn, new: H3Conn, id: u64)
     assert forall|y: u64| #[trigger]
         v0.v_uni_known(y) implies v1.v_uni_known(y) by {}
     lemma_seen_kept(v0, v1);
+    lemma_lim_kept(v0, v1);
 }
 
 impl H3Api for H3Conn {
@@ -226,7 +233,7 @@ impl H3Api for H3Conn {
 
     /// The connection's invariant, and the critical streams seen are those the peer's bytes opened (C8).
     open spec fn wf(&self) -> bool {
-        H3Conn::wf(self) && h3_seen_ok(self.spec_h3())
+        H3Conn::wf(self) && h3_seen_ok(self.spec_h3()) && h3_lim_ok(self.spec_h3()) && h3_verb_ok(self.spec_h3())
     }
 
     open spec fn mem_len(&self) -> nat {
@@ -248,6 +255,8 @@ impl H3Api for H3Conn {
         self.drain_step_b(Tracked(b));
         proof {
             lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_lim_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
         }
     }
 
@@ -277,6 +286,8 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_acc(r);
             lemma_seen_fresh(r.spec_h3());
+            lemma_lim_fresh(r.spec_h3());
+            lemma_verb_fresh(r.spec_h3());
         }
         r
     }
@@ -289,6 +300,8 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_start(*old(self), *self, r@);
             lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_lim_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_start(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wlen_start(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wnew_start(old(self).spec_h3(), self.spec_h3(), r@);
@@ -304,6 +317,8 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_shutdown(*old(self), *self, r@);
             lemma_seen_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_lim_kept(old(self).spec_h3(), self.spec_h3());
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wlen_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
         }
@@ -335,6 +350,8 @@ impl H3Api for H3Conn {
             lemma_h3_inv(*old(self));
             lemma_h3_inv(*self);
             lemma_seen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_lim_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_verb_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_p6_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_wlen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_wnew_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
@@ -367,6 +384,8 @@ impl H3Api for H3Conn {
             lemma_h3_inv(*self);
             lemma_added_empty(out@);
             lemma_seen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_lim_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wnew_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
@@ -394,6 +413,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_on_stop_sending(*old(self), *self, stream_id, code, o0, out, 0);
             lemma_seen_same(*old(self), *self, stream_id);
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wnew_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
@@ -483,6 +503,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_send_response(*old(self), *self, stream_id, resp, fin, r.1@, r.0);
             lemma_seen_same(*old(self), *self, stream_id);
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_p6_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
             lemma_wlen_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
             lemma_kept_send(*old(self), *self, stream_id);
@@ -511,6 +532,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_send_body(*old(self), *self, stream_id, data@, fin, r.1@, r.0);
             lemma_seen_same(*old(self), *self, stream_id);
+            lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
             lemma_view_body_err(*old(self), stream_id, data@);
             lemma_p6_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);
             lemma_wlen_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);

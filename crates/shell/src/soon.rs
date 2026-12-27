@@ -748,6 +748,7 @@ pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     ensures
         clock_next(t.run, t.units, t.at[k]),
 {
+    hide(server_ok_run);
     reveal(woven_at_ok);
     let (i, i2) = (t.at[k], t.at[k + 1]);
     assert(clock_first(t.r.ts[k], t.units, i, i2) && i2 < t.run.len());
@@ -755,6 +756,7 @@ pub proof fn lemma_clock_unit(t: Told, h: Seq<Ev>, cfg: SpecConfig, k: int)
     let (v0, v1) = (t.r.views[k], t.r.views[k + 1]);
     assert(t.run[i] == v0 && t.run[i2] == v1);
     if t.units[i] matches Unit::Observe { e } && e is Stop {
+        crate::wrote::lemma_led_step(h, cfg, t.run, t.units, i);
         assert(unit_ok(t.run[i], t.units[i], t.run[i + 1]));
         lemma_later(h, cfg, t.run, t.units, i + 1, i2);
         assert(t.run[i + 1].hist == v0.hist.push(t.units[i]->Observe_e));
@@ -995,7 +997,6 @@ pub proof fn lemma_done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         told_ok(t, h, cfg, ls, ms),
         lives_asleep(t, h, cfg, ms),
         params_ok(cfg) && params_wide(cfg),
-        replies_due(t, h, cfg, ms),
     ensures
         done_soon(t, h, cfg, ms),
 {

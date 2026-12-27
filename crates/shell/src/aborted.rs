@@ -234,7 +234,7 @@ proof fn lemma_kept_out(s: SpecServer, c: ConnId, l: Life, h: Seq<Ev>, y: u64)
     assert(x.skip(p.len() as int) =~= goaway_frames(g));
     assert(z.skip(p.len() as int) =~= goaway_frames(gs));
     assert(goaway_frames(g) =~= goaway_frames(gs).take(goaway_frames(g).len() as int));
-    lemma_goaways_first(g, gs);
+    lemma_first_goaways(g, gs);
     assert(gs[g.len() - 1] == g.last());
 }
 

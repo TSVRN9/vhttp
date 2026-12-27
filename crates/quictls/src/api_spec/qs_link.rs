@@ -279,6 +279,7 @@ pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
 }
 
 /// The bytes read at `l` for TLS are the next of the client's, as the packets taken carried them.
+#[verifier::spinoff_prover]
 pub proof fn lemma_fed_next(v: SpecQuicServer, l: Level, data: Seq<u8>, m: int)
     requires
         link_ok(v),

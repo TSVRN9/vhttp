@@ -655,6 +655,18 @@ the ops that move what the invariant reads have something to prove.
 - **A predicate that both sides of a merge strengthened keeps both conjuncts, and then each `sat_*` lemma that builds it needs the premises of both.** `grep` the lemmas that prove its parts (`lemma_timer_told` had gained
   `tp_told`; three callers new on the other side did not have it). Two branches that split the same proof the same way leave twins: keep one.
 
+## From cl-replies
+- **Two arms that call fns with one big shared `requires`: prove it once before the branch.** `UnitsG::finish` 88% to 62% (dev, seed 0) by `assert(self.mid(..));` before its `if`; the closing lemmas of an arm in one lemma had gained nothing.
+- **The end of a short exec fn over two big step relations, in a lemma of the views** (moves 44, 62): `H3ServerG::refeed_kp` 7.5M to 1.7M (quick.sh of the module, seed 0). `reveal` late or `spinoff_prover` alone made it dearer.
+
+**A lemma with five `reveal`s that runs out on some seeds only: one lemma for each half of the goal.** `shell::slept::lemma_slot_wakes` was 47% on seed 1 and over 150% on seeds 2 and 4: it opened the server's view, the slot's timers and the
+acts' folds in one query. Now one lemma reads the timers off the view, one each proves the idle half and the handshake half with only the `reveal`s it reads, and the parent opens the goal last: 35% to 37% on five seeds (dev).
+
+## From cl-replies
+- **An induction of two calls that carries the run, all three moves at once.** `shell::calm::lemma_calm_upto` (a `hide`, a base case, two lemma calls) passed five seeds before a merge and after it ran out on seed 3 alone, though
+  2.1M on the others and 40% in dev on every seed, seed 3 too: dev does not show such a one, its cost for so little does. With the run's premises and the conclusion each under an opaque name, the base case in a lemma of its own and
+  the public lemma a wrapper: under 7% on five seeds in dev. An induction that only hands facts on and costs over 1M is the next merge's failure.
+
 ## A lemma about one arm of a big `match` (cl-audit)
 `master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
 - State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).
@@ -673,9 +685,15 @@ the ops that move what the invariant reads have something to prove.
   Write the constant's name when you write the bound. `path_slot(q) == q` for q below the size needs `lemma_small_mod` once, behind one quantified lemma.
 - **Two worktrees and one `--target-dir`**: cargo hashes a workspace's crates by their relative path, so the second worktree links the first one's library if its files are older. A test "passed" on the code it was written to fail on. One target dir for each tree.
 - **Reading a changed binary**: build the commit before on the same machine too (`git worktree add`, `scripts/ct-binary.sh` there) and compare per function with the counters of `anon.N` taken out. Against the tracked digests alone every fn looks changed when a line number moved.
+- **A lemma's figure in the whole crate, for a minute's work.** `dev.sh` gave `shell::heard_out::lemma_led_here` 34% on every seed while the seed gate gave 6.4M on seed 0 and 11.7M on seed 2. The gate's own command with
+  `--verify-only-module heard_out` gives the gate's numbers to the unit: `cargo clean -q -p shell --target-dir D/verus-partial`, then in `crates/shell` `CARGO_TARGET_DIR=D cargo verus focus $(../../scripts/verus-features.sh shell) --
+  --rlimit 4 --no-cheating --smt-option smt.random_seed=N --verify-only-module MOD --output-json --time-expanded`. Without the clean it prints nothing and returns 0. The cure was the choice of the one `hide`: `run_ok` (which a callee
+  wants whole) in place of `server_ok_run`: 1.0M on seeds 0 to 2; both hidden 105% in dev.
 
 ## From cl-actok
 - **A lemma of nothing but calls, near the cap: a `forall` that it hands over in a `requires`.** `shell::attributed::lemma_for_dgram` took 86% to 126% for one call, though every premise asserted alone cost under 1%. The premise
   `forall|j| 0 <= j < ls.len() ==> ticks_ok(h, ls[j])` was proved again at each call; `hide`s and splits only moved the cost. One opaque name for it (`all_tick`): under 5%.
+- **An induction over a run whose step does more than hand on**: name the run (`runs_whole`) and the view's lives (`world_at`) with opaque names, and keep the lemma that opens them apart from the one that has the `forall`.
+  `shell::keys_live::lemma_live_upto`: 98% in the whole crate; its step in a lemma of its own with `hide(run_ok)`, `hide(led_of)`, `hide(grows)` still took 82% to 110%; with the two opaque names and no `hide` there, 16% at most.
 - **The numbers of `dev.sh` are for the modules named with it**: the same lemma read 86% alone and 126% beside two more modules, and only the four dearest are printed. Compare variants in one run, and give a margin.
 - **A cap summed over the parts that a constant raises**: search the shell for the total (`theorem_mem_shipped`) before you raise it. The dev runs of the changed modules do not see it.

@@ -19,15 +19,10 @@ Each duty has a number that no call of the connection raises and each pump lower
 
 For `Reply`: a request that came stays until it is answered or refused (`h3s_once`), and one that is gone never comes back. So only requests of lower streams go first, and none of them twice.
 
-## What is left
+## What was left
 
-`replies_due` (row `moves-replies-due`), a premise of `theorem_moves`:
-
-1. The connection did not cut the stream off. When it does, it is for a reason the master allows; that is said of the connection's state and not yet of the acts.
-2. At most 100 pumps follow a clock read at which other output waits though nothing holds it back. The first form of the premise, that none waits, is false: writes to streams the client stopped stay queued, sixteen are tried
-   at each flush, and a GOAWAY can be the seventeenth. `stopped_streams_do_not_starve` has a client that stops up to 100 of its streams at once and goes on; its other request is answered within 8 steps.
+`replies_due`, a premise of `theorem_moves` when this branch landed, is proved: docs/areas/cl-replies.md.
 
 `done_soon` for `Reply` asks at least 100 streams (`params_ok`) and a wide configuration (`params_wide`), both of which `run` has.
 
-Why 100 is expected to be enough, and what a test shows, is in the row: a client gets stream credit back no faster than the queue empties. No proof says so yet. Earlier attempts to starve a request failed for another reason, which misled for a
-while: a test that calls `pump` alone never frees a stream or an acknowledged packet. The shell calls `backlog_step` too; use `own_step` in crates/quic/tests/h3_server_g.rs.
+A test that calls `pump` alone never frees a stream or an acknowledged packet. The shell calls `backlog_step` too; use `own_step` in crates/quic/tests/h3_server_g.rs.

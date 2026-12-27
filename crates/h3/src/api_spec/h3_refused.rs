@@ -140,7 +140,27 @@ pub open spec fn out_refused(t: RfcH3Trace, id: u64, fin: bool, x: SpecOutput) -
 /// peer's streams delivered and the GOAWAYs we sent.
 #[verifier::opaque]
 pub open spec fn h3_refused(old: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>) -> bool {
-    forall|i: int| 0 <= i < o.len() ==> out_refused(h3_trace(old, id, data), id, fin, #[trigger] o[i])
+    &&& forall|i: int| 0 <= i < o.len() ==> out_refused(h3_trace(old, id, data), id, fin, #[trigger] o[i])
+    &&& forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::ResetStream { code, .. } ==> reset_code_ok(old, id, code))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An implementation that
+//# has received this parameter SHOULD NOT send an HTTP message header
+//# that exceeds the indicated size, as the peer will likely refuse to
+//# process it.
+/// The client's limit allows not even an answer without fields: h3's own (431, 421, 501) are all of one size.
+pub open spec fn tight(lim: Option<u64>) -> bool {
+    !fits_peer(lim, fields_size(resp_fields(empty_response(431))))
+}
+
+/// h3 resets a request stream it reads with H3_REQUEST_REJECTED only if its own answer does not fit the client's limit, or a GOAWAY
+/// excluded the stream; with H3_REQUEST_CANCELLED never: that one is for the application's response; nor with H3_NO_ERROR, which
+/// only a STOP_SENDING after a whole answer carries.
+pub open spec fn reset_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
+    &&& c != H3_REQUEST_CANCELLED
+    &&& c != H3_NO_ERROR
+    &&& c == H3_REQUEST_REJECTED ==> tight(old.v_peer_max_field_section()) || v_rejected_id(old, id)
 }
 
 // =============================================================================
@@ -214,7 +234,7 @@ pub proof fn lemma_seen_kept(v0: SpecH3, v1: SpecH3)
 }
 
 /// A stream type that has arrived does not change as more bytes do.
-proof fn lemma_kind_stays(b: Seq<u8>, d: Seq<u8>)
+pub proof fn lemma_kind_stays(b: Seq<u8>, d: Seq<u8>)
     ensures
         !(kind_of_bytes(b) is Undetermined) ==> kind_of_bytes(b + d) == kind_of_bytes(b),
 {
@@ -407,11 +427,13 @@ pub proof fn lemma_seen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code:
 
 /// A request call's closes and aborts, in the request machine's terms: its error, or a head h3 answers (`quiet` false, or one
 /// over our limit).
-spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, fin: bool, x: SpecOutput) -> bool {
-    &&& x is StopSending ==> !fin
+spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, cx: Ctx, x: SpecOutput) -> bool {
+    &&& x is StopSending ==> !cx.fin
     &&& match x {
         SpecOutput::CloseConnection { code } => err == Some(ReqError::Connection(code)),
-        SpecOutput::ResetStream { stream_id, code } | SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
+        SpecOutput::ResetStream { stream_id, code } => stream_id == id && (err == Some(ReqError::Stream(code)) || ((!quiet || err
+            == Some(ReqError::HeadTooLarge)) && code == H3_REQUEST_REJECTED && tight(cx.peer))),
+        SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
             == Some(ReqError::Stream(code)) || ((!quiet || err == Some(ReqError::HeadTooLarge)) && (code == H3_NO_ERROR
             || code == H3_REQUEST_REJECTED))),
         _ => true,
@@ -422,11 +444,13 @@ proof fn lemma_answered_out_ok(id: u64, status: u16, err: Option<ReqError>, cx: 
     requires
         answered_outs(id, status, cx, o),
     ensures
-        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, false, err, cx.fin, #[trigger] o[i]),
+        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, false, err, cx, #[trigger] o[i]),
 {
     reveal(one_response);
+    lemma_resp_fields_size(empty_response(status));
+    lemma_resp_fields_size(empty_response(431));
     if cx.send_open && fits_peer(cx.peer, fields_size(resp_fields(empty_response(status)))) {
-        assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, false, err, cx.fin, #[trigger] o[i]) by {
+        assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, false, err, cx, #[trigger] o[i]) by {
             if i == 0 {
                 assert(o[0] == o.take(1)[0]);
             } else {
@@ -440,7 +464,7 @@ proof fn lemma_req_outs_ok(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Se
     requires
         req_outs(id, evs, tr, err, cx, o),
     ensures
-        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, no_internal(evs), err, cx.fin, #[trigger] o[i]),
+        forall|i: int| 0 <= i < o.len() ==> req_out_ok(id, no_internal(evs), err, cx, #[trigger] o[i]),
     decreases evs.len(),
 {
     if evs.len() > 0 {
@@ -461,7 +485,7 @@ proof fn lemma_req_outs_ok(id: u64, evs: Seq<SpecReqEvent>, tr: Seq<(Seq<u8>, Se
                         tr
                     };
                     lemma_req_outs_ok(id, e2, tr2, err, cx, o.skip(1));
-                    assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, no_internal(evs), err, cx.fin, #[trigger] o[i]) by {
+                    assert forall|i: int| 0 <= i < o.len() implies req_out_ok(id, no_internal(evs), err, cx, #[trigger] o[i]) by {
                         if i > 0 {
                             assert(o[i] == o.skip(1)[i - 1]);
                         }
@@ -521,8 +545,13 @@ pub proof fn lemma_refused_on_stream_data(old: SpecH3, new: SpecH3, id: u64, dat
                 lemma_push_all_quiet(ev);
             }
         }
-        assert forall|i: int| 0 <= i < o.len() implies out_refused(t, id, fin, #[trigger] o[i]) by {
-            assert(req_out_ok(id, no_internal(ne), err, fin, o[i]));
+        super::h3_codes::lemma_req_code(b, Phase::AwaitHeaders, Seq::empty(), fin);
+        assert(err matches Some(e) ==> super::h3_codes::own_code(e)) by { reveal(rfc_request_stream) }
+        assert forall|i: int| 0 <= i < o.len() implies out_refused(t, id, fin, #[trigger] o[i]) && (o[i] matches SpecOutput::ResetStream {
+            code: c,
+            ..
+        } ==> reset_code_ok(old, id, c)) by {
+            assert(req_out_ok(id, no_internal(ne), err, cx, o[i]));
         }
     }
 }

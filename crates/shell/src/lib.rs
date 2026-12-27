@@ -97,6 +97,9 @@ pub mod fed_once;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod held_back;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;
@@ -456,6 +459,12 @@ pub mod used;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod no_reply_lost;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod away;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod not_cut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod waited_lives;

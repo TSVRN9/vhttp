@@ -217,6 +217,14 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **An rlimit failure in a lemma of two calls is often a missing hypothesis**: ask for the failed precondition alone before splitting.
 - **A stored struct that grows** changes the memory constants: check `conn::mem` first.
 
+## From cl-replies
+- **A premise about the server's state that no clause of the statement gives: first ask whether it is false.** Both halves of `replies_due` were half false (a queued GOAWAY, dead queue entries). The fix in the server (what cannot be sent leaves the queue; what waits on another
+  stream does not count) made the proof short, where a count of pumps would have been long.
+- **Say why, when the server gives up, at the moment it does.** "The response was refused" could not be lifted from `cancel` afterwards: keep the refused response and the request it answers in a ghost of the glue (`SpecRefusal`), and one invariant that it is the one owed.
+- **From a state to the acts: one lemma of one connection and its life (`owed::known`), with a disjunction of the master's own words as its conclusion** (`not_cut::excused`), then a second lemma for the final life. The arm that depends on the history (a GOAWAY after the stop)
+  stays in the words of the state until the second lemma.
+- **A clause that `known` gives at a view, carried to the final life:** grow the life (`named::lemma_later`), not the run: a fact about `l.out` needs `life_grows` and one invariant of the final life (`parted`), no induction of its own (`away::lemma_away_stays`).
+
 ## From cl-wake
 - **An `exists n` for "when it ended" has to be tied to something seen.** "Kept for three PTOs from some point after which it did nothing" is met by the last word before a long silence. Tie it to the act that shows the end (the first close is sent at that time).
 - **The moment may lie inside an act** (`Act::Opened` is a whole packet): state the least and the greatest over the frames (`kept_upto`), or leave that case out of the clause and say so in its comment and its row.

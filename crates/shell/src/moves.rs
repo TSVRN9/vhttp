@@ -1,11 +1,10 @@
 //! Clause E6 of the master statement over the lives: whatever the others do, a connection that owes something is not passed over for
-//! more than `stall_turns` turns a round (`master::moves`), from three things said of each connection by itself.
+//! more than `stall_turns` turns a round (`master::moves`), from two things said of each connection by itself.
 //! - `slots_rest`: `asleep_ok`, at every clock read and not only at the end of a wait: what a connection owes there and could do, the
 //!   backlog has it queued for or its timer is due for (`keeps`). Where neither is, it owes nothing: that is `asleep_ok` of its life
 //!   until its own timer (`lives_asleep`), and so of every wait that ends sooner (`assembly::lemma_asleep_sooner`).
 //! - `done_soon`: a connection queued to use what it received has used it after a few pumps (`tries`), so many as `rounds` allows. It is what
 //!   `asleep_ok` cannot say: a connection that is never out of the backlog. `soon::lemma_done_soon` proves it.
-//! - `replies_due`: why a connection may leave a request unanswered, which its own calls do not say in the master's words.
 //! The schedule does the rest (`waits`): the backlog's place comes up within 204 turns, a due timer's within 102, and a turn whose draw
 //! was no use costs itself alone, which `chances` leaves out as well (`turn_lives::lemma_bad_unlucky`).
 #![allow(unused_imports)]
@@ -140,57 +139,6 @@ pub open spec fn rests_all(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Conn
 #[verifier::opaque]
 pub open spec fn done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|j: int, c: ConnId, x: int, y: int, d: Duty| 0 <= j < ls.len() && uses(d) ==> #[trigger] done_in(t, h, cfg, ls, j, c, x, y, d)
-}
-
-/// At the clock read of step `k`, if life `l` in slot `c` owes request `id` its response and nothing but the server keeps it from
-/// answering, the connection did not cut the stream off.
-#[verifier::opaque]
-pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, k: int, id: u64) -> bool {
-    let q = t.r.views[k].slots[c].q;
-    owed_at(t.r, h, cfg, l, Duty::Reply(id), k) && q.h3s.conn.v_phase_spec() is Open ==> !crate::no_reply_lost::cut_off(q, id)
-}
-
-/// The response is owed at step `k` and could go out, and yet other output of the connection waits before it.
-#[verifier::opaque]
-pub open spec fn out_waits(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
-    owed_at(r, h, cfg, l, Duty::Reply(id), k) && r.views[k].slots[c].q.h3s.pending.len() > 0
-}
-
-/// `tries`, of the pumps that follow such a clock read alone.
-pub open spec fn late(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, x: int, y: int, w: bool) -> nat
-    decreases y - x,
-{
-    if x >= y {
-        0
-    } else {
-        let w2 = w || out_waits(r, h, cfg, l, c, id, x);
-        if r.ts[x].pumped == Some(c) {
-            late(r, h, cfg, l, c, id, x + 1, y, false) + if w2 {
-                1nat
-            } else {
-                0nat
-            }
-        } else {
-            late(r, h, cfg, l, c, id, x + 1, y, w2)
-        }
-    }
-}
-
-/// Output that nothing keeps back (`clogged` says what may) is gone after a few pumps: what a pump leaves queued is a write to a stream the
-/// client stopped, or a GOAWAY behind others, and each pump tries sixteen.
-#[verifier::opaque]
-pub open spec fn few_late(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, j: int, x: int, y: int, id: u64) -> bool {
-    x <= y && reads_at(t.r, x) && reads_at(t.r, y) && leads(t.run, t.units, t.at[x], c, j) && leads(t.run, t.units, t.at[y], c, j) && debt_all(
-        t.r, h, cfg, l, Duty::Reply(id), x, y) ==> late(t.r, h, cfg, l, c, id, x, y, false) <= 100
-}
-
-/// So of every connection and every request: `turned_away`, `over_their_limit`, `stream_stopped` and `clogged` of the acts are why a
-/// connection does not answer (row moves-replies-due).
-#[verifier::opaque]
-pub open spec fn replies_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& forall|k: int, c: ConnId, j: int, id: u64|
-        reads_at(t.r, k) && 0 <= j < ls.len() && leads(t.run, t.units, t.at[k], c, j) ==> #[trigger] reply_due(t, h, cfg, ls[j], c, k, id)
-    &&& forall|j: int, c: ConnId, x: int, y: int, id: u64| 0 <= j < ls.len() ==> #[trigger] few_late(t, h, cfg, ls[j], c, j, x, y, id)
 }
 
 // =====================================================================================================================
@@ -1104,9 +1052,8 @@ pub open spec fn told_of(r: Run, y: Story) -> Told {
 }
 
 /// **Clause E6 over the lives.** The server's schedule and its account, as it keeps them; of the lives, that each rests where the server
-/// has nothing in hand for it (`lives_asleep`: `asleep_ok`), and that a response owed was not refused, nor waits long behind
-/// other output (`replies_due`); that the bytes that came in and the
-/// requests are done with after a few pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the
+/// has nothing in hand for it (`lives_asleep`: `asleep_ok`); that the bytes that came in and the requests are done with after a few
+/// pumps, `soon::lemma_done_soon` proves. Then no connection that has something to do waits longer than the
 /// master allows (`master::moves`).
 pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
     requires
@@ -1115,7 +1062,6 @@ pub proof fn theorem_moves(r: Run, v: SpecServer, next: bool, y: Story)
         accounted_by(v.hist, v.cfg, y),
         asides_few(r.ts),
         lives_asleep(told_of(r, y), v.hist, v.cfg, y.whole()),
-        replies_due(told_of(r, y), v.hist, v.cfg, y.whole()),
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
     ensures
         all_move(v.hist, v.cfg, y.whole()),

@@ -428,7 +428,7 @@ pub proof fn lemma_led_here(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         led_here(h, cfg, run[k], c, led_of(run, units, k).0.ls[j], led_of(run, units, k + 1).0.ls[j], ls[j], at),
 {
-    hide(server_ok_run);
+    hide(run_ok);
     let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
     lemma_run_views(h, cfg, run, units, ls, k, j);
     assert(!over(w.ls[j]));

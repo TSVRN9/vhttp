@@ -179,11 +179,11 @@ root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c4
 root	loader::load::allowed_chain_err	bbecf126aa765729a0a0a3c94de0080dcee2344e8f0d9dfbd8c608ced4304f61
 root	loader::load::allowed_load_err	5c7ed33ee91ba51f5467cadaa0ecd95841d816280a4f93dfbcb94aef466ff9fb
 root	h3::allowed_h3_response_err	17de31631145f1a9c50cb2278f57a94481fad9e4276debec0f5dcba74965534c
-root	quic::allowed_h3s_send_err	9a2cbb1c1426ce515e0630072e438ceae035f795f689c13b5742d664a22b01d8
-root	quictls::allowed_qs_send_err	0430d4ed9270f609b79d059b648e43e3997a242998dacdfa453831a1a37c75a8
+root	quic::allowed_h3s_send_err	7b123e09244cadfc6496b1fed0819fdd1813f649bbc03468a3fe388eeeffa79a
+root	quictls::allowed_qs_send_err	bc78c5bbfe193b4f131ea930968ae83380cd758933ac497d3734edd6085a9ca9
 root	h3::allowed_h3_body_err	eb4baa30fd4b29f432d98cc5f441994bd79026dfd533e794cb4c512d6d52b401
-root	quic::allowed_h3s_body_err	64948e6551d25b0f6fc5f00122fd7e4866ba11d604a8129fe500b121fbc60ede
-root	quictls::allowed_qs_body_err	aa05d7abc017dac139311a5b7ff59c5c373f36f3b3451e7f52761db5415bf230
+root	quic::allowed_h3s_body_err	05b9964621f1678b523c91bfe42bfc9a67f845f96e906e1248e088b1d9e634ee
+root	quictls::allowed_qs_body_err	daf59993832a33f71ceffb2f92b013c627673d67d5fdc14d651563559b1f2a0d
 call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
 call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
 call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it

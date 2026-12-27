@@ -298,6 +298,54 @@ proof fn lemma_settle_clock(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEve
     reveal(h3s_step_pump);
 }
 
+/// The feed of a pump: the stream limits it sends, and the clock.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_fed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_feed(v1, v2, now, r),
+    ensures
+        conn_cids_by(v1.h3s.conn, v2.h3s.conn, qs_rand_cids(r)) || v2 == v1,
+        v2.h3s.conn.now == v1.h3s.conn.now,
+{
+    reveal(pump_feed);
+}
+
+/// A refeed of a pump, and the close it may make.
+#[verifier::spinoff_prover]
+proof fn lemma_rest_refed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand, d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer)
+    requires
+        pump_refed(v2, s3, now, r, d, p, s2b),
+        qs_aead_close(s3, v3, now),
+    ensures
+        conn_cids_by(v2.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
+        now <= v2.h3s.conn.now ==> v3.h3s.conn.now == v2.h3s.conn.now,
+{
+    let ks = qs_rand_cids(r);
+    lemma_refeed_cids(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
+    lemma_cids_by_rand(v2.h3s.conn, s2b.h3s.conn, r.refeed, r);
+    crate::qsg::kp::lemma_aead_close_kept(s3, v3, now);
+    lemma_cids_by_trans(v2.h3s.conn, s2b.h3s.conn, s3.h3s.conn, ks);
+    lemma_cids_by_trans(v2.h3s.conn, s3.h3s.conn, v3.h3s.conn, ks);
+    lemma_refeed_clock(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
+    lemma_aead_clock(s3, v3, now);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_rest_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_refeed(v2, v3, now, r),
+    ensures
+        conn_cids_by(v2.h3s.conn, v3.h3s.conn, qs_rand_cids(r)) || v3.h3s == v2.h3s,
+        now <= v2.h3s.conn.now ==> v3.h3s.conn.now == v2.h3s.conn.now,
+{
+    reveal(pump_refeed);
+    if v3 != (SpecQuicServer { stash: v3.stash, ..v2 }) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_rest_refed(v2, v3, now, r, d, p, s2b, s3);
+    }
+}
+
 /// `pump_backlog` past its first step.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_rest(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand,
@@ -310,34 +358,8 @@ pub proof fn lemma_pump_rest(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQui
         conn_tail_ended(v1.h3s.conn, new.h3s.conn),
         now <= v1.h3s.conn.now ==> new.h3s.conn.now == v1.h3s.conn.now,
 {
-    let ks = qs_rand_cids(r);
-    assert(conn_cids_by(v1.h3s.conn, v2.h3s.conn, ks) || v2 == v1) by {
-        reveal(pump_feed);
-    }
-    assert(conn_cids_by(v2.h3s.conn, v3.h3s.conn, ks) || v3.h3s == v2.h3s) by {
-        reveal(pump_refeed);
-        if v3 != (SpecQuicServer { stash: v3.stash, ..v2 }) {
-            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-            lemma_refeed_cids(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
-            lemma_cids_by_rand(v2.h3s.conn, s2b.h3s.conn, r.refeed, r);
-            crate::qsg::kp::lemma_aead_close_kept(s3, v3, now);
-            lemma_cids_by_trans(v2.h3s.conn, s2b.h3s.conn, s3.h3s.conn, ks);
-            lemma_cids_by_trans(v2.h3s.conn, s3.h3s.conn, v3.h3s.conn, ks);
-        }
-    }
-    assert(v2.h3s.conn.now == v1.h3s.conn.now) by {
-        reveal(pump_feed);
-    }
-    assert(now <= v2.h3s.conn.now ==> v3.h3s.conn.now == v2.h3s.conn.now) by {
-        reveal(pump_refeed);
-        if v3 != (SpecQuicServer { stash: v3.stash, ..v2 }) {
-            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-            lemma_refeed_clock(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh);
-            lemma_aead_clock(s3, v3, now);
-        }
-    }
+    lemma_rest_fed(v1, v2, now, r);
+    lemma_rest_refeed(v2, v3, now, r);
     lemma_settle_cids(v3, new, Seq::empty(), ev);
     lemma_settle_clock(v3, new, ev);
 }

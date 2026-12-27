@@ -27,7 +27,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::h3s_ensures::{h3s_answers, h3s_em_grew, h3s_own_kept, h3s_own_ok, h3s_talk_one, h3s_talked};
-use quic::api_spec::h3s_view::SpecH3Server;
+use quic::api_spec::h3s_view::{SpecH3Server, SpecRefusal};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -59,12 +59,24 @@ pub open spec fn said(ans: spec_fn(SpecRequest) -> SpecResponse, hd: Seq<u8>, em
     ||| rfc_request_head(hd) matches Some(q) && response_wire(em, ans(q))
 }
 
+/// A response refused for the request on a stream where it heard `hd`: the request is the one those bytes carry, and the response `ans`'s, whole.
+pub open spec fn refused_so(ans: spec_fn(SpecRequest) -> SpecResponse, hd: Seq<u8>, f: SpecRefusal) -> bool {
+    rfc_request_head(hd) == Some(f.req) && f.resp == ans(f.req) && f.fin
+}
+
+/// `refused_so` of every request cancelled for a refused response.
+#[verifier::opaque]
+pub open spec fn all_refused_so(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Server) -> bool {
+    forall|x: u64| #[trigger] v.refused.contains_key(x) ==> x % 4 == 0 && refused_so(ans, v.v_heard(x), v.refused[x])
+}
+
 /// `said` of every request stream of the connection; and of our own streams, the control stream holds what h3 says it wrote
 /// there (SETTINGS and GOAWAY frames, `h3::api::h3_ctrl_ok`), any other nothing (`h3s_own_ok`).
 #[verifier::opaque]
 pub open spec fn answered(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Server) -> bool {
     &&& forall|x: u64| x % 4 == 0 ==> #[trigger] said(ans, v.v_heard(x), v.v_emitted(x))
     &&& h3s_own_ok(v)
+    &&& all_refused_so(ans, v)
     // Each response was given whole.
     &&& v.parts == Set::<u64>::empty()
 }
@@ -74,6 +86,7 @@ pub open spec fn h3s_quiet(o: SpecH3Server, n: SpecH3Server) -> bool {
     &&& h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
     &&& h3s_own_kept(o, n)
     &&& n.h3.v_goaways() == o.h3.v_goaways()
+    &&& n.refused == o.refused
     &&& n.parts == o.parts
 }
 
@@ -94,6 +107,7 @@ proof fn lemma_quiet_conn(o: SpecH3Server, n: SpecH3Server)
         n.h3.v_ctrl_bytes() == o.h3.v_ctrl_bytes(),
         n.h3.v_goaways() == o.h3.v_goaways(),
         n.emitted == o.emitted,
+        n.refused == o.refused,
         n.heard == o.heard,
         n.parts == o.parts,
     ensures
@@ -267,6 +281,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
         v1.h3s.heard == v0.h3s.heard,
         v1.h3s.parts == v0.h3s.parts,
         v1.h3s.started == v0.h3s.started,
+        v1.h3s.refused == v0.h3s.refused,
         v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
         v1.h3s.h3.v_goaways() == v0.h3s.h3.v_goaways(),
         pump_feed(v1, v2, now, r),
@@ -276,7 +291,7 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
         h3s_quiet(v0.h3s, v4.h3s),
 {
     assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.parts == v1.h3s.parts && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
-        == v1.h3s.started) by {
+        == v1.h3s.started && v2.h3s.refused == v1.h3s.refused) by {
         reveal(pump_feed);
     }
     lemma_quiet_conn(v0.h3s, v2.h3s);
@@ -357,6 +372,7 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
         answered(ans, o),
         h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
         h3s_own_kept(o, n),
+        n.refused == o.refused,
         n.parts == o.parts,
     ensures
         answered(ans, n),
@@ -365,10 +381,52 @@ proof fn lemma_answered_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: Spec
     hide(h3s_own_ok);
     hide(h3s_own_kept);
     reveal(answered);
+    lemma_refused_quiet(ans, o, n);
     lemma_own_stays(o, n);
     assert forall|x: u64| x % 4 == 0 implies #[trigger] said(ans, n.v_heard(x), n.v_emitted(x)) by {
         assert(said(ans, o.v_heard(x), o.v_emitted(x)));
         lemma_answered_one(ans, o, n, x);
+    }
+}
+
+/// Later bytes leave a stream's request the one it is.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_quiet(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+        n.refused == o.refused,
+    ensures
+        all_refused_so(ans, o) ==> all_refused_so(ans, n),
+{
+    reveal(all_refused_so);
+    if all_refused_so(ans, o) {
+        assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x]) by {
+            reveal(h3s_talked);
+            assert(o.refused.contains_key(x));
+            let (h0, h1) = (o.v_heard(x), n.v_heard(x));
+            assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+            assert(h0.is_prefix_of(h1));
+            assert(h1 =~= h0 + h1.skip(h0.len() as int));
+            lemma_request_head_stays(h0, h1.skip(h0.len() as int));
+        }
+    }
+}
+
+/// The application's response `ans` to the request held on stream `id`, taken or refused.
+proof fn lemma_refused_respond(ans: spec_fn(SpecRequest) -> SpecResponse, o: SpecH3Server, n: SpecH3Server, id: u64, ev: Seq<AppEvent>,
+    r: Result<(), SendError>)
+    requires
+        all_refused_so(ans, o),
+        h3s_step_send_response(o, n, id, ans(o.held[id]), true, Seq::empty(), ev, r),
+    ensures
+        all_refused_so(ans, n),
+{
+    reveal(h3s_step_send_response);
+    reveal(all_refused_so);
+    assert forall|x: u64| #[trigger] n.refused.contains_key(x) implies x % 4 == 0 && refused_so(ans, n.v_heard(x), n.refused[x]) by {
+        if x != id || n.refused == o.refused {
+            assert(o.refused.contains_key(x));
+        }
     }
 }
 
@@ -385,6 +443,7 @@ pub proof fn lemma_answered_respond(ans: spec_fn(SpecRequest) -> SpecResponse, o
     lemma_own_respond(old.h3s, new.h3s, id, ans(old.h3s.held[id]), true, Seq::empty(), ev, r);
     reveal(h3s_step_send_response);
     reveal(answered);
+    lemma_refused_respond(ans, old.h3s, new.h3s, id, ev, r);
     let (o, n) = (old.h3s, new.h3s);
     let resp = ans(o.held[id]);
     if r is Ok {
@@ -426,6 +485,9 @@ pub proof fn lemma_answered_accept(ans: spec_fn(SpecRequest) -> SpecResponse, d:
     lemma_quiet_trans(s1.h3s, s2.h3s, q.h3s);
     reveal(answered);
     lemma_own_fresh(s1.h3s);
+    assert(all_refused_so(ans, s1.h3s)) by {
+        reveal(all_refused_so);
+    }
     lemma_answered_quiet(ans, s1.h3s, q.h3s);
 }
 
@@ -510,10 +572,10 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {
     let (o, n) = (old.h3s, new.h3s);
-    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts {
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused {
         lemma_answered_quiet(ans, o, n);
     }
-    if n.emitted == o.emitted && n.heard == o.heard && n.parts == o.parts && n.h3 == o.h3 && n.started == o.started {
+    if n.emitted == o.emitted && n.heard == o.heard && n.parts == o.parts && n.refused == o.refused && n.h3 == o.h3 && n.started == o.started {
         lemma_quiet_conn(o, n);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
@@ -537,7 +599,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         lemma_quiet_transmit(old, now, new, p, x);
     }
     assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
-        && h3s_own_kept(o, n) && n.parts == o.parts by {
+        && h3s_own_kept(o, n) && n.parts == o.parts && n.refused == o.refused by {
         reveal(h3s_step_shutdown);
         reveal(h3s_talked);
         assert forall|x: u64| x % 4 == 0 implies #[trigger]
