@@ -225,7 +225,7 @@ pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 /// The state of a connection to one address that ended by itself, or for a packet it refused, goes only after three times its PTO; or its time
 /// was up (`waited_at`), the client had sent the reset token (it has no state, and the server need keep none), no packet number was left
 /// for a word, or the path may have failed: we asked whether the client is there, and once the connection is over nobody reads the answer
-/// (`asked_ever`). Of a connection that ended for a packet it took, `gone_took` speaks.
+/// (`asked_ever`; the same as `asked_path` here, as `one_address` has no packet with a PATH_RESPONSE). Of a connection that ended for a packet it took, `gone_took` speaks.
 pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
