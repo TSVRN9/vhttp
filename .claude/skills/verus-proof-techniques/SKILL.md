@@ -627,3 +627,10 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
   wants whole) in place of `server_ok_run`: 1.0M on seeds 0 to 2; both hidden 105% in dev.
 - **Before a `hide`, measure with none (moves 14, 24, once more).** `shell::critic::cut_short`: `lemma_shuts` 88% to 150% with its hides, under 8% with none; `lemma_silent_with_room_rejects` 150% with eight, 30% with none; `lemma_none_unsaid` 135% with six, under 8% with none (dev, seeds 0 and 2). What did the work was
   `#[verifier::opaque]` on the new arm (`shut_unsaid`), revealed in one lemma that only says what it is.
+
+## From cl-speed
+- **`by (bit_vector)` on 128-bit words**: a shift by a variable amount runs out of rlimit, and so does an XOR of sixteen 128-bit variables. Keep every shift a constant (recurse by `>> 1`, `<< 1`; a doubling chain for large ones), take a symbolic
+  shift through vstd's `lemma_u128_shr_is_div`, and regroup a long XOR by small swap and rotate lemmas. A `broadcast` of commutativity and associativity together does not end. `crypto::clmul`.
+- **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
+- **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
+- **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.

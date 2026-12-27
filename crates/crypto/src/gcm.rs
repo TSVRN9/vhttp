@@ -124,60 +124,15 @@ pub open spec fn spec_gcm_open(key: Seq<u8>, nonce: Seq<u8>, aad: Seq<u8>, ct: S
     }
 }
 
-// SP 800-38D §6.3 Algorithm 1 steps 3-4: one masked step, no branch on x or v.
-proof fn bv_gf128_step(x: u128, z: u128, v: u128, s: u128) by (bit_vector)
-    requires
-        s < 128,
-    ensures
-        ((x >> s) & 1) * 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128
-            <= 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128,
-        (v & 1) * (0xE1u128 << 120u128) <= (0xE1u128 << 120u128),
-        (z ^ (v & ((((x >> s) & 1) * 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128) as u128)))
-            == (if (x >> s) & 1 == 1 {
-            z ^ v
-        } else {
-            z
-        }),
-        ((v >> 1) ^ (((v & 1) * (0xE1u128 << 120u128)) as u128)) == (if v & 1 == 1 {
-            (v >> 1) ^ (0xE1u128 << 120u128)
-        } else {
-            v >> 1
-        }),
-{
-}
-
-// SP 800-38D §6.3 Algorithm 1: constant-time-style x . y in GF(2^128).
-// 128 masked shift/xor steps per 16-byte block, about 0.16 µs/block (release). Carry-less multiply (PCLMULQDQ) needs an
-// equivalence lemma; 4-bit Shoup tables are faster but index by H, so they are not constant-time style.
+// SP 800-38D §6.3: x . y in GF(2^128), from carry-less multiplication of 64-bit words (clmul.rs): one unit of cost, no
+// loop. Constant time: integer multiplications, shifts and masks, no table indexed by H.
 #[ct::secret(x, y)]
 fn gf128_mul_exec(x: u128, y: u128) -> (r: (u128, Ghost<nat>))
     ensures
         r.0 == gf128_mul(x, y),
-        r.1@ == 128,
+        r.1@ == 1,
 {
-    let ghost mut work: nat = 0;
-    let mut z: u128 = 0;
-    let mut v: u128 = y;
-    let mut i: usize = 0;
-    while i < 128
-        invariant
-            i <= 128,
-            work == i,
-            gf128_loop(x, z, v, i as nat) == gf128_mul(x, y),
-        decreases 128 - i,
-    {
-        let s: u128 = (127 - i) as u128;
-        proof {
-            bv_gf128_step(x, z, v, s);
-        }
-        z = z ^ (v & (((x >> s) & 1) * 0xffff_ffff_ffff_ffff_ffff_ffff_ffff_ffffu128));
-        v = (v >> 1) ^ ((v & 1) * (0xE1u128 << 120u128));
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    (z, Ghost(work))
+    (crate::clmul::gmul(x, y), Ghost(1nat))
 }
 
 // SP 800-38D §6.1: one big-endian byte shifted into a 128-bit accumulator.
