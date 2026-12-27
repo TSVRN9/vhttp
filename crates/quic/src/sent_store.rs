@@ -710,7 +710,7 @@ impl SentStore {
             final(self).wf(),
             wf(r),
             recs_ok(seq(r)),
-            seq(r) == old(self).ents().take(1),
+            seq(r) == seq![(old(self).ents()[0].0, SentRecord { path_datagram: true, ..old(self).ents()[0].1 })],
             final(self).ents() == old(self).ents().skip(1),
             final(self).next_pn_spec() == old(self).next_pn_spec(),
             final(self).issued() == old(self).issued(),
@@ -729,16 +729,20 @@ impl SentStore {
         }
         let mut t: Tree<SentRecord> = None;
         core::mem::swap(&mut self.t, &mut t);
-        let (rest, x, v) = pop_min_b(t, Tracked(bud));
+        let (rest, x, mut v) = pop_min_b(t, Tracked(bud));
+        proof {
+            assert(recs_ok(s));
+            assert(s[0].1 == v);
+        }
+        // Given up for room, not detected lost: no congestion signal (`api::recovery::set_aside`).
+        v.path_datagram = true;
         let one = join_b(None, x, v, None, Tracked(bud));
         proof {
             assert(seq::<SentRecord>(None) =~= Seq::<(u64, SentRecord)>::empty());
             assert(seq(one) =~= seq![(x, v)]);
-            assert(s.take(1) =~= seq(one));
             assert(s.skip(1) =~= seq(rest));
             lemma_sub_ok(s, self.next_pn, self.t_last, 0, 1);
             lemma_sub_ok(s, self.next_pn, self.t_last, 1, s.len() as int);
-            assert(s.subrange(0, 1) =~= seq(one));
             assert(s.subrange(1, s.len() as int) =~= seq(rest));
         }
         self.t = rest;

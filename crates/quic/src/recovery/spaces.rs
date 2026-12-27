@@ -1306,7 +1306,7 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
         final(st).mark_next_spec() == old(st).mark_next_spec(),
         final(st).ents() == old(st).ents().skip(1),
-        rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(1))),
+        rec_step_push(old(rec).v(), final(rec).v(), k, true, seq![set_aside(recs_view(old(st).ents())[0])]),
         old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
         final(bud).asked() <= old(bud).asked() + node_bytes::<SentRecord>(),
 {
@@ -1319,6 +1319,7 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
     let lost = st.pop_front_b(Tracked(bud));
     let ghost em = e0.take(1);
     let ghost ec = e0.skip(1);
+    let ghost up = seq![(e0[0].0, SentRecord { path_datagram: true, ..e0[0].1 })];
     proof {
         assert(e0 =~= em + ec);
         assert(Seq::<(u64, SentRecord)>::empty() + em + ec =~= e0);
@@ -1329,17 +1330,21 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
         st.lemma_wf();
         assert(seq(lost).len() == 1);
         lemma_seq_node(lost);
-        lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
+        assert(seq(lost) =~= up);
         lemma_recs_match(em);
+        lemma_recs_match(up);
+        assert(recs_view(up) =~= seq![set_aside(recs_view(e0)[0])]);
+        lemma_link_same(v, k, recs_view(e0), Seq::<SpecRecord>::empty() + recs_view(up) + recs_view(ec));
+        lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(up), recs_view(ec));
     }
-    rec.push_batch(k, true, lost, Ghost(recs_view(em)), Tracked(bud));
+    rec.push_batch(k, true, lost, Ghost(recs_view(up)), Tracked(bud));
     proof {
         let w = rec.v();
-        assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
-            assert(recs_view(em)[x] == recs_view(e0)[x]);
+        assert forall|x: int| 0 <= x < recs_view(up).len() implies (#[trigger] recs_view(up)[x]).time <= clock by {
+            assert(recs_view(up)[x].time == recs_view(e0)[x].time);
         }
         lemma_same_refl(recs_view(ec));
-        lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
+        lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(up), recs_view(ec), recs_view(ec));
     }
 }
 
@@ -1754,7 +1759,9 @@ impl RecSpaces {
                 _ => false,
             },
             self.store(k).ents() == o.store(k).ents().skip(n),
-            if n > 0 {
+            if act is Evicted {
+                rec_step_push(o.view(), self.view(), k, true, seq![set_aside(recs_view(o.store(k).ents())[0])])
+            } else if n > 0 {
                 rec_step_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)))
             } else {
                 self.view() == o.view()
@@ -2626,7 +2633,8 @@ impl RecSpaces {
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
             final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
             final(self).store(k).ents() == old(self).store(k).ents().skip(1),
-            rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(1))),
+            // RFC 9002 §6.2: given up, not detected lost: no congestion signal (`set_aside`).
+            rec_step_push(old(self).view(), final(self).view(), k, true, seq![set_aside(recs_view(old(self).store(k).ents())[0])]),
             rec_has_backlog(final(self).view()),
             final(self).view().records_total == old(self).view().records_total,
             forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
@@ -2644,7 +2652,13 @@ impl RecSpaces {
             PacketKind::OneRtt => evict_w(&mut self.rec, &mut self.st_1, k, Ghost(c), Tracked(bud)),
         }
         proof {
-            let one = recs_view(o.store(k).ents().take(1));
+            let first = recs_view(o.store(k).ents().take(1));
+            let one = seq![set_aside(recs_view(o.store(k).ents())[0])];
+            assert(first.len() == 1 && first[0] == recs_view(o.store(k).ents())[0]);
+            assert(recs_pieces(one) =~= recs_pieces(first)) by {
+                reveal_with_fuel(recs_pieces, 2);
+                assert(one.drop_last() =~= first.drop_last());
+            }
             o.lemma_wf();
             lemma_cnt_push(o.view(), self.view(), k, true, one);
             self.lemma_after(o, k, c, c);

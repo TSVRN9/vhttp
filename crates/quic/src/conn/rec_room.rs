@@ -1,6 +1,6 @@
 //! QC6CUT5-R4 (QC6CUT6-R1..R3): a probe is always recordable. `poll_transmit` first frees record slots while a probe is
 //! owed and fewer than a datagram's three packets fit in the table (`room_short`): a pump step frees one when the
-//! backlog has work, else the oldest record of a store is evicted to it as lost (ngtcp2's `reclaim_on_pto` and its
+//! backlog has work, else the oldest record of a store is evicted to it (its frames owed again, no congestion signal: `set_aside`) (ngtcp2's `reclaim_on_pto` and its
 //! bounded table, `remove_excessive_lost_pkt`). Each round is a constant number of tree operations and one pump step,
 //! and there are at most three, so the call's cost stays a constant (rule 7). No timer moves earlier: a round only
 //! empties stores, and keeps every other input of `rs_term` (`rs_freed`).
@@ -302,7 +302,7 @@ impl Connection {
         })
     }
 
-    /// The oldest record of a store of two or more evicted to the backlog as lost (QC6CUT6-R2), so no store empties and
+    /// The oldest record of a store of two or more evicted to the backlog, set aside (QC6CUT6-R2), so no store empties and
     /// every loss time stays (`rs_freed`). The table is full and the pump has no work, so by the exact count
     /// (QC6CUT6-R1) some store holds two.
     #[verifier::spinoff_prover]

@@ -234,7 +234,7 @@ pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
     &&& s.len() > 0
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
-    &&& rec_step_push(a.v, b.v, k, true, s.take(1))
+    &&& rec_step_push(a.v, b.v, k, true, seq![set_aside(s[0])])
     &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(1)), ..a })
 }
 

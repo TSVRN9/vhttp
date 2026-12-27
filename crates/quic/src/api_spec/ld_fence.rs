@@ -148,6 +148,22 @@ proof fn lemma_shed(s: LdState, k: PacketKind, ac: ISet<u64>, n: int, b: SpecRec
     }
 }
 
+/// A batch of one record handed on set aside is fenced as the record was.
+proof fn lemma_aside_fenced(c: SpecRecBatch, k: PacketKind, x: SpecRecord, f: Seq<SpecRecord>, ac: ISet<u64>)
+    requires
+        c.records == seq![set_aside(x)],
+        batch_fenced(SpecRecBatch { records: seq![x], ..c }, k, f, ac),
+    ensures
+        batch_fenced(c, k, f, ac),
+{
+    reveal(fenced);
+    reveal(under);
+    let t = seq![x];
+    assert forall|i: int, j: int| c.lost && c.space == sp(k) && 0 <= i < c.records.len() && 0 <= j < f.len() implies (#[trigger] c.records[i]).pn < (#[trigger] f[j]).pn by {
+        assert(t[i].pn == c.records[i].pn);
+    }
+}
+
 /// The numbers of `f` are among those of `g`.
 #[verifier::opaque]
 pub open spec fn drawn(f: Seq<SpecRecord>, g: Seq<SpecRecord>) -> bool {
@@ -292,7 +308,7 @@ pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
         LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.gen == a.v.space_gen[sp(k)],
-        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1),
+        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == seq![set_aside(a.fl[sp(k)][0])],
         _ => false,
     }
 }
@@ -375,13 +391,13 @@ proof fn lemma_batches_spent(r: LdRun, n: int, k: PacketKind)
             } else {
                 assert(pushed(r.at(i), r.steps[i].act, c));
                 let f = r.at(i).fl[sp(k)];
-                assert(exists|y: int| 0 <= y < f.len() && #[trigger] f[y] == c.records[x]) by {
+                assert(exists|y: int| 0 <= y < f.len() && (#[trigger] f[y]).pn == c.records[x].pn) by {
                     match r.steps[i].act {
                         LdAct::Acked { i: u, .. } => {
                             assert(f[u + x] == c.records[x]);
                         },
                         _ => {
-                            assert(f[x] == c.records[x]);
+                            assert(f[x].pn == c.records[x].pn);
                         },
                     }
                 }
@@ -481,8 +497,12 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
             },
             LdAct::Evicted { k: k2 } if k2 == k => {
                 assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
-                    lemma_shed(a, k, ac, 1, c);
+                    let d = SpecRecBatch { records: seq![g[0]], ..c };
+                    assert(g.take(1) =~= seq![g[0]]);
+                    lemma_shed(a, k, ac, 1, d);
+                    lemma_aside_fenced(c, k, g[0], f, ad);
                 }
+                assert(g.take(1) =~= seq![g[0]]);
                 lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0 });
             },
             LdAct::Sent { k: k2, r: p, .. } if k2 == k => {

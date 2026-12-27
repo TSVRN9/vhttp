@@ -488,7 +488,7 @@ pub open spec fn detects(a: LdState, act: LdAct) -> Seq<Fate> {
     match act {
         LdAct::Acked { k, i, j, .. } => fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)),
         LdAct::Lost { k, n, .. } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].take(n)),
-        LdAct::Evicted { k } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].take(1)),
+        LdAct::Evicted { k } => fates(true, sp(k) as nat, a.v.space_gen[sp(k)], seq![set_aside(a.fl[sp(k)][0])]),
         _ => Seq::empty(),
     }
 }
