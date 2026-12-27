@@ -27,3 +27,6 @@ an Open connection whose acts give a reason why it might be over (`end_known`). 
 
 Seed 0 of the whole shell crate; the changed modules and their users on seeds 0-4; the workspace tests; textgate, proof-callers, rfc-quantity, check-quotes,
 duvet, carryovers, requirements. Not run: `prepush.sh`, a whole five-seed run, ct-check, ct-binary, gate-demos, mutants.
+
+At the second handover (the drain case): `quic`, `quictls` and `shell` whole on seed 0; `quictls::ends` and the changed shell modules and their users
+on seeds 0-4 (`drain_told::lemma_unit_as` is at 80% of the cap on each); the workspace tests and the same cheap gates. The same were not run.
