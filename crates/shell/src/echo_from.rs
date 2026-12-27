@@ -356,9 +356,23 @@ pub proof fn lemma_by_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2:
         assert(holds_fed(c, c2)) by {
             reveal(echoes_fed);
         }
+        assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies (path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(
+            h[b[i]->Opened_at])) by {
+            reveal(fresh_from);
+        }
         lemma_named_fed(h, a, b, c, c2, path, m, m2);
     }
     reveal(echoes_by);
+}
+
+proof fn lemma_resp_some(fs: Seq<SpecFrame>)
+    ensures
+        resp_n(fs) >= 0,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_resp_some(fs.drop_last());
+    }
 }
 
 /// A frame of the packet that act `n` opened, past the frames of the first `k` acts.
@@ -629,7 +643,7 @@ pub proof fn lemma_by_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: Spe
         assert(c.v_phase_spec() is Open);
         assert forall|p: PathId| #[trigger] owed_ch(c2, p) <= owed_ch(c, p) by {
             assert(owed_ch(c2, p) + resp_on(Some(d), p) <= owed_ch(c, p));
-            assert(resp_on(Some(d), p) >= 0);
+            lemma_resp_some(path_frames(d));
         }
         lemma_named_sent(h, a, x, c, c2, d, m);
         assert forall|p: PathId| #[trigger] owed_ch(c2, p) <= if m.contains_key(p) { echoes_due(h, b, m[p]) } else { 0 } by {
