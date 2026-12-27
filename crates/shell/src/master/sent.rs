@@ -537,6 +537,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
+    // and from the server's address the connection began at (`stays_home`)
+    &&& at_home(h, a, to)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
     //# If the recipient permits the migration, it MUST send subsequent
     //# packets to the new peer address and MUST initiate path validation

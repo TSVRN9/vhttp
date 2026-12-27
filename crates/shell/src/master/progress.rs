@@ -388,6 +388,7 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
+#[verifier::opaque]
 pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
     &&& answered(h, cfg, l, a, id) && !stream_stopped(h, a, id)
     &&& if id == 3 { o < ctrl_preamble().len() } else { o <= l.out[id].len() }
@@ -1275,9 +1276,10 @@ pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     }
 }
 
-/// The connection takes datagrams from `x`: it knows the address, or knows fewer than it keeps, `MAX_PATHS`.
+/// The connection takes datagrams from `x`: they come to the server's address that it began at, and it knows the client's, or knows
+/// fewer than it keeps, `MAX_PATHS`.
 pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
-    addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
+    at_home(h, a, x) && (addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS)
 }
 
 /// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.

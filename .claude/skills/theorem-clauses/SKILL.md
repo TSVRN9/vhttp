@@ -250,3 +250,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
   lemma that proves the opposite state's reason before you list the futures.
 - **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.
+
+## A clause about where, not what
+
+`master::stays_home` (every datagram of a life leaves from the address of its first act) in the order that worked: the exec check in the one fn that finds a path; the step relation (`path_of`, `shut_out`); the slot invariant (`addrs_apart`);
+then the lives, by induction over the run in a module of its own (`stays.rs`), the blindness lemma, the lift, one conjunct of `accounts_proved`. The progress clause must give way at the same place (`takes_from`), or the server owes an answer it may not send;
+and the critic lemmas that build an address from nothing then need it to share `local`. An exception that says "we never .." is such a clause not yet written: cite the lemma or prove one.

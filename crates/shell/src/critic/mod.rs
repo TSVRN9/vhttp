@@ -39,6 +39,7 @@ pub mod gone;
 pub mod goodbye;
 pub mod held;
 pub mod hello;
+pub mod homes;
 pub mod http;
 pub mod idlimit;
 pub mod keys;

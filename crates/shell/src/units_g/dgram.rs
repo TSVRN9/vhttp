@@ -70,14 +70,19 @@ use quictls::api_spec::mem_ask::*;
 
 verus! {
 
-/// Every path holds another address: the slot's paths are full for `from`.
+/// No path for `from`: it is not at the connection's own address, or every path holds another address.
 proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     requires
         addrs_ok(a, s.addrs),
-        forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(from),
+        path_astray(a, from) || forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(from),
     ensures
-        paths_full(s, from),
+        shut_out(s, from),
 {
+    if path_astray(a, from) {
+        assert(s.addrs.contains_key(0) <==> a@[0] is Some);
+        assert(a@[0] == Some(s.addrs[0]));
+        return;
+    }
     assert forall|p: PathId| p < MAX_PATHS implies #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from by {
         assert(a@[p as int] is Some);
         assert(s.addrs.contains_key(p));
@@ -288,6 +293,9 @@ proof fn lemma_recorded(a0: [Option<Addr>; MAX_PATHS], a1: [Option<Addr>; MAX_PA
 {
     let x = p as u64;
     assert(s0.addrs.contains_key(x) <==> a0@[p] is Some);
+    assert(!elsewhere(s0, from)) by {
+        assert(s0.addrs.contains_key(0) ==> a0@[0] == Some(s0.addrs[0]));
+    }
     if !s0.addrs.contains_key(x) {
         assert forall|q: PathId| #[trigger] s0.addrs.contains_key(q) implies s0.addrs[q] != from by {
             assert(a0@[q as int] == Some(s0.addrs[q]));

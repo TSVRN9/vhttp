@@ -529,6 +529,7 @@ proof fn lemma_streams_out(r: Run, id: u64, o: nat)
     ensures
         !owes_stream(hist(r), r.cfg, upto(r, 15), life(r), id, o),
 {
+    reveal(owes_stream);
     let c = |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
         && o == offset + data.len());
     let s = sent(r, 15);

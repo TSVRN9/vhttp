@@ -144,6 +144,36 @@ pub open spec fn draws_there(h: Seq<Ev>, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tls { rand, .. } ==> 0 <= rand < h.len())
 }
 
+/// A datagram after the last act that TLS heard carries what the connection `q` logged as its `x`th.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_spoke(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, n: int, q: SpecQuicServer, x: int)
+    requires
+        a.len() <= n < m.acts.len(),
+        a =~= m.acts.take(a.len() as int),
+        forall|i: int| a.len() <= i < m.acts.len() ==> #[trigger] m.acts[i] is Sent,
+        tls(h, cfg, m, m.acts).1 == answers(q.log),
+        ran_ok(q.log, q.tls),
+        v_tls_sent(q),
+        0 <= x < sent_log(q).len(),
+        m.acts[n]->Sent_ps == sent_log(q)[x],
+    ensures
+        speaks_tls(h, cfg, m, m.acts.take(n), m.acts[n]),
+{
+    let b = m.acts.take(n);
+    let ps = m.acts[n]->Sent_ps;
+    assert(b.take(a.len() as int) =~= m.acts.take(a.len() as int));
+    assert(m.acts.take(b.len() as int) =~= b);
+    assert forall|i: int| a.len() <= i < b.len() implies #[trigger] b[i] is Sent by {
+        assert(b[i] == m.acts[i]);
+    }
+    lemma_calm_tls(h, cfg, m, a, b);
+    lemma_calm_tls(h, cfg, m, a, m.acts);
+    assert forall|k: int, y: int| 0 <= k < ps.len() && 0 <= y < ps[k].frames.len() implies crypto_piece(
+        tls(h, cfg, m, b).1, ps[k].kind, #[trigger] ps[k].frames[y]) by {
+        lemma_frame_spoke(q, x, k, y);
+    }
+}
+
 /// The datagrams a unit added to a life.
 #[verifier::spinoff_prover]
 proof fn lemma_new_spoke(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int, n: int)
@@ -168,21 +198,9 @@ proof fn lemma_new_spoke(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
     lemma_only_sends(old, c, u->Transmit_now, new, w);
     let q = new.slots[c].q;
     let (l, a, m) = (w.ls[j], w.ls[j].acts, g.ls[j]);
-    let ps = m.acts[n]->Sent_ps;
     lemma_unit_spoke(old, c, u->Transmit_now, new);
     lemma_new_answers(new, m, q);
-    let b = m.acts.take(n);
-    assert(b.take(a.len() as int) =~= m.acts.take(a.len() as int));
-    assert(m.acts.take(b.len() as int) =~= b);
-    assert forall|i: int| a.len() <= i < b.len() implies #[trigger] b[i] is Sent by {
-        assert(b[i] == m.acts[i]);
-    }
-    lemma_calm_tls(new.hist, new.cfg, m, a, b);
-    lemma_calm_tls(new.hist, new.cfg, m, a, m.acts);
-    assert forall|k: int, y: int| 0 <= k < ps.len() && 0 <= y < ps[k].frames.len() implies crypto_piece(
-        tls(new.hist, new.cfg, m, b).1, ps[k].kind, #[trigger] ps[k].frames[y]) by {
-        lemma_frame_spoke(q, x, k, y);
-    }
+    lemma_sent_spoke(new.hist, new.cfg, m, a, n, q, x);
 }
 
 /// The TLS of a life gave the answers in its connection's log.

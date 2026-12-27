@@ -10,6 +10,7 @@ use crate::exact::*;
 use crate::heard::*;
 use crate::heard_fold::*;
 use crate::heard_step::acts_idle;
+use crate::master::at_home;
 use crate::master::progress::{addrs, takes_from};
 use crate::master::*;
 use crate::recs::addrs_grew;
@@ -286,10 +287,14 @@ pub proof fn lemma_full_shut(h: Seq<Ev>, a: Seq<Act>, s: SpecSlot, from: Addr)
         s.q.h3s.conn.v_phase_spec() is Open,
         crate::slot_paths::slot_on_paths(s),
         crate::slot_paths::addrs_apart(s.addrs),
-        paths_full(s, from),
+        shut_out(s, from),
     ensures
         !takes_from(h, a, from),
 {
+    if elsewhere(s, from) {
+        assert(!at_home(h, a, from));
+        return;
+    }
     lemma_addrs_came(h, a);
     reveal(heard_from);
     let c = s.q.h3s.conn;

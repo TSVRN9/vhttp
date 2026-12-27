@@ -1,10 +1,11 @@
 //! X.509 certificate reading (RFC 5280 §4.1, DER per X.690): one certificate to the fields the end-entity checks and
 //! `chain_schemes` (RFC 8446 §4.4.2.2) read: the version, the issuer and subject Name octets, the SubjectPublicKeyInfo, the
-//! keyUsage digitalSignature bit and the signature algorithm. Positions are carried as ranges into the certificate; the
+//! keyUsage digitalSignature bit, whether the authority key identifier names the certificate's own key, and the signature
+//! algorithm. Positions are carried as ranges into the certificate; the
 //! specs (`spec_*`) are the grammar, one fn per DER structure, and each exec fn equals its spec. Every octet is read a
 //! bounded number of times (O(d)).
-//! Only a duplicated keyUsage extension is rejected (RFC 5280 §4.2): the loader reads no other extension, and a check
-//! for every extnID would need a nested scan.
+//! Of duplicated extensions (RFC 5280 §4.2) those of the three types read here are rejected: a check for every extnID would
+//! need a nested scan.
 use crate::load::der::*;
 use vstd::prelude::*;
 
@@ -40,6 +41,8 @@ pub struct SpecCertInfo {
     pub subject: Seq<u8>,
     pub spki: SpecSpki,
     pub digital_signature: Option<bool>,
+    /// The authorityKeyIdentifier names this certificate's own key, or none (`own_key`).
+    pub own_key: bool,
     pub sig: SigAlg,
 }
 
@@ -62,6 +65,7 @@ pub struct CertR {
     pub subject_e: int,
     pub spki: SpkiR,
     pub ds: Option<bool>,
+    pub own_key: bool,
     pub sig: SigAlg,
 }
 
@@ -84,6 +88,7 @@ impl CertR {
             subject: b.subrange(self.subject_s, self.subject_e),
             spki: self.spki.spki(b),
             digital_signature: self.ds,
+            own_key: self.own_key,
             sig: self.sig,
         }
     }
@@ -96,7 +101,7 @@ impl CertR {
 /// 1-4 ecdsa-with-SHA1/256/384/512 (RFC 3279 §2.2.3, RFC 5758 §3.2), 5-8 sha1/256/384/512WithRSAEncryption (RFC 8017
 /// App. A.2.4, RFC 4055 §5), 9 id-RSASSA-PSS (RFC 4055 §3.1), 10 Ed25519, 11 Ed448 (RFC 8410 §3), 12 id-ecPublicKey
 /// (RFC 5480 §2.1.1), 13 rsaEncryption (RFC 8017 App. A.1), 14 id-mgf1, 15-17 id-sha256/384/512 (RFC 4055 §2.1,
-/// RFC 5754 §2), 18 id-ce-keyUsage (RFC 5280 §4.2.1.3).
+/// RFC 5754 §2).
 pub open spec fn oid_code(o: Seq<u8>) -> int {
     if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01] {
         1
@@ -132,8 +137,6 @@ pub open spec fn oid_code(o: Seq<u8>) -> int {
         16
     } else if o == seq![0x60u8, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03] {
         17
-    } else if o == seq![0x55u8, 0x1d, 0x0f] {
-        18
     } else {
         0
     }
@@ -387,11 +390,85 @@ pub open spec fn spec_spki(b: Seq<u8>, i: int) -> Option<(SpkiR, int)> {
     }
 }
 
+/// What an extension of one certificate says, for the types read here; positions are in the certificate.
+pub enum ExtKR {
+    /// keyUsage: the digitalSignature bit.
+    Ku(bool),
+    /// subjectKeyIdentifier: the KeyIdentifier's octets.
+    Ski(int, int),
+    /// authorityKeyIdentifier: the keyIdentifier's octets, if it has one.
+    Aki(Option<(int, int)>),
+    Other,
+}
+
+/// The extensions read: `None` for one that is absent.
+pub struct ExtsR {
+    pub ku: Option<bool>,
+    pub ski: Option<(int, int)>,
+    pub aki: Option<Option<(int, int)>>,
+}
+
+/// The last octet of an extnID of RFC 5280's id-ce, 2.5.29.x (§4.2.1); 0 for any other.
+pub open spec fn ce_id(b: Seq<u8>, os: int, oe: int) -> u8 {
+    if oe - os == 3 && b[os] == 0x55 && b[os + 1] == 0x1d {
+        b[os + 2]
+    } else {
+        0
+    }
+}
+
+/// KeyUsage ::= BIT STRING (§4.2.1.3) filling `b[v0..v1]`, with unused-bits octet <= 7 and at least one value octet:
+/// digitalSignature is bit 0, the MSB of the first value octet.
+pub open spec fn spec_ku(b: Seq<u8>, v0: int, v1: int) -> Option<ExtKR> {
+    match spec_expect(b, v0, 0x03) {
+        None => None,
+        Some((u0, u1)) => if u1 == v1 && u1 >= u0 + 2 && b[u0] <= 7 {
+            Some(ExtKR::Ku(b[u0 + 1] & 0x80 != 0))
+        } else {
+            None
+        },
+    }
+}
+
+/// SubjectKeyIdentifier ::= KeyIdentifier, an OCTET STRING (§4.2.1.2), filling `b[v0..v1]`.
+pub open spec fn spec_ski(b: Seq<u8>, v0: int, v1: int) -> Option<ExtKR> {
+    match spec_expect(b, v0, 0x04) {
+        None => None,
+        Some((s, e)) => if e == v1 {
+            Some(ExtKR::Ski(s, e))
+        } else {
+            None
+        },
+    }
+}
+
+/// AuthorityKeyIdentifier ::= SEQUENCE { keyIdentifier [0] KeyIdentifier OPTIONAL, authorityCertIssuer [1] GeneralNames
+/// OPTIONAL, authorityCertSerialNumber [2] CertificateSerialNumber OPTIONAL } (§4.2.1.1; tags implicit) filling
+/// `b[v0..v1]`. What the other two hold is not read.
+pub open spec fn spec_aki(b: Seq<u8>, v0: int, v1: int) -> Option<ExtKR> {
+    match spec_expect(b, v0, 0x30) {
+        None => None,
+        Some((s, e)) => if e != v1 {
+            None
+        } else if s == e {
+            Some(ExtKR::Aki(None))
+        } else {
+            let p = spec_skip_opt(b, s, 0x80);
+            let q = if p < e { spec_skip_opt(b, p, 0xa1) } else { p };
+            let t = if q < e { spec_skip_opt(b, q, 0x82) } else { q };
+            if t != e {
+                None
+            } else {
+                Some(ExtKR::Aki(spec_expect(b, s, 0x80)))
+            }
+        },
+    }
+}
+
 /// One `Extension ::= SEQUENCE { extnID OBJECT IDENTIFIER, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }`
-/// (§4.1.2.9; X.690 §11.5: a DEFAULT is omitted, TRUE is `ff`) at `b[i..]`: the end, and for keyUsage the
-/// digitalSignature bit (§4.2.1.3: the extnValue holds a BIT STRING with unused-bits octet <= 7 and at least one value
-/// octet; digitalSignature is bit 0, the MSB of the first value octet).
-pub open spec fn spec_ext(b: Seq<u8>, i: int) -> Option<(int, Option<bool>)> {
+/// (§4.1.2.9; X.690 §11.5: a DEFAULT is omitted, TRUE is `ff`) at `b[i..]`: the end, and what it says if its type is
+/// keyUsage (id-ce 15), subjectKeyIdentifier (14) or authorityKeyIdentifier (35).
+pub open spec fn spec_ext(b: Seq<u8>, i: int) -> Option<(int, ExtKR)> {
     match spec_expect(b, i, 0x30) {
         None => None,
         Some((s, e)) => match spec_expect(b, s, 0x06) {
@@ -413,16 +490,10 @@ pub open spec fn spec_ext(b: Seq<u8>, i: int) -> Option<(int, Option<bool>)> {
                         None => None,
                         Some((v0, v1)) => if v1 != e {
                             None
-                        } else if oid_code(b.subrange(os, oe)) != 18 {
-                            Some((e, None))
                         } else {
-                            match spec_expect(b, v0, 0x03) {
+                            match spec_ext_val(b, ce_id(b, os, oe), v0, v1) {
                                 None => None,
-                                Some((u0, u1)) => if u1 == v1 && u1 >= u0 + 2 && b[u0] <= 7 {
-                                    Some((e, Some(b[u0 + 1] & 0x80 != 0)))
-                                } else {
-                                    None
-                                },
+                                Some(k) => Some((e, k)),
                             }
                         },
                     },
@@ -432,8 +503,56 @@ pub open spec fn spec_ext(b: Seq<u8>, i: int) -> Option<(int, Option<bool>)> {
     }
 }
 
-/// The extensions `b[i..end]`: the keyUsage digitalSignature bit (`acc` so far); two keyUsage extensions is `None`.
-pub open spec fn spec_exts(b: Seq<u8>, i: int, end: int, acc: Option<bool>) -> Option<Option<bool>>
+/// The extnValue `b[v0..v1]` of the extension id-ce `c`.
+pub open spec fn spec_ext_val(b: Seq<u8>, c: u8, v0: int, v1: int) -> Option<ExtKR> {
+    if c == 0x0f {
+        spec_ku(b, v0, v1)
+    } else if c == 0x0e {
+        spec_ski(b, v0, v1)
+    } else if c == 0x23 {
+        spec_aki(b, v0, v1)
+    } else {
+        Some(ExtKR::Other)
+    }
+}
+
+/// `x` with one extension more. RFC 5280 §4.2: "A certificate MUST NOT include more than one instance of a particular
+/// extension", so a second one is `None`.
+pub open spec fn ext_add(x: ExtsR, k: ExtKR) -> Option<ExtsR> {
+    match k {
+        ExtKR::Other => Some(x),
+        ExtKR::Ku(d) => if x.ku is Some {
+            None
+        } else {
+            Some(ExtsR { ku: Some(d), ..x })
+        },
+        ExtKR::Ski(s, e) => if x.ski is Some {
+            None
+        } else {
+            Some(ExtsR { ski: Some((s, e)), ..x })
+        },
+        ExtKR::Aki(k) => if x.aki is Some {
+            None
+        } else {
+            Some(ExtsR { aki: Some(k), ..x })
+        },
+    }
+}
+
+pub open spec fn no_exts() -> ExtsR {
+    ExtsR { ku: None, ski: None, aki: None }
+}
+
+/// The certificate's authority key identifier names the certificate's own key, or no key at all. RFC 5280 §4.2.1.1: "The
+/// keyIdentifier field of the authorityKeyIdentifier extension MUST be included in all certificates generated by
+/// conforming CAs to facilitate certification path construction. There is one exception; where a CA distributes its public
+/// key in the form of a "self-signed" certificate, the authority key identifier MAY be omitted."
+pub open spec fn own_key(b: Seq<u8>, x: ExtsR) -> bool {
+    x.aki matches Some(Some((s, e))) ==> (x.ski matches Some((p, q)) && b.subrange(s, e) == b.subrange(p, q))
+}
+
+/// The extensions `b[i..end]`, after those of `acc`.
+pub open spec fn spec_exts(b: Seq<u8>, i: int, end: int, acc: ExtsR) -> Option<ExtsR>
     decreases end - i,
 {
     if i >= end {
@@ -448,24 +567,20 @@ pub open spec fn spec_exts(b: Seq<u8>, i: int, end: int, acc: Option<bool>) -> O
             Some((n, k)) => if n <= i || n > end {
                 None
             } else {
-                match k {
-                    None => spec_exts(b, n, end, acc),
-                    Some(d) => if acc is Some {
-                        None
-                    } else {
-                        spec_exts(b, n, end, Some(d))
-                    },
+                match ext_add(acc, k) {
+                    None => None,
+                    Some(x) => spec_exts(b, n, end, x),
                 }
             },
         }
     }
 }
 
-/// `[3] EXPLICIT Extensions` (§4.1.2.9) at `b[i..t1]`, or nothing when `i == t1`: the keyUsage bit. Extensions need a v3
-/// certificate (§4.1.2.9) and are a nonempty SEQUENCE (§4.1).
-pub open spec fn spec_exts_field(b: Seq<u8>, i: int, t1: int, v3: bool) -> Option<Option<bool>> {
+/// `[3] EXPLICIT Extensions` (§4.1.2.9) at `b[i..t1]`, or nothing when `i == t1`. Extensions need a v3 certificate
+/// (§4.1.2.9) and are a nonempty SEQUENCE (§4.1).
+pub open spec fn spec_exts_field(b: Seq<u8>, i: int, t1: int, v3: bool) -> Option<ExtsR> {
     if i == t1 {
-        Some(None)
+        Some(no_exts())
     } else {
         match spec_expect(b, i, 0xa3) {
             None => None,
@@ -475,7 +590,7 @@ pub open spec fn spec_exts_field(b: Seq<u8>, i: int, t1: int, v3: bool) -> Optio
                 match spec_expect(b, x0, 0x30) {
                     None => None,
                     Some((l0, l1)) => if l1 == x1 && l0 < l1 {
-                        spec_exts(b, l0, l1, None)
+                        spec_exts(b, l0, l1, no_exts())
                     } else {
                         None
                     },
@@ -536,7 +651,7 @@ pub open spec fn spec_tbs_rest(b: Seq<u8>, i: int, t1: int, a0: int, a1: int, v3
                                     let p9 = spec_skip_opt(b, spec_skip_opt(b, p7, 0x81), 0x82);
                                     match spec_exts_field(b, p9, t1, v3) {
                                         None => None,
-                                        Some(ds) => Some(
+                                        Some(x) => Some(
                                             CertR {
                                                 v3,
                                                 issuer_s: p3,
@@ -544,7 +659,8 @@ pub open spec fn spec_tbs_rest(b: Seq<u8>, i: int, t1: int, a0: int, a1: int, v3
                                                 subject_s: p5,
                                                 subject_e: p6,
                                                 spki: k,
-                                                ds,
+                                                ds: x.ku,
+                                                own_key: own_key(b, x),
                                                 sig,
                                             },
                                         ),
@@ -629,6 +745,7 @@ pub struct CertInfo {
     pub subject_e: usize,
     pub spki: Spki,
     pub ds: Option<bool>,
+    pub own_key: bool,
     pub sig: SigAlg,
 }
 
@@ -644,6 +761,7 @@ impl View for CertInfo {
             subject_e: self.subject_e as int,
             spki: self.spki@,
             ds: self.ds,
+            own_key: self.own_key,
             sig: self.sig,
         }
     }
@@ -879,13 +997,6 @@ fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
     }
     if m7 {
         return (17, Ghost(work));
-    }
-    let (m8, Ghost(w8)) = bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f]);
-    proof {
-        work = work + w8;
-    }
-    if m8 {
-        return (18, Ghost(work));
     }
     (0, Ghost(work))
 }
@@ -1270,13 +1381,147 @@ fn spki(b: &[u8], i: usize) -> (r: (Option<(Spki, usize)>, Ghost<nat>))
     (Some((k, e)), Ghost(w))
 }
 
-/// `spec_ext`, with `i < e <= len`.
-fn ext(b: &[u8], i: usize) -> (r: (Option<(usize, Option<bool>)>, Ghost<nat>))
+/// `ExtKR`, exec.
+pub enum ExtK {
+    Ku(bool),
+    Ski(usize, usize),
+    Aki(Option<(usize, usize)>),
+    Other,
+}
+
+pub open spec fn r_of(x: Option<(usize, usize)>) -> Option<(int, int)> {
+    match x {
+        Some((s, e)) => Some((s as int, e as int)),
+        None => None,
+    }
+}
+
+/// A range lies within `len` octets.
+pub open spec fn r_wf(x: Option<(usize, usize)>, len: int) -> bool {
+    x matches Some((s, e)) ==> s <= e && e <= len
+}
+
+impl View for ExtK {
+    type V = ExtKR;
+
+    open spec fn view(&self) -> ExtKR {
+        match *self {
+            ExtK::Ku(d) => ExtKR::Ku(d),
+            ExtK::Ski(s, e) => ExtKR::Ski(s as int, e as int),
+            ExtK::Aki(k) => ExtKR::Aki(r_of(k)),
+            ExtK::Other => ExtKR::Other,
+        }
+    }
+}
+
+impl ExtK {
+    pub open spec fn wf(self, len: int) -> bool {
+        match self {
+            ExtK::Ski(s, e) => s <= e && e <= len,
+            ExtK::Aki(k) => r_wf(k, len),
+            _ => true,
+        }
+    }
+}
+
+/// `ExtsR`, exec.
+pub struct Exts {
+    pub ku: Option<bool>,
+    pub ski: Option<(usize, usize)>,
+    pub aki: Option<Option<(usize, usize)>>,
+}
+
+impl View for Exts {
+    type V = ExtsR;
+
+    open spec fn view(&self) -> ExtsR {
+        ExtsR {
+            ku: self.ku,
+            ski: r_of(self.ski),
+            aki: match self.aki {
+                Some(k) => Some(r_of(k)),
+                None => None,
+            },
+        }
+    }
+}
+
+impl Exts {
+    pub open spec fn wf(self, len: int) -> bool {
+        r_wf(self.ski, len) && (self.aki matches Some(k) ==> r_wf(k, len))
+    }
+}
+
+/// `spec_ku`.
+fn ku_val(b: &[u8], v0: usize, v1: usize) -> (r: Option<ExtK>)
     ensures
-        r.1@ <= 137,
+        match r {
+            None => spec_ku(b@, v0 as int, v1 as int) is None,
+            Some(k) => spec_ku(b@, v0 as int, v1 as int) == Some(k@) && k.wf(b@.len() as int),
+        },
+{
+    let Some((u0, u1)) = ex(b, v0, 0x03) else { return None };
+    if u1 == v1 && u1 - u0 >= 2 && b[u0] <= 7 {
+        Some(ExtK::Ku(b[u0 + 1] & 0x80 != 0))
+    } else {
+        None
+    }
+}
+
+/// `spec_ski`.
+fn ski_val(b: &[u8], v0: usize, v1: usize) -> (r: Option<ExtK>)
+    ensures
+        match r {
+            None => spec_ski(b@, v0 as int, v1 as int) is None,
+            Some(k) => spec_ski(b@, v0 as int, v1 as int) == Some(k@) && k.wf(b@.len() as int),
+        },
+{
+    let Some((s, e)) = ex(b, v0, 0x04) else { return None };
+    if e == v1 {
+        Some(ExtK::Ski(s, e))
+    } else {
+        None
+    }
+}
+
+/// `spec_aki`.
+fn aki_val(b: &[u8], v0: usize, v1: usize) -> (r: Option<ExtK>)
+    ensures
+        match r {
+            None => spec_aki(b@, v0 as int, v1 as int) is None,
+            Some(k) => spec_aki(b@, v0 as int, v1 as int) == Some(k@) && k.wf(b@.len() as int),
+        },
+{
+    let Some((s, e)) = ex(b, v0, 0x30) else { return None };
+    if e != v1 {
+        return None;
+    }
+    if s == e {
+        return Some(ExtK::Aki(None));
+    }
+    let k = ex(b, s, 0x80);
+    let p = match k {
+        Some((_, x)) => x,
+        None => s,
+    };
+    let q = if p < e { skip_opt(b, p, 0xa1) } else { p };
+    let t = if q < e { skip_opt(b, q, 0x82) } else { q };
+    if t != e {
+        None
+    } else {
+        Some(ExtK::Aki(k))
+    }
+}
+
+/// `spec_ext`, with `i < e <= len`; the work is the extnID's three octets.
+fn ext(b: &[u8], i: usize) -> (r: (Option<(usize, ExtK)>, Ghost<nat>))
+    ensures
+        r.1@ <= 3,
         match r.0 {
             None => spec_ext(b@, i as int) is None,
-            Some((e, k)) => spec_ext(b@, i as int) == Some((e as int, k)) && i < e && e <= b@.len(),
+            Some((e, k)) => spec_ext(b@, i as int) == Some((e as int, k@)) && i < e && e <= b@.len() && k.wf(
+                b@.len() as int,
+            ),
         },
 {
     let Some((s, e)) = ex(b, i, 0x30) else { return (None, Ghost(0)) };
@@ -1296,35 +1541,93 @@ fn ext(b: &[u8], i: usize) -> (r: (Option<(usize, Option<bool>)>, Ghost<nat>))
     if v1 != e {
         return (None, Ghost(0));
     }
-    let (c, Ghost(w)) = oid_code_b(b, os, oe);
-    if c != 18 {
-        return (Some((e, None)), Ghost(w));
-    }
-    let Some((u0, u1)) = ex(b, v0, 0x03) else { return (None, Ghost(w)) };
-    if u1 == v1 && u1 - u0 >= 2 && b[u0] <= 7 {
-        (Some((e, Some(b[u0 + 1] & 0x80 != 0))), Ghost(w))
+    let c = if oe - os == 3 && b[os] == 0x55 && b[os + 1] == 0x1d {
+        b[os + 2]
     } else {
-        (None, Ghost(w))
+        0
+    };
+    let k = if c == 0x0f {
+        ku_val(b, v0, v1)
+    } else if c == 0x0e {
+        ski_val(b, v0, v1)
+    } else if c == 0x23 {
+        aki_val(b, v0, v1)
+    } else {
+        Some(ExtK::Other)
+    };
+    match k {
+        None => (None, Ghost(3)),
+        Some(k) => (Some((e, k)), Ghost(3)),
+    }
+}
+
+/// `ext_add`.
+fn add_ext(x: Exts, k: ExtK, Ghost(len): Ghost<int>) -> (r: Option<Exts>)
+    requires
+        x.wf(len),
+        k.wf(len),
+    ensures
+        match r {
+            None => ext_add(x@, k@) is None,
+            Some(y) => ext_add(x@, k@) == Some(y@) && y.wf(len),
+        },
+{
+    match k {
+        ExtK::Other => Some(x),
+        ExtK::Ku(d) => if x.ku.is_some() {
+            None
+        } else {
+            Some(Exts { ku: Some(d), ski: x.ski, aki: x.aki })
+        },
+        ExtK::Ski(s, e) => if x.ski.is_some() {
+            None
+        } else {
+            Some(Exts { ku: x.ku, ski: Some((s, e)), aki: x.aki })
+        },
+        ExtK::Aki(k) => if x.aki.is_some() {
+            None
+        } else {
+            Some(Exts { ku: x.ku, ski: x.ski, aki: Some(k) })
+        },
+    }
+}
+
+/// `own_key`, one unit per octet compared.
+fn own_key_x(b: &[u8], x: &Exts) -> (r: (bool, Ghost<nat>))
+    requires
+        x.wf(b@.len() as int),
+    ensures
+        r.0 == own_key(b@, x@),
+        r.1@ <= b@.len(),
+{
+    match (x.aki, x.ski) {
+        (Some(Some((s, e))), Some((p, q))) => range_eq(b, s, e, p, q),
+        (Some(Some(_)), None) => (false, Ghost(0)),
+        _ => (true, Ghost(0)),
     }
 }
 
 /// `spec_exts` from `l0`.
-fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Option<bool>>, Ghost<nat>))
+fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Exts>, Ghost<nat>))
     requires
         l0 <= l1 <= b@.len(),
     ensures
-        r.1@ <= 138 * (l1 - l0),
-        r.0 == spec_exts(b@, l0 as int, l1 as int, None),
+        r.1@ <= 4 * (l1 - l0),
+        match r.0 {
+            None => spec_exts(b@, l0 as int, l1 as int, no_exts()) is None,
+            Some(x) => spec_exts(b@, l0 as int, l1 as int, no_exts()) == Some(x@) && x.wf(b@.len() as int),
+        },
 {
     let ghost mut work: nat = 0;
     let mut i = l0;
-    let mut acc: Option<bool> = None;
+    let mut acc = Exts { ku: None, ski: None, aki: None };
     while i < l1
         invariant
             i <= l1 <= b@.len(),
             l0 <= i,
-            work <= 138 * (i - l0),
-            spec_exts(b@, l0 as int, l1 as int, None) == spec_exts(b@, i as int, l1 as int, acc),
+            work <= 4 * (i - l0),
+            acc.wf(b@.len() as int),
+            spec_exts(b@, l0 as int, l1 as int, no_exts()) == spec_exts(b@, i as int, l1 as int, acc@),
         decreases l1 - i,
     {
         proof {
@@ -1338,14 +1641,9 @@ fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Option<bool>>, Ghost<nat>
         if n > l1 {
             return (None, Ghost(work));
         }
-        match k {
-            None => {},
-            Some(d) => {
-                if acc.is_some() {
-                    return (None, Ghost(work));
-                }
-                acc = Some(d);
-            },
+        match add_ext(acc, k, Ghost(b@.len() as int)) {
+            None => return (None, Ghost(work)),
+            Some(y) => acc = y,
         }
         i = n;
     }
@@ -1353,15 +1651,18 @@ fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Option<bool>>, Ghost<nat>
 }
 
 /// `spec_exts_field`.
-fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: (Option<Option<bool>>, Ghost<nat>))
+fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: (Option<Exts>, Ghost<nat>))
     requires
         t1 <= b@.len(),
     ensures
-        r.1@ <= 138 * b@.len(),
-        r.0 == spec_exts_field(b@, i as int, t1 as int, v3),
+        r.1@ <= 4 * b@.len(),
+        match r.0 {
+            None => spec_exts_field(b@, i as int, t1 as int, v3) is None,
+            Some(x) => spec_exts_field(b@, i as int, t1 as int, v3) == Some(x@) && x.wf(b@.len() as int),
+        },
 {
     if i == t1 {
-        return (Some(None), Ghost(0));
+        return (Some(Exts { ku: None, ski: None, aki: None }), Ghost(0));
     }
     let Some((x0, x1)) = ex(b, i, 0xa3) else { return (None, Ghost(0)) };
     if x1 != t1 || !v3 {
@@ -1429,7 +1730,7 @@ fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: 
         t1 <= b@.len(),
         a0 <= a1 <= b@.len(),
     ensures
-        r.1@ <= 139 * b@.len() + 149,
+        r.1@ <= 6 * b@.len() + 149,
         match r.0 {
             None => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) is None,
             Some(c) => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) == Some(c@) && cert_wf(
@@ -1462,9 +1763,13 @@ fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: 
     proof {
         work = work + w2;
     }
-    let Some(ds) = x else { return (None, Ghost(work)) };
+    let Some(x) = x else { return (None, Ghost(work)) };
+    let (own_key, Ghost(w3)) = own_key_x(b, &x);
+    proof {
+        work = work + w3;
+    }
     (
-        Some(CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig }),
+        Some(CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds: x.ku, own_key, sig }),
         Ghost(work),
     )
 }
@@ -1472,7 +1777,7 @@ fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: 
 /// The certificate `b` (RFC 5280 §4.1): its fields as ranges into `b`, and the work, linear in `b`'s length.
 pub fn cert(b: &[u8]) -> (r: (Option<CertInfo>, Ghost<nat>))
     ensures
-        r.1@ <= 139 * b@.len() + 703,
+        r.1@ <= 6 * b@.len() + 703,
         match r.0 {
             None => spec_cert_r(b@) is None && spec_cert(b@) is None,
             Some(c) => spec_cert_r(b@) == Some(c@) && spec_cert(b@) == Some(c@.info(b@)) && cert_wf(c@, b@.len() as int),

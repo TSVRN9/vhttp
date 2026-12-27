@@ -99,6 +99,7 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, cfg, l, a, false) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
+    &&& at_home(h, a, to)
 }
 
 /// Where nothing was declared lost, no loss is kept from the controller.

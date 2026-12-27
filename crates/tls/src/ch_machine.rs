@@ -3167,7 +3167,7 @@ pub open spec fn ch_pick(i: ChIn) -> Result<SpecClientHello, u64> {
     else if i.sc matches Some(r) && r is None { Err(ALERT_DECODE_ERROR) }
     else if i.ks matches Some(r) && r is None { Err(ALERT_DECODE_ERROR) }
     else if i.sn2 { Err(ALERT_ILLEGAL_PARAMETER) }
-    else if i.ver <= SSL30 { Err(ALERT_PROTOCOL_VERSION) }
+    else if i.ver != LEGACY_VERSION { Err(ALERT_PROTOCOL_VERSION) }
     else if i.sv is None || !i.sv13 { Err(ALERT_PROTOCOL_VERSION) }
     else if i.comp != seq![0u8] { Err(ALERT_ILLEGAL_PARAMETER) }
     else if i.sid.len() != 0 { Err(PROTOCOL_VIOLATION) }
