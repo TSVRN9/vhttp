@@ -28,7 +28,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-persist-anew, mm-evict-owed, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
+| `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-persist-anew, mm-evict-owed, audit-late-initial, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
 | `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-stream-held, mm-held-records, mm-wake-backoff |
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, mm-second-pass |
@@ -395,6 +395,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-191 a CONNECTION_CLOSE to a second address with an ID of the client's that went to another | 9000 9.5 | `packet_allowed`: `id_goes` binds a close too; only the retirement of the ID is no matter to it |
 | MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
 | MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
+| MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:

@@ -621,4 +621,23 @@ pub proof fn lemma_wide_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     reveal(owes_wide);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# If the total number of received packets that fail
+//# authentication within the connection, across all keys, exceeds the
+//# integrity limit for the selected AEAD, the endpoint MUST immediately
+//# close the connection with a connection error of type
+//# AEAD_LIMIT_REACHED and not process any more packets.
+/// OPEN (row audit-forgeries): more packets came for the connection than it opened, by more than the integrity limit, and nothing else is wrong. The statement
+/// lets the server close then (`may_close`), and asks for no close: it may go on for good.
+#[verifier::spinoff_prover]
+pub proof fn lemma_forgeries_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
+    requires
+        packets_for(h, l, turn_end(h, a)) > quic::api_spec::p4d::integ_limit() + packets_opened(a),
+        !must_close(h, cfg, l, a),
+    ensures
+        may_close(h, cfg, l, a, false, quic::codes::AEAD_LIMIT_REACHED),
+        !owes(h, cfg, l, a, until, Duty::Close(k)),
+{
+}
+
 } // verus!

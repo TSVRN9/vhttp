@@ -171,6 +171,7 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         opened_fine(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
+        !discarded(h, cfg, l, a, p.kind),
         a.len() > 0 ==> !(a.last() is Gone),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
@@ -180,13 +181,24 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p)) by {
         reveal(opened_fine);
     }
+    lemma_keys_there(h, cfg, l, a, p.kind);
     lemma_allowed_open(h, cfg, l, a, at, off, gen, seen, p);
+}
+
+proof fn lemma_keys_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
+    requires
+        !discarded(h, cfg, l, a, k),
+    ensures
+        !keys_gone(h, cfg, l, a, k),
+{
+    reveal(keys_gone);
 }
 
 proof fn lemma_allowed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
+        !keys_gone(h, cfg, l, a, p.kind),
         a.len() > 0 ==> !(a.last() is Gone),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),

@@ -82,7 +82,8 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         a.len() > 0 && !(a.last() is Gone),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)),
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
+            && !keys_gone(h, cfg, l, a, p.kind)),
 {
     hide(opened_ok);
     reveal(in_time);
@@ -139,6 +140,7 @@ pub proof fn lemma_kept_packet_lost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
     lemma_kept_in_time(h, cfg, l, a, t, at, p);
+    assert(!keys_gone(h, cfg, l, a, p.kind)) by { reveal(keys_gone); }
     lemma_opened_in_time(h, cfg, l, a, at, off, gen, seen, p);
 }
 
@@ -157,6 +159,24 @@ pub proof fn lemma_kept_too_long_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     if a.len() > 0 && !(a.last() is Gone) {
         lemma_opened_in_time(h, cfg, l, a, at, off, gen, seen, p);
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# a server MUST discard Initial keys when it first
+//# successfully processes a Handshake packet.
+/// MM-195 (fixed): an Initial packet processed behind a Handshake packet of the same datagram: the keys were asked for as of the datagram's start.
+/// So an attacker, who can make Initial packets, had a word still after the client's Handshake packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_behind_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        a.last() matches Act::Opened { at: b, p: q, .. } && b == at && q.kind is Handshake,
+        p.kind is Initial,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
+{
+    assert(keys_gone(h, cfg, l, a, p.kind)) by { reveal(keys_gone); }
+    lemma_opened_in_time(h, cfg, l, a, at, off, gen, seen, p);
 }
 
 /// The end of a life that a refused packet began: due at once, and over three PTOs later.
