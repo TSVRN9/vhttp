@@ -36,6 +36,9 @@ pub mod fed_once;
 pub mod tp_ids;
 pub mod story;
 pub mod strip;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod held_back;
 pub mod heard;
 pub mod heard_fold;
 pub mod heard_step;
@@ -199,6 +202,7 @@ pub mod record;
 pub mod shut;
 pub mod slot_paths;
 pub mod token_table;
+pub mod tokens_room;
 pub mod id_table;
 pub mod answers;
 pub mod begun;
@@ -283,6 +287,60 @@ pub mod parted;
 pub mod early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod asked_from;
+#[cfg(verus_keep_ghost)]
+pub mod echo_from;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod echo_told;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod birthplace;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod early_home;
+#[cfg(verus_keep_ghost)]
+pub mod first_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_met;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod second_pass;
+#[cfg(verus_keep_ghost)]
+pub mod second_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod tokens_here;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod token_lives;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod reset_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod packets_left;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod resets_left;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod over_why;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod opened_from;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod excused;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod excused_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod heeds;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
@@ -296,42 +354,6 @@ pub mod timely;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod blind_timely;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod asked_from;
-#[cfg(verus_keep_ghost)]
-pub mod echo_from;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod echo_told;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod birthplace;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod heard_out;
-#[cfg(verus_keep_ghost)]
-pub mod first_out;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod second_pass;
-#[cfg(verus_keep_ghost)]
-pub mod second_out;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod tokens_here;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod over_why;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod opened_from;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod excused;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod excused_run;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.
@@ -365,6 +387,12 @@ pub mod used;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod no_reply_lost;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod away;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod not_cut;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod waited_lives;

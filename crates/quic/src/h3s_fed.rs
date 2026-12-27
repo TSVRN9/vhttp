@@ -223,7 +223,7 @@ pub proof fn lemma_held_on(v: SpecH3Server, es: Option<Streams>)
     requires
         h3s_es_inv(v.conn, v.h3, es),
         crate::api::conn::conn_inv(v.conn),
-        crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways()),
+        crate::h3s_why::h3s_why(v.conn, crate::h3s_why::grounds(v.h3, v.refused)),
         crate::h3s_ans::ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
     ensures
         h3s_held_on(v),
@@ -237,7 +237,7 @@ pub proof fn lemma_held_on(v: SpecH3Server, es: Option<Streams>)
             Some(s) => {
                 reveal(crate::streams::ev_match);
                 assert(stop_count(evs, 3) <= 1);
-                assert(crate::h3s_why::why_one(s, v.h3.v_goaways(), 3)) by {
+                assert(crate::h3s_why::why_one(s, crate::h3s_why::grounds(v.h3, v.refused), 3)) by {
                     reveal(crate::h3s_why::h3s_why);
                 }
                 lemma_reset_rec(s, 3);

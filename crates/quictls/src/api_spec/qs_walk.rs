@@ -5,6 +5,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use quic::walk_own::*;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::gen_sel;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 use quic::api_spec::opened::*;
@@ -103,7 +105,10 @@ proof fn lemma_one_walked(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
             let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
             &&& walked(d, keys, kp, largest, u.1)
             &&& u.0 matches Ok((Some(p), n)) ==> opened_under(d, off, keys, kp, largest, u.1, p) && (p.kind is OneRtt ==> off + n >= d.len())
-            &&& u.0 matches Ok((_, n)) ==> n > 0 && off + n < d.len() ==> u.1 == kp && packet_at(d, off + n)
+            &&& ({
+                let n = walk_step(d.skip(off as int), u.0).1;
+                n > 0 && off + n < d.len() ==> u.1 == kp && packet_at(d, off + n)
+            })
         }),
 {
     hide(rfc_open);
@@ -115,7 +120,8 @@ proof fn lemma_one_walked(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
     let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
     lemma_header_bounds(b);
     let j = choose|n: nat| #[trigger] nth_off(d, n) == off;
-    if u.0 matches Ok((_, n)) && n > 0 && off + n < d.len() {
+    let n = walk_step(b, u.0).1;
+    if n > 0 && off + n < d.len() {
         reveal_with_fuel(nth_off, 2);
         assert(nth_off(d, j + 1) == packet_after(d, off));
         assert(rfc_header(b, LOCAL_CID_LEN as nat) is Some);
@@ -166,22 +172,21 @@ proof fn lemma_walked_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
     if off < d.len() && !rx_over(kp, f) {
         lemma_one_walked(d, off, keys, kp, f, largest, nn, now, pto);
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if n > 0 && off + n <= d.len() {
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                if off + n < d.len() {
-                    lemma_walked_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
-                } else {
-                    assert(r.0.len() == 0 && r.2 == u.1);
-                }
-                assert forall|i: int| 0 <= i < r0.0.len() implies opened_to(d, keys, kp, largest, r0.2, #[trigger] r0.0[i]) by {
-                    if p is Some {
-                        assert(r0.0 == seq![p->Some_0] + r.0);
-                        if i > 0 {
-                            assert(r0.0[i] == r.0[i - 1]);
-                        } else {
-                            assert(opened_under(d, off, keys, kp, largest, r0.2, r0.0[0]));
-                        }
+        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
+        if n > 0 && off + n <= d.len() {
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            if off + n < d.len() {
+                lemma_walked_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+            } else {
+                assert(r.0.len() == 0 && r.2 == u.1);
+            }
+            assert forall|i: int| 0 <= i < r0.0.len() implies opened_to(d, keys, kp, largest, r0.2, #[trigger] r0.0[i]) by {
+                if p is Some {
+                    assert(r0.0 == seq![p->Some_0] + r.0);
+                    if i > 0 {
+                        assert(r0.0[i] == r.0[i - 1]);
+                    } else {
+                        assert(opened_under(d, off, keys, kp, largest, r0.2, r0.0[0]));
                     }
                 }
             }

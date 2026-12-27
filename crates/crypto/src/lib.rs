@@ -10,6 +10,7 @@ pub mod aes;
 mod aes_sbox;
 mod bignum;
 pub mod bytes;
+mod clmul;
 pub(crate) mod ct;
 #[cfg(ct_negative)]
 pub mod ct_negative;

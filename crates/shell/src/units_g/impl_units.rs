@@ -926,6 +926,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost b0 = b.n();
         let ghost cc = c as u64;
+        let ghost z0 = *self;
+        let ghost g0 = g;
         let mut g = g;
         proof {
             lemma_envelope_values();
@@ -949,7 +951,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost t1 = ts.last();
         proof {
             self.route.lemma_wf();
+            Self::lemma_mid_made(z0, *self, a, c, g0, g, pumped, base0, qs, ts);
         }
+        assert(self.mid(a, c, g, pumped, base0, qs, ts));
         if kept {
             let r = self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b));
             proof {
@@ -1001,6 +1005,30 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& quic::rfc_resets::tokens_held(qs.last().v_conn_spec())
     }
 
+    /// The tail makes `mid` of `holed`: it moves the route table and slot `c`'s connection alone.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_made(o: Self, z: Self, a: Self, c: usize, g0: SlotG<S>, g: SlotG<S>, pumped: bool, base0: SpecServer, qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>)
+        requires
+            holed(a, o, c as u64, g0, pumped, base0),
+            z == (UnitsG { route: z.route, handler: z.handler, ..o }),
+            g == (SlotG { q: g.q, ..g0 }),
+            g.q.wf(),
+            g.q.view() == qs.last(),
+            qs_paths_same(g0.q.view(), g.q.view()),
+            tail_chain(a.names@, qs, ts, c as u64),
+            qs[0] == g0.q.view(),
+            ts[0] == o.route.view(),
+            tail_post::<S>(o.route.view(), c as u64, qs.last(), ts.last()),
+            quictls::api::accept_kept(qs[0], qs.last()),
+            z.route.wf(),
+            z.route.view() == ts.last(),
+            quic::rfc_resets::tokens_held(qs.last().v_conn_spec()),
+        ensures
+            z.mid(a, c, g, pumped, base0, qs, ts),
+    {
+    }
+
     /// `finish`'s end for a slot that stays: its bookkeeping (`settle`), then its return to the table.
     #[verifier::spinoff_prover]
     pub(crate) fn finish_kept(
@@ -1037,16 +1065,77 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost cc = c as u64;
         let ghost i1 = self.backlog.items();
         let mut g = g;
-        let ghost gh0 = g.hshake;
+        let ghost g0 = g;
+        let ghost z = *self;
         proof {
+            Self::lemma_mid_settle(z, a, c, g, pumped, base0, qs, ts);
             g.q.lemma_wf();
-            a.timers.lemma_count_cap();
-            lemma_hs_cap(a.v@);
         }
         settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
         let ghost sl = SpecSlot { q: qs.last(), mem: g.q.mem_len(), ..base0.slots[cc] };
         let ghost base = back_base(a.v@, *self, cc, base0, sl);
-        self.put_back(c, Some(g), pumped, true, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(ts.last()), Ghost(i1), Ghost(gh0), Tracked(b))
+        proof {
+            Self::lemma_kept_pre(z, *self, a, c, g0, g, pumped, base0, sl, qs, ts);
+        }
+        self.put_back(c, Some(g), pumped, true, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(ts.last()), Ghost(i1), Ghost(g0.hshake), Tracked(b))
+    }
+
+    /// What `settle` needs of `mid`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_mid_settle(o: Self, a: Self, c: usize, g: SlotG<S>, pumped: bool, base0: SpecServer, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>)
+        requires
+            o.mid(a, c, g, pumped, base0, qs, ts),
+        ensures
+            c < MAX_CONNS,
+            g.q.wf(),
+            g.q.view() == qs.last(),
+            o.timers.wf() && o.timers.cap() == MAX_CONNS,
+            o.backlog.wf() && o.backlog.cap() == MAX_CONNS,
+            o.hs <= MAX_CONNS,
+            g.hshake ==> o.hs >= 1,
+    {
+        lemma_hs_cap(a.v@);
+    }
+
+    /// What `put_back` needs once `settle` took `o` to `z` and slot `c` from `g0` to `g`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_kept_pre(
+        o: Self,
+        z: Self,
+        a: Self,
+        c: usize,
+        g0: SlotG<S>,
+        g: SlotG<S>,
+        pumped: bool,
+        base0: SpecServer,
+        sl: SpecSlot,
+        qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>,
+    )
+        requires
+            o.mid(a, c, g0, pumped, base0, qs, ts),
+            g.q == g0.q && g.addrs == g0.addrs,
+            sl == (SpecSlot { q: qs.last(), mem: g.q.mem_len(), ..base0.slots[c as u64] }),
+            sl.mem <= mem_qs(),
+            g.hshake == !g.q.view().v_conn_spec().v_live(PacketKind::OneRtt),
+            z.hs as int == o.hs as int - (if g0.hshake { 1int } else { 0int }) + (if g.hshake { 1int } else { 0int }),
+            z.timers.wf() && z.timers.cap() == MAX_CONNS,
+            forall|s: u32| s != c as u32 ==> (#[trigger] z.timers.view().contains_key(s) <==> o.timers.view().contains_key(s)),
+            forall|s: u32| s != c as u32 && #[trigger] o.timers.view().contains_key(s) ==> z.timers.view()[s] == o.timers.view()[s],
+            qs_next_timeout_kp(g.q.view(), idx_of(z.timers.view(), c as u32)),
+            z.backlog.wf() && z.backlog.cap() == MAX_CONNS,
+            z.backlog.items() == o.backlog.items() || z.backlog.items() == o.backlog.items().push(c as u32),
+            work_due(g.q.view()) ==> z.backlog.items().contains(c as u32),
+            quictls::api::hs_open(g.q.view()) ==> z.timers.view().contains_key(c as u32) && z.timers.view()[c as u32]
+                <= g.q.view().v_conn_spec().v_hs_dl_spec(),
+            z.slots == o.slots,
+            z.free == o.free,
+            z.route == o.route,
+            z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
+        ensures
+            z.back_pre(a, c, Some(g), pumped, true, base0, back_base(a.v@, z, c as u64, base0, sl), qs, ts, ts.last(), o.backlog.items(), g0.hshake),
+    {
+        g.q.lemma_wf();
     }
 
     /// `finish`'s end for a droppable slot of the backlog unit (N3): `drop_slot`, then the hole in the table.

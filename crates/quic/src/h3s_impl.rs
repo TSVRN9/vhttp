@@ -29,7 +29,7 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
     }
 
     open spec fn wf(&self) -> bool {
-        H3ServerG::<C, H>::wf(self)
+        H3ServerG::<C, H>::wf(self) && H3ServerG::<C, H>::live(self)
     }
 
     open spec fn mem_len(&self) -> nat {

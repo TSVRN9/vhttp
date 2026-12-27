@@ -71,7 +71,7 @@ use h3::request::rfc_request_stream;
 #[allow(unused_imports)]
 use h3::request::{ReqError, SpecReqEvent};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use quictls::talked::{answered, said};
+use quictls::talked::{all_refused_so, answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -511,6 +511,13 @@ pub open spec fn ids_own(s: SpecServer) -> bool {
 #[verifier::opaque]
 pub open spec fn routes_held(s: SpecServer) -> bool {
     forall|c: ConnId, x: Seq<u8>| s.slots.contains_key(c) && #[trigger] holds_id(s.slots[c].q, x) ==> find_key(s.route.cids, x) == Some(c)
+}
+
+/// Each connection has given the table the reset token of every ID of its client's that it has sent with and not retired, and of no other: none waits
+/// for a poll of its updates (docs/rca/2026-12-25-token-before-use.md).
+#[verifier::opaque]
+pub open spec fn tokens_synced(s: SpecServer) -> bool {
+    forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> s.slots[c].q.v_conn_spec().v_tokens_in_sync()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
@@ -955,11 +962,11 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
 /// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
-/// true of the packets its log took. A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
+/// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
-            && (u is Datagram ==> routes_held(old))
+            && (u is Datagram ==> routes_held(old) && tokens_synced(old))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
@@ -1285,6 +1292,8 @@ pub proof fn lemma_conn_own(cfg: SpecConfig, v: SpecH3Server)
 pub open spec fn conn_replied(cfg: SpecConfig, v: SpecH3Server) -> bool {
     &&& forall|id: u64| id % 4 == 0 ==> #[trigger] replied(cfg, v.v_heard(id), v.v_emitted(id))
     &&& quic::api_spec::h3s_ensures::h3s_own_ok(v)
+    // A request was cancelled for a response refused only if that response is the one it is owed.
+    &&& all_refused_so(the_answer(cfg), v)
     // Each response was given to HTTP/3 whole.
     &&& v.parts == Set::<u64>::empty()
 }

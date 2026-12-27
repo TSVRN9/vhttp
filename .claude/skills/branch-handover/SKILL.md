@@ -38,6 +38,7 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 
 A reviewer sends a branch back most often for: a statement that lets a bad server through (skill theorem-clauses), a row closed for
 half of its sentence, a secret copied by a move or a realloc, and a contract changed without a word in the last commit.
+Before you write "no exec fn gained a requires", compare the signatures of the exec fns before and after each of your commits (not the merges) by a script: it takes seconds.
 
 ## Merge several branches into one batch
 - Merge one branch at a time and get it through `scripts/dev.sh` on the modules that conflicted before the next. git's clean merges break too:
@@ -51,6 +52,8 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   requires with the clause its callee has today before you split it. If they agree, take out its `hide`s first, then split.
 - A fn that your side split off has the ensures of the day it was split. When the other side adds a clause to every fn (bytes asked), the pieces
   need it too, and what now runs after the call that had it charged (an Initial space dropped at the end) must fit the same sum.
+- Read the output of a seed run (`rlreplay: seed N: .. 'unknown'`) as soon as its replays are over, not at its end: for each such seed the script starts Verus again on the whole crate, 45 minutes each for shell, and is
+  stopped at two hours before it judges. Two runs of shell went that way with one lemma over the cap (`calm::lemma_calm_upto`, seeds 1 and 3), and `rlseeds.py` over the finished seeds showed a third.
 - A background command stops after two hours: run `scripts/prepush.sh -k` for one crate at a time; the last run over all of them takes the passes
   from the cache.
 - Two branches that each add a parameter to the same log spec (`got_run`: one the exact generation, the other a bound on it): keep both parameters.
@@ -62,14 +65,17 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - An acceptance lemma that lists the conjuncts of `accounts_proved` conflicts at every merge: take one named bundle (`life_proved`).
 - Look for fns over the budget first: `scripts/quick.sh CRATE` (seed 0), then five seeds. A fn that both sides added facts to is the one that goes over
   (`transmit_back`, `feed`): take out its `hide`s, then split it.
-- `scripts/dev.sh` compiles a slice: a name that two globs import clashes only in quick.sh, and a gate that follows names may read the wrong one (`cut_short` in master and in host.rs turned rfc-quantity red). `grep -rn "fn NAME"` before you
-  name a spec fn of master/.
-- The gates run by hand in five minutes (the `gate` lines of scripts/prepush.sh): run them before the seeds. carryovers.sh, requirements.sh need the whole history: `git fetch --unshallow`.
-- Two clones never share a `target`: cargo took one's library for the other's tests.
 - The clause head of cl-recvfix was red in shell for two merge faults in files no conflict touched: `units_g` asserted all of `slot_sound` after a pump, where the merged
   `slot_sound` had gained `tokens_held`, and `gone_waited::lemma_waited_here`, two asserts in its module's shared process, ran out on seeds 1, 2 and 4 and not on 0. When one side strengthens a
   bundle, grep the other side's new asserts of it. When a seed run is long, read each seed's file as it comes: `target/rlimit-seeds/CRATE/seed-N.json`.
 - A background script's two hours count from its start, waiting included: one that waited behind another was killed in the middle of its last seed. Start each run when the one before it ends.
+- `scripts/dev.sh` compiles a slice: a name that two globs import clashes only in quick.sh, and a gate that follows names may read the wrong one (`cut_short` in master and in host.rs turned rfc-quantity red). `grep -rn "fn NAME"` before you
+  name a spec fn of master/.
+- The gates run by hand in five minutes (the `gate` lines of scripts/prepush.sh): run them before the seeds. carryovers.sh, requirements.sh need the whole history: `git fetch --unshallow`.
+- Two clones never share a `target`: cargo took one's library for the other's tests.
+- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three. Two whole-crate runs side by side were killed for memory, and their Z3 results had to be replayed one by one.
+- Run textgate, check-quotes and duvet at the merge commit itself: a merge resolved green in Verus had lost three module pins and moved a quote under the wrong section.
+- shell's five seeds in two background jobs, each inside its two hours: the Verus run of seed 0 with its logs kept (45 minutes), then the replays and the verdict (75 minutes), by the commands of the next entry. Passed so at 4e9cacc88.
 - A container may restart in the middle of the long seed run of shell (about 33 minutes of Verus, then the replays), and `rlimit-seeds.sh` removes its logs as it is stopped. As soon as
   `target/rlimit-seeds/CRATE/logs.*/done` is there, keep them: `cp -al .../smt KEEP/smt`, `seed-0.json` and `seed-0.err` into `KEEP/out`, `done` into `KEEP`. Then
   `python3 -I tools/rlreplay.py --logs KEEP/smt --out KEEP/out --done KEEP/done --z3 Z3 --seeds 5` does the four seeds alone, and `tools/rlseeds.py` judges `KEEP/out/seed-[0-4].json`.
@@ -77,7 +83,8 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   Where nothing may be deleted, `mv` the logs of a judged run to /dev/shm, but not beside a Verus run, which needs that memory.
 - `rlreplay: ... Z3 exited -9` is the kernel short of memory (`dmesg | grep -i killed`), not a failing fn: something else ran beside quic's Verus. The script would answer with four whole Verus
   runs; the kept logs, replayed alone, take half an hour.
-- While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
+- Compile the whole crate with its ghost code before the seeds: in `crates/CRATE`, `cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify --no-cheating`, five minutes for shell. Two seed runs of shell stopped at such an
+  error (an argument more, a lemma no longer `pub`) in a file neither dev.sh's targets nor `cargo check` had read.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
@@ -97,3 +104,6 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   sends nothing twice, and `handshake` returns with its Finished unsent: send that first, or a datagram the test has the server drop takes it along, and the server looks at fault.
 - A constant of a lower crate that you change (quic's MAX_PATHS) reaches every crate above it: run `scripts/quick.sh shell` before the push, not only the crate you edited. cl-interop pushed the constant with quic proved whole, and shell was red for
   eight commits, until its seed run. `cargo test` and the cheap gates were green all the while.
+- Two whole-crate Verus runs fill 15 GB (shell's Verus 6.6 GB, quic's 5 to 7): a `cargo test --workspace` beside them and the kernel kills one, which reads as "Verus failed" with an empty `seed-0.json` and no `error:` in `seed-0.err`. `dmesg | grep -i killed`
+  says so. Once a run's `seed-0.json` is there, only small replays are left: start the next crate then.
+- A lemma that costs 14% in `dev.sh` and 101% (quic `streams::lemma_gc`), or 3% and fails (quictls `lemma_fed_next`), in the merged crate has nothing to split: it pays for its module's shared process. `spinoff_prover` on it.

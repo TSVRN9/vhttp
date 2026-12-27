@@ -296,15 +296,17 @@ pub proof fn lemma_call_of(v0: Seq<SpecPending>, m: Seq<SpecPending>, v1: Seq<Sp
 {
 }
 
-/// An empty queue left empty is a call (no operation, an empty flush).
-pub proof fn lemma_call_empty(v: Seq<SpecPending>)
+/// Operations, then a call: one call.
+pub proof fn lemma_call_after(v0: Seq<SpecPending>, m: Seq<SpecPending>, v1: Seq<SpecPending>, path: Seq<Seq<SpecPending>>)
     requires
-        v.len() == 0,
+        pq_path(v0, m, path),
+        pq_call(m, v1),
     ensures
-        pq_call(v, v),
+        pq_call(v0, v1),
 {
-    lemma_path_refl(v);
-    lemma_call_of(v, v, v, seq![v], Seq::empty());
+    let (m2, p2, att) = choose|m2: Seq<SpecPending>, p2: Seq<Seq<SpecPending>>, att: Seq<u64>| #[trigger] pq_path(m, m2, p2) && #[trigger] pq_rr_flush(m2, v1, att);
+    lemma_path_cat(v0, m, m2, path, p2);
+    lemma_call_of(v0, m2, v1, path + p2.skip(1), att);
 }
 
 /// The trace of seven glue calls (`pq_call` each, its witnesses `ms`, `paths`, `atts`): each call's order-keeping path,
