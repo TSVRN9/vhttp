@@ -16,6 +16,7 @@ use crate::opened_from::{came, heard_from, is_from, lemma_addrs_came};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::went::*;
+use crate::went_back::{lemma_mere_in, mere};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
@@ -301,6 +302,115 @@ pub proof fn lemma_aside_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr, k: 
             }
         }
     }
+}
+
+proof fn lemma_addrs_strip(h: Seq<Ev>, a: Seq<Act>)
+    ensures
+        addrs(h, a) == addrs(h, strip(a)),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_addrs_strip(h, b);
+        if !is_rec(a.last()) {
+            assert(strip(a).drop_last() =~= strip(b));
+        }
+    }
+}
+
+proof fn lemma_one_strip(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, y: Addr, z: Addr)
+    requires
+        strip(a) == strip(b),
+        one_id(h, a, y, z),
+    ensures
+        one_id(h, b, y, z),
+{
+    let (u, v) = choose|u: int, v: int| #![trigger a[u]->Opened_p, a[v]->Opened_p] 0 <= u < a.len() && 0 <= v < a.len() && a[u] is Opened && a[v] is Opened
+        && ev_peer(h[a[u]->Opened_at]) == y && ev_peer(h[a[v]->Opened_at]) == z && a[u]->Opened_p.dcid == a[v]->Opened_p.dcid;
+    let u2 = lemma_place(b, a, u);
+    let v2 = lemma_place(b, a, v);
+    assert(b[u2]->Opened_p.dcid == b[v2]->Opened_p.dcid);
+}
+
+/// With loss recovery's acts and without them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_talk_strip(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        strip(a) == strip(b),
+        starts(a) && starts(b),
+        a.len() > 0 && b.len() > 0,
+    ensures
+        same_talk(h, a, b),
+{
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    lemma_strip_len(a);
+    lemma_strip_len(b);
+    lemma_addrs_strip(h, a);
+    lemma_addrs_strip(h, b);
+    assert forall|i: int, d: Seq<u8>, y: Addr| 0 <= i < a.len() && #[trigger] sent_with(h, a[i], d, y) implies went_to(h, b, d, y) by {
+        let n = lemma_place(b, a, i);
+        assert(sent_with(h, b[n], d, y));
+    }
+    assert forall|i: int, d: Seq<u8>, y: Addr| 0 <= i < b.len() && #[trigger] sent_with(h, b[i], d, y) implies went_to(h, a, d, y) by {
+        let n = lemma_place(a, b, i);
+        assert(sent_with(h, a[n], d, y));
+    }
+    assert forall|y: Addr, z: Addr| #[trigger] one_id(h, a, y, z) implies one_id(h, b, y, z) by {
+        lemma_one_strip(h, a, b, y, z);
+    }
+    reveal(same_talk);
+}
+
+proof fn lemma_mere_folds(h: Seq<Ev>, g: Seq<Act>, n: int)
+    requires
+        0 <= n <= g.len(),
+        mere(g, n),
+    ensures
+        frames_out(h, g) == frames_out(h, g.take(n)),
+        addrs(h, g) == addrs(h, g.take(n)),
+    decreases g.len(),
+{
+    if n == g.len() {
+        assert(g.take(n) =~= g);
+    } else {
+        let d = g.drop_last();
+        assert(!(g[g.len() - 1] is Opened) && !(g[g.len() - 1] is Sent) && !(g[g.len() - 1] is Dropped));
+        assert(d.take(n) =~= g.take(n));
+        assert forall|i: int| n <= i < d.len() implies !((#[trigger] d[i]) is Opened) && !(d[i] is Lapsed) && !(d[i] is Dropped) && !(d[i] is Sent) by {
+            assert(d[i] == g[i]);
+        }
+        lemma_mere_folds(h, d, n);
+        assert(frames_out(h, d) + Seq::<Fr>::empty() =~= frames_out(h, d));
+    }
+}
+
+/// Up to the last packet, and with the acts of the unit that came after it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_talk_mere(h: Seq<Ev>, g: Seq<Act>, n: int)
+    requires
+        0 < n <= g.len(),
+        mere(g, n),
+    ensures
+        same_talk(h, g, g.take(n)),
+{
+    let b = g.take(n);
+    lemma_mere_in(h, g, n);
+    lemma_mere_folds(h, g, n);
+    assert forall|i: int, d: Seq<u8>, y: Addr| 0 <= i < g.len() && #[trigger] sent_with(h, g[i], d, y) implies went_to(h, b, d, y) by {
+        assert(g[i] is Sent);
+        assert(sent_with(h, b[i], d, y));
+    }
+    assert forall|i: int, d: Seq<u8>, y: Addr| 0 <= i < b.len() && #[trigger] sent_with(h, b[i], d, y) implies went_to(h, g, d, y) by {
+        assert(sent_with(h, g[i], d, y));
+    }
+    assert forall|y: Addr, z: Addr| #[trigger] one_id(h, g, y, z) implies one_id(h, b, y, z) by {
+        let (u, v) = choose|u: int, v: int| #![trigger g[u]->Opened_p, g[v]->Opened_p] 0 <= u < g.len() && 0 <= v < g.len() && g[u] is Opened && g[v] is Opened
+            && ev_peer(h[g[u]->Opened_at]) == y && ev_peer(h[g[v]->Opened_at]) == z && g[u]->Opened_p.dcid == g[v]->Opened_p.dcid;
+        assert(b[u] == g[u] && b[v] == g[v]);
+        assert(b[u]->Opened_p.dcid == b[v]->Opened_p.dcid);
+    }
+    reveal(same_talk);
 }
 
 } // verus!

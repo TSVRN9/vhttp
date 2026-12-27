@@ -476,6 +476,12 @@ pub proof fn lemma_unlapsed_in(h: Seq<Ev>, f: Fed, p: PathId, n: int)
     reveal(waits_over);
 }
 
+/// Act `n` answers what the server had to wait for, and the unit did not take the connection from `x`.
+pub open spec fn due_answer(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: Addr) -> bool {
+    &&& answered_by(f.g[n], d) && sure_out(h, f.g.take(n), i, d, x)
+    &&& on_path(h, f.b) == x ==> on_path(h, f.g) == x
+}
+
 /// An answer that the server had to take, in a packet of the unit: path `p` of its address had asked, and took it, at event `j`.
 #[verifier::spinoff_prover]
 pub proof fn lemma_sure_new(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: Addr) -> (r: (PathId, int))
@@ -485,6 +491,36 @@ pub proof fn lemma_sure_new(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: A
         starts_two(f.x, f.m),
         f.b.len() <= n < f.g.len(),
         sure_answer(h, f.g, n, i, d, x),
+    ensures
+        i < f.b.len(),
+        on_addr(f.m, r.0, x) && on_addr(f.m2, r.0, x),
+        waits_for(val(f.x, r.0), d, full_dgram(h, f.g[i])),
+        tr(f.x.paths.paths, r.0).len() <= r.1 < tr(f.y.paths.paths, r.0).len(),
+        tr(f.y.paths.paths, r.0)[r.1] is Answered,
+        val_run(tr(f.y.paths.paths, r.0).take(r.1)).challenge == val(f.x, r.0).challenge,
+{
+    if on_path(h, f.b) == x {
+        assert(i < f.b.len()) by {
+            if i >= f.b.len() {
+                assert(f.g.take(n)[i] == f.g[i]);
+                assert(act_by(h, f, i)) by {
+                    reveal(acts_by);
+                }
+            }
+        }
+        lemma_answer_stays(h, f, n, i, d, x);
+    }
+    lemma_due_new(h, f, n, i, d, x)
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_due_new(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: Addr) -> (r: (PathId, int))
+    requires
+        fed_more(h, f),
+        sure_waits(h, f.x, f.m, f.b),
+        starts_two(f.x, f.m),
+        f.b.len() <= n < f.g.len(),
+        due_answer(h, f, n, i, d, x),
     ensures
         i < f.b.len(),
         on_addr(f.m, r.0, x) && on_addr(f.m2, r.0, x),
@@ -540,9 +576,9 @@ proof fn lemma_unanswered_new(h: Seq<Ev>, f: Fed, n: int, i: int, x: Addr, p: Pa
         fed_more(h, f),
         starts_two(f.x, f.m),
         f.b.len() <= n < f.g.len(),
-        0 <= i < f.b.len(),
+        f.b.len() > 0,
         val(f.x, p).challenge is Some && !val(f.x, p).owed,
-        sure_answer(h, f.g, n, i, (val(f.x, p).challenge->0).0@, x),
+        due_answer(h, f, n, i, (val(f.x, p).challenge->0).0@, x),
         on_addr(f.m, p, x),
         forall|j: int| tr(f.x.paths.paths, p).len() <= j < tr(f.y.paths.paths, p).len() ==> !((#[trigger] tr(f.y.paths.paths, p)[j]) is Answered),
     ensures
@@ -559,7 +595,6 @@ proof fn lemma_unanswered_new(h: Seq<Ev>, f: Fed, n: int, i: int, x: Addr, p: Pa
         }
         if restarts(u, j) {
             reveal(ends_named);
-            lemma_answer_stays(h, f, n, i, q.0@, x);
         }
     }
     lemma_out_kept(t, u, q);

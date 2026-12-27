@@ -726,6 +726,7 @@ proof fn lemma_no_later(h: Seq<Ev>, f: Fed, p: PathId, q: PathId, j: int, n: int
             lemma_one_path(f.m2, r, p, x);
             lemma_waits_held(h, f, p);
         } else if n > i {
+            let r = lemma_sure_new(h, f, n, v, d, x);
             lemma_answer_last(h, f, i, e->Answered_0@);
             assert(g[n] is Opened);
         }

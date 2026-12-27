@@ -37,22 +37,26 @@ pub open spec fn mere(g: Seq<Act>, n: int) -> bool {
     forall|i: int| n <= i < g.len() ==> !((#[trigger] g[i]) is Opened) && !(g[i] is Lapsed) && !(g[i] is Dropped) && !(g[i] is Sent)
 }
 
-/// `c` is `g` up to the act that gave up a wait.
+/// `g` begins with `c`, and goes on with such acts alone.
 #[verifier::opaque]
+pub open spec fn so_far(g: Seq<Act>, c: Seq<Act>) -> bool {
+    c.is_prefix_of(g) && mere(g, c.len() as int) && no_drop(g) && c.len() > 0
+}
+
+/// `c` is `g` up to the act that gave up a wait.
 pub open spec fn up_to(g: Seq<Act>, c: Seq<Act>) -> bool {
-    &&& c.is_prefix_of(g) && mere(g, c.len() as int) && no_drop(g)
-    &&& c.len() > 0 && c.last() is Lapsed
+    so_far(g, c) && c.last() is Lapsed
 }
 
 /// Who was proved to be there was so by then.
 proof fn lemma_proven_by(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
     requires
-        up_to(g, c),
+        so_far(g, c),
         proves_at(h, g, n, x),
     ensures
         proves_at(h, c, n, x),
 {
-    reveal(up_to);
+    reveal(so_far);
     assert(g[n] is Opened);
     lemma_proves_grows(h, c, g, n, x);
 }
@@ -69,7 +73,7 @@ proof fn lemma_sure_on(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
             ==> carried_sure(h, g, x),
 {
     hide(sure_out);
-    reveal(up_to);
+    reveal(so_far);
     assert(c[c.len() - 1] is Lapsed && c[n] is Opened);
     lemma_cut(c, g, n);
     lemma_cut(c, g, n + 1);
@@ -103,7 +107,7 @@ proof fn lemma_sure_on(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
 }
 
 /// The frames that came are the same.
-proof fn lemma_mere_in(h: Seq<Ev>, g: Seq<Act>, n: int)
+pub proof fn lemma_mere_in(h: Seq<Ev>, g: Seq<Act>, n: int)
     requires
         0 <= n <= g.len(),
         mere(g, n),
@@ -134,7 +138,7 @@ proof fn lemma_carried_by(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, x: Addr)
     ensures
         carried_full(h, c, x),
 {
-    reveal(up_to);
+    reveal(so_far);
     assert(g.take(c.len() as int) == c);
     lemma_mere_in(h, g, c.len() as int);
     if exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) {
@@ -167,7 +171,7 @@ proof fn lemma_small_on(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, x: Addr)
 {
     let n = choose|n: int| #[trigger] small_sure_at(h, c, n, x);
     assert(c.is_prefix_of(g)) by {
-        reveal(up_to);
+        reveal(so_far);
     }
     lemma_cut(c, g, n);
     let (i, d) = choose|i: int, d: Seq<u8>| #[trigger] sure_out(h, c.take(n), i, d, x) && full_dgram(h, c[i]);
@@ -186,14 +190,14 @@ proof fn lemma_small_on(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, x: Addr)
 }
 
 /// One found too small was so by then.
-proof fn lemma_small_by(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
+pub proof fn lemma_small_by(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
     requires
-        up_to(g, c),
+        so_far(g, c),
         small_at(h, g, n, x),
     ensures
         small_at(h, c, n, x),
 {
-    reveal(up_to);
+    reveal(so_far);
     assert(g[n] is Lapsed);
     assert(n < c.len());
     lemma_cut(c, g, n);
@@ -204,7 +208,7 @@ proof fn lemma_small_by(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, n: int, x: Addr)
 
 /// Where no path was forgotten, who was proved to be there is `validated`.
 #[verifier::spinoff_prover]
-proof fn lemma_proven_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+pub proof fn lemma_proven_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
     requires
         no_drop(a),
         proven(h, a, x),
@@ -242,7 +246,7 @@ pub open spec fn over_with(h: Seq<Ev>, k: SpecConn, m: Map<PathId, Addr>, g: Seq
 }
 
 /// A path that has carried 1200 bytes was not found too small.
-proof fn lemma_ok_unfailed(t: Seq<AmpEv>)
+pub proof fn lemma_ok_unfailed(t: Seq<AmpEv>)
     ensures
         val_run(t).mtu_ok ==> !val_run(t).mtu_failed,
     decreases t.len(),
@@ -287,9 +291,9 @@ proof fn lemma_path_of(h: Seq<Ev>, k: SpecConn, m: Map<PathId, Addr>, g: Seq<Act
     }
 }
 
-proof fn lemma_proven_all(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, x: Addr)
+pub proof fn lemma_proven_all(h: Seq<Ev>, g: Seq<Act>, c: Seq<Act>, x: Addr)
     requires
-        up_to(g, c),
+        so_far(g, c),
         proven(h, g, x),
     ensures
         proven(h, c, x),
@@ -347,7 +351,7 @@ pub proof fn lemma_must_use(h: Seq<Ev>, k: SpecConn, m: Map<PathId, Addr>, g: Se
     lemma_path_of(h, k, m, g, c, p);
     if val(k, p).mtu_failed {
         assert(no_drop(c)) by {
-            reveal(up_to);
+            reveal(so_far);
             assert forall|i: int| 0 <= i < c.len() implies !((#[trigger] c[i]) is Dropped) by {
                 lemma_cut(c, g, i);
                 assert(!(g[i] is Dropped));
@@ -483,7 +487,7 @@ pub proof fn lemma_back(h: Seq<Ev>, k: SpecConn, m: Map<PathId, Addr>, g: Seq<Ac
         }
     }
     assert(c.len() > 0) by {
-        reveal(up_to);
+        reveal(so_far);
     }
     reveal(may_leave);
 }

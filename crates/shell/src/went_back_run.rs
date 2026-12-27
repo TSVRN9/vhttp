@@ -217,12 +217,12 @@ proof fn lemma_up_to(g: Seq<Act>, n: int)
     let t = g.take(n + 1);
     assert(g.take(t.len() as int) =~= t);
     assert(t.last() == g[n]);
-    reveal(up_to);
+    reveal(so_far);
 }
 
 /// What a slot's connection keeps.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_lawful(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_slot_lawful(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         hears_on(u, new, w, w2, c),
@@ -449,7 +449,7 @@ proof fn lemma_back_quiet(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// The connection was open before.
-proof fn lemma_was_open(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_was_open(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         w.who.contains_key(c) && w2.who.contains_key(c),
