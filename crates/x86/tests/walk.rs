@@ -110,6 +110,22 @@ fn unwritten(is: &[(u64, x86::isa::Instr)], pc: u64, at: Option<&(x86::tv_term::
     (0..w as u64).map(|k| off - k).filter(|o| !m.stk.iter().any(|s| s.off >= *o && s.off - (s.n as u64) < *o) && !m.hs.iter().any(|h| h.off >= *o && h.off - h.n < *o) && !u.raws.contains(&(*o, 1))).collect()
 }
 
+/// Where the last `n` writes before `p` begin, in the straight piece of code that leads there.
+fn before(is: &[(u64, x86::isa::Instr)], p: u64, n: usize) -> Option<u64> {
+    use x86::isa::{Instr, Opnd};
+    let (mut k, mut n) = (is.iter().position(|x| x.0 == p)?, n);
+    while k > 0 {
+        k -= 1;
+        match is[k].1 {
+            Instr::Mov { dst: Opnd::Mem(_), .. } | Instr::Un { dst: Opnd::Mem(_), .. } | Instr::Sse { dst: Opnd::Mem(_), .. } | Instr::Alu { dst: Opnd::Mem(_), .. } => { n -= 1; if n == 0 { return Some(whole(is, is[k].0)); } }
+            Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Call { .. } | Instr::Ret | Instr::Ud2 => return None,
+            _ => {}
+        }
+        if is.iter().any(|x| matches!(x.1, Instr::Jcc { t, .. } if t == is[k].0)) { return None; }
+    }
+    None
+}
+
 /// Whether an instruction addresses the frame by `rsp` and another register.
 fn indexed(is: &[(u64, x86::isa::Instr)]) -> bool {
     use x86::isa::{Instr, Opnd};
@@ -1072,7 +1088,12 @@ fn all() {
                     _ if lg.left == 0 && loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().any(|p| !stops.contains(p)) => loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(),
                     // the machine is at a panic that a lap of a loop without a cut has led to: a cut there would keep the machine from what the loop knows
                     Sort::Block if t.t.dies.contains(&l.pc) && !bare(f) => loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(),
-                    Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => here(),
+                    // (MIR may be before what the machine has written last, in a block that then reads what a write before may have changed: where both have written the same)
+                    Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => {
+                        let n = lg.at.as_ref().map_or(0, |x| if x.2.log.is_empty() { 0 } else { x.3.log.len().saturating_sub(x.2.log.len()) });
+                        let v: Vec<u64> = if n == 0 { vec![] } else { here().into_iter().filter_map(|p| before(&dis(&bytes(&img, s.at, s.size), s.at), p, n)).filter(|p| !stops.contains(p)).collect() };
+                        if v.is_empty() { here() } else { v }
+                    }
                     _ => vec![],
                 };
                 // an array of the frame that a loop writes at an index, and that is the result: after a cut behind the loop it is what is in memory, whatever the last lap was

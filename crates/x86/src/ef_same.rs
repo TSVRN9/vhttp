@@ -477,7 +477,7 @@ pub fn shifted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
 }
 
 /// `restated` from the `k`th to the `n`th, for those that come after `low` in the arena.
-fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few: &Vec<Fact>) -> (r: Vec<Fact>)
+pub fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few: &Vec<Fact>) -> (r: Vec<Fact>)
     requires n <= facts@.len(), old(a).wf(), facts_in(old(a).ns@, facts@), facts_in(old(a).ns@, few@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> facts_ok(old(a).ns@, q, few@),
     ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
 {

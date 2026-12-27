@@ -457,14 +457,16 @@ impl J<'_> {
             let Node::Bin(Op::Sub, x, c) = self.a[s].ns[[o, n][s]] else { continue };
             let e = 1 - s;
             // (a pair that there is, or a sum of such: what the ring begins at may stand in memory alone)
-            let xs = { let mut v = [x; 2]; v[e] = [o, n][e]; v };
+            // (or that one is a place in the ring as this makes it)
+            let y = match self.a[e].ns[[o, n][e]] { Node::Bin(Op::Sub, y, d) if matches!(self.a[e].ns[d], Node::Bin(Op::Xor, ..)) => y, _ => [o, n][e] };
+            let xs = { let mut v = [x; 2]; v[e] = y; v };
             if !self.all.iter().any(|w| [w.0, w.1] == xs) && (!(0..2).all(|s| matches!(self.a[s].ns[xs[s]], Node::Bin(Op::Add, ..))) || alike(self, xs[0], xs[1], 3).is_none()) { continue; }
             for i in 0..self.all.len() {
                 let w = [self.all[i].0, self.all[i].1];
                 // a number is no length: `x | x - i` by `0 | i` is a countdown
                 if w[s] != c || (0..2).any(|s| matches!(self.a[s].ns[w[s]], Node::Const(_))) { continue; }
                 let pair = |s: usize, x: usize, y: usize| if s == 0 { (x, y) } else { (y, x) };
-                let (px, pc) = (pair(s, x, [o, n][e]), (w[0], w[1]));
+                let (px, pc) = (pair(s, x, y), (w[0], w[1]));
                 if px == (o, n) || pc == (o, n) { continue; }
                 let mut is = |s: usize, x: usize, c: usize, t: usize| { let r = ring(&mut self.a[s], x, c); r == t || super::trial::same(&mut self.a[s], self.f[s], r, t, x86::ef_same::NEST) };
                 if !is(0, px.0, pc.0, o) || !is(1, px.1, pc.1, n) { continue; }

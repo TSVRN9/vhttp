@@ -1312,7 +1312,20 @@ fn side_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, k:
     // in the form that `simp` gives them, which is how the terms to come are written
     let none: Vec<Fact> = Vec::new();
     let fs = crate::ef_same::settled(a, facts, k);
+    let ghost (b0, g0) = (*a, fs@);
+    let fs = crate::ef_sided::sided(a, fs, k);
     let ghost (b1, g1) = (*a, fs@);
+    proof {
+        lemma_ext_trans(a0, b0, b1);
+        assert forall|q: Rho| #[trigger] facts_ok(b1.ns@, q, f0) implies facts_ok(b1.ns@, q, g1) by {
+            lemma_facts_ext(a0, b0, f0);
+            lemma_facts_ext(b0, b1, f0);
+            lemma_facts_ext(b0, b1, g0);
+            assert(facts_ok(b0.ns@, q, f0));
+            assert(facts_ok(b0.ns@, q, g0));
+            assert(facts_ok(b1.ns@, q, g0));
+        }
+    }
     let fs = crate::ef_same::restated(a, fs, k, &none);
     let ghost (b2, g2) = (*a, fs@);
     let fs = crate::ef_same::told_more(a, fs, k);
