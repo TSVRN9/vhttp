@@ -1074,6 +1074,34 @@ pub open spec fn new_sized(h: Seq<Ev>, ls: Seq<Life>, ls2: Seq<Life>) -> bool {
         ==> act_sized(h, ls2[j].acts.take(i), #[trigger] ls2[j].acts[i])
 }
 
+/// The acts `xs` are all that the unit gives.
+#[verifier::spinoff_prover]
+proof fn lemma_touched_sized(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
+    requires
+        world_ok(old, w),
+        old.slots.contains_key(c),
+        acts_as(w2, touched(old, new, w, c, xs)),
+        forall|x: int| 0 <= x < xs.len() ==> act_sized(h, w.ls[w.who[c]].acts + xs.take(x), #[trigger] xs[x]),
+    ensures
+        new_sized(h, w.ls, w2.ls),
+{
+    let j = w.who[c];
+    let a = w.ls[j].acts;
+    assert(w.who.dom().contains(c));
+    assert forall|x: int, i: int| 0 <= x < w2.ls.len() && (if x < w.ls.len() { w.ls[x].acts.len() as int } else { 0 }) <= i < w2.ls[x].acts.len()
+        implies act_sized(h, w2.ls[x].acts.take(i), #[trigger] w2.ls[x].acts[i]) by {
+        assert(w2.ls.len() == w.ls.len());
+        if x == j {
+            let z = i - a.len();
+            assert(w2.ls[x].acts[i] == xs[z]);
+            assert(w2.ls[x].acts.take(i) =~= a + xs.take(z));
+            assert(act_sized(h, a + xs.take(z), xs[z]));
+        } else {
+            assert(w2.ls[x].acts == w.ls[x].acts);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
@@ -1121,18 +1149,7 @@ proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, b, b, p, q, m);
     assert(slot_room(h, new, w2, c));
     lemma_room_rest(h, old, new, w, w2, Some(c));
-    assert forall|x: int, i: int| 0 <= x < w2.ls.len() && (if x < w.ls.len() { w.ls[x].acts.len() as int } else { 0 }) <= i < w2.ls[x].acts.len()
-        implies act_sized(h, w2.ls[x].acts.take(i), #[trigger] w2.ls[x].acts[i]) by {
-        assert(w2.ls.len() == w.ls.len());
-        if x == j {
-            let z = i - a.len();
-            assert(w2.ls[x].acts[i] == xs[z]);
-            assert(w2.ls[x].acts.take(i) =~= a + xs.take(z));
-            assert(act_sized(h, a + xs.take(z), xs[z]));
-        } else {
-            assert(w2.ls[x].acts == w.ls[x].acts);
-        }
-    }
+    lemma_touched_sized(h, old, new, w, w2, c, xs);
 }
 
 /// A unit that read no datagram and sent none.
