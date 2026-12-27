@@ -34,3 +34,11 @@ A client's address matters only from when it moves. `rests_anywhere` now says to
 for the connection came from `x` and no packet answered a path challenge (`stayed_till`, `one_address` cut at the wait), every duty of
 `lifted` is paid, whatever the client did later. Proved at the view of the wait: the lives there have stayed (`home_end::lemma_stayed_till`,
 `resting::stays_till_all`), so `resting::lemma_rested_told` applies. Critic: `critic::rests::lemma_left_later_rejects`.
+
+## Handover (2)
+Checked at 7f6958471 (phase-srv-int b79294b00 merged): `shell` whole on seed 0, largest `home_new::lemma_unsent_busy` 6.94M; `master::rests`,
+`resting`, `home_end`, `critic::rests`, `critic::get::whole`, `critic::get::asleep`, `assembly` on seeds 1 to 4, largest
+`home_end::lemma_stayed_till` 5.72M; the cheap gates; `cargo test --workspace`. Not run: ct-check, ct-binary, whole five seeds, mutants.
+
+Next: the duties after a client first moved need the recovery lift over several paths (`home_ack::stands` has one address, `homed`, one path);
+`Challenge` also needs the path histories, and row mm-earlier-answer (phase-cl-earlier).
