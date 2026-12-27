@@ -958,17 +958,17 @@ pub open spec fn challenged(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: 
 //# in which case it MAY continue to use the current connection ID with
 //# the new remote address while still sending from the same local
 //# address.
-/// The client's ID `c` may be used to send to `x`: not retired, and, unless it is empty (§5.1), used to another address only
-/// if the client's own packets lead from there to `x` (`same_id`), or if it gave the ID twice, so that one use is of the one number and one
-/// of the other (`twice_given`).
+/// The client's ID `c` may be used to send to `x`: not retired, and it may go there (`id_goes`).
 pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& c == first_scid(a) && !we_retired(h, a, 0) || exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { seq, cid, .. } && cid == c && !we_retired(h, a, seq))
-    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y) || twice_given(
-        h,
-        a,
-        c,
-    )
+    &&& id_goes(h, a, c, x)
+}
+
+/// Unless `c` is empty (§5.1), it was used to another address only if the client's own packets lead from there to `x` (`same_id`), or if the
+/// client gave the ID twice, so that one use is of the one number and one of the other (`twice_given`).
+pub open spec fn id_goes(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y) || twice_given(h, a, c)
 }
 
 /// The client moved from the one address to the other, or back, under one ID of ours at each step: a server that kept its ID at the first step

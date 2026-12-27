@@ -163,7 +163,6 @@ pub proof fn lemma_road_let(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq
         amp_told(h, o, j, n, a.push(x), q, m),
         trs_lawful(q.h3s.conn),
         quic::api::conn::conn_inv(q.h3s.conn),
-        q.h3s.conn.v_phase_spec() is Open,
         q.h3s.conn.hs.ids@.client_scid == first_scid(a),
         bare(frames_in(h, a)) == frames_of(rx_of(q.h3s.conn.rx_log)),
         q.h3s.conn.out_log.len() > 0 && q.h3s.conn.out_log.last() == d,

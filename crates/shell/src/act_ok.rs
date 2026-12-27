@@ -426,7 +426,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
-    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps)) && (only_closes(ps) || road_let(h, a, to, p.dcid))
+    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps)) && road_let(h, a, to, p.dcid)
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, to, #[trigger] p.frames[i])
 }
@@ -619,11 +619,12 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
         ({
             let (p, g) = (ps[j], frames_in(h, a));
             &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
-            &&& cid_for(h, a, p.dcid, to) || theirs(g, a, p.dcid) && forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose
+            &&& cid_for(h, a, p.dcid, to) || theirs(g, a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose
         }),
 {
     reveal(packet_had);
     reveal(packet_left);
+    reveal(road_let);
     let (p, g) = (ps[j], frames_in(h, a));
     if only_closes(ps) {
         assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i]) is ConnectionClose by {
@@ -632,7 +633,6 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     } else {
         let s = choose|s: u64| #[trigger] held_id(h, a, p, s);
         assert(is_seq(g, a, s, p.dcid));
-        reveal(road_let);
         if !retires_other(h, a, p) {
             let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) && is_seq(g, a, q, p.dcid));
             let q = p.frames[i]->RetireConnectionId_0;
