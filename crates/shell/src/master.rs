@@ -1391,10 +1391,22 @@ pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {
         == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//# UDP datagrams MUST NOT be fragmented at the IP layer.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
+//# prevent fragmentation on the path.
+/// Before its first clock read the server asked the kernel not to fragment its datagrams, and was not refused. That the
+/// kernel then does so is TRUSTED.md premise (iii).4.
+pub open spec fn df_asked(h: Seq<Ev>) -> bool {
+    h.len() > 1 && h[1] == (Ev::DfRequested { ok: true })
+}
+
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
 /// `ls` account for every datagram in and out by the RFCs' rules (A to E), within its memory (F) and time (G).
 pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> bool {
     &&& params_ok(cfg)
+    &&& df_asked(h)
     &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)
