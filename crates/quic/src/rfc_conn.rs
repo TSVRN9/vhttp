@@ -1156,6 +1156,12 @@ pub open spec fn marked_pkts(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlai
     }
 }
 
+/// Loss recovery took the frames of the packets marked in order, all of them, or of the last packet the first few (`kinds_upto`),
+/// at the call's time.
+pub open spec fn ld_cut(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    crate::api_spec::ld_frames::kinds_upto(old.ld, new.ld, ps, took, new.now, new.v_peer_ack_tp_spec())
+}
+
 /// `on_datagram`'s clause on the packets it processed: `took` marks each packet the gate passes, as the packets before it left
 /// the connection, up to the one that ends the connection, and no other (`conn_marked`); and `rx_log` grows by exactly
 /// the packets marked, loss recovery took the ACK frames of no other (`ld_from`), and a path they validated is so by one of them
@@ -1166,6 +1172,8 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
     &&& new.rx_log == old.rx_log + marked_pkts(path, rx_time(old, now), old.out_log.len(), ps, took)
     // RFC 9001 §6.1, RFC 9002 A.7: what was acknowledged is by one of them.
     &&& crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took))
+    // ... and it took their frames in order, up to the one that ended the connection.
+    &&& ld_cut(old, new, ps, took)
     // RFC 9000 §8.1, §8.2.3: a path validated is so by one of them.
     &&& crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took))
     // RFC 9000 §9: the packets processed came on a path the connection holds.
@@ -1173,7 +1181,7 @@ pub open spec fn conn_took_logged(old: SpecConn, new: SpecConn, path: PathId, le
 }
 
 /// A packet is marked where one is logged, and it is logged as of now.
-proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+pub proof fn lemma_marked_some(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         marked_pkts(path, now, sent, ps, took).len() > 0 <==> took.contains(true),
         forall|i: int| 0 <= i < marked_pkts(path, now, sent, ps, took).len() ==> (#[trigger] marked_pkts(path, now, sent, ps, took)[i]).now == now,
@@ -1310,6 +1318,7 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
         conn_frames_judged(old, new, path, len, ps, err),
         crate::conn::conn_marked(old, new, path, len, ps, err, took),
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(ps, took)),
+        ld_cut(old, new, ps, took),
         crate::api_spec::path_by::paths_by(old.paths.paths, new.paths.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
         crate::api_spec::path_by::path_held(old.paths.paths, new.paths.paths, path, took.contains(true)),
     ensures
@@ -1322,6 +1331,12 @@ pub proof fn lemma_rx_logged(old: SpecConn, new: SpecConn, path: PathId, len: us
     reveal(crate::conn::conn_marked);
     reveal(conn_frames_judged);
     let (sent, t0) = (old.out_log.len(), rx_time(old, now));
+    assert forall|l: Seq<RxPkt>| #[trigger] (SpecConn { rx_log: l, ..new }).v_peer_ack_tp_spec() == new.v_peer_ack_tp_spec() by {
+        unfold::lemma_unfold_v_peer_ack_tp_spec(new);
+        unfold::lemma_unfold_v_peer_ack_tp_spec(SpecConn { rx_log: l, ..new });
+        unfold::lemma_unfold_v_peer_mad_spec(new);
+        unfold::lemma_unfold_v_peer_mad_spec(SpecConn { rx_log: l, ..new });
+    }
     assert forall|l: Seq<RxPkt>| new.v_pns_keyed(old) && new.v_phase_spec() is Open implies #[trigger] (SpecConn { rx_log: l, ..new }).v_pns_keyed(old) by {
         unfold::lemma_unfold_v_pns_same(new, old);
         unfold::lemma_unfold_v_pns_same(SpecConn { rx_log: l, ..new }, old);
@@ -1397,6 +1412,8 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
     crate::api_spec::path_by::lemma_by_self(old.paths.paths, path, ISet::empty());
     let (took, sent) = (Seq::new(ps.len(), |i: int| false), old.out_log.len());
     crate::api_spec::ld_from::lemma_from_refl(old.ld, crate::api_spec::ld_from::took_set(ps, took));
+    crate::api_spec::ld_frames::lemma_idle_refl(old.ld);
+    crate::api_spec::ld_frames::lemma_kinds_none(old.ld, new.ld, ps, took, new.now, new.v_peer_ack_tp_spec());
     crate::api_spec::path_by::lemma_by_cat(old.paths.paths, old.paths.paths, new.paths.paths, path, ISet::empty(), ISet::empty(), crate::api_spec::path_by::taken_set(ps, took));
     lemma_marked_tail(path, rx_time(old, now), sent, ps, took, 0);
     assert(old.rx_log + marked_pkts(path, rx_time(old, now), sent, ps, took.take(0)) =~= old.rx_log);
@@ -1417,6 +1434,7 @@ pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         crate::conn::gate_moves(old, path, p, new),
         crate::conn::gate_follows(old, path, p, new),
         crate::api_spec::ld_from::ld_from(old.ld, new.ld, crate::api_spec::ld_from::took_set(seq![p], seq![true])),
+        ld_cut(old, new, seq![p], seq![true]),
         new.rx_log == old.rx_log.push(RxPkt { path, now: rx_time(old, now), sent: old.out_log.len(), p }),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),

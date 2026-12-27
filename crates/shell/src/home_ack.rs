@@ -389,7 +389,7 @@ pub proof fn lemma_opened_tops(h: Seq<Ev>, a: Seq<Act>, y: Act, k2: PacketKind)
 }
 
 /// No frame of the packet `y` is an ACK, so it leaves the round trip.
-proof fn lemma_quiet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, n: int, x: Addr)
+pub proof fn lemma_quiet_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, n: int, x: Addr)
     requires
         y is Opened,
         homebody(h, a, x),
@@ -491,7 +491,7 @@ pub open spec fn took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: AckT
     &&& ld_frames(e0, e1, of_kind(y->Opened_p.kind, y->Opened_p.frames), now, tp)
 }
 
-proof fn lemma_took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: AckTp)
+pub proof fn lemma_took(r: LdRun, e0: LdRun, e1: LdRun, y: Act, now: u64, tp: AckTp)
     requires
         took(r, e0, e1, y, now, tp),
     ensures
@@ -598,7 +598,7 @@ proof fn lemma_packet_steps(r: LdRun, e0: LdRun, e1: LdRun, z: PathId, y: Act, n
 
 /// `fated::lemma_mid_upto` over all the frames of a packet: `m` is where its last ACK frame's steps end.
 #[verifier::spinoff_prover]
-proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp) -> (v: int)
+pub proof fn lemma_packet_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, e0: LdRun, e1: LdRun, addrs: Map<PathId, Addr>, p: PathId, x: Addr, now: u64, tp: AckTp) -> (v: int)
     requires
         took(r, e0, e1, y, now, tp),
         stands(h, a, r, e0.steps.len() as int, addrs, p, x),

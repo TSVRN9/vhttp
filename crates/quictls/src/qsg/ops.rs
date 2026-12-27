@@ -219,6 +219,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         quic::rfc_conn::ids_logged(new.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec()),
         quic::api_spec::p9c::closes_ok(new.v_conn_spec()),
+        quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec()),
         crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(new.log),
     ensures
         transmit_step(v0, now, new, r, out),
@@ -325,6 +326,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::qs_link::rx_pkts(self.view().h3s.conn) == crate::api_spec::qs_acts::got_pkts(self.view().log),
             // RFC 9001 §4.9: which packet number spaces it gave up is told by its log.
             crate::api_spec::qs_gone::gone_told(self.view()),
+            quic::conn::conn_ld_ok(self.view().h3s.conn),
             self.view().h3s.conn.v_phase_spec() is Open && self.view().tls.hs.phase is Complete ==> self.view().h3s.conn.v_live(PacketKind::OneRtt),
     {
         let v = self.view();
@@ -348,6 +350,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.wf(),
         ensures
             crate::api_spec::qs_gone::timer_told(self.view()),
+            quic::conn::conn_ld_ok(self.view().v_conn_spec()),
     {
         let v = self.view();
         self.lemma_wf();
@@ -1034,6 +1037,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.s.lemma_wf();
             lemma_ledger_end(self.s.mem_len(), self.mem_len());
         }
@@ -1114,6 +1118,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             self.s.lemma_wf();
             lemma_ledger_reset(qs_events(v0), self.s.mem_len(), self.mem_len());
         }

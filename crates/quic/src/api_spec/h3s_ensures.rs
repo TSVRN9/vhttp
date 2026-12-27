@@ -341,6 +341,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& crate::conn::sent_same(old.v_conn_spec(), new.v_conn_spec())
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    // RFC 9001 §4.9: it gives up no packet number space.
+    &&& new.v_conn_spec().live == old.v_conn_spec().live
     &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())

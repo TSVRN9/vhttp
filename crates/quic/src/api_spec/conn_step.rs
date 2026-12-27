@@ -512,6 +512,7 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
+    &&& new.live.live_h == old.live.live_h
     &&& new.live.complete == old.live.complete
     &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.cids.tokens_registered == old.cids.tokens_registered

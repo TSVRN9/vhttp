@@ -512,7 +512,7 @@ pub proof fn lemma_tp_same(c: Seq<TlsCall>)
     assert(quic::lifecycle::spec_ms_to_us(m) == (m * 1000) as u64);
 }
 
-proof fn lemma_answers_got(c: Seq<TlsCall>, s: int, d: Seq<u8>)
+pub proof fn lemma_answers_got(c: Seq<TlsCall>, s: int, d: Seq<u8>)
     requires
         0 <= s <= c.len(),
         forall|i: int| s <= i < c.len() ==> got_from(#[trigger] c[i], d),

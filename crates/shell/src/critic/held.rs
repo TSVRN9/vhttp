@@ -460,14 +460,14 @@ pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     lemma_debt(h, cfg, l, a, until, Duty::Settle(i));
 }
 
-proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+pub proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
     ensures
         able(h, cfg, l, a, Duty::Settle(i)),
 {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+pub proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
