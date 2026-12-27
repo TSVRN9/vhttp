@@ -40,6 +40,12 @@ proof fn lemma_pto_set(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
     ensures
         pto_at(h, cfg, l, a, k) is Some,
 {
+    hide(pto_at);
+    let x = Act::Pto { k };
+    assert(match x {
+        Act::Pto { k: j } => pto_at(h, cfg, l, a, j) is Some,
+        _ => true,
+    });
 }
 
 /// No probe timeout is set for 1-RTT packets before the handshake is complete.
