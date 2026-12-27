@@ -442,8 +442,6 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
 Open:
 - `echo-held-records`: our server keeps a PATH_RESPONSE, or a HANDSHAKE_DONE that was lost, back while its record table is full, which the statement refuses (RFC 9000 §8.2.2, RFC 9001 §4.1.2).
 - `audit-silent-client`, too weak, and ours does it: the idle timeout grows with the PTO's backoff, so a client that vanishes after its handshake keeps its slot (RFC 9002 §6.2.1: the idle timeout limits consecutive PTOs).
-- MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
-  (`N_DATA`), 32 short of what `may_go` excuses.
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).
