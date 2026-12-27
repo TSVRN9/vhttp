@@ -89,7 +89,7 @@ proof fn lemma_cut_work(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
 
 /// The polls before unit `k`, itself no transmit, ended before it.
 #[verifier::spinoff_prover]
-proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
         0 <= k < units.len(),

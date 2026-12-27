@@ -9,7 +9,7 @@ use crate::decided::*;
 use crate::echo_from::{echoes_by, echoes_named, queued_at};
 use crate::exact::*;
 use crate::flushed::polls_end;
-use crate::resting::lemma_cut_polls;
+use crate::rest_held::lemma_cut_polls;
 use crate::heard::*;
 use crate::home::*;
 use crate::home_ack::*;
