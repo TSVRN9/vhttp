@@ -17,9 +17,8 @@ const _: () = {
     assert!(sys::IP_MTU_DISCOVER == libc::IP_MTU_DISCOVER && sys::IPV6_MTU_DISCOVER == libc::IPV6_MTU_DISCOVER);
     assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
     assert!(sys::PMTUDISC_PROBE == libc::IP_PMTUDISC_PROBE && sys::PMTUDISC_PROBE == libc::IPV6_PMTUDISC_PROBE);
-    assert!(sys::SOL_SOCKET == libc::SOL_SOCKET && sys::SO_RCVBUF == libc::SO_RCVBUF);
     assert!(sys::SIGINT == libc::SIGINT as u64 && sys::SIGTERM == libc::SIGTERM as u64);
-    assert!(sys::SIG_IGN == libc::SIG_IGN as u64);
+    assert!(sys::SIG_IGN == libc::SIG_IGN as u64 && sys::SOL_SOCKET == libc::SOL_SOCKET && sys::SO_RCVBUF == libc::SO_RCVBUF);
     assert!(sys::IP_PKTINFO == libc::IP_PKTINFO && sys::IPV6_RECVPKTINFO == libc::IPV6_RECVPKTINFO);
     assert!(SA_MAX == std::mem::size_of::<libc::sockaddr_in6>());
     // SAFETY: CMSG_LEN and CMSG_SPACE only compute.
