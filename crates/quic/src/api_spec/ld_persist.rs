@@ -4,6 +4,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+use super::ld_fate::told;
 use super::ld_fence::*;
 use super::ld_floor::*;
 use super::ld_gone::given_up;
@@ -27,7 +28,9 @@ pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> b
     &&& 0 <= u < r.steps.len()
     &&& sp(k) == b.space
     &&& b.records.len() <= r.at(u).fl[sp(k)].len()
-    &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
+    &&& b.records == told(r.steps[u].act, r.at(u).fl[sp(k)].take(b.records.len() as int))
+    // A step that gives a packet up hands on that one alone.
+    &&& r.steps[u].act is Evicted ==> b.records.len() == 1
     &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
 }
 
@@ -65,7 +68,10 @@ pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind)
                     assert(c.records.len() == w);
                     (i, k)
                 },
-                LdAct::Evicted { k } => (i, k),
+                LdAct::Evicted { k } => {
+                    assert(told(act, a.fl[sp(k)].take(1)) =~= seq![set_aside(a.fl[sp(k)][0])]);
+                    (i, k)
+                },
                 _ => arbitrary(),
             }
         }
@@ -165,6 +171,8 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
     let (u, k) = lemma_batch_lost(r, v, 0);
     lemma_batch_gen(r, v, 0);
     let fl = r.at(u).fl[sp(k)];
+    // Two packets and more: not a step that gave one up.
+    assert(!(r.steps[u].act is Evicted));
     assert(b.records[y] == fl[y] && b.records[z] == fl[z]);
     assert(loses_at(r, u, k, y) && loses_at(r, u, k, z));
     let ac = acked(r, v, k);

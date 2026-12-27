@@ -750,7 +750,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
-        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(1)));
+        lemma_push_acked(r0.view(), r2.view(), k, seq![set_aside(recs_view(r0.store(k).ents())[0])]);
         assert(rs_freed(r0, r2)) by {
             // One record of the store's two or more leaves it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
