@@ -43,7 +43,7 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
 | a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
-| turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | exact offsets in `Opened`, out of quictls' log |
+| turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | row gate-log-offsets: exact offsets in `Opened`, out of quictls' log |
 
 A handshake packet from another address than the connection's first is no corner any more: the master leaves out a packet that did not come from `current_path`, the server one that did not come from where the connection began, and
 these are one address while the handshake lasts (`early_home::all_early`, a conjunct of `story::accounted_by`; critic `critic::met::lemma_early_mover_rejects`). quic has one path until then (`held::one_path`, in `conn_inv`), so every
