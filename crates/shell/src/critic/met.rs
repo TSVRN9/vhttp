@@ -196,6 +196,37 @@ proof fn lemma_loss_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int,
     assert(crate::excused_run::packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, false));
 }
 
+/// A server that moves with a client whose handshake is not complete: the datagram `h[at]` finds connection `j` open, with the keys of the handshake, and some act
+/// of its life took a packet from another address than where it began (`!homebody`).
+pub open spec fn moved_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, m: int) -> bool {
+    &&& !crate::master::was_over(h, cfg, l, m, at) && !crate::early_home::grown(h, cfg, l, l.acts.take(m))
+    &&& !crate::home::homebody(h, crate::received::at_read(h, z, at), ev_peer(h[crate::master::born(l)]))
+}
+
+/// Its lives refuse it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_early_mover_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int)
+    requires
+        1 <= at < h.len() && h[at] is Recv,
+        0 <= j < y.ls.len(),
+        !crate::master::unlucky_turn(h, y.ls, at),
+        crate::master::until_tick(y.ls[j], crate::master::tick_of(h, at)) is Some,
+        crate::master::dcid_of(ev_data(h[at])) matches Some(x) && crate::master::opened::names(h, cfg, y.ls[j], at, x),
+        forall|m: int, e: int| #[trigger] crate::heard_out::brought(h, y.ls[j], at, m, e) ==> moved_early(h, cfg, y.ls[j], y.whole()[j], at, m),
+    ensures
+        !accounted_by(h, cfg, y),
+{
+    if accounted_by(h, cfg, y) {
+        assert(crate::early_home::all_early(h, cfg, y.ls, y.whole())) by {
+            reveal(accounted_by);
+        }
+        assert(crate::early_home::early(h, cfg, y.ls[j], y.whole()[j], at)) by {
+            reveal(crate::early_home::all_early);
+        }
+        reveal(crate::early_home::early);
+    }
+}
+
 /// After the acts `a`, the last of them an open connection's, nothing has ended it: nobody closed it, no reset came, its time is not up, it has numbers and
 /// connection IDs left, and the acts give no reason to close.
 pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {

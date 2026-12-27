@@ -44,7 +44,10 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | exact offsets in `Opened`, out of quictls' log |
-| of the handshake, the client's address having changed (`current_path`) | the server compares with the address of the first datagram | that `current_path` stays that address until the handshake is complete |
+
+A handshake packet from another address than the connection's first is no corner any more: the master leaves out a packet that did not come from `current_path`, the server one that did not come from where the connection began, and
+these are one address while the handshake lasts (`early_home::all_early`, a conjunct of `story::accounted_by`; critic `critic::met::lemma_early_mover_rejects`). quic has one path until then (`held::one_path`, in `conn_inv`), so every
+packet opened came from there, and none carried a PATH_RESPONSE (`qs_undone::lemma_undone_answers`: only 1-RTT packets may); a datagram that comes later finds the Initial and Handshake keys discarded, or a connection that was over.
 
 And the datagram that begins a connection, whole: `first_heard` reads each packet number with no other known, the master against the first act's.
 

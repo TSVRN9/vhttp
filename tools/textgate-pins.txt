@@ -958,6 +958,7 @@ mod crates/quic/src/lib.rs pub tp ;
 mod crates/quic/src/lib.rs pub tp_machine ;
 mod crates/quic/src/lib.rs pub tp_ids ;
 mod crates/quic/src/lib.rs pub tp_exec ;
+mod crates/quic/src/lib.rs pub walk_own ;
 ask crates/quic/src/lifecycle.rs push
 ask crates/quic/src/lifecycle.rs push
 ask crates/quic/src/lifecycle.rs push
@@ -983,11 +984,9 @@ ask crates/quic/src/pn.rs extend_from_slice
 ask crates/quic/src/protect.rs extend_from_slice
 attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 ask crates/quic/src/protect.rs CapVec
-ask crates/quic/src/protect.rs push
 attr crates/quic/src/protect.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/protect.rs for Rx
 ask crates/quic/src/protect_kp.rs CapVec
-ask crates/quic/src/protect_kp.rs push
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
 ask crates/quic/src/ranges.rs push
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
@@ -1491,6 +1490,7 @@ mod crates/shell/src/lib.rs pub echo_from ;
 mod crates/shell/src/lib.rs pub echo_told ;
 mod crates/shell/src/lib.rs pub birthplace ;
 mod crates/shell/src/lib.rs pub heard_out ;
+mod crates/shell/src/lib.rs pub early_home ;
 mod crates/shell/src/lib.rs pub first_out ;
 mod crates/shell/src/lib.rs pub second_pass ;
 mod crates/shell/src/lib.rs pub second_out ;

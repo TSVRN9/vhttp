@@ -55,6 +55,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
         cfg,
         y.ls,
     ) && crate::h3_run::seen_told(y.run, y.units) && crate::met_run::packets_met(y.run, y.units, h, cfg, y.ls) && crate::excused_run::packets_answered(y.run, y.units, h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::first_out::all_first_heard(h, cfg, y.ls)
+    // until its handshake is complete a connection is where its client's first datagram came from: at each datagram that names it, by the whole acts
+    && crate::early_home::all_early(h, cfg, y.ls, y.whole())
     // and so of the 1-RTT packets in the datagram that completes the handshake: taken up on a second pass, once it is complete
     && crate::second_out::all_second_heard(h, cfg, y.ls)
     // and of the client's Stateless Resets whose first bytes name no connection there: each ended the connection it is for
@@ -322,6 +324,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     }
     crate::excused_run::lemma_packets_answered(v.hist, v.cfg, run, units, r.0.ls);
     crate::heard_out::lemma_all_heard_out(v.hist, v.cfg, run, units, r.0.ls);
+    crate::early_home::lemma_all_early(v.hist, v.cfg, run, units, r.0.ls);
     crate::first_out::lemma_all_first_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::second_out::lemma_all_second_heard(v.hist, v.cfg, run, units, r.0.ls);
     crate::reset_out::lemma_all_resets_heard(v.hist, v.cfg, run, units, r.0.ls);
