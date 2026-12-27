@@ -175,6 +175,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
 - `2026-12-26-close-answers-any-name.md`: a close said again was allowed only for a datagram to an ID the client had been told, though the server may answer whatever it attributes to the connection (C12).
+- `2026-12-27-empty-id-not-followed.md`: a client with the zero-length connection ID that moved got no path to be sent on: §9.5 was read of the empty ID too, and the clause for a move excused a missing ID whatever the reason; both now quote §5.1.1 (C12).
 - `2026-12-26-second-packet-refused.md`: a packet refused behind one of the same datagram that HTTP/3 objects to counted as refused after the connection had to end, so a lawful server was refused (C12).
 - `2026-12-26-equal-draws-refused.md`: a PATH_CHALLENGE whose random data happened to equal an earlier one's was refused, so no lawful server could be shown to keep the clause (C12).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
@@ -186,3 +187,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-broadcast-lemma-deleted.md`: a lemma without a caller was deleted, but two fns had it from a broadcast group; the whole crate had to run to say so.
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-27-ids-and-numbers-refused.md`: three clauses refused a lawful server: an ID given under two numbers, a client that moves twice, a handshake message refused after the handshake was complete (C12).

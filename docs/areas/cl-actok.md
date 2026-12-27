@@ -29,6 +29,6 @@
 
 Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-175 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
-Needs a ruling: mm-persist-all (when a lot of losses is judged for persistent congestion: the clause, quic and RFC 9002 B.8 name three different times; the row has the history and a proposal), mm-resent-acked, mm-id-chain, mm-id-twice, mm-path-room, cl-spent-ack.
+Ruled on 2026-12-26: mm-id-twice, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-id-chain, the clause corrected and its proof open; mm-persist-all, mm-path-room and mm-resent-acked, to do.
 
-Rows: mm-resent-acked, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened, mm-burst-pump), mm-id-twice, mm-id-chain, mm-path-room, mm-quits-settled, cl-spent-ack; of `Gone` e5-deadlines; of the refused responses refusals-why; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.
+Rows: mm-resent-acked, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: mm-dropped-act, mm-credit-opened, mm-burst-pump), mm-id-chain, mm-path-room, mm-quits-settled; of `Gone` e5-deadlines; of the refused responses refusals-why; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.

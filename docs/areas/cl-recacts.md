@@ -75,7 +75,7 @@ newest, with a frame that is no probing one; RFC 9000 §9.3) moved this one, or 
 | shell | `roads_told`, in `story::accounted_by`; what it refuses in critic/roads.rs | roads.rs |
 
 Not proved: `path_ok` of the act. The row lists what is missing, each by itself. One needs a ruling: for a client with an empty Source
-CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_ok` was ruled not to be weakened.
+CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_ok` was ruled not to be weakened. Both corrected on 2026-12-27 (docs/rca/2026-12-27-empty-id-not-followed.md).
 
 ## What does not agree
 

@@ -8,7 +8,7 @@ use crate::blind::*;
 use crate::blind_rest::*;
 use crate::client_reset::acts_reset;
 use crate::master::*;
-use crate::spent::{dgrams_unspent, space_done, unspent};
+use crate::spent::{dgrams_unspent, unspent};
 use crate::strip::*;
 use crate::theorem::*;
 use quic::frame::SpecFrame;

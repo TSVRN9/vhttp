@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below |
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Open: the arm on four-byte numbers (below; row cl-spent-ack) |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. And none goes when four bytes tell no next number of a space (`sent_from`, cl-actok) |
 | D5 | done (cl-r9): `acts_reset` in `accounts_proved`, below; corners in row cl-reset-corners |
 
 ## B6: the address question
@@ -62,7 +62,7 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    complete one is so because TLS answered `Complete`. No new invariant for the second.
 3. **shell** (`spent.rs`, `dgrams_unspent` in `accounts_proved`). It is carried over the run with the bytes (`sealed::went_ok`), so no induction of its own. `space_done` is `discarded`, or TLS said `Complete`: `discarded` reads TLS's
    phase now, which a message after the handshake turns from complete to failed, though the Handshake keys stay discarded.
-4. **Left**: the arm on `sent_since_ack`, row cl-spent-ack: a ruling on the clause, and quic's `largest_acked` read off the acts.
+4. The arm on `sent_since_ack` (`untold`): done by cl-actok in `sent_from::dgram_from`.
 
 ## D5: done (cl-r9)
 

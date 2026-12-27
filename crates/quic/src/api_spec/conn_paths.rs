@@ -55,10 +55,20 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// The connection could go on at path `q` of the table `c`: it has a connection ID of the peer's to send there with, and the path was
-/// not found too small.
+/// The connection could go on at path `q` of the table `c`: it has a connection ID of the peer's to send there with, or the peer chose the
+/// zero-length one, which does for any path; and the path was not found too small.
 pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
-    c.path(q).dcid is Some && !c.path(q).mtu_failed
+    (c.path(q).dcid is Some || sends_empty(c)) && !c.path(q).mtu_failed
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint that selects a zero-length connection ID during the
+//# handshake cannot issue a new connection ID.  A zero-length
+//# Destination Connection ID field is used in all packets sent toward
+//# such an endpoint over any network path.
+/// The peer chose the zero-length connection ID: the active path sends with it.
+pub open spec fn sends_empty(c: crate::path::Paths) -> bool {
+    c.path(c.active_spec()).dcid matches Some(d) && d.len() == 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
