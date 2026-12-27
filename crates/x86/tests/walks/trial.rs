@@ -1,0 +1,80 @@
+//! **Two terms that are not the same, seen at a glance**: what each comes to where the leaves have some values or other that the facts allow. Most of what the producer asks is not so, and to look for a
+//! proof of that by every rule costs more than all else. Where the facts about the leaves do not hold of the values tried, nothing is said: the rules are asked then.
+use std::collections::{BTreeMap, BTreeSet};
+use x86::tv_term::*;
+
+/// The leaves of `t`: what no operation makes.
+fn leaves(a: &Arena, t: usize, seen: &mut BTreeSet<usize>, v: &mut BTreeSet<usize>) {
+    if !seen.insert(t) { return; }
+    match a.ns[t] {
+        Node::Const(_) => {}
+        Node::Bin(_, x, y) => { leaves(a, x, seen, v); leaves(a, y, seen, v); }
+        Node::Low(_, x) => leaves(a, x, seen, v),
+        // a load is one with those from the same address
+        Node::Load(_, x) => { v.insert(t); leaves(a, x, seen, v); }
+        _ => { v.insert(t); }
+    }
+}
+
+fn spread(k: u64) -> u64 {
+    let x = k.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^ (x >> 27)
+}
+
+fn cut(n: u8, v: u64) -> u64 { if n >= 8 { v } else { v & ((1u64 << (8 * n)) - 1) } }
+
+struct At<'a> { a: &'a Arena, fs: &'a Vec<Fact>, seed: u64, v: BTreeMap<usize, u64> }
+
+impl At<'_> {
+    fn val(&mut self, t: usize) -> u64 {
+        if let Some(v) = self.v.get(&t) { return *v; }
+        let z = match self.a.ns[t] {
+            Node::Const(c) => c,
+            Node::Bin(op, x, y) => { let (x, y) = (self.val(x), self.val(y)); op_x(op, x, y) }
+            Node::Low(n, x) => cut(n, self.val(x)),
+            // byte by byte: a word and its bytes are told apart by no other
+            Node::Load(n, x) => { let p = self.val(x); (0..n as u64).fold(0, |z, j| z | (spread(p.wrapping_add(j) ^ self.seed) & 0xff) << (8 * j)) }
+            _ => {
+                let (lo, hi) = range(self.a, self.fs, t);
+                let r = spread(t as u64 ^ self.seed);
+                match self.seed % 4 { 0 => lo, 1 => hi, _ => if hi - lo == u64::MAX { r } else { lo + r % (hi - lo + 1) } }
+            }
+        };
+        self.v.insert(t, z);
+        z
+    }
+}
+
+/// What `f` gives of the states tried that every fact about something that `ts` are made of holds in, until it gives something.
+fn first<R>(a: &Arena, fs: &Vec<Fact>, ts: &[usize], mut f: impl FnMut(&mut At) -> Option<R>) -> Option<R> {
+    let (mut seen, mut of) = (BTreeSet::new(), BTreeSet::new());
+    for t in ts { leaves(a, *t, &mut seen, &mut of); }
+    let mut near: Option<Vec<&Fact>> = None;
+    (0..12u64).find_map(|seed| {
+        let mut at = At { a, fs, seed: seed + 2, v: BTreeMap::new() };
+        let r = f(&mut at)?;
+        let near = near.get_or_insert_with(|| fs.iter().filter(|f| !matches!(a.ns[f.t], Node::Can(..) | Node::Live(..))).filter(|f| { let (mut s, mut v) = (BTreeSet::new(), BTreeSet::new()); leaves(a, f.t, &mut s, &mut v); v.iter().any(|t| of.contains(t)) }).collect());
+        near.iter().all(|f| at.val(f.t) == f.v).then_some(r)
+    })
+}
+
+/// `x` is not `y` in some state that the facts allow, so no rule can show it is.
+pub fn differ(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> bool { x != y && first(a, fs, &[x, y], |at| (at.val(x) != at.val(y)).then_some(())).is_some() }
+
+/// `ef_same::same_val`, where a glance does not tell better.
+pub fn same(a: &mut Arena, fs: &Vec<Fact>, x: usize, y: usize, depth: u8) -> bool { !differ(a, fs, x, y) && x86::ef_same::same_val(a, fs, x, y, depth) }
+
+/// `ef_same::is_val`.
+pub fn is(a: &mut Arena, fs: &Vec<Fact>, t: usize, v: u64) -> bool { first(a, fs, &[t], |at| (at.val(t) != v).then_some(())).is_none() && x86::ef_same::is_val(a, fs, t, v) }
+
+/// `tv_case::decide`.
+pub fn decide(a: &mut Arena, fs: &Vec<Fact>, t: usize) -> Option<u64> {
+    let mut one = None;
+    if first(a, fs, &[t], |at| { let v = at.val(t); match one { None => { one = Some(v); None } Some(w) => (v != w).then_some(()) } }).is_some() {
+        // (the first of the two may be of a state that the facts do not allow)
+        let w = one.unwrap();
+        if first(a, fs, &[t], |at| (at.val(t) == w).then_some(())).is_some() { return None; }
+    }
+    x86::tv_case::decide(a, fs, t)
+}

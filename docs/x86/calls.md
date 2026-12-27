@@ -356,6 +356,8 @@ named by its halves in the join.
 - Two ways have one cut only if the same locals of MIR's have places in both (`alike` in `tests/walk.rs`): one that was never written on a way has none there.
 - After a block is given back the cut says nothing of what was in it (`after_leaf`): before, it knew that its caller's area is elsewhere because the block was alive.
 - A cut may be made at an earlier node of the same way than the one that asked for it, but at none that knows more (`sooner`).
+- Of two loops one after the other in a third, MIR is at the one where it has made what the machine has (`LOOPS` in `tests/walk.rs`): the compiler may have unrolled the first whole.
+- Before the rules are asked for a proof that two terms are the same, both are worked out in a few states that the facts allow (`tests/walks/trial.rs`). A difference ends it. This saves time only: the walk never sees it.
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
 one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.

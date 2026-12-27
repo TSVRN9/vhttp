@@ -211,14 +211,14 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
         eprintln!("DIF {:x} {:?}", h.m.pc, way(&h.st));
         // without what both end with, as `logs_same` leaves it out
-        let k = h.m.log.iter().rev().zip(h.st.log.iter().rev()).take_while(|(x, y)| x.n == y.n && x86::ef_same::same_val(&mut a, &h.facts, x.at, y.at, x86::ef_same::NEST) && x86::ef_same::same_val(&mut a, &h.facts, x.t, y.t, x86::ef_same::NEST)).count();
+        let k = h.m.log.iter().rev().zip(h.st.log.iter().rev()).take_while(|(x, y)| x.n == y.n && walks::trial::same(&mut a, &h.facts, x.at, y.at, x86::ef_same::NEST) && walks::trial::same(&mut a, &h.facts, x.t, y.t, x86::ef_same::NEST)).count();
         let [l1, l2] = [&h.m.log, &h.st.log].map(|l| l[..l.len() - k].iter().map(|w| x86::tv_mem::Wr { at: w.at, n: w.n, t: w.t }).collect::<Vec<_>>());
         for w in l1.iter().chain(&l2) { // as `ef_logs::agree_x` halves it
             let mut todo = vec![(0u64, w.n)];
             while let Some((j, n)) = todo.pop() {
             let p = x86::tv_term::bin_c(&mut a, x86::tv_term::Op::Add, w.at, j, 8);
             let r = [&l1, &l2].map(|l| x86::ef_logs::read(&mut a, &h.facts, l, p, n));
-            if let [Some(x), Some(y)] = r { if x86::ef_same::same_val(&mut a, &h.facts, x, y, x86::ef_same::NEST) { continue; } }
+            if let [Some(x), Some(y)] = r { if walks::trial::same(&mut a, &h.facts, x, y, x86::ef_same::NEST) { continue; } }
             eprintln!("  DIF {} of {}: {}", n, walks::show(&a, p, 6), r.map(|x| x.map_or("?".into(), |x| walks::show(&a, x, 8))).join(" / "));
             if n > 1 { todo.push((j + n as u64 / 2, n / 2)); todo.push((j, n / 2)); }
         } }
@@ -246,7 +246,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
             // cut to its size where it may be larger
             let x = has.iter().find(|x| x.0 == u || matches!(x.1, 1 | 2 | 4) && x86::tv_term::low(&mut h.a, x.1 as u8, x.0) == u).copied();
             // or in MIR's own words: a borrow, say, that each side works out in its own order, or half of a word that MIR has read whole
-            let x = x.or_else(|| if load || matches!(h.a.ns[u], x86::tv_term::Node::Bin(..) | x86::tv_term::Node::Low(..)) { has.iter().find(|x| matches!(h.a.ns[x.0], x86::tv_term::Node::Bin(..) | x86::tv_term::Node::Low(..)) && x86::ef_same::same_val(&mut h.a, &h.facts, x.0, u, 1)).copied() } else { None });
+            let x = x.or_else(|| if load || matches!(h.a.ns[u], x86::tv_term::Node::Bin(..) | x86::tv_term::Node::Low(..)) { has.iter().find(|x| matches!(h.a.ns[x.0], x86::tv_term::Node::Bin(..) | x86::tv_term::Node::Low(..)) && walks::trial::same(&mut h.a, &h.facts, x.0, u, 1)).copied() } else { None });
             if let Some((x, n)) = x {
                 let x = if x == u || n < 8 && (x86::tv_term::range(&h.a, &h.facts, x).1 >> (8 * n) == 0 || x86::tv_term::range(&h.a, &h.facts, u).1 >> (8 * n) == 0) { x } else { u };
                 h.m.g[r] = x;
@@ -256,7 +256,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
                     if let x86::tv_term::Node::Bin(op @ (x86::tv_term::Op::Lt | x86::tv_term::Op::Eq), y, z) = h.a.ns[q] { if y == t || z == t {
                         let q = x86::tv_term::bin(&mut h.a, op, if y == t { x } else { y }, if z == t { x } else { z }, 8);
                         // as far as who arrives can tell: a cut that knows more refuses the state it is made of
-                        if x86::ef_same::is_val(&mut h.a, &h.facts, q, v) { h.facts.push(x86::tv_term::Fact { t: q, v }); }
+                        if walks::trial::is(&mut h.a, &h.facts, q, v) { h.facts.push(x86::tv_term::Fact { t: q, v }); }
                     } }
                 }
             }
@@ -270,7 +270,7 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         for r in 0..16 {
             let t = h.m.g[r];
             if r == 4 || made.contains(&t) || !walks::scaled(&h.a, t) { continue; }
-            if let Some(u) = made.iter().copied().find(|u| x86::ef_same::same_val(&mut h.a, &h.facts, t, *u, x86::ef_same::NEST)) { h.m.g[r] = u; }
+            if let Some(u) = made.iter().copied().find(|u| walks::trial::same(&mut h.a, &h.facts, t, *u, x86::ef_same::NEST)) { h.m.g[r] = u; }
         }
         Ok(cut_of(&h, u, 0u64.wrapping_sub(k), None, None, true).0)
     };
@@ -340,6 +340,22 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let Some(k) = (i..same.len()).filter(|k| way(&same[*k].st) == w).max_by_key(|k| (holds(same[*k]), std::cmp::Reverse(*k))) else { continue };
         if k > i && holds(same[k]) > holds(same[i]) { same.swap(i, k); }
     } }
+    // of the beginnings of two loops, one after the other in a third, the one where MIR has made what the machine has: the machine may have unrolled the first
+    let ways: std::collections::BTreeSet<_> = same.iter().filter(|h| head(h)).map(|h| way(&h.st)).collect();
+    if clear.is_none() && on.is_empty() && ways.len() > 1 && ways.len() <= 4 {
+        use x86::tv_term::Node;
+        let score = |h: &x86::ef_walk::Hit| -> usize {
+            let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };
+            let made = |a: &x86::tv_term::Arena, t: usize| matches!(a.ns[t], Node::Bin(..));
+            let has: std::collections::BTreeSet<usize> = h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let x86::ef_val::CK::Int(t) = c.k { Some(t) } else { None }).filter(|t| made(&a, *t)).collect();
+            let ms: std::collections::BTreeSet<usize> = h.m.g.iter().copied().enumerate().filter(|x| x.0 != 4).map(|x| x.1).chain(h.m.stk.iter().map(|s| s.t)).filter(|t| made(&a, *t)).collect();
+            ms.iter().filter(|t| has.iter().take(12).any(|u| u == *t || walks::trial::same(&mut a, &h.facts, *u, **t, 1))).count()
+        };
+        // each where it is first
+        let ss: Vec<(Vec<(usize, usize)>, usize)> = ways.into_iter().map(|w| { let h = same.iter().find(|h| way(&h.st) == w).unwrap(); let n = score(h); (w, n) }).collect();
+        if std::env::var("SHOW").is_ok() { eprintln!("  LOOPS {:x} {ss:?}", v[0].m.pc); }
+        same.sort_by_key(|h| std::cmp::Reverse(ss.iter().find(|x| x.0 == way(&h.st)).map_or(0, |x| x.1)));
+    }
     if deep > 0 { same.sort_by_key(|h| h.st.frs.iter().map(|f| m.insts[f.inst].body.as_ref().map_or(0, |b| nested(b.blocks.len(), |k| nexts(&b.blocks[k]), f.bb))).sum::<usize>().abs_diff(deep)); }
     if std::env::var("PINS").is_ok() { for h in v { eprintln!("    AT {:x} {:?} out {} made {} {} {} {}", h.m.pc, way(&h.st), out(h), made(h), same.iter().any(|g| std::ptr::eq(*g, h)), h.facts.len(), h.facts.last().map_or(String::new(), |f| format!("{} = {:x}", term(&h.a, f.t), f.v))); if std::env::var("PINS").is_ok_and(|p| format!("{:?}", way(&h.st)) == p) { node(&h.a, &h.facts, &h.st, &h.m); } } }
     // a cut that refuses the state it is made of is made badly
@@ -1167,7 +1183,7 @@ fn parts(a: &mut x86::tv_term::Arena, fs: &Vec<x86::tv_term::Fact>, m: &x86::tv_
         let p = x86::tv_words::offset(a, rdi, o);
         match x86::ef_logs::read(a, fs, &m.log, p, r.n as u8) {
             None => eprintln!("  PART {}@{o:x}: not read, MIR {}", r.n, term(a, t)),
-            Some(x) => if !x86::ef_same::same_val(a, fs, x, t, x86::ef_same::NEST) { eprintln!("  PART {}@{o:x}: {}, MIR {}", r.n, term(a, x), term(a, t)); },
+            Some(x) => if !walks::trial::same(a, fs, x, t, x86::ef_same::NEST) { eprintln!("  PART {}@{o:x}: {}, MIR {}", r.n, term(a, x), term(a, t)); },
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The producer of the walk's table (docs/x86/calls.md §2.4a): what each function takes and gives, by its signature, and the cut at its entry. Nothing here is trusted: `ef_table::table`
 //! and `walk_all` check what it proposes, and a wrong row is refused.
+pub mod trial;
 pub mod args;
 pub mod cold;
 pub mod join;
@@ -569,7 +570,7 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
         for &(u, w) in &wide {
             if u == x || !reaches(&h.a, x, u, 6) { continue; }
             let (p, q) = (x86::tv_term::low(&mut a, 1, x), x86::tv_term::low(&mut a, 1, u));
-            if !x86::ef_same::same_val(&mut a, &h.facts, p, q, x86::ef_same::NEST) { continue; }
+            if !trial::same(&mut a, &h.facts, p, q, x86::ef_same::NEST) { continue; }
             let (p, q) = (x86::tv_term::low(&mut t.b, 1, y), x86::tv_term::low(&mut t.b, 1, w));
             let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, q, 8);
             if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
@@ -587,7 +588,7 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
                 // (or its opposite, where MIR has yet to turn it round)
                 if not && x86::tv_term::range(&h.a, &h.facts, u).1 != 1 { continue; }
                 let q = if not { x86::tv_term::bin_c(&mut a, Op::Eq, u, 0, 8) } else { u };
-                if !x86::ef_same::same_val(&mut a, &h.facts, p, q, if reaches(&h.a, x, u, 6) { x86::ef_same::NEST } else { 1 }) { continue; }
+                if !trial::same(&mut a, &h.facts, p, q, if reaches(&h.a, x, u, 6) { x86::ef_same::NEST } else { 1 }) { continue; }
                 let p = x86::tv_term::low(&mut t.b, 1, y);
                 let w = if not { x86::tv_term::bin_c(&mut t.b, Op::Eq, w, 0, 8) } else { w };
                 let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, w, 8);
@@ -600,7 +601,7 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
         for &(u, w) in &sums {
             if u == x { continue; }
             let p = x86::tv_term::low(&mut a, 1, x);
-            if !x86::ef_same::same_val(&mut a, &h.facts, p, u, 1) { continue; }
+            if !trial::same(&mut a, &h.facts, p, u, 1) { continue; }
             let p = x86::tv_term::low(&mut t.b, 1, y);
             let f = x86::tv_term::bin(&mut t.b, Op::Eq, p, w, 8);
             if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
@@ -613,12 +614,12 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
         if top == 1 && !matches!(h.a.ns[x], Node::Var(_) | Node::Const(_)) { let f = x86::tv_term::bin_c(&mut t.b, Op::Lt, y, 2, 8); if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); } }
         let mut cs: Vec<u64> = lows(&mut a, &h.facts, 4, x).into_iter().collect();
         if cs.is_empty() && choice(&a, x) { cs = consts(&a, &h.facts, x, 4).into_iter().collect(); }
-        if let Some(c) = cs.into_iter().find(|&c| { let k = konst(&mut a, c); x86::ef_same::same_val(&mut a, &h.facts, x, k, x86::ef_same::NEST) }) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
+        if let Some(c) = cs.into_iter().find(|&c| { let k = konst(&mut a, c); trial::same(&mut a, &h.facts, x, k, x86::ef_same::NEST) }) { if !facts.iter().any(|g| g.t == y) { facts.push(Fact { t: y, v: c }); } continue; }
         // that the byte of a sum is not 0: where the facts have it, the sum's parts may have no name after this
         let l = x86::tv_term::low(&mut a, 1, x);
         if matches!(a.ns[l], Node::Low(1, z) if matches!(a.ns[z], Node::Bin(Op::Add, ..))) {
             let z = x86::tv_term::bin_c(&mut a, Op::Eq, l, 0, 8);
-            if x86::ef_same::is_val(&mut a, &h.facts, z, 0) {
+            if trial::is(&mut a, &h.facts, z, 0) {
                 let l = if top <= 0xff { y } else { x86::tv_term::low(&mut t.b, 1, y) };
                 let f = x86::tv_term::bin_c(&mut t.b, Op::Eq, l, 0, 8);
                 if !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 0 }); }
@@ -744,7 +745,7 @@ fn news(h: &x86::ef_walk::Hit, t: &mut Tr, cans: &mut Vec<Rd>) {
     for w in &h.m.log {
         if !x86::ef_cans::has_can(&h.a, &h.facts, w.at, w.n as u64) { continue; }
         let Some(r) = x86::ef_logs::read(&mut a, &h.facts, &h.m.log, w.at, w.n) else { continue };
-        if r != w.t && !x86::ef_same::same_val(&mut a, &h.facts, r, w.t, 1) { continue; }
+        if r != w.t && !trial::same(&mut a, &h.facts, r, w.t, 1) { continue; }
         let (p, x) = (t.near(w.at), t.near(w.t));
         let x = x.or_else(|| p.and_then(|_| t.astride(w.t)));
         if std::env::var("NEWS").is_ok() { eprintln!("  NEWS {:x} {} := {} : {p:?} {x:?}", h.m.pc, show(&h.a, w.at, 8), show(&h.a, w.t, 8)); }
@@ -855,7 +856,7 @@ pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
     if let Some(c) = x86::tv_term::known(a, fs, l) { return Some(c); }
     match a.ns[l] {
         Node::Const(c) => Some(c),
-        _ if n == 1 && choice(a, x) => consts(a, fs, x, 4).into_iter().filter(|c| *c <= 0xff).find(|&c| { let k = konst(a, c); x86::ef_same::same_val(a, fs, l, k, x86::ef_same::NEST) }),
+        _ if n == 1 && choice(a, x) => consts(a, fs, x, 4).into_iter().filter(|c| *c <= 0xff).find(|&c| { let k = konst(a, c); trial::same(a, fs, l, k, x86::ef_same::NEST) }),
         // a branch may have told it as an order: not over 0
         _ if n == 1 && fs.iter().any(|f| match a.ns[f.t] { Node::Bin(Op::Lt, z, y) => y == l && a.ns[z] == Node::Const(0) && f.v == 0, Node::Bin(Op::Eq, y, z) => y == l && a.ns[z] == Node::Const(0) && f.v != 0, _ => false }) => Some(0),
         _ => None,
@@ -928,13 +929,13 @@ impl Tr<'_> {
                 let Some(k) = [(1, 0xff), (2, 0xffff), (4, 0xffff_ffffu64)].into_iter().find(|x| m <= x.1).map(|x| x.0) else { continue };
                 if w == t || m >= top || matches!(a.ns[w], Node::Const(_)) { continue; }
                 let l = x86::tv_term::low(&mut a2, k, t);
-                if x86::ef_same::same_val(&mut a2, fs, l, w, x86::ef_same::NEST) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
+                if trial::same(&mut a2, fs, l, w, x86::ef_same::NEST) { let c = x86::tv_mx::simp(&mut a2, fs, w, 16); part.insert(c, (k, t)); }
             }
         }
         // and all of it: the machine picks the larger of two where MIR has gone one of two ways. Used once each, for `w` may be made of `t`
         let (mut firm, mut same) = (vec![], BTreeMap::new());
         for &(t, _) in tops.iter().filter(|x| choice(a, x.0)) {
-            let mut is = |w: usize| w != t && !choice(a, w) && x86::ef_same::same_val(&mut a2, fs, t, w, x86::ef_same::NEST);
+            let mut is = |w: usize| w != t && !choice(a, w) && trial::same(&mut a2, fs, t, w, x86::ef_same::NEST);
             let Some(w) = ts.iter().copied().find(|&w| is(w)) else { continue };
             if let Node::Const(c) = a.ns[w] { firm.push((t, c)); } else { same.insert(t, w); }
         }
@@ -948,7 +949,7 @@ impl Tr<'_> {
             let cy = x86::tv_mx::simp(&mut a2, fs, y, 16);
             for &(t, _) in tops.iter().filter(|x| x.0 != w && !matches!(a.ns[x.0], Node::Const(_)) && !matches!(a.ns[x.0], Node::Low(_, s) if matches!(a.ns[s], Node::Bin(Op::Add, ..)))) {
                 let l = x86::tv_term::low(&mut a2, k, t);
-                if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && x86::ef_same::same_val(&mut a2, fs, l, y, x86::ef_same::NEST) { plus.insert(w, (k, t, c)); break; }
+                if l == y || x86::tv_mx::simp(&mut a2, fs, l, 16) == cy || choice(a, t) && trial::same(&mut a2, fs, l, y, x86::ef_same::NEST) { plus.insert(w, (k, t, c)); break; }
             }
         }
         // and a sum of two of these: MIR has `(p + i) + n`, the machine `p` and `i + n`
