@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index ba3c18f19..658f6b49f 100644
+index a9eb4e842..88d8a50e8 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -1811,7 +1811,6 @@ impl Connection {
+@@ -1877,7 +1877,6 @@ impl Connection {
          // ALPN first: §8.1's close is owed whatever else is wrong.
          if let Err(c) = check_alpn(alpn) {
              proof { Budget::ask(bud, 0); }

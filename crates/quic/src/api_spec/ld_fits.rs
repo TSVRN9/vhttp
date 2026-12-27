@@ -88,7 +88,7 @@ proof fn lemma_poll_step(a: LdState, act: LdAct, b: LdState)
         !makes_room(act) && !(act is Sent) ==> b.v.burst_sent == a.v.burst_sent && b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight,
         (act matches LdAct::Sent { r, probe, .. } && !probe) ==> {
             let r = act->Sent_r;
-            &&& r.size > 0 ==> !full(a.v) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
+            &&& r.size > 0 ==> (!r.path_datagram ==> !full(a.v)) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
                 <= BURST
             &&& b.v.burst_sent == a.v.burst_sent + r.size
             &&& b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight + r.size
@@ -173,8 +173,9 @@ proof fn lemma_even(r: LdRun, i: int, p: int, j: int)
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// The packets that the steps `p` to `u` sent, none a probe, fit together in the window and the burst limit as step `p` found them; no loss waited
-/// for the controller, and no poll before gave a packet up.
+/// The packets that the steps `p` to `u` sent, none a probe, fit together in the burst limit as step `p` found it. If the last does more than
+/// validate a path, no poll before gave a packet up, no loss waited for the controller, and they fit in the window, too. One that validates a path
+/// may go once a poll before it made room among the records, and then the window is what that left.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     requires
@@ -185,21 +186,26 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
         0 <= i <= p <= u < r.steps.len(),
         r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
     ensures
-        forall|v: int| i <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act),
-        !lost_pending(r.at(p).v),
-        r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, u + 1) <= r.at(p).v.cc[0].cwnd,
+        data_act(r.steps[u].act) ==> {
+            &&& forall|v: int| i <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act)
+            &&& !lost_pending(r.at(p).v)
+            &&& r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, u + 1) <= r.at(p).v.cc[0].cwnd
+        },
         r.at(p).v.burst_sent + sent_bytes(r, p, u + 1) <= BURST,
 {
     lemma_poll_at(r, i, u);
     lemma_poll_step(r.at(u), r.steps[u].act, r.at(u + 1));
     assert(!(r.steps[u].act->Sent_probe)) by { reveal(unprobing); }
-    assert forall|v: int| i <= v <= u implies !makes_room((#[trigger] r.steps[v]).act) by {
-        if makes_room(r.steps[v].act) {
-            lemma_full_on(r, i, u);
-        }
-    }
     assert(unprobing(r, p, u)) by { reveal(unprobing); }
-    lemma_even(r, i, p, u);
+    lemma_polls_spent(r, i, p, u);
+    if data_act(r.steps[u].act) {
+        assert forall|v: int| i <= v <= u implies !makes_room((#[trigger] r.steps[v]).act) by {
+            if makes_room(r.steps[v].act) {
+                lemma_full_on(r, i, u);
+            }
+        }
+        lemma_even(r, i, p, u);
+    }
 }
 
 /// The steps of polls lower no count of a burst, and each packet that is no probe is counted (RFC 9002 §7.7).

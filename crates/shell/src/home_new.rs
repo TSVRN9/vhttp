@@ -712,6 +712,7 @@ pub proof fn lemma_new_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         !(owes_stream(h, cfg, a, l, id, o) && has_credit(h, cfg, l, a, id, o)),
 {
+    reveal(owes_stream);
     reveal(news_quiet);
     reveal(new_fits);
     assert(new_held(h, cfg, l, a, id));

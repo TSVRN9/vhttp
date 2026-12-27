@@ -29,7 +29,7 @@ pub(super) proof fn lemma_conn_asks()
         6 * node_bytes::<()>() + B_PUMP + rec_ask() <= m_c_backlog(),
 {
     lemma_sized();
-    assert(m_conn_new() <= 0x5000) by (compute);
+    assert(m_conn_new() <= 0x5800) by (compute);
     assert(m_pns() == 528) by (compute);
 }
 

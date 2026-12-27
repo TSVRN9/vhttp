@@ -36,7 +36,7 @@ pub proof fn lemma_tree_len<V>(t: Tree<V>)
 
 /// The slot of path `q` among the first `n`.
 /// `find_slot` on no budget, for the timer getter (`Recovery::timer_core`): at most `MAX_PATHS` steps.
-pub(in crate::recovery::state) fn find_slot_core(slots: &[PathSlot; 4], n: usize, q: PathId) -> (i: usize)
+pub(in crate::recovery::state) fn find_slot_core(slots: &[PathSlot; MAX_PATHS], n: usize, q: PathId) -> (i: usize)
     requires
         n <= MAX_PATHS,
         exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
@@ -64,15 +64,15 @@ pub(in crate::recovery::state) fn find_slot_core(slots: &[PathSlot; 4], n: usize
     vstd::pervasive::unreached()
 }
 
-pub(in crate::recovery::state) fn find_slot(slots: &[PathSlot; 4], n: usize, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
+pub(in crate::recovery::state) fn find_slot(slots: &[PathSlot; MAX_PATHS], n: usize, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
     requires
         n <= MAX_PATHS,
         exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
-        old(b).n() >= 5,
+        old(b).n() >= MAX_PATHS,
     ensures
         i < n,
         slots@[i as int].id == q,
-        old(b).n() - final(b).n() <= 5,
+        old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
     let mut i: usize = 0;
@@ -83,7 +83,7 @@ pub(in crate::recovery::state) fn find_slot(slots: &[PathSlot; 4], n: usize, q: 
             forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).id != q,
             exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
             old(b).n() - b.n() <= i,
-            old(b).n() >= 5,
+            old(b).n() >= MAX_PATHS,
         decreases n - i,
     {
         tick(Tracked(b), 1);
@@ -148,7 +148,7 @@ pub proof fn lemma_maps_same(a: Seq<PathSlot>, c: Seq<PathSlot>, n: nat)
 
 /// D8: every slot's persistent-congestion fold takes record `r`.
 pub(in crate::recovery::state) fn fold_all(
-    slots: &mut [PathSlot; 4],
+    slots: &mut [PathSlot; MAX_PATHS],
     n: usize,
     time: u64,
     acked_before: bool,
@@ -168,9 +168,9 @@ pub(in crate::recovery::state) fn fold_all(
         r.ack_eliciting == ack_eliciting,
         r.path_datagram == path_datagram,
         r.epoch == epoch,
-        old(b).n() >= 4,
+        old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
         forall|m: int|
             0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_step(
                 old(slots)@[m].run@,
@@ -182,7 +182,7 @@ pub(in crate::recovery::state) fn fold_all(
                     rtt_key(pc_since(old(slots)@[m].rtt@.first_sample_time, floor)),
                 ),
             ),
-        old(b).n() - final(b).n() <= 4,
+        old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
@@ -196,7 +196,7 @@ pub(in crate::recovery::state) fn fold_all(
             r.ack_eliciting == ack_eliciting,
             r.path_datagram == path_datagram,
             r.epoch == epoch,
-            forall|a: int| 0 <= a < 4 ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
             forall|a: int|
                 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_step(
                     old(slots)@[a].run@,
@@ -208,8 +208,8 @@ pub(in crate::recovery::state) fn fold_all(
                         rtt_key(pc_since(old(slots)@[a].rtt@.first_sample_time, floor)),
                     ),
                 ),
-            forall|a: int| m <= a < 4 ==> #[trigger] slots@[a] == old(slots)@[a],
-            old(b).n() >= 4,
+            forall|a: int| m <= a < MAX_PATHS ==> #[trigger] slots@[a] == old(slots)@[a],
+            old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
         decreases n - m,
     {
@@ -227,23 +227,23 @@ pub(in crate::recovery::state) fn fold_all(
 }
 
 /// Each slot's `est_base` now.
-pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; 4], n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u64; 4])
+pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; MAX_PATHS], n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u64; MAX_PATHS])
     requires
         n <= MAX_PATHS,
-        old(b).n() >= 4,
+        old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < 4 ==> #[trigger] r@[m] == if m < n { rtt_base(slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
-        old(b).n() - final(b).n() <= 4,
+        forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] r@[m] == if m < n { rtt_base(slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+        old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
-    let mut r = [u64::MAX; 4];
+    let mut r = [u64::MAX; MAX_PATHS];
     let mut m: usize = 0;
     while m < n
         invariant
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
-            forall|a: int| 0 <= a < 4 ==> #[trigger] r@[a] == if a < m { rtt_base(slots@[a].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
-            old(b).n() >= 4,
+            forall|a: int| 0 <= a < MAX_PATHS ==> #[trigger] r@[a] == if a < m { rtt_base(slots@[a].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
         decreases n - m,
     {
@@ -264,12 +264,12 @@ pub(in crate::recovery::state) fn dur_of(base: u64, mad: u64) -> (r: u64)
 }
 
 /// §7.6.2's response on every slot whose fold found persistent congestion over the batch, by the batch's `bases`.
-pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, bases: &[u64; 4], mad: u64, Tracked(b): Tracked<&mut Budget>)
+pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: usize, bases: &[u64; MAX_PATHS], mad: u64, Tracked(b): Tracked<&mut Budget>)
     requires
         n <= MAX_PATHS,
-        old(b).n() >= 4,
+        old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < 4 ==> {
+        forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
             let hit = m < n && o.run@.best > base_dur(bases@[m], mad);
@@ -288,7 +288,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ba
                 o.rtt@
             }
         },
-        old(b).n() - final(b).n() <= 4,
+        old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
@@ -296,7 +296,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ba
         invariant
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
-            forall|a: int| 0 <= a < 4 ==> {
+            forall|a: int| 0 <= a < MAX_PATHS ==> {
                 let o = old(slots)@[a];
                 let x = #[trigger] slots@[a];
                 let hit = a < m && o.run@.best > base_dur(bases@[a], mad);
@@ -315,7 +315,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ba
                     o.rtt@
                 }
             },
-            old(b).n() >= 4,
+            old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
         decreases n - m,
     {
@@ -331,14 +331,14 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ba
 }
 
 /// A new batch starts every fold afresh.
-pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; 4], n: usize, Tracked(b): Tracked<&mut Budget>)
+pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; MAX_PATHS], n: usize, Tracked(b): Tracked<&mut Budget>)
     requires
         n <= MAX_PATHS,
-        old(b).n() >= 4,
+        old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
         forall|m: int| 0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_empty(),
-        old(b).n() - final(b).n() <= 4,
+        old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
 {
     let mut m: usize = 0;
@@ -346,9 +346,9 @@ pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; 4], n: usize
         invariant
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
-            forall|a: int| 0 <= a < 4 ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
             forall|a: int| 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_empty(),
-            old(b).n() >= 4,
+            old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
         decreases n - m,
     {

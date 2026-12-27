@@ -636,6 +636,15 @@ the ops that move what the invariant reads have something to prove.
   one and were 65% to 130% over five. Put the variants beside each other as lemmas of their own (`lemma_x_a`, `lemma_x_b`) and run them all at once.
 - **Over a big `match` spec (`debt`, `act_ok`) find the one `hide` that counts.** `critic::cut::lemma_fin_debt`: `hide(tls)` alone 6% on all five seeds; hiding the frames, `ending` and `no_path`, or `tls` with twenty others: 150% on all five.
 - **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.
+- **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
+  with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
+- **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+- **dev passes what real Verus refuses, both ways of `hide`**: a `hide` left behind when a step moved to its own lemma crashes the whole crate (`fuel%`), and a two-line wrapper with `hide(lifted); hide(owes)` ran out (150%)
+  that passes with none. After any change to `hide`s run real Verus on the module: `cargo verus focus $vf -- --rlimit 4 --verify-only-module M` takes many `--verify-only-module` at once (40 of shell: 8 min).
+- **Seeds of one module in three minutes.** One whole-crate Verus run of the module (`--verify-only-module M --log smt --log-dir D`), then `z3` on `D/*.smt2` once per seed with `random_seed 0` replaced: 15 lemmas on seeds 1 to 4
+  in seconds. `dev.sh` passed `shell::critic::cut_short`, whose lemmas `lemma_come_back_rejects` and `lemma_back_to_the_last_rejects` ran out at 12M in the whole crate. Splitting them with hides made four more run out; the same split with none, and the one
+  `reveal` in a lemma of its own, gave 0.7M (moves 10, 14). Do this before the crate's seed run, which takes an hour and more.
+- **A match over the acts of a run is dear for the one act that cuts a sequence.** `quic::api_spec::ld_thm::lemma_came`: 8.4M to 10.9M by seed. One lemma per kind of act, and the cut stated over plain sequences (`lemma_cut_kept`), gave 1.3M at most.
 - **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
   instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
 
@@ -653,3 +662,14 @@ the ops that move what the invariant reads have something to prove.
 - Move the lemma to the module that imports little: under 17%, same text plus `hide(ending)` (`critic::debt::lemma_fin_due`). Look there first for a lemma that already says it.
 - `hide(tls)` in `critic::debt::lemma_reply_due`: 97% to 52%. A `hide` helps or hurts; measure each by itself.
 - rlimit-seeds.sh run in the background inside `r=0; .. || r=$?; echo` ends with exit code 0 whatever it found: read the `seeds rc` line.
+
+## From cl-interop
+- **A bitsliced circuit against a table**: do not reason about bits of the packed words. One lane lemma (each AND, XOR and NOT commutes with "take bit i of every plane", `by (bit_vector)`) says that the circuit on 16 lanes is 16 copies of the circuit
+  on one byte; `by (compute_only)` then runs that one on all 256 values, sixteen to a chunk (chunks of 32 ran out). `crypto::aes_sbox`.
+- **Exec against a formula that is proved already** (`p256_group::rcb`): give the exec fn the ensures `pj(res) == rcb(..)`, field operation by field operation, and use the group lemma in the caller only. Where the loop carries `valid` and the decoded point, hide `fe`, `fe_ok`, `rcb`, `valid` and `dec`:
+  `scalar_mult_ct` went from 96% of the cap to 18%. A constant built under hidden definitions needs a fn of its own (`proj_o`).
+- **A table's size raised** (MAX_PATHS 4 to 16) breaks where 4 was written as a number: satisfiability witnesses (`seq![0, 1, 2, 3]`: build the table by a loop, prove "no slot is free" by induction and not by `reveal_with_fuel`), costs and bytes asked (`<= 5`, `+ 160`), `(v + 4) % 4`.
+  `[x; N]` of a `Copy` struct: dev.sh knew its elements, the whole-crate run did not; write the elements out. A test may have the old size in it too: `cargo test -p CRATE` before the long runs.
+  Write the constant's name when you write the bound. `path_slot(q) == q` for q below the size needs `lemma_small_mod` once, behind one quantified lemma.
+- **Two worktrees and one `--target-dir`**: cargo hashes a workspace's crates by their relative path, so the second worktree links the first one's library if its files are older. A test "passed" on the code it was written to fail on. One target dir for each tree.
+- **Reading a changed binary**: build the commit before on the same machine too (`git worktree add`, `scripts/ct-binary.sh` there) and compare per function with the counters of `anon.N` taken out. Against the tracked digests alone every fn looks changed when a line number moved.

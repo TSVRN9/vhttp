@@ -50,7 +50,7 @@ pub open spec fn frame_bytes() -> nat {
 }
 
 pub open spec fn fifo_slot_bytes() -> nat {
-    56
+    152
 }
 
 /// The FIFO's capacity: every batch holds a record, so at most `N` = `MAX_RECORDS` (`rec_inv`).
@@ -65,7 +65,7 @@ pub struct Batch {
     /// `pc_floor` when the batch was made.
     pub floor: u64,
     /// Each slot's `est_base` when the batch was made.
-    pub bases: [u64; 4],
+    pub bases: [u64; MAX_PATHS],
     pub est: Ghost<Map<PathId, SpecPathRtt>>,
     pub recs: Ghost<Seq<SpecRecord>>,
     pub next: Ghost<nat>,
@@ -110,7 +110,7 @@ pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>, floor: u64) -> Spe
 /// The bases of the batch `b` are those of the first `n` slots, by its estimates, which are of no other path.
 #[verifier::opaque]
 pub open spec fn est_ok(b: Batch, s: Seq<PathSlot>, n: nat) -> bool {
-    &&& forall|m: int| 0 <= m < 4 ==> #[trigger] b.bases@[m] == if m < n { est_base(b.est@, s[m].id) } else { u64::MAX }
+    &&& forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] b.bases@[m] == if m < n { est_base(b.est@, s[m].id) } else { u64::MAX }
     &&& forall|q: PathId| #[trigger] b.est@.contains_key(q) ==> smap(s, n, f_rtt()).contains_key(q)
 }
 
@@ -119,8 +119,8 @@ pub proof fn lemma_est_kept(b: Batch, s: Seq<PathSlot>, z: Seq<PathSlot>, n: nat
     requires
         est_ok(b, s, n),
         distinct(s, n),
-        n <= 4,
-        s.len() == 4 && z.len() == 4,
+        n <= MAX_PATHS,
+        s.len() == MAX_PATHS && z.len() == MAX_PATHS,
         forall|m: int| 0 <= m < n ==> (#[trigger] z[m]).id == s[m].id,
     ensures
         est_ok(b, z, n),
@@ -144,7 +144,7 @@ pub open spec fn blank_ok(b: Batch) -> bool {
 }
 
 pub struct Recovery {
-    slots: [PathSlot; 4],
+    slots: [PathSlot; MAX_PATHS],
     n: usize,
     pto_count: u32,
     loss_time: [Option<u64>; 3],
@@ -255,11 +255,11 @@ impl Recovery {
         requires
             self.wf_r(),
             self.v().cc.contains_key(q),
-            old(b).n() >= 5,
+            old(b).n() >= MAX_PATHS,
         ensures
             i < self.n,
             self.slots@[i as int].id == q,
-            old(b).n() - final(b).n() <= 5,
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(b).asked() <= old(b).asked(),
     {
         proof {
@@ -272,7 +272,7 @@ impl Recovery {
         ensures
             blank_ok(r),
     {
-        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, bases: [u64::MAX; 4], est: Ghost(Map::empty()), recs: Ghost(Seq::empty()), next: Ghost(0) }
+        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, bases: [u64::MAX; MAX_PATHS], est: Ghost(Map::empty()), recs: Ghost(Seq::empty()), next: Ghost(0) }
     }
 
     pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)
@@ -344,7 +344,8 @@ impl Recovery {
             bytes: [0, 0, 0],
             touched: [false, false, false],
         };
-        let slots = [s0, s0, s0, s0];
+        // Written out: Verus knows each element of a literal; `[s0; MAX_PATHS]` it has by an axiom on `Copy` types that it does not find here.
+        let slots = [s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0];
         // `CapVec::new` writes every slot (R8).
         tick(Tracked(b), (FIFO_CAP + 1) as u64);
         let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
@@ -516,6 +517,26 @@ impl Recovery {
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
+        let room = self.cc_room(q, Tracked(b));
+        if self.records_total >= N_DATA {
+            0
+        } else {
+            room
+        }
+    }
+
+    /// The bytes a path datagram may take on `q`: congestion control's room (`cc_room_spec`), and none without a record to take. The records
+    /// kept for probes do not hold it back.
+    pub fn cc_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == if self.v().records_total >= MAX_RECORDS { 0 } else { cc_room_spec(self.v(), q) },
+            old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
+    {
         proof {
             lemma_rec_cost_values();
             self.lemma_lost();
@@ -525,7 +546,7 @@ impl Recovery {
         proof {
             self.lemma_slot(i as int);
         }
-        if self.records_total >= N_DATA {
+        if self.records_total >= MAX_RECORDS {
             return 0;
         }
         let c = self.slots[i].cc.cwnd();
@@ -584,6 +605,25 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         self.slots[i].rtt.loss_delay()
+    }
+
+    /// The 1-RTT PTO of path `active`, without the probes' backoff (RFC 9002 §6.2.1).
+    pub fn base_core(&self, active: PathId, mad: u64) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().rtt.contains_key(active),
+        ensures
+            r == rtt_base(self.v().rtt[active], mad, PacketKind::OneRtt),
+    {
+        proof {
+            lemma_smap_dom(self.slots@, self.n as nat, f_cc(), active);
+            lemma_smap_dom(self.slots@, self.n as nat, f_rtt(), active);
+        }
+        let i = find_slot_core(&self.slots, self.n, active);
+        proof {
+            self.lemma_slot(i as int);
+        }
+        self.slots[i].rtt.base(mad, PacketKind::OneRtt)
     }
 
     /// What space `k`'s loss detection timer reads (RFC 9002 A.8), on no budget, for the connection's budget-free
@@ -708,16 +748,14 @@ impl Recovery {
                 self.wf_r(),
                 j <= self.pto_count <= MAX_PTO_SHIFT,
                 d == sat_shl(base, j as nat),
+                d >= K_GRANULARITY_US,
                 old(b).n() >= 0x100,
-                old(b).n() - b.n() <= 6 + j,
+                old(b).n() - b.n() <= 1 + MAX_PATHS + j,
             decreases self.pto_count - j,
         {
             tick(Tracked(b), 1);
             d = d.saturating_add(d);
             j = j + 1;
-        }
-        proof {
-            crate::recovery::lemma_shl_grows(base, 0, self.pto_count as nat);
         }
         d
     }
@@ -918,4 +956,4 @@ impl Recovery {
 // The sizes `node_bytes`, `frame_bytes` and `fifo_slot_bytes` state (T7), checked by rustc.
 const _: () = assert!(core::mem::size_of::<Node<SentRecord>>() == 104);
 const _: () = assert!(core::mem::size_of::<RecFrame>() == 32);
-const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 56);
+const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 152);

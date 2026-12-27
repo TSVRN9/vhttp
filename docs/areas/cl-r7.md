@@ -17,7 +17,7 @@ Brief R7 (`gone_ok` and `Wake`). Rows E3 and E5 of [the master theorem](../maste
 - `woken_by`: a connection was open when a wait began if it worked on after it, or if nothing by then could have ended it (`waits_open`, `gone_else`): the server waits with no Closed connection
   (`at_rest`), and one that closes has sent its close or is held back (`gone_told::lemma_shut_why`).
 - `idle_end` reads the times off the acts. `SpecOutDatagram` has no time, so the fold runs over the units, which have it (`idled.rs`, `slept.rs`): no type of quic changed.
-- "The current PTO" (RFC 9000 §10.1) is the one with its backoff (RFC 9002 §6.2.1), as the connection has it; `idle_at` and `end_at` count it, too (MM-170, MM-180, docs/rca/2026-12-26-current-pto-without-backoff.md).
+- "The current PTO" (RFC 9000 §10.1) is RFC 9002 §6.2.1's period by the round trip as it is now, without the backoff of the probes, in the connection and in `idle_at` and `end_at` (docs/rca/2026-12-26-idle-timeout-that-never-comes.md; it had the backoff in all of them before).
 
 ## What refuses what
 

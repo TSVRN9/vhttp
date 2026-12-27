@@ -79,8 +79,8 @@ impl Connection {
                 assert(self.live_h == o.live_h);
                 assert(self.frames_same(o));
                 Connection::lemma_retired_same(o, *self);
-                // The discard ends the backoff (RFC 9002 §6.2.2), so the PTO does not grow.
-                o.lemma_pto_spec_grows(*self);
+                // The discard moves no round trip, and `pto_spec` has no backoff.
+                o.lemma_pto_spec_kept(*self);
                 assert(forall|q: PathId| #[trigger] self.is_home(q) == o.is_home(q));
             }
         }

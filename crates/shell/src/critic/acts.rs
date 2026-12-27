@@ -12,7 +12,7 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::{lemma2_to64, lemma_pow2_pos, pow2};
+use crate::critic::slept::{lemma_kept_past_deadline_rejects, read_at};
 
 verus! {
 
@@ -214,7 +214,6 @@ proof fn lemma_refused_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     hide(tls);
     assert(longest_ptos(h, cfg, l, a, 0) == 0);
     assert(longest_ptos(h, cfg, l, a, 1) == longest_ptos(h, cfg, l, a, a.len()));
-    lemma_backed_off(longest_ptos(h, cfg, l, a, 1), pto_count(h, cfg, l, a));
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
@@ -243,93 +242,144 @@ pub proof fn lemma_refused_birth_wakes_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     lemma_refused_ptos(h, cfg, l, a);
 }
 
-/// No PTO expired.
-pub proof fn lemma_no_backoff(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Pto),
-    ensures
-        pto_count(h, cfg, l, a) == 0,
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        assert forall|i: int| 0 <= i < a.drop_last().len() implies !((#[trigger] a.drop_last()[i]) is Pto) by {
-            assert(a.drop_last()[i] == a[i]);
-        }
-        lemma_no_backoff(h, cfg, l, a.drop_last());
-        assert(a[a.len() - 1] == a.last());
-    }
-}
-
-/// A backoff only adds.
-pub proof fn lemma_backed_off(p: int, n: nat)
-    requires
-        p >= 0,
-    ensures
-        p * pow2(n) >= p,
-        pow2(0) == 1 && p * pow2(0) == p,
-{
-    lemma_pow2_pos(n);
-    lemma2_to64();
-    assert(p * pow2(n) >= p) by (nonlinear_arith)
-        requires
-            p >= 0,
-            pow2(n) >= 1,
-    ;
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# When a PTO timer expires, the PTO backoff MUST be increased, resulting
-//# in the PTO period being set to twice its current value.
-/// MM-170, MM-180 (fixed), which was too strict: three times the current PTO is what an idle connection waits at least (RFC 9000 §10.1), and each PTO
-/// that expired doubled that. A server that woke by then (`idle_end`), past three PTOs without their backoff, was told that it slept too
-/// long. It is let, wherever the client is.
-pub proof fn lemma_idle_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, t: int)
-    requires
-        0 <= i < a.len() && a[i] is Opened,
-        ev_peer(h[a[i]->Opened_at]) == current_path(h, cfg, l, a),
-        idle_end(h, cfg, l, a) == Some(t),
-    ensures
-        idle_at(h, cfg, l, a, true) matches Some(d) && t <= d,
-{
-    crate::critic::acks::lemma_waits_at_least_rejects(h, cfg, l, a, i, a.len());
-    let (p, q, n) = (three_ptos(h, cfg, l, a), longest_ptos(h, cfg, l, a, a.len()), pto_count(h, cfg, l, a));
-    assert(p * pow2(n) <= q * pow2(n)) by (nonlinear_arith)
-        requires
-            p <= q,
-    ;
-}
-
-/// ... and by no more than that: the backoff counts once. A merge of two mends of the clause above multiplied by it twice, and a server that slept
-/// on for as many times longer met the statement.
-pub proof fn lemma_idle_backoff_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: int)
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its
+//# transport parameters (Section 18.2), the connection is silently
+//# closed and its state is discarded when it remains idle for longer
+//# than the minimum of the max_idle_timeout value advertised by both
+//# endpoints.
+/// docs/rca/2026-12-26-idle-timeout-that-never-comes.md: a server that adds the probes' backoff to the three PTOs sleeps past the end, and is refused, however many probes went
+/// unanswered. (MM-170 and MM-180 had the backoff in this bound: the end then moved past each next probe, and a client that is gone was kept for ever.)
+pub proof fn lemma_idle_with_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: int)
     requires
         0 < cfg.params@.max_idle_timeout,
-        cfg.params@.max_idle_timeout * 1000 < longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)),
-        last_active(h, a) + longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)) < until,
+        last_active(h, a) + cfg.params@.max_idle_timeout * 1000 < until,
+        last_active(h, a) + longest_ptos(h, cfg, l, a, a.len()) < until,
     ensures
         idle_at(h, cfg, l, a, true) matches Some(d) && d < until,
 {
 }
 
-/// ... and the same of the closing and the draining period (RFC 9000 §10.2), of a connection whose PTO had expired when it ended.
-pub proof fn lemma_end_without_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+/// Nor may it go sooner than three PTOs of the path it is on, if these are longer than the timeouts that were advertised (§10.1's MUST).
+pub proof fn lemma_idle_too_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
     requires
-        0 <= i < a.len() && a[i] is Opened,
-        ev_peer(h[a[i]->Opened_at]) == current_path(h, cfg, l, a),
+        t < last_active(h, a) + three_ptos(h, cfg, l, a),
+    ensures
+        idle_at(h, cfg, l, a, false) matches Some(d) ==> t < d,
+        idle_end(h, cfg, l, a) matches Some(d) ==> t < d,
+{
+}
+
+/// What a server does while it hears nothing: it reads its clock, its probe timeouts expire, it sends, and it gives packets up for lost.
+pub open spec fn unheard_act(x: Act) -> bool {
+    x is Tick || x is Pto || x is Sent || x is Lost || x is Counted
+}
+
+proof fn lemma_unheard_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        a.len() > 0 && unheard_act(a.last()),
+    ensures
+        rtt(h, cfg, l, a, x) == rtt(h, cfg, l, a.drop_last(), x),
+{
+}
+
+proof fn lemma_unheard_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0 && unheard_act(a.last()),
+    ensures
+        tls(h, cfg, l, a) == tls(h, cfg, l, a.drop_last()),
+{
+}
+
+proof fn lemma_unheard_active(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        a.len() > 0 && unheard_act(a.last()),
+        eliciting_since(a.drop_last()),
+    ensures
+        last_active(h, a) == last_active(h, a.drop_last()),
+        eliciting_since(a),
+{
+}
+
+proof fn lemma_end_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, x: Addr)
+    requires
+        current_path(h, cfg, l, a) == x && current_path(h, cfg, l, b) == x,
+        rtt(h, cfg, l, a, x) == rtt(h, cfg, l, b, x),
+        tls(h, cfg, l, a) == tls(h, cfg, l, b),
+        last_active(h, a) == last_active(h, b),
+    ensures
+        idle_end(h, cfg, l, a) == idle_end(h, cfg, l, b),
+{
+    crate::gone_waited::lemma_three(h, cfg, l, a, x);
+    crate::gone_waited::lemma_three(h, cfg, l, b, x);
+}
+
+/// A client that is gone, with a packet in flight that asked for an answer (`n` of the acts), and stays on one path: whatever probes go out to it from then on, the end
+/// of the idle timeout is where it was. So one clock read past it is enough (`critic::slept::lemma_kept_past_deadline_rejects`).
+pub proof fn lemma_silence_moves_no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        0 < n <= a.len(),
+        eliciting_since(a.take(n)),
+        forall|i: int| n <= i < a.len() ==> unheard_act(#[trigger] a[i]),
+        forall|i: int| n <= i <= a.len() ==> current_path(h, cfg, l, #[trigger] a.take(i)) == x,
+    ensures
+        idle_end(h, cfg, l, a) == idle_end(h, cfg, l, a.take(n)),
+        eliciting_since(a),
+    decreases a.len(),
+{
+    assert(a.take(a.len() as int) =~= a);
+    if n < a.len() {
+        let b = a.drop_last();
+        assert(b.take(n) =~= a.take(n));
+        assert forall|i: int| n <= i <= b.len() implies current_path(h, cfg, l, #[trigger] b.take(i)) == x by {
+            assert(b.take(i) =~= a.take(i));
+        }
+        assert(b =~= a.take(b.len() as int));
+        lemma_silence_moves_no_end(h, cfg, l, b, n, x);
+        assert(a.last() == a[a.len() - 1]);
+        lemma_unheard_rtt(h, cfg, l, a, x);
+        lemma_unheard_tls(h, cfg, l, a);
+        lemma_unheard_active(h, a);
+        lemma_end_is(h, cfg, l, a, b, x);
+    }
+}
+
+/// The server as it was: the client is silent from act `n` on, probes go out to it, and at the clock read `at` (act `i`), past the end that the idle
+/// timeout had at act `n`, the server goes on with it. Refused, whatever the probes made of the backoff.
+pub proof fn lemma_kept_through_silence_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, x: Addr)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        0 < n <= i,
+        eliciting_since(l.acts.take(n)),
+        forall|m: int| n <= m < i ==> unheard_act(#[trigger] l.acts[m]),
+        forall|m: int| n <= m <= i ==> current_path(h, cfg, l, #[trigger] l.acts.take(m)) == x,
+        idle_end(h, cfg, l, l.acts.take(n)) matches Some(t) && t <= time_of(h, l.acts.take(i)),
+    ensures
+        !woken_by(h, cfg, l),
+{
+    let a = l.acts.take(i);
+    assert(a.take(n) =~= l.acts.take(n));
+    assert forall|m: int| n <= m <= a.len() implies current_path(h, cfg, l, #[trigger] a.take(m)) == x by {
+        assert(a.take(m) =~= l.acts.take(m));
+    }
+    lemma_silence_moves_no_end(h, cfg, l, a, n, x);
+    lemma_kept_past_deadline_rejects(h, cfg, l, at, i, until);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// The closing and the draining period have no backoff either: a server that sleeps past three of the longest PTO is refused, whatever expired before.
+pub proof fn lemma_end_with_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: int)
+    requires
+        a.len() > 0 && !(a.last() is Opened),
         ending(h, cfg, l, a),
         end_at(h, cfg, l, a.drop_last(), true) is None,
+        time_of(h, a) + longest_ptos(h, cfg, l, a, a.len()) < until,
     ensures
-        end_at(h, cfg, l, a, true) matches Some(d) && time_of(h, a) + three_ptos(h, cfg, l, a) * pow2(pto_count(h, cfg, l, a)) <= d,
+        end_at(h, cfg, l, a, true) matches Some(d) && d < until,
 {
-    crate::critic::acks::lemma_waits_at_least_rejects(h, cfg, l, a, i, a.len());
-    let (p, q, n) = (three_ptos(h, cfg, l, a), longest_ptos(h, cfg, l, a, a.len()), pto_count(h, cfg, l, a));
-    assert(p * pow2(n) <= q * pow2(n)) by (nonlinear_arith)
-        requires
-            p <= q,
-    ;
-    if a.last() is Opened {
-        crate::critic::ended::lemma_upto_for(h, cfg, l, a, a.last()->Opened_p.frames.len());
-    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1

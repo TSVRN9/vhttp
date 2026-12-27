@@ -50,7 +50,7 @@ pub proof fn lemma_waited_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
         read_at(h, l, at, i, until),
         open_from(h, cfg, l, i),
         owing(h.take(at), cfg, l, l.acts.take(i), until, d),
-        d is Challenge || past_handshake(h.take(at), cfg, l, l.acts.take(i), d) || under_way(h.take(at), cfg, l, l.acts.take(i), d),
+        (d matches Duty::Challenge(x) && !owes_wide(h.take(at), cfg, l, l.acts.take(i), x)) || past_handshake(h.take(at), cfg, l, l.acts.take(i), d) || under_way(h.take(at), cfg, l, l.acts.take(i), d),
     ensures
         !rests(h, cfg, l),
 {

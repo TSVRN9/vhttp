@@ -27,105 +27,8 @@ use quic::api_spec::ld_thm::{lemma_spent, spent};
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use vstd::arithmetic::power2::pow2;
 
 verus! {
-
-// =====================================================================================================================
-// A packet cut short
-// =====================================================================================================================
-
-/// What the first `i` frames of a packet do is the same whether it has more frames than `n` or not.
-#[verifier::opaque]
-pub open spec fn cut_like(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int) -> bool {
-    let c = cut_to(o, n);
-    &&& forall|x: Pkt| #[trigger] fate(h, cfg, l, q, c, i, x) == fate(h, cfg, l, q, o, i, x)
-    &&& forall|to: Addr| #[trigger] rtt_acked(h, cfg, l, q, c, i, to) == rtt_acked(h, cfg, l, q, o, i, to)
-}
-
-proof fn lemma_cut_frames(o: Act, n: int, i: int)
-    requires
-        o is Opened,
-        0 <= i <= n <= o->Opened_p.frames.len(),
-    ensures
-        cut_to(cut_to(o, n), i) == cut_to(o, i),
-        cut_to(o, n)->Opened_p.frames.take(i) == o->Opened_p.frames.take(i),
-        i > 0 ==> cut_to(o, n)->Opened_p.frames[i - 1] == o->Opened_p.frames[i - 1],
-{
-    assert(cut_to(o, n)->Opened_p.frames.take(i) =~= o->Opened_p.frames.take(i));
-}
-
-/// Frame `i` of both.
-proof fn lemma_cut_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int)
-    requires
-        o is Opened,
-        0 <= i < n <= o->Opened_p.frames.len(),
-        cut_like(h, cfg, l, q, o, n, i),
-    ensures
-        news(h, cfg, l, q, cut_to(o, n), i) == news(h, cfg, l, q, o, i),
-        news_eliciting(h, cfg, l, q, cut_to(o, n), i) == news_eliciting(h, cfg, l, q, o, i),
-{
-    reveal(cut_like);
-    let (c, xs) = (cut_to(o, n), pkts(h, q));
-    assert(c->Opened_p.frames[i] == o->Opened_p.frames[i]);
-    if news(h, cfg, l, q, o, i) {
-        let j = choose|j: int| 0 <= j < xs.len() && #[trigger] xs[j].counts && names_pkt(o->Opened_p.frames[i], o->Opened_p.kind, xs[j]) && fate(
-            h, cfg, l, q, o, i, xs[j]) is None;
-        assert(fate(h, cfg, l, q, c, i, xs[j]) is None);
-    }
-    if news(h, cfg, l, q, c, i) {
-        let j = choose|j: int| 0 <= j < xs.len() && #[trigger] xs[j].counts && names_pkt(o->Opened_p.frames[i], o->Opened_p.kind, xs[j]) && fate(
-            h, cfg, l, q, c, i, xs[j]) is None;
-        assert(fate(h, cfg, l, q, o, i, xs[j]) is None);
-    }
-    if news_eliciting(h, cfg, l, q, o, i) {
-        let j = choose|j: int| 0 <= j < xs.len() && #[trigger] xs[j].eliciting && names_pkt(o->Opened_p.frames[i], o->Opened_p.kind, xs[j]) && fate(
-            h, cfg, l, q, o, i, xs[j]) is None;
-        assert(fate(h, cfg, l, q, c, i, xs[j]) is None);
-    }
-    if news_eliciting(h, cfg, l, q, c, i) {
-        let j = choose|j: int| 0 <= j < xs.len() && #[trigger] xs[j].eliciting && names_pkt(o->Opened_p.frames[i], o->Opened_p.kind, xs[j]) && fate(
-            h, cfg, l, q, c, i, xs[j]) is None;
-        assert(fate(h, cfg, l, q, o, i, xs[j]) is None);
-    }
-}
-
-#[verifier::spinoff_prover]
-pub proof fn lemma_cut_like(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, i: int)
-    requires
-        o is Opened,
-        0 <= i <= n <= o->Opened_p.frames.len(),
-    ensures
-        cut_like(h, cfg, l, q, o, n, i),
-    decreases i,
-{
-    let c = cut_to(o, n);
-    lemma_cut_frames(o, n, i);
-    assert(q.push(c).drop_last() =~= q && q.push(o).drop_last() =~= q);
-    assert(time_of(h, q.push(c)) == time_of(h, q.push(o)));
-    if i > 0 {
-        lemma_cut_like(h, cfg, l, q, o, n, i - 1);
-        lemma_cut_news(h, cfg, l, q, o, n, i - 1);
-        assert forall|to: Addr| #[trigger] rtt_acked(h, cfg, l, q, c, i, to) == rtt_acked(h, cfg, l, q, o, i, to) by {
-            reveal(cut_like);
-            assert(rtt_acked(h, cfg, l, q, c, i - 1, to) == rtt_acked(h, cfg, l, q, o, i - 1, to));
-            let x = o->Opened_p.frames[i - 1];
-            if x is Ack {
-                if let Some(y) = find_pkt(pkts(h, q), o->Opened_p.kind, x->Ack_0.largest) {
-                    assert(fate(h, cfg, l, q, c, i - 1, y) == fate(h, cfg, l, q, o, i - 1, y));
-                }
-            }
-        }
-        assert forall|x: Pkt| #[trigger] fate(h, cfg, l, q, c, i, x) == fate(h, cfg, l, q, o, i, x) by {
-            reveal(cut_like);
-            assert(fate(h, cfg, l, q, c, i - 1, x) == fate(h, cfg, l, q, o, i - 1, x));
-            let to = current_path(h, cfg, l, q);
-            assert(rtt_acked(h, cfg, l, q, c, i, to) == rtt_acked(h, cfg, l, q, o, i, to));
-        }
-    }
-    reveal(cut_like);
-}
 
 // =====================================================================================================================
 // What the frames made of recovery
@@ -505,34 +408,6 @@ pub proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
     }
 }
 
-/// How often the backoff doubles the least time that `kept_cut` allows.
-pub open spec fn cut_backoff(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int) -> nat {
-    if ends_initial(h, cfg, l, q, y) { 0 } else { count_cut(h, cfg, l, q, y, n) }
-}
-
-/// The backoff that the frames left is no less than that.
-#[verifier::spinoff_prover]
-pub proof fn lemma_left_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, x: Addr)
-    requires
-        y is Opened,
-        0 <= n <= y->Opened_p.frames.len(),
-        left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
-        e.now_state().v.pto_count == pto_count(h, cfg, l, q),
-        some_early(e.now_state(), z.now_state()) ==> ends_initial(h, cfg, l, q, y),
-    ensures
-        cut_backoff(h, cfg, l, q, y, n) <= z.now_state().v.pto_count,
-        cut_backoff(h, cfg, l, q, y, n) <= e.now_state().v.pto_count,
-{
-    let c = cut_to(y, n);
-    reveal(left_by);
-    if exists|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, c, i) {
-        let i = choose|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, c, i);
-        lemma_cut_like(h, cfg, l, q, y, n, i);
-        lemma_cut_news(h, cfg, l, q, y, n, i);
-        assert(news(h, cfg, l, q, y, i));
-    }
-}
-
 /// `kept_cut` of a client at `x`, by the estimate that the frames left.
 #[verifier::spinoff_prover]
 pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, x: Addr)
@@ -545,9 +420,7 @@ pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
         0 <= n <= y->Opened_p.frames.len(),
         left_by(h, cfg, l, q, cut_to(y, n), e, z, x),
     ensures
-        kept_cut(h, cfg, l, q.push(y), n, false) == (3 * rtt_base(z.now_state().v.rtt[0], their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt)) * pow2(
-            cut_backoff(h, cfg, l, q, y, n),
-        ),
+        kept_cut(h, cfg, l, q.push(y), n, false) == 3 * rtt_base(z.now_state().v.rtt[0], their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt),
 {
     let (a, c) = (q.push(y), cut_to(y, n));
     let b = q.push(c);

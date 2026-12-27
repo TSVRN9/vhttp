@@ -34,13 +34,16 @@ straight crypto::bignum::ct_mask
 straight crypto::p256::sel_pt
 calls crypto::p256::sel_pt crypto::bignum::ct_mask 1 eq
 calls crypto::p256::scalar_mult_ct crypto::p256::sel_pt 8 eq
-calls crypto::p256::point_add_ct crypto::p256::sel_pt 2 eq
+straight crypto::p256::point_add_ct
+calls crypto::p256::scalar_mult_ct crypto::p256::point_add_ct 16 eq
+straight crypto::aes_sbox::sbox16
 straight crypto::p256::scalar_or_one
 calls crypto::p256::scalar_or_one crypto::bignum::ct_mask 1 eq
 callers crypto::p256::scalar_or_one crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh
 straight crypto::p256::ecdh_good
 callers crypto::p256::ecdh_good crypto::p256::ecdh_out
-callers crypto::p256::sel_pt crypto::p256::point_add_ct crypto::p256::scalar_mult_ct
+callers crypto::p256::sel_pt crypto::p256::scalar_mult_ct
+callers crypto::p256::point_add_ct crypto::p256::scalar_mult_ct
 callers crypto::rsa::pow_step_ct crypto::rsa::rsasp1
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
 callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n crypto::p256::scalar_or_one crypto::p256::sel_pt

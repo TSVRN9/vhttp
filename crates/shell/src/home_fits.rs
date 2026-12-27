@@ -65,9 +65,16 @@ pub open spec fn weighs_any(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
     exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i])).counts
 }
 
-/// The packets `ps`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are the probe of a PTO.
+/// One of the packets `ps` does no more than validate a path. Such a one goes even when our table of packets sent has room for no data
+/// (RFC 9000 §8.2.2), which is where a poll makes room for probes.
+pub open spec fn asks_path(ps: Seq<SpecOutPacket>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && path_probe((#[trigger] ps[i]).frames)
+}
+
+/// The packets `ps`, sent after the acts `a`, fit in the window to `x` (of those that validate a path, `asks_path`, not said: carryover
+/// mm-path-window) and in the burst limit (RFC 9002 §7.7), or are the probe of a PTO.
 pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    ||| none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
+    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || asks_path(ps)) && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
 
@@ -577,6 +584,7 @@ pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Se
         stop(r, true, o, xs, n) <= u < stop(r, true, o, xs, n + 1) <= r.steps.len(),
         r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
         ps_flight(xs[n]->Sent_ps) == sent_bytes(r, stop(r, true, o, xs, n), u + 1),
+        !asks_path(xs[n]->Sent_ps) ==> data_act(r.steps[u].act),
         n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
 {
     let ps = xs[n]->Sent_ps;
@@ -584,6 +592,10 @@ pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Se
     let k = flying(ps).len() as int;
     let p = stop(r, true, o, xs, n);
     let u = lemma_mark_flown(h, r, o, b, xs, m, n, k - 1);
+    if !asks_path(ps) {
+        let i = lemma_flying_from(ps, k - 1);
+        lemma_probe_is(ps[i]);
+    }
     let v = lemma_mark_flown(h, r, o, b, xs, m, n, 0);
     lemma_starts_flights(h, r, true, o, b, xs, m, n);
     lemma_starts_flights(h, r, true, o, b, xs, m, n + 1);
@@ -870,15 +882,17 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
             lemma_spent_weave(h, cfg, l, r, o, b, xs, m, n);
             assert(spent_by(h, cfg, l, f, r.at(p)));
             lemma_fits(r, o, p, u);
-            lemma_weave_puts(h, r, m, o, b, xs, n);
-            lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
-            assert(stayed_by(h, f, r, m, x)) by {
-                reveal(stayed_by);
+            if !asks_path(ps) {
+                lemma_weave_puts(h, r, m, o, b, xs, n);
+                lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
+                assert(stayed_by(h, f, r, m, x)) by {
+                    reveal(stayed_by);
+                }
+                lemma_window_weave(h, r, true, o, b, xs, m, n, x);
+                lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
+                reveal(windowed);
+                lemma_none_kept(h, cfg, l, f, r, p);
             }
-            lemma_window_weave(h, r, true, o, b, xs, m, n, x);
-            lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
-            reveal(windowed);
-            lemma_none_kept(h, cfg, l, f, r, p);
         } else {
             lemma_probe_let(h, r, o, b, xs, m, n, u);
         }

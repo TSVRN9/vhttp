@@ -164,14 +164,15 @@ pub proof fn lemma_life_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address.
+/// A datagram that goes past the window while no probe may go is refused, of a client that stayed at one address; but for one that validates a
+/// path, which the statement alone refuses (`critic::clauses`; carryover mm-path-window).
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, x: Addr)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] matches Act::Sent { at, ps, .. } && weighs_any(h, at as int, ps) && flight_bytes(h, cfg, ls[j], ls[j].acts.take(m), x) + ps_flight(ps)
-            > cc(h, ls[j].acts.take(m), x).cwnd,
+            > cc(h, ls[j].acts.take(m), x).cwnd && !asks_path(ps),
         probes(h, ls[j].acts.take(m)) == 0,
     ensures
         !recovery_proved(h, cfg, ls),

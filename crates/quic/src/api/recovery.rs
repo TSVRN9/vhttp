@@ -507,8 +507,23 @@ pub open spec fn send_room_spec(v: SpecRecovery, q: PathId) -> u64 {
     if v.records_total >= N_DATA {
         0
     } else {
-        min64(sub0(cwnd_gate(v, q), v.cc[q].bytes_in_flight), sub0(BURST, v.burst_sent))
+        cc_room_spec(v, q)
     }
+}
+
+/// The bytes congestion control alone lets a non-probe packet on `q` take: the gated window's room and the burst limit's.
+pub open spec fn cc_room_spec(v: SpecRecovery, q: PathId) -> u64 {
+    min64(sub0(cwnd_gate(v, q), v.cc[q].bytes_in_flight), sub0(BURST, v.burst_sent))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+//# An endpoint MUST NOT delay transmission of a
+//# packet containing a PATH_RESPONSE frame unless constrained by
+//# congestion control.
+/// What a non-probe packet on `q` is gated on: one of a path datagram (`pd`) on congestion control alone, so it may take of the
+/// records kept for probes; any other on `send_room_spec`.
+pub open spec fn gate_room(v: SpecRecovery, q: PathId, pd: bool) -> u64 {
+    if pd { cc_room_spec(v, q) } else { send_room_spec(v, q) }
 }
 
 /// Space `k` has a record in flight: counted, and not one of the backlog's unprocessed acknowledged or lost ones.
@@ -1302,7 +1317,7 @@ pub trait RecoveryApi: Sized {
     ;
 
     /// A packet of space `k` sent on `q` (`in_flight`: ack-eliciting or padded, RFC 9002 §2). P-cc: a non-probe in-flight
-    /// packet fits `send_room`; a probe needs only a free record (§7.5).
+    /// packet fits the window and the burst limit; a probe needs only a free record (§7.5).
     fn on_sent(
         &mut self,
         k: PacketKind,
@@ -1320,7 +1335,7 @@ pub trait RecoveryApi: Sized {
             size <= MAX_DATAGRAM,
             in_flight ==> old(self).view().records_total < MAX_RECORDS,
             in_flight ==> old(self).view().space_gen[sp(k)] == 0,
-            in_flight && !probe ==> size <= send_room_spec(old(self).view(), q),
+            in_flight && !probe ==> size <= cc_room_spec(old(self).view(), q),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),

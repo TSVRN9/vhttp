@@ -342,7 +342,7 @@ proof fn lemma_stays_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 pub proof fn lemma_begun_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a),
-        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d),
+        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -401,14 +401,25 @@ proof fn lemma_no_level(ev: Seq<SpecTlsEvent>, e: Seq<SpecTlsEvent>)
 
 /// No CRYPTO data is owed at a level whose keys are gone, or at which TLS wrote nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_crypto_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
+proof fn lemma_crypto_unowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, o: nat)
     requires
         !(k is OneRtt) ==> discarded(h, cfg, l, a, k),
         tls_messages(tls(h, cfg, l, a).1, Level::OneRtt).len() == 0,
     ensures
+        !owes_crypto(h, cfg, l, a, k, o),
+{
+    hide(discarded);
+    hide(tls);
+    hide(carried_by);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_crypto_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
+    requires
+        !owes_crypto(h, cfg, l, a, k, o),
+    ensures
         !debt(h, cfg, l, a, until, Duty::Crypto(k, o)),
 {
-    assert(!owes_crypto(h, cfg, l, a, k, o));
 }
 
 /// ... and no probe.
@@ -448,6 +459,7 @@ proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
             if !(k is OneRtt) {
                 lemma_keys_gone(h, cfg, l, a, k);
             }
+            lemma_crypto_unowed(h, cfg, l, a, k, o);
             lemma_crypto_none(h, cfg, l, a, until, k, o);
         },
         Duty::Probe(k, n) => {
@@ -488,6 +500,7 @@ proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 proof fn lemma_challenge_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, x: Addr)
     requires
         hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a),
+        !owes_wide(h, cfg, l, a, x),
     ensures
         !debt(h, cfg, l, a, until, Duty::Challenge(x)),
 {

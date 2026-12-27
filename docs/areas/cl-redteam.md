@@ -7,7 +7,7 @@ What was asked of each clause of `crates/shell/src/master.rs`: which lawful serv
 | MM-164 64 Initials from forged addresses excuse refusing everyone else | too weak | `crowded` asks that all but 8 of those in the way were `shown` | `critic::begun::lemma_crowded_by_strangers_rejects`, `lemma_one_initial_rejects` |
 | MM-165 no idle timeout, or an endless one | too weak | `params_ok`: at most `idle_most()`, ten minutes | `critic::begun::lemma_never_idle_rejects` |
 | MM-166 the bytes of connections that have ended | too weak | `held_for`: no more connections counted than lives not over | `critic::peak::lemma_bytes_of_the_dead_rejects` |
-| MM-170 the idle wake without the PTO's backoff | too strict | `idle_at(.., true)` | `lemma_idle_without_backoff_rejects` |
+| MM-170 the idle wake without the PTO's backoff | withdrawn: the server was at fault (row mm-idle-endless) | `idle_at(.., true)` | `lemma_idle_with_backoff_rejects` |
 | MM-171 a handshake past its deadline is never given up | too weak | `woken_by`: no wait begins with one | `critic::slept::lemma_kept_past_deadline_rejects` |
 | MM-172 connections closed for a refused ClientHello from forged addresses excuse refusing everyone else | too weak | `tls_over`: TLS answered `Complete` | `critic::begun::lemma_one_initial_rejects` |
 | MM-101 a piece owed for each few bytes of credit | too strict | `able`: `kept_back` (cl-owes3's form of `dripping`, joined at the merge) | `critic::held::lemma_short_pieces_owed_rejects`; the breach: `lemma_few_pieces_rejects`, `lemma_long_piece_kept_rejects`, `critic::held_bytes::lemma_waits_for_nothing_rejects` |

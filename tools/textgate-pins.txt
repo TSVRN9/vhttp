@@ -64,6 +64,7 @@ ask crates/crypto/src/hkdf.rs vec
 attr crates/crypto/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 attr crates/crypto/src/lib.rs # [ cfg ( not ( target_pointer_width = "64" ) ) ]
 mod crates/crypto/src/lib.rs pub aes ;
+mod crates/crypto/src/lib.rs aes_sbox ;
 mod crates/crypto/src/lib.rs bignum ;
 mod crates/crypto/src/lib.rs pub bytes ;
 mod crates/crypto/src/lib.rs pub(..) ct ;
@@ -89,14 +90,14 @@ mod crates/crypto/src/p256_group/mod.rs torsion ;
 mod crates/crypto/src/p256_group/mod.rs torsion_cert ;
 mod crates/crypto/src/p256_group/mod.rs poly ;
 mod crates/crypto/src/p256_group/mod.rs red ;
-mod crates/crypto/src/p256_group/mod.rs rcb ;
+mod crates/crypto/src/p256_group/mod.rs pub(..) rcb ;
 mod crates/crypto/src/p256_group/mod.rs grid_small ;
 mod crates/crypto/src/p256_group/mod.rs assoc_id ;
 mod crates/crypto/src/p256_group/mod.rs grid_assoc_a ;
 mod crates/crypto/src/p256_group/mod.rs grid_assoc_b ;
 mod crates/crypto/src/p256_group/mod.rs grid_assoc_c ;
 mod crates/crypto/src/p256_group/mod.rs grid_assoc_d ;
-mod crates/crypto/src/p256_group/mod.rs group ;
+mod crates/crypto/src/p256_group/mod.rs pub(..) group ;
 mod crates/crypto/src/p256_group/mod.rs order ;
 mod crates/crypto/src/p256_group/mod.rs chain ;
 ask crates/crypto/src/rsa.rs vec
@@ -1321,6 +1322,7 @@ mod crates/shell/src/critic/mod.rs pub closes_lawful ;
 mod crates/shell/src/critic/mod.rs pub conns ;
 mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub cut ;
+mod crates/shell/src/critic/mod.rs pub cut_short ;
 mod crates/shell/src/critic/mod.rs pub decided ;
 mod crates/shell/src/critic/mod.rs pub debt ;
 mod crates/shell/src/critic/mod.rs pub drops ;

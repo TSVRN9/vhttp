@@ -174,7 +174,7 @@ pub open spec fn gone_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 //# To avoid excessively small idle timeout periods, endpoints MUST
 //# increase the idle timeout period to be at least three times the
 //# current Probe Timeout (PTO).
-/// `timed_out_at`, to the microsecond: the idle timeout is `idle_end`, three probe timeouts with their backoff at least.
+/// `timed_out_at`, to the microsecond: the idle timeout is `idle_end`, three probe timeouts at least.
 pub open spec fn waited_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
     let b = a.take(n);
     let t = time_of(h, b);
@@ -211,7 +211,7 @@ pub open spec fn spoke_last(a: Seq<Act>, s: int) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
-/// The connection was over once it had done `n` of the acts `a`, and from then on it was kept for three times its PTO, backoff and all. The
+/// The connection was over once it had done `n` of the acts `a`, and from then on it was kept for three times its PTO. The
 /// first CONNECTION_CLOSE, if it went out later, went at that same time, unless the limit of §8.1 held it back.
 pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
     &&& 0 <= n <= a.len() && !works_on(a, n)

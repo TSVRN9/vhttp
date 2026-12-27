@@ -724,7 +724,7 @@ impl Connection {
             old(bud).n() >= c_owed(),
             old(self).wf(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 160,
+            final(bud).asked() <= old(bud).asked() + 640,
             old(bud).n() - final(bud).n() <= c_owed(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1683,7 +1683,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 640,
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
@@ -1722,7 +1722,7 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
-            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,
+            final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 640,
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
@@ -1766,7 +1766,7 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
-            final(bud).asked() <= old(bud).asked() + 160,
+            final(bud).asked() <= old(bud).asked() + 640,
             old(bud).n() - final(bud).n() <= c_path_walk() * (1 + c_rw_path()),
             final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
