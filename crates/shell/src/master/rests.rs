@@ -100,7 +100,8 @@ pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool 
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
 /// of `timer_at`.
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
-/// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
+/// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
+/// while none of it is out (`crypto_out`), that all of it was sent.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
@@ -175,11 +176,17 @@ pub open spec fn crypto_out(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
         && data.len() > 0) && !is_acked(a, k, frames_out(h, a)[i].pn) && !is_lost(a, k, frames_out(h, a)[i].pn)
 }
 
-/// A probe of the handshake's packets, or their CRYPTO data while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// Some packet of `k` sent carried byte `o` of its CRYPTO data.
+pub open spec fn crypto_sent(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, o: nat) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).k == k && (frames_out(h, a)[i].f matches SpecFrame::Crypto { offset, data }
+        && offset <= o < offset + data.len())
+}
+
+/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent or while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
 /// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
 /// packets.
 pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, _) && !(k is OneRtt) && !crypto_out(h, a, k))
+    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o)))
     &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
     &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
 }
