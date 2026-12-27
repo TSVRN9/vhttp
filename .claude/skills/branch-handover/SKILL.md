@@ -100,3 +100,5 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   sends nothing twice, and `handshake` returns with its Finished unsent: send that first, or a datagram the test has the server drop takes it along, and the server looks at fault.
 - A constant of a lower crate that you change (quic's MAX_PATHS) reaches every crate above it: run `scripts/quick.sh shell` before the push, not only the crate you edited. cl-interop pushed the constant with quic proved whole, and shell was red for
   eight commits, until its seed run. `cargo test` and the cheap gates were green all the while.
+- A branch whose area changes a definition of the statement merges `phase-srv-int` while it still can: cl-paths grew 84 files on its own `current_path` while cl-falsify landed another, and
+  none of it could be landed after (row mm-int-path). Before you close a row of a branch that is not landed, check that the lemma and the row exist on `phase-srv-int` at all.
