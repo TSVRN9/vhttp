@@ -15,10 +15,6 @@ const RSA_CERT: &[u8] = include_bytes!("data/rsa-cert.pem");
 const RSA_NOSAN: &[u8] = include_bytes!("data/rsa-nosan-cert.pem");
 const RSA_KEY: &[u8] = include_bytes!("data/rsa-key.pem");
 
-/// The one freed block that holds RSA's d after its checks: an integer of theirs (`load::big`, `load::fixw`), as are all
-/// that hold p and q, which TRUSTED.md lists as not zeroised (row sc-wipe-rsa-ints).
-const RSA_D: usize = 1;
-
 thread_local! {
     /// 16 octets of each secret (P-256 d; RSA d, p, q), and the freed blocks that held one.
     static NEEDLES: Cell<[[u8; 16]; 4]> = const { Cell::new([[0; 16]; 4]) };
@@ -103,7 +99,7 @@ fn a_start_frees_no_key() {
     // the scan sees what it looks for: the configuration holds the key, in one buffer (P-256) or three (RSA)
     assert_eq!(dropped(r.unwrap_or_else(|_| panic!("refused"))), [1, 0, 0, 0]);
     let (r, n) = run(RSA_CERT, RSA_KEY);
-    assert_eq!(n[1], RSA_D, "RSA");
+    assert_eq!(n, [0; 4], "RSA");
     assert_eq!(dropped(r.unwrap_or_else(|_| panic!("refused"))), [0, 1, 1, 1]);
 }
 
@@ -132,7 +128,6 @@ fn a_refusal_frees_no_key() {
     for (name, cert, key, want) in cases {
         let (r, n) = run(cert, key);
         assert!(r.as_ref().is_err_and(want), "{name}: another answer");
-        assert_eq!(n[0], 0, "{name}: a freed block holds a part of the key");
-        assert!(n[1] <= RSA_D, "{name}: {} freed blocks hold a part of d", n[1]);
+        assert_eq!(n, [0; 4], "{name}: a freed block holds a part of the key");
     }
 }

@@ -18,7 +18,7 @@ use vstd::arithmetic::power::*;
 use vstd::arithmetic::power2::*;
 #[cfg(verus_keep_ghost)]
 use byteq::live::within;
-use byteq::live::{free, Live};
+use byteq::live::Live;
 use vstd::prelude::*;
 
 verus! {
@@ -165,7 +165,7 @@ pub open spec fn c_congruent(lx: nat, ly: nat, lk: nat, lm: nat) -> nat {
     c_mul(lx, ly) + c_mul(lk, lm) + c_add(lx + ly, lk) + c_add(lk + lm, 1) + c_eqv(
         max_n(lx + ly, lk) + 1,
         max_n(lk + lm, 1) + 1,
-    )
+    ) + (lx + ly) + (lk + lm) + (max_n(lx + ly, lk) + 1) + (max_n(lk + lm, 1) + 1)
 }
 
 /// `rsa_arith_ok`'s length guard: n of 256 to 512 octets, e, d, p and q no longer than n, kp and kq at most 1024.
@@ -178,7 +178,7 @@ pub open spec fn c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp
     if !rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
         0
     } else {
-        c_mul(lp, lq) + c_rsa_cmp(ln, le, ld, lp, lq) + c_congruent(le, ld, lkp, lp) + c_congruent(le, ld, lkq, lq)
+        c_mul(lp, lq) + c_rsa_cmp(ln, le, ld, lp, lq) + c_congruent(le, ld, lkp, lp) + c_congruent(le, ld, lkq, lq) + (lp + lq)
     }
 }
 
@@ -209,6 +209,8 @@ proof fn lemma_c_congruent(lx: nat, ly: nat, lk: nat, lm: nat)
 proof fn lemma_c_rsa_cmp(ln: nat, le: nat, ld: nat, lp: nat, lq: nat)
     ensures
         c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * (ln + le + ld + lp + lq) + 15,
+        // with the wipe of p q beside it
+        c_rsa_cmp(ln, le, ld, lp, lq) + lp + lq <= 25 * (ln + le + ld + lp + lq) + 15,
 {
     lemma_c_eqv(ln, lp + lq);
     lemma_c_eqv(lp, lq);
@@ -252,6 +254,19 @@ proof fn lemma_c_congruent_le(lx: nat, ly: nat, lk: nat, lm: nat, l: nat)
     lemma_mul_is_associative(16, s as int, s as int);
 }
 
+/// The p q product of `rsa_arith_ok`, against the sum `l` of the lengths.
+proof fn lemma_c_mul_le(lp: nat, lq: nat, l: nat)
+    requires
+        lp + lq + 1 <= l,
+        lq + 1 <= l,
+    ensures
+        c_mul(lp, lq) <= 8 * (l * l),
+{
+    lemma_c_mul(lp, lq);
+    lemma_mul_le2(lp + lq + 1, lq + 1, l, l);
+    lemma_mul_is_associative(8, (lp + lq + 1) as int, (lq + 1) as int);
+}
+
 /// `rsa_arith_ok`'s shape: quadratic in the total length L of its seven inputs, at most 64 L^2.
 pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp: nat, lkq: nat)
     ensures
@@ -263,12 +278,9 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
     lemma_mul_is_associative(64, l as int, l as int);
     if rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
         // each part in its own query: the nonlinear facts of one stay out of the others'
-        assert(c_mul(lp, lq) <= 8 * ll) by {
-            lemma_c_mul(lp, lq);
-            lemma_mul_le2(lp + lq + 1, lq + 1, l, l);
-            lemma_mul_is_associative(8, (lp + lq + 1) as int, (lq + 1) as int);
-        }
-        assert(c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * l + 15) by {
+        assert(rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) ==> lp + lq + 1 <= l && lq + 1 <= l);
+        lemma_c_mul_le(lp, lq, l);
+        assert(c_rsa_cmp(ln, le, ld, lp, lq) + lp + lq <= 25 * l + 15) by {
             lemma_c_rsa_cmp(ln, le, ld, lp, lq);
         }
         lemma_c_congruent_le(le, ld, lkp, lp, l);
@@ -277,7 +289,7 @@ pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, l
             l,
             ll,
             c_mul(lp, lq),
-            c_rsa_cmp(ln, le, ld, lp, lq),
+            c_rsa_cmp(ln, le, ld, lp, lq) + lp + lq,
             c_congruent(le, ld, lkp, lp),
             c_congruent(le, ld, lkq, lq),
         );
@@ -317,11 +329,11 @@ fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8], Tracked(lv): Tracked<&mut L
         assert(kk * (mm - 1) == kk * mm - kk) by (nonlinear_arith);
     }
     let (v, Ghost(w5)) = eqv(lhs.as_slice(), rhs.as_slice(), Tracked(lv));
-    free(xy, Tracked(lv));
-    free(km, Tracked(lv));
-    free(lhs, Tracked(lv));
-    free(rhs, Tracked(lv));
-    (v, Ghost(w1 + w2 + w3 + w4 + w5))
+    let Ghost(z1) = drop_wiped(xy, Tracked(lv));
+    let Ghost(z2) = drop_wiped(km, Tracked(lv));
+    let Ghost(z3) = drop_wiped(lhs, Tracked(lv));
+    let Ghost(z4) = drop_wiped(rhs, Tracked(lv));
+    (v, Ghost(w1 + w2 + w3 + w4 + w5 + z1 + z2 + z3 + z4))
 }
 
 /// `rsa_arith`, exactly. Constant time in d, p, q, kp and kq (a CT root, tools/ct-driver/manifest-parsers.txt): it
@@ -372,8 +384,8 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     let (cq, Ghost(w11)) = congruent(e, d, kq, q, Tracked(lv));
     proof { assert(within(*old(lv), *lv, p@.len() + q@.len(), 14_100nat)); }
     let cong = cp & cq;
-    free(pq, Tracked(lv));
-    (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
+    let Ghost(z0) = drop_wiped(pq, Tracked(lv));
+    (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + z0))
 }
 
 } // verus!

@@ -209,9 +209,9 @@ pub open spec fn c_pad_be(bl: nat, len: nat) -> nat {
     len + if bl >= len { len } else { bl }
 }
 
-/// `limbs_to_be_n`: the 8 nl fill, nl limbs, the k fill and its copy.
+/// `limbs_to_be_n`: the 8 nl fill, nl limbs, the k fill, its copy and the wipe of the 8 nl octets.
 pub open spec fn c_limbs_to_be_n(nl: nat, k: nat) -> nat {
-    9 * nl + 2 * k
+    17 * nl + 2 * k
 }
 
 pub proof fn lemma_cost_step(i: nat, c: nat)
@@ -1150,6 +1150,9 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: (Vec<u8>,
         lemma_i2osp_os2ip(r@);
         work = work + k as nat + wc;
     }
+    // out holds the whole value: zeroed before it is freed.
+    let Ghost(ww) = byteq::wipe::wipe_prefix(&mut out, total);
+    proof { work = work + ww; }
     (r, Ghost(work))
 }
 

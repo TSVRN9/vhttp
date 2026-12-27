@@ -1128,7 +1128,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             work_due(g.q.view()) ==> z.backlog.items().contains(c as u32),
             quictls::api::hs_open(g.q.view()) ==> z.timers.view().contains_key(c as u32) && z.timers.view()[c as u32]
                 <= g.q.view().v_conn_spec().v_hs_dl_spec(),
-            z.slots == o.slots,
+            z.slots@ == o.slots@,
             z.free == o.free,
             z.route == o.route,
             z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
@@ -1229,7 +1229,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             forall|d: ConnId|
                 d < MAX_CONNS ==> (#[trigger] z.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || d == c as u64)),
             z.hs as int == o.hs as int - (if g.hshake { 1int } else { 0int }),
-            z.slots == o.slots,
+            z.slots@ == o.slots@,
             z.backlog == o.backlog,
             z.cfg == o.cfg && z.names == o.names && z.stop == o.stop && z.rst == o.rst && z.tp == o.tp && z.adm == o.adm,
         ensures
@@ -1273,7 +1273,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 d < MAX_CONNS ==> (#[trigger] final(self).free.items().contains(d as u32) <==> (!base0.slots.contains_key(d)
                 || d == c as u64)),
             final(self).hs as int == old(self).hs as int - (if g.hshake { 1int } else { 0int }),
-            final(self).slots == old(self).slots,
+            final(self).slots@ == old(self).slots@,
             final(self).backlog == old(self).backlog,
             final(self).v == old(self).v,
             final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).rst == old(self).rst && final(self).tp == old(self).tp && final(self).adm == old(self).adm,

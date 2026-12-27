@@ -210,7 +210,7 @@ pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
     assert(c_pad_be(nb, 8 * nl) <= 16 * nl);
     assert(c_pad_be(db, k) <= 2 * k);
     assert(c_pad_be(em_len, 8 * nl) <= 16 * nl);
-    assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 9 * nl + 3 * k);
+    assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 17 * nl + 3 * k + 16 * nl);
     lemma_c_sha256_le(ml);
     assert(c_sha256(36) == 172 && c_sha256(72) == 273) by (compute);
     let blocks = (((em_len - 33) as nat + 31) / 32) as nat;
@@ -701,13 +701,13 @@ pub open spec fn c_mod_pow(k: nat, nl: nat) -> nat {
 }
 
 /// `rsasp1(n, d, em, k)` at nl = (k + 7) / 8: the three pads, the two limb loads, mp, the products and R^2 mod n, the
-/// exponent loop, the output and the wipe of d's padded copy, k octets (`lemma_c_rsasp1_cubic`: O(k nl^2 + |n| + |d| + |em|)).
+/// exponent loop, the output and the wipes of d's padded copy (k octets) and n's and em's (8 nl each) (`lemma_c_rsasp1_cubic`: O(k nl^2 + |n| + |d| + |em|)).
 pub open spec fn c_rsasp1(nb: nat, db: nat, eb: nat, k: nat) -> nat {
     let nl = (k + 7) / 8;
     c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4 * c_mont_mul(nl) + c_pow2_mod(
         nl,
         128 * nl,
-    ) + c_mod_pow(k, nl) + c_limbs_to_be_n(nl, k) + k
+    ) + c_mod_pow(k, nl) + c_limbs_to_be_n(nl, k) + k + 16 * nl
 }
 
 /// The shape of `c_rsasp1`: cubic in the modulus (k octets, nl = (k + 7) / 8 <= k limbs), linear in the inputs.
@@ -758,13 +758,13 @@ pub proof fn lemma_c_rsasp1_cubic(nb: nat, db: nat, eb: nat, k: nat)
     assert(c_pad_be(nb, 8 * nl) <= 8 * nl + nb);
     assert(c_pad_be(db, k) <= k + db);
     assert(c_pad_be(eb, 8 * nl) <= 8 * nl + eb);
-    assert(c_limbs_to_be_n(nl, k) == 9 * nl + 2 * k);
+    assert(c_limbs_to_be_n(nl, k) == 17 * nl + 2 * k);
     assert(1400 * k * k * k == 1400 * k3) by (nonlinear_arith)
         requires
             k3 == k * k * k,
     ;
     assert(c_rsasp1(nb, db, eb, k) == c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4
-        * mm + p2 + mp + c_limbs_to_be_n(nl, k) + k);
+        * mm + p2 + mp + c_limbs_to_be_n(nl, k) + k + 16 * nl);
 }
 
 proof fn lemma_prefix_step(hi: int, p: int)
@@ -1002,11 +1002,14 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
         lemma_pow_increases(256, k as nat, (8 * nl) as nat);
         lemma_wp_256(nl as nat);
     }
-    let (n_be, Ghost(w1)) = pad_be(n, 8 * nl);
+    let (mut n_be, Ghost(w1)) = pad_be(n, 8 * nl);
     let (mut d_be, Ghost(w2)) = pad_be(d, k);
-    let (em_be, Ghost(w3)) = pad_be(em, 8 * nl);
+    let (mut em_be, Ghost(w3)) = pad_be(em, 8 * nl);
     let (m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
     let (a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
+    // the padded copies go zeroed: the loader's primality checks give a secret prime for n (row sc-wipe-rsa-ints)
+    let Ghost(wn) = wipe_prefix(&mut n_be, 8 * nl);
+    let Ghost(we) = wipe_prefix(&mut em_be, 8 * nl);
     let ghost nn = nl as nat;
     let ghost mm = limbs(m@, nn);
     let ghost aa = os2ip(em@) as int;
@@ -1049,7 +1052,7 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
         lemma_pow_mod_noop(aa, dd, mm);
     }
     let (out, Ghost(w13)) = limbs_to_be_n(&s, nl, k);
-    (out, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13 + wz))
+    (out, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13 + wz + wn + we))
 }
 
 } // verus!

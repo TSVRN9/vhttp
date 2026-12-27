@@ -1652,9 +1652,9 @@ pub open spec fn shape(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>) -> P
     PrattShape { q: q_lens(ns), a: a_lens(ns), r: r_lens(fs), c: c_lens(fs), nf }
 }
 
-/// `modpow_is_one(q, e, a)`: rsasp1 at k = |q|, then the test of its k octets.
+/// `modpow_is_one(q, e, a)`: rsasp1 at k = |q|, then the test of its k octets and their wipe.
 pub open spec fn c_modpow_is_one(lq: nat, le: nat, la: nat) -> nat {
-    c_rsasp1(lq, le, la, lq) + c_is_one(lq)
+    c_rsasp1(lq, le, la, lq) + c_is_one(lq) + lq
 }
 
 /// `listed_in(ns, upto, x)`: one comparison per node of `ns[..upto]`, at its q's length.
@@ -1673,13 +1673,13 @@ pub open spec fn c_factor_cheap_x(ql: Seq<nat>, i: nat, lq: nat, lqm1: nat, lr: 
     if lr > lq || lc > lq {
         0
     } else {
-        c_lt(lr, 1) + c_mul(lc, lr) + c_eqv(lc + lr, lqm1) + c_eqv(lr, 1) + c_listed_in(ql, i, lr)
+        c_lt(lr, 1) + c_mul(lc, lr) + c_eqv(lc + lr, lqm1) + c_eqv(lr, 1) + c_listed_in(ql, i, lr) + (lc + lr)
     }
 }
 
 /// One factor of `prod_eq` at width w: its power, the power's zero test, the product.
 pub open spec fn c_prod_step(lr: nat, w: nat) -> nat {
-    1 + crate::load::fixw::c_pow_w(lr, w) + w + crate::load::fixw::c_mul_w(w, w)
+    1 + crate::load::fixw::c_pow_w(lr, w) + w + crate::load::fixw::c_mul_w(w, w) + 2 * w
 }
 
 /// The factors `f0..k` of `prod_eq`.
@@ -1695,7 +1695,7 @@ pub open spec fn c_prod_loop(rl: Seq<nat>, w: nat, f0: nat, k: nat) -> nat
 
 /// `prod_eq(fs, f0, f1, t)` at w = |t|: 1 padded, the factors, t's zero test, the comparison.
 pub open spec fn c_prod_eq(rl: Seq<nat>, w: nat, f0: nat, f1: nat) -> nat {
-    c_pad(1, w) + c_prod_loop(rl, w, f0, f1) + w + c_eqv(w, w)
+    c_pad(1, w) + c_prod_loop(rl, w, f0, f1) + w + c_eqv(w, w) + w
 }
 
 /// `basic_q(q)`: the comparison with 3, 3 padded to |q|, the select.
@@ -1705,7 +1705,7 @@ pub open spec fn c_basic_q(lq: nat) -> nat {
 
 /// Factor k of `lucas_factors` for node i: its cheap clauses, the zero cofactor and the select, its Lucas power.
 pub open spec fn c_lucas_step(s: PrattShape, i: nat, k: int, lq: nat, lqm1: nat, la: nat) -> nat {
-    1 + c_factor_cheap_x(s.q, i, lq, lqm1, s.r[k], s.c[k]) + s.c[k] + c_sel(s.c[k]) + c_modpow_is_one(lq, s.c[k], la)
+    1 + c_factor_cheap_x(s.q, i, lq, lqm1, s.r[k], s.c[k]) + s.c[k] + c_sel(s.c[k]) + c_modpow_is_one(lq, s.c[k], la) + s.c[k]
 }
 
 /// The factors `f0..k` of `lucas_factors`.
@@ -1725,7 +1725,7 @@ pub open spec fn lens_fit(rl: Seq<nat>, cl: Seq<nat>, ql: nat, f0: nat, f1: nat)
 }
 
 /// `check_node(.., i)`: nothing past q's and a's length guard, the length scan, then the arithmetic: q's
-/// normalization, q - 1, the factors' Lucas powers, the product and the Fermat power.
+/// normalization, q - 1, the factors' Lucas powers, the product and the Fermat power, and the wipe of the first two.
 pub open spec fn c_check_node(s: PrattShape, i: int) -> nat {
     let lq = s.q[i];
     let la = s.a[i];
@@ -1741,7 +1741,7 @@ pub open spec fn c_check_node(s: PrattShape, i: int) -> nat {
             lq,
             f0,
             f1,
-        ) + c_modpow_is_one(lq, lq, la)
+        ) + c_modpow_is_one(lq, lq, la) + 2 * lq
     }
 }
 
@@ -1797,10 +1797,10 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8], Tracked(lv): Tracked<&mut Live>) 
     }
     let (o, Ghost(w2)) = is_one(s.as_slice());
     proof {
-        assert(w1 + w2 == c_modpow_is_one(q@.len(), e@.len(), a@.len()));
+        assert(w1 + w2 + k == c_modpow_is_one(q@.len(), e@.len(), a@.len()));
     }
-    free(s, Tracked(lv));
-    (o, Ghost(w1 + w2))
+    let Ghost(z) = drop_wiped(s, Tracked(lv));
+    (o, Ghost(w1 + w2 + z))
 }
 
 /// Some node of `ns[..upto]` has prime `x`.
@@ -1918,9 +1918,9 @@ fn factor_cheap_x(
     let (cof, Ghost(w3)) = eqv(cr.as_slice(), qm1, Tracked(lv));
     let (r2, Ghost(w4)) = eqv(f.r.as_slice(), &two, Tracked(lv));
     let (rl, Ghost(w5)) = listed_in(ns, i, f.r.as_slice(), Ghost(z), Tracked(lv));
-    free(cr, Tracked(lv));
+    let Ghost(z6) = drop_wiped(cr, Tracked(lv));
     let src = r2 | rl;
-    (e_ok & r_big & cof & src, Ghost(w1 + w2 + w3 + w4 + w5))
+    (e_ok & r_big & cof & src, Ghost(w1 + w2 + w3 + w4 + w5 + z6))
 }
 
 /// One factor's step of `prod_eq`: from the product P so far (or zero, or past 256^w, flagged) to P r^e.
@@ -2058,8 +2058,8 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(lv): Tracked<&
             );
             assert((k + 1 - f0) as nat == i + 1);
         }
-        free(pw, Tracked(lv));
-        free(acc, Tracked(lv));
+        let Ghost(z1) = drop_wiped(pw, Tracked(lv));
+        let Ghost(z2) = drop_wiped(acc, Tracked(lv));
         acc = m;
         ov = ov | pov | mov;
         z = z | zp;
@@ -2071,7 +2071,7 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(lv): Tracked<&
                 f0 as nat,
                 k as nat,
             ) + c_prod_step(f.r@.len(), w as nat));
-            work = work + 1 + w1 + w2 + w3;
+            work = work + 1 + w1 + w2 + w3 + z1 + z2;
         }
         k += 1;
     }
@@ -2085,8 +2085,8 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(lv): Tracked<&
         lemma_os2ip_bound(t@);
         lemma_prod_end(prod_pre(fsn, fsn.len()), os2ip(t@), p, z, ov, os2ip(acc@) as int, tz, eq);
     }
-    free(acc, Tracked(lv));
-    ((z & tz) | (!z & !ov & eq), Ghost(work + w4 + w5))
+    let Ghost(z3) = drop_wiped(acc, Tracked(lv));
+    ((z & tz) | (!z & !ov & eq), Ghost(work + w4 + w5 + z3))
 }
 
 proof fn lemma_cof_lt(c: int, r: int, q: int)
@@ -2210,14 +2210,14 @@ fn lucas_one(
     proof {
         assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
         // the zeroed cofactor: |c| units
-        assert(1 + w1 + f.c@.len() + w2 + w3 == c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
+        assert(1 + w1 + f.c@.len() + w2 + w3 + f.c@.len() == c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
         if !(cheap && !one) {
             assert(!factor_ok(qs@, a@, prev, fview(fs@)[k as int]));
         }
     }
     free(z0, Tracked(lv));
-    free(cs, Tracked(lv));
-    (cheap & !one, Ghost(1 + w1 + f.c.len() as nat + w2 + w3))
+    let Ghost(z4) = drop_wiped(cs, Tracked(lv));
+    (cheap & !one, Ghost(1 + w1 + f.c.len() as nat + w2 + w3 + z4))
 }
 
 /// Every factor of `fs[f0..f1]` meets `factor_ok` against the first `i` nodes, each computed (its Lucas power on a
@@ -2452,9 +2452,9 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize, Ghost(z):
             lemma_lu_view(nv, prev, qs@, a@, fview(fs@), f0 as int, f1 as int, lu);
         }
     }
-    free(qs, Tracked(lv));
-    free(qm1, Tracked(lv));
-    (basic & lu & pe & fermat, Ghost(w0 + w1 + w2 + w3 + w4 + w5))
+    let Ghost(z1) = drop_wiped(qs, Tracked(lv));
+    let Ghost(z2) = drop_wiped(qm1, Tracked(lv));
+    (basic & lu & pe & fermat, Ghost(w0 + w1 + w2 + w3 + w4 + w5 + z1 + z2))
 }
 
 /// The first `i` nodes check.
@@ -2830,7 +2830,7 @@ proof fn lemma_node_arith(f: nat, a: nat, q2: nat, l: nat, lu: nat, pl: nat, m: 
         1 <= q2,
         lu <= f * (a + 120 * q2 + l),
         pl <= f * (5240 * q2),
-        m <= a + 4 * q2,
+        m <= a + 9 * q2,
         rest <= f + 37 * q2,
     ensures
         lu + pl + m + rest <= (1 + f) * (a + 5400 * q2) + f * l,
@@ -2840,7 +2840,7 @@ proof fn lemma_node_arith(f: nat, a: nat, q2: nat, l: nat, lu: nat, pl: nat, m: 
             1 <= q2,
             0 <= f,
     ;
-    assert(f * (a + 120 * q2 + l) + f * (5240 * q2) + f + 41 * q2 + a <= (1 + f) * (a + 5400 * q2) + f * l)
+    assert(f * (a + 120 * q2 + l) + f * (5240 * q2) + f + 46 * q2 + a <= (1 + f) * (a + 5400 * q2) + f * l)
         by (nonlinear_arith)
         requires
             f <= f * q2,
@@ -2886,7 +2886,8 @@ pub proof fn lemma_c_check_node(s: PrattShape, i: int)
             lemma_c_rsasp1_cubic(lq, lq, la, lq);
             lemma_c_eqv(lq, lq);
             lemma_c_eqv(lq, 1);
-            let rest = f + c_basic_q(lq) + c_sub1(lq) + c_pad(1, lq) + lq + c_eqv(lq, lq);
+            // with the wipes of the product, of q and of q - 1
+            let rest = f + c_basic_q(lq) + c_sub1(lq) + c_pad(1, lq) + lq + c_eqv(lq, lq) + 3 * lq;
             lemma_node_arith(
                 f,
                 a,

@@ -6,7 +6,7 @@
 use crate::load::big::*;
 #[cfg(verus_keep_ghost)]
 use byteq::live::within;
-use byteq::live::{copy, free, Live};
+use byteq::live::{copy, Live};
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
@@ -19,14 +19,15 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `mul_w(x, y)` at w = |x|: the product, the zero test of its top |y| octets, the copy of its low w.
+/// `mul_w(x, y)` at w = |x|: the product, the zero test of its top |y| octets, the copy of its low w, the product
+/// wiped.
 pub open spec fn c_mul_w(w: nat, ly: nat) -> nat {
-    c_mul(w, ly) + ly + w
+    c_mul(w, ly) + ly + w + (w + ly)
 }
 
-/// One exponent bit of `pow_w`: a square, a multiply by r, a select.
+/// One exponent bit of `pow_w`: a square, a multiply by r, a select, the square, the product and the old value wiped.
 pub open spec fn c_pow_bit(lr: nat, w: nat) -> nat {
-    1 + c_mul_w(w, w) + c_mul_w(w, lr) + c_sel(w)
+    1 + c_mul_w(w, w) + c_mul_w(w, lr) + c_sel(w) + 3 * w
 }
 
 /// `pow_w(r, e, w)`: 1 padded to w octets, then 16 bits (`lemma_c_pow_w`: O(16 w (w + |r|))).
@@ -91,11 +92,14 @@ pub fn mul_w(x: &[u8], y: &[u8], Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8
                     p > 0,
             ;
         } else {
-            assert(h * p == 0);
+            assert(h * p == 0) by (nonlinear_arith)
+                requires
+                    h == 0,
+            ;
         }
     }
-    free(m, Tracked(lv));
-    (out, !hz, Ghost(w1 + w2 + w as nat))
+    let Ghost(z) = drop_wiped(m, Tracked(lv));
+    (out, !hz, Ghost(w1 + w2 + w as nat + z))
 }
 
 /// npow(0, e) is 0 or 1.
@@ -314,14 +318,14 @@ pub fn pow_w(r: &[u8], e: u16, w: usize, Tracked(lv): Tracked<&mut Live>) -> (o:
             assert((ev >> b) as nat == 2 * ((ev >> ((b + 1) as u32)) as nat) + (if bit { 1nat } else { 0nat }));
         }
         let (acc2, Ghost(w3)) = sel(bit, m.as_slice(), sq.as_slice(), Tracked(lv));
-        free(sq, Tracked(lv));
-        free(m, Tracked(lv));
-        free(acc, Tracked(lv));
+        let Ghost(z1) = drop_wiped(sq, Tracked(lv));
+        let Ghost(z2) = drop_wiped(m, Tracked(lv));
+        let Ghost(z3) = drop_wiped(acc, Tracked(lv));
         acc = acc2;
         ov = ov | o1 | (bit & o2);
         proof {
             lemma_cost_step((15 - b) as nat, kb);
-            work = work + 1 + w1 + w2 + w3;
+            work = work + 1 + w1 + w2 + w3 + z1 + z2 + z3;
         }
     }
     proof {
