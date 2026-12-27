@@ -106,10 +106,25 @@ Closed: **O2** (`tokens_ok`: cl-quicens2 took out the clause on two IDs with one
 meet both, in `accounts_proved`: `retry_sent` looks the ID up in the table (`lifted::lemma_lift_apart_id`), and a turn takes one datagram, so
 no other Retry and no connection comes of the Retry's turn (`once::lemma_lift_once`).
 
+Closed since (cl-witness4): **O1**. `this_turns` takes a datagram of the birth turn before the first clock read
+(`lemma_one_datagram_before_a_clock_rejects` refuses the old rule), and `born_turns`, a conjunct of `accounts`, asks for its packets
+(`lemma_birth_turn_datagram_rejects`). It reads the connection's acts as its first one alone, so it asks only for what the Initial keys
+open: a Handshake or 0-RTT packet of such a datagram is still owed nothing. Our server takes one datagram a turn, so it is proved
+(`once::lemma_born_apart`) and is no premise.
+
+What the others need (read on 2026-12-27, none started):
+- O10: `end_at` from the close sent, or where none can be. It is part of `act_ok` alone (premise `acts_allowed`), so first read in quic and
+  the shell whether a closing connection can lose its slot with the close unsent; if it can, that is a server change.
+- O11: a `Duty` for the GOAWAY. `stop` queues it connection by connection in later `part` steps (`part_call`), and `lives_asleep` is read at
+  every clock read: the duty needs an excuse until the connection's `part`, or it is false of our server.
+- O12: `close_known`, which our lives ensure (`closes_known`), has no arm for CONNECTION_REFUSED either, so it is not `close_ok` alone. An arm
+  in `close_known` weakens that ensures unless the server keeps the strict one beside it; and `received_ok` must then count a refusing life
+  as no client met unless `crowded`, or a server that refuses everyone passes.
+- O13: quic sends MAX_STREAMS once less than half the window is left (`flow.rs`, `on_consumed`), and the window is `MAX_LOCAL_STREAMS` = 100:
+  a server change (the threshold for streams, or 200 streams and what that does to the memory bounds) before the clause can ask for 100.
+
 Open (carryover `cl-witness-audit`; the last was `cl-slot-unopened`, closed by cl-slotfix, with `cl-path-opened` left of it):
 
-- **O1** a second datagram taken in the turn a connection was born in is owed nothing, and `this_turns` lets no packet of it be opened then.
-  Our server takes one datagram a turn. Another's may only pass it over, which its client cannot tell from a loss on the way.
 - **O5** a server may take an Initial and also answer it with a Retry; the client then drops the Retry (RFC 9000 §17.2.5.2) and nothing is lost.
 - **O9** `id_made_at`: a spare of a pool may stand for more than one of its IDs. Two parts of a pool are drawn for by two timer units; that
   they take different spares is not said by `drew_at`, as each unit has a redrawn pool of its own there.

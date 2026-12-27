@@ -21,9 +21,9 @@ has random data for (`chal_used`). So the duty waits for a packet after the answ
 
 ## Can the premises of `assembly::unproved` hold past boot?
 
-Five of seven: yes. `acts_allowed`, `packets_opened`, `errors_answered`, `resets_answered` and `given_answered` are parts of `accounts`, so each history that the statement takes meets them
+Five of six: yes. `acts_allowed`, `packets_opened`, `errors_answered`, `resets_answered` and `given_answered` are parts of `accounts`, so each history that the statement takes meets them
 (`premises::lemma_no_more_than_accounts`); for a served GET, with datagrams for a life that was there and one that began it, `premises::lemma_vacuous_past_boot_rejects`. A premise stronger than the statement would break that lemma.
-`lives_asleep` and `replies_due` read the server's views: open (row audit-schedule-met). The first is known to be false of some lawful runs (docs/master-theorem.md, "What is left").
+`lives_asleep` reads the server's views: open (row audit-schedule-met). It is known to be false of some lawful runs (docs/master-theorem.md, "What is left").
 
 MM-195 and our server: quic's gate reads the connection as the packets before left it (`Connection::packet_in`: the first Handshake packet taken ends `live(Initial)`; `close_on_error` comes after them), so the late Initial is
 dropped. Of `Opened` acts `live_rx::opened_live` has it over the lives; of `Refused` ones it is not lifted (row audit-late-initial); the duty to open what came does not ask for it (`misplaced`).

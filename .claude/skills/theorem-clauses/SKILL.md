@@ -294,3 +294,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **From a view of the run to a whole life at its clock read**: `turn_lives::lemma_slot_ticks` gives the acts until then in the final lives, and `blind::lemma_same_at` of the `Tick`'s place gives those of the lives
   with recovery's acts. No induction.
 - A new `mod` line in lib.rs inserted above a module takes that module's `#[cfg(verus_keep_ghost)]`: `cargo check` then fails in the module below.
+
+## From cl-witness4
+- **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
+  `forall` over the events there ran five accepted histories over the cap.
