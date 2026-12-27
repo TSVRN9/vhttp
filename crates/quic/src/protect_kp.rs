@@ -27,6 +27,7 @@ use crate::payload::frames_view;
 use crate::payload::PacketKind;
 use crate::protect::*;
 use crate::protect_b::*;
+use crate::walk_own::*;
 
 verus! {
 
@@ -285,7 +286,7 @@ fn unprotect_kp(
     now: u64,
     pto: u64,
     Tracked(bud): Tracked<&mut Budget>,
-) -> (r: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>)
+) -> (rl: (Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, usize))
     requires
         b.len() <= MAX_UDP_PAYLOAD,
         opt_kp_wf(*old(kp)),
@@ -293,12 +294,12 @@ fn unprotect_kp(
         *old(f) < u64::MAX,
         old(bud).n() >= x_open_work(b.len() as nat),
     ensures
-        sized() ==> final(bud).asked() <= old(bud).asked() + 240 * match r {
-            Ok((_, n)) => n as nat,
-            Err(_) => b@.len(),
-        },
+        // How far the packet goes, one in error too.
+        rl.1 == front_len(b@),
+        rl.1 as nat == walk_step(b@, unprotect_view(rl.0)).1,
+        sized() ==> final(bud).asked() <= old(bud).asked() + 240 * rl.1,
         opt_kp_wf(*final(kp)),
-        (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_kp(
+        (unprotect_view(rl.0), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_kp(
             b@,
             keys.deep_view(),
             opt_kp_view(*old(kp)),
@@ -309,19 +310,19 @@ fn unprotect_kp(
             pto,
         ),
         *final(f) <= *old(f) + 1,
-        r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
-        r matches Ok((_, n)) ==> (n < b.len() ==> *final(kp) == *old(kp)),
-        r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        b.len() > 0 ==> 0 < rl.1 <= b.len(),
+        rl.1 < b.len() ==> *final(kp) == *old(kp),
+        rl.0 matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
+        rl.0 matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
-        r matches Err(e) ==> allowed_open_1rtt_err(
+        rl.0 matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).3,
         ),
-        r matches Ok((_, n)) ==> (n < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * n),
+        rl.1 < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * rl.1,
 {
     hide(rfc_unprotect_at_kp);
     hide(rfc_header);
@@ -350,15 +351,15 @@ fn unprotect_kp(
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {
                 // 0-RTT is always rejected (RFC 9001 §4.6.2): dropped unprocessed.
-                LongType::ZeroRtt => return Ok((None, packet_end)),
+                LongType::ZeroRtt => return (Ok((None, packet_end)), packet_end),
                 LongType::Initial => PacketKind::Initial,
                 LongType::Handshake => PacketKind::Handshake,
             };
             let pkt = slice_subrange(b, 0, packet_end);
             assert(pkt@ =~= b@.take(packet_end as int));
-            unprotect_at_kp(pkt, kind, dcid, scid, token, pn_offset, keys, largest, kp, f, nn, now, pto, Tracked(bud))
+            (unprotect_at_kp(pkt, kind, dcid, scid, token, pn_offset, keys, largest, kp, f, nn, now, pto, Tracked(bud)), packet_end)
         },
-        Some(Header::Short { dcid, pn_offset }) => unprotect_at_kp(
+        Some(Header::Short { dcid, pn_offset }) => (unprotect_at_kp(
             b,
             PacketKind::OneRtt,
             dcid,
@@ -373,8 +374,8 @@ fn unprotect_kp(
             now,
             pto,
             Tracked(bud),
-        ),
-        _ => Ok((None, b.len())),
+        ), b.len()),
+        _ => (Ok((None, b.len())), b.len()),
     }
 }
 
@@ -440,12 +441,12 @@ impl KpWalk {
         }
     }
 
-    /// The walk is at `off` with the packets `ps`, the key phase `kp` and the count `f`: what is left of it is the walk from there.
+    /// The walk is at `off` with the packets `ps`, the error `e` so far, the key phase `kp` and the count `f`: what is left of it is the walk from there.
     #[verifier::opaque]
-    spec fn at(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool) -> bool {
+    spec fn at(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool) -> bool {
         let r = self.from(off, kp, f);
         &&& self.d.len() <= MAX_UDP_PAYLOAD
-        &&& self.from(0, self.kp, self.f) == (ps + r.0, r.1, r.2, r.3)
+        &&& self.from(0, self.kp, self.f) == (ps + r.0, last_error(e, r.1), r.2, r.3)
         &&& off == 0 ==> !dropped && kp == self.kp && f == self.f
         &&& off > 0 ==> !rx_over(self.kp, self.f) && dropped == (self.one(0, self.kp, self.f).0 matches Ok((None, _)))
     }
@@ -454,7 +455,7 @@ impl KpWalk {
         requires
             self.d.len() <= MAX_UDP_PAYLOAD,
         ensures
-            self.at(Seq::empty(), 0, self.kp, self.f, false),
+            self.at(Seq::empty(), None, 0, self.kp, self.f, false),
     {
         hide(open_from_kp);
         reveal(KpWalk::at);
@@ -462,31 +463,30 @@ impl KpWalk {
         assert(Seq::<SpecPlain>::empty() + r.0 =~= r.0);
     }
 
-    proof fn lemma_step(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
+    proof fn lemma_step(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
         requires
-            self.at(ps, off, kp, f, dropped),
+            self.at(ps, e, off, kp, f, dropped),
             off < self.d.len(),
             !rx_over(kp, f),
         ensures
             ({
                 let u = self.one(off, kp, f);
-                match u.0 {
-                    Err(e) => self.result() == (SpecRx { packets: ps, error: Some(e), reset_tail: self.tail(dropped) }, u.1, u.2),
-                    Ok((p, n)) => 0 < n <= self.d.len() - off ==> self.at(
-                        match p {
-                            Some(q) => ps.push(q),
-                            None => ps,
-                        },
-                        off + n,
-                        u.1,
-                        u.2,
-                        if off == 0 {
-                            p is None
-                        } else {
-                            dropped
-                        },
-                    ),
-                }
+                let (p, n, x) = walk_own(self.d, walk_step(self.d.skip(off as int), u.0));
+                0 < n <= self.d.len() - off ==> self.at(
+                    match p {
+                        Some(q) => ps.push(q),
+                        None => ps,
+                    },
+                    last_error(e, x),
+                    off + n,
+                    u.1,
+                    u.2,
+                    if off == 0 {
+                        u.0 matches Ok((None, _))
+                    } else {
+                        dropped
+                    },
+                )
             }),
     {
         hide(rfc_unprotect_kp);
@@ -494,24 +494,35 @@ impl KpWalk {
         let u = self.one(off, kp, f);
         assert(self.d.skip(0) =~= self.d);
         assert(ps + Seq::<SpecPlain>::empty() =~= ps);
-        if let Ok((Some(q), n)) = u.0 {
+        if let (Some(q), n, _) = walk_own(self.d, walk_step(self.d.skip(off as int), u.0)) {
             let r = self.from(off + n, u.1, u.2);
             assert(ps + (seq![q] + r.0) =~= ps.push(q) + r.0);
         }
     }
 
-    proof fn lemma_end(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
+    proof fn lemma_end(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
         requires
-            self.at(ps, off, kp, f, dropped),
+            self.at(ps, e, off, kp, f, dropped),
             off >= self.d.len() || rx_over(kp, f),
         ensures
-            self.result() == (SpecRx { packets: ps, error: None, reset_tail: self.tail(dropped) }, kp, f),
+            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped) }, kp, f),
     {
         hide(rfc_unprotect_kp);
         reveal(KpWalk::at);
         assert(self.d.skip(0) =~= self.d);
         assert(ps + Seq::<SpecPlain>::empty() =~= ps);
     }
+}
+
+/// `lemma_unprotect_id` with the key phase.
+proof fn lemma_unprotect_kp_id(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64)
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), _)) ==> first_id(b, p.dcid),
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Err((_, h)) ==> first_id(b, h.dcid),
+{
+    hide(rfc_open_1rtt);
+    hide(rfc_open);
+    reveal(first_id);
 }
 
 /// `open_datagram_b` with the key phase (`rfc_open_datagram_kp`): the walk stops before any packet once the failures
@@ -573,6 +584,7 @@ pub fn open_datagram_kp_b(
         lemma_packet_slots((d.len() / 21 + 1) as nat);
     }
     let mut first_dropped = false;
+    let mut error: Option<(u64, PlainPacket)> = None;
     let mut off: usize = 0;
     proof {
         w.lemma_start();
@@ -598,8 +610,10 @@ pub fn open_datagram_kp_b(
             },
             w == (KpWalk { d: d@, keys: kd, kp: kv0, f: f0, largest: lv, nn: nn@, now, pto }),
             off == 0 ==> !first_dropped,
-            w.at(plains_view(packets@), off as nat, opt_kp_view(*kp), *f as nat, first_dropped),
+            0 < off < d.len() ==> goes_on(d@),
+            w.at(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             forall|i: int|
                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i == packets@.len() - 1
                     && off == d.len(),
@@ -612,13 +626,14 @@ pub fn open_datagram_kp_b(
     {
         proof {
             lemma_rx_over_sat(kv0, *f as nat, kpf);
-            w.lemma_step(plains_view(packets@), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
+            w.lemma_step(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
         }
         let rest = slice_subrange(d, off, d.len());
         assert(rest@ =~= d@.skip(off as int));
         let ghost acc = plains_view(packets@);
         let ghost prev = packets@;
         let ghost kpe = *kp;
+        let ghost fe = *f as nat;
         let ghost nb = bud.n();
         proof {
             assert(n0 - bud.n() <= c_open_byte() * off);
@@ -629,52 +644,26 @@ pub fn open_datagram_kp_b(
                     rest@.len() == d@.len() - off,
                     x_open_work(rest@.len()) == c_open_byte() * rest@.len() + 1;
         }
-        let res = unprotect_kp(rest, keys, largest, kp, f, nn, now, pto, Tracked(bud));
-        match res {
-            Err((c, h)) => {
-                let reset_tail = reset_tail_of(d, first_dropped);
-                let packets = packets.into_vec();
-                let r = Rx { packets, error: Some((c, h)), reset_tail };
-                proof {
-                    assert(r@ == w.result().0);
-                    assert(c_open_byte() * off + c_open_byte() * rest@.len() == c_open_byte() * d@.len());
-                    assert(n0 - bud.n() <= c_open_byte() * d@.len() + 1);
-                }
-                return r;
-            },
-            Ok((p, n)) => {
-                if off == 0 && p.is_none() {
-                    first_dropped = true;
-                }
-                match p {
-                    Some(q) => {
-                        packets.push(q);
-                        proof {
-                            assert(packets@ =~= prev.push(q));
-                            assert(plains_view(packets@) =~= acc.push(q@));
-                            assert forall|i: int| 0 <= i < packets@.len() implies plain_wf(
-                                #[trigger] packets@[i]@,
-                            ) by {
-                                if i < packets@.len() - 1 {
-                                    assert(packets@[i] == prev[i]);
-                                }
-                            }
-                        }
-                    },
-                    None => {},
-                }
-                assert(n < rest@.len() ==> *kp == kpe);
-                assert(off + n < d.len() ==> *kp == k0);
-                off = off + n;
-            },
+        let (res, len) = unprotect_kp(rest, keys, largest, kp, f, nn, now, pto, Tracked(bud));
+        proof {
+            assert(off == 0 ==> rest@ =~= d@);
+            lemma_goes_on(rest@);
+            lemma_unprotect_kp_id(rest@, kd, opt_kp_view(kpe), fe, lv, nn@, now, pto);
         }
+        if off == 0 && matches!(res, Ok((None, _))) {
+            first_dropped = true;
+        }
+        keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error);
+        assert(len < rest@.len() ==> *kp == kpe);
+        assert(off + len < d.len() ==> *kp == k0);
+        off = off + len;
     }
     let reset_tail = reset_tail_of(d, first_dropped);
     let packets = packets.into_vec();
-    let r = Rx { packets, error: None, reset_tail };
+    let r = Rx { packets, error, reset_tail };
     proof {
         lemma_rx_over_sat(kv0, *f as nat, kpf);
-        w.lemma_end(plains_view(r.packets@), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
+        w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
         assert(r@ == w.result().0);
     }
     r

@@ -187,6 +187,26 @@ pub proof fn lemma_token_given(q: SpecQuicServer, t: [u8; 16])
     let m = lemma_frame_in(ps, i, j);
 }
 
+/// The same of the logs alone, the packets of one being those of the other.
+pub proof fn lemma_told_given(q: SpecQuicServer, t: [u8; 16])
+    requires
+        quic::rfc_tokens::registered_told(q.h3s.conn),
+        crate::api_spec::qs_link::pkts_told(q),
+        q.h3s.conn.cids.tokens_registered.contains(t),
+    ensures
+        token_given(q.log, t@),
+{
+    let l = q.h3s.conn.rx_log;
+    reveal(crate::api_spec::qs_link::pkts_told);
+    assert(quic::rfc_tokens::token_told(l, t@)) by {
+        reveal(quic::rfc_tokens::registered_told);
+    }
+    let (i, j) = choose|i: int, j: int| #[trigger] quic::rfc_tokens::token_at(l, i, j, t@);
+    let ps = crate::api_spec::qs_link::rx_pkts(q.h3s.conn);
+    assert(ps[i] == l[i].p);
+    let m = lemma_frame_in(ps, i, j);
+}
+
 /// `transmit`'s datagram carries only connection IDs drawn before the call, which draws none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_transmit_drawn(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
