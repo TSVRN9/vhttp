@@ -177,7 +177,7 @@ proof fn lemma_goaway_head(v: u64, rest: Seq<u8>)
 }
 
 /// h3's GOAWAYs name varints.
-proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
+pub proof fn lemma_ctrl_varints(v: h3::api_spec::h3_view::SpecH3)
     requires
         h3_ctrl_ok(v),
     ensures
@@ -671,6 +671,20 @@ proof fn lemma_parted_kept(h: Seq<Ev>, l: Life, m: Life)
         lemma_past_kept(h, l, m, gs);
         assert(past_these(h, m, gs));
     }
+}
+
+/// `parted`, of every life of the run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_parted_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+    ensures
+        parted(h, led_of(run, units, units.len() as int).0.ls[j]),
+{
+    assert(run_ok(h, cfg, run, units)) by { reveal(server_ok_run) }
+    lemma_parted_upto(h, cfg, run, units, units.len() as int);
+    reveal(all_parted);
 }
 
 /// `goaways_ok`, of every life of the run.

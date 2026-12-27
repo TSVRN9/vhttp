@@ -249,6 +249,35 @@ pub proof fn lemma_wf_tops(s: Streams)
     lemma_tops_within(s);
 }
 
+/// What the application wrote on a request stream whose sending part has not ended fits a stream (RFC 9000 §4.5).
+pub proof fn lemma_wrote_fits(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0,
+        !s.send_ended(id),
+    ensures
+        s.wrote(id).len() <= VARINT_MAX,
+{
+    reveal(wf_entries);
+    reveal(wf_fins);
+    reveal(wf_wrote);
+    if has_id(s.entries@, id) {
+        let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+        assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+        assert(wrote_ok(s.entries@[k], s.fins@));
+        s.entries@[k].send->0.lemma_wf();
+    } else if s.ids_spec().peer_created_spec(id) {
+        assert(s.rtr@.contains_key(id));
+        assert(s.removed@.contains(id));
+        assert(ended_rec(s.fins@.fins, s.resets@, id));
+    } else {
+        reveal(wf_limits);
+        s.ids.lemma_wf();
+        assert(!created(s.ids, id));
+        assert(wrote_at(s.fins@, id) == Seq::<u8>::empty());
+    }
+}
+
 /// A receiving part of no known final size is in the "Recv" state (RFC 9000 §3.2).
 pub proof fn lemma_wf_recv(s: Streams)
     requires
@@ -1067,6 +1096,28 @@ pub proof fn lemma_refused_ended(s: Streams, id: u64, n: nat)
     if fin_of(a[k]) {
         assert(ended_rec(s.fins@.fins, s.resets@, id));
     }
+}
+
+/// A request stream whose sending part was made and not removed: it was reset exactly if its entry says so.
+pub proof fn lemma_reset_flag(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0,
+        s.rx_spec(id).events.len() > 0,
+        !s.is_removed(id),
+    ensures
+        s.part_reset(id) == s.send_reset(id),
+{
+    reveal(wf_entries);
+    let a = s.entries@;
+    assert(s.rx_trace(id).len() > 0);
+    assert(s.rtr@.contains_key(id));
+    assert(has_id(a, id));
+    let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
+    lemma_part_at(s, k);
+    assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+    let p = a[k].send->0;
+    p.lemma_wf();
 }
 
 /// A write our own first stream refuses, the peer allowing one: the stream ended, or `n` more bytes would pass the largest
