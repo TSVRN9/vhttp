@@ -535,6 +535,29 @@ pub proof fn lemma_may_take(r: Run, i: nat)
     lemma_taken_is(hist(r), r.cfg, life(r), a, place(r, i), gen_for(r, i), key_for(r, i), from_client(r, i));
 }
 
+/// It opens with the keys that the acts have.
+#[verifier::spinoff_prover]
+proof fn lemma_open_fine(r: Run, i: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        crate::critic::alert::opened_fine(hist(r), r.cfg, life(r), upto(r, i), place(r, i), 0, gen_for(r, i), i, from_client(r, i)),
+{
+    let a = upto(r, i);
+    let p = from_client(r, i);
+    lemma_opening(r, i);
+    lemma_when(r, i);
+    lemma_may_take(r, i);
+    lemma_largest(r, i);
+    assert(a.take(i as int) =~= a);
+    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
+    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_open_act(r: Run, i: nat)
     requires
         opening(i),
@@ -545,21 +568,14 @@ pub proof fn lemma_open_act(r: Run, i: nat)
         act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
 {
     let a = upto(r, i);
-    let p = from_client(r, i);
     lemma_opening(r, i);
-    lemma_opened(r, i);
     lemma_when(r, i);
-    lemma_may_take(r, i);
-    lemma_largest(r, i);
-    assert(a.take(i as int) =~= a);
-    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
-    assert(!(a.last() is Gone)) by {
+    assert(!(a.last() is Gone) && !(a.last() is Lapsed)) by {
         assert(a[i - 1] == act(r, i - 1));
     }
-    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
+    lemma_open_fine(r, i);
     crate::critic::get::settles::lemma_settled(r, i);
-    crate::critic::get::state::lemma_none_stranded(r, i);
-    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p);
+    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, from_client(r, i));
 }
 
 pub proof fn lemma_first_open(r: Run)

@@ -421,12 +421,13 @@ proof fn lemma_last_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 #[verifier::spinoff_prover]
 proof fn lemma_tick_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && a.last() is Sent,
         ending(h, cfg, l, a),
         0 <= at < h.len() && h[at] is Clock,
     ensures
         act_fine(h, cfg, l, a, Act::Tick { at }),
 {
+    crate::critic::lawful::lemma_not_stranded(h, a);
     reveal(act_fine);
 }
 

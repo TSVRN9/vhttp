@@ -44,6 +44,7 @@ pub proof fn lemma_probe_no_burst_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 {
     let a = b.push(x);
     assert(a.drop_last() =~= b);
+    lemma_not_stranded(h, a);
     crate::critic::rtt::lemma_paced_window_stays_rejects(h, cfg, l, a, k, pn);
 }
 

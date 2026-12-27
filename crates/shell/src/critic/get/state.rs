@@ -75,6 +75,30 @@ proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool
     crate::critic::hello::lemma_two_pools(pool);
 }
 
+/// The two acts that hand TLS a message.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_step(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        tls_good(r),
+        m == 1 || m == 5,
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    let n = m + 1;
+    lemma_upto(r, m);
+    lemma_draws(r);
+    reveal(tls_good);
+    assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+    if m == 1 {
+        lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+    } else {
+        lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
+    }
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),
@@ -90,14 +114,7 @@ pub proof fn lemma_tls(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_tls(r, m);
         if m == 1 || m == 5 {
-            lemma_draws(r);
-            reveal(tls_good);
-            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
-            if m == 1 {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
-            } else {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
-            }
+            lemma_tls_step(r, m);
         } else {
             lemma_each(m as int);
             lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
