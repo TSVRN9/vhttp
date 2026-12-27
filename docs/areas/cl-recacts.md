@@ -80,7 +80,7 @@ CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_o
 ## What does not agree
 
 No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
-`mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
+`mm-dropped-act` and `mm-rec-paths` say what is missing (`mm-loss-sat`: docs/areas/cl-recacts2.md).
 
 ## Handed over
 
