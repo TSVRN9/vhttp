@@ -262,3 +262,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
+
+## From cl-asleep
+- **A `choose` in the statement needs its witness.** `goaways_in` had none before SETTINGS went out, so the excuse that read it held of anything. Write `if <witness exists> { choose } else { .. }` and prove the lemma that unfolds it.
+- **A predicate under `forall` in a lemma's `ensures` whose body unfolds a `choose` or a recursive spec loops.** `lemma_turned_quiet` went to 150% with every fact hidden; `#[verifier::opaque]` on the predicate made it under 10%.
