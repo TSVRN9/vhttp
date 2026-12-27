@@ -307,8 +307,12 @@ proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: 
     match quic::protect::rfc_unprotect(d.skip(off as int), ks, lg) {
         Ok((None, n)) => lemma_first_of(d, off + n, ks, lg),
         Ok((Some(q), n)) => {
-            assert((seq![q] + quic::protect::open_from(d, off + n, ks, lg).0)[0] == q);
-            off
+            if quic::walk_own::first_id(d, q.dcid) {
+                assert((seq![q] + quic::protect::open_from(d, off + n, ks, lg).0)[0] == q);
+                off
+            } else {
+                lemma_first_of(d, off + n, ks, lg)
+            }
         },
         Err(e) => {
             let n = quic::protect::front_len(d.skip(off as int));
