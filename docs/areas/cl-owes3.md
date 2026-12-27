@@ -4,13 +4,13 @@
 |---|---|---|
 | mm-stream-held | MM-101, `kept_back` in `able` for `Duty::Stream` | done |
 | mm-held-records | MM-102, `tracked` and `too_small` in `may_go`, `Duty::Probe`, `ack_room` | done |
-| (none) | MM-165, `may_reach` by the room of the path the datagram goes to; MM-149, the probe timer by the amplification limit alone | done |
-| (none) | MM-150, the idle end with the PTO backoff; MM-151, no reading owed past a stream's end; MM-166, a probe's datagrams in the burst | done |
+| (none) | MM-176, `may_reach` by the room of the path the datagram goes to; MM-149, the probe timer by the amplification limit alone | done |
+| (none) | MM-150, the idle end with the PTO backoff; MM-151, no reading owed past a stream's end; MM-177, a probe's datagrams in the burst | done |
 | owes-lift | `Settle`, `Tls`, `Read`, `Fin` over the lives, at every wait of an open connection whose acts give no reason why it should be over, or that went on or timed out later (`master::rests`, `open_then`; `open_until.rs`) | done, for a client at one address |
-| (none) | MM-167, nothing that sends is owed with no packet number left; MM-168, a 1-RTT timeout waits for the handshake at any clock | done |
+| (none) | MM-178, nothing that sends is owed with no packet number left; MM-179, a 1-RTT timeout waits for the handshake at any clock | done |
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
 | owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok`; `Retire` until `retires_said` |
-| (none) | MM-169, no credit owed for bytes past a stream's end; MM-170, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
+| (none) | MM-180, no credit owed for bytes past a stream's end; MM-181, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
 | owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address |
 | owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done, but for the four reasons of row mm-held-up |
 | owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done; left: a request our GOAWAY excluded, an empty one (row mm-reset-late has two cases for a ruling) |
@@ -18,7 +18,7 @@
 | owes-lift | `Wake`: a loss time, an acknowledgement due, the 1-RTT probe timeout (`home_wake.rs`, `home_near.rs`, `came_when.rs`) | done; left: row mm-loss-time-kept, the handshake's spaces |
 | owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
 | owes-streams-lift | `Streams` (`home_over.rs`; quic's h3s_over.rs, streams/over.rs) | done, under `params_ok`, when no ten streams are busy |
-| (none) | MM-164, a stream we reset is over once the reset is acknowledged | done, docs/rca/2026-12-26-cut-stream-counted-over.md |
+| (none) | MM-175, a stream we reset is over once the reset is acknowledged | done, docs/rca/2026-12-26-cut-stream-counted-over.md |
 | mm-echo-cap, mm-id-draw | `Echo`, `NewId` | open; both need a ruling |
 | mm-left-path | `owes_left` over the lives | done for a client at one address, where nothing was left; open for one that moved |
 

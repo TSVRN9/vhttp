@@ -1002,6 +1002,40 @@ pub open spec fn wait_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     &&& s.slots[c].q.h3s.conn.v_phase_spec() is Open
 }
 
+/// No timer of the slot was due when the wait began.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
+    requires
+        wait_seen(h, cfg, l, s, c, a, until, x),
+    ensures
+        time_of(h, a) == s.last_now,
+        timer_of(s, c) matches Some(t) ==> s.last_now < t,
+{
+    assert(counts_seen(h, cfg, l, a, s.slots[c], s.last_now, x) && crate::settled::clocked_ok(s, Some(until))) by {
+        reveal(wait_seen);
+    }
+    assert(home_slot(h, cfg, l, s.slots[c], a, s.last_now, x)) by {
+        reveal(counts_seen);
+    }
+    reveal(home_slot);
+    assert(crate::requests::at_rest(s)) by {
+        reveal(crate::settled::clocked_ok);
+    }
+    assert(!crate::units::timer_due(s, s.last_now));
+}
+
+proof fn lemma_thrice(x: int, b: int, p: int)
+    requires
+        x == 3 * b,
+    ensures
+        x * p == 3 * (b * p),
+{
+    assert(x * p == 3 * (b * p)) by (nonlinear_arith)
+        requires
+            x == 3 * b,
+    ;
+}
+
 /// The timers of a slot whose connection was open when the wait began: the wait ended by both.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
@@ -1027,6 +1061,7 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
         assert(armed(s, c));
     }
     assert(r matches Some(t) ==> until matches Some(u) && u <= t);
+    lemma_slot_early(h, cfg, l, s, c, a, until, x);
     lemma_unfold_v_idle_term(k);
     lemma_unfold_v_hs_term(k);
     lemma_unfold_v_hs_dl_spec(k);
@@ -1041,10 +1076,7 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
     lemma_slot_pto(h, cfg, l, s.slots[c], a, s.last_now, x);
     let n = pto_count(h, cfg, l, a);
     lemma_shl_pow(base, n);
-    assert(three_ptos(h, cfg, l, a) * pow2(n) == 3 * (base * pow2(n))) by (nonlinear_arith)
-        requires
-            three_ptos(h, cfg, l, a) == 3 * base,
-    ;
+    lemma_thrice(three_ptos(h, cfg, l, a), base as int, pow2(n) as int);
 }
 
 pub proof fn lemma_slot_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)

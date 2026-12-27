@@ -87,14 +87,24 @@ pub open spec fn bytes_for(h: Seq<Ev>, l: Life, n: nat, from: Addr) -> nat
 //# than three times as many bytes as the number of bytes they have
 //# received.
 /// B6, of the datagram `h[at]`, after `a`.
-pub open spec fn amp_ok(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
+pub open spec fn amp_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     let to = ev_peer(h[at]);
-    validated(h, a, to) || bytes_to(h, a, to) + ev_data(h[at]).len() <= 3 * bytes_for(h, l, at as nat, to)
+    validated(h, a, to) || token_from(h, cfg, l, to) || bytes_to(h, a, to) + ev_data(h[at]).len() <= 3 * bytes_for(h, l, at as nat, to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# token for its own address (see Section 8.1.4) and the client is able
+//# to return that token, it proves to the server that it received the
+//# token.
+/// The client's first datagram came from `to` with a token that a Retry of ours had given that address, so that it reads what is sent there.
+/// The limit does not hold then. A server may keep to it all the same: what excuses it from sending (`validated`, `probe_let`) does not read this.
+pub open spec fn token_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, to: Addr) -> bool {
+    token_in(h, cfg, born(l)) is Valid && ev_peer(h[born(l)]) == to
 }
 
 /// B6: every datagram of the connection's is within the limit. `sent_allowed` asks it of each (`critic::amp`).
-pub open spec fn amp_kept(h: Seq<Ev>, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, l, l.acts.take(i), at))
+pub open spec fn amp_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, l, l.acts.take(i), at))
 }
 
 pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat

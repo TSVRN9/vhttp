@@ -170,6 +170,10 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-retirements-acked-counted.md`: the server closed for retirements outstanding by a count that lagged the client's ACKs; it now sends sixteen at a time and lets the rest wait.
 - `2026-12-25-frames-taken-at-once.md`: the statement took a packet's ACK frames at once where RFC 9002 A.7 takes them one by one, and refused a lawful probe timeout (C6).
 - `2026-12-24-amp-count-refused.md`: the master theorem's amplification clause left out datagrams that the connection counts, so it refused a lawful server; it now counts all that are attributed to the connection (C12).
+- `2026-12-26-deadline-read-and-ignored.md`: the master theorem had the server wake at a handshake's deadline and not give the handshake up; now no wait begins with one that is past it (C6).
+- `2026-12-26-lawful-closes-refused.md`: the master theorem refused four things that an RFC lets a server do, a wait, a close for a stale token, new connection IDs and an answer to a returned token among them; each clause now follows the RFC's text (C6).
+- `2026-12-26-small-pieces-owed.md`: the master theorem had a server send a small piece for each few bytes of credit, and remember packets in flight without end; `kept_back` and `tracked` say when it may wait (C6).
+- `2026-12-26-crowded-by-strangers.md`: the master theorem excused a server that forged Initials had filled, let one keep silent clients for good, and counted the bytes of connections that had ended; the excuse and the bounds now say whose they are (C6).
 - `2026-12-25-refused-clients.md`: the master theorem refused a server that counts a handshake that ended in an error as one in progress, and let through a run that began asked to stop (C6).
 - `2026-12-25-slept-on-queued-bytes.md`: a bounded step left response bytes in a queue and the caller that decides to sleep was not told, so the server slept on bytes it could send (C9).
 - `2026-12-26-short-write-not-flushed.md`: a write that the queue took only in part left its last short piece behind the flush point, so it waited for the next write (C9).

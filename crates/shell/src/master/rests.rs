@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[allow(unused_imports)]
+use quic::api::recovery::N_DATA;
 
 verus! {
 
@@ -83,7 +85,8 @@ pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool 
 }
 
 /// The duties proved: what was received is used, by TLS, by HTTP/3 and by the congestion controller; and a 1-RTT probe goes out when its
-/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE, RETIRE_CONNECTION_ID (until so many went,
+/// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
+/// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID (until so many went,
 /// `retires_said`), STOP_SENDING, and
 /// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
 /// streams are not `all_busy`) for more request streams; and each byte of a
@@ -94,7 +97,8 @@ pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool 
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, while none of it is out (`crypto_out`), that all of it was sent and acknowledged.
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Done || d is Stop
+    ||| d is Control || d is Challenge || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
+    ||| d is Done && tracked(h, cfg, l, a) < N_DATA
     ||| d is Retire && !retires_said(h, cfg, a)
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
