@@ -45,7 +45,7 @@ use quic::api_spec::ld_path::{homed, unreset};
 use quic::api_spec::ld_run::{act_sent, ld_ok, makes_room, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_sent::{carries, elic, flying, in_flight, on_path, path_alone};
+use quic::api_spec::ld_sent::{carries, elic, flying, in_flight, on_path, path_alone, path_single};
 use quic::datagram::{PathId, SpecOutPacket};
 use quic::payload::PacketKind;
 
@@ -578,6 +578,7 @@ pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Se
         r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
         ps_flight(xs[n]->Sent_ps) == sent_bytes(r, stop(r, true, o, xs, n), u + 1),
         n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
+        u == nth_mark(r.steps, true, o, (marks_in(xs, true, n) + flying(xs[n]->Sent_ps).len() - 1) as nat),
 {
     let ps = xs[n]->Sent_ps;
     let at = xs[n]->Sent_at;
@@ -642,27 +643,20 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& quic::api_spec::ld_caught::all_low(r)
 }
 
-/// One datagram leaves TLS as it is.
-proof fn lemma_sent_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act)
+/// An act that is no packet taken up and no step of TLS leaves the keys as they are.
+proof fn lemma_quiet_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, k: PacketKind)
     requires
-        e is Sent,
-    ensures
-        tls(h, cfg, l, a.push(e)) == tls(h, cfg, l, a),
-{
-    assert(a.push(e).drop_last() =~= a);
-}
-
-/// One datagram leaves the keys as they are.
-proof fn lemma_sent_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Act, k: PacketKind)
-    requires
-        e is Sent,
+        e is Sent || is_rec(e),
     ensures
         discarded(h, cfg, l, a.push(e), k) == discarded(h, cfg, l, a, k),
         tls(h, cfg, l, a.push(e)) == tls(h, cfg, l, a),
 {
     hide(tls);
-    lemma_sent_tls(h, cfg, l, a, e);
     let g = a.push(e);
+    assert(tls(h, cfg, l, g) == tls(h, cfg, l, a)) by {
+        reveal_with_fuel(tls, 1);
+        assert(g.drop_last() =~= a);
+    }
     if k is Initial {
         if discarded(h, cfg, l, g, k) {
             let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
@@ -675,10 +669,10 @@ proof fn lemma_sent_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Ac
     }
 }
 
-/// Datagrams leave the keys as they are.
-proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: Seq<Act>, k: PacketKind)
+/// ... and so do any number of them.
+proof fn lemma_quiet_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: Seq<Act>, k: PacketKind)
     requires
-        forall|i: int| 0 <= i < zs.len() ==> (#[trigger] zs[i]) is Sent,
+        forall|i: int| 0 <= i < zs.len() ==> (#[trigger] zs[i]) is Sent || is_rec(zs[i]),
     ensures
         discarded(h, cfg, l, b + zs, k) == discarded(h, cfg, l, b, k),
         tls(h, cfg, l, b + zs) == tls(h, cfg, l, b),
@@ -690,13 +684,84 @@ proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: 
         assert(b + zs =~= b);
     } else {
         let ys = zs.drop_last();
-        assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Sent by {
+        assert forall|i: int| 0 <= i < ys.len() implies (#[trigger] ys[i]) is Sent || is_rec(ys[i]) by {
             assert(ys[i] == zs[i]);
         }
-        lemma_sent_keys(h, cfg, l, b, ys, k);
+        lemma_quiet_keys(h, cfg, l, b, ys, k);
         let (a, g) = (b + ys, b + zs);
         assert(g =~= a.push(zs[zs.len() - 1]));
-        lemma_sent_key(h, cfg, l, a, zs[zs.len() - 1], k);
+        lemma_quiet_key(h, cfg, l, a, zs[zs.len() - 1], k);
+    }
+}
+
+/// Recovery's steps are recovery's acts.
+proof fn lemma_run_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
+    ensures
+        forall|v: int| 0 <= v < run_acts(r, addrs, i, j).len() ==> is_rec(#[trigger] run_acts(r, addrs, i, j)[v]),
+    decreases j - i,
+{
+    if !(j <= i || j <= 0 || j > r.steps.len()) {
+        lemma_run_rec(r, addrs, i, j - 1);
+        let (a, act, b) = (r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to);
+        if let LdAct::Pump { mad, .. } = act {
+            if a.v.backlog.len() > 0 {
+                lemma_persist_plain(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+            }
+        }
+        let ys = step_acts(a, act, b, addrs);
+        let zs = run_acts(r, addrs, i, j - 1);
+        assert(run_acts(r, addrs, i, j) == zs + ys);
+        assert forall|v: int| 0 <= v < ys.len() implies is_rec(#[trigger] ys[v]) by {}
+        assert forall|v: int| 0 <= v < (zs + ys).len() implies is_rec(#[trigger] (zs + ys)[v]) by {
+            if v >= zs.len() {
+                assert((zs + ys)[v] == ys[v - zs.len()]);
+            }
+        }
+    }
+}
+
+/// A transmit's acts, recovery's among them, begin with those before it and leave the keys as they were.
+#[verifier::spinoff_prover]
+proof fn lemma_weave_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
+    requires
+        b.len() > 0,
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
+        0 <= n <= xs.len(),
+    ensures
+        b.is_prefix_of(weave(r, m, true, o, b, xs, n)),
+        discarded(h, cfg, l, weave(r, m, true, o, b, xs, n), k) == discarded(h, cfg, l, b, k),
+    decreases n,
+{
+    hide(discarded);
+    let j = stop(r, true, o, xs, n);
+    let f = weave(r, m, true, o, b, xs, n);
+    if n <= 0 {
+        let ys = run_acts(r, m, o, j);
+        lemma_run_rec(r, m, o, j);
+        assert(f == b + ys);
+        lemma_quiet_keys(h, cfg, l, b, ys, k);
+    } else {
+        lemma_weave_keys(h, cfg, l, r, m, o, b, xs, n - 1, k);
+        let a = weave(r, m, true, o, b, xs, n - 1);
+        let i = stop(r, true, o, xs, n - 1);
+        let ys = run_acts(r, m, i, j);
+        lemma_run_rec(r, m, i, j);
+        let e = xs[n - 1];
+        assert(put(a, e) == a.push(e));
+        let zs = seq![e] + ys;
+        assert(f =~= a + zs);
+        assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent || is_rec(zs[v]) by {
+            if v > 0 {
+                assert(zs[v] == ys[v - 1]);
+            }
+        }
+        lemma_quiet_keys(h, cfg, l, a, zs, k);
+    }
+    assert(f.take(b.len() as int) =~= b) by {
+        if n > 0 {
+            let a = weave(r, m, true, o, b, xs, n - 1);
+            assert(f.take(b.len() as int) =~= a.take(b.len() as int));
+        }
     }
 }
 
@@ -730,24 +795,23 @@ proof fn lemma_poll_keys(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-/// The bytes in flight, where recovery has made no room.
+/// The bytes in flight at a datagram, by the acts with recovery's at their places.
 #[verifier::spinoff_prover]
 proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, n: int)
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n <= xs.len(),
         n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
-        weave(r, m, true, o, b, xs, n) == b + xs.take(n),
-        homely_acts(h, b + xs.take(n), x),
+        homely_acts(h, weave(r, m, true, o, b, xs, n), x),
     ensures
         ({
-            let (f, s) = (b + xs.take(n), r.at(stop(r, true, o, xs, n)));
+            let (f, s) = (weave(r, m, true, o, b, xs, n), r.at(stop(r, true, o, xs, n)));
             &&& flight_bytes(h, cfg, l, f, x) == s.v.cc[0].bytes_in_flight
             &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(s, k)
         }),
 {
     hide(discarded);
-    let (f, p) = (b + xs.take(n), stop(r, true, o, xs, n));
+    let (f, p) = (weave(r, m, true, o, b, xs, n), stop(r, true, o, xs, n));
     let c = cut(r, p);
     reveal(sends_from);
     lemma_far(h, r, true, o, b, xs, m, n);
@@ -760,12 +824,8 @@ proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
     }
     lemma_cut(cut(r, 0), r, p);
     lemma_agrees_cut(f, r, p);
-    let zs = xs.take(n);
-    assert forall|i: int| 0 <= i < zs.len() implies (#[trigger] zs[i]) is Sent by {
-        assert(zs[i] == xs[i]);
-    }
     assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(r.at(p), k) by {
-        lemma_sent_keys(h, cfg, l, b, zs, k);
+        lemma_weave_keys(h, cfg, l, r, m, o, b, xs, n, k);
         lemma_polls_keys(r, o, p, k);
         assert(discarded(h, cfg, l, b, k) == given_up(r.at(o), k));
     }
@@ -785,6 +845,8 @@ proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
                 assert(fs[i] == flights(h, f)[i]);
             }
         }
+        lemma_weave_keys(h, cfg, l, r, m, o, b, xs, n, PacketKind::OneRtt);
+        assert(f.take(b.len() as int)[0] == f[0]);
         assert(f[0] == b[0]);
         reveal(stands);
     }
@@ -827,13 +889,14 @@ pub proof fn lemma_probe_let(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// Datagram `n` of a transmit, after the acts before it, recovery's among them or not.
+/// Datagram `n` of a transmit, after the acts before it with recovery's at their places: a record given up for a probe before it among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, n: int, f: Seq<Act>)
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n < xs.len(),
-        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n),
+        path_single(xs[n]->Sent_ps),
+        f == weave(r, m, true, o, b, xs, n),
         homely_acts(h, f, x),
     ensures
         act_fits(h, cfg, l, x, f, xs[n]),
@@ -866,23 +929,85 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
         lemma_put_all_sent(b, zs);
         lemma_far(h, r, true, o, b, xs, m, n);
         assert(owing(r.at(p).v) <= probes(h, f));
-        if unprobing(r, p, u + 1) {
-            lemma_spent_weave(h, cfg, l, r, o, b, xs, m, n);
-            assert(spent_by(h, cfg, l, f, r.at(p)));
+        assert(r.steps[u].act matches LdAct::Sent { r: y, probe, .. } && (probe ==> !y.path_datagram)) by {
+            quic::api_spec::ld_after::lemma_step_at(r, u);
+        }
+        if r.steps[u].act->Sent_r.path_datagram {
+            lemma_alone(h, r, o, b, xs, m, n, u);
+            lemma_fits_path(r, o, u);
+            lemma_fits_load(h, cfg, l, r, o, b, xs, m, x, n, f);
+        } else if unprobing(r, p, u + 1) {
             lemma_fits(r, o, p, u);
-            lemma_weave_puts(h, r, m, o, b, xs, n);
-            lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
-            assert(stayed_by(h, f, r, m, x)) by {
-                reveal(stayed_by);
-            }
-            lemma_window_weave(h, r, true, o, b, xs, m, n, x);
-            lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
-            reveal(windowed);
-            lemma_none_kept(h, cfg, l, f, r, p);
+            lemma_fits_load(h, cfg, l, r, o, b, xs, m, x, n, f);
         } else {
             lemma_probe_let(h, r, o, b, xs, m, n, u);
         }
     }
+}
+
+/// A datagram whose last packet in flight is a path datagram has that one only.
+#[verifier::spinoff_prover]
+proof fn lemma_alone(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, u: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        even(h, r, o, b),
+        0 <= n < xs.len(),
+        xs[n] matches Act::Sent { ps, .. } && flying(ps).len() > 0 && path_single(ps),
+        stop(r, true, o, xs, n) <= u < stop(r, true, o, xs, n + 1) <= r.steps.len(),
+        ps_flight(xs[n]->Sent_ps) == sent_bytes(r, stop(r, true, o, xs, n), u + 1),
+        r.steps[u].act matches LdAct::Sent { r: y, .. } && y.path_datagram,
+        u == nth_mark(r.steps, true, o, (marks_in(xs, true, n) + flying(xs[n]->Sent_ps).len() - 1) as nat),
+    ensures
+        u == stop(r, true, o, xs, n),
+{
+    let ps = xs[n]->Sent_ps;
+    let e = flying(ps).len() - 1;
+    let v = lemma_mark_flown(h, r, o, b, xs, m, n, e);
+    assert(v == u);
+    let i = lemma_flying_from(ps, e);
+    assert(on_path(ps[i]));
+    assert(ps.len() == 1);
+    assert(flying(ps).len() <= 1) by {
+        reveal_with_fuel(flying, 2);
+        assert(ps.drop_last() =~= Seq::<SpecOutPacket>::empty());
+    }
+}
+
+/// A datagram fits where the run had room for its packets at its first: by the acts with recovery's at their places.
+#[verifier::spinoff_prover]
+proof fn lemma_fits_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, n: int, f: Seq<Act>)
+    requires
+        sends_from(h, cfg, l, r, o, b, xs, m, x),
+        0 <= n < xs.len(),
+        xs[n] is Sent,
+        f == weave(r, m, true, o, b, xs, n),
+        homely_acts(h, f, x),
+        n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
+        ({
+            let s = r.at(stop(r, true, o, xs, n));
+            let z = ps_flight(xs[n]->Sent_ps);
+            !lost_pending(s.v) && s.v.cc[0].bytes_in_flight + z <= s.v.cc[0].cwnd && s.v.burst_sent + z <= BURST
+        }),
+    ensures
+        fits_in(h, cfg, l, x, f, xs[n]->Sent_ps),
+{
+    hide(discarded);
+    let p = stop(r, true, o, xs, n);
+    assert(starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o)) && spent_by(h, cfg, l, b, r.at(o)) && windowed(h, b, r.at(o), x)
+        && homed(r, 0) && unreset(r) && one_addr(m, 0, x) && slot_addr(m, 0) == x && forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent) by {
+        reveal(sends_from);
+    }
+    lemma_far(h, r, true, o, b, xs, m, n);
+    lemma_spent_weave(h, cfg, l, r, o, b, xs, m, n);
+    assert(spent_by(h, cfg, l, f, r.at(p)));
+    lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
+    assert(stayed_by(h, f, r, m, x)) by {
+        reveal(stayed_by);
+    }
+    lemma_window_weave(h, r, true, o, b, xs, m, n, x);
+    lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
+    reveal(windowed);
+    lemma_none_kept(h, cfg, l, f, r, p);
 }
 
 } // verus!

@@ -1,6 +1,7 @@
 //! What the datagrams of a transmit fit in (RFC 9002 §7, §7.7): between two calls that are no polls, the packets that are no probes of a PTO
 //! stay within the window and the burst limit as they stood at their datagram's first, and no lost packet waited for the controller then; and
-//! each datagram of data sent while a space owes a probe is one.
+//! each datagram of data sent while a space owes a probe is one. A path datagram may take of the records kept for probes (`gate_room`), so it
+//! may follow one given up in the same transmit: it fits as its own step found them (`lemma_fits_path`).
 use vstd::prelude::*;
 
 use super::conn_api::SpecRecovery;
@@ -88,8 +89,8 @@ proof fn lemma_poll_step(a: LdState, act: LdAct, b: LdState)
         !makes_room(act) && !(act is Sent) ==> b.v.burst_sent == a.v.burst_sent && b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight,
         (act matches LdAct::Sent { r, probe, .. } && !probe) ==> {
             let r = act->Sent_r;
-            &&& r.size > 0 ==> !full(a.v) && !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size
-                <= BURST
+            &&& r.size > 0 ==> !lost_pending(a.v) && a.v.cc[0].bytes_in_flight + r.size <= a.v.cc[0].cwnd && a.v.burst_sent + r.size <= BURST
+            &&& r.size > 0 && !r.path_datagram ==> !full(a.v)
             &&& b.v.burst_sent == a.v.burst_sent + r.size
             &&& b.v.cc[0].bytes_in_flight == a.v.cc[0].bytes_in_flight + r.size
         },
@@ -173,7 +174,7 @@ proof fn lemma_even(r: LdRun, i: int, p: int, j: int)
 //# (see Appendix B.2) to be larger than the congestion window, unless
 //# the packet is sent on a PTO timer expiration (see Section 6.2) or
 //# when entering recovery (see Section 7.3.2).
-/// The packets that the steps `p` to `u` sent, none a probe, fit together in the window and the burst limit as step `p` found them; no loss waited
+/// The packets that the steps `p` to `u` sent, none a probe and the last no path datagram, fit together in the window and the burst limit as step `p` found them; no loss waited
 /// for the controller, and no poll before gave a packet up.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
@@ -183,7 +184,7 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
         polls_on(r, i),
         unprobing(r, p, u + 1),
         0 <= i <= p <= u < r.steps.len(),
-        r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
+        r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0 && !r.path_datagram,
     ensures
         forall|v: int| i <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act),
         !lost_pending(r.at(p).v),
@@ -200,6 +201,30 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
     }
     assert(unprobing(r, p, u)) by { reveal(unprobing); }
     lemma_even(r, i, p, u);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
+//# (see Appendix B.2) to be larger than the congestion window, unless
+//# the packet is sent on a PTO timer expiration (see Section 6.2) or
+//# when entering recovery (see Section 7.3.2).
+/// The path datagram that step `u` sent fits in the window and the burst limit as that step found them, whatever was given up before it; no
+/// loss waited for the controller then.
+pub proof fn lemma_fits_path(r: LdRun, i: int, u: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        0 <= i <= u < r.steps.len(),
+        r.steps[u].act matches LdAct::Sent { r, probe, .. } && r.size > 0 && r.path_datagram && !probe,
+    ensures
+        !lost_pending(r.at(u).v),
+        r.at(u).v.cc[0].bytes_in_flight + sent_bytes(r, u, u + 1) <= r.at(u).v.cc[0].cwnd,
+        r.at(u).v.burst_sent + sent_bytes(r, u, u + 1) <= BURST,
+{
+    lemma_poll_at(r, i, u);
+    lemma_poll_step(r.at(u), r.steps[u].act, r.at(u + 1));
+    assert(sent_bytes(r, u, u) == 0);
 }
 
 /// While no PTO fires the spaces that owe a probe grow no more, and a packet of data pays for one.

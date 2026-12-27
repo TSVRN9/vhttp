@@ -36,7 +36,7 @@ use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::sents;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_sent::sent_more;
+use quic::api_spec::ld_sent::{on_path, path_single, sent_more};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
@@ -511,6 +511,18 @@ pub proof fn lemma_on_grew(a: SpecConn, b: SpecConn)
     reveal(quic::api_spec::ld_run::ld_quiet);
 }
 
+/// One `transmit` that gave a datagram left the connection open or gave a close, and a datagram with a PATH frame has one packet.
+pub proof fn lemma_one_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: PathId, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, Some(p), out),
+    ensures
+        new.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(last_dgram(new)),
+        path_single(last_dgram(new).packets),
+{
+    let (m, dg) = lemma_recs_transmit(old, now, new, Some(p), out);
+    lemma_polled_last(m, new.h3s.conn, now, dg);
+}
+
 /// What a poll that gave a datagram logged, and what it is from a connection not open.
 pub proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
@@ -518,7 +530,28 @@ pub proof fn lemma_polled_last(m: SpecConn, c: SpecConn, now: u64, dg: Option<Sp
     ensures
         !(m.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
         dg matches Some(d) ==> c.v_out_log().last() == d && (m.v_phase_spec() is Open || quic::conn::only_close(d)),
+        // a poll never ends a connection with a datagram, so one that left it not open is a close
+        dg matches Some(d) ==> (c.v_phase_spec() is Open || quic::conn::only_close(d)) && path_single(d.packets),
 {
+    if let Some(d) = dg {
+        lemma_single(m, c, now, d);
+    }
+}
+
+/// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE has one packet.
+proof fn lemma_single(m: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        conn_step_poll_transmit(m, c, now, Some(d)),
+    ensures
+        path_single(d.packets),
+{
+    assert(quic::api_spec::path_heard::paths_sent(m.paths.paths, c.paths.paths, Some(d), c.now));
+    reveal(quic::api_spec::path_heard::paths_sent);
+    assert forall|i: int| 0 <= i < d.packets.len() && on_path(#[trigger] d.packets[i]) implies d.packets.len() == 1 by {
+        let j = choose|j: int| 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j]
+            is PathResponse);
+        assert(quic::api_spec::path_heard::path_frame(d.packets[i].frames[j]));
+    }
 }
 
 } // verus!

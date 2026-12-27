@@ -472,6 +472,7 @@ pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
 pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     &&& unit_ok(old, u, new)
     &&& unit_turn(old, u)
+    &&& one_send(old, u, new)
     &&& new.hist.len() >= old.hist.len()
     &&& new.hist.take(old.hist.len() as int) == old.hist
     &&& slots_moved(old, new)
@@ -513,6 +514,11 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
         }
     }
     assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies one_send(run2[i], #[trigger] units2[i], run2[i + 1]) by {
         if i < n {
             assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
         }
@@ -1491,6 +1497,7 @@ proof fn lemma_send_step(
     assert(a.slots[slot].addrs == old.slots[slot].addrs);
     assert(sent_at(b.hist, a.hist.len() as int, a.slots[slot], now, p2, c2, 0));
     assert(sends_chain(a, slot, now, b, c2, p2));
+    assert(ends_sent(a, slot, now, b, (c2, p2)));
     assert(sent_ok(a, slot, now, b));
     assert(admitted_ok(a, b));
     assert(unit_ok(a, Unit::Transmit { slot, now }, b));

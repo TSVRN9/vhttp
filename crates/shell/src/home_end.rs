@@ -40,6 +40,9 @@ use quictls::qsg::recs::{last_dgram, lemma_rec_transmit};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::rec_at::rec_at;
 
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::path_single;
+
 verus! {
 
 // =====================================================================================================================
@@ -354,6 +357,8 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             let (m, a) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
             &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
             &&& closes_from(a, y.n)
+            // a unit that ended the connection sent closes only, or nothing before it ended (`one_send`)
+            &&& y.n <= m
             &&& y.n <= m || e.v_phase_spec() is Open && y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
                 && polls_on(y.r, e.ld.steps.len() as int)
         }),
@@ -369,6 +374,7 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         assert(old.slots.dom().contains(c));
     }
     lemma_transmit_acts(h, cfg, run, units, i, j);
+    lemma_one_send(h, cfg, run, units, i);
     lemma_leads(old, u, new, w, w2, h, c);
     lemma_unit_grew(h, old, u, new, w, w2, j);
     let (xs, ys) = (recs_of(run, units, i), recs_of(run, units, i + 1));
@@ -395,7 +401,98 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     assert(rec_told(old.hist, w.ls[j].acts, xs[j].r, xs[j].addrs, xs[j].n) && rec_told(new.hist, w2.ls[j].acts, ys[j].r, ys[j].addrs, ys[j].n)) by {
         reveal(recs_are);
     }
+    assert(ys[j].n <= m) by {
+        assert(ys[j] == chain_rec(chain, old.slots[c].addrs, m, xs[j], new.hist.len() - old.hist.len()));
+        lemma_ends_before(old, c, now, new, chain, paths, m, xs[j]);
+    }
     ys[j]
+}
+
+/// A transmit unit that ended its connection sent no datagram before the end: its one datagram, if it had one, is a close.
+#[verifier::spinoff_prover]
+proof fn lemma_ends_before(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, x: Rec)
+    requires
+        (chain, paths) == chain_of(old, c, now, new),
+        one_send(old, Unit::Transmit { slot: c, now }, new),
+        !(new.slots[c].q.h3s.conn.v_phase_spec() is Open),
+        new.hist.len() >= old.hist.len(),
+        x.n <= m,
+    ensures
+        chain_rec(chain, old.slots[c].addrs, m, x, new.hist.len() - old.hist.len()).n <= m,
+{
+    reveal_with_fuel(chain_rec, 2);
+    let k = new.hist.len() - old.hist.len();
+    if k > 0 {
+        assert(ends_sent(old, c, now, new, (chain, paths)));
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, 0));
+        let e = new.hist[old.hist.len() as int];
+        quictls::qsg::recs::lemma_one_dgram(chain[0], now, chain[1], paths[0], e->Sent_bytes);
+        assert(chain[1] == new.slots[c].q);
+    }
+}
+
+/// A transmit unit of a run is one datagram, or none.
+pub proof fn lemma_one_send(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        one_send(run[i], units[i], run[i + 1]),
+{
+}
+
+/// The datagram of a transmit unit with a PATH frame has one packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_transmit_single(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+        0 <= j < led_of(run, units, i).0.ls.len(),
+    ensures
+        ({
+            let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+            forall|v: int| a.len() <= v < b.len() ==> path_single((#[trigger] b[v])->Sent_ps)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let (c, now) = (u->Transmit_slot, u->Transmit_now);
+    lemma_one_send(h, cfg, run, units, i);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new) && world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_sent_slot(old, u, new, w);
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    let k = new.hist.len() - old.hist.len();
+    let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
+    assert(b == if j == w.who[c] { a + xs } else { a }) by {
+        reveal(moved_next);
+        reveal(acts_next);
+        let v = acts_next(old, u, new, w);
+        assert(v == moved_next(old, u, new, w));
+        assert(v == sent_next(old, new, w, c, now));
+        assert(v == touched(old, new, w, c, xs));
+        assert(v.ls =~= w.ls.update(w.who[c], more(w.ls[w.who[c]], xs)));
+    }
+    assert forall|v: int| a.len() <= v < b.len() implies path_single((#[trigger] b[v])->Sent_ps) by {
+        assert(j == w.who[c] && b[v] == xs[v - a.len()]);
+        assert(k == 1 && v == a.len());
+        let z = choose|z: (Seq<SpecQuicServer>, Seq<PathId>)| #[trigger] ends_sent(old, c, now, new, z);
+        let (chain, paths) = z;
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, 0));
+        let e = new.hist[old.hist.len() as int];
+        crate::outs::lemma_chain_log(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, 1, 1);
+        quictls::qsg::recs::lemma_one_dgram(chain[0], now, chain[1], paths[0], e->Sent_bytes);
+        assert(chain[1] == new.slots[c].q);
+        let m0 = old.slots[c].q.h3s.conn.v_out_log().len() as int;
+        assert(new.slots[c].q.h3s.conn.v_out_log().len() == m0 + 1);
+    }
 }
 
 /// The acts of a transmit unit.

@@ -662,6 +662,19 @@ pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
     &&& exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
 }
 
+/// The states of a transmit unit that ends with its last send: no poll after it moved the connection.
+pub open spec fn ends_sent(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, x: (Seq<SpecQuicServer>, Seq<PathId>)) -> bool {
+    sends_chain(old, slot, now, new, x.0, x.1) && (new.hist.len() > old.hist.len() ==> x.0[x.0.len() - 1] == x.0[x.0.len() - 2])
+}
+
+/// A transmit unit of a run is one datagram, or none: the shell's sends are a unit each (`compose::lemma_sends_prefix`), so a unit that
+/// ends its connection sent closes only, or nothing before it ended.
+pub open spec fn one_send(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    u matches Unit::Transmit { slot, now } ==> new.hist.len() <= old.hist.len() + 1 && (new.hist.len() > old.hist.len() ==> exists|
+        x: (Seq<SpecQuicServer>, Seq<PathId>),
+    | #[trigger] ends_sent(old, slot, now, new, x))
+}
+
 /// Send `i` of a transmit unit (`sends_chain`): the history's record `n0 + i` is that datagram, sent at `now` to its
 /// path's address in slot `s0`, `transmit_step`'s bytes between chain states `i` and `i + 1`.
 pub open spec fn sent_at(
@@ -1065,6 +1078,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& first_view(run[0])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_turn(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
+    &&& forall|i: int| 0 <= i < units.len() ==> one_send(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
     &&& forall|i: int| 0 <= i < units.len() ==> run[i].hist.len() <= (#[trigger] run[i + 1]).hist.len()

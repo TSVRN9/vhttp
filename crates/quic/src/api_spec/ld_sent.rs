@@ -50,6 +50,11 @@ pub open spec fn path_alone(p: SpecOutPacket) -> bool {
     on_path(p) ==> forall|i: int| 0 <= i < p.frames.len() ==> #[trigger] p.frames[i] is PathChallenge || p.frames[i] is PathResponse
 }
 
+/// A datagram with a packet that carries one has no other packet.
+pub open spec fn path_single(ps: Seq<SpecOutPacket>) -> bool {
+    forall|i: int| 0 <= i < ps.len() && on_path(#[trigger] ps[i]) ==> ps.len() == 1
+}
+
 /// `x`, a record of its space, is packet `p` sent on `q` at `t`.
 pub open spec fn carries(x: (PacketKind, SpecRecord), p: SpecOutPacket, q: PathId, t: u64) -> bool {
     &&& x.0 == p.kind

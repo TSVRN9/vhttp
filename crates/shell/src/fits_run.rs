@@ -57,6 +57,9 @@ use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::path_single;
+
 verus! {
 
 // =====================================================================================================================
@@ -1002,6 +1005,10 @@ proof fn lemma_fits_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         assert(homely_acts(h, f, x)) by {
             reveal(stayed_by);
         }
+        assert(path_single(xs[v]->Sent_ps)) by {
+            lemma_transmit_single(h, cfg, run, units, i, j);
+            assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
+        }
         lemma_fits_act(h, cfg, ls[j], r, o, b, xs, m, x, v, f);
     }
     lemma_fits_woven(h, cfg, ls[j], x, r, m, true, o, b, xs);
@@ -1045,73 +1052,14 @@ proof fn lemma_fits_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_put_all_sent(b, xs);
     assert forall|v: int| 0 <= v < xs.len() implies act_fits(h, cfg, l, x, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
         let f = put_all(b, xs.take(v));
-        if m + v < y.n {
-            lemma_fits_before(h, cfg, ls, run, units, i, c, x, y, v);
-        } else {
-            assert(xs[v]->Sent_ps == a2[m + v]->Sent_ps && all_close(xs[v]->Sent_ps)) by {
-                reveal(closes_from);
-                assert(a2[m + v] == xs[v]);
-            }
-            lemma_fits_light(h, cfg, l, x, f, xs[v]);
+        assert(xs[v]->Sent_ps == a2[m + v]->Sent_ps && all_close(xs[v]->Sent_ps)) by {
+            reveal(closes_from);
+            assert(a2[m + v] == xs[v]);
         }
+        lemma_fits_light(h, cfg, l, x, f, xs[v]);
     }
     lemma_fits_puts(h, cfg, l, x, b, xs, xs.len() as int);
     assert(xs.take(xs.len() as int) =~= xs);
-}
-
-/// A datagram before the connection ended.
-#[verifier::spinoff_prover]
-proof fn lemma_fits_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec, v: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= i < units.len(),
-        units[i] is Transmit,
-        tps_as(led_of(run, units, i).0, ls),
-        led_of(run, units, i).0.who.contains_key(c),
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
-            let (m, a) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
-            &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
-            &&& 0 <= v && m + v < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
-            &&& y.addrs == run[i].slots[c].addrs && polls_on(y.r, e.ld.steps.len() as int)
-            &&& apart_all(pkts(h, put_all(whole_of(run, units, i)[j], a.skip(m))))
-        }),
-    ensures
-        ({
-            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-            let j = w.who[c];
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            act_fits(h, cfg, ls[j], x, put_all(whole_of(run, units, i)[j], xs.take(v)), xs[v])
-        }),
-{
-    hide(server_ok_run);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    let j = w.who[c];
-    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
-    let m = a.len() as int;
-    let xs = a2.skip(m);
-    let zs = xs.take(y.n - m);
-    let o = run[i].slots[c].q.h3s.conn.ld.steps.len() as int;
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == a2[m + v]);
-    }
-    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
-        assert(zs[v] == xs[v]);
-    }
-    lemma_ends_start(h, cfg, run, units, i, c, y);
-    lemma_sends_from(h, cfg, ls, run, units, i, c, x, y.r, zs);
-    lemma_put_all_sent(b, xs);
-    lemma_homely_first(h, b, xs, v, x);
-    assert(zs.take(v) =~= xs.take(v));
-    assert forall|q: int| 0 <= q < xs.take(v).len() implies (#[trigger] xs.take(v)[q]) is Sent by {
-        assert(xs.take(v)[q] == xs[q]);
-    }
-    lemma_put_all_sent(b, xs.take(v));
-    lemma_fits_act(h, cfg, l, y.r, o, b, zs, y.addrs, x, v, b + xs.take(v));
 }
 
 // =====================================================================================================================

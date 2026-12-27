@@ -55,9 +55,13 @@ pub open spec fn chain_rec(chain: Seq<SpecQuicServer>, addrs: Map<PathId, Addr>,
     }
 }
 
-/// The states a transmit unit passed through.
+/// The states a transmit unit passed through: those that end with its last send, where there are such (`one_send`).
 pub open spec fn chain_of(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> (Seq<SpecQuicServer>, Seq<PathId>) {
-    choose|x: (Seq<SpecQuicServer>, Seq<PathId>)| #[trigger] sends_chain(old, slot, now, new, x.0, x.1)
+    if exists|x: (Seq<SpecQuicServer>, Seq<PathId>)| #[trigger] ends_sent(old, slot, now, new, x) {
+        choose|x: (Seq<SpecQuicServer>, Seq<PathId>)| #[trigger] ends_sent(old, slot, now, new, x)
+    } else {
+        choose|x: (Seq<SpecQuicServer>, Seq<PathId>)| #[trigger] sends_chain(old, slot, now, new, x.0, x.1)
+    }
 }
 
 /// The history of the life that slot `c` leads, `x` before the unit, when it had done `m` acts; it has done `m2` now.
