@@ -251,6 +251,16 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
   lemma that proves the opposite state's reason before you list the futures.
 - **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.
+- **A premise shrinks before it goes.** Where the account proves a clause but for some cases, name the cases (`resets_left::reset_corner`), put them in the premise's antecedent, and prove the premise's old form from it in a private
+  opaque spec: the lemmas after it stay as they are. The cases may be said of the lives without loss recovery's acts; then nothing of them has to be proved blind to those (one try, dearest lemma 6%, dev, seed 0).
+  For a clause over the packets of a datagram: name the clause for one packet (`packets_left::packet_met`), its question and its answers, and go through the server's reasons one by one. A reason with no
+  counterpart in the master is a corner or a finding on the statement: so MM-175 was found.
+
+## From cl-recvfix
+- **An induction over a run that needs a fact true at some views only** (`slots_sound` holds where a datagram's or a timer's unit starts): carry that fact backward from the view that has it (`early_home::settled_at`), not forward from the birth.
+- **A corner that asks "what would a lawful client do here" may be a bug.** Two of the corners of `packets_left` were the server's: a datagram judged by the first packet that opened, not by its first (docs/rca/2026-12-27-first-that-opened.md).
+  Write the history for each corner before its row.
+- **An invariant that says "until X all is as at the start" goes in at the layer that has the field** (`quic::one_path`: until the handshake is complete there is one path), and the shell reads it at each view.
 
 ## A clause about where, not what
 
@@ -276,3 +286,4 @@ and the critic lemmas that build an address from nothing then need it to share `
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
 - **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
   (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
+- An excuse in `able` that counts OTHER things (ten busy streams) can be circular: each of eleven excused by the ten others, nothing moving, asleep for ever. Each counted thing must rest on something that ends without the server (a byte in flight, the client's credit). Give the excuse a `_rejects` critic whose premises are facts of the run, never `!the_excuse`.
