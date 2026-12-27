@@ -114,7 +114,7 @@ X86_ELF="$b/release/os" TV_OS="$b/release/os" TV_MIR_DUMP="$b/mir/mir-wire.json"
 # The static executable without libc (docs/x86/runtime.md) builds and imports nothing. The std build stays the shipped one.
 "$root/scripts/static-build.sh" || exit 1
 # Its byte routines, allocator, system-call wrappers and start-up code are the ones proved in crates/x86.
-X86_STATIC="$root/target/static/x86_64-unknown-linux-gnu/release/os-static" cargo test -q --release --locked --manifest-path "$root/Cargo.toml" -p x86 --test image --test stack || exit 1
+X86_STATIC="$root/target/static/x86_64-unknown-linux-gnu/release/os-static" cargo test -q --release --locked --manifest-path "$root/Cargo.toml" -p x86 --test image --test stack --test glue || exit 1
 # The tree must still be the one the run started on: an edit or a commit made mid-run leaves the clean line unearned.
 "$root/scripts/clean-tree.sh" "$root" "$head" || {
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1

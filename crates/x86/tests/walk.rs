@@ -942,8 +942,9 @@ fn all() {
                             Ok(y) => {
                                 // as the walk asks: with the file at 0
                                 let mut h = h; let v0 = x86::tv_term::intern(&mut h.a, x86::tv_term::Node::Var(x86::tv_sym::V_BASE)); h.facts.push(x86::tv_term::Fact { t: v0, v: 0 });
-                                let e = join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| (!join::enters(t.t.funs, &y.1, &t.t.cuts[h.to], &h)).then(|| join::missed_enter(t.t.funs, &y.1, &t.t.cuts[h.to], &h)));
+                                let e = if join::enters(t.t.funs, &y.1, &t.t.cuts[h.to], &h) { None } else { join::missed_call(&y.1, &t.t.cuts[h.to], t.t.funs[h.to].area.is_some(), x86::ef_bare::argc_x(&t.t.funs[h.to].g.gs), &h).or_else(|| Some(join::missed_enter(t.t.funs, &y.1, &t.t.cuts[h.to], &h))) };
                                 if let Some(e) = e { let e = format!("call at {:x}: {e}", y.1.m.pc); if std::env::var("SHOW").is_ok() { eprintln!("  REFUSED {f} {e}"); } missed.insert(f, e); }
+                                else if missed.get(&f).is_some_and(|e| e.starts_with(&format!("call at {:x}:", y.1.m.pc))) { missed.remove(&f); }
                                 joined.push(y); again.push(i); continue
                             }
                             Err(e) => e,

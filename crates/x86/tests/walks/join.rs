@@ -1406,8 +1406,10 @@ pub fn enters(us: &[Fun], s: &Site, c: &Stop, h: &x86::ef_walk::Hit) -> bool {
     let mut a = Arena { ns: h.a.ns.clone() };
     let bs: Vec<usize> = (0..V_CUT).map(|k| var(&mut a, k)).collect();
     let Some((d, _)) = x86::ef_match::called_from(&a, &h.m) else { return false };
-    let Some(e) = x86::ef_match::at_call(s, 0, c, d, us[s.to].area.is_some(), x86::ef_bare::argc_x(&us[s.to].g.gs), &mut a, &h.facts, &h.m, &h.st) else { return false };
-    x86::ef_enter::calls_x(Ghost::assume_new(), &us[s.f], &us[s.to], s, c, &e, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st)
+    // with what the walk knows there (`ef_walk::call_x`)
+    let fs = x86::ef_beneath::beneath_x(Ghost::assume_new(), Ghost::assume_new(), &us[s.f], &mut a, &h.facts, &h.m, &h.st, c, d, us[s.to].g.stk);
+    let Some(e) = x86::ef_match::at_call(s, 0, c, d, us[s.to].area.is_some(), x86::ef_bare::argc_x(&us[s.to].g.gs), &mut a, &fs, &h.m, &h.st) else { return false };
+    x86::ef_enter::calls_x(Ghost::assume_new(), &us[s.f], &us[s.to], s, c, &e, &bs, &mut a, &fs, Ghost::assume_new(), &h.m, &h.st)
 }
 
 /// The same for the call at the node `h` and the site `s`, whose callee begins at the cut `c`.
