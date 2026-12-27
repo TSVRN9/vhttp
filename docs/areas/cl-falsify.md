@@ -9,7 +9,7 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 | mm-earlier-answer | **server** | the answer to an earlier PATH_CHALLENGE is passed over (§8.2.3) |
 | mm-may-close-settled | statement, mended | a close that a server MAY make, with an ACK behind the reason |
 | mm-close-from-new-path | statement, mended | a close for the very packet that would have moved the connection |
-| mm-stop-no-budget | statement | a stop closes a handshake whose client may be sent nothing more |
+| mm-stop-no-budget | statement, mended | a stop closes a handshake whose client may be sent nothing more |
 | mm-return-given-up | statement, mended | a client comes back to an address before the challenge sent there meanwhile is too old |
 | mm-both-given-up | statement, mended | a client's PATH_RESPONSE is lost, and the last validated address was challenged too |
 | echo-held-records | **server** | a PATH_RESPONSE waited for a record though the window had room (§8.2.2); mended from 992 records on, left with all 1024 in use, which needs a ruling |

@@ -23,6 +23,8 @@ use quic::api_spec::p10a::hs_deadline;
 #[allow(unused_imports)]
 use quic::codes::*;
 #[allow(unused_imports)]
+use quic::conn::CLOSE_DATAGRAM_MAX;
+#[allow(unused_imports)]
 use quic::datagram::SpecPlain;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
@@ -833,6 +835,29 @@ pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
     //# length of time an endpoint is allowed to stay connected.
     // a handshake not complete in `hs_timeout_us()`
     ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
+    // or it closed for what it may close for, and the close could not go
+    ||| exists|n: int| #[trigger] shut_unsaid(h, cfg, l, a, n)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// Once it had done `n` of the acts `a` the server could close for an error that it need not close for, or because it was asked to stop
+/// (`may_close`); it opened and sent nothing since, for three PTOs (§10.2); and by the last reading of the clock the limit of §8.1 had no room for its
+/// CONNECTION_CLOSE where the client is. Of an error that must end the connection `end_at` tells the time, said or not.
+#[verifier::opaque]
+pub open spec fn shut_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    let to = current_path(h, cfg, l, a);
+    &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
+    &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
+    &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+    &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, to)
+}
+
+/// As of the first `n` events a CONNECTION_CLOSE may go to `to`: 292 bytes hold one in an Initial and a Handshake packet, with the longest IDs.
+pub open spec fn close_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
+    validated(h, a, to) || bytes_to(h, a, to) + CLOSE_DATAGRAM_MAX <= 3 * bytes_from(h, cfg, l, n, to)
 }
 
 /// `x` was known when the turn that drew the pool `h[at]` began: drawn as an ID in an earlier turn, or a client's first choice,

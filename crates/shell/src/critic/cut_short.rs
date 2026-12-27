@@ -1,7 +1,7 @@
-//! Lawful runs of our own server that `master::act_ok` refuses (each is a fault of the statement, not of the server).
-//! Their common cause: a server that closes the connection for a frame reads no further, and one that cannot send its close says nothing,
-//! while the acts have the whole packet and only the closes that went. The runs: crates/quic/tests/closing_packet.rs. A finding is fixed when its
-//! lemma no longer verifies.
+//! Lawful runs of our own server that `master::act_ok` once refused (each was a fault of the statement, not of the server), and next to each the near
+//! cases that it refuses still. Their common causes: a server that closes the connection for a frame reads no further, and one that cannot send its
+//! close says nothing, while the acts have the whole packet and only the closes that went; and a path that the server leaves by its state, not by
+//! the clock. The runs: crates/quic/tests/closing_packet.rs, path_given_up.rs.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,28 +34,22 @@ pub proof fn lemma_may_close_before_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         forall|t: int| 0 <= t < h.len() && h[t] is Clock ==> #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }),
 {
     hide(sent_allowed);
-    lemma_shuts(h, cfg, l, a, i, j, Act::Sent { at, ps, gens });
+    lemma_clash_may_close(h, cfg, l, a, i, j);
+    lemma_shuts(h, cfg, l, a, Act::Sent { at, ps, gens });
     assert forall|t: int| 0 <= t < h.len() && h[t] is Clock implies #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }) by {
-        lemma_shuts(h, cfg, l, a, i, j, Act::Tick { at: t });
+        lemma_shuts(h, cfg, l, a, Act::Tick { at: t });
     }
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, x: Act)
+proof fn lemma_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
-        0 <= i < j < frames_in(h, a).len(),
-        ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
         x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps)),
         quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int),
     ensures
         shuts(h, cfg, l, a, x),
 {
-    hide(quits);
-    hide(works_on);
-    hide(only_closes);
-    hide(may_close);
     reveal(shuts);
-    lemma_clash_may_close(h, cfg, l, a, i, j);
 }
 
 proof fn lemma_clash_may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
@@ -171,33 +165,85 @@ proof fn lemma_no_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         !hs_complete(h, cfg, l, a),
         time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         !gone_ok(h, cfg, l, a),
 {
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
-//# Prior to validating the client address, servers MUST NOT send more
-//# than three times as many bytes as the number of bytes they have
-//# received.
-/// Row mm-stop-no-budget. A server that is asked to stop closes a handshake (H3_NO_ERROR, `app_may`), but the client's address was sent all it may
-/// be sent: the close cannot go, now or in the three PTOs that the state is kept (§10.2). Its end is refused: nothing the client did ends the
-/// connection and no close is among the acts, so by these the state is due only at the idle timeout or the handshake's deadline.
-pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+/// A server that is asked to stop closes a handshake (H3_NO_ERROR, `app_may`), but the client's address was sent all it may be sent
+/// (RFC 9000 §8.1): the close cannot go, after act `n - 1`, the clock read `t` at which it was asked, or in the three PTOs that the state is kept
+/// (§10.2). Then the state goes, though no act shows an end.
+pub proof fn lemma_silent_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, t: int)
+    requires
+        0 < n <= a.len(),
+        last_tick(a.take(n)) == Some(t) && stopped(h, t) && !hs_complete(h, cfg, l, a.take(n)),
+        forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent),
+        time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a),
+        last_tick(a) matches Some(u) && !close_fits(h, cfg, l, a, u as nat, current_path(h, cfg, l, a)),
+    ensures
+        gone_ok(h, cfg, l, a),
+{
+    assert(may_close(h, cfg, l, a.take(n), true, h3::codes::H3_NO_ERROR));
+    assert(shut_unsaid(h, cfg, l, a, n)) by {
+        reveal(shut_unsaid);
+    }
+}
+
+/// The near cases: nothing the client did ended the connection, no close went, and the state goes before the idle timeout and the handshake's
+/// deadline. Refused if the close had room where the client is (`close_fits`), or if the server had no error to close for three PTOs ago, or has
+/// opened or sent something since.
+pub proof fn lemma_silent_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, t: int)
     requires
         a.len() > 0,
         forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
         !hs_complete(h, cfg, l, a),
         time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        last_tick(a) == Some(t),
+        close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)) || forall|n: int| 0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
+            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
+        },
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
     lemma_no_end(h, cfg, l, a);
     assert(a.take(a.len() as int) =~= a);
     lemma_not_spent(h, cfg, l, a);
+    lemma_none_unsaid(h, cfg, l, a, t);
     lemma_no_ground(h, cfg, l, a);
     crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_none_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        last_tick(a) == Some(t),
+        close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)) || forall|n: int| 0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
+            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
+        },
+    ensures
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
+{
+    assert forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n) by {
+        lemma_unsaid_is(h, cfg, l, a, n);
+        let _ = a.take(n);
+    }
+}
+
+/// `shut_unsaid`, opened once.
+proof fn lemma_unsaid_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+    ensures
+        shut_unsaid(h, cfg, l, a, n) ==> {
+            &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
+            &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+            &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a))
+        },
+{
+    reveal(shut_unsaid);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
@@ -382,6 +428,31 @@ proof fn lemma_never_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
         !newly_valid(h, a, 0, x),
 {
     assert(a.take(0) =~= Seq::empty());
+}
+
+/// What the statement lets, called of each run that has the premises (`critic::lemma_open_findings`), so that none of them is vacuous for want
+/// of a caller.
+pub proof fn lemma_lawful_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, c: u64, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) {
+    if a.len() > 0 && !(a.last() is Gone) && 0 <= i < j < frames_in(h, a).len() && ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f) && only_closes(ps) && quits(
+        l.acts,
+        a.len() as int,
+    ) && !works_on(l.acts, a.len() as int) && sent_allowed(h, cfg, l, a, at, ps, gens) {
+        lemma_may_close_before_ack(h, cfg, l, a, i, j, at, ps, gens);
+    }
+    if 0 < i && frame_closed(h, cfg, l, a, i, j, c) && !works_on(a, i + 1) && only_closes(ps) && closes_with(ps, c) {
+        lemma_close_stays(h, cfg, l, a, current_path(h, cfg, l, a.take(i)), ps, i, j, c);
+    }
+    lemma_lawful_stop(h, cfg, l, a, i);
+}
+
+proof fn lemma_lawful_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) {
+    if 0 < n <= a.len() && last_tick(a.take(n)) is Some && last_tick(a) is Some {
+        let (t, u) = (last_tick(a.take(n))->Some_0, last_tick(a)->Some_0);
+        if stopped(h, t) && !hs_complete(h, cfg, l, a.take(n)) && (forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)) && time_of(h, a.take(n))
+            + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) && !close_fits(h, cfg, l, a, u as nat, current_path(h, cfg, l, a)) {
+            lemma_silent_stop(h, cfg, l, a, n, t);
+        }
+    }
 }
 
 } // verus!

@@ -246,6 +246,7 @@ pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         !spent(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
