@@ -2923,9 +2923,12 @@ csfresh; l=$(grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
 # the base's own defect (docs/rca/2026-12-09-scalar-bit-branch.md): the select on the scalar bit lowered to a branch
 csfresh; f=$(csfn crypto::p256::scalar_mult_ct)
-l=$(grep -n -E -m1 "$(csre crypto::p256::sel_pt)" "$f" | cut -d: -f1)
+l=$(grep -n -E -m1 "$(csre crypto::p256::window_ct)" "$f" | cut -d: -f1)
 sed -i "${l}a bt %rax,%r12\nsetb %al\njae a0 <crypto::p256::scalar_mult_ct+0xa0>" "$f"
-expect_fail "ct-structure: a branch on the scalar bit in scalar_mult_ct" "crypto::p256::scalar_mult_ct has a branch between its byte load and its last call to crypto::p256::sel_pt (first: jae" cs
+expect_fail "ct-structure: a branch on the scalar bit in scalar_mult_ct" "crypto::p256::scalar_mult_ct has a branch between its byte load and its last call to crypto::p256::window_ct (first: jae" cs
+# the same defect in the table read: a branch on the window's bits
+csfresh; sed -i '1a bt %rsi,%rdx\njae a0 <crypto::p256::lookup_ct+0xa0>' "$(csfn crypto::p256::lookup_ct)"
+expect_fail "ct-structure: a branch on the window in lookup_ct" "crypto::p256::lookup_ct is not straight-line (first: jae" cs
 csfresh; sed -i '1a test %rdi,%rdi\njne 20 <crypto::p256::sel_pt+0x20>' "$(csfn crypto::p256::sel_pt)"
 expect_fail "ct-structure: a branch on the bit in sel_pt" "crypto::p256::sel_pt is not straight-line (first: jne" cs
 csfresh; csdel crypto::bignum::ct_mask "$(csfn crypto::p256::sel_pt)"

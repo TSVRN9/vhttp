@@ -44,7 +44,7 @@ verus! {
 // Constants
 // =============================================================================
 
-/// A P-256 scalar multiplication: `c_p256_public_key()` (608), which `c_p256_ecdh()` (576) is under.
+/// A P-256 scalar multiplication: at least `c_p256_public_key()` (366) and `c_p256_ecdh()` (334).
 pub const K_P256: u64 = 0x260;
 
 /// A CertificateVerify signature: `c_sign_pk()`, `sign_cv`'s stated work at the largest RSA key `rsa_key_wf` admits

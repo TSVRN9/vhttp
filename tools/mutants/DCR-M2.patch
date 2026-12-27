@@ -1,8 +1,8 @@
 diff --git a/crates/crypto/src/gcm.rs b/crates/crypto/src/gcm.rs
-index 1217a02cd..935138e50 100644
+index c84838b81..bf43359f3 100644
 --- a/crates/crypto/src/gcm.rs
 +++ b/crates/crypto/src/gcm.rs
-@@ -1080,7 +1080,6 @@ fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8
+@@ -1035,7 +1035,6 @@ fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8
      assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
      // SP 800-38D §7.2 step 8: compare T with T'.
      proof {
