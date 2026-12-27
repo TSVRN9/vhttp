@@ -141,13 +141,60 @@ proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
-/// `lemma_came` of an act that sends none.
+/// `s` without `[i, j)`, as an acknowledgement leaves it: each packet left was in `s`.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_kept(s: Seq<SpecRecord>, i: int, j: int)
+    requires
+        0 <= i <= j <= s.len(),
+    ensures
+        ({
+            let t = s.subrange(0, i) + first_after_acked(s.subrange(j, s.len() as int));
+            &&& t.len() == s.len() - j + i
+            &&& forall|x: int| 0 <= x < t.len() ==> same_packet(s[if x < i { x } else { x - i + j }], #[trigger] t[x])
+        }),
+{
+    let r = s.subrange(j, s.len() as int);
+    let t = s.subrange(0, i) + first_after_acked(r);
+    assert forall|x: int| 0 <= x < t.len() implies same_packet(s[if x < i { x } else { x - i + j }], #[trigger] t[x]) by {
+        if x >= i {
+            assert(r[x - i] == s[x - i + j]);
+        }
+    }
+}
+
+/// `lemma_came` of packets acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_came_acked(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Acked,
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(detected);
+    hide(first_after_acked);
+    let (k2, i, j) = (act->Acked_k, act->Acked_i, act->Acked_j);
+    let s = a.fl[sp(k2)];
+    lemma_cut_kept(s, i, j);
+    if sp(k2) == sp(k) {
+        assert(b.fl[sp(k)] == s.subrange(0, i) + first_after_acked(s.subrange(j, s.len() as int)));
+    } else {
+        assert(b.fl[sp(k)] == a.fl[sp(k)]);
+    }
+}
+
+/// `lemma_came` of any other act.
 #[verifier::spinoff_prover]
 proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
         shaped(a),
         !(act is Sent),
+        !(act is Acked),
     ensures
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
             && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
@@ -159,6 +206,8 @@ proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     hide(rec_step_discard);
     hide(rec_act);
     hide(may_send);
+    hide(acked_step);
+    hide(detected);
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
@@ -176,6 +225,8 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
     if act is Sent {
         lemma_came_sent(a, act, b, k);
+    } else if act is Acked {
+        lemma_came_acked(a, act, b, k);
     } else {
         lemma_came_kept(a, act, b, k);
     }
