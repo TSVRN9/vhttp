@@ -471,6 +471,26 @@ impl Recovery {
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
+        let room = self.cc_room(q, Tracked(b));
+        if self.records_total >= N_DATA {
+            0
+        } else {
+            room
+        }
+    }
+
+    /// The bytes a path datagram may take on `q`: congestion control's room (`cc_room_spec`), and none without a record to take. The records
+    /// kept for probes do not hold it back.
+    pub fn cc_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == if self.v().records_total >= MAX_RECORDS { 0 } else { cc_room_spec(self.v(), q) },
+            old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
+    {
         proof {
             lemma_rec_cost_values();
             self.lemma_lost();
@@ -480,7 +500,7 @@ impl Recovery {
         proof {
             self.lemma_slot(i as int);
         }
-        if self.records_total >= N_DATA {
+        if self.records_total >= MAX_RECORDS {
             return 0;
         }
         let c = self.slots[i].cc.cwnd();
@@ -539,6 +559,25 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         self.slots[i].rtt.loss_delay()
+    }
+
+    /// The 1-RTT PTO of path `active`, without the probes' backoff (RFC 9002 §6.2.1).
+    pub fn base_core(&self, active: PathId, mad: u64) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().rtt.contains_key(active),
+        ensures
+            r == rtt_base(self.v().rtt[active], mad, PacketKind::OneRtt),
+    {
+        proof {
+            lemma_smap_dom(self.slots@, self.n as nat, f_cc(), active);
+            lemma_smap_dom(self.slots@, self.n as nat, f_rtt(), active);
+        }
+        let i = find_slot_core(&self.slots, self.n, active);
+        proof {
+            self.lemma_slot(i as int);
+        }
+        self.slots[i].rtt.base(mad, PacketKind::OneRtt)
     }
 
     /// What space `k`'s loss detection timer reads (RFC 9002 A.8), on no budget, for the connection's budget-free
@@ -663,6 +702,7 @@ impl Recovery {
                 self.wf_r(),
                 j <= self.pto_count <= MAX_PTO_SHIFT,
                 d == sat_shl(base, j as nat),
+                d >= K_GRANULARITY_US,
                 old(b).n() >= 0x100,
                 old(b).n() - b.n() <= 1 + MAX_PATHS + j,
             decreases self.pto_count - j,
@@ -670,9 +710,6 @@ impl Recovery {
             tick(Tracked(b), 1);
             d = d.saturating_add(d);
             j = j + 1;
-        }
-        proof {
-            crate::recovery::lemma_shl_grows(base, 0, self.pto_count as nat);
         }
         d
     }

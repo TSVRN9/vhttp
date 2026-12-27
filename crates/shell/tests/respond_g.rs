@@ -1577,3 +1577,57 @@ fn unopened_datagrams_take_no_address() {
     b.feed(&ping, &addr(10));
     assert_eq!(b.held(), [1, 9]);
 }
+
+/// `n` clients, each from an address of its own, finish the handshake and are heard no more; before that they acknowledge all they got if `acked`.
+/// A day later: how many slots are held, and whether one more client gets an answer.
+fn after_a_day(n: u16, acked: bool) -> (usize, bool) {
+    let mut r = Rig::new();
+    let client = |i: u16| Client::with_odcid([0x51, 7, 7, 7, 7, 7, (i >> 8) as u8, i as u8]);
+    for i in 0..n {
+        let (mut c, from) = (client(i), addr(20_000 + i));
+        for _ in 0..6 {
+            let ds = c.datagrams(None);
+            let out = r.answers(from.clone(), ds);
+            absorb_all(&mut c, &out, &mut Vec::new());
+        }
+        assert!(!c.handshaking());
+        for _ in 0..if acked { 3 } else { 0 } {
+            let largest = c.largest_one_rtt().expect("a 1-RTT packet");
+            let ack = Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None });
+            let ds = c.datagrams(Some(vec![ack]));
+            let out = r.answers(from.clone(), ds);
+            absorb_all(&mut c, &out, &mut Vec::new());
+        }
+    }
+    // the clock goes to each deadline that the server waits for
+    let day = r.io.now + 24 * 3_600 * 1_000_000;
+    for _ in 0..200_000 {
+        r.turn();
+        if r.io.now >= day {
+            break;
+        }
+        if let Some((_, until)) = r.io.waits.pop() {
+            r.io.now = until.map_or(day, |t| t.min(day)).max(r.io.now);
+        }
+        r.io.out.clear();
+    }
+    assert!(r.io.now >= day);
+    let held = (0..256).filter(|c| r.s.as_ref().unwrap().holds(*c)).count();
+    let mut c = client(n);
+    let ds = c.datagrams(None);
+    (held, !r.answers(addr(20_000 + n), ds).is_empty())
+}
+
+/// RFC 9000 §10.1: "the connection is silently closed and its state is discarded when it remains idle for longer than" the timeout. The control: so it is
+/// when the client had acknowledged everything.
+#[test]
+fn clients_that_are_gone_free_their_slots() {
+    assert_eq!(after_a_day(3, true), (0, true));
+}
+
+/// And when a packet was left unacknowledged: 102 clients that finish the handshake and vanish shut the server for good (row mm-idle-endless), before the
+/// idle timeout was reckoned without the backoff of the probes that such a client never answers.
+#[test]
+fn clients_that_vanish_free_the_table() {
+    assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (0, true));
+}

@@ -2,6 +2,8 @@
 
 Found by cl-owes3, reading `due_at` against r7's `idled::idle_end` (MM-150) and from cl-r8's findings (MM-151).
 
+**MM-150 is withdrawn** (2026-12-27): the refusal was right and the server at fault, docs/rca/2026-12-26-idle-timeout-that-never-comes.md. `kept_for` has no backoff now, and `lemma_backed_off_idle_rejects` is gone. MM-151 stands.
+
 - **Defect**, by clause, with the history it judged wrong:
   1. `kept_for` with `long` (MM-150) was three times the longest PTO of the paths, with no backoff. RFC 9000 §10.1 has the idle period be at least three times the *current* PTO, and RFC 9002 §6.2.1 doubles the PTO at each
      timeout. A client falls silent, the server's probes time out, and three of the doubled PTO pass the idle timeout of the parameters: our server waits until then, and `due_at` had it wake sooner.

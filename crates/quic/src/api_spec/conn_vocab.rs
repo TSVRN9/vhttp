@@ -889,7 +889,7 @@ impl SpecConn {
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
-                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                let room = crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(q));
                 &&& self.paths.paths.path(q).dcid is Some
                 &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1030,7 +1030,7 @@ impl SpecConn {
         }
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// The 1-RTT probe timeout, without the probes' backoff (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's

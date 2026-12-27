@@ -480,7 +480,7 @@ impl Recovery {
             size <= MAX_DATAGRAM,
             in_flight ==> old(self).v().records_total < MAX_RECORDS,
             in_flight ==> old(self).v().space_gen[sp(k)] == 0,
-            in_flight && !probe ==> size <= send_room_spec(old(self).v(), q),
+            in_flight && !probe ==> size <= cc_room_spec(old(self).v(), q),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf_r(),

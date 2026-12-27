@@ -1,0 +1,14 @@
+# A path validation that never fails (cl-falsify, 2026-12-26)
+
+- **Defect**: in the server; mended 2026-12-27, row mm-validation-endless. RFC 9000 §9.3.2: "an endpoint MUST revert to using the last validated peer address when validation of a new peer address fails", and §8.2.4 has it fail by a timer of three times the larger of the current PTO and the new path's, which "allows for multiple PTOs to expire".
+  Ours keeps when the challenge was sent and compares, each time a timer looks, with three times `Connection::pto()`, the PTO with the backoff it has *then* (`path::expired`). The challenge is ack-eliciting, so the probe timer runs. With P the PTO at first, probe k + 1 is due (2^(k+1) - 1)P after the challenge, and the deadline is then at 3 * 2^k * P, which is later for every k.
+  The probe goes out, the backoff doubles, and the deadline moves on.
+- **What it costs**: a client that moves, or whose datagram is forwarded from another address (§9.3.2, the attack the sentence is there for), and then waits in silence, is sent every probe at the new address, for as long as the connection lasts (which is another fault: 2026-12-26-idle-timeout-that-never-comes.md). The server never goes back to the address it validated.
+  It does go back when the client speaks from there (§9.3), or when nothing is in flight and so no probe is due.
+- **In the statement**: `master::waits_until` counts three PTOs without backoff from the challenge on, once and for all, which is what §8.2.4 describes. Row mm-path-backoff (phase-cl-wake) reports the difference as the statement's fault, for the time between the two deadlines; in the plain run there is no later deadline, and the server is at fault.
+- **Escape**: the contract says "RFC 9000 §8.2.4: only an expired validation is abandoned" (`expire_paths`), and nothing says that one is abandoned at all. `pto()`'s comment gives one value to three uses (idle timeout, closing period, validation).
+- **Class**: C6, a deadline worked out anew from a value that its own waiting makes grow. A safety clause ("not before") with no liveness clause beside it.
+- **Fix**: `pto()` has no backoff (2026-12-26-idle-timeout-that-never-comes.md, where the reason is), so the expiry of a challenge moves only with the round trip, which nothing moves while nobody is heard. The clause that such a challenge is over was there in pieces: `timers_cover` (the shell is told to wake no later than `path::expiry`) and
+  `expire_paths` (after the timer ran, every challenge still out expires later than now). Both were true of an expiry that recedes; they say what §8.2.4 asks now that it does not.
+- **Catch**: crates/quic/tests/path_given_up.rs, `a_validation_fails_though_probes_go_out`, which asserted the fault before: the validation of path 1 fails after three PTOs, and later probes go to path 0.
+- **Sweep**: the other users of `pto()`: see the other RCA.

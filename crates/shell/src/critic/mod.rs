@@ -19,6 +19,8 @@ pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
 pub mod cut;
+#[cfg(verus_keep_ghost)]
+pub mod cut_short;
 pub mod decided;
 pub mod debt;
 pub mod drops;
@@ -170,7 +172,6 @@ pub proof fn lemma_open_findings(
         get::built::lemma_good_get_page(r);
     }
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
-    slept::lemma_silent_finding(h, cfg, w.0, w.1, now);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);

@@ -5,7 +5,7 @@
 | mm-stream-held | MM-101, `kept_back` in `able` for `Duty::Stream` | done |
 | mm-held-records | MM-102, `tracked` and `too_small` in `may_go`, `Duty::Probe`, `ack_room` | done |
 | (none) | MM-176, `may_reach` by the room of the path the datagram goes to; MM-149, the probe timer by the amplification limit alone | done |
-| (none) | MM-150, the idle end with the PTO backoff; MM-151, no reading owed past a stream's end; MM-177, a probe's datagrams in the burst | done |
+| (none) | MM-150, the idle end with the PTO backoff (withdrawn: row mm-idle-endless); MM-151, no reading owed past a stream's end; MM-177, a probe's datagrams in the burst | done |
 | owes-lift | `Settle`, `Tls`, `Read`, `Fin` over the lives, at every wait of an open connection whose acts give no reason why it should be over, or that went on or timed out later (`master::rests`, `open_then`; `open_until.rs`) | done, for a client at one address |
 | (none) | MM-178, nothing that sends is owed with no packet number left; MM-179, a 1-RTT timeout waits for the handshake at any clock | done |
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |

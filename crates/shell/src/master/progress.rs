@@ -614,57 +614,34 @@ pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# When a PTO timer expires, the PTO backoff MUST be increased, resulting
-//# in the PTO period being set to twice its current value.
+//# When an ack-eliciting packet is transmitted, the sender schedules a
+//# timer for the PTO period as follows:
 /// How long a connection that ends, or is idle, is kept: at least three times the PTO of its path, and with `long` at most
-/// three times the longest of its paths. The current PTO is the one with its backoff: each that expired since the last
-/// acknowledgement doubled it.
+/// three times the longest of its paths. The PTO is the period by that formula, by the round trip as it is now. The backoff that a
+/// probe timer gets when it expires is no part of it: a client that is gone acknowledges no probe, so with the backoff each probe would move
+/// the end past the next one, and the state would never go (docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
-    let p = if long {
+    if long {
         longest_ptos(h, cfg, l, a, a.len())
     } else {
         three_ptos(h, cfg, l, a)
-    };
-    p * pow2(pto_count(h, cfg, l, a))
+    }
 }
 
-/// Three times the PTO of the path to `x`, without its backoff.
+/// Three times the PTO of the path to `x`.
 pub open spec fn ptos_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> int {
     3 * rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# The PTO backoff factor is reset when an acknowledgment is received,
-//# except in the following case.
-/// `pto_count` once the first `n` frames of the packet that `o` opened after `q` were taken.
-pub open spec fn count_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int) -> nat {
-    if exists|i: int| 0 <= i < n && #[trigger] news(h, cfg, l, q, o, i) { 0 } else { pto_count(h, cfg, l, q) }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
-//# Thus, a client MUST discard Initial keys when it first sends a
-//# Handshake packet and a server MUST discard Initial keys when it first
-//# successfully processes a Handshake packet.
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
-//# When Initial or Handshake keys are discarded, the PTO and loss
-//# detection timers MUST be reset, because discarding keys indicates
-//# forward progress and the loss detection timer might have been set for a
-//# now- discarded packet number space.
-/// The packet that `o` opened after `q` ends the Initial space, whichever of its frames were taken, and the backoff with it.
-pub open spec fn ends_initial(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act) -> bool {
-    o->Opened_p.kind is Handshake && !discarded(h, cfg, l, q, PacketKind::Initial)
-}
-
 /// `kept_for` of a connection that ended within the packet the last act of `a` opened, once `n` of its frames were taken: they alone gave
-/// the round trip a sample and ended the backoff. The path is the one before the packet or after it: which it is may not be settled yet.
+/// the round trip a sample. The path is the one before the packet or after it: which it is may not be settled yet.
 #[verifier::opaque]
 pub open spec fn kept_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, long: bool) -> int {
     let (q, o) = (a.drop_last(), a.last());
     let b = q.push(cut_to(o, n));
     let x = ptos_to(h, cfg, l, b, current_path(h, cfg, l, a));
     let y = if q.len() == 0 { x } else { ptos_to(h, cfg, l, b, current_path(h, cfg, l, q)) };
-    let c = if !long && ends_initial(h, cfg, l, q, o) { 0 } else { count_cut(h, cfg, l, q, o, n) };
-    (if long { longest_ptos(h, cfg, l, b, b.len()) } else if y < x { y } else { x }) * pow2(c)
+    if long { longest_ptos(h, cfg, l, b, b.len()) } else if y < x { y } else { x }
 }
 
 /// The least of `kept_for` and the first `n + 1` of `kept_cut`; with `long` the most.
@@ -738,8 +715,7 @@ pub open spec fn eliciting_since(a: Seq<Act>) -> bool
     }
 }
 
-/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three of the
-/// current PTO, backoff and all (`kept_for`). With `long`, the latest a server may take it to be.
+/// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs (`kept_for`). With `long`, the latest a server may take it to be.
 pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;

@@ -992,7 +992,7 @@ fn sent_w(
         p.epoch <= old(rec).v().cc[p.path].epoch,
         old(rec).v().records_total < MAX_RECORDS,
         old(rec).v().space_gen[sp(k)] == 0,
-        !probe ==> p.size <= send_room_spec(old(rec).v(), p.path),
+        !probe ==> p.size <= gate_room(old(rec).v(), p.path, p.path_datagram),
         old(bud).n() >= c_st_sent() + x_rec(0),
     ensures
         final(rec).wf_r(),
@@ -2355,7 +2355,7 @@ impl RecSpaces {
             old(self).view().records_total < MAX_RECORDS,
             probe ==> old(self).view().probes_owed[sp(k)] > 0,
             p.ack_eliciting,
-            !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
+            !probe ==> p.size <= gate_room(old(self).view(), p.path, p.path_datagram),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),

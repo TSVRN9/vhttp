@@ -40,14 +40,24 @@ What is no premise, because it follows: `asleep_ok` at a wait, from `lives_aslee
 and the wait ended no later than the connection's own timer); `moves`, from `lives_asleep` and `replies_due` (`moves::theorem_moves`); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep`. It refuses the wait
-of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while its table of packets sent is full (echo-held-records: that is a fault of the server), and some that are lawful, read off the code and not shown by a run: one with a full send queue or ten busy streams (mm-held-up), after more than four
+of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while its table of packets sent is full (all 1024 for the first, from 992 on for the second; echo-held-records: that is a fault of the server), and some that are lawful, read off the code and not shown by a run: one with a full send queue or ten busy streams (mm-held-up), after more than four
 challenges on one path (mm-echo-cap), after a draw that gave no new connection ID (mm-id-draw), with a stream error found after the response was written (mm-reset-late), or with a loss time that outlived its packet (mm-loss-time-kept).
-A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), or past three PTOs without their backoff it allows since MM-101, MM-102 and MM-170.
+A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), it allows since MM-101 and
+MM-102. One past three PTOs without their backoff it refused rightly: there the server was at fault, and is mended (row mm-idle-endless).
 By its definitions, not by a run, it may also ask something of a
 connection whose idle timeout or handshake deadline has passed while its slot is still there, or that closed for a reason it was allowed and not obliged to and could not yet say so
 (row mm-ended-owes). All but the first are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
 `acts_allowed` is false too of a client with an empty Source Connection ID that changes its address and our connection ID together: the server stays at the old address, and `path_ok` refuses
 the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
+
+And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
+moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
+
+And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`). And of one that moved to an address where its response was lost, and is silent: the server goes back to the last validated address, and `current_path` does not, once that one's challenge is too old as well (row mm-both-given-up, `lemma_back_to_the_last_rejects`).
+
+No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
+
+A fault of the server keeps `acts_allowed` from being provable of a client with several addresses, whatever becomes of the statement: it takes the answer to its newest challenge alone (row mm-earlier-answer). Another is mended: to a silent client its validation of a path never failed (row mm-validation-endless).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
 That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its five premises on the history and the lives hold also of a served GET, and of every history
@@ -407,7 +417,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-164 a server that never sends a Retry was excused from taking a client by 64 Initials from forged addresses | `crowded`: all but 8 of those in the way are `shown`, by a token of ours or a Finished that TLS verified (RFC 9000 §21.6), proved |
 | MM-165 a server without an idle timeout kept a silent client's place for good | `params_ok`: `0 < max_idle_timeout <= idle_most()`, ten minutes (RFC 9000 §10.1), proved at `boot` |
 | MM-166 the bytes of connections that had ended were within the bound | `held_for` in `master`: the connections counted are no more than the lives not over; ensured by `Server::one_run` |
-| MM-150, MM-170 a wait had to end by three PTOs without their backoff if the idle timeout is short | `idle_at` has `pow2(pto_count)`, in both bounds, through `kept_for` (RFC 9000 §10.1, RFC 9002 §6.2.1) |
+| MM-150, MM-170 a wait had to end by three PTOs without their backoff if the idle timeout is short | withdrawn: the refusal was right, and `pow2(pto_count)` in `idle_at` let a silent client be kept for ever. `kept_for` has no backoff, nor has the server's idle timeout (docs/rca/2026-12-26-idle-timeout-that-never-comes.md) |
 | MM-171 a server that woke at the handshake's deadline, or the idle timeout, and went on with the client met the statement | `wakes_for` in `woken_by`: neither had passed when a wait began that the connection outlived; proved |
 | MM-172 (MM-164 again) connections closed for a ClientHello from a forged address counted as clients met | `tls_over`: TLS answered `Complete`; proved, from `done_told` in quictls' `qs_inv` |
 | MM-86, MM-91, MM-93 IDs replaced at once; the close with INVALID_TOKEN; an address that returned our Retry's token | `retire_prior_to` in `frame_ok`; `may_close`; `token_from` in `amp_ok` (RFC 9000 §5.1.1, §8.1.2) |
@@ -431,8 +441,7 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
   it sends, and §10.3 makes the Stateless Reset a MAY; ours sends each.
 
 Open:
-- `audit-silent-client`, too weak, and ours does it: the idle timeout grows with the PTO's backoff, so a client that vanishes after its handshake keeps its slot (RFC 9002 §6.2.1: the idle timeout limits consecutive PTOs).
-- `echo-held-records`: our server keeps a PATH_RESPONSE, or a HANDSHAKE_DONE that was lost, back while its record table is full, which the statement refuses (RFC 9000 §8.2.2, RFC 9001 §4.1.2).
+- `echo-held-records`: our server keeps a PATH_RESPONSE back while all 1024 records are in use, which the statement refuses (RFC 9000 §8.2.2). From 992 on it did so too, for the sake of probes; that is mended (docs/rca/2026-12-27-response-behind-the-probe-reserve.md). A HANDSHAKE_DONE that was lost still waits from 992 on (RFC 9001 §4.1.2).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).

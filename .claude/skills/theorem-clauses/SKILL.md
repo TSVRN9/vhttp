@@ -255,3 +255,10 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When a duty gets an excuse, look at the act of the same name.** The response was not owed after a stream error, but still allowed, and once sent it paid the reset off (MM-193).
 - **A critic named after an old strict rule can prove a breach as a feature.** Read its `requires` for the case that the RFC's MUST covers: `gen_got(a) <= gen_sent(a)` had "the client never answered" in it (MM-190).
 - **A limit in time starts at an event: ask that the event took place.**
+
+## From cl-falsify
+- **To find where a premise is false, look first where its neighbours have exceptions.** A proved clause that has `|| quits(..)`, `|| unproved(..)` or "of a life that `stays`" got it because a proof failed without it. Ask whether the clause of the statement that has no such exception is false of the same run.
+- **"Not before three PTOs" says nothing of a server that never does it.** Beside every deadline proved as a lower bound, ask for the upper one, and run the client that is silent for ever. Two deadlines here receded as fast as the clock came (docs/rca/2026-12-26-idle-timeout-that-never-comes.md). For a deadline, prove also that waiting does not move it (`critic::acts::lemma_silence_moves_no_end`).
+- **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
+- **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
+- **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
