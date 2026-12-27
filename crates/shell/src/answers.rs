@@ -36,7 +36,7 @@ use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation}
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::drawn::{draws_of, lemma_token_given, token_given};
+use quictls::drawn::{draws_of, token_given};
 
 verus! {
 
@@ -301,25 +301,6 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
     }
 }
 
-/// And the other way.
-pub proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
-    requires
-        0 <= m < a.len(),
-        a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
-    ensures
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f == a[m]->Opened_p.frames[n],
-    decreases a.len(),
-{
-    let b = a.drop_last();
-    if m == a.len() - 1 {
-        frames_in(h, b).len() + n
-    } else {
-        assert(b[m] == a[m]);
-        lemma_frame_there(h, b, m, n)
-    }
-}
-
 /// A token the connection's log has is in one of the packets its life opened.
 #[verifier::spinoff_prover]
 pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
@@ -389,13 +370,18 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(slot_sound(q)) by {
         reveal(slots_sound);
     }
+    assert(q.v_conn_spec().v_tokens_in_sync()) by {
+        assert(unit_ok(s, units[k], run[k + 1]) && unit_turn(s, units[k]));
+        reveal(slots_sound);
+        reveal(crate::theorem::tokens_synced);
+    }
     crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
     if q.h3s.conn.v_phase_spec() is Open {
         assert(reset_ok(h, m.acts.take(e), n));
         assert(ends_in_token(h, ls, n));
     } else {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
-        assert(had_by(ls[j], n, e) && token_given_by(h, ls[j].acts.take(e), d));
+        assert(had_by(ls[j], n, e) && held_to(h, ls[j].acts.take(e), d));
     }
 }
 

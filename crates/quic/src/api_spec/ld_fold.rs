@@ -541,7 +541,7 @@ proof fn lemma_waiting_split(b: Seq<SpecRecBatch>)
 
 /// The oldest waiting packet is the front batch's next.
 #[verifier::spinoff_prover]
-proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
+pub proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
     requires
         b.len() > 0,
         b[0].next < b[0].records.len(),
@@ -617,7 +617,7 @@ pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
 {
 }
 
-proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub(super) proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
         rec_step_pump(v, w, mad, now),
     ensures

@@ -11,6 +11,7 @@ use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::{spec_frame_type, SpecFrame};
 use crate::payload::ack_eliciting;
 use crate::rec_frames::{desc_spec, descs};
+use crate::sent::RecFrame;
 use crate::streams::Streams;
 
 use super::{extends, rets_kept, rets_out, rets_sent, retire_due, sent_frames, Connection};
@@ -60,6 +61,9 @@ pub open spec fn framed(fs: Seq<SpecFrame>, q: Claim) -> bool {
 #[verifier::opaque]
 pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
     &&& rets_out(w0.rets(), f0, w1.rets(), f1)
+    // one that begins to wait for its acknowledgment is in a frame built since
+    &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
+        Claim::Is(RecFrame::RetireConnectionId(s)))
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q)
     &&& forall|q: Claim| #[trigger] framed(f0, q) ==> framed(f1, q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
@@ -92,6 +96,7 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
 /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
 pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
+    &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s)
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
     &&& got_still(w0, w1)
@@ -159,6 +164,8 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
 proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
     requires
         forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
+        forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
+            Claim::Is(RecFrame::RetireConnectionId(s))),
         forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
         forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q),
         got_still(w0, w1),
@@ -272,6 +279,8 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
         w1.st == w0.st && w1.l == w0.l,
         w1.p.acked() == w0.p.acked() && w1.p.largest_rpt_spec() == w0.p.largest_rpt_spec(),
         w1.rets() == w0.rets() || w0.rets().len() > 0 && w1.rets() == w0.rets().drop_first() && g == SpecFrame::RetireConnectionId(w0.rets()[0]),
+        forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || g
+            == SpecFrame::RetireConnectionId(s),
         !(g is Stream) && !(g is ResetStream),
     ensures
         dues_out(w0, f0, w1, f0.push(g)),
@@ -295,8 +304,16 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
             }
         }
     }
+    assert forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) implies w0.p.retire_unacked_spec().contains(s) || framed(f1,
+        Claim::Is(RecFrame::RetireConnectionId(s))) by {
+        if !w0.p.retire_unacked_spec().contains(s) {
+            assert(g == SpecFrame::RetireConnectionId(s));
+            assert(seq![desc_spec(g)->0][0] == RecFrame::RetireConnectionId(s));
+            assert(says(f1[f0.len() as int], Claim::Is(RecFrame::RetireConnectionId(s))));
+        }
+    }
     assert forall|q: Claim| #[trigger] w1.out(q) implies w0.out(q) || framed(f1, q) by {
-        if let Claim::Is(crate::sent::RecFrame::RetireConnectionId(s)) = q {
+        if let Claim::Is(RecFrame::RetireConnectionId(s)) = q {
             if p0.contains(s) {
                 let i = choose|i: int| 0 <= i < p0.len() && p0[i] == s;
                 if i > 0 {
@@ -365,6 +382,15 @@ pub(super) proof fn lemma_dues_packet(w0: Dues, w1: Dues, s: Seq<SpecOutPacket>,
                 let i = choose|i: int| 0 <= i < v.frames.len() && v.frames[i] == r;
                 assert(b[a.len() + i] == r);
             }
+        }
+    }
+    assert forall|x: u64| #[trigger] w1.p.retire_unacked_spec().contains(x) implies w0.p.retire_unacked_spec().contains(x) || framed(b,
+        Claim::Is(RecFrame::RetireConnectionId(x))) by {
+        if !w0.p.retire_unacked_spec().contains(x) {
+            let q = Claim::Is(RecFrame::RetireConnectionId(x));
+            assert(framed(v.frames, q));
+            let i = choose|i: int| 0 <= i < v.frames.len() && says(#[trigger] v.frames[i], q);
+            assert(says(b[a.len() + i], q));
         }
     }
     assert forall|q: Claim| #[trigger] w1.out(q) implies w0.out(q) || framed(b, q) by {
@@ -495,8 +521,16 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
         got_still(m, n),
         forall|q: Claim| tx_id(q) is Some && #[trigger] packs(ps, q) ==> st_all(n.st, q),
         forall|q: Claim| #[trigger] st_all(n.st, q) ==> st_all(m.st, q) || packs(ps, q),
+        forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) ==> m.p.retire_unacked_spec().contains(s) || packs(ps,
+            Claim::Is(RecFrame::RetireConnectionId(s))),
 {
     reveal(dues_out);
+    assert forall|s: u64| #[trigger] n.p.retire_unacked_spec().contains(s) implies m.p.retire_unacked_spec().contains(s) || packs(ps,
+        Claim::Is(RecFrame::RetireConnectionId(s))) by {
+        if !m.p.retire_unacked_spec().contains(s) {
+            lemma_framed_packs(ps, Claim::Is(RecFrame::RetireConnectionId(s)));
+        }
+    }
     assert forall|q: Claim| #[trigger] st_all(n.st, q) implies st_all(m.st, q) || packs(ps, q) by {
         if !st_all(m.st, q) {
             lemma_framed_packs(ps, q);
