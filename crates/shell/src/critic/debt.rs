@@ -110,6 +110,34 @@ pub proof fn lemma_read_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     reveal(owing);
 }
 
+/// Bytes that came on a stream not dropped, a critical one that was whole at its reset among them, are to be read.
+#[verifier::spinoff_prover]
+pub proof fn lemma_read_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
+        !h3_read(a, id).1 && h3_read(a, id).0 < bytes_in(frames_in(h, a), id).len(),
+    ensures
+        owing(h, cfg, l, a, until, Duty::Read(id, h3_read(a, id).0)),
+{
+    hide(ending);
+    reveal(owing);
+}
+
+/// So is its end.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        id % 2 == 0 && !dropped(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
+        ended_at(frames_in(h, a), id, h3_read(a, id).0) && !h3_read(a, id).1,
+    ensures
+        owing(h, cfg, l, a, until, Duty::Fin(id)),
+{
+    hide(ending);
+    reveal(owing);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
