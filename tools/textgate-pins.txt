@@ -67,6 +67,7 @@ mod crates/crypto/src/lib.rs pub aes ;
 mod crates/crypto/src/lib.rs aes_sbox ;
 mod crates/crypto/src/lib.rs bignum ;
 mod crates/crypto/src/lib.rs pub bytes ;
+mod crates/crypto/src/lib.rs clmul ;
 mod crates/crypto/src/lib.rs pub(..) ct ;
 attr crates/crypto/src/lib.rs # [ cfg ( ct_negative ) ]
 mod crates/crypto/src/lib.rs pub ct_negative ;

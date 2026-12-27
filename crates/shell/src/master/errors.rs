@@ -882,6 +882,23 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
     closed_by_us(h, a) is Some || closed_by_them(h, a) || must_close(h, cfg, l, a) || spent(h, cfg, l, a)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
+//# previously issued connection ID with a different Stateless Reset
+//# Token field value or a different Sequence Number field value, or if a
+//# sequence number is used for different connection IDs, the endpoint
+//# MAY treat that receipt as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// The server closes for an error that it need not close for (`may_close`), and does nothing else from act `x` on, the next after `a`: it opens no
+/// packet, sends CONNECTION_CLOSE alone, and has no more to do with loss recovery. It read no further than that error, so
+/// what an ACK frame behind it in the packet decided is not done.
+#[verifier::opaque]
+pub open spec fn shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    &&& x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps))
+    &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)
+    &&& quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int)
+}
+
 /// Code `y`, HTTP/3's if `x`, is a reason an RFC gives to close now, and the one given before.
 pub open spec fn reason_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: bool, y: u64) -> bool {
     &&& broken(h, cfg, l, a, x, y) || may_close(h, cfg, l, a, x, y) || closed_by_them(h, a) && !x && y == NO_ERROR

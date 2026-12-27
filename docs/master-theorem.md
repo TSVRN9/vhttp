@@ -28,7 +28,7 @@ its timer is due and these serve all it owes; and a connection no longer open ow
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
 | `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-persist-anew, mm-evict-owed, audit-late-initial, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
-| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-echo-cap (the lift), mm-loss-time-kept, echo-held-records |
+| `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-up, mm-echo-cap, mm-id-draw, mm-reset-late, mm-ended-owes, mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
@@ -45,10 +45,9 @@ connection that has lapsed, it accepts since cl-debt (`held_up`, `replied_first`
 `acts_allowed` is false too of a client with an empty Source Connection ID that changes its address and our connection ID together: the server stays at the old address, and `path_ok` refuses
 the `Act::Path` that says so. That is a bug of the server, not of the statement (row dq-migrate-zero-cid).
 
-And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
-moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
+Mended in the statement too: three lawful ends that the acts do not show (`shuts`, `stays_to_close`, `shut_unsaid`; docs/rca/2026-12-26-ends-the-acts-do-not-show.md).
 
-And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`). And of one that moved to an address where its response was lost, and is silent: the server goes back to the last validated address, and `current_path` does not, once that one's challenge is too old as well (row mm-both-given-up, `lemma_back_to_the_last_rejects`).
+Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md).
 
 No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 
