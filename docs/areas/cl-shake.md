@@ -16,3 +16,8 @@
   server counts towards the amplification budget (RFC 9000 §8.1): the shell has only the upper one (`amps.rs` `path_counts`: `recv_sum(t) <= recv_by`). Without it a
   server that counts nothing sleeps lawfully by its own budget and owes by the statement's (`bytes_from`). Read, not proved: the Initial probe timeout may also need a
   "no loss time in any space" guard (RFC 9002 A.8 gives loss times precedence); look before writing the clause.
+
+## Checked at 270c47ab1
+quic and shell whole on seed 0; the changed shell modules and their users on seeds 0-4 (at most 3.6M); quic on five seeds before the last merge, which brought only
+`conn/stream_count.rs` of phase-srv-int's; `cargo test --workspace`; the text gates of prepush.sh. Not run: mutants and their rekey, shell's whole five seeds, ct-check
+(no exec code of this area changed).
