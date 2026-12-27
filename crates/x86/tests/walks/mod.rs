@@ -1209,6 +1209,17 @@ impl Tr<'_> {
         } }
         // the larger of two bytes that have names stays what it is
         if let Node::Low(1, s) = self.a.ns[t] { if let Node::Bin(Op::Add, x, c) = self.a.ns[s] { if choice(self.a, x) && matches!(self.a.ns[c], Node::Const(_)) { if let Some(r) = self.told(t) { self.to.insert(t, r); return r; } } } }
+        // a place in a ring that has gone round, `(i + h) + 1 - n`: the counter has a name or is told by the next one, and where the ring begins and its length may be in memory alone
+        if let Node::Bin(Op::Sub, x, c) = self.a.ns[t] {
+            let is = |s: &mut Self, i: usize| matches!(s.a.ns[i], Node::Var(_) | Node::Load(8, _)) && s.mem.is_some_and(|log| s.kept(i, log).is_some_and(|k| k.1 == 8));
+            let next = |s: &Self, i: usize| s.all.iter().any(|&u| u == i || matches!(s.a.ns[u], Node::Bin(Op::Add, v, k) if v == i && matches!(s.a.ns[k], Node::Const(_))));
+            let parts = join::flat(self.a, x).0;
+            if parts.len() == 2 && (next(self, c) || is(self, c)) && parts.iter().all(|&p| next(self, p) || is(self, p)) && parts.iter().any(|&p| next(self, p)) {
+                for p in parts { self.term(p); }
+                self.term(c);
+                if let Some(r) = self.old(t) { return r; }
+            }
+        }
         // where a counter that has a name leads to in what has one: a loop's address, or how many rounds are left
         if let Node::Bin(op, x, y) = self.a.ns[t] {
             let times = |t: &Self, u: usize| match t.a.ns[u] { Node::Bin(Op::Mul, i, z) if matches!(t.a.ns[z], Node::Const(_)) => Some(i), _ => None };
@@ -1646,6 +1657,26 @@ fn words_of(h: &x86::ef_walk::Hit, ts: &[usize]) -> Option<(x86::ef_walk::Hit, V
     Some((x86::ef_walk::Hit { f: h.f, to: h.to, leaf: None, haul: h.haul, a, facts: h.facts.clone(), m: x86::tv_mx::ms_clone(&h.m, h.m.pc), st: x86::ef_end::st_copy(&h.st) }, more))
 }
 
+/// The words that only memory has now, and of which one of `ts` is a sum with multiples of what the others tell: the machine counts `p + (h + i) * 56` in one register, has `h` and `i` beside it and reads `p` again.
+fn ring_base(h: &x86::ef_walk::Hit, ts: &[usize]) -> Vec<usize> {
+    let a = &h.a;
+    let var_of = |t: usize| match a.ns[t] { Node::Var(_) => Some(t), Node::Bin(Op::Add, v, c) if matches!((a.ns[v], a.ns[c]), (Node::Var(_), Node::Const(_))) => Some(v), _ => None };
+    let had: Vec<usize> = ts.iter().filter_map(|&t| var_of(t)).collect();
+    let told = |b: usize| h.facts.iter().any(|f| f.v == 0 && match a.ns[f.t] {
+        Node::Bin(Op::Xor, x, y) => matches!(a.ns[x], Node::Load(8, _)) && y == b,
+        Node::Bin(Op::Mul, l, x) => matches!(a.ns[l], Node::Live(..)) && matches!(a.ns[x], Node::Bin(Op::Xor, y, z) if z == b && matches!(a.ns[y], Node::Load(8, _))),
+        _ => false,
+    });
+    let mut out = vec![];
+    for &t in ts {
+        let (parts, _) = join::flat(a, t);
+        if parts.len() < 3 { continue; }
+        let (many, one): (Vec<usize>, Vec<usize>) = parts.into_iter().partition(|&p| matches!(a.ns[p], Node::Bin(Op::Mul, v, z) if matches!(a.ns[z], Node::Const(_)) && had.contains(&v)));
+        if let [b] = one[..] { if many.len() >= 2 && matches!(a.ns[b], Node::Var(_)) && !had.contains(&b) && !out.contains(&b) && told(b) { out.push(b); } }
+    }
+    out
+}
+
 /// A cut at the node `h`, whose stack pointer is `k` below the entry's: its terms are variables where no register, slot or object is left of what they are made of. `ret`: the return
 /// address to be at the stack pointer; `d`: a place of MIR to have on the cut's terms; `old`: with what is known to be in memory.
 pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Option<&SPl>, old: bool) -> (Stop, Option<SPl>) {
@@ -1668,6 +1699,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     for f in &st.frs { for l in &f.locs { if let LK::Pub(t, ..) = l { ts.push(*t); } } if let Some(p) = &f.dest { pl_terms(p, &mut ts); } }
     for &o in &keep { for c in &st.obs[o].cs { match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => ts.push(t), CK::Own { off, .. } => ts.push(off), _ => {} } } }
     if let Some(d) = d { pl_terms(d, &mut ts); }
+    ts.extend(ring_base(h, &ts));
     ts.sort();
     ts.dedup();
     let more = words_of(h, &ts);

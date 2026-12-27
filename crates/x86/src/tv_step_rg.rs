@@ -786,7 +786,7 @@ fn sym_addr(a: &mut Arena, stk: u64, m: &MS, mm: Mem, to: u64) -> (t: usize)
 }
 
 /// The address if the access is allowed, else what the facts make of it, if it is allowed there: the last lap of a loop has its counter as a number, by which MIR may have named the place.
-fn by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+fn allowed(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -812,6 +812,29 @@ fn by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r
             assert(val(a.ns@, q, t) == val(a0.ns@, q, ad));
         }
     }
+    Some(t)
+}
+
+/// `allowed`, by the name that MIR has for the place (`tv_named`).
+pub fn by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> {
+            &&& final(a).has(t)
+            &&& forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, t) == val(old(a).ns@, q, ad)
+            &&& forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(old(a).ns@, q, ad)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && mem_rel(lay, s0, s) ==> off_own(q.may, lay, s, val(old(a).ns@, q, ad), n)
+        },
+{
+    hide(mem_rel);
+    hide(off_own);
+    let ghost a0 = *a;
+    let r = allowed(a, gs, fs, ad, n)?;
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, fs@); }
+    let t = crate::tv_named::named(a, fs, r);
+    proof { lemma_ext_trans(a0, a1, *a); }
     Some(t)
 }
 

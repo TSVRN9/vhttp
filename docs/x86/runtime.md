@@ -147,7 +147,7 @@ image's bytes: the function the compiler made is walked by `tv`'s own steps (`tv
 
 | Item, in `crates/rt/src` | Theorem of the image | What it says |
 |---|---|---|
-| `glue.rs`: `Asm::sys6` | `rt_glue6::calls6`, by `check_sys6` | from every entry with six references to arguments that may be passed (`sys6_may`), one system call is made, `sys6_did` holds, the run returns as the psABI has it, and no byte changes but the function's frame and the `Out` slices. The leaks are a function of the load base, `rsp`, the references, their tags and what the kernel is told |
+| `glue.rs`: `Asm::sys6` | none by itself: the walk's step for a system call (`ef_routine_x::Rou::Sys`, `calls.md` §2.5), in each caller | It is inlined, so each call of `rt_sys6` has its number there. `rt_glue6::calls6` says of a wrapper with a body of its own what it does with six references; the build has none since 27 December. **Open** until every caller walks: `clock_us`, `send`, `random`, `read_file`, `say`, the receive loop |
 | `glue.rs`: `Asm::exit` | `rt_glue_end::gone`, by `check_gone` | the run makes one system call, `exit_group` with the argument, and gets no further |
 | `glue.rs`: `Heap::alloc`, `Heap::dealloc` | `rt_al::{al_row, fr_row}`, by `check_alloc`, `check_dealloc` | `__rust_alloc` and `__rust_dealloc` push a word, call `rt_alloc` or `rt_free` on the records with Rust's arguments, and return. (`rt_glue::tails_ok` says it of a build in which they jump; no proof uses it.) |
 | the same, with MIR's step | `rt_al::al_row`, `de_row`, by `check_alloc`, `check_dealloc` | a jump into `rt_alloc` or `rt_free` with the records and the arguments; `ef_al.rs` and `ef_piece_heap.rs` make of it a step of the simulation (`calls.md` §2.5) |
@@ -159,7 +159,7 @@ out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a 
 
 - **Two hypotheses of `main_ok`** (`main_stack`): `rsp` is a multiple of 16 when the process starts (psABI §3.4.1), and the 24 bytes below it are stack and
   not the records. `rt_boot::handed` says it of 8 bytes and does not say the alignment. `TRUSTED.md` was not changed: its P-OS row speaks of "a sufficient stack".
-- **The frame of `Asm::sys6`** (`frame_ok`): the 16 bytes from `rsp`, the return address and the seventh argument, are writable, and the next 8 are mapped.
+- **The frame of `Asm::sys6`** (`frame_ok`), were it not inlined: the 16 bytes from `rsp`, the return address and the seventh argument, are writable, and the next 8 are mapped.
   They are the caller's frame, which every caller has.
 - **The kernel writes in the `Out` slices and nowhere else** (`rt_glue6::lemma_outs`), from `sys6_may` alone: the precondition holds in every state the wrapper is
   entered in, so also in the one where nothing but those slices is writable.

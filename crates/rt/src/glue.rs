@@ -20,6 +20,8 @@ pub struct Asm;
 fn reg(x: A<'_>) -> *mut u8 { match x { A::N(n) => core::ptr::without_provenance_mut(n as usize), A::R(b) => b.as_ptr() as *mut u8, A::W(b) => b.as_mut_ptr() } }
 
 impl Wrap for Asm {
+    // inlined, so that each caller calls `rt_sys6` with its own number: that is what crates/x86 walks, and a call by a number that is not known is refused there
+    #[inline(always)]
     fn sys6(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<'_>, _: Tracked<&mut Kern<Asm>>) -> u64 {
         // SAFETY: the trait's requires: the call's row of `x86::sys` holds, whatever the addresses are.
         unsafe { rt_sys6(nr, reg(a), reg(b), reg(c), reg(d), reg(e), reg(f)) }

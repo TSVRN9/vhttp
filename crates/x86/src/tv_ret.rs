@@ -194,7 +194,7 @@ proof fn lemma_shift(s: int, k: u64, l: u64, c: u64)
     if l >= k { assert(s + k + c == s + l); } else { assert(s + k + c == m + (s + l)); vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(s + l, m); }
 }
 
-/// The sum `t` has a difference in it.
+/// The sum `t` has a difference in it, or a multiple of one or of a sum: a place in a ring, `p + (h + i - n) * 56`.
 fn taken(a: &Arena, t: usize, fuel: u8) -> bool
     requires a.wf(), a.has(t),
     decreases fuel,
@@ -203,6 +203,7 @@ fn taken(a: &Arena, t: usize, fuel: u8) -> bool
     match a.ns[t] {
         Node::Bin(Op::Sub, _, _) => true,
         Node::Bin(Op::Add, x, y) => fuel > 0 && (taken(a, x, fuel - 1) || taken(a, y, fuel - 1)),
+        Node::Bin(Op::Mul, x, y) => fuel > 0 && as_const(a, y).is_some() && (matches!(a.ns[x], Node::Bin(Op::Add, _, _)) || taken(a, x, fuel - 1)),
         _ => false,
     }
 }
@@ -224,6 +225,14 @@ fn far(a: &Arena, t: usize, p: usize) -> (r: Option<u64>)
         }
     }
     Some(l.k)
+}
+
+/// `t` and `p` are plainly one place and a constant (`x_off` without `far`).
+pub fn near(a: &Arena, t: usize, p: usize) -> bool
+    requires a.wf(), a.has(t), a.has(p),
+{
+    let (l, k) = (lin(a, t, 4), lin(a, p, 4));
+    (id_eq(l.x, k.x) && id_eq(l.y, k.y)) || (id_eq(l.x, k.y) && id_eq(l.y, k.x))
 }
 
 /// `t` is `p + c`: `c`.

@@ -14,7 +14,7 @@ fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
     match a.ns[t] {
         Node::Bin(Op::Add, x, y) => {
             if let Node::Const(c) = a.ns[y] { let l = line(a, x); return (l.0, l.1, l.2.wrapping_add(c)); }
-            for (x, y) in [(x, y), (y, x)] { if let Node::Bin(Op::Mul, v, z) = a.ns[y] { if let Node::Const(z) = a.ns[z] { let l = line(a, x); if l.1.is_none() { return (l.0, Some((v, z)), l.2); } } } }
+            for (x, y) in [(x, y), (y, x)] { if let Node::Bin(Op::Mul, v, z) = a.ns[y] { if let Node::Const(z) = a.ns[z] { let l = line(a, x); return if l.1.is_none() { (l.0, Some((v, z)), l.2) } else { (Some(x), Some((v, z)), 0) }; } } }
             (Some(t), None, 0)
         }
         Node::Const(c) => (None, None, c),
@@ -456,7 +456,9 @@ impl J<'_> {
         for s in 0..2 {
             let Node::Bin(Op::Sub, x, c) = self.a[s].ns[[o, n][s]] else { continue };
             let e = 1 - s;
-            if !self.all.iter().any(|w| [w.0, w.1] == { let mut v = [x; 2]; v[e] = [o, n][e]; v }) { continue; }
+            // (a pair that there is, or a sum of such: what the ring begins at may stand in memory alone)
+            let xs = { let mut v = [x; 2]; v[e] = [o, n][e]; v };
+            if !self.all.iter().any(|w| [w.0, w.1] == xs) && (!(0..2).all(|s| matches!(self.a[s].ns[xs[s]], Node::Bin(Op::Add, ..))) || alike(self, xs[0], xs[1], 3).is_none()) { continue; }
             for i in 0..self.all.len() {
                 let w = [self.all[i].0, self.all[i].1];
                 // a number is no length: `x | x - i` by `0 | i` is a countdown
@@ -498,6 +500,24 @@ impl J<'_> {
             }
             return None;
         }
+        // the first time round where the laps begin at a place in the array that is no number: `(p + h * 56) + 56 * lap`
+        if let (Some((x, y)), Some((u, w)), true) = (l[0].1, l[1].1, l[0].2 != l[1].2) {
+            let d = l[1].2.wrapping_sub(l[0].2) as i64 as i128;
+            let on = (0..self.all.len()).find_map(|i| {
+                let (p, q) = self.all[i];
+                let (Node::Const(x), Node::Const(z)) = (self.a[0].ns[p], self.a[1].ns[q]) else { return None };
+                let e = z as i128 - x as i128;
+                ((p, q) != (o, n) && e != 0 && d == e * y as i128).then_some((p, q, x))
+            });
+            if let (Some((p, q, c)), true) = (on, y == w) {
+                // (one stride and one count of laps on both sides: the two are one base, which may have no name yet)
+                let b = match (l[0].0, l[1].0) { (Some(p), Some(q)) => Some(self.base(p, q).unwrap_or_else(|| self.term(p, q))), _ => None };
+                let t = self.term(x, u);
+                let b = self.at(b, t, y, 0);
+                let v = self.term(p, q);
+                return Some(self.at(Some(b), v, y, l[0].2.wrapping_sub(c.wrapping_mul(y))));
+            }
+        }
         // or it is such a sum on one side already
         let s = if l[0].1.is_some() { 0 } else { 1 };
         let (v, z) = l[s].1?;
@@ -519,7 +539,12 @@ impl J<'_> {
                 let t = bin_c(&mut self.a[other], Op::Add, t, c, 8);
                 let to = [o, n][other];
                 if !super::trial::same(&mut self.a[other], self.f[other], t, to, 1) { continue; }
-                let b = match (l[s].0, b) { (Some(x), Some(b)) => match if s == 0 { self.base(x, b) } else { self.base(b, x) } { Some(b) => Some(b), None => continue }, _ => None };
+                let b = match (l[s].0, b) { (Some(x), Some(b)) => {
+                    // (a base that is a sum with a multiple itself, a place in the array where the laps begin, is put together in its turn)
+                    let (p, q) = if s == 0 { (x, b) } else { (b, x) };
+                    let sums = line(&self.a[0], p).1.is_some() && line(&self.a[1], q).1.is_some();
+                    match self.base(p, q).or_else(|| sums.then(|| self.term(p, q))) { Some(b) => Some(b), None => continue }
+                }, _ => None };
                 let x = self.term(w[0], w[1]);
                 return Some(self.at(b, x, z, c));
             }
@@ -1252,7 +1277,11 @@ fn alike(j: &J, p: usize, q: usize, d: usize) -> Option<bool> {
         (Node::Bin(o, x, y), Node::Bin(e, u, v)) if o == e && d > 0 => if let (Some(x), Some(y)) = (alike(j, x, u, d - 1), alike(j, y, v, d - 1)) { return Some(matches!(o, Op::Add) && (x || y)); },
         _ => {}
     }
-    if j.all.contains(&(p, q)) { Some(false) } else { None }
+    if j.all.contains(&(p, q)) { return Some(false); }
+    // or the next of each is there: a counter that the machine has moved on already
+    let less = |a: &Arena, t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) => if let Node::Const(c) = a.ns[c] { (x, c) } else { (t, 0) }, _ => (t, 0) };
+    let var = |a: &Arena, t: usize| matches!(a.ns[t], Node::Var(i) if i >= V_CUT);
+    if var(&j.a[0], p) && var(&j.a[1], q) && j.all.iter().any(|w| { let (x, y) = (less(&j.a[0], w.0), less(&j.a[1], w.1)); x.0 == p && y.0 == q && x.1 == y.1 }) { Some(false) } else { None }
 }
 
 /// To the pairs what the two know to be in memory at the places that are a pair.

@@ -346,6 +346,7 @@ pub mod rt_boot_main;
 pub mod tv_orb;
 pub mod tv_zbit;
 pub mod tv_chosen;
+pub mod tv_named;
 pub mod tv_zext;
 pub mod tv_step_cc;
 pub mod tv_step_ctl;

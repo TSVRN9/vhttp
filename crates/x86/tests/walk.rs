@@ -229,11 +229,29 @@ fn straight(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]
     false
 }
 
+/// The registers and MIR's words that are one variable and a number each: register, local of the last activation, and how much more the local is.
+fn counts(a: &x86::tv_term::Arena, m: &x86::tv_sym::MS, st: &x86::ef_state::SSt) -> Vec<(usize, usize, u64)> {
+    use x86::tv_term::{Node, Op};
+    let of = |t: usize| match a.ns[t] { Node::Var(v) if v >= 28 => Some((t, 0)), Node::Bin(Op::Add, x, c) => match (a.ns[x], a.ns[c]) { (Node::Var(v), Node::Const(c)) if v >= 28 => Some((x, c)), _ => None }, _ => None };
+    let Some(f) = st.frs.last() else { return vec![] };
+    let ls: Vec<(usize, (usize, u64))> = f.locs.iter().enumerate().filter_map(|(i, l)| match l {
+        x86::ef_state::LK::Priv(o) => match st.obs[*o].cs[..] { [x86::ef_val::Ck { n: 8, k: x86::ef_val::CK::Int(t) }] => of(t).map(|x| (i, x)), _ => None },
+        _ => None,
+    }).collect();
+    (0..16).filter(|r| *r != 4).filter_map(|r| of(m.g[r]).map(|x| (r, x))).flat_map(|(r, x)| ls.iter().filter(move |l| l.1.0 == x.0).map(move |l| (r, l.0, l.1.1.wrapping_sub(x.1)))).collect()
+}
+
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
 fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], calls: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, back: Option<&x86::ef_state::SSt>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let wrote = all_of(v, |h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) });
-    let same: Vec<&x86::ef_walk::Hit> = v.iter().zip(wrote).filter(|x| x.1).map(|x| x.0).collect();
+    let mut same: Vec<&x86::ef_walk::Hit> = v.iter().zip(wrote).filter(|x| x.1).map(|x| x.0).collect();
+    // MIR that has gone round once more by itself, where it is at the same place in others without: its counter is one more than the machine's
+    let on_by: Vec<Vec<(usize, usize, u64)>> = same.iter().map(|h| counts(&h.a, &h.m, &h.st)).collect();
+    let evens: Vec<(usize, usize, Vec<(usize, usize)>)> = same.iter().zip(&on_by).flat_map(|(h, c)| c.iter().filter(|x| x.2 == 0).map(|x| (x.0, x.1, way(&h.st))))
+        .chain(on.iter().flat_map(|(_, c)| counts(&c.a, &c.m, &c.st).into_iter().filter(|x| x.2 == 0).map(|x| (x.0, x.1, way(&c.st))))).collect();
+    let ahead: Vec<bool> = same.iter().zip(&on_by).map(|(h, c)| c.iter().any(|x| x.2 == 1 && evens.contains(&(x.0, x.1, way(&h.st)))) && !c.iter().any(|x| x.2 == 0)).collect();
+    if ahead.contains(&false) { let mut i = 0; same.retain(|_| { i += 1; !ahead[i - 1] }); }
     // the bytes that have been written otherwise
     if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
         let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() };

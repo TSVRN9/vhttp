@@ -240,7 +240,7 @@ pub proof fn lemma_put_miss(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
 }
 
 /// The address if the store is allowed, else what the facts make of it, if it is allowed there (`tv_step_rg::by_facts`).
-fn wr_by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+fn wr_allowed(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
     requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
@@ -259,6 +259,29 @@ fn wr_by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) ->
     let t = crate::tv_mx::simp(a, fs, ad, 16);
     proof { lemma_ext(a0, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
     if t == ad || !may_wr(a, gs, fs, t, n) { return None; }
+    Some(t)
+}
+
+/// `wr_allowed`, by the name that MIR has for the place (`tv_named`).
+pub fn wr_by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> {
+            &&& final(a).has(t)
+            &&& forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, t) == val(old(a).ns@, q, ad)
+            &&& forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(final(a).ns@, q, t)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(final(a).ns@, q, fs@) ==> in_x(q, q.gs, s0, val(final(a).ns@, q, t), n)
+        },
+{
+    hide(pin);
+    hide(in_x);
+    let ghost a0 = *a;
+    let r = wr_allowed(a, gs, fs, ad, n)?;
+    let ghost a1 = *a;
+    proof { crate::tv_cut::lemma_facts_ext(a0, a1, fs@); }
+    let t = crate::tv_named::named(a, fs, r);
+    proof { lemma_ext_trans(a0, a1, *a); crate::tv_cut::lemma_facts_ext(a1, *a, fs@); }
     Some(t)
 }
 
