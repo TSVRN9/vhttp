@@ -1,4 +1,4 @@
-//! MUSTs a server can break that the statement never asked (docs/areas/cl-redteam4.md). `*_rejects`: now asked. The others
+//! MUSTs a server can break that the statement never asked (docs/areas, redteam4). `*_rejects`: now asked. The others
 //! are open rows (`rt4-*` in docs/carryovers.tsv), each with a lemma that the statement still accepts the breach.
 use vstd::prelude::*;
 
