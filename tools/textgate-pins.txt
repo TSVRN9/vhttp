@@ -677,6 +677,7 @@ mod crates/quic/src/api_spec/mod.rs pub stamp ;
 mod crates/quic/src/api_spec/mod.rs pub ids_held ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fate ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
+mod crates/quic/src/api_spec/mod.rs pub path_out ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;
 mod crates/quic/src/api_spec/mod.rs pub road ;
 mod crates/quic/src/api_spec/mod.rs pub ack_due ;

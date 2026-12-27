@@ -98,6 +98,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.hist_spec() == Seq::<u64>::empty()
     &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
     &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Closing
@@ -353,7 +354,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     requires
         // What the paths did, with no packet's work.
         crate::api_spec::path_heard::paths_heard(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path,
-            crate::conn::RxCx { path, packets, now, tp, len, rand }, true),
+            crate::conn::RxCx { path, packets, now, tp, len, rand }, true, crate::api_spec::path_heard::asked_of(o.paths.paths, n.paths.paths)),
         n.paths.paths.active_spec() == o.paths.paths.active_spec(),
         n.rs == o.rs,
         n.ld == o.ld,
@@ -384,7 +385,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     assert forall|q: u64| #[trigger] n.paths.paths.ever(q) implies o.paths.paths.ever(q) by {
         assert(n.paths.paths.has(q) == o.paths.paths.has(q));
     }
-    crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand }, true, path, ISet::empty());
+    crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand }, true, crate::api_spec::path_heard::asked_of(o.paths.paths, n.paths.paths), path, ISet::empty());
     crate::rfc_conn::lemma_logged_none(o, n, path, len as usize, 0, packets, None);
     assert(Seq::new(packets.len(), |i: int| false) =~= Seq::<bool>::empty());
     let req = n.v_rx_rec_req(o, path);
@@ -468,7 +469,7 @@ proof fn lemma_sat_rx_none(z: SpecConn)
 {
     let cx = crate::conn::RxCx { path: 1, packets: Seq::empty(), now: z.v_now_spec(), tp: z.v_peer_ack_tp_spec(), len: 0, rand: sat_rand() };
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
-    crate::api_spec::path_heard::lemma_heard_same(z.paths.paths, z.paths.paths, Seq::empty(), z.hs.hs_path, cx, true);
+    crate::api_spec::path_heard::lemma_heard_same(z.paths.paths, z.paths.paths, Seq::empty(), z.hs.hs_path, cx, true, crate::api_spec::path_heard::asked_of(z.paths.paths, z.paths.paths));
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec(), 0, sat_rand());
 }
 
@@ -555,6 +556,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         n.ld == sat_ldb(),
         n.lc.idle == idle_after(o.lc.idle, true, n.now),
         tr(n.paths.paths, 0) == tr(o.paths.paths, 0).push(AmpEv::Recv(1200)),
+        n.paths.paths.hist_spec() == o.paths.paths.hist_spec(),
         n.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         o.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         o.hs.hs_path == 0,
@@ -671,7 +673,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     let cx = crate::conn::RxCx { path: 0, packets: ps, now, tp, len: 1200, rand: sat_rand() };
     super::unfold::lemma_unfold_v_rx_paths(n, o, 1200, sat_rand());
     crate::api_spec::path_heard::lemma_ev_chals_none(evs, ps);
-    crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(1200), evs, o.hs.hs_path, cx, true);
+    crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(1200), evs, o.hs.hs_path, cx, true, crate::api_spec::path_heard::asked_of(o.paths.paths, n.paths.paths));
     assert(crate::conn::rx_paths_ok(n.v_rx_paths(o, 1200, sat_rand()), evs, 0, ps, now, tp));
     reveal(crate::conn::rx_rec_steps);
 }
@@ -926,6 +928,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.hist_spec() == Seq::<u64>::empty()
     &&& z.paths.paths.retired_spec() == Map::<crate::datagram::PathId, SpecPath>::empty()
     &&& z.paths.chal_used == 0
     &&& z.lc.lc.phase_spec() is Open
@@ -1104,6 +1107,7 @@ pub open spec fn sat_open_path(ps: crate::path::Paths, t: Seq<AmpEv>, b: u64) ->
     &&& ps.wf()
     &&& ps.ids() == seq![0u64]
     &&& ps.active_spec() == 0
+    &&& ps.hist_spec() == Seq::<u64>::empty()
     &&& ps.retired_spec() == Map::<u64, SpecPath>::empty()
     &&& ps.path(0) == (SpecPath { amp_trace: t, budget: b, ..fresh_path(0) })
 }
@@ -3138,7 +3142,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     }
     let cx = crate::conn::RxCx { path: 0, packets: Seq::empty(), now: n.v_now_spec(), tp: o.v_peer_ack_tp_spec(), len: 400, rand: sat_rand() };
     assert(o.v_amp_trace(0).push(AmpEv::Recv(400)) =~= n.v_amp_trace(0));
-    crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), Seq::empty(), o.hs.hs_path, cx, true);
+    crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), Seq::empty(), o.hs.hs_path, cx, true, crate::api_spec::path_heard::asked_of(o.paths.paths, n.paths.paths));
     assert forall|q: u64| #[trigger] n.paths.paths.chals(q) == o.paths.paths.chals(q) by {
         assert(n.paths.paths.ever(q) == o.paths.paths.ever(q));
     }

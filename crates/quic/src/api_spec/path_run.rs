@@ -66,7 +66,9 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         // A response echoes the oldest challenge not yet answered.
         AmpEv::Echoed(x) => v.responses.len() > 0 && v.responses[0] == x,
         // A challenge goes out once per start, with the data it was started with.
-        AmpEv::Asked { data, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data),
+        // On a path validated in a smaller one it asks for the size: in 1200 bytes, or not at all (§14.2).
+        AmpEv::Asked { data, padded, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data) && (v.state is Validated && !v.mtu_ok
+            ==> padded),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.

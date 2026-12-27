@@ -132,9 +132,14 @@ pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
     &&& !(c.path(c.active_spec()).state is Unvalidated)
 }
 
-/// A datagram that moved the connection to another path, and left it open, left both paths asked.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9
+//# An endpoint MUST NOT initiate connection migration before
+//# the handshake is confirmed, as defined in Section 4.1.2 of [QUIC-TLS].
+/// A datagram that moved the connection to another path, and left it open, left both paths asked; and none moves it before the handshake is
+/// complete.
 pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
-    old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
+    &&& !new.live.complete ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
+    &&& old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
         ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())
 }
 

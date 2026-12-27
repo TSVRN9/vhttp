@@ -1813,6 +1813,7 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            old(self).sizing(id) ==> padded,
         ensures
             final(self).wf(),
             r is Some <==> old(self).path(id).owed,
@@ -2446,6 +2447,22 @@ impl Paths {
 
     pub open spec fn mtu_failed_spec(&self, id: PathId) -> bool {
         self.path(id).mtu_failed
+    }
+
+    /// Path `id` is validated, and nothing says yet that it carries 1200 bytes: a challenge there asks for that.
+    pub open spec fn sizing(&self, id: PathId) -> bool {
+        self.path(id).state is Validated && !self.path(id).mtu_ok
+    }
+
+    pub fn is_sizing(&self, id: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == self.sizing(id),
+    {
+        let i = self.find(id);
+        matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_ok
     }
 
     /// Path `id`'s MTU probe expired: it cannot carry 1200 bytes. 3d2's send gate sends only

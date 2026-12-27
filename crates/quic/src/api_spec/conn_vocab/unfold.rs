@@ -1147,7 +1147,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
                     &&& if this.paths.paths.budget_spec(q) >= 1200 {
                         room >= 1200
                     } else {
-                        &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& !this.paths.paths.mtu_failed_spec(q) && !this.paths.paths.sizing(q)
                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
                         &&& this.v_path_packet_len(q, 4) <= room
                     }
@@ -1730,7 +1730,7 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
                 && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
-                && !timed(this.paths.paths.path(o.paths.paths.active_spec()))
+                && !timed(this.paths.paths.path(o.paths.paths.active_spec())) && !usable(this.paths.paths.path(o.paths.paths.active_spec()))
             &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
             &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()

@@ -168,9 +168,9 @@ pub proof fn lemma_by_on(a: Paths, b: Paths, hs: PathId, path: PathId, src: ISet
 }
 
 /// A datagram with no packet validates nothing.
-pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, path: PathId, src: ISet<SpecPlain>)
+pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>, path: PathId, src: ISet<SpecPlain>)
     requires
-        paths_heard(a, b, evs, hs, cx, first),
+        paths_heard(a, b, evs, hs, cx, first, asked),
         cx.packets.len() == 0,
         forall|q: PathId| #[trigger] b.ever(q) && !a.ever(q) ==> tr(b, q).len() > 0 && tr(b, q)[0] is Recv,
     ensures
@@ -182,7 +182,7 @@ pub proof fn lemma_by_none(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx
         let e = tr(b, q)[n];
         assert(path_ev_ok(e, q, evs, hs, cx));
         if e is Challenged {
-            super::chals_by::lemma_chals_nil(a, b, evs, hs, cx, first, q, n);
+            super::chals_by::lemma_chals_nil(a, b, evs, hs, cx, first, asked, q, n);
         }
         if let AmpEv::Answered(x) = e {
             let (i, j) = choose|i: nat, j: nat| #[trigger] rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@));

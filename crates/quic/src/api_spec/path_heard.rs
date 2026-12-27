@@ -14,7 +14,9 @@ use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
-use crate::path::{kept, Paths, SpecPath};
+use super::path_run::{path_ran, val_run};
+#[cfg(verus_keep_ghost)]
+use crate::path::{hist_drop, hist_note, kept, timed, Paths, SpecPath};
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
 
@@ -34,9 +36,167 @@ pub open spec fn tr_grew(a: Seq<AmpEv>, b: Seq<AmpEv>) -> bool {
     a.len() <= b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i]
 }
 
+// ---- The order in which the paths were validated (RFC 9000 §9.3.2: "the last validated peer address").
+
+/// Path `q` was validated between `a` and `b`, once more or for the first time.
+pub open spec fn noted(a: Paths, b: Paths, q: PathId) -> bool {
+    exists|n: int| tr(a, q).len() <= n < tr(b, q).len() && is_note(#[trigger] tr(b, q)[n])
+}
+
+pub open spec fn is_note(e: AmpEv) -> bool {
+    e is Validated || e is Answered
+}
+
+/// `p` stands before `q` in `h`.
+pub open spec fn ahead(h: Seq<PathId>, p: PathId, q: PathId) -> bool {
+    exists|i: int, j: int| 0 <= i < j < h.len() && #[trigger] h[i] == p && #[trigger] h[j] == q
+}
+
+/// Of two usable paths of `b` the later one was validated since `a`; or neither was, and they stood so in `a`.
+#[verifier::opaque]
+pub open spec fn hist_ran(a: Paths, b: Paths) -> bool {
+    forall|p: PathId, q: PathId| #[trigger] ahead(b.hist_spec(), p, q) ==> noted(a, b, q) || !noted(a, b, p) && ahead(a.hist_spec(), p, q)
+}
+
+proof fn lemma_noted_split(a: Paths, b: Paths, c: Paths, q: PathId)
+    requires
+        tr_grew(tr(a, q), tr(b, q)),
+        tr_grew(tr(b, q), tr(c, q)),
+    ensures
+        noted(a, c, q) == (noted(a, b, q) || noted(b, c, q)),
+{
+    let (t, u, v) = (tr(a, q), tr(b, q), tr(c, q));
+    if noted(a, b, q) {
+        let n = choose|n: int| t.len() <= n < u.len() && is_note(#[trigger] u[n]);
+        assert(is_note(v[n]));
+    }
+    if noted(b, c, q) {
+        let n = choose|n: int| u.len() <= n < v.len() && is_note(#[trigger] v[n]);
+        assert(is_note(v[n]));
+    }
+    if noted(a, c, q) {
+        let n = choose|n: int| t.len() <= n < v.len() && is_note(#[trigger] v[n]);
+        if n < u.len() {
+            assert(is_note(u[n]));
+        }
+    }
+}
+
+pub proof fn lemma_hist_trans(a: Paths, b: Paths, c: Paths)
+    requires
+        hist_ran(a, b),
+        hist_ran(b, c),
+        forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q)),
+        forall|q: PathId| tr_grew(tr(b, q), #[trigger] tr(c, q)),
+    ensures
+        hist_ran(a, c),
+{
+    reveal(hist_ran);
+    assert forall|p: PathId, q: PathId| #[trigger] ahead(c.hist_spec(), p, q) implies noted(a, c, q) || !noted(a, c, p) && ahead(a.hist_spec(), p, q) by {
+        lemma_noted_split(a, b, c, p);
+        lemma_noted_split(a, b, c, q);
+        if !noted(b, c, q) {
+            assert(ahead(b.hist_spec(), p, q));
+        }
+    }
+}
+
+/// Nothing validated, and the same order.
+pub proof fn lemma_hist_same(a: Paths, b: Paths)
+    requires
+        b.hist_spec() == a.hist_spec(),
+        forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> !is_note(#[trigger] tr(b, q)[n]),
+    ensures
+        hist_ran(a, b),
+{
+    reveal(hist_ran);
+}
+
+/// What event `e` on `id` does to the order: a validation puts `id` last, a failed probe may take it out, and nothing else changes it.
+pub open spec fn hist_by(a: Paths, b: Paths, id: PathId, e: AmpEv) -> bool {
+    ||| b.hist_spec() == a.hist_spec() && !is_note(e)
+    ||| b.hist_spec() == hist_drop(a.hist_spec(), id) && !is_note(e)
+    ||| b.hist_spec() == hist_note(a.hist_spec(), id) && is_note(e)
+}
+
+proof fn lemma_ahead_drop(h: Seq<PathId>, id: PathId, p: PathId, q: PathId)
+    requires
+        ahead(hist_drop(h, id), p, q),
+    ensures
+        ahead(h, p, q),
+{
+    let d = hist_drop(h, id);
+    if h.contains(id) {
+        let n = h.index_of(id);
+        let (i, j) = choose|i: int, j: int| 0 <= i < j < d.len() && #[trigger] d[i] == p && #[trigger] d[j] == q;
+        assert(h[if i < n { i } else { i + 1 }] == p);
+        assert(h[if j < n { j } else { j + 1 }] == q);
+    }
+}
+
+pub proof fn lemma_hist_one(a: Paths, b: Paths, id: PathId, e: AmpEv)
+    requires
+        hist_by(a, b, id, e),
+        tr(b, id) == tr(a, id).push(e),
+        forall|q: PathId| q != id ==> #[trigger] tr(b, q) == tr(a, q),
+        is_note(e) ==> a.hist_spec().no_duplicates(),
+    ensures
+        hist_ran(a, b),
+{
+    reveal(hist_ran);
+    let (h, g) = (a.hist_spec(), b.hist_spec());
+    let u = tr(b, id);
+    if is_note(e) {
+        assert(is_note(u[u.len() - 1]));
+        assert(noted(a, b, id));
+    }
+    assert forall|p: PathId, q: PathId| #[trigger] ahead(g, p, q) implies noted(a, b, q) || !noted(a, b, p) && ahead(h, p, q) by {
+        if is_note(e) {
+            if q != id {
+                let d = hist_drop(h, id);
+                let (i, j) = choose|i: int, j: int| 0 <= i < j < g.len() && #[trigger] g[i] == p && #[trigger] g[j] == q;
+                assert(j < d.len());
+                assert(d[i] == p && d[j] == q);
+                assert(ahead(d, p, q));
+                lemma_ahead_drop(h, id, p, q);
+                if p == id {
+                    if h.contains(id) {
+                        let n = h.index_of(id);
+                        assert(h[n] == id);
+                        assert(d[i] == h[if i < n { i } else { i + 1 }]);
+                    }
+                    assert(h.contains(h[i]));
+                    assert(false);
+                }
+            }
+        } else {
+            if g != h {
+                lemma_ahead_drop(h, id, p, q);
+            }
+            assert(!noted(a, b, p)) by {
+                if noted(a, b, p) {
+                    let n = choose|n: int| tr(a, p).len() <= n < tr(b, p).len() && is_note(#[trigger] tr(b, p)[n]);
+                    assert(p == id && tr(b, p)[n] == e);
+                }
+            }
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A path validation might be abandoned for other reasons besides
+//# failure.  Primarily, this happens if a connection migration to a new
+//# path is initiated while a path validation on the old path is in
+//# progress.
+/// Event `n` of `t` starts a validation while the answer to another challenge is waited for: that one is abandoned.
+pub open spec fn restarts(t: Seq<AmpEv>, n: int) -> bool {
+    t[n] is Started && val_run(t.take(n)).challenge is Some && !val_run(t.take(n)).owed
+}
+
 /// Nothing happened to any path.
 #[verifier::opaque]
 pub open spec fn tr_same(a: Paths, b: Paths) -> bool {
+    &&& b.hist_spec() == a.hist_spec()
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| #[trigger] tr(b, q) == tr(a, q)
 }
@@ -69,6 +229,7 @@ pub proof fn lemma_tr_edit(a: Paths, b: Paths, id: PathId)
     requires
         kept(a, b, id),
         b.amp_trace(id) == a.amp_trace(id),
+        b.hist_spec() == a.hist_spec(),
     ensures
         tr_same(a, b),
 {
@@ -86,6 +247,7 @@ pub proof fn lemma_tr_table(a: Paths, b: Paths)
         b.ids() == a.ids(),
         b.retired_spec() == a.retired_spec(),
         forall|q: PathId| #[trigger] b.path(q) == a.path(q),
+        b.hist_spec() == a.hist_spec(),
     ensures
         tr_same(a, b),
 {
@@ -112,6 +274,13 @@ pub enum PathWhy {
     Response([u8; 8]),
     /// The timer, this being the PTO.
     Timer(u64),
+    /// A packet moved the connection away from this path: it is validated anew, even if a challenge is out there (RFC 9000 §9.3.3).
+    Moved(crate::datagram::PathId),
+}
+
+/// The reason for a new validation of `q`: a packet, or, where the answer to a challenge is waited for, that the connection left it.
+pub open spec fn why_asked(a: Paths, q: PathId) -> PathWhy {
+    if timed(a.path(q)) { PathWhy::Moved(q) } else { PathWhy::Packet }
 }
 
 /// Event `e` of a step at `now`, for the reason `w`.
@@ -130,6 +299,8 @@ pub open spec fn paths_step(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<
     &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> why_ok(w, #[trigger] tr(b, q)[n], now, rand)
+    &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) ==> w == PathWhy::Moved(q)
+    &&& hist_ran(a, b)
 }
 
 pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<u8>)
@@ -140,6 +311,23 @@ pub proof fn lemma_step_same(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq
 {
     reveal(paths_step);
     reveal(tr_same);
+    lemma_hist_same(a, b);
+}
+
+/// A path's own word for a challenge out is its history's.
+proof fn lemma_restarts(a: Paths, u: Seq<AmpEv>, id: PathId, e: AmpEv)
+    requires
+        a.wf(),
+        a.has(id),
+        u == a.amp_trace(id).push(e),
+        restarts(u, u.len() - 1),
+    ensures
+        timed(a.path(id)),
+{
+    a.lemma_wf();
+    assert(crate::path::path_ok(a.path(id)));
+    reveal(path_ran);
+    assert(u.take(u.len() - 1) =~= a.amp_trace(id));
 }
 
 /// One event `e` on `id`.
@@ -149,12 +337,36 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         kept(a, b, id),
         b.amp_trace(id) == a.amp_trace(id).push(e),
         why_ok(w, e, now, rand),
+        a.wf(),
+        hist_by(a, b, id, e),
+        e is Started && timed(a.path(id)) ==> w == PathWhy::Moved(id),
     ensures
         paths_step(a, b, w, now, rand),
 {
     reveal(paths_step);
     assert forall|q: PathId| q != id implies #[trigger] tr(b, q) == tr(a, q) by {
         assert(b.path(q) == a.path(q));
+    }
+    a.lemma_wf();
+    lemma_hist_one(a, b, id, e);
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) implies w == PathWhy::Moved(q) by {
+        assert(q == id && n == tr(a, id).len());
+        lemma_restarts(a, tr(b, id), id, e);
+    }
+}
+
+/// What a longer history says of its first events the shorter one says too.
+pub proof fn lemma_restarts_cut(t: Seq<AmpEv>, u: Seq<AmpEv>, n: int)
+    requires
+        tr_grew(t, u),
+        0 <= n < u.len(),
+        restarts(u, n),
+    ensures
+        n < t.len() ==> restarts(t, n),
+{
+    if n < t.len() {
+        assert(t.take(n) =~= u.take(n));
+        assert(t[n] == u[n]);
     }
 }
 
@@ -181,6 +393,10 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
             assert(tr(c, q)[n] == tr(b, q)[n]);
         }
     }
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] restarts(tr(c, q), n) implies w == PathWhy::Moved(q) by {
+        lemma_restarts_cut(tr(b, q), tr(c, q), n);
+    }
+    lemma_hist_trans(a, b, c);
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
         assert(b.ever(q) == a.ever(q));
     }
@@ -241,7 +457,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
 /// arrived are those of the PATH_CHALLENGE frames processed, each once, in order; and the datagram's bytes count once,
 /// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it).
 #[verifier::opaque]
-pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool) -> bool {
+pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>) -> bool {
     &&& forall|q: PathId| #[trigger] a.ever(q) ==> b.ever(q)
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> path_ev_ok(#[trigger] tr(b, q)[n], q, evs, hs, cx)
@@ -251,6 +467,35 @@ pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, 
     } else {
         0
     }
+    // RFC 9000 §8.2.4: a challenge that waits for its answer is abandoned on the path `asked` alone
+    &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) ==> asked == Some(q)
+    &&& hist_ran(a, b)
+}
+
+/// The path that a step for `w` validates anew though a challenge is out there.
+pub open spec fn asked_by(w: PathWhy) -> Option<PathId> {
+    match w {
+        PathWhy::Moved(q) => Some(q),
+        _ => None,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
+//# In response to an apparent migration, endpoints MUST validate the
+//# previously active path using a PATH_CHALLENGE frame.
+/// ... which a datagram's step does to the path that the connection leaves.
+pub open spec fn asked_of(a: Paths, b: Paths) -> Option<PathId> {
+    if b.active_spec() != a.active_spec() { Some(a.active_spec()) } else { None }
+}
+
+/// Nothing was abandoned, whichever path that could have been.
+pub proof fn lemma_heard_any(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>)
+    requires
+        paths_heard(a, b, evs, hs, cx, first, None),
+    ensures
+        paths_heard(a, b, evs, hs, cx, first, asked),
+{
+    reveal(paths_heard);
 }
 
 pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq<SpecPlain>)
@@ -315,15 +560,16 @@ pub proof fn lemma_grew_quiet(a: Seq<AmpEv>, b: Seq<AmpEv>)
     }
 }
 
-pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
+pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>)
     requires
         tr_same(a, b),
         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
     ensures
-        paths_heard(a, b, evs, hs, cx, first),
+        paths_heard(a, b, evs, hs, cx, first, asked),
 {
     reveal(paths_heard);
     reveal(tr_same);
+    lemma_hist_same(a, b);
     lemma_ev_chals_none(evs, cx.packets);
     assert(chals(tr(a, cx.path)) + Seq::<Seq<u8>>::empty() =~= chals(tr(a, cx.path)));
 }
@@ -333,9 +579,9 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     requires
         paths_step(a, b, w, cx.now, cx.rand),
         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
-        w is Packet || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
+        w is Packet || w is Moved || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
     ensures
-        paths_heard(a, b, evs, hs, cx, false),
+        paths_heard(a, b, evs, hs, cx, false, asked_by(w)),
 {
     reveal(paths_step);
     reveal(paths_heard);
@@ -351,13 +597,16 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
 }
 
 /// One event `e` on `id`, with the packets' work `evs`.
-pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
+pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>)
     requires
         tr(b, id) == tr(a, id).push(e),
         b.ever(id),
         forall|q: PathId| q != id ==> #[trigger] b.ever(q) == a.ever(q),
         forall|q: PathId| q != id && b.ever(q) ==> #[trigger] b.path(q) == a.path(q),
         path_ev_ok(e, id, evs, hs, cx),
+        !(e is Started),
+        is_note(e) ==> a.hist_spec().no_duplicates(),
+        hist_by(a, b, id, e),
         e is Recv ==> first || !a.ever(id),
         ev_chals(evs, cx.packets) == if e is Challenged {
             seq![e->Challenged_0@]
@@ -365,7 +614,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
             Seq::empty()
         },
     ensures
-        paths_heard(a, b, evs, hs, cx, first),
+        paths_heard(a, b, evs, hs, cx, first, asked),
 {
     reveal(paths_heard);
     let (t, u) = (tr(a, id), tr(b, id));
@@ -373,6 +622,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         assert(b.ever(q) == a.ever(q));
     }
     assert(u.drop_last() =~= t);
+    lemma_hist_one(a, b, id, e);
     assert(chals(t) + Seq::<Seq<u8>>::empty() =~= chals(t));
     if let AmpEv::Challenged(x) = e {
         assert(chals(t) + seq![x@] =~= chals(t).push(x@));
@@ -381,13 +631,13 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
     assert(recv_sum(u) == recv_sum(t) + if e is Recv { e->Recv_0 } else { 0 });
 }
 
-pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
+pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>)
     requires
-        paths_heard(a, b, e1, hs, cx, first),
-        paths_heard(b, c, e2, hs, cx, false),
+        paths_heard(a, b, e1, hs, cx, first, None),
+        paths_heard(b, c, e2, hs, cx, false, asked),
         first ==> a.ever(cx.path) || !b.ever(cx.path),
     ensures
-        paths_heard(a, c, e1 + e2, hs, cx, first),
+        paths_heard(a, c, e1 + e2, hs, cx, first, asked),
 {
     reveal(paths_heard);
     let e = e1 + e2;
@@ -418,6 +668,10 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
             }
         }
     }
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] restarts(tr(c, q), n) implies asked == Some(q) by {
+        lemma_restarts_cut(tr(b, q), tr(c, q), n);
+    }
+    lemma_hist_trans(a, b, c);
     let (x, y, z) = (chals(tr(a, cx.path)), ev_chals(e1, cx.packets), ev_chals(e2, cx.packets));
     assert(x + y + z =~= x + (y + z));
     assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
@@ -433,18 +687,20 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
 }
 
 /// One event `e` more on `id`, caused by the work already counted.
-pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
+pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>)
     requires
-        paths_heard(a, b, evs, hs, cx, first),
+        paths_heard(a, b, evs, hs, cx, first, asked),
         b.ever(id),
         c.ever(id),
         c.amp_trace(id) == b.amp_trace(id).push(e),
         forall|q: PathId| #[trigger] c.ever(q) == b.ever(q),
         forall|q: PathId| q != id ==> #[trigger] c.path(q) == b.path(q),
         path_ev_ok(e, id, evs, hs, cx),
-        !(e is Recv) && !(e is Challenged),
+        !(e is Recv) && !(e is Challenged) && !(e is Started),
+        is_note(e) ==> b.hist_spec().no_duplicates(),
+        hist_by(b, c, id, e),
     ensures
-        paths_heard(a, c, evs, hs, cx, first),
+        paths_heard(a, c, evs, hs, cx, first, asked),
 {
     reveal(paths_heard);
     let (t, u) = (tr(b, id), tr(c, id));
@@ -455,6 +711,11 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
     assert(tr_grew(tr(a, id), t));
     assert forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(c, q)) by {
         assert(tr_grew(tr(a, q), tr(b, q)));
+    }
+    lemma_hist_one(b, c, id, e);
+    lemma_hist_trans(a, b, c);
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] restarts(tr(c, q), n) implies asked == Some(q) by {
+        lemma_restarts_cut(tr(b, q), tr(c, q), n);
     }
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() implies path_ev_ok(#[trigger] tr(c, q)[n], q, evs, hs, cx) by {
         if n < tr(b, q).len() {
@@ -502,7 +763,7 @@ pub open spec fn on_active(a: Paths, d: SpecOutDatagram) -> bool {
 #[verifier::opaque]
 pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64) -> bool {
     // RFC 9000 §9.3: only a packet moves the connection to another path
-    b.active_spec() == a.active_spec() && match r {
+    b.active_spec() == a.active_spec() && b.hist_spec() == a.hist_spec() && match r {
         None => tr_same(a, b),
         Some(d) => {
             let (t, u, fs) = (tr(a, d.path), tr(b, d.path), path_frames(d));
@@ -565,6 +826,7 @@ pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
         d.path == a.active_spec(),
         a.has(d.path),
         kept(a, b, d.path),
+        b.hist_spec() == a.hist_spec(),
         b.amp_trace(d.path) == a.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j]),
@@ -592,6 +854,7 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
         a.has(d.path),
         kept(a, m, d.path),
         kept(m, b, d.path),
+        b.hist_spec() == a.hist_spec(),
         m.amp_trace(d.path) == a.amp_trace(d.path) + owed_evs(a.path(d.path), padded, now),
         b.amp_trace(d.path) == m.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
         a.path(d.path).owed ==> padded == (out_datagram_len(d) == 1200),

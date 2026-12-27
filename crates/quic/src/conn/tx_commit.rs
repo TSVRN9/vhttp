@@ -348,6 +348,7 @@ impl Connection {
 
     pub(super) open(super) spec fn paths_charged(&self, o: Connection, q: PathId, n: nat) -> bool {
         &&& kept(o.paths, self.paths, q)
+        &&& self.paths.hist_spec() == o.paths.hist_spec()
         &&& self.paths.amp_trace(q) == o.paths.amp_trace(q).push(AmpEv::Sent(n))
         &&& self.paths.path(q).dcid == o.paths.path(q).dcid
         &&& self.paths.path(q).peer_used == o.paths.path(q).peer_used

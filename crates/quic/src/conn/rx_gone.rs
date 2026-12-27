@@ -94,7 +94,7 @@ impl Connection {
             x.live(PacketKind::Initial),
             Connection::initial_gone(x, d, true),
         ensures
-            Connection::rx_work(x, d, seq![RxRecEv::DiscardInitial(i as nat)], cx),
+            Connection::rx_work(x, d, seq![RxRecEv::DiscardInitial(i as nat)], cx, None),
     {
         reveal(Connection::initial_gone);
         reveal(Connection::moved_discard);
@@ -107,7 +107,7 @@ impl Connection {
         assert(rx_rec_ev_ok(x.rec_st(), d.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp));
         lemma_sound_one(x.rec_st(), d.rec_st(), g, cx);
         crate::api_spec::path_heard::lemma_tr_refl(x.paths);
-        crate::api_spec::path_heard::lemma_heard_same(x.paths, d.paths, es, x.hs_path, cx, false);
+        crate::api_spec::path_heard::lemma_heard_same(x.paths, d.paths, es, x.hs_path, cx, false, None);
         let req = d.rx_rec_req(x, cx.path);
         assert(req.shut && req.discarded);
         assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {

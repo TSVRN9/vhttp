@@ -12,7 +12,7 @@ use super::conn_view::{RxPkt, SpecConn};
 use super::conn_paths::conn_paths_within;
 #[cfg(verus_keep_ghost)]
 use super::path_by::path_held;
-use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
+use super::path_heard::{asked_of, lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
 use super::path_run::{lemma_asked, run_may, starts_kept, val_may, val_run};
 use super::pipe_step::pipe_mid;
 use super::p4d_pipe::pipe_receive_rx;
@@ -363,7 +363,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     requires
         (b.rs is Some) == (a.rs is Some),
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
-        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true, asked_of(a.paths.paths, b.paths.paths)),
         cx.len == len as nat,
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),

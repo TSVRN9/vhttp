@@ -900,7 +900,7 @@ impl SpecConn {
                 &&& if self.paths.paths.budget_spec(q) >= 1200 {
                     room >= 1200
                 } else {
-                    &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& !self.paths.paths.mtu_failed_spec(q) && !self.paths.paths.sizing(q)
                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
                     &&& self.v_path_packet_len(q, 4) <= room
                 }
@@ -1321,7 +1321,7 @@ impl SpecConn {
         // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
         &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
-            && !timed(self.paths.paths.path(o.paths.paths.active_spec()))
+            && !timed(self.paths.paths.path(o.paths.paths.active_spec())) && !usable(self.paths.paths.path(o.paths.paths.active_spec()))
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()

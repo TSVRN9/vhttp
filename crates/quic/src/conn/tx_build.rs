@@ -294,7 +294,7 @@ impl Connection {
                 &&& if self.paths.budget_spec(q) >= 1200 {
                     room >= 1200
                 } else {
-                    &&& !self.paths.mtu_failed_spec(q)
+                    &&& !self.paths.mtu_failed_spec(q) && !self.paths.sizing(q)
                     &&& self.path_packet_len(q, 4) <= self.paths.budget_spec(q)
                     &&& self.path_packet_len(q, 4) <= room
                 }
@@ -342,7 +342,7 @@ impl Connection {
                 )
                 &&& padded == (self.paths.budget_spec(q) >= 1200)
                 &&& !padded ==> self.path_packet_len(q, n as nat) <= self.paths.budget_spec(q)
-                &&& self.paths.mtu_failed_spec(q) ==> padded
+                &&& self.paths.mtu_failed_spec(q) || self.paths.sizing(q) ==> padded
                 &&& self.path_room(q, padded, n as nat)
             },
             old(bud).n() - final(bud).n() <= c_paths(),
@@ -414,9 +414,9 @@ impl Connection {
             let padded = b >= MIN_INITIAL_DATAGRAM as u64;
             let frames: usize = resp + (if chal { 1 } else { 0 });
             let len = 1 + dlen + pn_len as usize + 9 * frames + AEAD_TAG_LEN;
-            // P17: a failed path is Validated, so `padded` holds there short of 2^64 bytes sent. Nothing
+            // P17: a failed path is Validated, and one whose size is asked for is, so `padded` holds there short of 2^64 bytes sent. Nothing
             // in `wf` says so, hence the guard.
-            if !padded && (len as u64 > b || self.paths.mtu_failed(q)) {
+            if !padded && (len as u64 > b || self.paths.mtu_failed(q) || self.paths.is_sizing(q)) {
                 continue;
             }
             proof {
@@ -456,6 +456,7 @@ impl Connection {
             final(bud).n() == old(bud).n(),
             final(paths).wf(),
             kept(*old(paths), *final(paths), q),
+            final(paths).hist_spec() == old(paths).hist_spec(),
             ({
                 let a = old(paths).path(q);
                 &&& final(paths).path(q) == (SpecPath {
@@ -495,6 +496,7 @@ impl Connection {
                 paths.has(q),
                 a == p0.path(q),
                 kept(p0, *paths, q),
+                paths.hist_spec() == p0.hist_spec(),
                 0 <= n <= a.responses.len(),
                 paths.path(q) == (SpecPath {
                     responses: a.responses.skip(n),
@@ -538,6 +540,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            old(self).paths.sizing(q) ==> padded,
         ensures
             final(self).peer_cids == old(self).peer_cids,
             final(bud).asked() == old(bud).asked() + path_list(),
@@ -547,6 +550,7 @@ impl Connection {
             final(self).pend == old(self).pend,
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             kept(old(self).paths, final(self).paths, q),
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             ({
                 let a = old(self).paths.path(q);
                 let b = final(self).paths.path(q);
@@ -976,6 +980,7 @@ impl Connection {
         requires
             s0.paths.has(d.path),
             kept(s0.paths, s1.paths, d.path),
+            s1.paths.hist_spec() == s0.paths.hist_spec(),
             s1.paths.path(d.path).amp_trace == s0.paths.path(d.path).amp_trace + crate::api_spec::path_heard::owed_evs(s0.paths.path(d.path), padded, now),
             self.paths_charged(s1, d.path, out_datagram_len(d)),
             s0.paths.path(d.path).responses.len() > 0 || s0.paths.path(d.path).owed,
@@ -1116,7 +1121,7 @@ impl Connection {
             ),
             expand == (old(self).paths.budget_spec(q) >= 1200),
             !expand ==> old(self).path_packet_len(q, pn_len as nat) <= old(self).paths.budget_spec(q),
-            old(self).paths.mtu_failed_spec(q) ==> expand,
+            old(self).paths.mtu_failed_spec(q) || old(self).paths.sizing(q) ==> expand,
             old(self).path_room(q, expand, pn_len as nat),
             old(bud).n() >= c_tx_com(),
         ensures

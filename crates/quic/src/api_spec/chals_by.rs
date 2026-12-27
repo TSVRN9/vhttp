@@ -8,7 +8,7 @@ use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::path_by::{ev_by, paths_by};
 #[cfg(verus_keep_ghost)]
-use super::path_heard::{chals, ev_chals, frame_out, path_ev_ok, path_frames, paths_heard, paths_sent, tr, tr_grew};
+use super::path_heard::{asked_of, chals, ev_chals, frame_out, path_ev_ok, path_frames, paths_heard, paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
 use super::path_run::{run_may, started_n, val_run};
 #[cfg(verus_keep_ghost)]
@@ -285,7 +285,7 @@ pub proof fn lemma_chals_pad(a: Paths, b: Paths, path: PathId, ps: Seq<SpecPlain
 /// The work of packet `i` alone, the path's admission before it.
 pub proof fn lemma_chals_one(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, i: int)
     requires
-        paths_heard(a, b, evs, hs, cx, false),
+        paths_heard(a, b, evs, hs, cx, false, None),
         rx_evs_in_order(cx.packets, evs),
         forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]).0 == i || evs[x] is AddPath,
     ensures
@@ -333,9 +333,9 @@ proof fn lemma_evs_out(evs: Seq<RxRecEv>, ps: Seq<SpecPlain>, i: int)
 }
 
 /// A datagram with no packet brought no challenge.
-pub proof fn lemma_chals_nil(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, q: PathId, n: int)
+pub proof fn lemma_chals_nil(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool, asked: Option<PathId>, q: PathId, n: int)
     requires
-        paths_heard(a, b, evs, hs, cx, first),
+        paths_heard(a, b, evs, hs, cx, first, asked),
         cx.packets.len() == 0,
         tr(a, q).len() <= n < tr(b, q).len(),
     ensures
@@ -458,7 +458,7 @@ proof fn lemma_marked_on(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, 
 /// A datagram received.
 pub proof fn lemma_chals_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, now: u64, sent: nat, took: Seq<bool>)
     requires
-        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true, asked_of(a.paths.paths, b.paths.paths)),
         chals_by(a.paths.paths, b.paths.paths, cx.path, cx.packets, took),
         b.rx_log == a.rx_log + crate::rfc_conn::marked_pkts(cx.path, now, sent, cx.packets, took),
     ensures

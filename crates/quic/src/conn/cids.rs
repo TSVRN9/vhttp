@@ -2286,7 +2286,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -2302,10 +2302,10 @@ impl Connection {
                 self.lemma_dcids_same(s0, q);
                 let i = old(self).chal_used as int;
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
-                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@);
             }
         } else {
-            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@); }
         }
     }
 
@@ -2638,7 +2638,7 @@ impl Connection {
             Connection::crx_kept(*old(self), *final(self)),
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: validations started, each with fresh random data.
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Moved(before), now, rand@),
     {
         hide(crate::api_spec::conn_paths::paths_stand);
         let ghost s0 = *self;
@@ -2671,7 +2671,7 @@ impl Connection {
             Connection::lemma_n9_trans(s0, s1, *self, rand@);
             Connection::lemma_calm_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
-            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::why_asked(s1.paths, before), crate::api_spec::path_heard::PathWhy::Moved(before), now, rand@);
         }
     }
 
