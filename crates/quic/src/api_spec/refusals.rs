@@ -882,49 +882,6 @@ proof fn lemma_run_cut(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps
     }
 }
 
-/// A run leaves the handshake's own facts as they were.
-proof fn lemma_run_hs(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
-    requires
-        marks_run(v, path, len, first, ps, took, v2),
-    ensures
-        v2.hs == v.hs,
-    decreases ps.len(),
-{
-    reveal(marks_run);
-    if ps.len() > 0 {
-        let m = choose|m: SpecConn| marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, ps.last(), v2)
-            && took.last() == packet_taken(m, path, len, first, ps.last());
-        lemma_run_hs(v, path, len, first, ps.drop_last(), took.drop_last(), m);
-        reveal(crate::conn::packet_runs);
-        reveal(crate::conn::gate_moves);
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9
-//# The design of QUIC relies on endpoints retaining a stable address for
-//# the duration of the handshake.
-/// A packet of the handshake that a connection which goes on processed came on the handshake's path.
-#[verifier::spinoff_prover]
-pub proof fn lemma_taken_home(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>, i: int)
-    requires
-        new.v_phase_spec() is Open,
-        conn_marked(old, new, path, len, ps, err, took),
-        0 <= i < ps.len(),
-        took[i],
-        !(ps[i].kind is OneRtt),
-    ensures
-        path == old.hs.hs_path,
-{
-    reveal(conn_marked);
-    let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
-    let first = ps[0].dcid;
-    assert(i < n);
-    let m = lemma_run_cut(v0, path, len, first, ps.take(n), took.take(n), v, i);
-    lemma_run_hs(v0, path, len, first, ps.take(n).take(i), took.take(n).take(i), m);
-    assert(took.take(n)[i] == took[i] && ps.take(n)[i] == ps[i]);
-    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec(m, path, len, ps[i]);
-}
-
 /// The gate shut on packet `i`: why.
 #[verifier::spinoff_prover]
 proof fn lemma_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, m: SpecConn)

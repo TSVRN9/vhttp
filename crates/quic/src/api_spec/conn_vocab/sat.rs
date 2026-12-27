@@ -258,7 +258,6 @@ proof fn lemma_sat_pns(z: SpecConn)
 proof fn lemma_sat_held(z: SpecConn)
     requires
         z.rx_log.len() <= 1,
-        z.rx_log.len() == 1 ==> z.rx_log[0].path == 0,
         z.paths.paths.ids() == seq![0u64],
         z.hs.hs_path == 0,
     ensures
@@ -1424,7 +1423,6 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.wf(),
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
-        z.rx_log.len() == 1 ==> z.rx_log[0].path == 0,
         z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
         sat_unsent(z.lc.lc),
     ensures
@@ -1508,7 +1506,6 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.wf()
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
-    &&& z.rx_log.len() == 1 ==> z.rx_log[0].path == 0
     &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
     &&& sat_unsent(z.lc.lc)
 }

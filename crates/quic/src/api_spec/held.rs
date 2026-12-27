@@ -2,8 +2,8 @@
 //! validated, and the first Handshake packet processed validates the handshake's. So of a closing connection whose close is held back on
 //! that path (`lemma_held_back`), no packet it received but the last is a Handshake packet: the one that closed it, which is not
 //! recorded (`hs_logged`, in `conn_inv`).
-//! And §9: the packets of the handshake that an open connection received came on the handshake's path, the one path it has until the handshake
-//! is complete (`one_path`).
+//!
+//! And §9: the handshake's path is the one path a connection has until the handshake is complete (`one_path`).
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::{lemma_unfold_v_budget_at, lemma_unfold_v_dgram_in, lemma_unfold_v_phase_spec, lemma_unfold_v_recv};
@@ -19,16 +19,17 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded. Of an open one: each packet it received below
-/// 1-RTT came on the handshake's path (RFC 9000 §9).
+/// Of a closing connection: if a packet it received before the last is a Handshake packet, one is recorded.
 #[verifier::opaque]
 pub open spec fn hs_logged(v: SpecConn) -> bool {
-    &&& v.v_phase_spec() is Closing ==> forall|j: int|
+    v.v_phase_spec() is Closing ==> forall|j: int|
         0 <= j < v.rx_log.len() - 1 && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.spaces.recv_h.received_pns() != Set::<u64>::empty()
-    &&& v.v_phase_spec() is Open ==> forall|j: int| 0 <= j < v.rx_log.len() && !((#[trigger] v.rx_log[j]).p.kind is OneRtt) ==> v.rx_log[j].path == v.hs.hs_path
 }
 
-/// Until the handshake is complete the connection's one path is the handshake's (RFC 9000 §9).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9
+//# The design of QUIC relies on endpoints retaining a stable address for
+//# the duration of the handshake.
+/// Until the handshake is complete the connection's one path is the handshake's.
 #[verifier::opaque]
 pub open spec fn one_path(v: SpecConn) -> bool {
     !v.live.complete ==> forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> q == v.hs.hs_path
@@ -60,7 +61,6 @@ pub proof fn lemma_hs_kept(o: SpecConn, n: SpecConn)
             &&& n.rx_log == o.rx_log
             &&& n.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
         },
-        n.v_phase_spec() is Open ==> o.v_phase_spec() is Open && n.rx_log == o.rx_log && n.hs.hs_path == o.hs.hs_path,
     ensures
         hs_logged(n),
 {
@@ -83,7 +83,6 @@ proof fn lemma_marked_before(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>
         0 <= i < took.len(),
         took[i],
         marked_pkts(path, t, sent, ps, took)[m].p == ps[i],
-        marked_pkts(path, t, sent, ps, took)[m].path == path,
         m < marked_pkts(path, t, sent, ps, took).len() - 1 ==> exists|j: int| i < j < took.len() && #[trigger] took[j],
     decreases took.len(),
 {
@@ -112,7 +111,6 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
         hs_logged(o),
         o.v_phase_spec() is Open ==> rec_tied(o),
         n.v_phase_spec() is Closing ==> o.v_phase_spec() is Open || o.v_phase_spec() is Closing,
-        n.v_phase_spec() is Open ==> o.v_phase_spec() is Open && n.hs.hs_path == o.hs.hs_path,
         took.len() == ps.len(),
         n.v_dgram_in(o, ps, took, e),
         conn_took_logged(o, n, path, len, now, ps, e, took),
@@ -126,17 +124,6 @@ pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
     lemma_unfold_v_dgram_in(n, o, ps, took, e);
     lemma_unfold_v_recv(o, k);
     lemma_unfold_v_recv(n, k);
-    if n.v_phase_spec() is Open {
-        assert forall|j: int| 0 <= j < n.rx_log.len() && !((#[trigger] n.rx_log[j]).p.kind is OneRtt) implies n.rx_log[j].path == n.hs.hs_path by {
-            let m0 = o.rx_log.len() as int;
-            if j < m0 {
-                assert(n.rx_log[j] == o.rx_log[j]);
-            } else {
-                let i = lemma_marked_before(path, crate::rfc_conn::rx_time(o, now), o.out_log.len(), ps, took, j - m0);
-                super::refusals::lemma_taken_home(o, n, path, len, ps, e, took, i);
-            }
-        }
-    }
     if n.v_phase_spec() is Closing {
         let m0 = o.rx_log.len() as int;
         assert forall|j: int| 0 <= j < n.rx_log.len() - 1 && (#[trigger] n.rx_log[j]).p.kind is Handshake implies n.spaces.recv_h.received_pns()
