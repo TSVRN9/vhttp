@@ -2415,6 +2415,31 @@ proof fn lemma_close_retires(v: SpecConn, d: SpecOutDatagram)
     }
 }
 
+/// What goes out once it has ended retires nothing: the log has the RETIRE_CONNECTION_ID frames it had.
+proof fn lemma_sent_retires_none(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+    requires
+        crate::api_spec::p9c::close_carries(old, d),
+        new.out_log == old.out_log.push(d),
+    ensures
+        forall|x: u64| #[trigger] log_frames(new.out_log).contains(SpecFrame::RetireConnectionId(x))
+            ==> log_frames(old.out_log).contains(SpecFrame::RetireConnectionId(x)),
+{
+    lemma_close_retires(old, d);
+    assert(new.out_log.drop_last() =~= old.out_log);
+    assert(log_frames(new.out_log) == log_frames(old.out_log) + sent_frames(d.packets));
+    assert forall|x: u64| #[trigger] log_frames(new.out_log).contains(SpecFrame::RetireConnectionId(x)) implies log_frames(old.out_log).contains(SpecFrame::RetireConnectionId(x)) by {
+        let f = SpecFrame::RetireConnectionId(x);
+        let (l, sent) = (log_frames(old.out_log), sent_frames(d.packets));
+        let k = choose|k: int| 0 <= k < (l + sent).len() && (l + sent)[k] == f;
+        if k < l.len() {
+            assert(l[k] == f);
+        } else {
+            assert(sent[k - l.len()] == f);
+            assert(sent.contains(f));
+        }
+    }
+}
+
 /// `poll_transmit`: the limits it raised are those its frames advertise, and its packet numbers follow the last.
 pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
     requires
@@ -2450,20 +2475,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
 {
     lemma_rets_below(old);
     if !(new.v_phase_spec() is Open) {
-        lemma_close_retires(old, d);
-        assert(new.out_log.drop_last() =~= old.out_log);
-        assert(log_frames(new.out_log) == log_frames(old.out_log) + sent_frames(d.packets));
-        assert forall|x: u64| #[trigger] log_frames(new.out_log).contains(SpecFrame::RetireConnectionId(x)) implies log_frames(old.out_log).contains(SpecFrame::RetireConnectionId(x)) by {
-            let f = SpecFrame::RetireConnectionId(x);
-            let (l, sent) = (log_frames(old.out_log), sent_frames(d.packets));
-            let k = choose|k: int| 0 <= k < (l + sent).len() && (l + sent)[k] == f;
-            if k < l.len() {
-                assert(l[k] == f);
-            } else {
-                assert(sent[k - l.len()] == f);
-                assert(sent.contains(f));
-            }
-        }
+        lemma_sent_retires_none(old, new, d);
     }
     lemma_tokens_kept(old, new);
     if new.v_phase_spec() is Open {
