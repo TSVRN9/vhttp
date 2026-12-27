@@ -33,3 +33,7 @@ A wall-clock comparison of the whole server was not made: the machine ran the ga
 - Row clio-crypto-speed: SHA-256, which is `next_pair` deriving the next key phase's keys on every datagram (203,000 blocks here, 24 handshakes), and AES's ShiftRows and MixColumns, byte by byte.
 - Row clsp-copies: the copies in `shell::units_g`, the largest item of all, no crypto.
 - `ct-binary.sh --update` was not run: this machine's objdump is 2.42 and its cargo home is another. The read and the new shape lines are in docs/crypto-binary-audit.md, 2026-12-27; the digests and tools/ct-binary-shape.txt wait for the machine that records them.
+
+## Checked, at ee4b46f2f (merged with phase-srv-int)
+ct-check exit 0; crypto's Verus on 5 seeds (most: `ghash_padded` 4,671,927); the text gates. Before the merge, which touched none of these crates: `loader` and `tls` verified, `cargo test --release --no-fail-fast` green but for
+`quic`'s `counters_catch_quadratic`, which counts instructions of a debug build and passes there.
