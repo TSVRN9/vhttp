@@ -664,3 +664,7 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
+## From cl-resets
+- **Module checks on seeds 1-4 find what a whole-crate run does not**: a fn that shares its module's solver process passes there and runs out alone (`shell::token_lives::lemma_tokens_given`, passing whole, 11.6M alone on three seeds).
+  Run `dev.sh` on the changed modules and their users on every seed before the handover, not after it. A block added to a big lemma goes in a lemma of its own from the start (`quic::rfc_conn::lemma_sent_tied`, 9.1M on one seed of five).
+- **A recursion over a run**: `hide(run_ok)` with `reveal` in the base case only took that lemma to 5.1M.
