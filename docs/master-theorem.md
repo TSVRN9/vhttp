@@ -422,7 +422,7 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
 Open:
 - MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
   (`N_DATA`), 32 short of what `may_go` excuses.
-- `echo-held-records`: our server keeps a PATH_RESPONSE back while its record table is full, which the statement refuses (RFC 9000 §8.2.2).
+- `echo-held-records`: our server keeps a PATH_RESPONSE back while all 1024 records are in use, which the statement refuses (RFC 9000 §8.2.2). From 992 on it did so too, for the sake of probes; that is mended (docs/rca/2026-12-27-response-behind-the-probe-reserve.md).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is not proved (E7).

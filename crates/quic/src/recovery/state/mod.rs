@@ -470,6 +470,26 @@ impl Recovery {
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
+        let room = self.cc_room(q, Tracked(b));
+        if self.records_total >= N_DATA {
+            0
+        } else {
+            room
+        }
+    }
+
+    /// The bytes a path datagram may take on `q`: congestion control's room (`cc_room_spec`), and none without a record to take. The records
+    /// kept for probes do not hold it back.
+    pub fn cc_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == if self.v().records_total >= MAX_RECORDS { 0 } else { cc_room_spec(self.v(), q) },
+            old(b).n() - final(b).n() <= x_rec(0),
+            final(b).asked() <= old(b).asked(),
+    {
         proof {
             lemma_rec_cost_values();
             self.lemma_lost();
@@ -479,7 +499,7 @@ impl Recovery {
         proof {
             self.lemma_slot(i as int);
         }
-        if self.records_total >= N_DATA {
+        if self.records_total >= MAX_RECORDS {
             return 0;
         }
         let c = self.slots[i].cc.cwnd();

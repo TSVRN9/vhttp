@@ -882,7 +882,7 @@ impl SpecConn {
     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
         match self.rs {
             Some(v) => {
-                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                let room = crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(q));
                 &&& self.paths.paths.path(q).dcid is Some
                 &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS

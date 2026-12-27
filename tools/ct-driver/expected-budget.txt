@@ -694,6 +694,7 @@ none quic::recovery::spaces::evict_w Unsupported
 none quic::recovery::spaces::lost_w Unsupported
 none quic::recovery::spaces::range_w Unsupported
 none quic::recovery::spaces::sent_w Unsupported
+none quic::recovery::state::Recovery::cc_room Unsupported
 none quic::recovery::state::Recovery::find Unsupported
 none quic::recovery::state::Recovery::has_backlog Unsupported
 none quic::recovery::state::Recovery::loss_delay Unsupported

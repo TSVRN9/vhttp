@@ -380,10 +380,10 @@ proof fn lemma_sent_gate(a: LdState, k: PacketKind, p: SpecRecord, b: LdState)
         ld_step(a, LdAct::Sent { k, r: p, probe: false }, b),
     ensures
         a.v.cc.contains_key(p.path),
-        p.size <= send_room_spec(a.v, p.path),
+        p.size <= cc_room_spec(a.v, p.path),
 {
     hide(rec_step_sent);
-    hide(send_room_spec);
+    hide(cc_room_spec);
 }
 
 proof fn lemma_fit_at(r: LdRun, i: int)

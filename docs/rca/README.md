@@ -182,3 +182,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-earlier-challenge-forgotten.md`: the server takes the answer to the newest PATH_CHALLENGE of a path alone, where RFC 9000 §8.2.3 takes that to any it sent; open (C6).
 - `2026-12-26-validation-that-never-fails.md`: the server's deadline for a PATH_RESPONSE grows with the backoff of the probes it sends meanwhile, so to a silent client the validation never fails and the server never goes back (RFC 9000 §9.3.2); open (C6).
 - `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged keeps its slot for ever, and 102 of them shut the server; open, needs a ruling (C10).
+- `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.

@@ -18,7 +18,7 @@ use crate::api_spec::ld_sent::{flying, idle_sent, lemma_more_none, lemma_more_st
 #[cfg(verus_keep_ghost)]
 use crate::sent_store::rec_view;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
+use crate::api::recovery::{cc_room_spec, cwnd_gate, gate_room, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
 
 verus! {
 
@@ -673,7 +673,7 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= gate_room(v, path_slot(q), pd)
         // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
         &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
@@ -820,7 +820,7 @@ impl Connection {
         )
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
-        &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
+        &&& out_datagram_len(d) <= cc_room_spec(v0, path_slot(d.path))
         &&& sent_more(sents(o.rs.ld().steps), sents(c.rs.ld().steps), d.packets, path_slot(d.path), clamped(now, o.rs.clock()))
     }
 
