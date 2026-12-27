@@ -8,17 +8,17 @@
   datagram is recorded (`conn/tx_record.rs`, from the pieces pending before the record), and kept by TLS writes, teardown and key discard.
 - quic: `crypt_kept::lemma_hs_sent`: a byte sent, with nothing due, is acknowledged or in a packet in flight.
 - shell: `home_crypto::lemma_sent_carried`.
-- quic and quictls: `lemma_counted_pipe` and `qsg::feds::lemma_receive_counts`: a `receive` on a path the connection has, neither draining nor closed, counts the whole
-  datagram, also when nothing in it opens. One step of the lower bound below; no caller yet, so the proof-callers gate is red on this one.
 
 ## Left (the row has it)
 - A byte never sent while CRYPTO data is out. quic may hold it (`SendStream::lemma_new_held`: 4 pieces under 256 bytes, or 64 acknowledged ranges). `able` has no such excuse, so
   this needs a ruling and a clause like `kept_back`, with a critic.
 - Crypto and Probe before the client's first Handshake packet, and item (5) (an Initial ACK's wake, the Initial probe timeout). Both need a LOWER bound on what the
-  server counts towards the amplification budget (RFC 9000 §8.1). Still to do in the shell: `accept`'s datagram, then an induction over the units that relates the path's
-  `recv_sum` to `bytes_from`, with every datagram that `bytes_from` counts and no `receive` got (look at `units_g/dgram.rs`). The shell has only the upper one (`amps.rs` `path_counts`: `recv_sum(t) <= recv_by`). Without it a
-  server that counts nothing sleeps lawfully by its own budget and owes by the statement's (`bytes_from`). Read, not proved: the Initial probe timeout may also need a
-  "no loss time in any space" guard (RFC 9002 A.8 gives loss times precedence); look before writing the clause.
+  server counts towards the amplification budget (RFC 9000 §8.1). The shell has only the upper one (`amps.rs` `path_counts`: `recv_sum(t) <= recv_by`). Without it a
+  server that counts nothing sleeps lawfully by its own budget and owes by the statement's (`bytes_from`). Commit e910700ab has the first step, proved and then taken out
+  for having no caller (`conn_fed::lemma_counted_pipe`, `qsg::feds::lemma_receive_counts`: a `receive` on a held path of a connection neither draining nor closed counts
+  the whole datagram). Still to do: `accept`'s datagram, then an induction over the units that relates the path's `recv_sum` to `bytes_from`. Row owes-uncounted (a
+  starved turn drops a datagram uncounted) has to be settled first.
+- Read, not proved: the Initial probe timeout may also need a "no loss time in any space" guard (RFC 9002 A.8 gives loss times precedence); look before writing the clause.
 
 ## Checked at 270c47ab1
 quic and shell whole on seed 0; the changed shell modules and their users on seeds 0-4 (at most 3.6M); quic on five seeds before the last merge, which brought only

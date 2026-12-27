@@ -19,8 +19,6 @@ use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
 use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
-#[cfg(verus_keep_ghost)]
-use crate::conn::recv_counted;
 use crate::protect::SpecRx;
 
 verus! {
@@ -411,60 +409,6 @@ pub proof fn lemma_fed_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, n
         reveal(crate::conn::conn_rec_kept);
         lemma_fed_kept(b, c, Some(path), 0);
         lemma_fed_trans(a, b, c, Some(path), d.len(), 0);
-    }
-}
-
-/// A trace that goes on has received no less.
-pub proof fn lemma_recv_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
-    requires
-        tr_grew(a, b),
-    ensures
-        recv_sum(a) <= recv_sum(b),
-    decreases b.len(),
-{
-    if a.len() == b.len() {
-        assert(a =~= b);
-    } else {
-        assert forall|i: int| 0 <= i < a.len() implies #[trigger] b.drop_last()[i] == a[i] by {
-            assert(b[i] == a[i]);
-        }
-        lemma_recv_grew(a, b.drop_last());
-    }
-}
-
-/// RFC 9000 §8.1: the whole datagram counts on its path, if the connection has the path and is neither draining nor closed, even when no
-/// packet of it opens. The other side of `lemma_fed_pipe`.
-#[verifier::spinoff_prover]
-pub proof fn lemma_counted_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
-    requires
-        a.rs is Some,
-        d.len() <= usize::MAX,
-        pipe_receive_rx(a, rx, d, path, now, rand, c),
-        a.v_has_path(path),
-        !(a.v_phase_spec() is Draining),
-        !(a.v_phase_spec() is Closed),
-    ensures
-        recv_sum(tr(a.paths.paths, path)) + d.len() <= recv_sum(tr(c.paths.paths, path)),
-{
-    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
-    lemma_fed_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
-    if rx.reset_tail is Some {
-        reveal(crate::conn::conn_rec_kept);
-        lemma_fed_kept(b, c, Some(path), 0);
-    } else {
-        lemma_fed_kept(b, c, Some(path), 0);
-    }
-    let (t0, t1) = (a.v_amp_trace(path), b.v_amp_trace(path));
-    assert(recv_counted(t0, t1, d.len()));
-    reveal(recv_counted);
-    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(a, path);
-    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(b, path);
-    super::conn_vocab::unfold::lemma_unfold_v_has_path(a, path);
-    assert(t1.take(t0.len() + 1 as int).drop_last() =~= t0);
-    lemma_recv_grew(t1.take(t0.len() + 1 as int), t1);
-    assert(tr(a.paths.paths, path) == t0);
-    assert(b.paths.paths.ever(path) && tr_grew(tr(b.paths.paths, path), tr(c.paths.paths, path))) by {
-        reveal(conn_fed);
     }
 }
 

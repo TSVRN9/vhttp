@@ -24,10 +24,6 @@ use quic::api_spec::conn_fed::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_paths::conn_paths;
 #[cfg(verus_keep_ghost)]
-use quic::amp::recv_sum;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::path_heard::{tr, tr_grew};
-#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
@@ -177,77 +173,6 @@ pub proof fn lemma_feds_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     lemma_feds_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
     lemma_feds_then(c0, s3.h3s.conn, s3c.h3s.conn, p, d.len());
     lemma_feds_then(c0, s3c.h3s.conn, new.h3s.conn, p, d.len());
-}
-
-/// The first pass of `receive` counts the datagram.
-#[verifier::spinoff_prover]
-proof fn lemma_pass_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
-    requires
-        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
-        old.h3s.conn.rs is Some,
-        old.v_conn_spec().v_has_path(path),
-        !(old.v_conn_spec().v_phase_spec() is Draining),
-        !(old.v_conn_spec().v_phase_spec() is Closed),
-    ensures
-        s1.h3s.conn.rs is Some,
-        recv_sum(tr(old.h3s.conn.paths.paths, path)) + d.len() <= recv_sum(tr(s1.h3s.conn.paths.paths, path)),
-{
-    let (c0, c1) = (old.h3s.conn, s1.h3s.conn);
-    reveal(quic::api_spec::p4d_pipe::h3s_step_receive_kp);
-    let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-    lemma_counted_pipe(c0, rx, d, path, now, rand, c1);
-    lemma_fed_pipe(c0, rx, d, path, now, rand, c1);
-    lemma_fed_some(c0, c1, Some(path), d.len());
-}
-
-/// Nothing after it takes any of it back.
-#[verifier::spinoff_prover]
-proof fn lemma_after_pass_grew(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
-    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
-    requires
-        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
-        s1.h3s.conn.rs is Some,
-    ensures
-        tr_grew(tr(s1.h3s.conn.paths.paths, path), tr(new.h3s.conn.paths.paths, path)),
-{
-    let (c1, c2) = (s1.h3s.conn, s2.h3s.conn);
-    let p = Some(path);
-    lemma_fed_kept(c1, c1, p, 0);
-    lemma_feds_then(c1, c1, c2, p, 0);
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_fed_some(c1, c2, p, 0);
-        lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
-        lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
-        lemma_feds_then(c1, c2, s2b.h3s.conn, p, 0);
-        lemma_feds_then(c1, s2b.h3s.conn, s3.h3s.conn, p, 0);
-    }
-    lemma_feds_aead(s3, s3c, now);
-    lemma_feds_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_feds_then(c1, s3.h3s.conn, s3c.h3s.conn, p, 0);
-    lemma_feds_then(c1, s3c.h3s.conn, new.h3s.conn, p, 0);
-    reveal(conn_fed);
-}
-
-/// RFC 9000 §8.1: `receive` counts the whole datagram on its path, if the connection has the path and is neither draining nor closed, even
-/// when no packet of it opens. The other side of `lemma_feds_receive`.
-#[verifier::spinoff_prover]
-pub proof fn lemma_receive_counts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
-    requires
-        old.h3s.conn.rs is Some,
-        receive_step(old, d, path, now, r, new, ev),
-        old.v_conn_spec().v_has_path(path),
-        !(old.v_conn_spec().v_phase_spec() is Draining),
-        !(old.v_conn_spec().v_phase_spec() is Closed),
-    ensures
-        recv_sum(tr(old.h3s.conn.paths.paths, path)) + d.len() <= recv_sum(tr(new.h3s.conn.paths.paths, path)),
-{
-    reveal(receive_step);
-    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
-        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    assert(h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh));
-    lemma_pass_counts(old, d, path, now, r.conn, s1);
-    lemma_after_pass_grew(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_recv_grew(tr(s1.h3s.conn.paths.paths, path), tr(new.h3s.conn.paths.paths, path));
 }
 
 /// `transmit`: to some `m` with nothing received, then one poll of the connection, for the datagram logged.
