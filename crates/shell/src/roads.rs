@@ -299,6 +299,7 @@ pub open spec fn took_on(old: SpecServer, new: SpecServer, c: ConnId, at: int, p
     let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
     &&& came_along(p, q, path)
     &&& q.rx_log.len() > p.rx_log.len() ==> new.slots[c].addrs.contains_key(path) && new.slots[c].addrs[path] == ev_peer(new.hist[at])
+    &&& forall|k: int| p.rx_log.len() <= k < q.rx_log.len() ==> (#[trigger] q.rx_log[k]).path == path
 }
 
 /// Which one it is.
@@ -331,6 +332,16 @@ proof fn lemma_ever_on(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, a: SpecCo
     assert(s.slots[c].q.h3s.conn.paths.paths.ever(l[k].path));
 }
 
+/// The packets processed came on its path.
+proof fn lemma_came_on(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        conn_fed(a, b, path, n),
+    ensures
+        forall|k: int| a.rx_log.len() <= k < b.rx_log.len() ==> path == Some((#[trigger] b.rx_log[k]).path),
+{
+    reveal(conn_fed);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (path: PathId)
     requires
@@ -356,6 +367,7 @@ pub proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             path_of(s, from, path, n) && #[trigger] receive_step(s.q, d, path, now, rnd, n.q, ev);
         lemma_followed_receive(s.q, d, path, now, rnd, n.q, ev);
         lemma_feds_receive(s.q, d, path, now, rnd, n.q, ev);
+        lemma_came_on(s.q.h3s.conn, n.q.h3s.conn, Some(path), d.len());
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, Some(path), d.len());
         }
@@ -370,6 +382,7 @@ pub proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
         };
         lemma_followed_pump(s.q, now, rnd, n.q, ev, prog, path);
         lemma_feds_pump(s.q, now, rnd, n.q, ev, prog);
+        lemma_came_on(s.q.h3s.conn, n.q.h3s.conn, stash_path(s.q), 0);
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, stash_path(s.q), 0);
             assert(stash_told(old.hist, w.owner, w.who[c], s)) by {
@@ -463,7 +476,7 @@ pub proof fn lemma_new_woven(old: SpecServer, u: Unit, new: SpecServer, w: World
 
 /// ... with what `pathed` puts in.
 #[verifier::spinoff_prover]
-proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
+pub proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),

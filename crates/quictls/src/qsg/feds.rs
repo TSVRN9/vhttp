@@ -416,6 +416,7 @@ pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         qs_reset_step(old, tail, now, new, ev),
     ensures
         feds_on(old, new, None, 0),
+        unexpired(old.h3s.conn.paths.paths, new.h3s.conn.paths.paths),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
@@ -425,6 +426,7 @@ pub proof fn lemma_feds_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         lemma_fed_kept(old.h3s.conn, m.conn, None, 0);
     }
     lemma_feds_pump_h3(m, new.h3s, ev);
+    assert(m.conn.paths.paths == old.h3s.conn.paths.paths);
     lemma_fed_trans(old.h3s.conn, m.conn, new.h3s.conn, None, 0, 0);
 }
 
@@ -443,6 +445,7 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
         ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now),
     ensures
         feds_on(old, new, None, 0),
+        new.h3s.conn.v_phase_spec() is Open ==> unexpired(old.h3s.conn.paths.paths, new.h3s.conn.paths.paths),
 {
     reveal(respond_step);
     reveal(send_body_step);
@@ -456,15 +459,23 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
         }
         lemma_fed_kept(old.h3s.conn, new.h3s.conn, None, 0);
     }
+    if new.h3s.conn.v_phase_spec() is Open {
+        assert(old.h3s.conn.v_phase_spec() is Open) by {
+            reveal(conn_fed);
+        }
+        lemma_unexpired_same(old.h3s.conn.paths.paths, new.h3s.conn.paths.paths);
+    }
 }
 
-/// Nothing processed yet, and no path used but `path`, which has no history and nothing to answer; the handshake is on it.
+/// Nothing processed yet, and no path used but `path`, which has no history and nothing to answer; the handshake and the connection are on it.
 pub open spec fn fed_none(c: SpecConn, path: PathId) -> bool {
     &&& c.rs is Some
     &&& c.hs.hs_path == path
     &&& forall|i: PathId| #[trigger] quic::conn::owed_ch(c, i) == 0
     &&& forall|i: PathId, d: [u8; 8]| !#[trigger] quic::api_spec::echoes::asked_out(c, i, d)
     &&& c.rx_log.len() == 0
+    &&& trs_lawful(c)
+    &&& c.paths.paths.active_spec() == path && c.paths.paths.has(path)
     &&& forall|i: PathId| #[trigger] c.paths.paths.ever(i) ==> i == path
     &&& forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c.paths.paths, i)).len() == 0
 }
@@ -512,6 +523,10 @@ proof fn lemma_feds_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
         assert(c0.paths.paths.has(i) == (i == path));
     }
     lemma_fed_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    assert(trs_lawful(c0)) by {
+        assert forall|i: PathId| (#[trigger] quic::api_spec::path_heard::tr(c0.paths.paths, i)).len() == 0 && c0.paths.paths.chals(i).len() == 0 by {}
+        quic::api_spec::conn_fed::lemma_lawful_fresh(c0);
+    }
     c0
 }
 

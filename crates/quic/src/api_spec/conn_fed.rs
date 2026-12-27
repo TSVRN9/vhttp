@@ -628,6 +628,22 @@ pub proof fn lemma_lawful_none()
     }
 }
 
+/// ... so the law holds of the connection.
+pub proof fn lemma_lawful_fresh(c: SpecConn)
+    requires
+        c.rs is Some,
+        c.paths.paths.wf(),
+        forall|q: PathId| (#[trigger] tr(c.paths.paths, q)).len() == 0 && c.paths.paths.chals(q).len() == 0,
+    ensures
+        trs_lawful(c),
+{
+    lemma_lawful_none();
+    assert forall|q: PathId| amp_ok(#[trigger] tr(c.paths.paths, q)) && run_may(tr(c.paths.paths, q)) && starts_kept(tr(c.paths.paths, q), c.paths.paths.chals(q)) by {
+        assert(tr(c.paths.paths, q) =~= Seq::<AmpEv>::empty());
+    }
+    reveal(trs_lawful);
+}
+
 /// The PATH_CHALLENGE that an answer answers was sent before it.
 pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
     requires

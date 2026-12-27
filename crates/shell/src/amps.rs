@@ -38,6 +38,8 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_heard::{paths_sent, tr, tr_grew};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::path_left::unexpired;
+#[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
@@ -854,7 +856,9 @@ pub proof fn lemma_same_still(old: SpecServer, new: SpecServer, c: ConnId)
         new.slots[c] == old.slots[c],
     ensures
         slot_still(old, new, c),
+        unexpired(old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths),
 {
+    quic::api_spec::path_left::lemma_unexpired_same(old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths);
     lemma_fed_kept(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, None, 0);
 }
 
@@ -1439,6 +1443,8 @@ pub proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             && delivered(old, e, d, from, now, rnd, new)),
     ensures
         slot_still(old, new, c),
+        // RFC 9000 §8.2.4: only the timer gives up a validation
+        !(u is Timer) && new.slots[c].q.h3s.conn.v_phase_spec() is Open ==> unexpired(old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths),
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
     match u {
@@ -1494,6 +1500,7 @@ proof fn lemma_call_fed(a: SpecQuicServer, b: SpecQuicServer)
         shell_moved(a, b),
     ensures
         feds_on(a, b, None, 0),
+        b.h3s.conn.v_phase_spec() is Open ==> unexpired(a.h3s.conn.paths.paths, b.h3s.conn.paths.paths),
 {
     let resp = arbitrary::<h3::message::SpecResponse>();
     let (ok, okb) = (Ok::<(), quic::h3_server_api::SendError>(()), Ok::<usize, quic::h3_server_api::SendError>(0));
@@ -1516,6 +1523,7 @@ proof fn lemma_part_still(a: SpecQuicServer, end: bool, now: u64, b: SpecQuicSer
         part_step(a, end, now, b),
     ensures
         feds_on(a, b, None, 0),
+        b.h3s.conn.v_phase_spec() is Open ==> unexpired(a.h3s.conn.paths.paths, b.h3s.conn.paths.paths),
         rx_same(a, b),
 {
     let ev = if exists|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_goaway_step(a, b, ev) {
