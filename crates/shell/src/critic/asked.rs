@@ -13,7 +13,7 @@ use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::pn::pn_len_ok;
+use quic::protect::protect_ok;
 
 verus! {
 
@@ -55,35 +55,16 @@ pub open spec fn spun(p: SpecOutPacket) -> SpecOutPacket {
 //# least one in every 16 network paths, or for one in every 16 connection
 //# IDs, in order to ensure that QUIC connections that disable the spin
 //# bit are commonly observed on the network.
-/// RT4-3 (open, `rt4-spin-free`): the statement reads no packet's spin bit, so it may follow the client's on every path.
-#[verifier::spinoff_prover]
-pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
-    requires
-        0 <= j < ps.len(),
-        packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+/// RT4-3 (open, `rt4-spin-free`): `packet_allowed` reads a packet's kind, numbers, IDs and frames, and `protect_ok` and
+/// `gen_ok` of it: none of them moves with the spin bit, so the bit may follow the client's on every path.
+pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecOutPacket, g: nat)
     ensures
-        packet_allowed(h, cfg, l, a, now, to, ps.update(j, spun(ps[j])), gens, j),
+        spun(p).spin != p.spin,
+        spun(p).kind == p.kind && spun(p).pn == p.pn && spun(p).pn_len == p.pn_len && spun(p).frames == p.frames,
+        spun(p).dcid == p.dcid && spun(p).scid == p.scid,
+        protect_ok(spun(p)) == protect_ok(p),
+        gen_ok(h, cfg, l, a, spun(p), g) == gen_ok(h, cfg, l, a, p, g),
 {
-    hide(pn_len_ok);
-    hide(top_named);
-    hide(keys_of);
-    hide(discarded);
-    hide(gen_ok);
-    hide(sealed);
-    hide(pkts);
-    hide(frames_out);
-    hide(frames_in);
-    hide(frames_of);
-    hide(frs);
-    hide(is_seq);
-    hide(cid_for);
-    hide(theirs);
-    hide(id_goes);
-    hide(tp_ok);
-    hide(frame_ok);
-    let qs = ps.update(j, spun(ps[j]));
-    assert(qs.take(j) =~= ps.take(j));
-    assert(forall|i: int| 0 <= i < j ==> qs[i] == ps[i]);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2

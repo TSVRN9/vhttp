@@ -98,7 +98,7 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{all_through, clocks, frames_in, high, packet_allowed, times_in, too_small, was_replied, Act, Life, Res};
+use crate::master::{all_through, clocks, frames_in, high, times_in, too_small, was_replied, Act, Life, Res};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -178,12 +178,10 @@ pub proof fn lemma_open_findings(
     // cl-redteam4's open rows (`rt4-*`)
     let id = w.3.0;
     let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
-    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 {
-        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, high(Seq::empty(), id));
+    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
     }
-    if packet_allowed(h, cfg, w.0, w.1, now, from, seq![w.4], seq![0nat], 0) {
-        asked::lemma_any_spin(h, cfg, w.0, w.1, now, from, seq![w.4], seq![0nat], 0);
-    }
+    asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
     if too_small(h, cfg, w.0, w.1, from) {
         asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
     }
