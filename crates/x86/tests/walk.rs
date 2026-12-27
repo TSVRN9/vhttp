@@ -369,9 +369,11 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         let at = (from + 1..=k).rev().find(|j| head(same[*j]) && sure(same[*j]) && sure(same[*j - 1])).map_or(k, |j| j - 1);
         Some(&same[at])
     });
+    // (facts and objects only get more on a way, and the nodes are not in the order of time where it was split)
+    let sooner = |h: &x86::ef_walk::Hit, g: &x86::ef_walk::Hit| h.facts.len() <= g.facts.len() && h.st.obs.len() <= g.st.obs.len();
     // MIR may have gone in without a stop, where the first test needs no answer: at the beginning of the loop it is a lap ahead then, and the node before that in the loop is the one
     // (one that was in the loop from the start has not gone in, where the machine is out of it)
-    let first = same.iter().position(|h| head(h)).map(|k| { let w = way(&same[k].st); let in_it = gone && v.first().is_some_and(|h| way(&h.st).get(..w.len()).is_some_and(|x| inside(m, &w, x))); &same[if on.is_empty() && clear.is_none() && !in_it { same[..k].iter().position(|h| inside(m, &w, &way(&h.st))).unwrap_or(k) } else { k }] });
+    let first = same.iter().position(|h| head(h)).map(|k| { let w = way(&same[k].st); let in_it = gone && v.first().is_some_and(|h| way(&h.st).get(..w.len()).is_some_and(|x| inside(m, &w, x))); &same[if on.is_empty() && clear.is_none() && !in_it { same[..k].iter().position(|h| inside(m, &w, &way(&h.st)) && sooner(h, same[k])).unwrap_or(k) } else { k }] });
     let h = past.or(first).or(same.last()).ok_or(WRITES)?;
     let mut y = make(h)?;
     own(h, &mut y);
@@ -812,7 +814,7 @@ fn all_functions() {
                 // an array of the frame that the machine goes through by a register: a slot is at a fixed place
                 if rounds && !lap && indexed(&dis(&bytes(&img, s.at, s.size), s.at)) {
                     // (seen where MIR is not a lap ahead)
-                    let ps: Vec<_> = v.iter().map(walks::arrays).find(|x| !x.is_empty()).unwrap_or_default().into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
+                    let ps: Vec<_> = v.iter().map(walks::arrays).filter(|x| !x.1.is_empty()).reduce(|x, y| if y.0 > x.0 { y } else { x }).unwrap_or_default().1.into_iter().filter(|(p, n)| *n <= p.pos && p.pos <= t.t.funs[f].g.stk && !t.rd.spots.iter().chain(moved.iter().map(|(x, _)| x)).any(|q| (q.root, q.up, q.inst, q.loc) == (p.root, p.up, p.inst, p.loc))).collect();
                     if !ps.is_empty() {
                         if std::env::var("SHOW").is_ok() { eprintln!("ARRAY {} {:?}", s.name, ps.iter().map(|(p, n)| (p.up, p.inst, p.loc, p.pos, *n)).collect::<Vec<_>>()); }
                         moved.extend(ps); fresh.insert(f); continue;

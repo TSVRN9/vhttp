@@ -208,7 +208,7 @@ proof fn lemma_two(r0: int, r1: int, r2: int, c: int, m: int, x: int, y: int, v:
     lemma_cg_add(r0, r0, c * v, c * z);
 }
 
-proof fn lemma_lsum_ext(a: Arena, b: Arena, q: Rho, s: Seq<(usize, u64)>)
+pub proof fn lemma_lsum_ext(a: Arena, b: Arena, q: Rho, s: Seq<(usize, u64)>)
     requires ext(a, b), forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0 < a.ns@.len(),
     ensures lsum(b.ns@, q, s) == lsum(a.ns@, q, s),
     decreases s.len(),

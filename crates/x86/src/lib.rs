@@ -92,6 +92,8 @@ pub mod ef_bulk_seg;
 pub mod ef_haul;
 pub mod ef_hole;
 pub mod ef_haul_x;
+pub mod ef_bits;
+pub mod ef_byte;
 pub mod ef_call;
 pub mod ef_callee;
 pub mod ef_cut;

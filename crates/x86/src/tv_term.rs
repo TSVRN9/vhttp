@@ -1457,7 +1457,7 @@ fn ones(x: u64) -> (r: u64)
     m
 }
 
-/// A bound for `x` where it is put together by OR: that of the parts, with all the bits below set.
+/// A bound for `x` where it is put together by OR or XOR: that of the parts, with all the bits below set.
 fn top(a: &Arena, fs: &Vec<Fact>, x: usize, fuel: u8) -> (r: u64)
     requires a.wf(), a.has(x), facts_in(a.ns@, fs@),
     ensures forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= r,
@@ -1465,15 +1465,15 @@ fn top(a: &Arena, fs: &Vec<Fact>, x: usize, fuel: u8) -> (r: u64)
 {
     proof { assert(node_ok(a.ns@[x as int], x as int)); }
     if fuel > 0 {
-        if let Node::Bin(Op::Or, y, z) = a.ns[x] {
+        if let Node::Bin(op @ (Op::Or | Op::Xor), y, z) = a.ns[x] {
             let (u, v) = (top(a, fs, y, fuel - 1), top(a, fs, z, fuel - 1));
             let m = ones(if u < v { v } else { u });
             proof {
-                lemma_node_bin(*a, x, Op::Or, y, z);
+                lemma_node_bin(*a, x, op, y, z);
                 assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) <= m by {
                     let (c, d) = (val(a.ns@, q, y), val(a.ns@, q, z));
                     assert(c <= m && d <= m);
-                    assert(c <= m && d <= m && m & add(m, 1) == 0 ==> c | d <= m) by (bit_vector);
+                    assert(c <= m && d <= m && m & add(m, 1) == 0 ==> c | d <= m && c ^ d <= m) by (bit_vector);
                 }
             }
             return m;
@@ -1525,7 +1525,7 @@ pub fn range(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: (u64, u64))
     }
     let (lo, hi) = range0(a, fs, x);
     proof { assert(node_ok(a.ns@[x as int], x as int)); }
-    if let Node::Bin(Op::Or, _, _) = a.ns[x] {
+    if let Node::Bin(Op::Or | Op::Xor, _, _) = a.ns[x] {
         let h = top(a, fs, x, 12);
         return (lo, if h < hi { h } else { hi });
     }

@@ -87,7 +87,7 @@ pub const AGAIN: usize = 3;
 pub const LONG: usize = 1024;
 
 /// How many private objects, the dead ones with them, since a cut: as `LONG`.
-pub const MANY: usize = 1500;
+pub const MANY: usize = 4000;
 
 /// How many nodes at stops wait: those after them are of the same loop.
 pub const PINS: usize = 400;

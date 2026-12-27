@@ -117,6 +117,13 @@ impl J<'_> {
             let mut same = |s: usize, t: usize| { let v = self.ids[s][k]; if t == v { return true; } let q = if let Node::Const(_) = self.a[s].ns[t] { (v, t) } else { (t, v) }; let q = x86::tv_term::bin(&mut self.a[s], Op::Eq, q.0, q.1, 8); x86::tv_case::decide(&mut self.a[s], self.f[s], q) == Some(1) };
             if same(0, o) && same(1, n) { let r = var(&mut self.out, k); self.to.insert((o, n), r); return r; }
         }
+        // (a difference of two words says more than what the choices of one side come to, or than that two are the same where the way ends)
+        if !self.busy.contains(&(o, n)) {
+            self.busy.push((o, n));
+            let r = self.left(o, n);
+            self.busy.pop();
+            if let Some(r) = r { self.to.insert((o, n), r); return r; }
+        }
         // or another pair, one side of which is written with such an argument
         if !self.nums.is_empty() && !self.busy.contains(&(o, n)) {
             let of = |a: &Arena, t: usize, ns: &[usize], ids: &[usize]| flat(a, t).0.iter().any(|x| ns.iter().any(|k| ids[*k] == *x));
@@ -221,7 +228,8 @@ impl J<'_> {
         if let Some(r) = self.wrapped(o, n) { self.to.insert((o, n), r); return r; }
         if !self.busy.contains(&(o, n)) {
             self.busy.push((o, n));
-            let r = self.left(o, n).or_else(|| self.strided(o, n));
+            // (where another word is one less this, this is the counter: a guess at it would name the other first)
+            let r = if self.lent(o, n) { Some(self.name(o, n)) } else { self.strided(o, n) };
             self.busy.pop();
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
@@ -242,6 +250,15 @@ impl J<'_> {
     fn added(&mut self, o: usize, n: usize) -> Option<usize> {
         // a number on one side alone: `n | 1` is `n + (0 | 1)` where the path to the second round has `n` as 0
         let one = matches!(self.a[0].ns[o], Node::Const(_)) != matches!(self.a[1].ns[n], Node::Const(_));
+        // the sum of two of which each is 0 on one side: `(o | 0) + (0 | n)`
+        let nil = |a: &Arena, t: usize| matches!(a.ns[t], Node::Const(0));
+        let free = |w: &&(usize, usize)| **w != (o, n) && !self.busy.contains(*w);
+        let x = self.words.iter().filter(free).find(|w| w.0 == o && nil(&self.a[1], w.1)).copied();
+        let y = self.words.iter().filter(free).find(|w| nil(&self.a[0], w.0) && w.1 == n).copied();
+        if let (Some(x), Some(y), false) = (x, y, one) {
+            let (u, w) = (self.term(x.0, x.1), self.term(y.0, y.1));
+            return Some(x86::tv_term::bin(&mut self.out, Op::Add, u, w, 8));
+        }
         if !one && ![(0, o), (1, n)].iter().any(|(s, t)| matches!(self.a[*s].ns[*t], Node::Bin(Op::Add | Op::Sub, ..))) { return None; }
         let ws: Vec<_> = self.words.iter().copied().filter(|w| *w != (o, n) && !self.busy.contains(w) && !(matches!(self.a[0].ns[w.0], Node::Const(_)) && matches!(self.a[1].ns[w.1], Node::Const(_)) && w.0 == w.1)).collect();
         for (i, x) in ws.iter().enumerate() { for y in &ws[i + 1..] {
@@ -281,7 +298,13 @@ impl J<'_> {
             },
         };
         if x.abs_diff(y) < 2 || x.min(y) == 0 || x.max(y) >= 1 << 32 { return None; }
-        for s in 0..2 { for i in 0..self.f[s].len() {
+        // the test that both sides came by, with two outcomes, before one that only happens to be true of one of them; and the last of them
+        let test = |a: &Arena, f: &Fact| match a.ns[f.t] { Node::Bin(p @ (Op::Lt | Op::Slt | Op::Eq), _, c) if f.v < 2 => num(a, c).map(|c| (p as u8, c, f.v)), _ => None };
+        let of: [Vec<_>; 2] = [0, 1].map(|s| self.f[s].iter().map(|f| test(&self.a[s], f)).collect());
+        let mut on: Vec<(bool, usize, usize)> = vec![];
+        for s in 0..2 { for (i, t) in of[s].iter().enumerate() { if let Some((p, c, v)) = t { on.push((of[1 - s].contains(&Some((*p, *c, 1 - v))), i, s)); } } }
+        on.sort_by(|x, y| y.cmp(x));
+        for (_, i, s) in on { {
             let f = Fact { t: self.f[s][i].t, v: self.f[s][i].v };
             let Node::Bin(p @ (Op::Lt | Op::Slt | Op::Eq), u, c) = self.a[s].ns[f.t] else { continue };
             // of a term that is no such answer itself, and a constant
@@ -302,6 +325,16 @@ impl J<'_> {
             }
         } }
         None
+    }
+    /// Whether the pair is a number on each side, not the same, and two other words are one the other less it.
+    fn lent(&mut self, o: usize, n: usize) -> bool {
+        if !matches!((self.a[0].ns[o], self.a[1].ns[n]), (Node::Const(x), Node::Const(y)) if x != y) || !self.words.contains(&(o, n)) { return false; }
+        let ws = self.words.clone();
+        ws.iter().any(|x| x.0 == x.1 && !matches!(self.a[0].ns[x.0], Node::Const(_)) && ws.iter().any(|l| l != x && l.0 != l.1 && [(0, o, x.0, l.0), (1, n, x.1, l.1)].into_iter().all(|(s, y, x, l)| {
+            let u = x86::tv_term::bin(&mut self.a[s], Op::Sub, x, y, 8);
+            let d = x86::tv_lin::diff(&self.a[s], l, u);
+            d.ts.is_empty() && d.k == 0
+        })))
     }
     /// The pair as one number that MIR has less another, and a constant: how many rounds the machine has left, where MIR has their count and which it is in.
     fn left(&mut self, o: usize, n: usize) -> Option<usize> {

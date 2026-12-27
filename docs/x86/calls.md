@@ -282,6 +282,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | a node that no machine state has: a choice by a condition of which each side says so, or an `\|` that is 1 and has neither side | `ef_void_by::void_by` |
 | the bytes of `8 * len`, which MIR shifts down, are bytes of `len`, which the machine takes from there; a narrow half shifted down is the word | `tv_rule_shl::shl` |
 | `t = x + y`: `t < x` and `t < y` are one question | `tv_over::over` |
+| two terms that are made of one byte are the same if they are for each of its 256 values | `ef_byte::by_byte` |
+| two terms are the same if each of their 64 bits is the same XOR of bits of the names they are made of (carries followed), where a load is one name with another whose place is the same number in this way, and what both have as summands is left out | `ef_bits::by_bits` |
+| `a ^ b` is below the power of two that `a` and `b` are below | `tv_term::top` |
+| an address of the frame that has the number in the base register and the frame in the index register | `tv_step_rg::turned` |
 | what the machine is to write next, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::placed` |
 | an object that nothing has been written to and nothing points to stays MIR's own before a call: its place may be lent to a later one for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |

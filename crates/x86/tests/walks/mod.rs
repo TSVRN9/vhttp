@@ -357,7 +357,9 @@ fn named(a: &Arena, fs: &Vec<Fact>, m: &MS, cs: &[Ck], p: u64) -> usize {
             let (t, d) = (*t, s.off + at - p);
             // the name that a fact has for a load
             let said = |t: usize| fs.iter().any(|f| f.v == 0 && matches!(a.ns[f.t], Node::Bin(Op::Xor, x, y) if x == t && y == s.t));
-            let is = (t == s.t || said(t)) && d == 0 || match a.ns[t] { Node::Low(n, x) => x == s.t && d == 0 && n as u64 == c.n as u64, Node::Bin(Op::Shr, x, y) => x == s.t && x86::tv_term::as_const(a, y) == Some(8 * d), _ => false };
+            // or the slot has the low bytes of it
+            let cut = d == 0 && c.n == s.n as _ && matches!(a.ns[s.t], Node::Low(n, x) if x == t && n as u64 == c.n as u64);
+            let is = cut || (t == s.t || said(t)) && d == 0 || match a.ns[t] { Node::Low(n, x) => x == s.t && d == 0 && n as u64 == c.n as u64, Node::Bin(Op::Shr, x, y) => x == s.t && x86::tv_term::as_const(a, y) == Some(8 * d), _ => false };
             if is { z += c.n as usize; }
         }
         at += c.n as u64;
@@ -365,8 +367,22 @@ fn named(a: &Arena, fs: &Vec<Fact>, m: &MS, cs: &[Ck], p: u64) -> usize {
     z
 }
 
+/// Whether one of `cs` and the slot at its place, from `p` below the return address on, are two names: each has been given since the last cut, and to two things.
+fn other(a: &Arena, fs: &Vec<Fact>, m: &MS, cs: &[Ck], p: u64) -> bool {
+    let name = |t: usize| match a.ns[t] { Node::Var(v) => Some(v), Node::Low(_, x) => if let Node::Var(v) = a.ns[x] { Some(v) } else { None }, _ => None };
+    let mut at = 0u64;
+    cs.iter().any(|c| {
+        let q = p - at;
+        at += c.n as u64;
+        let (CK::Int(t), Some(s)) = (&c.k, m.stk.iter().find(|s| s.off == q && s.n as u64 == c.n as u64)) else { return false };
+        matches!((name(*t), name(s.t)), (Some(x), Some(y)) if x != y) && !fs.iter().any(|f| f.v == 0 && matches!(a.ns[f.t], Node::Bin(Op::Xor, x, y) if (x, y) == (*t, s.t)))
+    })
+}
+
 /// The private arrays of the node `h`, in pieces, that the machine has in its frame: where as many bytes lie side by side in its slots, and say the same where both sides are constant.
-pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
+/// (With how many bytes of them are the same for sure: the node that tells the most is the one to ask.)
+pub fn arrays(h: &x86::ef_walk::Hit) -> (usize, Vec<(x86::ef_state::Spot, u64)>) {
+    let mut sure = 0;
     let (st, m) = (&h.st, &h.m);
     let fixed = |t: usize| x86::tv_term::known(&h.a, &h.facts, t);
     // the byte `off` below the return address: whether there is one, and what it is known to be
@@ -380,14 +396,18 @@ pub fn arrays(h: &x86::ef_walk::Hit) -> Vec<(x86::ef_state::Spot, u64)> {
         let vs: Vec<Option<u8>> = cs.iter().flat_map(|c| { let CK::Int(t) = c.k else { unreachable!() }; let v = fixed(t); (0..c.n).map(move |k| if k < 8 { v.map(|v| (v >> (8 * k)) as u8) } else { None }) }).collect();
         let ends = |p: u64| m.stk.iter().any(|s| s.off == p) && m.stk.iter().any(|s| s.off - s.n as u64 == p - n);
         let fit = |p: u64| (0..n).all(|k| match (byte(p - k), vs[k as usize]) { (Some(Some(x)), Some(y)) => x == y, (Some(_), _) => true, _ => false });
-        let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p)).collect();
+        // a register that the function saved for its caller stays there to the end
+        let kept = |p: u64| m.stk.iter().any(|s| s.off > p - n && s.off - (s.n as u64) < p && matches!(h.a.ns[s.t], Node::Var(v) if [3, 5, 12, 13, 14, 15].contains(&v.wrapping_sub(x86::tv_sym::V_GPR))));
+        let at: Vec<u64> = m.stk.iter().map(|s| s.off).filter(|&p| p >= n && !kept(p) && !todo.iter().any(|x| x.1 == p) && ends(p) && fit(p) && !other(&h.a, &h.facts, m, cs, p)).collect();
         // of more than one, that at which the most bytes are known to be the same: the registers saved beside the array may be anything
         let known = |p: u64| (0..n).filter(|&k| matches!((byte(p - k), vs[k as usize]), (Some(Some(x)), Some(y)) if x == y)).count() + named(&h.a, &h.facts, m, cs, p);
         let most = at.iter().map(|p| known(*p)).max();
         let at: Vec<u64> = if at.len() > 1 { at.into_iter().filter(|p| Some(known(*p)) == most).collect() } else { at };
-        if let [p] = at[..] { todo.push((*o, p)); }
+        // (what MIR has a number for, the frame has too, at least half of it: a few bytes of 0 are in any small number)
+        let all = vs.iter().filter(|v| v.is_some()).count();
+        if let [p] = at[..] { if most.is_some_and(|k| 2 * k >= all) { todo.push((*o, p)); sure += most.unwrap_or(0); } }
     }
-    placed(&h.a, &h.facts, m, st, todo)
+    (sure, placed(&h.a, &h.facts, m, st, todo))
 }
 
 /// The locals of `todo`, each at so many bytes below the return address, and those that they point to.

@@ -701,6 +701,16 @@ fn past(a: &Arena, m: &MS, mm: Mem) -> (r: Option<u64>)
     }
 }
 
+/// `rsp0 + c` for a base that is a number and an index that is an address of the frame: LLVM puts either in either place.
+fn turned(a: &Arena, m: &MS, mm: Mem) -> (r: Option<u64>)
+    requires a.wf(), m.g@.len() == 16, forall|j: int| 0 <= j < 16 ==> #[trigger] m.g@[j] < a.ns@.len(),
+{
+    let (b, x) = match (mm.base, mm.index) { (Some(b), Some(x)) => (gix(b), gix(x)), _ => return None };
+    proof { assert(m.g@[b as int] < a.ns@.len() && m.g@[x as int] < a.ns@.len()); }
+    if mm.scale != 1 { return None; }
+    Some(resolve(a, m.g[x])?.wrapping_add(as_const(a, m.g[b])?))
+}
+
 /// Whether the operand is memory whose base is not an address in the stack frame, or which is in a hole of it or above it.
 pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
     requires a.wf(), ms_in(a.ns@, stk, *m),
@@ -711,7 +721,10 @@ pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
             Some(g) => {
                 let i = gix(g);
                 proof { assert(m.g@[i as int] < a.ns@.len()); }
-                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (match past(a, m, mm) { Some(x) => at_hole(&m.hs, c.wrapping_add(x).wrapping_add(i2u(mm.disp))), None => true }) || mm.index.is_none() && at_arg(c.wrapping_add(i2u(mm.disp))), None => true }
+                match resolve(a, m.g[i]) { Some(c) => m.hs.len() > 0 && (match past(a, m, mm) { Some(x) => at_hole(&m.hs, c.wrapping_add(x).wrapping_add(i2u(mm.disp))), None => true }) || mm.index.is_none() && at_arg(c.wrapping_add(i2u(mm.disp))), None => match turned(a, m, mm) {
+                    Some(c) => m.hs.len() > 0 && at_hole(&m.hs, c.wrapping_add(i2u(mm.disp))),
+                    None => true,
+                } }
             },
             None => true,
         },

@@ -365,3 +365,56 @@ fn a_sum_that_does_not_run_over() {
         assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: f, v: x }], p), None);
     }
 }
+
+/// `mix_columns_exec`: twice a byte of GF(2^8), as MIR has it and as LLVM does, and a term with one bit wrong.
+#[test]
+fn a_byte_doubled_in_a_field() {
+    let mut a = Arena { ns: vec![] };
+    let mem = intern(&mut a, Node::Var(10));
+    let x = intern(&mut a, Node::Load(1, mem));
+    let y = intern(&mut a, Node::Var(11));
+    let y1 = low(&mut a, 1, y);
+    // MIR: (x << 1) ^ ((x >> 7) * 0x1b), and y
+    let k = bin_c(&mut a, Op::Mul, x, 2, 8);
+    let k = low(&mut a, 1, k);
+    let h = bin_c(&mut a, Op::Shr, x, 7, 8);
+    let h = bin_c(&mut a, Op::Mul, h, 0x1b, 8);
+    let m = bin(&mut a, Op::Xor, k, h, 8);
+    let m = bin(&mut a, Op::Xor, m, y1, 8);
+    for good in [true, false] {
+        // the machine: (2x & 0xfe) | (sar(x, 7) & 0x1b), in 32 bits
+        let d = bin(&mut a, Op::Add, x, x, 8);
+        let s = bin_c(&mut a, Op::Xor, x, 0x80, 8);
+        let s = bin_c(&mut a, Op::Shr, s, 7, 8);
+        let s = bin_c(&mut a, Op::Sub, s, 1, 8);
+        let s = bin_c(&mut a, Op::And, s, if good { 0x1b } else { 0x1a }, 8);
+        let d = bin(&mut a, Op::Xor, y, d, 8);
+        let r = bin(&mut a, Op::Xor, s, d, 8);
+        let r = low(&mut a, 1, r);
+        assert_eq!(x86::ef_bits::by_bits(&mut a, &vec![], m, r, 2), good);
+        assert_eq!(x86::ef_bits::by_bits(&mut a, &vec![], r, m, 2), good);
+        // over two bytes, not by the values of one
+        assert!(!x86::ef_byte::by_byte(&a, m, r));
+    }
+}
+
+/// `sbox_ct`: the inverse of a byte is no sum of bits, and is what it is for each of the 256.
+#[test]
+fn a_function_of_one_byte() {
+    let mut a = Arena { ns: vec![] };
+    let v = intern(&mut a, Node::Var(11));
+    let x = low(&mut a, 1, v);
+    let y = bin(&mut a, Op::Mul, x, x, 8);
+    let y = low(&mut a, 1, y);
+    // x * x again, over the parts of x
+    let (h, l) = (bin_c(&mut a, Op::Shr, x, 4, 8), bin_c(&mut a, Op::And, x, 15, 8));
+    let hl = bin(&mut a, Op::Mul, h, l, 8);
+    let hl = bin_c(&mut a, Op::Mul, hl, 32, 8);
+    let ll = bin(&mut a, Op::Mul, l, l, 8);
+    let z = bin(&mut a, Op::Add, hl, ll, 8);
+    let z1 = low(&mut a, 1, z);
+    let z2 = bin_c(&mut a, Op::Add, z1, 1, 8);
+    assert!(x86::ef_byte::by_byte(&a, y, z1));
+    assert!(!x86::ef_byte::by_byte(&a, y, z2));
+    assert!(x86::ef_bits::by_bits(&mut a, &vec![], y, z1, 2));
+}

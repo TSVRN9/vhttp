@@ -586,7 +586,7 @@ proof fn lemma_two_down(r: u64, c: u64, d: u64, k: u64)
 }
 
 /// `wrap` of a sum and of a difference is the machine's.
-proof fn lemma_wrap_two(x: u64, y: u64)
+pub proof fn lemma_wrap_two(x: u64, y: u64)
     ensures wrap(x - y) == sub(x, y), wrap(x + y) == add(x, y),
 {
     if x >= y { assert(sub(x, y) == x - y); } else {
