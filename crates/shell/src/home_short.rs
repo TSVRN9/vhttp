@@ -582,13 +582,27 @@ pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_carry_kept(h, cfg, ls[j], a, r, run[k].slots[c].addrs, x, g);
+    if byte_reached(h, a, id, o) {
+        lemma_unreached(h, cfg, ls, run, units, k, c, x, id, o);
+    }
+    lemma_carried_way(h, a, g, id, o);
+}
+
+/// A frame with the byte flies, and none that had it was acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_carried_way(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, id: u64, o: nat)
+    requires
+        carried_by(h, a, |y: Fr| desc_spec(y.f) == Some(g)),
+        has_byte(g, id, o),
+        !byte_reached(h, a, id, o),
+    ensures
+        on_way(h, a, id, o),
+{
+    hide(byte_reached);
     let fo = frames_out(h, a);
     let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
     let p = |y: Fr| covers(y, id, o);
     assert(p(fo[i]));
-    if byte_reached(h, a, id, o) {
-        lemma_unreached(h, cfg, ls, run, units, k, c, x, id, o);
-    }
 }
 
 /// The short pieces are frames sent, in their order.
