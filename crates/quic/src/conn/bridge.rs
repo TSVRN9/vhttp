@@ -296,19 +296,6 @@ pub(super) proof fn lemma_bridge_pto_spec()
     }
 }
 
-/// What `moved_asked` says, over the views.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_moved_asked(o: Connection, c: Connection)
-    requires
-        Connection::moved_asked(o, c),
-    ensures
-        conn_moved_asked(o.view_spec(), c.view_spec()),
-{
-    lemma_bridge_pto_spec();
-    lemma_bridge_phase_spec();
-    lemma_bridge_now_spec();
-}
-
 /// `v_idle_term` is `idle_term` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_idle_term()
