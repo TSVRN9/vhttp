@@ -309,6 +309,26 @@ pub proof fn lemma_came_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m:
     }
 }
 
+/// The turn of the life's first datagram, which `this_turns` compares with before the first clock read, is as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_birth_tick_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        h.is_prefix_of(h2),
+        all_came(h, cfg, l),
+    ensures
+        l.acts[0] matches Act::Opened { at, .. } ==> tick_of(h2, at) == tick_of(h, at),
+        l.acts[0] matches Act::Refused { at, .. } ==> tick_of(h2, at) == tick_of(h, at),
+{
+    reveal(all_came);
+    assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    match l.acts[0] {
+        Act::Opened { at, .. } | Act::Refused { at, .. } => {
+            lemma_tick_same(h, h2, at);
+        },
+        _ => {},
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_came_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, i: int)
     requires
@@ -331,6 +351,10 @@ proof fn lemma_came_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
                 lemma_ids_on(h, h2, cfg, l.tp, l.odcid, at);
             }
             lemma_tick_same(h, h2, at);
+            if b.len() > 0 {
+                lemma_birth_tick_same(h, h2, cfg, l);
+                assert(b[0] == l.acts[0]);
+            }
             let n = lemma_before_prefix(b);
             assert forall|k: int| 0 <= k < b.take(n).len() implies ((#[trigger] b.take(n)[k]) matches Act::Tls { rand, .. } ==> 0 <= rand < h.len()) by {
                 reveal(all_came);
