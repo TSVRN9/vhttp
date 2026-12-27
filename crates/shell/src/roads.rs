@@ -49,10 +49,12 @@ verus! {
 // The clause
 // =====================================================================================================================
 
-/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes.
+/// The slot has a path to `x`, and none that can be sent on: it carries no 1200 bytes, or has no connection ID of the client's, and none of
+/// those the connection holds is unused.
 pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
     &&& exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x
-    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p)
+    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p) && (
+        s.q.h3s.conn.paths.paths.path(p).mtu_failed || ids_spent(s.q.h3s.conn.cids.peer_cids.entries()))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
