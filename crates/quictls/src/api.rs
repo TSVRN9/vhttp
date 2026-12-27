@@ -1085,6 +1085,20 @@ proof fn sat_qs_rx_step(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<Spe
     lemma_pipe_rx(h0.conn, keys, d, path, now, rand, h1.conn);
 }
 
+/// The key phase's step is the pipeline's on what the key phase's walk gave: said of any keys, so that no walk is in sight.
+#[verifier::spinoff_prover]
+proof fn sat_qs_rx_joined(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
+    rand: Seq<u8>)
+    requires
+        quic::api_spec::p4d_pipe::pipe_receive_rx(h0.conn, rx_of_kp(h0.conn, keys, None, f, nn, d, now).0, d, path, now, rand, h1.conn),
+        h3s_conn_only(h0, h1),
+    ensures
+        h3s_step_receive_kp(h0, keys, None, f, nn, d, path, now, rand, h1, rx_of_kp(h0.conn, keys, None, f, nn, d, now).1,
+            rx_of_kp(h0.conn, keys, None, f, nn, d, now).2),
+{
+    reveal(h3s_step_receive_kp);
+}
+
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
 #[verifier::spinoff_prover]
@@ -1097,12 +1111,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
-    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
     let keys = seq![None::<SpecKeyPair>, None, None];
     lemma_rx_kp_none(h0.conn, keys, 0, nn, d, now);
     let f = sat_qs_rx_fails(h0.conn, keys, nn, d, now);
     sat_qs_rx_step(h0, h1, keys, d, path, now, rand);
-    reveal(h3s_step_receive_kp);
+    sat_qs_rx_joined(h0, h1, keys, 0, nn, d, path, now, rand);
     f
 }
 

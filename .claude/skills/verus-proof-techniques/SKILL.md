@@ -558,6 +558,9 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **New specs in a module near the cap disturb its lemmas, though none reads them.** Put them, with their lemmas, in a module of their own (`shell::early_home`, `shell::first_met`, `quic::walk_own`).
 - **A new clause in a quic spec: `quick.sh` of every crate above it, not of the ones that failed to compile.** `walk_ok` got "to the first packet's ID"; quic and the shell's modules passed, and `quictls::qsg::sends::lemma_first_of` ran out:
   it recursed over the packets and had no case for one to another ID (moves 39, 60). dev.sh had named it under NOT RECHECKED.
+- **One seed of one fn, with the seed gate's own count.** `dev.sh` said 0.8% to 1.8% of the cap for `quictls::api::sat_qs_rx_kp` on all five seeds; the seed gate 8,420,552 on seed 3. In `crates/CRATE`, `cargo verus focus $(../../scripts/verus-features.sh CRATE)
+  -- --rlimit 4 --no-cheating --smt-option smt.random_seed=N --no-lifetime --verify-only-module MOD --verify-function FN --output-json --time-expanded` gave that very number, in 20 s a seed once the dependencies are built. The cure: the
+  `reveal(h3s_step_receive_kp)` in a lemma over any keys (`sat_qs_rx_joined`), and no `hide` left in the parent: 336,092 at most.
 - **A call dear for its one big premise: that premise in a lemma over the state before and after.** `UnitsG::finish` 6.98M (seed 0, whole crate), 80% to 82% in dev on five seeds; `assume(false)` put 66 points of it at the call of `finish_kept`,
   which asks for `mid`. With `lemma_mid_made(z0, *self, ..)`, the fields that stayed said by one struct update, 59%; the lemma 8%.
 - **Hides, once more.** `shell::first_out::lemma_all_first_heard` 59% with two, 2.2% with none (dev, seed 0).
