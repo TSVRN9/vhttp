@@ -294,3 +294,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **From a view of the run to a whole life at its clock read**: `turn_lives::lemma_slot_ticks` gives the acts until then in the final lives, and `blind::lemma_same_at` of the `Tick`'s place gives those of the lives
   with recovery's acts. No induction.
 - A new `mod` line in lib.rs inserted above a module takes that module's `#[cfg(verus_keep_ghost)]`: `cargo check` then fails in the module below.
+
+## From cl-recacts2: "not done for these before"
+- A clause that bars judging the same things twice needs a fact of the run, not of the acts alone. Look for where the things are while they are being taken (here the front batch of recovery's queue, the only one with `next > 0`) and carry just that:
+  what is taken was counted, and no judging since (`home_lasting::taken_new`). The act that judges then empties the place, so the fact costs nothing to keep there. What is still waiting is uncounted by `decided::agrees`, which the weave already has.
