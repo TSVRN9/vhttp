@@ -1,4 +1,4 @@
-# A stream we reset was counted as over before the reset was acknowledged (MM-164, cl-owes3, 2026-12-26)
+# A stream we reset was counted as over before the reset was acknowledged (MM-175, cl-owes3, 2026-12-26)
 
 Found by cl-owes3, lifting `Duty::Streams` to the lives.
 

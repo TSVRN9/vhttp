@@ -46,11 +46,20 @@ pub open spec fn idle_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.1
+//# If a max_idle_timeout is specified by either endpoint in its
+//# transport parameters (Section 18.2), the connection is silently
+//# closed and its state is discarded when it remains idle for longer
+//# than the minimum of the max_idle_timeout value advertised by both
+//# endpoints.
 /// A wait after the acts `a` that was to end at `until`: by the idle timeout, and by the handshake's deadline while that is not complete.
+/// Neither had passed when it began: a server with nothing else to do has given up such a connection.
 #[verifier::opaque]
 pub open spec fn wakes_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
-    &&& idle_end(h, cfg, l, a) matches Some(t) ==> until matches Some(u) && u <= t
-    &&& !hs_complete(h, cfg, l, a) ==> (until matches Some(u) && u <= hs_deadline(time_of(h, a.take(1))))
+    &&& idle_end(h, cfg, l, a) matches Some(t) ==> until matches Some(u) && u <= t && time_of(h, a) < t
+    &&& !hs_complete(h, cfg, l, a) ==> (until matches Some(u) && u <= hs_deadline(time_of(h, a.take(1)))) && time_of(h, a) < hs_deadline(
+        time_of(h, a.take(1)),
+    )
 }
 
 /// ... of the wait before the clock read `h[at]`, if the open connection outlived it.

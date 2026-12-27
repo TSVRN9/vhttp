@@ -186,7 +186,6 @@ proof fn lemma_refused_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             PacketKind::OneRtt,
         ),
 {
-    hide(pto_count);
     hide(kept_for);
     hide(rtt);
     hide(rtt_base);
