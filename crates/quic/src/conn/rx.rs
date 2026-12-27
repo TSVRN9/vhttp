@@ -954,7 +954,7 @@ impl Connection {
             }
             assert forall|q1: PathId, q2: PathId|
                 #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != q2
-                    && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid
+                    && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid->0.len() > 0 && self.paths.path(q1).dcid
                     == self.paths.path(q2).dcid implies self.paths.path(q1).peer_used
                 == self.paths.path(q2).peer_used by {
                 assert(o.paths.has(q1));
@@ -3482,6 +3482,8 @@ impl Connection {
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
             k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
+            k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),

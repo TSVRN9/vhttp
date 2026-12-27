@@ -1207,11 +1207,12 @@ impl Connection {
         self.paths.lemma_wf();
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.
+    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is empty
+    /// (§9.5's linking rule is of IDs with octets, `wf_dcids`).
     pub(super) open(super) spec fn dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
         &&& self.paths.path(q).dcid == Some(c)
         &&& forall|r: PathId|
-            #[trigger] self.paths.has(r) && r != q && self.paths.path(r).dcid == Some(c)
+            #[trigger] self.paths.has(r) && c.len() > 0 && r != q && self.paths.path(r).dcid == Some(c)
                 ==> self.paths.path(r).peer_used == self.paths.path(q).peer_used
     }
 

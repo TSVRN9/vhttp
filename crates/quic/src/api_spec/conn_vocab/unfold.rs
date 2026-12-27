@@ -577,7 +577,7 @@ pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
         this.v_dcid_held(q, c) == ({
             &&& this.paths.paths.path(q).dcid == Some(c)
             &&& forall|r: PathId|
-                #[trigger] this.paths.paths.has(r) && r != q && this.paths.paths.path(r).dcid == Some(c)
+                #[trigger] this.paths.paths.has(r) && c.len() > 0 && r != q && this.paths.paths.path(r).dcid == Some(c)
                     ==> this.paths.paths.path(r).peer_used == this.paths.paths.path(q).peer_used
         }),
 {
