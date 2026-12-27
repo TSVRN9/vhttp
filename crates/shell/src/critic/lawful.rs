@@ -196,6 +196,8 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         0 <= i < pkts(h, q.push(o)).len(),
         pkts(h, q.push(o))[i].counts && outstanding(h, cfg, l, q.push(o), pkts(h, q.push(o))[i]),
         pkts(h, q.push(o))[i].k == o->Opened_p.kind && pkts(h, q.push(o))[i].pn < y.largest,
+        // its loss time is one the clock can read
+        loss_wait(h, cfg, l, q.push(o), o->Opened_p.kind) matches Some((_, d)) ==> pkts(h, q.push(o))[i].time + d < u64::MAX,
     ensures
         !act_ok(h, cfg, l, q.push(o), Act::Pto { k }),
 {

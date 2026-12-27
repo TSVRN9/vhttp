@@ -167,6 +167,21 @@ pub proof fn lemma_skipped_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     reveal(acts_heard);
 }
 
+/// An Initial packet refused after a Handshake packet of the life was opened: its keys were gone, and it may not be processed (RFC 9001
+/// §4.9.1).
+pub proof fn lemma_refused_initial_late_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int)
+    requires
+        0 <= m < i < l.acts.len(),
+        l.acts[i] matches Act::Refused { p, .. } && p.kind is Initial,
+        l.acts[m] matches Act::Opened { p, .. } && p.kind is Handshake,
+    ensures
+        !acts_heard(h, cfg, l),
+{
+    reveal(acts_heard);
+    reveal(keys_gone);
+    assert(l.acts.take(i)[m] == l.acts[m]);
+}
+
 /// A life whose first packet went to another ID than the one it goes by, or was no Initial.
 pub proof fn lemma_first_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires

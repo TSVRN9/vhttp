@@ -528,7 +528,8 @@ pub open spec fn loss_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     }
 }
 
-/// A packet passed by an acknowledged one is declared lost at time `t` (RFC 9002 §6.1.2).
+/// A packet passed by an acknowledged one is declared lost at time `t` (RFC 9002 §6.1.2). A time past what the clock of 64 bits can read is none:
+/// no timer is set for it, and the probe timeout is (`pto_at`; §6.2.1 bars that timer only while one for loss detection is set).
 pub open spec fn lost_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     exists|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) && (loss_wait(
         h,
@@ -536,7 +537,7 @@ pub open spec fn lost_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: i
         l,
         a,
         pkts(h, a)[i].k,
-    ) matches Some((m, d)) && pkts(h, a)[i].pn < m && t == pkts(h, a)[i].time + d)
+    ) matches Some((m, d)) && pkts(h, a)[i].pn < m && t == pkts(h, a)[i].time + d && t < u64::MAX)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
@@ -609,7 +610,7 @@ pub open spec fn lasts_anew(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && persist_new(h, a, to, i, j)
 }
 
-/// Two packets show persistent congestion on the path to `to` after the acts `a`: part of `lasts_anew`, which `act_ok` asks of a `Persist`.
+/// Two packets show persistent congestion on the path to `to` after the acts `a`: `lasts_anew` without what was counted.
 #[verifier::opaque]
 pub open spec fn lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j)

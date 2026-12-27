@@ -669,3 +669,19 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A new spec under a clause that reaches TLS or HTTP/3** (`close_in_front` of `master/errors.rs`, through `tls_stop_at` and `rfc_h3_close`) made every lemma that unfolds the clause cost most of its rlimit. Make the arms that reach far `#[verifier::opaque]`; few lemmas need inside.
 - **A clause made weaker under `accounts_proved`**: keep the old, stronger form as its own spec (`theirs::frame_theirs`), prove that from the units as before, and give the weaker one by one lemma at the end. In the outer lemma a plain `if theirs_last(..) { helper(..) }` with the premise in the helper's `requires` cost 3%; `hide`s added to the outer lemma cost 150%.
 - **`dev.sh` with a Z3 profile**: add `a += os.environ.get('DEVX','').split()` before the `--expand-errors` line of `tools/dev.py`, run with `DEVX=--profile`, and undo the edit.
+
+## From cl-recacts2
+- **A conjunct added to a spec that a proof rebuilds on another state** needs, for both states, the unfold of each field the conjunct reads: `quic::rfc_conn::lemma_rx_logged` takes `refused_new` to the connection with its log set, and failed only in the
+  whole crate, with `dev.sh` green on every module that was edited. `grep -rn lemma_unfold_v_NAME` finds these users.
+## From cl-resets
+- **Module checks on seeds 1-4 find what a whole-crate run does not**: a fn that shares its module's solver process passes there and runs out alone (`shell::token_lives::lemma_tokens_given`, passing whole, 11.6M alone on three seeds).
+  Run `dev.sh` on the changed modules and their users on every seed before the handover, not after it. A block added to a big lemma goes in a lemma of its own from the start (`quic::rfc_conn::lemma_sent_tied`, 9.1M on one seed of five).
+- **A recursion over a run**: `hide(run_ok)` with `reveal` in the base case only took that lemma to 5.1M.
+**A duty lifted at a wait (`shell::rest_echo`, 2026-12-27).** Three facts meet there: what the waiting slot's poll left, what the run says of
+the client's one path, and what room the acts leave. One body that called for all three ran out three times over as splits moved the cost;
+it passed with one lemma for each source and the premises handed between them under one opaque name (`may_answer`: handshake, table, window).
+`reveal` it only where a fact is made and where the last step reads it. Verus refuses a `hide` inside a `match` arm.
+## From cl-bugs
+- **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
+  (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
+- **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.

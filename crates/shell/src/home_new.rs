@@ -361,7 +361,7 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
         known(h, cfg, m, q),
         q.h3s.conn.v_phase_spec() is Open,
         forall|id: u64| id % 4 == 0 && #[trigger] m.out.contains_key(id) ==> l.out.contains_key(id) && l.out[id] == m.out[id],
-        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].len() <= l.out[3].len(),
+        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].is_prefix_of(l.out[3]),
     ensures
         wrote_as(q, l),
 {
@@ -510,10 +510,25 @@ proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     ensures
         busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
-    hide(server_ok_run);
+    hide(sent_all);
     let j = led_of(run, units, k).0.who[c];
     let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
     lemma_counts(h, cfg, ls, run, units, k, c, x, id);
+    lemma_unfunded_busy(h, cfg, l, a, v, id);
+}
+
+/// ... so its stream is `busy`: by itself, since with the run's facts beside it the query goes past the cap.
+#[verifier::spinoff_prover]
+proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+    requires
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        quic::h3s_new::uncredited(v, id),
+        id % 4 == 0 || id == 3,
+        l.out.contains_key(id),
+        high_in(v, id) < l.out[id].len(),
+    ensures
+        busy(h, cfg, l, a, id),
+{
     lemma_unfunded(h, cfg, l, a, v, id);
 }
 

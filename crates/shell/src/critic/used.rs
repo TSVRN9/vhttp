@@ -1136,7 +1136,9 @@ proof fn lemma_nobody_answers(h: Seq<Ev>, cfg: SpecConfig, at: int)
     ensures
         !received_ok(h, cfg, Seq::empty(), at),
 {
+    hide(ends_in_given);
     let none = Seq::<Life>::empty();
+    crate::critic::answers::lemma_none_given(h, cfg, none, at);
     let x = alive(h, none, at);
     assert(x =~= Set::empty());
     assert(unfinished(h, none, at) =~= Set::empty());

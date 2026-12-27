@@ -732,6 +732,33 @@ pub open spec fn we_retired(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
     } && seq < retire_prior_to)
 }
 
+/// The client's ID number `seq` was retired before a connection with the acts `a` ended: we said so, or a packet told us to
+/// that another processed packet followed. (The frames of the last one processed may be the ones behind the error that ended
+/// the connection, which were not acted on.)
+pub open spec fn retired_by_end(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
+    ||| times_in(frames_out(h, a), SpecFrame::RetireConnectionId(seq)) > 0
+    ||| exists|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Opened && told_below(h, a.take(n), seq)
+}
+
+/// A NEW_CONNECTION_ID frame of the acts `a` asked for the ID number `seq` to be retired (RFC 9000 §19.15).
+pub open spec fn told_below(h: Seq<Ev>, a: Seq<Act>, seq: u64) -> bool {
+    exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
+        retire_prior_to,
+        ..
+    } && seq < retire_prior_to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// `is_reset_to` for a connection that has ended with the acts `a`: the ID was not retired before the end (`retired_by_end`).
+pub open spec fn is_held_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !retired_by_end(h, a, seq)
+        && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
+}
+
 pub open spec fn reset_ok(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     0 <= at < h.len() && h[at] is Recv && exists|to: Addr| #[trigger] is_reset_to(h, a, ev_data(h[at]), to)
 }
