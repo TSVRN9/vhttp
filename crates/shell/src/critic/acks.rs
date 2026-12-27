@@ -101,7 +101,7 @@ pub proof fn lemma_acked_record_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     requires
         tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -124,7 +124,7 @@ pub proof fn lemma_filled_behind_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     requires
         tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -168,7 +168,7 @@ pub proof fn lemma_room_again_drops_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     requires
         tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),

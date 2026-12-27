@@ -8,6 +8,7 @@ use crate::blind::*;
 use crate::blind_rest::*;
 use crate::first_out::*;
 use crate::heard::*;
+use crate::heard_fold::lemma_nth_off;
 use crate::lives::ticks_ok;
 use crate::master::handshake::*;
 use crate::master::opened::*;
@@ -22,6 +23,7 @@ use quic::conn::space_idx;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 use quictls::api_spec::qs_first::*;
+use quictls::keys::rfc_initial_keys;
 use quictls::api_spec::qs_where::judged_after;
 use quictls::cids::initial_od;
 
@@ -41,12 +43,10 @@ pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain
 
 /// Where nothing is proved of the packet at `off` of `h[at]`, that opens as `p` or is in error (`bad`), for life `l`, which `h[at]` began and which did its first `e` acts with it:
 /// - the life was over when it was done with the datagram (row e4-end-wide);
-/// - it is an Initial that is `p` with its number read against the first act's, as the master reads it, and is not with no number known, as the server does (row gate-first-num);
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
 /// - its number was refused out of order (`full_oddly`).
 pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, e: int) -> bool {
     ||| was_over(h, cfg, l, e, at + 1)
-    ||| p.kind is Initial && !first_shows(ev_data(h[at]), off, p, bad)
     ||| bad && first_behind(ev_data(h[at]), off)
     ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x)
 }
@@ -76,6 +76,27 @@ proof fn lemma_initial_alone(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, 
     assert(tls(h, cfg, z, a).1.len() == 0);
 }
 
+/// An Initial that the master asks for is one that the server saw: both read its number with none known (`progress::read_against`).
+#[verifier::spinoff_prover]
+proof fn lemma_asked_shows(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        asked_for(h, cfg, z, a, at, off, g, p, bad),
+        born(z) == at,
+        p.kind is Initial,
+        initial_od(ev_data(h[at])) == Some(z.odcid),
+    ensures
+        first_shows(ev_data(h[at]), off, p, bad),
+{
+    let d = ev_data(h[at]);
+    let k = p.kind;
+    if g != 0 {
+        lemma_no_key(h, cfg, z, a, d, off, k, g, None);
+    }
+    crate::heard_fold::lemma_unprotect_same(h, cfg, z, a, d, off, k, g, None, rfc_initial_keys(z.odcid));
+    lemma_packet_there(d, off);
+    reveal(first_shows);
+}
+
 /// So of the first datagram it asks for Initials.
 #[verifier::spinoff_prover]
 proof fn lemma_asks_initial(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
@@ -89,7 +110,7 @@ proof fn lemma_asks_initial(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, a
 {
     if !(p.kind is Initial) {
         lemma_initial_alone(h, cfg, z, a, p.kind, g);
-        lemma_no_key(h, cfg, z, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind));
+        lemma_no_key(h, cfg, z, a, ev_data(h[at]), off, p.kind, g, read_against(z, a, at, p.kind));
     }
 }
 
@@ -113,6 +134,17 @@ proof fn lemma_birth_in(h: Seq<Ev>, l: Life, at: int, e: int)
     } else {
         assert(l.acts.take(l.acts.len() as int) =~= l.acts);
     }
+}
+
+proof fn lemma_packet_there(d: Seq<u8>, off: nat)
+    requires
+        packet_at(d, off),
+    ensures
+        quic::api_spec::opened::packet_at(d, off),
+{
+    let m = choose|m: nat| #[trigger] nth_off(d, m) == off;
+    lemma_nth_off(d, m);
+    assert(quic::api_spec::opened::nth_off(d, m) == off);
 }
 
 /// The first act is the same on both sides.
@@ -221,6 +253,7 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: na
         first_heard(h, cfg, l, at),
         !first_corner(h, cfg, l, at, off, g, p, bad),
         p.kind is Initial,
+        first_shows(ev_data(h[at]), off, p, bad),
         dcid_of(ev_data(h[at])) == Some(p.dcid),
         p.scid == first_scid(l.acts),
     ensures
@@ -235,7 +268,6 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: na
     assert(!first_left(h, cfg, l, at, off, p, bad, e)) by {
         reveal(first_corner);
     }
-    assert(first_shows(d, off, p, bad));
     assert(p.dcid == l.odcid);
     if !bad && act_since(l, 0, e as nat, at, p) {
         (e, 0)
@@ -275,6 +307,11 @@ pub proof fn lemma_first_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, j: int,
     assert(a[0] == z.acts[0]);
     if asked_for(h, cfg, z, a, at, off, g, p, bad) {
         lemma_asks_initial(h, cfg, z, a, at, off, g, p, bad);
+        assert(initial_od(ev_data(h[at])) == Some(z.odcid)) by {
+            reveal(first_heard);
+            reveal(same_life);
+        }
+        lemma_asked_shows(h, cfg, z, a, at, off, g, p, bad);
         let (e, x) = lemma_first_said(h, cfg, l, at, off, g, p, bad);
         lemma_first_seen(h, cfg, l, z, at, off, p, bad, e, x);
     }

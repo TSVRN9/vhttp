@@ -188,7 +188,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         taken_ok(h, cfg, l, a, at, off, g, a.len(), q),
         tries_gen(h, cfg, l, a, q.kind, g, q.pn),
     ensures
-        unprotected(h, cfg, l, a, d, off, q.kind, g, largest_opened(a, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
+        unprotected(h, cfg, l, a, d, off, q.kind, g, read_against(l, a, at, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
 {
     lemma_holds_header(d, key, e % 2 == 1, p);
     lemma_one_packet(d, off);
@@ -198,7 +198,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         }
         lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p, q);
     }
-    lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, e % 2 == 1, p);
+    lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, read_against(l, a, at, q.kind), key, e % 2 == 1, p);
 }
 
 proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain)
@@ -221,7 +221,7 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
         off,
         q.kind,
         g,
-        largest_opened(a, q.kind),
+        read_against(l, a, at, q.kind),
     ) matches Ok((x, _)) && (x is Some ==> x == Some(p)) by {
         lemma_one_taken(h, cfg, l, a, at, d, key, e, p, off, g, q);
     }
