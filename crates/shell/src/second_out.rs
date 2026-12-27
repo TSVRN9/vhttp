@@ -679,7 +679,7 @@ proof fn lemma_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
 
 /// An open connection reads 1-RTT packets once TLS is done, and not before.
 #[verifier::spinoff_prover]
-proof fn lemma_live(q: SpecQuicServer)
+pub proof fn lemma_live(q: SpecQuicServer)
     requires
         opens_ready(q),
     ensures

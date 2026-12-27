@@ -181,7 +181,7 @@ pub open spec fn run_said(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -223,7 +223,7 @@ proof fn lemma_kept_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         run_said(h, s, w),
         slots_sound(s),
