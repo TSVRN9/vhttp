@@ -150,6 +150,7 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
     &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), None, 0)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
+    &&& new.v_conn_spec().paths.paths == old.v_conn_spec().paths.paths
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
@@ -1043,6 +1044,9 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     assert(pump_chals(q, now, r, q, q, q)) by {
         reveal(pump_refeed);
+    }
+    assert(quic::api_spec::path_left::unexpired(c.paths.paths, c.paths.paths)) by {
+        reveal(quic::api_spec::path_left::unexpired);
     }
     q
 }

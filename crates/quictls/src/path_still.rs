@@ -72,7 +72,7 @@ pub proof fn lemma_still_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
 
 proof fn lemma_fallback_has(hist: Seq<quic::datagram::PathId>, ps: quic::path::Paths)
     ensures
-        quic::api_spec::p10a::fallback_target(hist, ps) matches Some(q) ==> ps.has(q),
+        quic::api_spec::p10a::fallback_target(hist, ps) matches Some(q) ==> ps.has(q) && ps.path(q).state is Validated,
     decreases hist.len(),
 {
     if hist.len() > 0 && !quic::api_spec::p10a::usable(ps, hist.last()) {
@@ -87,7 +87,7 @@ pub proof fn lemma_still_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     ensures
         road_id(new) != road_id(old) ==> timed(old.h3s.conn.paths.paths.path(road_id(old))) && !timed(new.h3s.conn.paths.paths.path(road_id(old))),
         // §9.3.2: the path it falls back to is one it holds
-        road_id(new) != road_id(old) ==> new.h3s.conn.paths.paths.has(road_id(new)),
+        road_id(new) != road_id(old) ==> new.h3s.conn.paths.paths.has(road_id(new)) && new.h3s.conn.paths.paths.path(road_id(new)).state is Validated,
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -213,8 +213,6 @@ pub proof fn lemma_still_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new
 
 /// The shell's own calls.
 pub proof fn lemma_still_shell(old: SpecQuicServer, new: SpecQuicServer)
-    requires
-        new.h3s.conn.v_phase_spec() is Open,
     ensures
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> paths_as(new, old),
         qs_retire_step(old, new) ==> paths_as(new, old),
