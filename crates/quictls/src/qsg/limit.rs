@@ -170,10 +170,9 @@ proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
                 _ => {},
             }
         }
-        if let Ok((p, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_walk_fails(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-            }
+        let n = walk_step(d.skip(off as int), u.0).1;
+        if !(n == 0 || off + n > d.len()) {
+            lemma_walk_fails(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
         }
     }
 }

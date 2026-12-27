@@ -286,6 +286,25 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
     lemma_drained_trans(a, b, new.h3s.conn, t);
 }
 
+/// An open connection that is given a token it looks for is reset: it drains with no close, its own or the client's (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_reset_quiet(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        qs_reset_step(old, tail, now, new, ev),
+        conn_inv(old.h3s.conn),
+        old.h3s.conn.v_phase_spec() is Open,
+        old.h3s.conn.v_reset_matches(tail),
+    ensures
+        quiet(new.h3s.conn),
+        !peer_closed(old.h3s.conn, new.h3s.conn),
+{
+    reveal(qs_reset_step);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_drained_tail(old.h3s.conn, m.conn, tail, now);
+    lemma_drained_pump(m, new.h3s, Seq::empty(), ev);
+}
+
 /// `on_reset_candidate`: a datagram that the server's table brought here by its last 16 bytes.
 pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires

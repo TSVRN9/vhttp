@@ -179,7 +179,7 @@ pub open spec fn run_said(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
     amps_told(h, s, w) && homes(h, s, w) && spared_at(h, s, w) && slots_on_paths(s)
 }
 
-proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_run_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
@@ -220,7 +220,7 @@ proof fn lemma_kept_said(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     reveal(spared);
 }
 
-proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_slot_ready(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     requires
         run_said(h, s, w),
         slots_sound(s),
@@ -301,7 +301,7 @@ pub proof fn lemma_turn_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: 
 /// one of the life's acts up to `b`; or the life says why it is not (`excused`); or the life was over by then (`was_over`).
 pub open spec fn packet_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, at: int, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| !bad && act_since(l, a.len(), e, at, p)
-    ||| excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p)
+    ||| excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, bad)
     ||| was_over(h, cfg, l, e as int, at + 1)
 }
 
@@ -338,26 +338,25 @@ proof fn lemma_turned_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq
 }
 
 /// `excused` reads of a life its first act, its ID and its parameters.
-pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain)
+pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool)
     requires
-        excused(h, cfg, l, l.acts, b, d, from, off, p),
+        excused(h, cfg, l, l.acts, b, d, from, off, p, bad),
         l.odcid == z.odcid && l.tp == z.tp,
         l.acts.len() > 0,
         l.acts.is_prefix_of(z.acts),
     ensures
-        excused(h, cfg, z, l.acts, b, d, from, off, p),
+        excused(h, cfg, z, l.acts, b, d, from, off, p, bad),
 {
     lemma_there_life(h, cfg, l, z, l.acts, d);
     assert(l.acts[0] == z.acts[0]);
-    if mixed(h, cfg, l, l.acts, d, off, p.dcid) {
-        let q = choose|q: SpecPlain| #[trigger] front(h, cfg, l, l.acts, d, off, q) && q.dcid != p.dcid;
-        assert(front(h, cfg, z, l.acts, d, off, q));
-    } else if behind_error(h, cfg, l, l.acts, d, off) {
-        let (x, q, bad) = choose|x: nat, q: SpecPlain, bad: bool| x < off && #[trigger] there(h, cfg, l, l.acts, d, x, q, bad) && (bad || q.kind is OneRtt);
-        assert(there(h, cfg, z, l.acts, d, x, q, bad));
-    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x) {
-        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x);
-        lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, off, p, x);
+    let y = judged_after(d, off, bad);
+    if crate::second_out::to_another(d, p.dcid) {
+    } else if bad && before_error(h, cfg, l, l.acts, d, off) {
+        let (x, q, b2) = choose|x: nat, q: SpecPlain, b2: bool| off < x && #[trigger] there(h, cfg, l, l.acts, d, x, q, b2) && (b2 || q.kind is OneRtt);
+        assert(there(h, cfg, z, l.acts, d, x, q, b2));
+    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x) {
+        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x);
+        lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, y, p, x);
     }
 }
 
@@ -399,7 +398,7 @@ proof fn lemma_reason(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         unmet(old.slots[c].q, new.slots[c].q, u->Datagram_d, path, u->Datagram_now, off, p, bad),
         opens_under(h, cfg, l, l.acts, u->Datagram_d, off, g, p, bad),
     ensures
-        was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1) || excused(h, cfg, z, l.acts, m.acts, u->Datagram_d, u->Datagram_from, off, p),
+        was_over(h, cfg, z, m.acts.len() as int, old.hist.len() as int + 1) || excused(h, cfg, z, l.acts, m.acts, u->Datagram_d, u->Datagram_from, off, p, bad),
 {
     reveal(turn_said);
     let (s, t) = (old.slots[c], new.slots[c]);
@@ -424,7 +423,7 @@ proof fn lemma_reason(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         assert(l.acts.len() > 0) by {
             reveal(view_known);
         }
-        lemma_excused_life(h, cfg, l, z, m.acts, d, from, off, p);
+        lemma_excused_life(h, cfg, l, z, m.acts, d, from, off, p, bad);
     }
 }
 

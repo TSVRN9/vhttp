@@ -144,7 +144,7 @@ proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
 // An open connection
 // =====================================================================================================================
 
-/// HTTP/3 of the open connection `q` heard on request stream `id` the bytes its life read there.
+/// HTTP/3 of the open connection `q` heard on the client's stream `id` the bytes its life read there.
 pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         slot_told(h, cfg, l, q),
@@ -152,7 +152,7 @@ pub proof fn lemma_open_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
         held(q),
         streams_took_log(q.h3s.conn, q.log),
         q.h3s.conn.v_phase_spec() is Open,
-        id % 4 == 0,
+        id % 2 == 0,
     ensures
         q.h3s.v_heard(id) == read_bytes(h, l.acts, id),
 {

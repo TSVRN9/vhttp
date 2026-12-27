@@ -194,6 +194,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         h3s_talked(old(g).emitted@.to, old(g).heard@, final(g).emitted@.to, final(g).heard@),
         final(g).emitted@.parts == old(g).emitted@.parts,
         final(g).heard@ == old(g).heard@,
+        final(g).refused@ == old(g).refused@,
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
         final(g).started ==> h3s_can_start(old(g).conn.view()) && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble(),
@@ -323,6 +324,8 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             }
             g.pend.push_new(e);
             proof {
+                crate::h3s_live::lemma_lag_push(p0, g.pend.view().last());
+                assert(p0.push(g.pend.view().last()) =~= g.pend.view());
                 lemma_path_one(p0, g.pend.view());
             }
         },
@@ -365,7 +368,7 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
         m <= l,
         fl <= 0x1_0000 * l + 0x45_0000 * m,
     ensures
-        x_start() + x_conn(m) + (7 * m + 1) + fl + x_flush() + 1 <= x_pump_core(l),
+        x_start() + x_conn(m) + (7 * m + 1) + fl + x_sweep() + x_flush() + 1 <= x_pump_core(l),
 {
     lemma_conn_cost_values();
     assert(B_PUMP == 8192);
@@ -375,7 +378,8 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
     assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
         requires m <= l;
     assert(0x4_0000 * 8208 + 16 * 0x5_0070 == 0x8090_0700nat) by (compute_only);
-    assert(x_start() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
+    assert(x_sweep() == 104 * 0x9_0070);
+    assert(x_start() + x_sweep() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
 }
 
 /// `feed_held`'s bound on the events `ev`: the poll, the list's slots and the feed.
@@ -405,8 +409,8 @@ proof fn lemma_pump_stepped(
         h3s_shut_ok(v4),
         pump_kept(v4.conn, v0.conn),
         h3s_talked(v0.emitted, v0.heard, v4.emitted, v4.heard),
+        v4.refused == v0.refused,
         v4.parts == v0.parts,
-        v4.reset_ids == v0.reset_ids,
         h3s_held_on(v0),
         app_grew(Seq::empty(), app),
         v0.started ==> v4.started && h1 == v0.h3 && m1 == v0.emitted,
@@ -479,6 +483,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_feed(),
             final(self).wf(),
             final(self).started,
+            final(self).refused@ == old(self).refused@,
             final(self).conn.view().streams.events.len() == 0,
             r.0.wf(),
             r.0.cap() == 7 * old(self).conn.view().streams.events.len(),
@@ -574,6 +579,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump(),
             final(self).wf(),
+            final(self).live(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -643,9 +649,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_talked_trans(v0.emitted, v0.heard, em1, hd1, self.emitted@.to, self.heard@);
         }
         let ghost pathx = choose|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(v0.pending, p3, path);
-        let att = self.flush(Tracked(b));
+        self.sweep_flush(Tracked(b));
         proof {
-            lemma_call_of(v0.pending, p3, self.pend.view(), pathx, att@);
+            lemma_call_after(v0.pending, p3, self.pend.view(), pathx);
             let c4 = self.conn.view();
             lemma_pump_kept_trans(c4, c3, c0);
             lemma_pump_kept_ensures(c4, c0);
@@ -666,6 +672,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_pump(),
             final(self).wf(),
+            final(self).live(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -718,6 +725,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
+            final(self).live(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),
@@ -800,6 +808,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_timeout(),
             final(self).wf(),
+            final(self).live(),
             r.wf(),
             r@.len() <= crate::h3_server_api::h3s_pump_ev_cap(),
             r.cap() <= crate::h3_server_api::h3s_pump_ev_cap(),

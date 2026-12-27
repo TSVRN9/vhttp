@@ -57,17 +57,10 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
-//# Senders MUST NOT coalesce QUIC packets
-//# with different connection IDs into a single UDP datagram.
-/// In front of `off` lies a packet to another connection ID than `c`.
-pub open spec fn mixed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, c: Seq<u8>) -> bool {
-    exists|q: SpecPlain| #[trigger] front(h, cfg, l, a, d, off, q) && q.dcid != c
-}
-
-/// In front of `off` lies a packet in error, or a 1-RTT packet, which is the last of its datagram (RFC 9000 §12.2): the walk ended there.
-pub open spec fn behind_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
-    exists|x: nat, q: SpecPlain, bad: bool| x < off && #[trigger] there(h, cfg, l, a, d, x, q, bad) && (bad || q.kind is OneRtt)
+/// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
+/// one datagram the server judges the last alone (row gate-walk-errors).
+pub open spec fn before_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
+    exists|x: nat, q: SpecPlain, bad: bool| off < x && #[trigger] there(h, cfg, l, a, d, x, q, bad) && (bad || q.kind is OneRtt)
 }
 
 // ---- a key of the log is the life's ---------------------------------------------------------------------------------------
@@ -170,9 +163,9 @@ pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
     requires
         stands(h, cfg, l, q),
         errs_at(q, d, y),
-        y < off,
+        off < y,
     ensures
-        behind_error(h, cfg, l, l.acts, d, off),
+        before_error(h, cfg, l, l.acts, d, off),
 {
     let (p, b) = choose|p: SpecPlain, b: bool| #[trigger] lies_at(q, d, y, p, b) && (b || p.kind is OneRtt);
     lemma_lies_there(h, cfg, l, q, d, y, p, b);

@@ -206,7 +206,7 @@ proof fn lemma_applied_step(c: ConnId, before: Seq<[u8; 16]>, out: Seq<CidUpdate
     }
 }
 
-proof fn lemma_applied(c: ConnId, before: Seq<[u8; 16]>, out: Seq<CidUpdate>, t0: SpecTable, t1: SpecTable, ts: Seq<SpecTable>, oks: Seq<bool>, i: int)
+pub proof fn lemma_applied(c: ConnId, before: Seq<[u8; 16]>, out: Seq<CidUpdate>, t0: SpecTable, t1: SpecTable, ts: Seq<SpecTable>, oks: Seq<bool>, i: int)
     requires
         route_chain(t0, c, out, t1, ts, oks),
         keys_unique(t0.tokens),
@@ -282,7 +282,7 @@ pub open spec fn table_kept(old: SpecServer, new: SpecServer) -> bool {
 }
 
 /// A unit on slot `c`.
-proof fn lemma_kept_on(old: SpecServer, new: SpecServer, c: ConnId)
+pub proof fn lemma_kept_on(old: SpecServer, new: SpecServer, c: ConnId)
     requires
         new.route == old.route,
         units_frame(old, new, Some(c)),

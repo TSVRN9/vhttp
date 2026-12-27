@@ -28,11 +28,11 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// Our sending part of request stream `id` of `q` was reset: the client asked us to stop (RFC 9000 §3.5), or our HTTP/3 reset it,
-/// for a reason in what it received and the GOAWAYs it sent (`quic::h3s_why::reset_why`).
+/// for a reason in what it received, the GOAWAYs it sent and the responses refused (`quic::h3s_why::reset_why`).
 pub open spec fn cut_off(q: SpecQuicServer, id: u64) -> bool {
     q.h3s.conn.streams.streams matches Some(s) && s.send_reset(id) && (s.reset_ours(id) ==> reset_why(
         s.rx_spec(id).events,
-        q.h3s.h3.v_goaways(),
+        quic::h3s_why::grounds(q.h3s.h3, q.h3s.refused),
         id,
         s.reset_code(id)->0,
     ))
@@ -41,7 +41,7 @@ pub open spec fn cut_off(q: SpecQuicServer, id: u64) -> bool {
 /// Request stream `id` of `q`, which leads life `l`: if the bytes read there are owed a response, it is written, or the stream is cut
 /// off, or an earlier answer waits to be sent.
 pub open spec fn reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64) -> bool {
-    owed_reply(h, cfg, l.acts, id) is Some ==> answered(h, cfg, l, l.acts, id) || cut_off(q, id) || q.h3s.pending.len() > 0
+    owed_reply(h, cfg, l.acts, id) is Some ==> answered(h, cfg, l, l.acts, id) || cut_off(q, id) || !q.h3s.v_idle_spec()
 }
 
 /// `reply_kept` of every request stream.
@@ -68,7 +68,7 @@ pub open spec fn replies_told(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<
 }
 
 /// Bytes that ask for no answer are owed none.
-proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
+pub proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
     ensures
         reply_to(cfg, hd) is Some ==> !asks_none(hd) && hd.len() > 0,
 {
@@ -78,6 +78,44 @@ proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
         assert(h3::frame::rfc_frame_header(hd) is None);
         assert(rfc_request_stream(hd, false).0.len() == 0);
     }
+}
+
+/// Request `id` of an open connection, on whose stream HTTP/3 wrote something: that is the response owed there.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_written(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+        out_of(q).contains_key(id),
+    ensures
+        answered(h, cfg, l, l.acts, id),
+{
+    reveal(known);
+    lemma_open_owed(h, cfg, l, q, id);
+}
+
+/// Request `id` of an open connection, on whose stream HTTP/3 wrote nothing and where it has no request to answer: the stream is cut off.
+#[verifier::spinoff_prover]
+proof fn lemma_reply_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
+    requires
+        known(h, cfg, l, q),
+        q.h3s.conn.v_phase_spec() is Open,
+        id % 4 == 0,
+        reply_to(cfg, read_bytes(h, l.acts, id)) is Some,
+        !out_of(q).contains_key(id),
+        !q.h3s.h3.v_req_answerable(id),
+    ensures
+        cut_off(q, id),
+{
+    assert(held(q) && q.h3s.v_heard(id) == read_bytes(h, l.acts, id)) by {
+        reveal(known);
+        lemma_open_heard(h, cfg, l, q, id);
+    }
+    lemma_asks_none(cfg, q.h3s.v_heard(id));
+    lemma_out_of(q);
+    assert(q.h3s.v_emitted(id).len() == 0);
+    lemma_cut_off(q, id);
 }
 
 /// Request `id` of an open connection: what is owed there is written, or the stream is cut off, or the application has
@@ -90,15 +128,10 @@ pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
     ensures
         answered(h, cfg, l, l.acts, id) || cut_off(q, id) || q.h3s.h3.v_req_answerable(id),
 {
-    reveal(known);
-    lemma_open_heard(h, cfg, l, q, id);
-    lemma_asks_none(cfg, q.h3s.v_heard(id));
-    lemma_out_of(q);
     if out_of(q).contains_key(id) {
-        lemma_open_owed(h, cfg, l, q, id);
+        lemma_reply_written(h, cfg, l, q, id);
     } else if !q.h3s.h3.v_req_answerable(id) {
-        assert(q.h3s.v_emitted(id).len() == 0);
-        lemma_cut_off(q, id);
+        lemma_reply_cut(h, cfg, l, q, id);
     }
 }
 
@@ -110,7 +143,7 @@ proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
     ensures
         reply_kept(h, cfg, l, q, id),
 {
-    if owed_reply(h, cfg, l.acts, id) is Some && q.h3s.pending.len() == 0 {
+    if owed_reply(h, cfg, l.acts, id) is Some && q.h3s.v_idle_spec() {
         lemma_reply_or_ask(h, cfg, l, q, id);
         assert(!q.h3s.h3.v_closed()) by {
             reveal(known);
@@ -137,7 +170,7 @@ proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     assert(quic::h3s_heard::heard_read(v, id)) by { reveal(quic::h3s_heard::h3s_heard_ok) }
     let s = v.conn.streams.streams->0;
     assert(not_left(v, s, id)) by { reveal(h3s_quits_ok) }
-    assert(why_one(s, v.h3.v_goaways(), id)) by { reveal(quic::h3s_why::h3s_why) }
+    assert(why_one(s, quic::h3s_why::grounds(v.h3, v.refused), id)) by { reveal(quic::h3s_why::h3s_why) }
 }
 
 proof fn lemma_none_left(s: SpecServer, c: ConnId)

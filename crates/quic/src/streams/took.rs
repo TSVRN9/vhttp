@@ -86,10 +86,14 @@ pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u
     &&& fins_known(r0, r1, fs, id)
 }
 
-/// Stream `id` of ours, whose sending part had ended or not (`e0`, then `e1`) as the frames `fs` were taken: an end stays, and a
-/// STOP_SENDING ends it (RFC 9000 §3.5).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint that receives a STOP_SENDING frame
+//# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+//# "Send" state.
+/// Request stream or stream of ours `id`, whose sending part had ended or not (`e0`, then `e1`; `Streams::send_ended`: by our FIN or a
+/// reset) as the frames `fs` were taken: an end stays, and a STOP_SENDING leaves no part that has not ended.
 pub open spec fn end_took(e0: bool, e1: bool, fs: Seq<SpecFrame>, id: u64) -> bool {
-    e0 || id % 4 == 3 && stop_asked(fs, id) ==> e1
+    e0 || (id % 4 == 0 || id % 4 == 3) && stop_asked(fs, id) ==> e1
 }
 
 /// Until the part is terminal, its final size stays, and is that of each FIN of `fs`.
@@ -126,7 +130,7 @@ pub proof fn lemma_reset_trans(
     lemma_frame_set_add(a, b);
 }
 
-/// `part_took` and `reset_took` of every stream.
+/// `part_took`, `reset_took` and `end_took` of every stream.
 #[verifier::opaque]
 pub open spec fn rx_took(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     &&& forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), fs, x)
@@ -134,7 +138,8 @@ pub open spec fn rx_took(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
     &&& forall|x: u64| end_took(s0.send_ended(x), #[trigger] s1.send_ended(x), fs, x)
 }
 
-/// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM frame.
+/// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM
+/// or STOP_SENDING frame.
 pub open spec fn streams_took(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
     match (o, c) {
         (Some(s0), Some(s1)) => rx_took(s0, s1, fs),
@@ -488,19 +493,21 @@ proof fn lemma_input_took(id: u64, w: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn, f:
     }
 }
 
-/// An accepted STOP_SENDING for a stream of ours ends its sending part, unless it had ended: a stream of ours has an entry until then.
+/// An accepted STOP_SENDING for a request stream or a stream of ours ends its sending part, unless it had ended: it has an entry until then.
 proof fn lemma_stop_ends(s0: Streams, s1: Streams, f: SpecFrame, x: u64)
     requires
         s0.wf(),
         f is StopSending && frame_stream_id(f) == Some(x),
-        x % 4 == 3,
+        x % 4 == 0 || x % 4 == 3,
         rfc_stream_frame_check(s0.ids_spec(), f) is None,
         stop_resets(s0, s1, f, Ok(())),
         s0.send_ended(x) ==> s1.send_ended(x),
     ensures
         s1.send_ended(x),
 {
-    assert(s0.ids.local_uni_created_spec(x));
+    if x % 4 == 3 {
+        assert(s0.ids.local_uni_created_spec(x));
+    }
     if has_id(s0.entries@, x) {
         let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == x;
         lemma_send_pre(s0, k);
@@ -508,6 +515,15 @@ proof fn lemma_stop_ends(s0: Streams, s1: Streams, f: SpecFrame, x: u64)
         p.lemma_wf();
         reveal(wf_fins);
         assert(fin_of(s0.entries@[k]) ==> ended_rec(s0.fins@.fins, s0.resets@, x));
+    } else if x % 4 == 0 {
+        reveal(wf_entries);
+        reveal(wf_fins);
+        if s1.reset_code(x) is None {
+            assert(s0.ids_spec().peer_created_spec(x));
+            assert(s0.rtr@.contains_key(x));
+            assert(s0.removed@.contains(x));
+            assert(s0.send_ended(x));
+        }
     } else {
         reveal(wf_fins);
         reveal(wf_wrote);
@@ -538,7 +554,7 @@ pub(super) proof fn lemma_frame_took(
     reveal(rx_took);
     assert forall|x: u64| end_took(s0.send_ended(x), #[trigger] s1.send_ended(x), seq![f], x) by {
         assert(s0.send_reset(x) ==> s1.send_reset(x));
-        if x % 4 == 3 && stop_asked(seq![f], x) {
+        if (x % 4 == 0 || x % 4 == 3) && stop_asked(seq![f], x) {
             assert(f is StopSending && frame_stream_id(f) == Some(x));
             lemma_stop_ends(s0, s1, f, x);
         }

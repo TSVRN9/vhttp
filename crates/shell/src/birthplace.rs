@@ -36,7 +36,7 @@ pub open spec fn homes(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 }
 
 /// The addresses of a slot that the unit found only grow.
-proof fn lemma_addrs_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_addrs_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
@@ -115,7 +115,7 @@ proof fn lemma_homes_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
-proof fn lemma_unit_sound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_unit_sound(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         run_ok(h, cfg, run, units),
         server_ok_run(h, cfg, run, units),

@@ -80,6 +80,7 @@ pub proof fn lemma_reset_kept(
     c0: SpecConn,
     c1: SpecConn,
     h: SpecH3,
+    gr: Grounds,
     es: Option<Streams>,
     v0: Seq<SpecPending>,
     v1: Seq<SpecPending>,
@@ -98,9 +99,9 @@ pub proof fn lemma_reset_kept(
         c <= wire::varint::VARINT_MAX,
         allowed_h3s_wire_err(code, c),
         id != 3,
-        out_why(c0, h.v_goaways(), SpecOutput::ResetStream { stream_id: id, code }),
+        out_why(c0, gr, SpecOutput::ResetStream { stream_id: id, code }),
         resets_ok(c0),
-        h3s_why(c0, h.v_goaways()),
+        h3s_why(c0, gr),
         h3s_es_inv(c0, h, es),
         h3s_fin_ok(c0, h, es),
         h3s_tx_all(c0, h, es, v0, em, rest, Some(id)),
@@ -118,7 +119,7 @@ pub proof fn lemma_reset_kept(
             &&& h3s_rel_all(c1, h, e1, v1, rest, Some(id))
             &&& h3s_tx_all(c1, h, e1, v1, em, rest, Some(id))
             &&& resets_ok(c1)
-            &&& h3s_why(c1, h.v_goaways())
+            &&& h3s_why(c1, gr)
             &&& h3s_es_inv(c1, h, e1)
             &&& h3s_pend_ok(c1, h, e1, v1)
             &&& h3s_fin_ok(c1, h, e1)
@@ -135,7 +136,7 @@ pub proof fn lemma_reset_kept(
         c1.v_events_spec() == c0.v_events_spec(),
 {
     lemma_rx_step_of_by(c0, c1, None, Some(id));
-    lemma_why_reset(c0, c1, h.v_goaways(), id, c);
+    lemma_why_reset(c0, c1, gr, id, c);
     if crate::h3s_quits::had(es, id) {
         crate::h3s_quits::lemma_quit_reset(c0, c1, h, es, id, c);
     }

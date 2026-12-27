@@ -362,35 +362,6 @@ proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
     assert(m.acts.take(l.acts.len() as int) =~= l.acts);
 }
 
-/// The life that each connection leads wrote what the connection did on our control stream.
-#[verifier::opaque]
-pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
-    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> out_in(s.slots[c].q, w.ls[w.who[c]])
-}
-
-/// At every view of a run.
-pub proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-    ensures
-        lives_out(run[k], led_of(run, units, k).0),
-{
-    hide(server_ok_run);
-    let (s, w) = (run[k], led_of(run, units, k).0);
-    crate::wrote::lemma_wrote_upto(h, cfg, run, units, k);
-    assert(crate::wrote::wrote(s, w)) by { reveal(crate::wrote::led_at) }
-    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies out_in(s.slots[c].q, w.ls[w.who[c]]) by {
-        let q = s.slots[c].q;
-        crate::wrote::lemma_out_of(q);
-        assert(w.ls[w.who[c]].out == crate::wrote::out_of(q));
-        if (q.h3s.emitted)(3).len() > 0 {
-            assert(crate::wrote::out_of(q).contains_key(3));
-        }
-    }
-    reveal(lives_out);
-}
-
 /// The slot a transmit served leads the life it led, and no other life has a new act.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, i: int)
@@ -461,7 +432,9 @@ proof fn lemma_transmit_state(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
         reveal(apps_told);
         lemma_ended_later(new.hist, h, m.acts, q);
     }
-    assert(out_in(q, m)) by { reveal(lives_out) }
+    assert(out_in(q, m)) by {
+        reveal(lives_out);
+    }
 }
 
 /// What the transmit added to the life.
@@ -491,6 +464,35 @@ proof fn lemma_transmit_since(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
     assert(life_grows(r.0.ls[i], m));
     lemma_life_clean(old, c, u->Transmit_now, new, r.0, m);
     lemma_life_quiet(h, old, c, u->Transmit_now, new, r.0, m);
+}
+
+/// The life that each connection leads wrote what the connection did on our control stream.
+#[verifier::opaque]
+pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
+    forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> out_in(s.slots[c].q, w.ls[w.who[c]])
+}
+
+/// At every view of a run.
+pub proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        lives_out(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    crate::wrote::lemma_wrote_upto(h, cfg, run, units, k);
+    assert(crate::wrote::wrote(s, w)) by { reveal(crate::wrote::led_at) }
+    assert forall|c: ConnId| #[trigger] w.who.contains_key(c) implies out_in(s.slots[c].q, w.ls[w.who[c]]) by {
+        let q = s.slots[c].q;
+        crate::wrote::lemma_out_of(q);
+        assert(w.ls[w.who[c]].out == crate::wrote::out_of(q));
+        if (q.h3s.emitted)(3).len() > 0 {
+            assert(crate::wrote::out_of(q).contains_key(3));
+        }
+    }
+    reveal(lives_out);
 }
 
 /// The life of the slot a transmit served; the others stay.

@@ -231,7 +231,7 @@ pub open spec fn first_packet(d: Seq<u8>, p: SpecPlain, off: nat, code: Option<u
     }
 }
 
-/// The packet a connection begins with: the first of its datagram that opens, at offset `r.1`, or that is an error `r.2`.
+/// The packet a connection begins with: the first of its datagram that opens, at offset `r.1`, or, if none does, the last in error (`r.2`).
 pub proof fn lemma_first_packet(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (x: (SpecPlain, nat, Option<u64>))
     requires
@@ -283,7 +283,7 @@ proof fn lemma_first_initial(p: SpecPlain, n: usize, path: PathId, now: u64, ran
 {
 }
 
-/// Where the first packet of `open_from`, or its error, begins.
+/// Where the first packet of `open_from`, or if it opens none its error, begins.
 proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>) -> (o: nat)
     requires
         ({
@@ -305,10 +305,22 @@ proof fn lemma_first_of(d: Seq<u8>, off: nat, ks: Seq<Option<SpecKeyPair>>, lg: 
     match quic::protect::rfc_unprotect(d.skip(off as int), ks, lg) {
         Ok((None, n)) => lemma_first_of(d, off + n, ks, lg),
         Ok((Some(q), n)) => {
-            assert((seq![q] + quic::protect::open_from(d, off + n, ks, lg).0)[0] == q);
-            off
+            if quic::walk_own::first_id(d, q.dcid) {
+                assert((seq![q] + quic::protect::open_from(d, off + n, ks, lg).0)[0] == q);
+                off
+            } else {
+                lemma_first_of(d, off + n, ks, lg)
+            }
         },
-        Err(_) => off,
+        Err(e) => {
+            let n = quic::protect::front_len(d.skip(off as int));
+            let r = quic::protect::open_from(d, off + n, ks, lg);
+            if n == 0 || off + n > d.len() || r.0.len() == 0 && r.1 is None {
+                off
+            } else {
+                lemma_first_of(d, off + n, ks, lg)
+            }
+        },
     }
 }
 

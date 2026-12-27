@@ -557,7 +557,7 @@ proof fn lemma_mid_packet(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Lif
         lemma_why_unmet(v, n, d, path, now, off, p, bad);
         lemma_excused(h, cfg, l1, v, n, m.acts, d, path, now, from, off, g, p, bad);
         lemma_first_acts(l1.acts, heard_more(l1, v.log, n.log, at, r), m.acts, z.acts);
-        lemma_excused_life(h, cfg, l1, z, m.acts, d, from, off, p);
+        lemma_excused_life(h, cfg, l1, z, m.acts, d, from, off, p, bad);
         assert(z.acts.take(m.acts.len() as int) =~= m.acts);
     }
 }
@@ -666,7 +666,7 @@ proof fn lemma_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
 }
 
 /// An open connection reads 1-RTT packets once TLS is done, and not before.
-proof fn lemma_live(q: SpecQuicServer)
+pub proof fn lemma_live(q: SpecQuicServer)
     requires
         opens_ready(q),
     ensures

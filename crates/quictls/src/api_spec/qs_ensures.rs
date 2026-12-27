@@ -566,6 +566,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
     &&& h3s_own_kept(old.h3s, new.h3s)
+    // No response of the application was refused in it.
+    &&& new.h3s.refused == old.h3s.refused
     &&& new.h3s.parts == old.h3s.parts
     // Only `goaway` sends a GOAWAY.
     &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()
@@ -656,6 +658,8 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
     &&& h3s_own_kept(old.h3s, new.h3s)
+    // No response of the application was refused in it.
+    &&& new.h3s.refused == old.h3s.refused
     &&& new.h3s.parts == old.h3s.parts
     // Only `goaway` sends a GOAWAY.
     &&& new.h3s.h3.v_goaways() == old.h3s.h3.v_goaways()

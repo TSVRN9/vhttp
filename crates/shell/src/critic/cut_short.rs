@@ -1,7 +1,7 @@
-//! Lawful runs of our own server that `master::act_ok` refuses (each is a fault of the statement, not of the server).
-//! Their common cause: a server that closes the connection for a frame reads no further, and one that cannot send its close says nothing,
-//! while the acts have the whole packet and only the closes that went. The runs: crates/quic/tests/closing_packet.rs. A finding is fixed when its
-//! lemma no longer verifies.
+//! Lawful runs of our own server that `master::act_ok` once refused (each was a fault of the statement, not of the server), and next to each the near
+//! cases that it refuses still. Their common causes: a server that closes the connection for a frame reads no further, and one that cannot send its
+//! close says nothing, while the acts have the whole packet and only the closes that went; and a path that the server leaves by its state, not by
+//! the clock. The runs: crates/quic/tests/closing_packet.rs, path_given_up.rs.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -19,65 +19,105 @@ use quic::frame::SpecFrame;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
-//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
-//# previously issued connection ID with a different Stateless Reset
-//# Token field value or a different Sequence Number field value, or if a
-//# sequence number is used for different connection IDs, the endpoint
-//# MAY treat that receipt as a connection error of type
-//# PROTOCOL_VIOLATION.
-/// Row mm-may-close-settled. The client's frames `i` and `j` give two IDs one number, and an ACK frame behind them acknowledges the packet `y`. The
-/// server may close, does so at frame `j` and does not take the ACK. Its close, or the clock read before it, is refused: `y` is not
-/// `Acked`, and an error that a server may, but need not, close for makes no connection `ending`.
-pub proof fn lemma_may_close_before_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, n: int, x: Act)
+/// The client's frames `i` and `j` give two IDs one number, and an ACK frame behind them acknowledges the packet `n`. The server may close, does so at
+/// frame `j` and does not take the ACK (RFC 9000 §19.15). What it does next is not refused for that, if it only closes from here on (`shuts`).
+pub proof fn lemma_may_close_before_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0,
+        a.len() > 0 && !(a.last() is Gone),
         0 <= i < j < frames_in(h, a).len(),
         ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+        only_closes(ps),
+        quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int),
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+        forall|t: int| 0 <= t < h.len() && h[t] is Clock ==> #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }),
+{
+    hide(sent_allowed);
+    lemma_clash_may_close(h, cfg, l, a, i, j);
+    lemma_shuts(h, cfg, l, a, Act::Sent { at, ps, gens });
+    assert forall|t: int| 0 <= t < h.len() && h[t] is Clock implies #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }) by {
+        lemma_shuts(h, cfg, l, a, Act::Tick { at: t });
+    }
+}
+
+proof fn lemma_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps)),
+        quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int),
+    ensures
+        shuts(h, cfg, l, a, x),
+{
+    reveal(shuts);
+}
+
+proof fn lemma_clash_may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
+    requires
+        0 <= i < j < frames_in(h, a).len(),
+        ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+    ensures
+        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+{
+}
+
+/// The near cases, whatever error the server may close for. Packet `n` is acknowledged and not `Acked`, and nothing ended the connection. Then no
+/// packet is opened, nothing is sent but a close, and not even the clock is read if the life goes on after (act `m`).
+pub proof fn lemma_may_close_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, m: int, x: Act)
+    requires
         !ending(h, cfg, l, a),
         0 <= n < pkts(h, a).len(),
         pkts(h, a)[n].counts,
         outstanding(h, cfg, l, a, pkts(h, a)[n]),
         fated(h, cfg, l, a, pkts(h, a)[n]) == Some(false),
-        x is Sent || x is Tick,
+        live_act(x) || (x is Tick || x is Sent) && a.len() <= m < l.acts.len() && live_act(l.acts[m]),
     ensures
-        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
         !act_ok(h, cfg, l, a, x),
 {
+    reveal(shuts);
     assert(!settled(h, cfg, l, a));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
-//# If the recipient permits the migration, it MUST send subsequent
-//# packets to the new peer address and MUST initiate path validation
-//# (Section 8.2) to verify the peer's ownership of the address if
-//# validation is not already underway.
-/// Row mm-close-from-new-path. The packet `p` is the first from the client's new address, no probe, and breaks a rule. The server permits
-/// no migration for it: it closes, and the close goes to `to`, the address it was at. Refused: the acts have the connection at the new address.
-pub proof fn lemma_close_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, n: int, f: int)
+/// The packet of act `n` is the first from the client's new address, no probe, and its frame `i` breaks a rule. The server permits no migration for it
+/// (RFC 9000 §9.3): it closes, and the close may go to `to`, the address it was at.
+pub proof fn lemma_close_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>, n: int, i: int, c: u64)
     requires
-        a.len() > 1,
-        a.last() matches Act::Opened { at: b, p, .. } && p.kind is OneRtt && !probing(p.frames) && largest_opened(a, p.kind) == Some(p.pn) && ev_peer(
-            h[b],
-        ) != ev_peer(h[at]),
-        0 <= n < ps.len(),
-        0 <= f < ps[n].frames.len(),
-        ps[n].frames[f] is ConnectionClose,
+        0 < n,
+        frame_closed(h, cfg, l, a, n, i, c),
+        !works_on(a, n + 1),
+        to == current_path(h, cfg, l, a.take(n)),
+        only_closes(ps) && closes_with(ps, c),
+    ensures
+        stays_to_close(h, cfg, l, a, to, ps),
+{
+    reveal(stays_to_close);
+}
+
+/// The near cases, each a datagram that is no probe and goes elsewhere than where the client is. It holds more than closes; or the packet that moved the
+/// connection, act `n`, the last to be opened, broke no rule that the server closes for, so the close is for something else; or it goes to an address
+/// that the connection was not at when that packet came.
+pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int, n: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= n < a.len() && a[n] is Opened && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
+        !only_closes(ps) || (forall|i: int, c: u64| !#[trigger] frame_closed(h, cfg, l, a, n, i, c)) || ev_peer(h[at]) != current_path(h, cfg, l, a.take(n)),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    assert(!probing(ps[n].frames));
-}
-
-/// The same with an `Act::Path` that says where the connection stayed: it is refused itself, if the server could send to the new address.
-pub proof fn lemma_close_stays_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    requires
-        a.len() > 1,
-        !unusable(h, cfg, l, a, current_path(h, cfg, l, a)),
-    ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
-{
-    reveal(path_ok);
+    let to = ev_peer(h[at]);
+    assert(!stays_to_close(h, cfg, l, a, to, ps)) by {
+        reveal(stays_to_close);
+        if stays_to_close(h, cfg, l, a, to, ps) {
+            let (m, i, c) = choose|m: int, i: int, c: u64| #[trigger] frame_closed(h, cfg, l, a, m, i, c) && 0 < m && !works_on(a, m + 1) && to == current_path(h, cfg, l, a.take(m))
+                && closes_with(ps, c);
+            if m < n {
+                assert(live_act(a[n]));
+            }
+            assert(m == n);
+        }
+    }
+    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
 /// No beginning of `a` ends the connection: its end has no time.
@@ -125,57 +165,163 @@ proof fn lemma_no_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         !hs_complete(h, cfg, l, a),
         time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         !gone_ok(h, cfg, l, a),
 {
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
-//# Prior to validating the client address, servers MUST NOT send more
-//# than three times as many bytes as the number of bytes they have
-//# received.
-/// Row mm-stop-no-budget. A server that is asked to stop closes a handshake (H3_NO_ERROR, `app_may`), but the client's address was sent all it may
-/// be sent: the close cannot go, now or in the three PTOs that the state is kept (§10.2). Its end is refused: nothing the client did ends the
-/// connection and no close is among the acts, so by these the state is due only at the idle timeout or the handshake's deadline.
-pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
+/// A server that is asked to stop closes a handshake (H3_NO_ERROR, `app_may`), but the client's address was sent all it may be sent
+/// (RFC 9000 §8.1): the close cannot go, after act `n - 1`, the clock read `t` at which it was asked, or in the three PTOs that the state is kept
+/// (§10.2). Then the state goes, though no act shows an end.
+pub proof fn lemma_silent_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, t: int)
+    requires
+        0 < n <= a.len(),
+        last_tick(a.take(n)) == Some(t) && stopped(h, t) && !hs_complete(h, cfg, l, a.take(n)),
+        forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent),
+        time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a),
+        last_tick(a) matches Some(u) && !close_fits(h, cfg, l, a, u as nat, current_path(h, cfg, l, a)),
+    ensures
+        gone_ok(h, cfg, l, a),
+{
+    assert(may_close(h, cfg, l, a.take(n), true, h3::codes::H3_NO_ERROR));
+    assert(shut_unsaid(h, cfg, l, a, n)) by {
+        reveal(shut_unsaid);
+    }
+}
+
+/// A close would have room where the client is, by the clock of the first `m` events; or at no act three PTOs ago or more was there an error to close
+/// for with nothing opened or sent since.
+#[verifier::opaque]
+pub open spec fn near_case(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: nat) -> bool {
+    close_fits(h, cfg, l, a, m, current_path(h, cfg, l, a)) || forall|n: int|
+        0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
+            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
+        }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_nothing_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() > 0,
         forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
         !hs_complete(h, cfg, l, a),
         time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
-        !act_ok(h, cfg, l, a, Act::Gone { at }),
+        !gone_ok(h, cfg, l, a),
 {
+    hide(gone_ok);
     lemma_no_end(h, cfg, l, a);
     assert(a.take(a.len() as int) =~= a);
     lemma_not_spent(h, cfg, l, a);
     lemma_no_ground(h, cfg, l, a);
+}
+
+/// The near cases: nothing the client did ended the connection, no close went, and the state goes before the idle timeout and the handshake's
+/// deadline. Refused if the close had room where the client is (`close_fits`), or if the server had no error to close for three PTOs ago, or has
+/// opened or sent something since.
+pub proof fn lemma_silent_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, t: int)
+    requires
+        a.len() > 0,
+        forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
+        !hs_complete(h, cfg, l, a),
+        time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        last_tick(a) == Some(t),
+        near_case(h, cfg, l, a, t as nat),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Gone { at }),
+{
+    lemma_none_unsaid(h, cfg, l, a, t);
+    lemma_nothing_due(h, cfg, l, a);
     crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_none_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        last_tick(a) == Some(t),
+        near_case(h, cfg, l, a, t as nat),
+    ensures
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
+{
+    reveal(near_case);
+    assert forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n) by {
+        lemma_unsaid_is(h, cfg, l, a, n);
+        let _ = a.take(n);
+    }
+}
+
+/// `shut_unsaid`, opened once.
+proof fn lemma_unsaid_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+    ensures
+        shut_unsaid(h, cfg, l, a, n) ==> {
+            &&& 0 < n <= a.len() && exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            &&& forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)
+            &&& time_of(h, a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a)
+            &&& last_tick(a) matches Some(t) && !close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a))
+        },
+{
+    reveal(shut_unsaid);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
-/// Row mm-return-given-up. The client left the validated address `x` for `y`, so the server sent `x` a challenge (act `n`, §9.3.3), which nobody was
-/// there to answer; the client came back to `x` (act `m`) and was heard no more once that challenge's time was over. The server stays at `x`.
-/// Refused: the acts have it at `y`, which the client left.
-pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+/// The client left the validated address `x` for another, so the server sent `x` a challenge (act `n`, §9.3.3), which
+/// nobody was there to answer; the client came back to `x` and was heard no more once that challenge's time was over. The connection is at
+/// `x`, which carried 1200 bytes, and a server that sends anywhere else is refused.
+pub proof fn lemma_come_back_leaves_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
-        0 <= n < m < a.len() - 1,
+        a.len() > 0,
         a.last() is Tick,
-        x != y && validated(h, a.take(n), x),
-        // the challenge, and its time
-        challenged(h, a, n, x, false),
-        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
-        // the client came back, and spoke no more after that time
-        a[m] matches Act::Opened { at: b, p, .. } && ev_peer(h[b]) == x && p.kind is OneRtt && !probing(p.frames),
         current_path(h, cfg, l, a.drop_last()) == x,
-        forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
-        last_valid(h, cfg, l, a, a.len()) == Some(y),
-        // what the server sends the client
+        out_of_time(h, cfg, l, a, n, x),
+        validated(h, a, x) && carried_full(h, a, x),
+        ev_peer(h[at]) != x,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        current_path(h, cfg, l, a) == x,
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    lemma_stays_valid(h, cfg, l, a, x);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// A path that failed is given up, and one that carried 1200 bytes did not fail.
+pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    ensures
+        path_failed(h, cfg, l, a, x) ==> given_up(h, cfg, l, a, x) && (!validated(h, a, x) || !carried_full(h, a, x)),
+{
+}
+
+proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        validated(h, a, x) && carried_full(h, a, x),
+    ensures
+        current_path(h, cfg, l, a) == x,
+{
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+}
+
+/// The near case: `x` was never validated, or did not carry the 1200 bytes of the challenge, which is out of time. A server that goes on there is refused, for the
+/// address `y` was validated (§9.3.2, §14.2).
+pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        out_of_time(h, cfg, l, a, n, x),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200,
+        last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
         ev_peer(h[at]) == x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
@@ -192,6 +338,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         out_of_time(h, cfg, l, a, n, x),
     ensures
         given_up(h, cfg, l, a, x),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
     assert(challenged(h, a, n, x, false));
 }
@@ -202,7 +349,7 @@ proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr
         a.len() > 0,
         a.last() is Tick,
         current_path(h, cfg, l, a.drop_last()) == x,
-        given_up(h, cfg, l, a, x),
+        path_failed(h, cfg, l, a, x),
     ensures
         current_path(h, cfg, l, a) == (match last_valid(h, cfg, l, a, a.len()) {
             Some(y) => y,
@@ -215,10 +362,11 @@ proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr
 proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
+    reveal(stays_to_close);
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
@@ -237,33 +385,37 @@ proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// Row mm-both-given-up. The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
-/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`. Refused: `last_valid` passes over every address given
-/// up, there is none, and the acts have the connection at `y`, whose validation failed.
-pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+/// The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
+/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`, which carried
+/// 1200 bytes: that is where the connection is, and a server that goes on at `y` is refused.
+pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < a.len(),
         a.last() is Tick,
         x != y,
         current_path(h, cfg, l, a.drop_last()) == y,
         // the one address validated
-        validated(h, a, x),
+        validated(h, a, x) && carried_full(h, a, x),
         forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        exists|i: nat| i <= a.len() && #[trigger] newly_valid(h, a, i, x),
+        !validated(h, a, y),
         out_of_time(h, cfg, l, a, n, y),
         out_of_time(h, cfg, l, a, m, x),
         // what the server sends the client
-        ev_peer(h[at]) == x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        ev_peer(h[at]) == y,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
+        given_up(h, cfg, l, a, x),
+        current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-        !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
     lemma_out_of_time(h, cfg, l, a, m, x);
     lemma_out_of_time(h, cfg, l, a, n, y);
-    lemma_none_valid(h, cfg, l, a, x, a.len());
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+    let i = choose|i: nat| i <= a.len() && #[trigger] newly_valid(h, a, i, x);
+    lemma_last_is(h, cfg, l, a, x, a.len(), i);
     lemma_leaves(h, cfg, l, a, y);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
 }
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
@@ -273,18 +425,55 @@ pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
 }
 
-/// No address was validated but one that is given up.
-proof fn lemma_none_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
+/// The one address that was validated, by act `i - 1`, is the last.
+proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat, i: nat)
     requires
-        n <= a.len(),
-        given_up(h, cfg, l, a, x),
-        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        i <= n <= a.len(),
+        newly_valid(h, a, i, x),
+        !path_failed(h, cfg, l, a, x),
+        forall|j: nat, z: Addr| j <= a.len() && #[trigger] newly_valid(h, a, j, z) ==> z == x,
     ensures
-        last_valid(h, cfg, l, a, n) is None,
+        last_valid(h, cfg, l, a, n) == Some(x),
     decreases n,
 {
-    if n > 0 {
-        lemma_none_valid(h, cfg, l, a, x, (n - 1) as nat);
+    lemma_never_valid(h, a, x);
+    if n > i {
+        lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
+    } else {
+        assert(newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+}
+
+/// Before any act nothing is validated.
+proof fn lemma_never_valid(h: Seq<Ev>, a: Seq<Act>, x: Addr)
+    ensures
+        !newly_valid(h, a, 0, x),
+{
+    assert(a.take(0) =~= Seq::empty());
+}
+
+/// What the statement lets, called of each run that has the premises (`critic::lemma_open_findings`), so that none of them is vacuous for want
+/// of a caller.
+pub proof fn lemma_lawful_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, c: u64, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) {
+    if a.len() > 0 && !(a.last() is Gone) && 0 <= i < j < frames_in(h, a).len() && ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f) && only_closes(ps) && quits(
+        l.acts,
+        a.len() as int,
+    ) && !works_on(l.acts, a.len() as int) && sent_allowed(h, cfg, l, a, at, ps, gens) {
+        lemma_may_close_before_ack(h, cfg, l, a, i, j, at, ps, gens);
+    }
+    if 0 < i && frame_closed(h, cfg, l, a, i, j, c) && !works_on(a, i + 1) && only_closes(ps) && closes_with(ps, c) {
+        lemma_close_stays(h, cfg, l, a, current_path(h, cfg, l, a.take(i)), ps, i, j, c);
+    }
+    lemma_lawful_stop(h, cfg, l, a, i);
+}
+
+proof fn lemma_lawful_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) {
+    if 0 < n <= a.len() && last_tick(a.take(n)) is Some && last_tick(a) is Some {
+        let (t, u) = (last_tick(a.take(n))->Some_0, last_tick(a)->Some_0);
+        if stopped(h, t) && !hs_complete(h, cfg, l, a.take(n)) && (forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened) && !(a[i] is Sent)) && time_of(h, a.take(n))
+            + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) && !close_fits(h, cfg, l, a, u as nat, current_path(h, cfg, l, a)) {
+            lemma_silent_stop(h, cfg, l, a, n, t);
+        }
     }
 }
 

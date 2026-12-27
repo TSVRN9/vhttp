@@ -253,7 +253,7 @@ proof fn lemma_road_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// The acts woven after `b` are at home where the unit's are.
-proof fn lemma_woven_home(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr)
+pub proof fn lemma_woven_home(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr)
     requires
         0 <= o <= r.steps.len(),
         homebody(h, xs, x),
@@ -287,7 +287,7 @@ proof fn lemma_steps_home(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, x:
 }
 
 /// The datagrams that they take are in the history.
-proof fn lemma_woven_in(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>)
+pub proof fn lemma_woven_in(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, g: Seq<Ev>)
     requires
         0 <= o <= r.steps.len(),
         acts_in(g, xs),
@@ -315,7 +315,7 @@ proof fn lemma_woven_in(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq
     lemma_on_woven(r, m, tx, o, b, xs, q);
 }
 
-proof fn lemma_acts_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
+pub proof fn lemma_acts_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w.ls.len() <= w2.ls.len(),

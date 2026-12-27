@@ -537,7 +537,7 @@ pub proof fn lemma_blind_acts_before(h: Seq<Ev>, l: Life, m: Life, at: int, c: S
     }
 }
 
-proof fn lemma_blind_given_use(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
+pub proof fn lemma_blind_given_use(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
     requires
         strip(a) == strip(b),
         starts(a),

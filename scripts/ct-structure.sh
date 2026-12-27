@@ -33,23 +33,31 @@ straight crypto::rsa::pow_step_ct
 straight crypto::bignum::ct_mask
 straight crypto::p256::sel_pt
 calls crypto::p256::sel_pt crypto::bignum::ct_mask 1 eq
-calls crypto::p256::scalar_mult_ct crypto::p256::sel_pt 8 eq
+straight crypto::p256::lookup_ct
+calls crypto::p256::lookup_ct crypto::p256::sel_pt 15 eq
+straight crypto::p256::window_ct
+calls crypto::p256::window_ct crypto::p256::lookup_ct 1 eq
+calls crypto::p256::scalar_mult_ct crypto::p256::window_ct 2 eq
+calls crypto::p256::scalar_mult_ct crypto::p256::table_ct 1 eq
 straight crypto::p256::point_add_ct
-calls crypto::p256::scalar_mult_ct crypto::p256::point_add_ct 16 eq
+calls crypto::p256::window_ct crypto::p256::point_add_ct 5 eq
+calls crypto::p256::table_ct crypto::p256::point_add_ct 14 eq
 straight crypto::aes_sbox::sbox16
 straight crypto::p256::scalar_or_one
 calls crypto::p256::scalar_or_one crypto::bignum::ct_mask 1 eq
 callers crypto::p256::scalar_or_one crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh
 straight crypto::p256::ecdh_good
 callers crypto::p256::ecdh_good crypto::p256::ecdh_out
-callers crypto::p256::sel_pt crypto::p256::scalar_mult_ct
-callers crypto::p256::point_add_ct crypto::p256::scalar_mult_ct
+callers crypto::p256::sel_pt crypto::p256::lookup_ct
+callers crypto::p256::lookup_ct crypto::p256::window_ct
+callers crypto::p256::window_ct crypto::p256::scalar_mult_ct
+callers crypto::p256::point_add_ct crypto::p256::table_ct crypto::p256::window_ct
 callers crypto::rsa::pow_step_ct crypto::rsa::rsasp1
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
 callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n crypto::p256::scalar_or_one crypto::p256::sel_pt
 callers crypto::p256::scalar_in_range crypto::ecdsa::attempt crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
 nojcc-between crypto::rsa::rsasp1 crypto::rsa::pow_step_ct
-nojcc-between crypto::p256::scalar_mult_ct crypto::p256::sel_pt
+nojcc-between crypto::p256::scalar_mult_ct crypto::p256::window_ct
 out crypto::rsa::rsa_pss_sha256_sign'
 usage() { echo "usage: ct-structure.sh DIR | --outline" >&2; exit 1; }
 [ $# -eq 1 ] || usage
