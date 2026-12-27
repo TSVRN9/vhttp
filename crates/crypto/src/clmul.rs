@@ -848,14 +848,6 @@ proof fn lemma_sixteen(a: u64, b: u64)
     lemma_regroup(|r: u128, t: u128| part(a, b, r, t));
 }
 
-// The four bits of `a` the holes leave out, one masked shift each.
-proof fn bv_top_split(a: u64) by (bit_vector)
-    ensures
-        a as u128 == ((a as u128) & 0x0fff_ffff_ffff_ffff) ^ ((((a as u128) >> 60) & 1) << 60) ^ ((((a as u128) >> 61)
-            & 1) << 61) ^ ((((a as u128) >> 62) & 1) << 62) ^ ((((a as u128) >> 63) & 1) << 63),
-{
-}
-
 // cl(2^k, b) = b << k, for the four bits the holes leave out.
 proof fn lemma_cl_high_bit(b: u128)
     requires
