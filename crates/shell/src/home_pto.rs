@@ -132,6 +132,7 @@ pub open spec fn seen_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 // =====================================================================================================================
 
 /// Of the packets `xs`, the last of `k` that is ack-eliciting and outstanding.
+#[verifier::spinoff_prover]
 proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
     ensures
         match last_eliciting(h, cfg, l, a, xs, k) {
@@ -141,6 +142,7 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Se
         },
     decreases xs.len(),
 {
+    hide(outstanding);
     if xs.len() > 0 {
         let ys = xs.drop_last();
         lemma_last_is(h, cfg, l, a, ys, k);

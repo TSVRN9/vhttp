@@ -544,7 +544,7 @@ proof fn lemma_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let v = run[k].slots[c].q.h3s.conn;
     let g = lemma_heard_frame(v, id, o);
     let i = crate::home_reset::lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-    crate::home_reset::lemma_covers_reached(h, a, i, id, o);
+    crate::home_reset::lemma_desc_reached(h, a, i, g, id, o);
 }
 
 proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
