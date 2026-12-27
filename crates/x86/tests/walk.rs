@@ -219,7 +219,7 @@ fn inside(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) 
 
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
-fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, back: Option<&x86::ef_state::SSt>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
     // the bytes that have been written otherwise
     if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
@@ -361,6 +361,14 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // (unless the function has been lost by that: the machine may be at the first loop still, and MIR past it by a guess)
     let kept: Vec<_> = same.iter().copied().filter(|h| !head(h) || !heads.iter().any(|g| left(m, &way(&h.st), g))).collect();
     let same = if *early == Early::Taken { same } else { if kept.len() < same.len() { *early = Early::Open; } kept };
+    // a call came back to where MIR's loop begins, and the machine has gone from there to where its own does: MIR must go on from cut to cut too, and is there again only a lap ahead
+    let same = match back.map(way).and_then(|w| same.iter().position(|h| way(&h.st) == w).map(|k| (w, k))) {
+        Some((w, k)) if *early != Early::Taken && k > 0 && head(same[k]) && same[..k].iter().any(|h| inside(m, &w, &way(&h.st))) => {
+            *early = Early::Open;
+            same.into_iter().take(k).filter(|h| inside(m, &w, &way(&h.st))).collect()
+        }
+        _ => same,
+    };
     // the loop that is in as many others as the machine's
     let mut same = same;
     // a loop that the machine has unrolled: MIR has made as many laps when it holds the most of what the machine has written, on its own stack too
@@ -914,7 +922,7 @@ fn all() {
                 }
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
-                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) == 0, clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f], &mut flags[f]) } {
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) == 0, clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc), match i { At::Ret(k) => t.t.rets[k].as_ref().map(|r| &r.r.st), At::Cut(_) => None }, &mut early[f], &mut flags[f]) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }

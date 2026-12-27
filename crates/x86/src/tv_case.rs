@@ -403,6 +403,29 @@ fn through(a: &mut Arena, fs: &Vec<Fact>, b: usize, x: usize) -> (r: Option<(usi
     Some((t, ks))
 }
 
+/// `t`, or for what is told of a load the same with the load first, as `ef_cans` writes it: `tv_was::told` puts the second for the first, and must not find a fact each way.
+fn load_first(a: &mut Arena, t: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(t),
+    ensures final(a).wf(), ext(*old(a), *final(a)), final(a).has(r), forall|q: Rho| #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, t),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[t as int], t as int)); }
+    let (x, y) = match a.ns[t] { Node::Bin(Op::Xor, x, y) => (x, y), _ => return t };
+    if !matches!(a.ns[y], Node::Load(..)) || matches!(a.ns[x], Node::Load(..)) { return t; }
+    let r = intern(a, Node::Bin(Op::Xor, y, x));
+    proof {
+        lemma_node_bin(a0, t, Op::Xor, x, y);
+        lemma_node_bin(*a, r, Op::Xor, y, x);
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by {
+            lemma_ext_val(a0, *a, q, x);
+            lemma_ext_val(a0, *a, q, y);
+            let (u, v) = (val(a0.ns@, q, x), val(a0.ns@, q, y));
+            assert(u ^ v == v ^ u) by (bit_vector);
+        }
+    }
+    r
+}
+
 /// Adds what the facts say once `t` is `k`.
 pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
     requires old(a).wf(), old(a).has(t), facts_in(old(a).ns@, old(fs)@),
@@ -425,7 +448,9 @@ pub fn retold(a: &mut Arena, fs: &mut Vec<Fact>, t: usize, k: u64)
         let ghost (a1, f1) = (*a, fs@);
         proof { assert(f0[j as int] == fs@.take(n as int)[j as int]); assert(a0.has(f0[j as int].t)); lemma_ext(a0, a1); }
         let u = settle(a, &one, f.t);
-        proof { lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, f1); }
+        let ghost am = *a;
+        let u = load_first(a, u);
+        proof { lemma_ext_trans(a1, am, *a); lemma_ext_trans(a0, a1, *a); lemma_facts_ext(a1, *a, f1); }
         // a number says nothing new, unless it is another one: then this case is none
         let new = match as_const(a, u) { Some(c) => c != f.v, None => u != f.t };
         if new { fs.push(Fact { t: u, v: f.v }); }
