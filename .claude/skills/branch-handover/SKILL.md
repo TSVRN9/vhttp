@@ -75,6 +75,7 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
 - Two clones never share a `target`: cargo took one's library for the other's tests.
 - While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three. Two whole-crate runs side by side were killed for memory, and their Z3 results had to be replayed one by one.
 - Run textgate, check-quotes and duvet at the merge commit itself: a merge resolved green in Verus had lost three module pins and moved a quote under the wrong section.
+- shell's five seeds in two background jobs, each inside its two hours: the Verus run of seed 0 with its logs kept (45 minutes), then the replays and the verdict (75 minutes), by the commands of the next entry. Passed so at 4e9cacc88.
 - A container may restart in the middle of the long seed run of shell (about 33 minutes of Verus, then the replays), and `rlimit-seeds.sh` removes its logs as it is stopped. As soon as
   `target/rlimit-seeds/CRATE/logs.*/done` is there, keep them: `cp -al .../smt KEEP/smt`, `seed-0.json` and `seed-0.err` into `KEEP/out`, `done` into `KEEP`. Then
   `python3 -I tools/rlreplay.py --logs KEEP/smt --out KEEP/out --done KEEP/done --z3 Z3 --seeds 5` does the four seeds alone, and `tools/rlseeds.py` judges `KEEP/out/seed-[0-4].json`.
