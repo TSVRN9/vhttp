@@ -317,7 +317,7 @@ pub open spec fn to_same(cs: Seq<Node>, q2: Rho, c: Option<SPl>, ns: Seq<Node>, 
 }
 
 pub open spec fn lk_same(cs: Seq<Node>, q2: Rho, c: LK, ns: Seq<Node>, q: Rho, k: LK, ps: Seq<usize>) -> bool {
-    match (c, k) { (LK::Pub(x, n, h), LK::Pub(y, m, j)) => n == m && (h ==> j) && val(cs, q2, x) == val(ns, q, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
+    match (c, k) { (LK::Pub(x, n, h), LK::Pub(y, m, j)) => (if h { n == m && j } else { m <= n }) && val(cs, q2, x) == val(ns, q, y), (LK::Priv(i), LK::Priv(j)) => ob_to(ps, i, j), _ => false }
 }
 
 pub open spec fn fr_same(cs: Seq<Node>, q2: Rho, c: SFr, ns: Seq<Node>, q: Rho, k: SFr, ps: Seq<usize>) -> bool {

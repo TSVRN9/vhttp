@@ -1059,7 +1059,7 @@ impl J<'_> {
             let dest = match (&f.dest, &g.dest) { (None, None) => None, (Some(p), Some(q)) => Some(self.pl(p, q).ok_or("join: a result's place")?), _ => return Err("join: a result's place") };
             let mut locs = vec![];
             for (l, k) in f.locs.iter().zip(&g.locs) {
-                locs.push(match (l, k) { (LK::Priv(o), LK::Priv(n)) if o == n => LK::Priv(*o), (LK::Pub(t, n, h), LK::Pub(u, k, j)) if n == k => LK::Pub(self.term(*t, *u), *n, *h && *j), (LK::Priv(_), LK::Priv(_)) => return Err("join: a local's object"), (LK::Pub(..), LK::Pub(..)) => return Err("join: a local's size"), _ => return Err("join: a local") });
+                locs.push(match (l, k) { (LK::Priv(o), LK::Priv(n)) if o == n => LK::Priv(*o), (LK::Pub(t, n, h), LK::Pub(u, k, j)) if n == k || !*h || !*j => LK::Pub(self.term(*t, *u), *n.max(k), *h && *j), (LK::Priv(_), LK::Priv(_)) => return Err("join: a local's object"), (LK::Pub(..), LK::Pub(..)) => return Err("join: a local's size"), _ => return Err("join: a local") });
             }
             frs.push(SFr { inst: f.inst, bb: f.bb, out: f.out, next: f.next, dest, locs });
         }

@@ -357,7 +357,7 @@ pub fn alone(a: &Arena, fs: &Vec<Fact>, y: &Sp, stk: u64, st: &SSt) -> (r: bool)
             decreases f.locs.len() - k,
         {
             if let LK::Pub(t, m, _) = f.locs[k] {
-                let near = match down_x(a, t) { Some(c) => m as u64 <= c && c <= stk && (c - m as u64 >= y.pos || c <= y.pos - y.n as u64), None => false };
+                let near = m == 0 || match down_x(a, t) { Some(c) => m as u64 <= c && c <= stk && (c - m as u64 >= y.pos || c <= y.pos - y.n as u64), None => false };
                 if !near && !clear_x(a, fs, stk, t, m) { return false; }
             }
             k += 1;

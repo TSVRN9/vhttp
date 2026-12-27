@@ -125,7 +125,7 @@ pub open spec fn gap(low: u64, g: u64, x: u64, m: int) -> bool { wrap(low - x) >
 
 /// The `m` bytes at `t` are bytes of the frame, and none of the object's; or none of the frame's.
 pub open spec fn beside(ns: Seq<Node>, y: Sp, stk: u64, t: usize, m: usize) -> bool {
-    (down_of(ns, t) matches Some(c) && m <= c <= stk && (c - m >= y.pos || c <= y.pos - y.n)) || clear(ns, y.fs@, stk, t, m)
+    m == 0 || (down_of(ns, t) matches Some(c) && m <= c <= stk && (c - m >= y.pos || c <= y.pos - y.n)) || clear(ns, y.fs@, stk, t, m)
 }
 
 /// Every local that others may reach lies beside the object's place.
@@ -238,6 +238,7 @@ pub proof fn lemma_local_off(t: Tab, we: We, f: nat, ns: Seq<Node>, y: Sp, st: S
         LK::Priv(o) => { assert(private(v.mem, v.l, v.ob[o as int])) by { reveal(obs_ok); } },
         LK::Pub(u, m, _) => {
             assert(beside(ns, y, t.funs[f as int].g.stk, u, m));
+            assert(m > 0) by { assert(v.mem.objs[j as int].size <= m); }
             let g = t.funs[f as int].g.stk;
             if clear(ns, y.fs@, g, u, m) {
                 crate::ef_place::lemma_wrap_id((b.lay.rsp - g) as u64);
