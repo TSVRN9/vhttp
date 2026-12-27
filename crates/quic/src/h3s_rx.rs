@@ -250,6 +250,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_datagram(old(self).view().conn, final(self).view().conn, path, len, plains_view(packets@), error_view(error), now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
@@ -272,6 +273,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(0),
@@ -305,6 +307,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)) + m_c_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)) + x_conn(0),
@@ -344,6 +347,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
                 old(self).view().conn,
                 final(self).view().conn,
@@ -384,6 +388,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3s_step_receive(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
     {
@@ -416,6 +421,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_transmit(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
             old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
             r matches Some(d) ==> d@.packets.len() <= 3,
@@ -454,6 +460,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
     {

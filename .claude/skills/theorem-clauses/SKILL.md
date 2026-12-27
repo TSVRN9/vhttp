@@ -203,6 +203,14 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A premise about a state at every moment is often false for a few moments** (`replies_due`: no output waits). Before you ask for it, run the client that makes it false. Then ask how long, not whether, and leave the count room for it.
 - **An attack that fails must fail for the reason you write down.** Vary what the attacker holds back (its first burst, its pace, its acknowledgements), and check that the test's server does all that the shell does between datagrams.
 
+## From cl-replies
+- **A premise about the server's state that no clause of the statement gives: first ask whether it is false.** Both halves of `replies_due` were half false (a queued GOAWAY, dead queue entries). The fix in the server (what cannot be sent leaves the queue; what waits on another
+  stream does not count) made the proof short, where a count of pumps would have been long.
+- **Say why, when the server gives up, at the moment it does.** "The response was refused" could not be lifted from `cancel` afterwards: keep the refused response and the request it answers in a ghost of the glue (`SpecRefusal`), and one invariant that it is the one owed.
+- **From a state to the acts: one lemma of one connection and its life (`owed::known`), with a disjunction of the master's own words as its conclusion** (`not_cut::excused`), then a second lemma for the final life. The arm that depends on the history (a GOAWAY after the stop)
+  stays in the words of the state until the second lemma.
+- **A clause that `known` gives at a view, carried to the final life:** grow the life (`named::lemma_later`), not the run: a fact about `l.out` needs `life_grows` and one invariant of the final life (`parted`), no induction of its own (`away::lemma_away_stays`).
+
 ## From cl-wake
 - **An `exists n` for "when it ended" has to be tied to something seen.** "Kept for three PTOs from some point after which it did nothing" is met by the last word before a long silence. Tie it to the act that shows the end (the first close is sent at that time).
 - **The moment may lie inside an act** (`Act::Opened` is a whole packet): state the least and the greatest over the frames (`kept_upto`), or leave that case out of the clause and say so in its comment and its row.
@@ -243,6 +251,16 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
   lemma that proves the opposite state's reason before you list the futures.
 - **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.
+- **A premise shrinks before it goes.** Where the account proves a clause but for some cases, name the cases (`resets_left::reset_corner`), put them in the premise's antecedent, and prove the premise's old form from it in a private
+  opaque spec: the lemmas after it stay as they are. The cases may be said of the lives without loss recovery's acts; then nothing of them has to be proved blind to those (one try, dearest lemma 6%, dev, seed 0).
+  For a clause over the packets of a datagram: name the clause for one packet (`packets_left::packet_met`), its question and its answers, and go through the server's reasons one by one. A reason with no
+  counterpart in the master is a corner or a finding on the statement: so MM-175 was found.
+
+## From cl-recvfix
+- **An induction over a run that needs a fact true at some views only** (`slots_sound` holds where a datagram's or a timer's unit starts): carry that fact backward from the view that has it (`early_home::settled_at`), not forward from the birth.
+- **A corner that asks "what would a lawful client do here" may be a bug.** Two of the corners of `packets_left` were the server's: a datagram judged by the first packet that opened, not by its first (docs/rca/2026-12-27-first-that-opened.md).
+  Write the history for each corner before its row.
+- **An invariant that says "until X all is as at the start" goes in at the layer that has the field** (`quic::one_path`: until the handshake is complete there is one path), and the shell reads it at each view.
 
 ## A clause about where, not what
 

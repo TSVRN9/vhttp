@@ -115,7 +115,8 @@ pub open spec fn close_tx_ok(old: SpecConn, r: Option<SpecOutDatagram>) -> bool 
 /// The closes of every state: none sent while open; a closing connection that has sent none owes one, which goes by the first
 /// `poll_transmit` that §8.1's limit lets send it (`v_close_out`); and never more than `CLOSES_MAX`.
 pub open spec fn closes_ok(v: SpecConn) -> bool {
-    &&& v.v_phase_spec() is Open ==> v.v_closes() == 0
+    // Open: no close is recorded, and none was sent.
+    &&& v.v_phase_spec() is Open ==> v.v_closes() == 0 && v.v_close_spec() is None
     &&& v.v_phase_spec() is Closing && v.v_closes() == 0 ==> v.lc.lc.owed_spec()
     &&& v.v_closes() <= crate::lifecycle::CLOSES_MAX
 }

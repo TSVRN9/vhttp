@@ -48,7 +48,7 @@ pub open spec fn led_by(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnI
 /// By the acts `a` of life `l`, connection `q` left no request it read without its answer, but for those cut off, and those behind
 /// output that waits.
 pub open spec fn replies_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
-    forall|id: u64| #[trigger] owed_reply(h, cfg, a, id) is Some ==> answered(h, cfg, l, a, id) || cut_off(q, id) || q.h3s.pending.len() > 0
+    forall|id: u64| #[trigger] owed_reply(h, cfg, a, id) is Some ==> answered(h, cfg, l, a, id) || cut_off(q, id) || !q.h3s.v_idle_spec()
 }
 
 /// The CRYPTO streams of `q` hold all that TLS said by the acts `a` of life `l`, at each level it still has.
@@ -171,7 +171,7 @@ proof fn lemma_rests_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, until: Op
     crate::sealed::lemma_tls_life(h, cfg, l, m, l.acts);
     reveal(replies_kept);
     assert forall|id: u64| #[trigger] owed_reply(h, cfg, l.acts, id) is Some implies answered(h, cfg, m, l.acts, id) || cut_off(q, id)
-        || q.h3s.pending.len() > 0 by {
+        || !q.h3s.v_idle_spec() by {
         assert(reply_kept(h, cfg, l, q, id));
     }
 }

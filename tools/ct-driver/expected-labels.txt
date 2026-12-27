@@ -39,6 +39,8 @@ checked crypto::bignum::select_n secret=b,x,y ret=s
 checked crypto::bignum::shift_down secret=t ret=p
 checked crypto::bignum::sub_n secret=t,m ret=s
 checked crypto::bytes::copy_at secret=dst,src ret=p
+checked crypto::clmul::clmul64 secret=a,b ret=s
+checked crypto::clmul::gmul secret=x,y ret=s
 checked crypto::ecdsa::attempt secret=t,x,h1,sig ret=p
 checked crypto::ecdsa::bits2octets_exec secret=h1 ret=s
 checked crypto::ecdsa::cat33 secret=t ret=s
@@ -91,6 +93,7 @@ checked crypto::mont::sub_mod secret=a,b ret=s
 checked crypto::p256::ecdh_good secret=ok,inf ret=s
 checked crypto::p256::ecdh_out secret=q,ok ret=s
 checked crypto::p256::fe_add secret=a,b ret=s
+checked crypto::p256::fe_cross secret=a1,a2,b1,b2,m1,m2 ret=s
 checked crypto::p256::fe_eq secret=a,b ret=s
 checked crypto::p256::fe_from_be secret= ret=p
 checked crypto::p256::fe_inv secret=a ret=s
@@ -99,6 +102,7 @@ checked crypto::p256::fe_mul secret=a,b ret=s
 checked crypto::p256::fe_sub secret=a,b ret=s
 checked crypto::p256::fe_to_be secret=a ret=s
 checked crypto::p256::g_point secret= ret=p
+checked crypto::p256::lookup_ct secret=t,nib ret=s
 checked crypto::p256::on_curve_fe secret= ret=p
 checked crypto::p256::p256_ecdh secret=d ret=s
 checked crypto::p256::p256_public_key secret=d ret=s
@@ -110,8 +114,10 @@ checked crypto::p256::scalar_or_one secret=ok,d ret=s
 checked crypto::p256::sec1_decode_exec secret= ret=p
 checked crypto::p256::sec1_encode_affine secret=p ret=s
 checked crypto::p256::sel_pt secret=b,p,q ret=s
+checked crypto::p256::table_ct secret=ps ret=s
 checked crypto::p256::to_affine secret=p ret=s
 checked crypto::p256::to_proj secret=p ret=s
+checked crypto::p256::window_ct secret=r,t,nib ret=s
 checked crypto::rsa::emsa_pss_encode_exec secret=msg,salt ret=s
 checked crypto::rsa::mgf1_exec secret=seed ret=s
 checked crypto::rsa::mod_pow_ct secret=x,e,m,mp,one ret=s

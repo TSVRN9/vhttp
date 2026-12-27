@@ -61,7 +61,7 @@ pub proof fn lemma_datagram_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
 
 /// A life begun before the turn, not gone, is there and a slot leads it.
 #[verifier::spinoff_prover]
-proof fn lemma_led_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, t: int) -> (c: ConnId)
+pub proof fn lemma_led_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, t: int) -> (c: ConnId)
     requires
         world_ok(s, w),
         later(s.hist.len() as int, w.ls, ls),

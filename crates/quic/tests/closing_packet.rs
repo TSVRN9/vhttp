@@ -1,5 +1,5 @@
 //! What a server that closes in the middle of a packet leaves undone, though the packet's later frames were received: the cases in which
-//! the master statement, which reads the whole packet, refuses it (rows mm-may-close-settled, mm-close-from-new-path), and a close that cannot go (mm-stop-no-budget).
+//! the master statement, which reads the whole packet, once refused it (mm-may-close-settled, mm-close-from-new-path), and a close that cannot go (mm-stop-no-budget).
 mod common;
 
 use common::*;

@@ -186,6 +186,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::numbered::numbered(v)
     // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
     &&& crate::api_spec::held::hs_logged(v)
+    // RFC 9000 §9: no other path than the handshake's until the handshake is complete.
+    &&& crate::api_spec::held::one_path(v)
     &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
@@ -873,6 +875,17 @@ pub trait ConnApi: Sized {
                 Some(s) => Some(s.ids_spec().local_uni_limit_spec()),
                 None => None,
             },
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Our sending part of stream `id` is there and was reset, by us or by the peer's STOP_SENDING (RFC 9000 §3.1, §3.5).
+    fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == (self.view().streams.streams matches Some(s) && s.part_reset(id)),
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
