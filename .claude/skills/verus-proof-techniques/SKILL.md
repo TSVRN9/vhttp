@@ -664,3 +664,8 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
+
+## From cl-bugs
+- **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
+  (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
+- **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
