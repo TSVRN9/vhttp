@@ -659,3 +659,6 @@ the ops that move what the invariant reads have something to prove.
 - **`hide` only what the module reaches**: of a fn it does not, dev.sh leaves the line out and says so, and the whole crate crashes on it ("undeclared variable fuel%").
 - **A slice does not check the callers of a lemma whose `requires` changed.** `grep` them and put their files into the slice.
 - **A lemma that finds a fact and then carries it over a step: two lemmas.** The second one is pure, with the first one's `ensures` as opaque names in its `requires`.
+- **When a merge makes a spec fn opaque, put every file that names it into one dev run** (`grep -rlw owes_stream`). The lemmas that read it fail one per whole-crate run, and worse: a `hide` of a fn that only its body reached
+  now reaches nothing, and the whole crate crashes there and says nothing of what comes after. Three runs of shell were lost to one opaque fn.
+- **`hide(run_ok)` alone was 67% of a lemma that only recurses** (`attributed::lemma_for_upto`; under 18% without). Where every line of a small lemma looks free, take the `hide`s out one by one.
