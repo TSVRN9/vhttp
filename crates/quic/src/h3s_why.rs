@@ -24,7 +24,7 @@ use crate::recv_stream::{data_of, ends_stream, event_views, lemma_data_of_add, r
 #[cfg(verus_keep_ghost)]
 use crate::streams::{codes_kept, ev_pushed, hist_by, hist_core, hist_fresh, peer_rx, rx_event_id, rx_of, Streams};
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_refused::{h3_refused, h3_seen_ok, h3_trace, out_refused, reset_code_ok, rfc_h3_abort, tight, RfcH3Trace};
+use h3::api_spec::h3_refused::{h3_refused, h3_seen_ok, h3_trace, out_refused, reset_code_ok, rfc_h3_abort, stop_code_ok, tight, RfcH3Trace};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_limit::{h3_lim_ok, lim_stays};
 #[cfg(verus_keep_ghost)]
@@ -77,22 +77,22 @@ pub open spec fn grounds(h: SpecH3, refused: Map<u64, crate::api_spec::h3s_view:
 /// - its bytes are a request RFC 9114 has us abort, or a GOAWAY of ours excluded it (`rfc_h3_abort`);
 /// - or its request went to the application, whose response was refused (ruling REJ-R1: more than the client's
 ///   SETTINGS_MAX_FIELD_SECTION_SIZE allows, or one HTTP/3 cannot send).
+/// We reject a request h3 answers itself only if not even that answer fits the client's limit.
 pub open spec fn stop_why(e: Seq<SpecStreamEvent>, gs: Grounds, x: u64, c: u64) -> bool {
     &&& x % 4 == 0 && read_some(e)
     &&& {
         ||| rfc_h3_abort(why_trace(e, gs.gs, x), x, rx_over(e) && e.last() is Data, c)
         ||| c == H3_REQUEST_CANCELLED && rfc_request_head(data_of(e)) is Some
     }
+    &&& c == h3::codes::H3_REQUEST_REJECTED ==> gs.tight || gs.gs.len() > 0 && x >= gs.gs.last()
+    &&& c == H3_REQUEST_CANCELLED ==> gs.refused.contains(x)
 }
 
-/// We may reset it with `c`: for what we may stop reading it, or the client reset it. We reject a request h3 answers itself only if not even
-/// that answer fits the client's limit.
+/// We may reset it with `c`: for what we may stop reading it, but not once all is answered, or the client reset it.
 pub open spec fn reset_why(e: Seq<SpecStreamEvent>, gs: Grounds, x: u64, c: u64) -> bool {
     ||| {
         &&& stop_why(e, gs, x, c)
         &&& c != h3::codes::H3_NO_ERROR
-        &&& c == h3::codes::H3_REQUEST_REJECTED ==> gs.tight || gs.gs.len() > 0 && x >= gs.gs.last()
-        &&& c == H3_REQUEST_CANCELLED ==> gs.refused.contains(x)
     }
     ||| x % 4 == 0 && rx_over(e) && e.last() is Reset && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
 }
@@ -507,6 +507,7 @@ proof fn lemma_why_code(h0: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStream
         data.len() > 0 || fin,
         h0.v_req_receiving(id) || !h0.v_req_known(id) && (h3::api_spec::h3_vocab::v_rejected_id(h0, id) ==> code == h3::codes::H3_REQUEST_REJECTED),
         rfc_h3_abort(h3_trace(h0, id, data), id, fin, code),
+        stop_code_ok(h0, id, code),
     ensures
         code <= VARINT_MAX,
         stop_why(f1, grounds(h0, rf), id, code),
@@ -571,6 +572,7 @@ pub proof fn lemma_why_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
             assert(id % 4 == 0 && stream_id == id);
             lemma_why_refused(h0, h1, id, data, fin, o1, i, code);
             assert(o[i] is ResetStream ==> reset_code_ok(h0, id, code));
+            assert(stop_code_ok(h0, id, code));
             assert(f1.is_prefix_of(s.rx_spec(id).events));
             assert(recv_events_ok(s.rx_spec(id).events, id));
             assert(recv_event_ok(s.rx_spec(id).events[f1.len() - 1], id, f1.len() == s.rx_spec(id).events.len()));

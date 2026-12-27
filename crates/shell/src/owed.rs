@@ -66,7 +66,7 @@ pub proof fn lemma_same_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
 
 /// The bytes read of a stream are the same after them, and in any history.
 #[verifier::spinoff_prover]
-proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
+pub proof fn lemma_calm_bytes(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         calm_on(a, b),
     ensures

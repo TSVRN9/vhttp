@@ -36,7 +36,7 @@ For the refusals the glue keeps which response was refused (`refused`, ghost) an
 
 - `lives_asleep` (rows `owes-lift`, `moves-lift`), the last premise of `theorem_moves` about the lives.
 - `master::clogged` still excuses a response while a GOAWAY waits (`goaway_held`). The server does not need that any more; row `refusals-pending`.
-- `stop_why`, the reasons for a STOP_SENDING of ours, says less than `reset_why`; row `refusals-why`.
+- `stop_why`, the reasons for a STOP_SENDING of ours, said less than `reset_why`; closed by cl-actok (row `refusals-why`).
 
 ## In the assembly
 

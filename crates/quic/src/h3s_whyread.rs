@@ -45,15 +45,20 @@ pub open spec fn read_why(v: SpecH3Server, fs: Seq<SpecFrame>, x: u64, c: u64) -
     x % 4 == 0 && (n > 0 || fin) && bytes_why(fs, v.h3.v_goaways(), x, c, n, fin)
 }
 
+/// A request is cancelled only for a response that was refused.
+pub open spec fn cancel_why(v: SpecH3Server, x: u64, c: u64) -> bool {
+    c == H3_REQUEST_CANCELLED ==> v.refused.contains_key(x) && crate::h3_server_api::refusal_ok(v.h3.v_peer_max_field_section(), v.refused[x])
+}
+
 /// `f`, if a RESET_STREAM or a STOP_SENDING, has its reason in the frames `fs` and what HTTP/3 read of them.
 pub open spec fn heard_reason(v: SpecH3Server, fs: Seq<SpecFrame>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::ResetStream { stream_id: x, error_code: c, .. } => {
             ||| frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: c })
             ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
-            ||| read_why(v, fs, x, c)
+            ||| read_why(v, fs, x, c) && cancel_why(v, x, c)
         },
-        SpecFrame::StopSending { stream_id: x, error_code: c } => read_why(v, fs, x, c) && h3s_read(v, x).0 > 0,
+        SpecFrame::StopSending { stream_id: x, error_code: c } => read_why(v, fs, x, c) && cancel_why(v, x, c) && h3s_read(v, x).0 > 0,
         _ => true,
     }
 }
@@ -125,7 +130,7 @@ proof fn lemma_one_heard(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u
         v.conn.streams.streams is Some,
     ensures
         v.conn.streams.streams->0.reset_code(x) matches Some(c) ==> heard_reason(v, fs, SpecFrame::ResetStream { stream_id: x, error_code: c, final_size: 0 }),
-        v.conn.streams.streams->0.rx_spec(x).stop matches Some(c) ==> read_why(v, fs, x, c) && h3s_read(v, x).0 > 0,
+        v.conn.streams.streams->0.rx_spec(x).stop matches Some(c) ==> read_why(v, fs, x, c) && cancel_why(v, x, c) && h3s_read(v, x).0 > 0,
 {
     assert(rx_run_one(c0, v.conn, fs, x)) by {
         reveal(conn_rx_run);
@@ -133,6 +138,7 @@ proof fn lemma_one_heard(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u
     let s = v.conn.streams.streams->0;
     let gs = v.h3.v_goaways();
     let g = crate::h3s_why::grounds(v.h3, v.refused);
+    assert(!v.h3.v_closed());
     if s.reset_ours(x) || s.rx_spec(x).stop is Some {
         assert(why_one(s, g, x)) by {
             reveal(h3s_why);

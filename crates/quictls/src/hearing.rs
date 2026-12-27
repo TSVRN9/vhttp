@@ -132,6 +132,7 @@ pub proof fn lemma_hearing_transmit(old: SpecQuicServer, now: u64, new: SpecQuic
         quic::h3_server_api::h3s_held_ok(new.h3s),
         new.log == old.log,
         new.h3s.h3 == old.h3s.h3,
+        new.h3s.refused == old.h3s.refused,
         p is Some ==> new.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(last_dgram(new)),
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
 {
@@ -145,7 +146,7 @@ pub proof fn lemma_hearing_transmit(old: SpecQuicServer, now: u64, new: SpecQuic
     lemma_polled_last(m, new.h3s.conn, now, dg);
     lemma_open_on(m, new.h3s.conn, now, dg);
     lemma_live_on(old, now, new, p, out);
-    assert(new.log == old.log && new.h3s.h3 == old.h3s.h3 && new.h3s.started == old.h3s.started && quic::h3_server_api::h3s_held_ok(new.h3s)) by {
+    assert(new.log == old.log && new.h3s.h3 == old.h3s.h3 && new.h3s.refused == old.h3s.refused && new.h3s.started == old.h3s.started && quic::h3_server_api::h3s_held_ok(new.h3s)) by {
         reveal(transmit_step);
         reveal(h3s_step_transmit);
         reveal(qs_tx_kp);

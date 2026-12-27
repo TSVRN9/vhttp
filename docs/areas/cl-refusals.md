@@ -25,4 +25,4 @@ docs/rca/2026-12-25-reply-while-held-back.md. In all of them the clause was wron
   be served), and that no teardown slot holds a reservation then. Row `refusals-pending`.
 - `frame_ok`, RESET_STREAM (tightened at the landing): a ground that HTTP/3 finds in the request, or in a GOAWAY, needs `read_ids(a).contains(id)`.
   It is there: a Data event has a byte or the end (`recv_stream.rs`), and each is an `Act::Read`.
-- The grounds of `reset_why` say less than the code does, in two places. Row `refusals-why`.
+- The grounds of `reset_why` said less than the code does, in two places. Closed for resets by cl-replies, for STOP_SENDING by cl-actok (row `refusals-why`).

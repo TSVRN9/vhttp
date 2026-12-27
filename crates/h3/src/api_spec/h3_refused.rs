@@ -142,6 +142,7 @@ pub open spec fn out_refused(t: RfcH3Trace, id: u64, fin: bool, x: SpecOutput) -
 pub open spec fn h3_refused(old: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>) -> bool {
     &&& forall|i: int| 0 <= i < o.len() ==> out_refused(h3_trace(old, id, data), id, fin, #[trigger] o[i])
     &&& forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::ResetStream { code, .. } ==> reset_code_ok(old, id, code))
+    &&& forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::StopSending { code, .. } ==> stop_code_ok(old, id, code))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
@@ -158,8 +159,13 @@ pub open spec fn tight(lim: Option<u64>) -> bool {
 /// excluded the stream; with H3_REQUEST_CANCELLED never: that one is for the application's response; nor with H3_NO_ERROR, which
 /// only a STOP_SENDING after a whole answer carries.
 pub open spec fn reset_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
-    &&& c != H3_REQUEST_CANCELLED
+    &&& stop_code_ok(old, id, c)
     &&& c != H3_NO_ERROR
+}
+
+/// So it stops reading one, but for H3_NO_ERROR.
+pub open spec fn stop_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
+    &&& c != H3_REQUEST_CANCELLED
     &&& c == H3_REQUEST_REJECTED ==> tight(old.v_peer_max_field_section()) || v_rejected_id(old, id)
 }
 
@@ -435,7 +441,7 @@ spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, cx: Ctx, x: Spec
             == Some(ReqError::HeadTooLarge)) && code == H3_REQUEST_REJECTED && tight(cx.peer))),
         SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
             == Some(ReqError::Stream(code)) || ((!quiet || err == Some(ReqError::HeadTooLarge)) && (code == H3_NO_ERROR
-            || code == H3_REQUEST_REJECTED))),
+            || code == H3_REQUEST_REJECTED && tight(cx.peer)))),
         _ => true,
     }
 }
@@ -550,7 +556,7 @@ pub proof fn lemma_refused_on_stream_data(old: SpecH3, new: SpecH3, id: u64, dat
         assert forall|i: int| 0 <= i < o.len() implies out_refused(t, id, fin, #[trigger] o[i]) && (o[i] matches SpecOutput::ResetStream {
             code: c,
             ..
-        } ==> reset_code_ok(old, id, c)) by {
+        } ==> reset_code_ok(old, id, c)) && (o[i] matches SpecOutput::StopSending { code: c, .. } ==> stop_code_ok(old, id, c)) by {
             assert(req_out_ok(id, no_internal(ne), err, cx, o[i]));
         }
     }
