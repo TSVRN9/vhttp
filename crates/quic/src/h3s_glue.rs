@@ -895,7 +895,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
 
     /// The connection's `drop_empty`, h3's, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
     /// and `H3S_PENDING_BYTES` (charged whole).
-    pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    pub fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             crate::api::conn::conn_droppable(self.view().conn),

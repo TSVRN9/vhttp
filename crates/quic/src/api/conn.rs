@@ -731,7 +731,7 @@ pub trait ConnApi: Sized {
     ;
 
     /// Drops a connection that holds nothing to free beyond its fixed buffers, in constant time.
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             conn_droppable(self.view()),

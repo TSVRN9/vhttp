@@ -213,7 +213,7 @@ impl H3Conn {
     }
 
     /// Drops a connection that tracks no stream: its tables are empty, so only its own struct goes (QSG-R3).
-    pub(super) fn drop_empty_b(self, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn drop_empty_b(&self, Tracked(bud): Tracked<&mut Budget>)
         requires
             self.wf(),
             self.rstate@.dom().len() == 0,
@@ -225,7 +225,7 @@ impl H3Conn {
             old(bud).n() - final(bud).n() <= 1,
     {
         proof {
-            lemma_load_ok(self);
+            lemma_load_ok(*self);
         }
         // Both trees are empty (`lemma_load_ok`), so dropping the struct frees nothing past it.
         tick(Tracked(bud), 1);

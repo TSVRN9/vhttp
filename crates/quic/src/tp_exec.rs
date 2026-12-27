@@ -463,7 +463,7 @@ impl TpParser {
     }
 
     /// Frees a parser cut short.
-    pub fn drop_empty(self, Tracked(bud): Tracked<&mut Budget>)
+    pub fn drop_empty(&self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_tp_end(),
         ensures

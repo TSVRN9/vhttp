@@ -280,7 +280,7 @@ pub trait TlsApi<'a>: Sized {
     ;
 
     /// Drops the handshake in constant time: its buffers are fixed allocations, freed one call each, in any phase.
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             old(b).n() >= c_tls_drop(),

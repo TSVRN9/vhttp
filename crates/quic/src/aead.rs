@@ -32,7 +32,7 @@ pub const MAX_UDP_PAYLOAD: usize = 65535;
 
 /// One direction's packet protection keys (RFC 9001 §5.1): AEAD key, IV and header protection key.
 /// `Debug` (below, outside `verus!`) prints the field lengths only.
-#[derive(Clone, Copy)]
+/// Neither `Copy` nor `Clone`: a copy of a key is written out where it is made (`copied`).
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct PacketKeys {
     pub key: [u8; 16],
@@ -63,7 +63,6 @@ impl DeepView for PacketKeys {
 }
 
 /// The keys of one packet number space: `rx` removes protection, `tx` applies it.
-#[derive(Clone, Copy)]
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct KeyPair {
     pub rx: PacketKeys,
@@ -76,6 +75,18 @@ pub struct SpecKeyPair {
 }
 
 impl PacketKeys {
+    /// A second copy of the keys: the one way to make one (`PacketKeys` is not `Copy`), so that each is seen where it is
+    /// made and its wipe can be asked for.
+    #[ct::secret(self)]
+    pub fn copied(&self) -> (r: Self)
+        ensures
+            r == *self,
+        opens_invariants none
+        no_unwind
+    {
+        PacketKeys { key: self.key, iv: self.iv, hp: self.hp }
+    }
+
     /// Every octet zeroed (RFC 8446 §6, tr-43).
     #[ct::secret(self)]
     pub fn wipe(&mut self)
@@ -91,6 +102,17 @@ impl PacketKeys {
 }
 
 impl KeyPair {
+    /// Both directions' keys copied (`PacketKeys::copied`).
+    #[ct::secret(self)]
+    pub fn copied(&self) -> (r: Self)
+        ensures
+            r == *self,
+        opens_invariants none
+        no_unwind
+    {
+        KeyPair { rx: self.rx.copied(), tx: self.tx.copied() }
+    }
+
     /// Both directions' keys zeroed (`PacketKeys::wipe`).
     pub fn wipe(&mut self)
         ensures

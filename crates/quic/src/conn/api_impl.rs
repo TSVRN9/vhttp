@@ -424,7 +424,7 @@ impl ConnApi for Connection {
     }
 
     /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>) {
         proof {
             lemma_conn_cost_values();
             lemma_bridge_closed_retired();

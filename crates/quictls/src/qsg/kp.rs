@@ -950,7 +950,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
                 let z = PacketKeys { key: [0u8; 16], iv: [0u8; 12], hp: [0u8; 16] };
-                KeyPair { rx: z, tx: z }
+                KeyPair { rx: z.copied(), tx: z }
             },
         }
     }

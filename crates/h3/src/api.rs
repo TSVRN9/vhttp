@@ -545,7 +545,7 @@ pub trait H3Api: Sized {
     ;
 
     /// Drops an h3 that tracks no stream, in constant time (rule 7; ruling QSG-R3).
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             h3_droppable(self.view()),

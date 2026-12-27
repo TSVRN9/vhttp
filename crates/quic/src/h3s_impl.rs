@@ -211,7 +211,7 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::h3_droppable(self, Tracked(b))
     }
 
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drop_empty(self, Tracked(b))
     }
 

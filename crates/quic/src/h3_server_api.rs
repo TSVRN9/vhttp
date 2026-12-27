@@ -1079,7 +1079,7 @@ pub trait H3ServerApi: Sized {
     /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`) and whose h3
     /// tracks no stream (`h3_droppable`, ruling QSG-R3), in constant time (rule 7; ruling QSG-G6): the queue's entries
     /// are at most `H3S_PENDING_CAP` and `H3S_PENDING_BYTES`.
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             conn_droppable(self.view().conn),

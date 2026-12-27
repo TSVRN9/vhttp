@@ -317,9 +317,9 @@ impl KeyPhase {
             final(self).wf(),
             final(self).v() == rotated(old(self).v(), nn@, now, pto),
     {
-        self.prev_rx = Some(self.cur.rx);
-        self.cur = self.next;
-        self.next = *nn;
+        self.prev_rx = Some(self.cur.rx.copied());
+        self.cur = self.next.copied();
+        self.next = nn.copied();
         self.phase = !self.phase;
         self.prev_until = pto3(now, pto);
         self.first_tx = None;

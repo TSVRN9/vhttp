@@ -585,14 +585,17 @@ pub trait QuicServerApi<'a>: Sized {
 
     /// What is left drops in O(1): nothing is backlogged, and the connection is `conn_droppable` (Closed, retired, its
     /// collections empty), so the drop frees only the fixed buffers (rule 7).
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    /// The caller drops the value where it lies afterwards: the key slots and secrets are zeroed there first, not in a
+    /// moved copy (row sc-wipe-slots).
+    fn drop_empty(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
-            self.wf(),
-            !self.view().v_has_backlog_spec(),
-            conn_droppable(self.view().v_conn_spec()),
-            old(b).n() >= x_qs_call(self.mem_len()),
+            old(self).wf(),
+            !old(self).view().v_has_backlog_spec(),
+            conn_droppable(old(self).view().v_conn_spec()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
-            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            crate::api_spec::qs_view::qs_forgotten(final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
             Self::capped() ==> final(b).asked() <= old(b).asked(),
     ;
 

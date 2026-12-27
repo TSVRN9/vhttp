@@ -1193,6 +1193,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             slot_droppable(qs.last()),
         ensures
             c < MAX_CONNS,
+            c < o.slots@.len(),
+            o.slots@[c as int] is None,
             o.route.wf(),
             o.route.view() == ts.last(),
             o.timers.wf() && o.timers.cap() == MAX_CONNS,
@@ -1236,10 +1238,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// The backlog unit's drop of slot `c`, droppable (N3): its table entries, its timer, its slot freed, and its
-    /// connection dropped (`drop_empty`).
+    /// connection dropped (`drop_empty`). The keys are zeroed first, the connection so wiped is written whole into its
+    /// slot, over whatever copy of it lay there, and is dropped there, where the `Drop`s of its key phase and reset key
+    /// run on those octets (row sc-wipe-slots).
     fn drop_slot(&mut self, c: usize, g: SlotG<S>, Ghost(base0): Ghost<SpecServer>, Tracked(b): Tracked<&mut Budget>)
         requires
             c < MAX_CONNS,
+            c < old(self).slots@.len(),
+            old(self).slots@[c as int] is None,
             old(self).route.wf(),
             old(self).timers.wf() && old(self).timers.cap() == MAX_CONNS,
             old(self).free.wf() && old(self).free.cap() == MAX_CONNS,
@@ -1300,8 +1306,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         if g.hshake {
             self.hs = self.hs - 1;
         }
-        let SlotG { q, .. } = g;
-        q.drop_empty(Tracked(b));
+        let mut g = g;
+        g.q.drop_empty(Tracked(b));
+        self.set_slot(c, Some(g), Tracked(b));
+        self.set_slot(c, None, Tracked(b));
+        proof {
+            assert(self.slots@ =~= old(self).slots@);
+        }
     }
 
     pub open spec fn view_spec(&self) -> SpecServer {

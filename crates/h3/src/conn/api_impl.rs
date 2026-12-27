@@ -268,9 +268,9 @@ impl H3Api for H3Conn {
         self.is_droppable_b(Tracked(b))
     }
 
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>) {
         proof {
-            lemma_view_eq(self);
+            lemma_view_eq(*self);
             lemma_h3_cost_values();
         }
         self.drop_empty_b(Tracked(b));

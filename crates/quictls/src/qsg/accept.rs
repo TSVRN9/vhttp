@@ -809,7 +809,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
+        // the connection's copy of the Initial pair; the other two slots are empty (`first_keys`)
+        let theirs = [match &keys[0] { Some(k) => Some(k.copied()), None => None }, None, None];
+        proof {
+            assert(theirs.deep_view() =~= keys.deep_view());
+        }
+        let (q, ev) = Self::start_tls(cfg, s, theirs, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
         (Some(q), ev)

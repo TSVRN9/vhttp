@@ -112,7 +112,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
         QuicServerG::<'a, C, T, H, S>::retire(self, Tracked(b))
     }
 
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    fn drop_empty(&mut self, Tracked(b): Tracked<&mut Budget>) {
         QuicServerG::<'a, C, T, H, S>::drop_empty(self, Tracked(b))
     }
 

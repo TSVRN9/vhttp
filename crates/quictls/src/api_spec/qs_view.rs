@@ -73,6 +73,12 @@ pub struct SpecQuicServer {
     pub failed_lh: nat,
 }
 
+/// No packet key and no 1-RTT secret is held (`drop_empty`; RFC 8446 §6, tr-43).
+pub open spec fn qs_forgotten(v: SpecQuicServer) -> bool {
+    &&& forall|i: int| 0 <= i < v.keys.len() ==> (#[trigger] v.keys[i]) is None
+    &&& v.sec is None
+}
+
 /// `quictls::server::Rand`'s view: `conn` for the pipeline, `refeed` for the refeed, `complete` for
 /// `on_handshake_complete`, `tls` for `on_crypto`.
 pub struct SpecRand {

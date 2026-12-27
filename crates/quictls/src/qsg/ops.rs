@@ -1447,14 +1447,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 
     /// The glue's own `drop_empty` (its connection and h3 hold nothing to free), TLS's (`c_tls_drop`, a constant), then
     /// the stash, charged by the bytes it may hold (one UDP payload), as the glue charges its queue (ruling QSG-R4).
-    pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    pub fn drop_empty(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
-            self.wf(),
-            !self.view().v_has_backlog_spec(),
-            quic::api::conn::conn_droppable(self.view().v_conn_spec()),
-            old(b).n() >= x_qs_call(self.mem_len()),
+            old(self).wf(),
+            !old(self).view().v_has_backlog_spec(),
+            quic::api::conn::conn_droppable(old(self).view().v_conn_spec()),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
         ensures
-            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+            crate::api_spec::qs_view::qs_forgotten(final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
             final(b).asked() <= old(b).asked(),
     {
         proof {
@@ -1463,15 +1464,20 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::h3_server_api::lemma_h3s_cost_values();
             tls::api::lemma_tls_cost_values();
         }
-        // The packet keys and 1-RTT secrets go zeroed (RFC 8446 §6, tr-43); the key phase zeroes its own (`KeyPhase`'s Drop).
-        let mut g = self;
-        forget_pair(&mut g.keys[0]);
-        forget_pair(&mut g.keys[1]);
-        forget_pair(&mut g.keys[2]);
-        forget_sec(&mut g.sec);
-        let QuicServerG { s, tls, .. } = g;
-        s.drop_empty(Tracked(b));
-        tls.drop_empty(Tracked(b));
+        // The packet keys and 1-RTT secrets go zeroed where they lie (RFC 8446 §6, tr-43); the key phase, the reset key
+        // and the rest wipe themselves (their `Drop`s) when the caller drops the value in place.
+        self.s.drop_empty(Tracked(b));
+        self.tls.drop_empty(Tracked(b));
+        forget_pair(&mut self.keys[0]);
+        forget_pair(&mut self.keys[1]);
+        forget_pair(&mut self.keys[2]);
+        forget_sec(&mut self.sec);
+        proof {
+            assert(self.view().keys =~= self.keys.deep_view());
+            assert(self.keys.deep_view()[0] == self.keys@[0].deep_view());
+            assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+        }
         // The stash (one UDP payload) drops at the end of this fn.
         tick(Tracked(b), quic::aead::MAX_UDP_PAYLOAD as u64 + 1);
     }

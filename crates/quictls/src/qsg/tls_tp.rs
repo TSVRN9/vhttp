@@ -308,7 +308,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
     }
 
     /// TLS's `drop_empty`, and the frees of a parser cut short and of the parameters.
-    pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+    pub fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             old(b).n() >= c_tls_drop() + 2 * c_tp_end(),

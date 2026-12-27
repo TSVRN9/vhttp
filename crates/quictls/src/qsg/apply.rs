@@ -676,7 +676,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             Level::Initial => {},
             Level::Handshake => {
                 self.to_handshake(Tracked(b));
-                self.keys[1] = Some(*kp);
+                self.keys[1] = Some(kp.copied());
             },
             // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
             Level::OneRtt => self.install_1rtt(kp, client, server, Tracked(b)),
@@ -722,9 +722,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ghost v0 = self.view();
         let (mut sn, mut next) = derive_next(client, server, kp, Tracked(b));
-        self.keys[2] = Some(*kp);
+        self.keys[2] = Some(kp.copied());
         self.sec = Some(sn);
-        self.kp = Some(<KeyPhase as KeyPhaseApi>::new(*kp, next));
+        self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp.copied(), next.copied()));
         wipe32(&mut sn.0);
         wipe32(&mut sn.1);
         next.wipe();

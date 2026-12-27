@@ -160,7 +160,7 @@ pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tra
     hide(rfc_open_datagram_kp);
     hide(rfc_open_datagram);
     let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
-    let nn = KeyPair { rx: z, tx: z };
+    let nn = KeyPair { rx: z.copied(), tx: z };
     let gk = gate_keys(&lend_keys(keys), false);
     let largest: [Option<u64>; 3] = [None, None, None];
     let mut kp: Option<KeyPhase> = None;

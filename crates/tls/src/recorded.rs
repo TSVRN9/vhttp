@@ -95,7 +95,7 @@ impl<'a> TlsApi<'a> for TlsServer<'a> {
         self.hs.tp_held()
     }
 
-    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    fn drop_empty(&self, Tracked(b): Tracked<&mut Budget>) {
         proof {
             lemma_tls_cost_values();
         }
