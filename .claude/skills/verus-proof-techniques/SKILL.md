@@ -664,3 +664,8 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
 - **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
 - **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.
+
+**A duty lifted at a wait (`shell::rest_echo`, 2026-12-27).** Three facts meet there: what the waiting slot's poll left, what the run says of
+the client's one path, and what room the acts leave. One body that called for all three ran out three times over as splits moved the cost;
+it passed with one lemma for each source and the premises handed between them under one opaque name (`may_answer`: handshake, table, window).
+`reveal` it only where a fact is made and where the last step reads it. Verus refuses a `hide` inside a `match` arm.
