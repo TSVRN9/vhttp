@@ -2279,6 +2279,8 @@ impl Connection {
             forall|r: PathId| #[trigger] final(self).paths.fresh_id(r) == old(self).paths.fresh_id(r),
             final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
+            final(self).now == old(self).now,
+            final(self).peer_tp == old(self).peer_tp,
             final(self).issued_g == old(self).issued_g,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
@@ -2609,8 +2611,8 @@ impl Connection {
     //
     /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
-    /// validation of it is underway or done; the old one always, but for a challenge drawn and not sent yet, which goes in
-    /// place of a new one.
+    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent and
+    /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
     #[verifier::spinoff_prover]
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
@@ -2618,8 +2620,12 @@ impl Connection {
             old(self).chal_used <= 2,
             old(self).paths.has(before),
             old(self).paths.active_spec() != before,
+            now == old(self).now,
         ensures
             final(self).asked(before),
+            // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
+            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
+                ==> final(self).paths.path(before) == old(self).paths.path(before),
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2655,8 +2661,14 @@ impl Connection {
             assert(s1.paths.has(before));
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
         }
-        let owed = self.paths.challenge_owed(before);
-        self.ask_if(!owed, before, now, rand);
+        let pto = self.pto();
+        proof {
+            Connection::lemma_asks_open(s0, s1, now, rand@);
+            assert(s1.paths.path(before) == s0.paths.path(before));
+            assert(pto == s0.pto_spec());
+        }
+        let waits = self.paths.challenge_waits(before, self.now, pto);
+        self.ask_if(!waits, before, now, rand);
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
@@ -2679,6 +2691,8 @@ impl Connection {
         &&& forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r)
         &&& c.rs == o.rs
         &&& c.lc == o.lc
+        &&& c.now == o.now
+        &&& c.peer_tp == o.peer_tp
         &&& c.issued_g == o.issued_g
         &&& Connection::rs_kept(o, c)
         &&& c.streams == o.streams
@@ -2704,6 +2718,8 @@ impl Connection {
             forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r),
             c.rs == o.rs,
             c.lc == o.lc,
+            c.now == o.now,
+            c.peer_tp == o.peer_tp,
             c.issued_g == o.issued_g,
             Connection::rs_kept(o, c),
             c.streams == o.streams,
@@ -2774,10 +2790,10 @@ impl Connection {
         crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
     }
 
-    /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed, and the active path's validation is
-    /// underway or done.
+    /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed or out, and the active path's validation
+    /// is underway or done.
     pub(super) open(super) spec fn asked(&self, before: PathId) -> bool {
-        crate::api_spec::conn_paths::paths_asked(self.paths, before)
+        crate::api_spec::conn_paths::paths_asked(self.paths, before, self.now, self.pto_spec())
     }
 
     /// A datagram's step from `o` that moved the connection, left open, left both paths asked.

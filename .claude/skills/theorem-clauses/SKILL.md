@@ -294,3 +294,6 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **From a view of the run to a whole life at its clock read**: `turn_lives::lemma_slot_ticks` gives the acts until then in the final lives, and `blind::lemma_same_at` of the `Tick`'s place gives those of the lives
   with recovery's acts. No induction.
 - A new `mod` line in lib.rs inserted above a module takes that module's `#[cfg(verus_keep_ghost)]`: `cargo check` then fails in the module below.
+## From cl-earlier
+- **Before you make the server send less (none while one is out), find the duties that are judged later than the server decides.** `owes_left` asks at the wait whether a challenge is out; the server asked at the move. One that expires in
+  between is owed and never sent (row mm-left-outlived), though no proof fails: the duty over those lives is not proved yet.
