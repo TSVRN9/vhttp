@@ -72,6 +72,25 @@ pub proof fn lemma_proven_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, x: Addr)
     assert(proves_at(h, b, n, x));
 }
 
+/// ... the one that act `i` sent.
+pub proof fn lemma_out_grows(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, i: int, d: Seq<u8>, x: Addr)
+    requires
+        a.is_prefix_of(b),
+        out_at(h, a, i, d, x),
+        forall|n: int| a.len() <= n < b.len() ==> !ends_wait(#[trigger] b[n], x),
+        (exists|n: int| a.len() <= n < b.len() && answered_by(#[trigger] b[n], d)) ==> asks_else(h, b, d, x),
+    ensures
+        out_at(h, b, i, d, x),
+{
+    lemma_open_more(h, a, b, i, d, x);
+    assert forall|m: int| i < m < b.len() implies !ends_wait(#[trigger] b[m], x) by {
+        if m < a.len() {
+            assert(b.take(a.len() as int)[m] == b[m]);
+            assert(a[m] == b[m]);
+        }
+    }
+}
+
 /// It is out still after acts that give up no wait there, and open no answer.
 pub proof fn lemma_waiting_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, x: Addr)
     requires
@@ -345,7 +364,7 @@ proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) ->
 }
 
 /// Packet `k` of the log, one the unit brought, is that of an act it put in.
-proof fn lemma_logged_act(b: Seq<Act>, g: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt>, k: int) -> (n: int)
+pub proof fn lemma_logged_act(b: Seq<Act>, g: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt>, k: int) -> (n: int)
     requires
         b.is_prefix_of(g),
         plains(b) == l.map_values(|x: RxPkt| x.p),
@@ -391,7 +410,7 @@ proof fn lemma_logged_act(b: Seq<Act>, g: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt
 }
 
 /// The acts' packets are the log's, before and after: an act of the unit that opens an answer has it in the log.
-proof fn lemma_act_logged(b: Seq<Act>, g: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt>, n: int) -> (k: int)
+pub proof fn lemma_act_logged(b: Seq<Act>, g: Seq<Act>, l: Seq<RxPkt>, l2: Seq<RxPkt>, n: int) -> (k: int)
     requires
         b.is_prefix_of(g),
         plains(b) == l.map_values(|x: RxPkt| x.p),
@@ -504,7 +523,7 @@ proof fn lemma_fed_waits(h: Seq<Ev>, f: Fed, p: PathId, d: [u8; 8])
 }
 
 /// What waits at `y` went to another address than `x`.
-proof fn lemma_waiting_else(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, d: Seq<u8>, x: Addr, y: Addr)
+pub proof fn lemma_waiting_else(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, d: Seq<u8>, x: Addr, y: Addr)
     requires
         b.is_prefix_of(g),
         waiting(h, b, d, y),

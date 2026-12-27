@@ -193,6 +193,38 @@ pub open spec fn restarts(t: Seq<AmpEv>, n: int) -> bool {
     t[n] is Started && val_run(t.take(n)).challenge is Some && !val_run(t.take(n)).owed
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+//# to at least the smallest allowed maximum datagram size of 1200 bytes,
+//# unless the anti-amplification limit for the path does not permit
+//# sending a datagram of this size.
+/// After the first `n` events of `t` the path is validated, and none said yet that it carries 1200 bytes.
+pub open spec fn size_open(t: Seq<AmpEv>, n: int) -> bool {
+    val_run(t.take(n)).state is Validated && !val_run(t.take(n)).mtu_ok
+}
+
+/// From `a` to `b` a validation began only as the connection `moved`, or to find whether the path carries 1200 bytes.
+pub open spec fn starts_by(a: Paths, b: Paths, moved: bool) -> bool {
+    forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] tr(b, q)[n] is Started ==> moved || size_open(tr(b, q), n)
+}
+
+pub proof fn lemma_starts_trans(a: Paths, b: Paths, c: Paths, m1: bool, m2: bool)
+    requires
+        starts_by(a, b, m1),
+        starts_by(b, c, m2),
+        forall|q: PathId| tr_grew(tr(b, q), #[trigger] tr(c, q)),
+    ensures
+        starts_by(a, c, m1 || m2),
+{
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] tr(c, q)[n] is Started implies m1 || m2 || size_open(tr(c, q), n) by {
+        assert(tr_grew(tr(b, q), tr(c, q)));
+        if n < tr(b, q).len() {
+            assert(tr(b, q)[n] is Started);
+            assert(tr(b, q).take(n) =~= tr(c, q).take(n));
+        }
+    }
+}
+
 /// Nothing happened to any path.
 #[verifier::opaque]
 pub open spec fn tr_same(a: Paths, b: Paths) -> bool {
@@ -278,11 +310,6 @@ pub enum PathWhy {
     Moved(crate::datagram::PathId),
 }
 
-/// The reason for a new validation of `q`: a packet, or, where the answer to a challenge is waited for, that the connection left it.
-pub open spec fn why_asked(a: Paths, q: PathId) -> PathWhy {
-    if timed(a.path(q)) { PathWhy::Moved(q) } else { PathWhy::Packet }
-}
-
 /// Event `e` of a step at `now`, for the reason `w`.
 pub open spec fn why_ok(w: PathWhy, e: AmpEv, now: u64, rand: Seq<u8>) -> bool {
     match e {
@@ -300,6 +327,7 @@ pub open spec fn paths_step(a: Paths, b: Paths, w: PathWhy, now: u64, rand: Seq<
     &&& forall|q: PathId| tr_grew(tr(a, q), #[trigger] tr(b, q))
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() ==> why_ok(w, #[trigger] tr(b, q)[n], now, rand)
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) ==> w == PathWhy::Moved(q)
+    &&& starts_by(a, b, w is Moved)
     &&& hist_ran(a, b)
 }
 
@@ -340,6 +368,7 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
         a.wf(),
         hist_by(a, b, id, e),
         e is Started && timed(a.path(id)) ==> w == PathWhy::Moved(id),
+        e is Started ==> w is Moved || a.path(id).state is Validated && !a.path(id).mtu_ok,
     ensures
         paths_step(a, b, w, now, rand),
 {
@@ -352,6 +381,13 @@ pub proof fn lemma_step_one(a: Paths, b: Paths, id: PathId, e: AmpEv, w: PathWhy
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) implies w == PathWhy::Moved(q) by {
         assert(q == id && n == tr(a, id).len());
         lemma_restarts(a, tr(b, id), id, e);
+    }
+    if e is Started && !(w is Moved) {
+        let t = tr(b, id);
+        assert(t.take(t.len() - 1) =~= tr(a, id));
+        assert(crate::path::path_ok(a.path(id)));
+        reveal(path_ran);
+        assert(super::path_run::val_of(a.path(id)).mtu_ok == a.path(id).mtu_ok);
     }
 }
 
@@ -396,6 +432,7 @@ pub proof fn lemma_step_trans(a: Paths, b: Paths, c: Paths, w1: PathWhy, w2: Pat
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] restarts(tr(c, q), n) implies w == PathWhy::Moved(q) by {
         lemma_restarts_cut(tr(b, q), tr(c, q), n);
     }
+    lemma_starts_trans(a, b, c, w1 is Moved, w2 is Moved);
     lemma_hist_trans(a, b, c);
     assert forall|q: PathId| #[trigger] c.ever(q) == a.ever(q) by {
         assert(b.ever(q) == a.ever(q));
@@ -469,8 +506,10 @@ pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, 
     }
     // RFC 9000 §8.2.4: a challenge that waits for its answer is abandoned on the path `asked` alone
     &&& forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] restarts(tr(b, q), n) ==> asked == Some(q)
+    &&& starts_by(a, b, asked is Some)
     &&& hist_ran(a, b)
 }
+
 
 /// The path that a step for `w` validates anew though a challenge is out there.
 pub open spec fn asked_by(w: PathWhy) -> Option<PathId> {
@@ -640,6 +679,7 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
         paths_heard(a, c, e1 + e2, hs, cx, first, asked),
 {
     reveal(paths_heard);
+    lemma_starts_trans(a, b, c, false, asked is Some);
     let e = e1 + e2;
     crate::conn::lemma_contains_cat(e1, e2);
     lemma_ev_chals_cat(e1, e2, cx.packets);
@@ -714,6 +754,7 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
     }
     lemma_hist_one(b, c, id, e);
     lemma_hist_trans(a, b, c);
+    lemma_starts_trans(a, b, c, asked is Some, false);
     assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(c, q).len() && #[trigger] restarts(tr(c, q), n) implies asked == Some(q) by {
         lemma_restarts_cut(tr(b, q), tr(c, q), n);
     }

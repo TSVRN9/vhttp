@@ -14,6 +14,11 @@ pub open spec fn out_after(t: Seq<AmpEv>, c: ([u8; 8], u64, bool)) -> bool {
     val_run(t).challenge == Some(c) && !val_run(t).owed
 }
 
+/// A path with the history `t` is validated, and carried 1200 bytes.
+pub open spec fn full_tr(t: Seq<AmpEv>) -> bool {
+    val_run(t).state is Validated && val_run(t).mtu_ok
+}
+
 /// Event `e` ends the wait for the answer to `d`: the answer, or the timer.
 pub open spec fn ends_out(e: AmpEv, d: [u8; 8]) -> bool {
     e == AmpEv::Answered(d) || e is Expired

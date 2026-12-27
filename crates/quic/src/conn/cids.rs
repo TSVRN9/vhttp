@@ -1967,7 +1967,7 @@ impl Connection {
                 assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
             }
             if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
-                self.challenge_path(q, now, rand);
+                self.challenge_path(q, now, rand, Ghost(crate::api_spec::path_heard::PathWhy::Packet));
                 proof { Connection::lemma_n9_trans(s0, s1, *self, rand@); }
             } else {
                 proof { crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
@@ -2250,12 +2250,15 @@ impl Connection {
         Some(c)
     }
 
-    /// Starts a challenge on `q` from the next slice of `rand`, if one is left.
+    /// Starts a challenge on `q` for the reason `why` from the next slice of `rand`, if one is left.
     #[verifier::spinoff_prover]
-    pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN])
+    pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN], Ghost(why): Ghost<crate::api_spec::path_heard::PathWhy>)
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            why is Moved || why is Packet && old(self).paths.path(q).state is Validated && !old(self).paths.path(q).mtu_ok,
+            // the wait for an answer is given up on the path that the connection left alone
+            timed(old(self).paths.path(q)) ==> why == crate::api_spec::path_heard::PathWhy::Moved(q),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2286,7 +2289,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: at most validations started, each with fresh random data.
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, why, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -2302,10 +2305,10 @@ impl Connection {
                 self.lemma_dcids_same(s0, q);
                 let i = old(self).chal_used as int;
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
-                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@);
+                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, why, now, rand@);
             }
         } else {
-            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::why_asked(old(self).paths, q), now, rand@); }
+            proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, why, now, rand@); }
         }
     }
 
@@ -2361,7 +2364,7 @@ impl Connection {
             // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
             proof { reveal(parts::wf_parts); }
             if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
-                self.challenge_path(path, now, rand);
+                self.challenge_path(path, now, rand, Ghost(crate::api_spec::path_heard::PathWhy::Packet));
             } else {
                 proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
             }
@@ -2421,7 +2424,7 @@ impl Connection {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         // Two of the turn's four challenge slices stay for `ask_moved`.
         if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
-            self.challenge_path(path, now, rand);
+            self.challenge_path(path, now, rand, Ghost(crate::api_spec::path_heard::PathWhy::Packet));
         } else {
             proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
         }
@@ -2649,9 +2652,9 @@ impl Connection {
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
-            self.challenge_path(path, now, rand);
+            self.challenge_path(path, now, rand, Ghost(crate::api_spec::path_heard::PathWhy::Moved(before)));
         } else {
-            proof { self.lemma_calm_same(now, rand@); }
+            proof { self.lemma_calm_same(now, rand@, crate::api_spec::path_heard::PathWhy::Moved(before)); }
         }
         let ghost s1 = *self;
         proof {
@@ -2659,9 +2662,9 @@ impl Connection {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
         }
         if !self.paths.challenge_owed(before) {
-            self.challenge_path(before, now, rand);
+            self.challenge_path(before, now, rand, Ghost(crate::api_spec::path_heard::PathWhy::Moved(before)));
         } else {
-            proof { self.lemma_calm_same(now, rand@); }
+            proof { self.lemma_calm_same(now, rand@, crate::api_spec::path_heard::PathWhy::Moved(before)); }
         }
         proof {
             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
@@ -2671,13 +2674,13 @@ impl Connection {
             Connection::lemma_n9_trans(s0, s1, *self, rand@);
             Connection::lemma_calm_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
-            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::why_asked(s1.paths, before), crate::api_spec::path_heard::PathWhy::Moved(before), now, rand@);
+            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Moved(before), crate::api_spec::path_heard::PathWhy::Moved(before), crate::api_spec::path_heard::PathWhy::Moved(before), now, rand@);
         }
     }
 
     /// `challenge_path`'s relations where nothing is asked.
     #[verifier::spinoff_prover]
-    proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
+    proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>, w: crate::api_spec::path_heard::PathWhy)
         ensures
             crate::api_spec::conn_paths::paths_stand(self.paths, self.paths),
             Connection::rx_calm(*self, *self),
@@ -2685,10 +2688,10 @@ impl Connection {
             self.amp_grew(*self),
             self.frames_kept(*self),
             Connection::rs_kept(*self, *self),
-            crate::api_spec::path_heard::paths_step(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand),
+            crate::api_spec::path_heard::paths_step(self.paths, self.paths, w, now, rand),
     {
         self.lemma_grew_same(*self);
-        crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
+        crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, w, now, rand);
     }
 
     /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed, and the active path's validation is

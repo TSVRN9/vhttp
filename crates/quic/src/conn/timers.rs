@@ -822,16 +822,14 @@ impl Connection {
             c.amp_grew(o),
             c.hs_path == o.hs_path,
         ensures
-            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+            o.paths.full_at(o.hs_path) ==> c.paths.full_at(c.hs_path),
     {
         reveal(parts::wf_parts);
         o.paths.lemma_wf();
         c.paths.lemma_wf();
         let q = o.hs_path;
         assert(o.paths.has(q) && c.paths.has(q));
-        if o.paths.state_spec(q) is Validated {
-            crate::amp::lemma_valid_grew(o.paths.amp_trace(q), c.paths.amp_trace(q));
-        }
+        Connection::lemma_full_grew(o.paths, c.paths, q);
     }
 
     pub(super) proof fn lemma_proved_step(o: Connection, c: Connection)
@@ -841,7 +839,7 @@ impl Connection {
             c.paths.ids() == o.paths.ids(),
             c.hs_path == o.hs_path,
         ensures
-            o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(c.hs_path) is Validated,
+            o.paths.full_at(o.hs_path) ==> c.paths.full_at(c.hs_path),
     {
         reveal(crate::api_spec::path_heard::paths_step);
         assert forall|q: PathId| #[trigger] o.paths.has(q) implies c.paths.has(q) && crate::api_spec::path_heard::tr_grew(

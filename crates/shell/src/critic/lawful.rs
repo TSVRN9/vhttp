@@ -376,7 +376,7 @@ proof fn lemma_path_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: A
 {
     assert(a.len() > 0 && !(a.last() is Gone)) by {
         reveal(path_ok);
-        reveal(left_stranded);
+        reveal(may_leave);
     }
 }
 
@@ -385,7 +385,7 @@ pub proof fn lemma_moves_to_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         a.len() > 1 && a.last() is Opened,
         current_path(h, cfg, l, a) == x && current_path(h, cfg, l, a.drop_last()) == to && to != x,
-        validated(h, a, x) && !carried_full(h, a, x) && small_at(h, a, n, x),
+        validated(h, a, x) && !carried_sure(h, a, x) && small_at(h, a, n, x),
     ensures
         act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -415,6 +415,7 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         }
     }
     lemma_not_stranded(h, a);
+    reveal(may_leave);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
@@ -439,6 +440,7 @@ pub proof fn lemma_goes_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
     lemma_not_stranded(h, a);
+    reveal(may_leave);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
@@ -451,9 +453,12 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         0 <= i < a.len(),
         a[i] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x,
+        forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x }),
     ensures
-        !too_small(h, a, x),
+        !too_small(h, a, x) && !small_sure(h, a, x),
 {
+    assert(proves_sure(h, a, i, x));
+    assert(carried_sure(h, a, x));
     assert(carried_full(h, a, x));
 }
 
@@ -465,6 +470,7 @@ pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
     lemma_not_stranded(h, a);
+    reveal(may_leave);
     reveal(path_ok);
     lemma_path_must(h, cfg, l, a, to);
 }
@@ -478,7 +484,7 @@ pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
 /// (RFC 9000 §8.2.4 asks for no moment), or one act before it ran, was refused.
 pub proof fn lemma_goes_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        left_stranded(h, a),
+        may_leave(h, a),
         back_to(h, a, to) && to != on_path(h, a),
     ensures
         act_ok(h, cfg, l, a, Act::Path { to }),
@@ -486,6 +492,26 @@ pub proof fn lemma_goes_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 {
     reveal(path_ok);
     lemma_path_may(h, cfg, l, a, to);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A path validation might be abandoned for other reasons besides
+//# failure.  Primarily, this happens if a connection migration to a new
+//# path is initiated while a path validation on the old path is in
+//# progress.
+/// What the clause refused and must not: the connection moved away from `x` by act `m`, while the challenge that act `i` had sent there was
+/// out. The server may have given that validation up for a new one (§9.3.3), and passed over the answer, act `n`; so no server is held to
+/// have it.
+pub proof fn lemma_left_unanswered_rejects(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, d: Seq<u8>, x: Addr, m: int)
+    requires
+        0 <= i < m < n <= a.len(),
+        moves_off(h, a, m, x),
+    ensures
+        !sure_answer(h, a, n, i, d, x),
+{
+    let b = a.take(n);
+    assert(b.take(m) =~= a.take(m) && b.take(m + 1) =~= a.take(m + 1));
+    assert(moves_off(h, b, m, x));
 }
 
 /// The clock moves no connection.
@@ -512,7 +538,7 @@ pub proof fn lemma_stays_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_back_too_far_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, z: Addr, m: int)
     requires
         a.len() > 0 && a.last() is Lapsed,
-        proves_at(h, a, m, z) && usable_at(h, a, z) && z != to,
+        proves_sure(h, a, m, z) && usable_sure(h, a, z) && z != to,
         forall|n: int| #[trigger] proves_at(h, a, n, to) ==> n < m,
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),

@@ -126,6 +126,14 @@ pub open spec fn conn_paths_fresh(old: SpecConn, new: SpecConn) -> bool {
 //# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
+/// The handshake's path (RFC 9000 §8.1, §9): the only one until the handshake is complete, then without Handshake keys; and once a Handshake
+/// packet was processed it is validated, and carried 1200 bytes.
+pub open spec fn hs_alone(v: SpecConn) -> bool {
+    &&& !v.live.complete ==> forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> q == v.hs.hs_path
+    &&& v.live.complete ==> !v.live.live_h
+    &&& v.spaces.recv_h.received_pns() == Set::<u64>::empty() || super::path_out::full_tr(super::path_heard::tr(v.paths.paths, v.hs.hs_path))
+}
+
 /// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.
 pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
     &&& c.has(before) && c.path(before).owed && c.path(before).challenge is Some
@@ -138,6 +146,7 @@ pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
 /// A datagram that moved the connection to another path, and left it open, left both paths asked; and none moves it before the handshake is
 /// complete.
 pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
+    &&& hs_alone(old) && hs_alone(new)
     &&& !new.live.complete ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
     &&& old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
         ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())

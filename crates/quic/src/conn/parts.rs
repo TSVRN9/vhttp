@@ -212,7 +212,7 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 /// `Validated` is absorbing. RFC 9000 §8.1: a Handshake packet processed (`seen`) validated the address of the handshake's path.
 #[verifier::opaque]
 pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths, seen: bool, hs_path: PathId) -> bool {
-    &&& seen ==> paths.state_spec(hs_path) is Validated
+    &&& seen ==> paths.full_at(hs_path)
     &&& forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
         ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }

@@ -121,7 +121,7 @@ impl Connection {
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
         &&& c.recv_1.received_pns() == o.recv_1.received_pns()
-        &&& o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(o.hs_path) is Validated
+        &&& o.paths.full_at(o.hs_path) ==> c.paths.full_at(o.hs_path)
         // Nor does it bring back a connection that ended.
         &&& c.lc.phase_spec() is Open || c.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }

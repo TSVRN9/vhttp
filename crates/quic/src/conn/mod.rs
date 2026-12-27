@@ -1488,6 +1488,7 @@ impl Connection {
             o.wf_epoch(),
             forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
+            o.paths.full_at(o.hs_path) ==> c.paths.full_at(o.hs_path),
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
             c.hs_path == o.hs_path,
             c.recv_h.received_pns() == o.recv_h.received_pns(),
@@ -2224,7 +2225,7 @@ impl Connection {
 
     /// RFC 9000 §8.1: once a Handshake packet is processed the handshake's path is validated, and it stays so.
     closed spec fn hs_proved(&self) -> bool {
-        self.recv_h.received_pns() == Set::<u64>::empty() || self.paths.state_spec(self.hs_path) is Validated
+        self.recv_h.received_pns() == Set::<u64>::empty() || self.paths.full_at(self.hs_path)
     }
 
     /// An open or closing connection whose handshake is not complete has its Handshake space, and, open, its Initial space until a

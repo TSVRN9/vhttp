@@ -86,6 +86,53 @@ proof fn lemma_long_frames(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair
     }
 }
 
+/// ... nor a PATH_RESPONSE (RFC 9000 §12.4, Table 3): only a 1-RTT packet may have one.
+#[verifier::spinoff_prover]
+proof fn lemma_long_answer(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>, p: SpecPlain)
+    requires
+        unprotected_at(d, off, k, key, lg) matches Ok((Some(q), _)) && q == p,
+        !(p.kind is OneRtt),
+    ensures
+        forall|i: int| 0 <= i < p.frames.len() ==> !(#[trigger] p.frames[i] is PathResponse),
+{
+    hide(rfc_unprotect);
+    lemma_opened_frames(
+        d.skip(off as int),
+        Seq::new(3, |i: int| if i == space_idx(k) { Some(key) } else { None }),
+        Seq::new(3, |i: int| lg),
+        p,
+    );
+    assert forall|i: int| 0 <= i < p.frames.len() implies !(#[trigger] p.frames[i] is PathResponse) by {
+        assert(frame_permitted(spec_frame_type(p.frames[i]), p.kind));
+    }
+}
+
+/// Every packet of a lawful log is so.
+#[verifier::spinoff_prover]
+pub proof fn lemma_log_answers(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
+    requires
+        0 <= n < log.len(),
+        acts_ok(cfg, tp, log),
+        log[n] matches TlsCall::Got { p, .. } && !(p.kind is OneRtt),
+    ensures
+        forall|i: int| 0 <= i < log[n]->Got_p.frames.len() ==> !(#[trigger] log[n]->Got_p.frames[i] is PathResponse),
+{
+    hide(tls_fold);
+    hide(unprotected_at);
+    let a = log.take(n);
+    if let TlsCall::Got { d, off, gen, seen, p } = log[n] {
+        assert(got_ok(cfg, tp, a, d, off, gen, seen, p)) by {
+            reveal(acts_ok);
+            assert(may_follow(cfg, tp, log.take(n), log[n]));
+        }
+        reveal(got_ok);
+        let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && (removed(a, d, off, seen, p.kind, key) matches Ok(
+            (Some(q), _),
+        ) && q == p);
+        lemma_long_answer(d, off, p.kind, key, largest_got(a.take(seen as int), p.kind), p);
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_undone_frames(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
     requires

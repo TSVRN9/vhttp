@@ -24,6 +24,8 @@ use quic::api_spec::conn_fed::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_paths::conn_paths;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::path_left::{lemma_unexpired_same, lemma_unexpired_trans, unexpired};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[allow(unused_imports)]
 use quic::api_spec::conn_view::SpecConn;
@@ -59,9 +61,19 @@ pub open spec fn feds_on(a: SpecQuicServer, b: SpecQuicServer, path: Option<Path
     conn_fed(a.h3s.conn, b.h3s.conn, path, n)
 }
 
-/// The connection sends on the path it did.
+/// The connection sends on the path it did, and gave up no validation for want of an answer.
 pub open spec fn unmoved(a: SpecConn, b: SpecConn) -> bool {
-    b.paths.paths.active_spec() == a.paths.paths.active_spec()
+    b.paths.paths.active_spec() == a.paths.paths.active_spec() && unexpired(a.paths.paths, b.paths.paths)
+}
+
+/// `unmoved` of the same paths.
+proof fn lemma_unmoved(a: SpecConn, b: SpecConn)
+    requires
+        b.paths.paths == a.paths.paths,
+    ensures
+        unmoved(a, b),
+{
+    lemma_unexpired_same(a.paths.paths, b.paths.paths);
 }
 
 /// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
@@ -82,6 +94,7 @@ pub(super) proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: 
         lemma_fed_kept(m.conn, n.h3s.conn, None, 0);
         lemma_fed_trans(o.h3s.conn, m.conn, n.h3s.conn, None, 0, 0);
     }
+    lemma_unmoved(o.h3s.conn, n.h3s.conn);
 }
 
 /// AEAD_LIMIT_REACHED's check: nothing, or a close.
@@ -94,6 +107,7 @@ pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u
 {
     reveal(quic::conn::conn_rec_kept);
     lemma_fed_kept(o.h3s.conn, n.h3s.conn, None, 0);
+    lemma_unmoved(o.h3s.conn, n.h3s.conn);
 }
 
 /// A datagram read again counts no bytes: its first reading did.
@@ -136,19 +150,20 @@ pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Leve
         feds_on(o, n, None, 0),
         unmoved(o.h3s.conn, n.h3s.conn),
 {
+    lemma_unmoved(o.h3s.conn, n.h3s.conn);
 }
 
 /// Two calls, the second with no bytes and perhaps no path.
 pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
-        conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),
+        conn_fed(b, c, None, 0) && unmoved(b, c) || conn_fed(b, c, path, 0),
         // one of the two at most moved the connection
         unmoved(a, b) || unmoved(b, c),
     ensures
         conn_fed(a, c, path, n),
 {
-    if conn_fed(b, c, None, 0) {
+    if conn_fed(b, c, None, 0) && unmoved(b, c) {
         lemma_fed_any(b, c, path, 0);
     }
     lemma_fed_trans(a, b, c, path, n, 0);
@@ -182,8 +197,9 @@ proof fn lemma_feds_first_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
         !old.h3s.conn.v_live(PacketKind::OneRtt) ==> unmoved(old.h3s.conn, s2.h3s.conn),
 {
     lemma_feds_pass(old, d, path, now, r.conn, s1);
-    assert(unmoved(s1.h3s.conn, s2.h3s.conn));
+    lemma_unmoved(s1.h3s.conn, s2.h3s.conn);
     lemma_feds_then(old.h3s.conn, s1.h3s.conn, s2.h3s.conn, Some(path), d.len());
+    quic::api_spec::conn_fed::lemma_fed_unexpired(old.h3s.conn, s2.h3s.conn, path, d.len());
 }
 
 /// ... and the second pass, over the same datagram, where the handshake completed on it.
@@ -239,6 +255,7 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         transmit_step(old, now, new, p, out),
     ensures
         feds_polled(old, r.0, new, r.1),
+        r.0.paths.paths == old.h3s.conn.paths.paths,
         trs_lawful(new.h3s.conn),
         p is Some <==> r.1 is Some,
         r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() <= out_datagram_len(x),
@@ -282,6 +299,7 @@ proof fn lemma_feds_pump_h3(m: SpecH3Server, n: SpecH3Server, ev: Seq<AppEvent>)
     reveal(quic::conn::conn_rec_kept);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(n.conn, m.conn);
     lemma_fed_kept(m.conn, n.conn, None, 0);
+    lemma_unmoved(m.conn, n.conn);
 }
 
 /// The stash's refeed in a pump.
@@ -292,11 +310,13 @@ proof fn lemma_feds_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
         pump_refeed(v2, v3, now, r),
     ensures
         feds_on(v2, v3, stash_path(v2), 0),
+        unexpired(v2.h3s.conn.paths.paths, v3.h3s.conn.paths.paths),
 {
     reveal(pump_refeed);
     let p0 = stash_path(v2);
     if v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) {
         lemma_fed_kept(v2.h3s.conn, v3.h3s.conn, p0, 0);
+        lemma_unmoved(v2.h3s.conn, v3.h3s.conn);
     } else {
         let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
             pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
@@ -305,6 +325,7 @@ proof fn lemma_feds_stash(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: S
         lemma_feds_aead(s3, v3, now);
         lemma_feds_then(v2.h3s.conn, s2b.h3s.conn, s3.h3s.conn, p0, 0);
         lemma_feds_then(v2.h3s.conn, s3.h3s.conn, v3.h3s.conn, p0, 0);
+        lemma_fed_unexpired(v2.h3s.conn, v3.h3s.conn, p, 0);
     }
 }
 
@@ -322,6 +343,7 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
     ensures
         feds_on(v0, v4, stash_path(v0), 0),
+        unexpired(v0.h3s.conn.paths.paths, v4.h3s.conn.paths.paths),
 {
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
     let p = stash_path(v0);
@@ -329,17 +351,23 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         reveal(super::pump::drain_post);
         reveal(super::pump::step_post);
         lemma_fed_backlog(c0, c1);
+        lemma_unmoved(c0, c1);
     }
     assert(conn_fed(c1, c2, None, 0) && unmoved(c1, c2)) by {
         reveal(pump_feed);
         if v2 == v1 {
             lemma_fed_kept(c1, c2, None, 0);
+            lemma_unmoved(c1, c2);
         } else {
             let (l, ok, w, wb) = choose|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
                 qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), quic::conn::B_PUMP as nat, ok, w, wb)
                     && pump_level(v1, l);
             lemma_feds_fed(v1, v2, l, v1.v_conn_spec().v_live(PacketKind::OneRtt), now, r, quic::conn::B_PUMP as nat, ok, w, wb);
         }
+    }
+    assert(unmoved(c0, c2)) by {
+        reveal(conn_fed);
+        lemma_unexpired_trans(c0.paths.paths, c1.paths.paths, c2.paths.paths);
     }
     lemma_fed_any(c0, c1, p, 0);
     lemma_feds_then(c0, c1, c2, p, 0);
@@ -348,6 +376,14 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_feds_settle(v3, v4, Seq::empty(), ev);
     lemma_feds_then(c0, c2, v3.h3s.conn, p, 0);
     lemma_feds_then(c0, v3.h3s.conn, v4.h3s.conn, p, 0);
+    if p is Some {
+        lemma_fed_unexpired(c0, v4.h3s.conn, p->0, 0);
+    } else {
+        reveal(pump_refeed);
+        assert(v3 == SpecQuicServer { stash: v3.stash, ..v2 });
+        reveal(conn_fed);
+        lemma_unexpired_trans(c0.paths.paths, v3.h3s.conn.paths.paths, v4.h3s.conn.paths.paths);
+    }
 }
 
 pub proof fn lemma_feds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
@@ -355,6 +391,7 @@ pub proof fn lemma_feds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         pump_step(old, now, r, new, ev, prog),
     ensures
         feds_on(old, new, stash_path(old), 0),
+        unexpired(old.h3s.conn.paths.paths, new.h3s.conn.paths.paths),
 {
     reveal(pump_step);
 }
@@ -448,7 +485,7 @@ pub proof fn lemma_feds_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     reveal(accept_mid_kp);
     let c0 = lemma_feds_first(d, path, now, r.conn, tp, k, c);
     let p = Some(path);
-    assert(unmoved(c, s2.h3s.conn));
+    lemma_unmoved(c, s2.h3s.conn);
     lemma_feds_settle(s2, q, Seq::empty(), ev);
     lemma_feds_then(c0, c, s2.h3s.conn, p, d.len());
     lemma_feds_then(c0, s2.h3s.conn, q.h3s.conn, p, d.len());

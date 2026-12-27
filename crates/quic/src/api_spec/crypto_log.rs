@@ -112,7 +112,7 @@ pub open spec fn initial_ended(v: SpecConn) -> bool {
 //# the peer, it can consider the peer address to have been validated.
 /// Once a Handshake packet is processed the handshake's path is validated, and it stays so: no close is held back there by §8.1's limit.
 pub open spec fn hs_proved(v: SpecConn) -> bool {
-    v.spaces.recv_h.received_pns() == Set::<u64>::empty() || v.paths.paths.state_spec(v.hs.hs_path) is Validated
+    v.spaces.recv_h.received_pns() == Set::<u64>::empty() || v.paths.paths.full_at(v.hs.hs_path)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9

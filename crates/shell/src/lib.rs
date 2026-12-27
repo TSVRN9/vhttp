@@ -457,6 +457,12 @@ pub mod waited_run;
 #[cfg(verus_keep_ghost)]
 pub mod lapsed_run;
 #[cfg(verus_keep_ghost)]
+pub mod proved;
+#[cfg(verus_keep_ghost)]
+pub mod proved_fed;
+#[cfg(verus_keep_ghost)]
+pub mod proved_step;
+#[cfg(verus_keep_ghost)]
 pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]

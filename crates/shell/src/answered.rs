@@ -42,7 +42,7 @@ pub open spec fn has_answer(t: Seq<AmpEv>) -> bool {
 }
 
 /// What asks, answers or gives up nothing leaves the challenge as it was.
-proof fn lemma_challenge_still(t: Seq<AmpEv>, n: int)
+pub proof fn lemma_challenge_still(t: Seq<AmpEv>, n: int)
     requires
         0 <= n <= t.len(),
         forall|i: int| n <= i < t.len() ==> !(#[trigger] t[i] is Started) && !(t[i] is Asked) && !(t[i] is Answered) && !(t[i] is Expired),
@@ -65,7 +65,7 @@ proof fn lemma_challenge_still(t: Seq<AmpEv>, n: int)
 }
 
 /// Of the events that came after the first `lo`, none sent: an answer among them is to the challenge that the path waited on then.
-proof fn lemma_answer_was(t: Seq<AmpEv>, lo: int, n: int)
+pub proof fn lemma_answer_was(t: Seq<AmpEv>, lo: int, n: int)
     requires
         run_may(t),
         0 <= lo <= n < t.len(),
@@ -74,6 +74,7 @@ proof fn lemma_answer_was(t: Seq<AmpEv>, lo: int, n: int)
     ensures
         val_run(t.take(lo)).challenge matches Some(c) && c.0 == t[n]->Answered_0,
         !val_run(t.take(lo)).owed,
+        val_run(t.take(n)).challenge == val_run(t.take(lo)).challenge,
 {
     lemma_run_prefix(t, n);
     let u = t.take(n);

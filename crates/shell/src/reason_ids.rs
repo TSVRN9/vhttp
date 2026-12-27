@@ -41,7 +41,7 @@ verus! {
 
 // ---- the frames ------------------------------------------------------------------------------------------------------------
 
-proof fn lemma_times_some(fs: Seq<Fr>, f: SpecFrame, i: int)
+pub proof fn lemma_times_some(fs: Seq<Fr>, f: SpecFrame, i: int)
     requires
         0 <= i < fs.len(),
         fs[i].f == f,

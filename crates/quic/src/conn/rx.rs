@@ -825,6 +825,7 @@ impl Connection {
         self.lemma_dcids_same(o, id);
         if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_validated_grew(o.paths, self.paths, id);
+            Connection::lemma_full_grew(o.paths, self.paths, id);
             Connection::lemma_epoch_kept(o, *self);
         }
     }
@@ -845,6 +846,25 @@ impl Connection {
         b.lemma_wf();
         assert(b.has(id));
         assert(path_ok(a.path(id)) && path_ok(b.path(id)));
+    }
+
+    /// A path whose history went on is validated and carried 1200 bytes if it was, and had.
+    pub(super) proof fn lemma_full_grew(a: Paths, b: Paths, id: PathId)
+        requires
+            a.wf(),
+            b.wf(),
+            a.has(id) && b.has(id),
+            crate::api_spec::path_heard::tr_grew(a.amp_trace(id), b.amp_trace(id)),
+        ensures
+            a.full_at(id) ==> b.full_at(id),
+    {
+        a.lemma_wf();
+        b.lemma_wf();
+        assert(path_ok(a.path(id)) && path_ok(b.path(id)));
+        reveal(crate::api_spec::path_run::path_ran);
+        crate::api_spec::path_out::lemma_proved_kept(a.amp_trace(id), b.amp_trace(id));
+        assert(crate::api_spec::path_run::val_of(a.path(id)).mtu_ok == a.path(id).mtu_ok);
+        assert(crate::api_spec::path_run::val_of(b.path(id)).mtu_ok == b.path(id).mtu_ok);
     }
 
     /// `self` is `o` with path `id` edited, its sends unchanged.
@@ -882,6 +902,10 @@ impl Connection {
                 if q != id {
                     assert(self.paths.path(q) == o.paths.path(q));
                 }
+            }
+            Connection::lemma_full_grew(o.paths, self.paths, id);
+            if o.hs_path != id {
+                assert(self.paths.path(o.hs_path) == o.paths.path(o.hs_path));
             }
             Connection::lemma_epoch_kept(o, *self);
         }
@@ -1039,7 +1063,7 @@ impl Connection {
             // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
             k is Handshake ==> !old(self).live(PacketKind::Initial),
             // RFC 9000 §8.1: and once it validated the address of the handshake's path.
-            k is Handshake ==> old(self).paths.state_spec(old(self).hs_path) is Validated,
+            k is Handshake ==> old(self).paths.full_at(old(self).hs_path),
             old(self).initial_done() || k is Handshake && old(self).live(k),
             old(self).live(k),
             old(self).phase_spec() is Open,
@@ -1190,7 +1214,8 @@ impl Connection {
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
                 Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
-                Connection::lemma_solo_stays(*old(self), *self);
+                Connection::lemma_hs_alone(*old(self));
+                Connection::lemma_hs_alone(*self);
             }
         };
         r_rk
@@ -1293,23 +1318,30 @@ impl Connection {
     }
 
     /// Before the handshake is complete there is one path (`wf_solo`), and the connection is on it.
-    proof fn lemma_solo_stays(o: Connection, c: Connection)
+    proof fn lemma_hs_alone(c: Connection)
         requires
-            o.wf(),
             c.wf(),
-            c.hs_path == o.hs_path,
-            o.complete ==> c.complete,
+            c.settled(),
         ensures
-            !c.complete ==> c.paths.active_spec() == o.paths.active_spec(),
+            crate::api_spec::conn_paths::hs_alone(c.view_spec()),
+            !c.complete ==> c.paths.active_spec() == c.hs_path,
     {
         reveal(parts::wf_parts);
         reveal(parts::wf_solo);
-        o.paths.lemma_wf();
         c.paths.lemma_wf();
+        let v = c.view_spec();
+        if v.spaces.recv_h.received_pns() != Set::<u64>::empty() {
+            assert(c.wf_epoch());
+            reveal(parts::wf_epoch);
+            reveal(crate::api_spec::path_run::path_ran);
+            assert(crate::path::path_ok(c.paths.path(c.hs_path)));
+        }
         if !c.complete {
-            let i = choose|i: int| 0 <= i < o.paths.ids().len() && o.paths.ids()[i] == o.paths.active_spec();
-            let j = choose|j: int| 0 <= j < c.paths.ids().len() && c.paths.ids()[j] == c.paths.active_spec();
-            assert(o.paths.ids()[i] == c.paths.ids()[j]);
+            assert forall|q: PathId| #[trigger] c.paths.has(q) implies q == c.hs_path by {
+                let i = choose|i: int| 0 <= i < c.paths.ids().len() && c.paths.ids()[i] == q;
+                assert(c.paths.ids()[i] == c.hs_path);
+            }
+            assert(c.paths.has(c.paths.active_spec()));
         }
     }
 
@@ -3083,7 +3115,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
-            final(self).paths.state_spec(final(self).hs_path) is Validated,
+            final(self).paths.full_at(final(self).hs_path),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -3119,7 +3151,7 @@ impl Connection {
             final(self).paths.amp_trace(old(self).hs_path) == old(self).paths.amp_trace(old(self).hs_path).push(AmpEv::Validated),
             forall|q: PathId| #[trigger] final(self).paths.ever(q) == old(self).paths.ever(q),
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
-            final(self).paths.state_spec(old(self).hs_path) is Validated && final(self).hs_path == old(self).hs_path,
+            final(self).paths.full_at(old(self).hs_path) && final(self).hs_path == old(self).hs_path,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
             Connection::recv_others(*old(self), *final(self), PacketKind::Handshake),

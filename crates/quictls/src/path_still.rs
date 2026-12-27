@@ -23,7 +23,7 @@ use quic::api_spec::path_heard::{paths_step, tr, tr_grew, why_ok, PathWhy};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::path_run::*;
 #[cfg(verus_keep_ghost)]
-use quic::path::{expired, timed};
+use quic::path::{expired, timed, usable};
 use quic::route::CidUpdate;
 
 verus! {
@@ -96,6 +96,106 @@ pub proof fn lemma_still_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     reveal(h3s_step_pump);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(m.conn, old.h3s.conn, now);
     lemma_fallback_has(m.conn.paths.paths.hist_spec(), m.conn.paths.paths);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// From `a` to `b` the timer did nothing to a path but give up a validation; and if it gave up that of the path the connection was on, the
+/// connection is on one that it can use: that, or, if it cannot use that, the one validated last.
+#[verifier::opaque]
+pub open spec fn paths_timed(a: SpecConn, b: SpecConn) -> bool {
+    let (p, q) = (a.paths.paths, b.paths.paths);
+    &&& b.rx_log == a.rx_log
+    &&& forall|i: PathId, n: int| tr(p, i).len() <= n < tr(q, i).len() ==> (#[trigger] tr(q, i)[n]) is Expired
+    &&& b.v_phase_spec() is Open && timed(p.path(p.active_spec())) && !timed(q.path(p.active_spec())) ==> usable(q.path(q.active_spec()))
+    &&& q.active_spec() != p.active_spec() ==> !usable(q.path(p.active_spec())) && q.hist_spec().len() > 0 && q.hist_spec().last() == q.active_spec()
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_paths_timed(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+        trs_lawful(old.h3s.conn) && trs_lawful(new.h3s.conn),
+        old.h3s.conn.now <= now,
+        old.h3s.conn.paths.paths.has(road_id(old)) && new.h3s.conn.paths.paths.has(road_id(old)),
+    ensures
+        paths_timed(old.h3s.conn, new.h3s.conn),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && quic::api_spec::h3s_compose::h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    let (a, b, c) = (old.h3s.conn, m.conn, new.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_timed_out(b, a, now);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(b);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    let (x, y) = (a.paths.paths, c.paths.paths);
+    let w = PathWhy::Timer(a.v_pto_spec());
+    assert(forall|i: PathId, n: int| tr(x, i).len() <= n < tr(y, i).len() ==> why_ok(w, #[trigger] tr(y, i)[n], b.now, Seq::empty())) by {
+        reveal(paths_step);
+    }
+    assert(b.now == now) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(a);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(b);
+    }
+    assert(y.wf()) by {
+        reveal(trs_lawful);
+    }
+    y.lemma_wf();
+    let r = road_id(old);
+    let h = y.hist_spec();
+    if y.active_spec() != r {
+        if h.len() > 0 {
+            assert(h.contains(h.last()));
+        }
+    }
+    if timed(x.path(r)) && !timed(y.path(r)) {
+        assert(tr_grew(tr(x, r), tr(y, r))) by {
+            reveal(paths_step);
+        }
+        lemma_timer_expired(a, c, r, w, b.now);
+    }
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(b, a);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(c, b);
+    assert(y == b.paths.paths);
+    assert(c.v_phase_spec() is Open ==> b.v_phase_spec() is Open);
+    assert(c.v_phase_spec() is Open && timed(x.path(r)) && !timed(y.path(r)) ==> usable(y.path(y.active_spec())));
+    assert(y.active_spec() != r ==> !usable(y.path(r)));
+    assert(y.active_spec() != r ==> h.len() > 0 && h.last() == y.active_spec());
+    reveal(paths_timed);
+}
+
+/// The timer gave up a wait on `r`, which was over then.
+#[verifier::spinoff_prover]
+proof fn lemma_timer_expired(a: SpecConn, c: SpecConn, r: PathId, w: PathWhy, now: u64)
+    requires
+        trs_lawful(a) && trs_lawful(c),
+        a.paths.paths.has(r) && c.paths.paths.has(r),
+        tr_grew(tr(a.paths.paths, r), tr(c.paths.paths, r)),
+        forall|n: int| tr(a.paths.paths, r).len() <= n < tr(c.paths.paths, r).len() ==> why_ok(w, #[trigger] tr(c.paths.paths, r)[n], now, Seq::empty()),
+        timed(a.paths.paths.path(r)) && !timed(c.paths.paths.path(r)),
+        w is Timer,
+    ensures
+        expired(a.paths.paths.path(r), now, w->Timer_0),
+{
+    let (x, y) = (a.paths.paths, c.paths.paths);
+    let (t, u) = (tr(x, r), tr(y, r));
+    assert(path_ran(x.path(r)) && path_ran(y.path(r)) && run_may(u)) by {
+        reveal(trs_lawful);
+        x.lemma_wf();
+        y.lemma_wf();
+        assert(quic::path::path_ok(x.path(r)) && quic::path::path_ok(y.path(r)));
+    }
+    reveal(path_ran);
+    if t.len() == u.len() {
+        assert(t =~= u);
+    }
+    assert(why_ok(w, u[t.len() as int], now, Seq::empty()));
+    lemma_run_prefix(u, t.len() as int);
+    assert(u.take(t.len() as int) =~= t);
 }
 
 /// A path whose validation the timer gave up is one that the client had proved before, if the connection stays on it.

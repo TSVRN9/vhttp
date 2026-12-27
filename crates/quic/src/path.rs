@@ -619,6 +619,11 @@ impl Paths {
         self.path(id).state
     }
 
+    /// Path `id` is validated, and carried 1200 bytes (RFC 9000 §8.1, §14.1: the handshake does both).
+    pub open spec fn full_at(&self, id: PathId) -> bool {
+        self.path(id).state is Validated && self.path(id).mtu_ok
+    }
+
     pub closed spec fn active_spec(&self) -> PathId {
         self.active
     }

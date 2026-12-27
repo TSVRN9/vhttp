@@ -89,25 +89,36 @@ pub open spec fn path_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to
 /// The validation of the path the connection is on has just failed: it goes back to the address validated last, of those that carry a
 /// QUIC packet.
 pub open spec fn path_back(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
-    left_stranded(h, a) && to != on_path(h, a) && back_to(h, a, to)
+    may_leave(h, a) && to != on_path(h, a) && back_to(h, a, to)
 }
 
-/// The last act gave up the validation of the address the connection is on, which was not validated before; or found that it carries no QUIC
-/// packet (`too_small`).
+/// The last act gave up the validation of the address the connection is on, and it has to leave: the address was not validated before, or
+/// was found to carry no QUIC packet (`small_sure`).
 #[verifier::opaque]
 pub open spec fn left_stranded(h: Seq<Ev>, a: Seq<Act>) -> bool {
     a.len() > 0 && (a.last() matches Act::Lapsed { of } && of.contains(on_path(h, a))) && !usable_at(h, a, on_path(h, a))
 }
 
-/// The client was at `x` (`proven`), and the path there carries a QUIC packet.
+/// ... and it may leave: the server need not have taken the address for validated, or found that it carries no QUIC packet (`too_small`).
+#[verifier::opaque]
+pub open spec fn may_leave(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    a.len() > 0 && (a.last() matches Act::Lapsed { of } && of.contains(on_path(h, a))) && !usable_sure(h, a, on_path(h, a))
+}
+
+/// The server may take it that the client is at `x` (`proven`), and that the path there carries a QUIC packet.
 pub open spec fn usable_at(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
-    proven(h, a, x) && !too_small(h, a, x)
+    proven(h, a, x) && !small_sure(h, a, x)
+}
+
+/// It has to take it so.
+pub open spec fn usable_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    proven_sure(h, a, x) && !too_small(h, a, x)
 }
 
 /// Act `n` validated `to`, and none since another that carries a QUIC packet.
 pub open spec fn back_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
     exists|n: int| #[trigger] proves_at(h, a, n, to) && usable_at(h, a, to) && forall|m: int, y: Addr|
-        n < m && #[trigger] proves_at(h, a, m, y) && y != to ==> !usable_at(h, a, y)
+        n < m && #[trigger] proves_sure(h, a, m, y) && y != to ==> !usable_sure(h, a, y)
 }
 
 /// The client showed that it is at `x`, and the server took note (`validated` holds of an answer that came too late as well).
@@ -119,6 +130,43 @@ pub open spec fn proven(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
 pub open spec fn proves_at(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
     0 <= n < a.len() && (a[n] matches Act::Opened { at, p, .. } && (p.kind is Handshake && ev_peer(h[at]) == x || exists|i: int, d: Seq<u8>|
         #[trigger] out_at(h, a.take(n), i, d, x) && p.frames.contains(SpecFrame::PathResponse(d))))
+}
+
+/// The client showed that it is at `x`, and the server had to take note.
+pub open spec fn proven_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] proves_sure(h, a, n, x)
+}
+
+/// Act `n` opened a Handshake packet from `x`, or the answer to a challenge that the server still had to wait for (`sure_answer`), and the
+/// address was not forgotten since.
+pub open spec fn proves_sure(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len()
+    &&& (a[n] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) || exists|i: int, d: Seq<u8>| #[trigger] sure_answer(h, a, n, i, d, x)
+    &&& forall|m: int| n < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x })
+}
+
+/// Act `n` opened the answer to the challenge with the data `d` that act `i` sent to `x`, and the server had to wait for it still. (The packet
+/// that brings it may itself take the connection away from `x`: RFC 9000 does not say which of the two is handled first.)
+pub open spec fn sure_answer(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, d: Seq<u8>, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && answered_by(a[n], d) && sure_out(h, a.take(n), i, d, x)
+    &&& !moves_off(h, a, n, x)
+    &&& n + 1 < a.len() && a[n + 1] is Path ==> !moves_off(h, a, n + 1, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A path validation might be abandoned for other reasons besides
+//# failure.  Primarily, this happens if a connection migration to a new
+//# path is initiated while a path validation on the old path is in
+//# progress.
+/// The challenge that act `i` sent to `x` is out (`out_at`), its data went to no other address, and the connection did not move away from `x`
+/// since: the validation goes on.
+pub open spec fn sure_out(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    out_at(h, a, i, d, x) && !asks_else(h, a, d, x) && forall|m: int| i < m < a.len() ==> !#[trigger] moves_off(h, a, m, x)
+}
+
+/// Act `m` takes the connection from `x` to another address.
+pub open spec fn moves_off(h: Seq<Ev>, a: Seq<Act>, m: int, x: Addr) -> bool {
+    on_path(h, a.take(m)) == x && on_path(h, a.take(m + 1)) != x
 }
 
 /// The challenge with the data `d` that act `i` sent to `x` is out: no answer came, and the server waits for one.
@@ -181,9 +229,35 @@ pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
 /// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out.
-/// Not one that carried as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of its size.
+/// Not one that the server saw carry as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of
+/// its size.
 pub open spec fn too_small(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
-    validated(h, a, x) && !carried_full(h, a, x) && exists|n: int| #[trigger] small_at(h, a, n, x)
+    validated(h, a, x) && !carried_sure(h, a, x) && exists|n: int| #[trigger] small_at(h, a, n, x)
+}
+
+/// The path to `x` was found to carry no 1200 bytes, and the server had to see it.
+pub open spec fn small_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] small_sure_at(h, a, n, x)
+}
+
+/// Act `n` gave up the wait for the answer to a challenge in 1200 bytes, `x` validated before; none such was answered, and the client did not
+/// show itself at `x` since.
+pub open spec fn small_sure_at(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && (a[n] matches Act::Lapsed { of } && of.contains(x)) && proven_sure(h, a.take(n), x)
+    &&& exists|i: int, d: Seq<u8>| #[trigger] sure_out(h, a.take(n), i, d, x) && full_dgram(h, a[i])
+    &&& !carried_full(h, a, x) && forall|m: int| n < m ==> !#[trigger] proves_at(h, a, m, x)
+}
+
+/// Act `y` sent a datagram of 1200 bytes or more.
+pub open spec fn full_dgram(h: Seq<Ev>, y: Act) -> bool {
+    y matches Act::Sent { at, .. } && ev_data(h[at]).len() >= 1200
+}
+
+/// Datagrams of 1200 bytes went to `x`, and the server had to see it: the handshake was there, or a challenge in one was answered while the
+/// server had to wait for that, and the path was not forgotten since.
+pub open spec fn carried_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] proves_sure(h, a, n, x) && (a[n]->Opened_p.kind is Handshake && ev_peer(h[a[n]->Opened_at]) == x || exists|i: int, d: Seq<u8>| #[trigger]
+        sure_answer(h, a, n, i, d, x) && full_dgram(h, a[i]))
 }
 
 /// Datagrams of 1200 bytes went to `x`: the handshake was there (RFC 9000 §14.1), or a challenge in one was answered, and the path was not
