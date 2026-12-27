@@ -76,28 +76,28 @@ pub proof fn lemma_left_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: 
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
 }
 
-/// A server that slept with input unused: refused of every life, one whose client moved too (`rests` says nothing of that one; row
+/// A server that slept with input unused, or its control stream unwritten: refused of every life, one whose client moved too (`rests` says nothing of that one; row
 /// mm-left-path). So it is when the connection went on, or nothing yet gave a reason why it should be over.
-pub proof fn lemma_left_unused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, i: int, until: Option<u64>, d: Duty)
+pub proof fn lemma_left_anywhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i) || !end_known(h, cfg, l, l.acts.take(i), at),
-        uses_input(d),
+        anywhere(d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
         0 <= j < ls.len() && ls[j] == l,
     ensures
-        !used_always(h, cfg, l),
+        !rests_anywhere(h, cfg, l),
         !recovery_proved(h, cfg, ls),
 {
-    reveal(used_always);
-    reveal(used_ok);
+    reveal(rests_anywhere);
+    reveal(anywhere_ok);
     assert(exists|n: int| 0 <= n < l.acts.len() && l.acts[n] == (Act::Tick { at }));
     assert(until_tick(l, at) == Some(l.acts.take(i)));
-    if used_always(h, cfg, l) {
+    if rests_anywhere(h, cfg, l) {
         assert(h[at] is Clock);
-        assert(used_by(h, cfg, l, at, until));
+        assert(anywhere_by(h, cfg, l, at, until));
     }
-    assert(!used_always(h, cfg, ls[j]));
+    assert(!rests_anywhere(h, cfg, ls[j]));
 }
 
 /// A server that slept on what it owed until the connection timed out, and dropped it: refused, though the connection did no more.

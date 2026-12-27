@@ -4,7 +4,7 @@
 step (`home_rtt::stayed`). This area takes the duties one at a time to every life.
 
 ## Stands
-- `used_always` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin of every life. Proof: `resting::lemma_used_always`, from
+- `rests_anywhere` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin of every life. Proof: `resting::lemma_rests_anywhere`, from
   `lemma_taken_at`, which reads no address. Critic: `critic::rests::lemma_left_unused_rejects`.
 
 ## Its premise, narrower than `rests`
@@ -18,5 +18,5 @@ the challenge, with nothing but the time-out after it. `open_until::lemma_open_l
 | Settle | `lemma_settled_at` | `lemma_seen_all` (recovery's state per path) |
 | Probe | `lemma_probed_at` | `home_road::lemma_probe_spent`, `home_early` |
 | Wake | `home_wake::lemma_woken_at` | the round trip and the timers |
-| Control, Challenge, Crypto, Done | `lemma_begun`, `home_crypto` | `lemma_begun_paid` |
+| Challenge, Crypto, Done | `lemma_begun`, `home_crypto` | `lemma_begun_paid` |
 | Retire, Stop, Reset, Stream, Data, StreamData, Streams, Reply | `rest_held::lemma_held_at` | `home_fits::lemma_home_owed` (what is in flight) |

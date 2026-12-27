@@ -1012,7 +1012,7 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_used_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -1024,7 +1024,7 @@ proof fn lemma_used_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         accounts_woven(h, cfg, whole(run, units, ls)),
         0 <= j < ls.len(),
     ensures
-        used_always(h, cfg, whole(run, units, ls)[j]),
+        rests_anywhere(h, cfg, whole(run, units, ls)[j]),
 {
     let (ms, n) = (whole(run, units, ls), units.len() as int);
     assert(led_of(run, units, n).0.ls == ls) by {
@@ -1040,7 +1040,9 @@ proof fn lemma_used_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
         reveal(crate::gone_told::run_told);
     }
-    crate::resting::lemma_used_always(h, cfg, run, units, ls, ms, j);
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(crate::home_begun::begun_as(led_of(run, units, n).0, ms));
+    crate::resting::lemma_rests_everywhere(h, cfg, run, units, ls, ms, j);
 }
 
 proof fn lemma_rise_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
@@ -1187,8 +1189,8 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies rests(h, cfg, ms[j]) by {
         lemma_rests_end(h, cfg, run, units, ls, j, x);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies used_always(h, cfg, #[trigger] ms[j]) by {
-        lemma_used_end(h, cfg, run, units, ls, j);
+    assert forall|j: int| 0 <= j < ms.len() implies rests_anywhere(h, cfg, #[trigger] ms[j]) by {
+        lemma_anywhere_end(h, cfg, run, units, ls, j);
     }
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies gone_waited(h, cfg, ms[j]) by {
         lemma_waited_end(h, cfg, run, units, ls, j, x);

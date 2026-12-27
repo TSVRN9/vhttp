@@ -232,7 +232,7 @@ pub proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// Of a connection whose HTTP/3 runs.
-proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_control_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, l, q),
         q.h3s.started,
