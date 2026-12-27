@@ -21,16 +21,6 @@ pub open spec fn holds(s: Seq<SpecRecord>, pn: u64) -> bool {
     exists|y: int| 0 <= y < s.len() && (#[trigger] s[y]).pn == pn
 }
 
-/// The records `s` as step `act` hands them on: as they were in flight, but the one given up for room is set aside
-/// (`set_aside`), so that the controller reads no loss in it.
-pub open spec fn told(act: LdAct, s: Seq<SpecRecord>) -> Seq<SpecRecord> {
-    if act is Evicted {
-        s.map_values(|r: SpecRecord| set_aside(r))
-    } else {
-        s
-    }
-}
-
 /// Step `act` from `a` to `b` detects packets in flight, each once, and leaves none of them in flight.
 pub open spec fn detects_flying(a: LdState, act: LdAct, b: LdState) -> bool {
     let d = detects(a, act);
@@ -155,14 +145,14 @@ proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
                 lost,
                 sp(k) as nat,
                 a.v.space_gen[sp(k)],
-                told(act, a.fl[sp(k)].subrange(x, y)),
+                a.fl[sp(k)].subrange(x, y),
             ),
             None => detects(a, act).len() == 0,
         },
 {
     let (k, n) = (act->Lost_k, act->Lost_n);
     assert(a.fl[sp(k)].subrange(0, n) =~= a.fl[sp(k)].take(n));
-    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], told(act, a.fl[sp(k)].subrange(0, n))));
+    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
 }
 
 #[verifier::spinoff_prover]
@@ -177,15 +167,14 @@ proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
                 lost,
                 sp(k) as nat,
                 a.v.space_gen[sp(k)],
-                told(act, a.fl[sp(k)].subrange(x, y)),
+                a.fl[sp(k)].subrange(x, y),
             ),
             None => detects(a, act).len() == 0,
         },
 {
     let k = act->Evicted_k;
     assert(a.fl[sp(k)].subrange(0, 1) =~= a.fl[sp(k)].take(1));
-    assert(told(act, a.fl[sp(k)].subrange(0, 1)) =~= seq![set_aside(a.fl[sp(k)][0])]);
-    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], told(act, a.fl[sp(k)].subrange(0, 1))));
+    assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
 }
 
 #[verifier::spinoff_prover]
@@ -200,13 +189,13 @@ proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
                 lost,
                 sp(k) as nat,
                 a.v.space_gen[sp(k)],
-                told(act, a.fl[sp(k)].subrange(x, y)),
+                a.fl[sp(k)].subrange(x, y),
             ),
             None => detects(a, act).len() == 0,
         },
 {
     let (k, i, j) = (act->Acked_k, act->Acked_i, act->Acked_j);
-    assert(detects(a, act) == fates(false, sp(k) as nat, a.v.space_gen[sp(k)], told(act, a.fl[sp(k)].subrange(i, j))));
+    assert(detects(a, act) == fates(false, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(i, j)));
 }
 
 pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
@@ -219,7 +208,7 @@ pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
                 lost,
                 sp(k) as nat,
                 a.v.space_gen[sp(k)],
-                told(act, a.fl[sp(k)].subrange(x, y)),
+                a.fl[sp(k)].subrange(x, y),
             ),
             None => detects(a, act).len() == 0,
         },
@@ -250,14 +239,14 @@ proof fn lemma_detects(r: LdRun, i: int)
         lemma_flight(r, i, k);
         let (s, t, g) = (a.fl[sp(k)], b.fl[sp(k)], a.v.space_gen[sp(k)]);
         lemma_cut(s, t, x, y);
-        let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k) as nat, g, told(act, s.subrange(x, y)));
+        let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k) as nat, g, s.subrange(x, y));
         lemma_fates_flying(a, act, b, lost, k, x, y);
     }
 }
 
 proof fn lemma_fates_flying(a: LdState, act: LdAct, b: LdState, lost: bool, k: PacketKind, x: int, y: int)
     requires
-        detects(a, act) == fates(lost, sp(k) as nat, a.v.space_gen[sp(k)], told(act, a.fl[sp(k)].subrange(x, y))),
+        detects(a, act) == fates(lost, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(x, y)),
         0 <= x <= y <= a.fl[sp(k)].len(),
         in_order(a.fl[sp(k)]),
         forall|z: int| x <= z < y ==> !holds(b.fl[sp(k)], (#[trigger] a.fl[sp(k)][z]).pn),
@@ -268,12 +257,10 @@ proof fn lemma_fates_flying(a: LdState, act: LdAct, b: LdState, lost: bool, k: P
     let (d, s) = (detects(a, act), a.fl[sp(k)]);
     assert forall|m: int| 0 <= m < d.len() implies (#[trigger] d[m]).space < 3 && live(a.v, d[m]) && holds(a.fl[d[m].space as int], d[m].r.pn)
         && !holds(b.fl[d[m].space as int], d[m].r.pn) by {
-        assert(told(act, s.subrange(x, y))[m].pn == s[x + m].pn);
-        assert(d[m].r.pn == s[x + m].pn);
+        assert(d[m].r == s[x + m]);
     }
     assert forall|m: int, n: int| 0 <= m < n < d.len() implies (#[trigger] d[m]).space == (#[trigger] d[n]).space && d[m].r.pn != d[n].r.pn by {
-        assert(told(act, s.subrange(x, y))[m].pn == s[x + m].pn && told(act, s.subrange(x, y))[n].pn == s[x + n].pn);
-        assert(d[m].r.pn == s[x + m].pn && d[n].r.pn == s[x + n].pn);
+        assert(d[m].r == s[x + m] && d[n].r == s[x + n]);
     }
 }
 
@@ -431,8 +418,8 @@ proof fn lemma_left_cut(a: LdState, act: LdAct, b: LdState, k: PacketKind, z: in
             } else if z >= y {
                 assert(t[z - (y - x)].pn == s[z].pn);
             } else {
-                let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k2) as nat, a.v.space_gen[sp(k2)], told(act, s.subrange(x, y)));
-                assert(detects(a, act)[z - x].r.pn == s[z].pn);
+                let lost = choose|lost: bool| detects(a, act) == #[trigger] fates(lost, sp(k2) as nat, a.v.space_gen[sp(k2)], s.subrange(x, y));
+                assert(detects(a, act)[z - x].r == s[z]);
             }
         } else {
             assert(t[z].pn == s[z].pn);

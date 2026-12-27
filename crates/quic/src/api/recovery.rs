@@ -952,24 +952,6 @@ pub open spec fn rec_step_push(
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
-//# A PTO timer expiration event does not indicate packet loss and MUST
-//# NOT cause prior unacknowledged packets to be marked as lost.
-/// `r` as the record table gives it up to make room for a probe (`RecSpaces::evict_b`): no threshold of §6.1 was met, so it is
-/// no congestion signal. It leaves flight and its frames are owed again, and neither NewReno (`cc_on_lost`) nor persistent
-/// congestion (`pc_eligible`) reads it, as with a path datagram (`lemma_set_aside_no_signal`).
-pub open spec fn set_aside(r: SpecRecord) -> SpecRecord {
-    SpecRecord { path_datagram: true, ..r }
-}
-
-/// The congestion state keeps its window through `set_aside(r)`, whenever and whatever `r` was.
-pub proof fn lemma_set_aside_no_signal(c: SpecPathCc, r: SpecRecord, now: u64, q: PathId, rt: SpecPathRtt)
-    ensures
-        cc_on_lost(c, set_aside(r), now) == (SpecPathCc { bytes_in_flight: cc_on_lost(c, set_aside(r), now).bytes_in_flight, ..c }),
-        !pc_eligible(set_aside(r), q, c, rt),
-{
-}
-
 /// R7: a stale record (or teardown node) freed: it leaves `records_total`.
 pub open spec fn pump_skip(v: SpecRecovery) -> SpecRecovery {
     SpecRecovery { records_total: (v.records_total - 1) as nat, ..v }

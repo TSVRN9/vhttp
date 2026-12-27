@@ -35,9 +35,7 @@ pub open spec fn aboard(s: LdState, k: PacketKind, pn: u64) -> bool {
 
 /// The packet `f` is the `x`th sent.
 pub open spec fn is_sent(r: LdRun, x: int, f: Fate) -> bool {
-    0 <= x < sents(r.steps).len() && sp(sents(r.steps)[x].0) == f.space && (same_packet(sents(r.steps)[x].1, f.r)
-        // Or the record table gave it up for room, which hands it on set aside (`set_aside`).
-        || same_packet(set_aside(sents(r.steps)[x].1), f.r))
+    0 <= x < sents(r.steps).len() && sp(sents(r.steps)[x].0) == f.space && same_packet(sents(r.steps)[x].1, f.r)
 }
 
 /// What waits after `i` steps was sent by then, in a space whose keys were there.
@@ -176,13 +174,10 @@ proof fn lemma_detects_sent(r: LdRun, i: int, m: int) -> (x: int)
         lost,
         sp(k) as nat,
         a.v.space_gen[sp(k)],
-        told(act, a.fl[sp(k)].subrange(x, y)),
+        a.fl[sp(k)].subrange(x, y),
     );
-    let s = a.fl[sp(k)][x + m];
-    assert(detects(a, act)[m].r == if act is Evicted { set_aside(s) } else { s });
-    let z = lemma_in_sents(r, i, k, x + m);
-    assert(act is Evicted ==> same_packet(set_aside(sents(r.steps)[z].1), set_aside(s)));
-    z
+    assert(detects(a, act)[m].r == a.fl[sp(k)][x + m]);
+    lemma_in_sents(r, i, k, x + m)
 }
 
 /// What waits after step `i` waited before it, or the step detected it.
