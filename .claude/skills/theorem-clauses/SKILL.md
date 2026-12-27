@@ -194,6 +194,16 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   stays in the words of the state until the second lemma.
 - **A clause that `known` gives at a view, carried to the final life:** grow the life (`named::lemma_later`), not the run: a fact about `l.out` needs `life_grows` and one invariant of the final life (`parted`), no induction of its own (`away::lemma_away_stays`).
 
+## From cl-redteam
+- **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
+  itself (`shown`, `tls_over`) or to a life that is not over.
+- **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
+- **A deadline clause says what holds when the wait begins** (`wakes_for`): "it woke in time" is met by a server that then goes on as if nothing were due.
+- **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`dripping`), read off the acts, and refuse the server that waits though the client acknowledged all.
+- **An open arm often closes by one conjunct in the reason that already travels** (`few_uni`, `closed_for`). Look whether a private invariant has the fact (`done_told`) and export it through `qs_inv` before you plan an induction.
+- **Fetch the integration branch before each row you take, not only before the handover.** Three clauses and two rows were done twice here, since another area landed them while this one worked; the area docs of the branches under way name their rows.
+- **A new `pub spec fn` in master: grep its name in every file of `master*` too.** A second one in a submodule compiles there and gives another function to who globs `master::*`.
+
 ## From cl-recvfix
 - **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds
   (`master::ours_first`), not whether it holds at the end.

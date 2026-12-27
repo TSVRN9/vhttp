@@ -45,23 +45,6 @@ pub proof fn lemma_sent_after_all_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
     assert(all_through(h, a, id));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
-//# An endpoint MAY
-//# send connection IDs that temporarily exceed a peer's limit if the
-//# NEW_CONNECTION_ID frame also requires the retirement of any excess,
-//# by including a sufficiently large value in the Retire Prior To field.
-/// MM-86, too strict: a server that has the client replace all its IDs at once is refused, for the ones to be retired count.
-pub proof fn lemma_replacing_id_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, seq: u64, cid: Seq<
-    u8,
->, token: Seq<u8>)
-    requires
-        our_seqs(s, frames_in(h, a)).len() >= their_tp(tls(h, cfg, l, a).1).active_connection_id_limit,
-        !our_seqs(s, frames_in(h, a)).contains(seq),
-    ensures
-        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::NewConnectionId { seq, retire_prior_to: seq, cid, reset_token: token }),
-{
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.4
 //# Endpoints MAY ignore the
 //# loss of Handshake, 0-RTT, and 1-RTT packets that might have arrived
@@ -89,9 +72,6 @@ pub proof fn lemma_closed_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
     let ev = tls(h, cfg, l, a).1;
     if find_pkt(pkts(h, a), PacketKind::Handshake, pn) matches Some(x) && x.to == to && x.counts && !too_old(h, a, x) && !is_acked(a, PacketKind::Handshake, pn) {
         lemma_early_loss_counts(h, a, to, pn);
-    }
-    if our_seqs(s, frames_in(h, a)).len() >= their_tp(ev).active_connection_id_limit && !our_seqs(s, frames_in(h, a)).contains(id) {
-        lemma_replacing_id_refused(h, cfg, l, a, s, k, pn, to, id, Seq::empty(), Seq::empty());
     }
 }
 

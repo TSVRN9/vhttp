@@ -1000,6 +1000,40 @@ pub open spec fn wait_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
     &&& s.slots[c].q.h3s.conn.v_phase_spec() is Open
 }
 
+/// No timer of the slot was due when the wait began.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
+    requires
+        wait_seen(h, cfg, l, s, c, a, until, x),
+    ensures
+        time_of(h, a) == s.last_now,
+        timer_of(s, c) matches Some(t) ==> s.last_now < t,
+{
+    assert(counts_seen(h, cfg, l, a, s.slots[c], s.last_now, x) && crate::settled::clocked_ok(s, Some(until))) by {
+        reveal(wait_seen);
+    }
+    assert(home_slot(h, cfg, l, s.slots[c], a, s.last_now, x)) by {
+        reveal(counts_seen);
+    }
+    reveal(home_slot);
+    assert(crate::requests::at_rest(s)) by {
+        reveal(crate::settled::clocked_ok);
+    }
+    assert(!crate::units::timer_due(s, s.last_now));
+}
+
+proof fn lemma_thrice(x: int, b: int, p: int)
+    requires
+        x == 3 * b,
+    ensures
+        x * p == 3 * (b * p),
+{
+    assert(x * p == 3 * (b * p)) by (nonlinear_arith)
+        requires
+            x == 3 * b,
+    ;
+}
+
 /// A wait from the view `s` until `until` was to end by slot `c`'s idle end and by its handshake's deadline.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
@@ -1007,9 +1041,10 @@ proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c),
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        timer_of(s, c) matches Some(t) ==> s.last_now < t,
     ensures
-        s.slots[c].q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d,
-        s.slots[c].q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d,
+        s.slots[c].q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d && s.last_now < d,
+        s.slots[c].q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d && s.last_now < d,
         crate::settled::owes_none(s.slots[c].q),
         crate::dropped::slot_sound(s.slots[c].q),
 {
@@ -1034,9 +1069,10 @@ proof fn lemma_slot_idles(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: 
         tps_seen(h, cfg, l, a, s.q),
         crate::slot_paths::slot_on_paths(s),
         s.q.h3s.conn.v_phase_spec() is Open,
-        s.q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d,
+        time_of(h, a) == now,
+        s.q.h3s.conn.v_idle_term() matches Some(d) ==> until matches Some(u) && u <= d && now < d,
     ensures
-        idle_end(h, cfg, l, a) matches Some(t) ==> until matches Some(u) && u <= t,
+        idle_end(h, cfg, l, a) matches Some(t) ==> until matches Some(u) && u <= t && time_of(h, a) < t,
 {
     lemma_slot_pto(h, cfg, l, s, a, now, x);
     reveal(tps_seen);
@@ -1049,10 +1085,7 @@ proof fn lemma_slot_idles(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: 
     let base = rtt_base(rtt(h, cfg, l, a, x), k.v_peer_mad_spec(), PacketKind::OneRtt);
     let n = pto_count(h, cfg, l, a);
     lemma_shl_pow(base, n);
-    assert(three_ptos(h, cfg, l, a) * pow2(n) == 3 * (base * pow2(n))) by (nonlinear_arith)
-        requires
-            three_ptos(h, cfg, l, a) == 3 * base,
-    ;
+    lemma_thrice(three_ptos(h, cfg, l, a), base as int, pow2(n) as int);
 }
 
 /// The half about the handshake's deadline.
@@ -1064,9 +1097,12 @@ proof fn lemma_slot_shakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
         times_seen(h, a, s),
         hs_at(s),
         s.q.h3s.conn.v_phase_spec() is Open,
-        s.q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d,
+        time_of(h, a) == now,
+        s.q.h3s.conn.v_hs_term() matches Some(d) ==> until matches Some(u) && u <= d && now < d,
     ensures
-        !hs_complete(h, cfg, l, a) ==> (until matches Some(u) && u <= hs_deadline(time_of(h, a.take(1)))),
+        !hs_complete(h, cfg, l, a) ==> (until matches Some(u) && u <= hs_deadline(time_of(h, a.take(1)))) && time_of(h, a) < hs_deadline(
+            time_of(h, a.take(1)),
+        ),
 {
     reveal(times_seen);
     reveal(counts_seen);
@@ -1086,6 +1122,7 @@ proof fn lemma_slot_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
         wakes_for(h, cfg, l, a, until),
 {
     reveal(wait_seen);
+    lemma_slot_early(h, cfg, l, s, c, a, until, x);
     lemma_slot_set(s, c, until);
     lemma_slot_idles(h, cfg, l, s.slots[c], a, s.last_now, until, x);
     lemma_slot_shakes(h, cfg, l, s.slots[c], a, s.last_now, until, x);
