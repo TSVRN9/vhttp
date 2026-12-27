@@ -575,6 +575,29 @@ pub open spec fn lives_within(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> boo
     forall|j: int| 0 <= j < ls.len() ==> credit_kept(h, cfg, #[trigger] ls[j])
 }
 
+/// A transmit writes to the life in its slot alone.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_alone(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
+    requires
+        u is Transmit,
+        world_ok(old, r.0),
+        unit_ok(old, u, new),
+    ensures
+        ({
+            let (w2, c) = (led_next(old, u, new, p, r).0, u->Transmit_slot);
+            &&& w2.who.contains_key(c)
+            &&& w2.who[c] == r.0.who[c]
+            &&& forall|j: int| 0 <= j < w2.ls.len() && j != r.0.who[c] ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts
+        }),
+{
+    let c = u->Transmit_slot;
+    reveal(led_next);
+    crate::h3_told::lemma_moved(old, u, new, r.0);
+    reveal(moved_next);
+    assert(old.slots.dom().contains(c));
+    assert(r.0.who.dom().contains(c));
+}
+
 /// A transmit.
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
@@ -595,13 +618,7 @@ proof fn lemma_transmit_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
     lemma_slot_credit(old, c, u->Transmit_now, new);
     crate::lifted::lemma_sent_step(old, u, new, p, r);
     let i = r.0.who[c];
-    assert(w2.who.contains_key(c) && w2.who[c] == i && forall|j: int| 0 <= j < w2.ls.len() && j != i ==> (#[trigger] w2.ls[j]).acts == r.0.ls[j].acts) by {
-        reveal(led_next);
-        crate::h3_told::lemma_moved(old, u, new, r.0);
-        reveal(moved_next);
-        assert(old.slots.dom().contains(c));
-        assert(r.0.who.dom().contains(c));
-    }
+    lemma_transmit_alone(old, u, new, p, r);
     let q = new.slots[c].q;
     assert(slot_told(new.hist, cfg, w2.ls[i], q)) by {
         reveal(heard_ok);
