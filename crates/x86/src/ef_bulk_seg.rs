@@ -275,6 +275,15 @@ pub proof fn lemma_whole(w: Side, h: Haul, ns: Seq<Node>, vs: Seq<SV>, b: Bk, v:
     crate::ef_leafs::lemma_whole_args(w.m, v, ns, b.q, vs, xs);
 }
 
+/// The step cut up, in one environment.
+proof fn lemma_cut1(w: Side, h: Haul, p: Pt, e: EEnv, mem: Mem, fr: EFr, xs: Seq<EV>, m2: Mem, o3: St)
+    requires
+        stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr)), pointed(w.m, h, xs[0].ty),
+        ctmir::sem_eff_ev::opers(w.m, e, h.bd, mem, fr, three(h.cp), 3) == Ok::<Seq<EV>, Er>(xs), hauls(h, mem, xs) == Ok::<Mem, Er>(m2), term(w.m, e, p.c, h.bd, m2, fr, h.k.terminator.kind) == o3,
+    ensures cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3),
+{
+}
+
 /// The step as a whole, cut up at the choices `ch2`: `o3` is what the terminator comes to from the state after the copy.
 proof fn lemma_cut(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>, m2: Mem, ch2: Ch, o3: St)
     requires
@@ -288,6 +297,7 @@ proof fn lemma_cut(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, 
         lemma_under(w, e, ch, ch2);
         lemma_under(w, e, ch1, ch);
         lemma_term_mid(w.m, e, p.c, h.bd, m2, fr, h.k.terminator.kind);
+        lemma_cut1(w, h, p, e, mem, fr, xs, m2, o3);
     }
 }
 
@@ -359,6 +369,25 @@ proof fn lemma_cut_err(w: Side, h: Haul, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: 
     assert forall|e: EEnv| #[trigger] under(w, e, ch) implies cut_up(w, h, p, e, Ok((mem, fr)), Ok(xs), o3) by { lemma_under(w, e, ch1, ch); }
 }
 
+/// The operands of the copy have values.
+#[verifier::spinoff_prover]
+proof fn lemma_with(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, a2: Arena, f2: Seq<Fact>, m: MS, st1: SSt, vs: Seq<SV>, x: Trip, b: Bk, v1: Vw, p: Pt, ch1: Ch, mem: Mem, fr: EFr, ch: Ch, xs: Seq<EV>)
+    requires
+        hauled(w, t, h, a2.ns@, f2, m, st1, vs, x), neat(w.m, h, vs), hosted(w, t, we, inv, x), at_haul(w.m, p.c, h), mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, p), begun(t, we, x.c0.f as nat, b), knows(w, b), ch_le(p.ch, ch1),
+        forall|e: EEnv| #[trigger] under(w, e, ch1) ==> stmts(w.m, e, h.bd, p.c.mem, p.c.stk.last(), h.k.statements@, (h.k.statements@.len() - 1) as nat) == Ok::<(Mem, EFr), Er>((mem, fr)),
+        crate::ef_site::opers_at(w, h.bd, three(h.cp), 3, a2.ns@, f2, st1, vs, b, v1, amid(p, ch1, mem, fr), ch, Ok(xs)),
+    ensures goal(w, inv, p, Went { mir: true, mach: true }),
+{
+    let p1 = amid(p, ch1, mem, fr);
+    assert(p1.c.stk.last() == fr && p1.c.mem == mem);
+    crate::ef_site::lemma_spot_under(w, ch);
+    lemma_whole(w, h, a2.ns@, vs, b, v1, mem, fr, spot(w.fx, ch, nums_of(ch)), xs);
+    assert(sv_ok(v1, a2.ns@, b.q, vs[0], xs[0]));
+    assert(Pt { ch, ..p1 } == amid(p, ch, mem, fr));
+    assert(mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, amid(p, ch, mem, fr)));
+    lemma_over(t, we, w, inv, h, a2.ns@, f2, m, st1, vs, x, b, v1, p, ch1, mem, fr, ch, xs);
+}
+
 /// From one pair at the start of the block.
 #[verifier::spinoff_prover]
 proof fn lemma_from(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, a0: Arena, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, st1: SSt, a2: Arena, f2: Seq<Fact>, m: MS, vs: Seq<SV>, x: Trip, b: Bk, v: Vw, p: Pt)
@@ -388,12 +417,7 @@ proof fn lemma_from(t: Tab, we: We, w: Side, inv: spec_fn(Pt) -> bool, h: Haul, 
                     lemma_haul_ub(w, inv, h, p, ch, o, o2, us, g);
                 },
                 Ok(xs) => {
-                    crate::ef_site::lemma_spot_under(w, ch);
-                    lemma_whole(w, h, a2.ns@, vs, b, v1, mem, fr, spot(w.fx, ch, nums_of(ch)), xs);
-                    assert(sv_ok(v1, a2.ns@, b.q, vs[0], xs[0]));
-                    assert(Pt { ch, ..p1 } == amid(p, ch, mem, fr));
-                    assert(mac_ok(w, t.funs[x.c0.f as int].g, a2.ns@, m, b, amid(p, ch, mem, fr)));
-                    lemma_over(t, we, w, inv, h, a2.ns@, f2, m, st1, vs, x, b, v1, p, ch1, mem, fr, ch, xs);
+                    lemma_with(t, we, w, inv, h, a2, f2, m, st1, vs, x, b, v1, p, ch1, mem, fr, ch, xs);
                 },
             }
         },
