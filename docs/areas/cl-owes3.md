@@ -19,7 +19,8 @@
 | owes-lift | `Close`, `Persist`, the handshake's `Crypto` and `Probe` before it is complete | open |
 | owes-streams-lift | `Streams` (`home_over.rs`; quic's h3s_over.rs, streams/over.rs) | done, under `params_ok`, when no ten streams are busy |
 | (none) | MM-175, a stream we reset is over once the reset is acknowledged | done, docs/rca/2026-12-26-cut-stream-counted-over.md |
-| mm-echo-cap, owes-lift | `Echo`, `NewId` | open: neither is in `lifted` (cl-debt closed row mm-id-draw) |
+| mm-echo-cap | `Echo` (`rest_echo.rs`; quic's echoes.rs) | done, while `tracked` is below MAX_RECORDS (row echo-held-records) |
+| owes-lift | `NewId` | open: not in `lifted` (cl-debt closed row mm-id-draw) |
 | mm-left-path | `owes_left` over the lives | done for a client at one address, where nothing was left; open for one that moved |
 
 RCA: docs/rca/2026-12-25-room-of-another-path.md. Accepted and refused histories: `crates/shell/src/critic/held.rs`.

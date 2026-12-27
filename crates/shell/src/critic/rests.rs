@@ -235,6 +235,27 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Retire(seq));
 }
 
+/// And one that has a PATH_CHALLENGE unanswered, the window letting the answer go and a place in the table left.
+pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: int, x: Seq<u8>)
+    requires
+        read_at(h, l, at, i, until),
+        open_from(h, cfg, l, i),
+        ({
+            let (g, a) = (h.take(at), l.acts.take(i));
+            &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a)
+            &&& debt(g, cfg, l, a, until, Duty::Echo(n, x))
+            &&& may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at]))
+            &&& tracked(g, cfg, l, a) < quic::api::recovery::MAX_RECORDS
+        }),
+    ensures
+        !rests(h, cfg, l),
+{
+    hide(debt);
+    let (g, a, d) = (h.take(at), l.acts.take(i), Duty::Echo(n, x));
+    assert(owes(g, cfg, l, a, until, d));
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+}
+
 /// The state in which each of the next three waits: open, its handshake complete, with room for a full datagram.
 pub open spec fn may_do(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)

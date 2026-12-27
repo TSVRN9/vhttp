@@ -308,6 +308,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         hs_probed(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
         crate::home_wake::woken(h, cfg, l, a, until),
+        crate::rest_echo::echoes_quiet(h, cfg, l, a),
     ensures
         rested_ok(h, cfg, l, a, until),
 {
@@ -331,6 +332,10 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Echo(n, y) => {
+                reveal(crate::rest_echo::echoes_quiet);
+                assert(!owes(h, cfg, l, a, until, Duty::Echo(n, y)));
+            },
             Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
                 reveal(crate::rest_held::none_owed);
                 crate::home_crypto::lemma_hs_paid(h, cfg, l, a, until, k, o);
@@ -428,6 +433,7 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
     crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x, until);
     crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
+    crate::rest_echo::lemma_echo_quiet_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 

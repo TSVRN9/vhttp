@@ -672,3 +672,7 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 - **Module checks on seeds 1-4 find what a whole-crate run does not**: a fn that shares its module's solver process passes there and runs out alone (`shell::token_lives::lemma_tokens_given`, passing whole, 11.6M alone on three seeds).
   Run `dev.sh` on the changed modules and their users on every seed before the handover, not after it. A block added to a big lemma goes in a lemma of its own from the start (`quic::rfc_conn::lemma_sent_tied`, 9.1M on one seed of five).
 - **A recursion over a run**: `hide(run_ok)` with `reveal` in the base case only took that lemma to 5.1M.
+**A duty lifted at a wait (`shell::rest_echo`, 2026-12-27).** Three facts meet there: what the waiting slot's poll left, what the run says of
+the client's one path, and what room the acts leave. One body that called for all three ran out three times over as splits moved the cost;
+it passed with one lemma for each source and the premises handed between them under one opaque name (`may_answer`: handshake, table, window).
+`reveal` it only where a fact is made and where the last step reads it. Verus refuses a `hide` inside a `match` arm.
