@@ -77,7 +77,6 @@ pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 {
     hide(debt);
     hide(tls);
-    hide(owes_stream);
     lemma_free_up(h, cfg, l, a);
     crate::critic::debt::lemma_due_byte(h, cfg, l, a, id, n, until);
 }
@@ -461,7 +460,7 @@ pub proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ensures
         debt(h, cfg, l, a, until, Duty::Settle(i)),
 {
-    hide(uncounted);
+    hide(tls);
 }
 
 } // verus!

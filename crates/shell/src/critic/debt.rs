@@ -427,7 +427,7 @@ pub proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ensures
         debt(h, cfg, l, a, until, Duty::Stream(id, n)),
 {
-    hide(owes_stream);
+    hide(tls);
 }
 
 #[verifier::spinoff_prover]
