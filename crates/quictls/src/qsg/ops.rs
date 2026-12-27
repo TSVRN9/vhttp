@@ -346,6 +346,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(crate::api_spec::qs_link::taken_same);
         assert(crate::api_spec::qs_step::road_kept(v.h3s.conn)) by {
             assert(quic::api::conn::conn_inv(v.h3s.conn));
+            reveal(crate::api_spec::qs_step::inv_kept);
             reveal(quic::api_spec::road::road_ok);
         }
     }

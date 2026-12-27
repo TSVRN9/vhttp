@@ -162,9 +162,16 @@ pub open spec fn receive_step(
     &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
 }
 
-/// The connection holds the path it sends on, and each of its paths stands where a lawful history left it (RFC 9000 §8.1, §8.2, §9.3).
+/// The connection holds the path it sends on, and each of its paths stands where a lawful history left it (RFC 9000 §8.1, §8.2, §9.3); and it
+/// is one as quic keeps them.
 pub open spec fn road_kept(v: SpecConn) -> bool {
-    quic::api_spec::road::on_held(v) && quic::api_spec::conn_fed::trs_lawful(v)
+    quic::api_spec::road::on_held(v) && quic::api_spec::conn_fed::trs_lawful(v) && inv_kept(v)
+}
+
+/// Every invariant of quic's connections may be read off the step.
+#[verifier::opaque]
+pub open spec fn inv_kept(v: SpecConn) -> bool {
+    quic::api::conn::conn_inv(v)
 }
 
 /// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
