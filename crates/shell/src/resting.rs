@@ -539,7 +539,7 @@ proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     }
 }
 
-/// HTTP/3's control stream is written once the handshake is complete.
+/// Once the handshake is complete: HTTP/3's control stream is written, and the keys of the handshake are gone.
 #[verifier::spinoff_prover]
 proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
@@ -555,7 +555,9 @@ proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
-            hs_complete(h, cfg, ls[j], whole_of(run, units, k)[j]) ==> crate::home_begun::control_begun(ls[j])
+            let a = whole_of(run, units, k)[j];
+            hs_complete(h, cfg, ls[j], a) ==> crate::home_begun::control_begun(ls[j]) && forall|kd: PacketKind| !(kd is OneRtt)
+                ==> #[trigger] discarded(h, cfg, ls[j], a, kd)
         }),
 {
     hide(server_ok_run);
@@ -570,6 +572,20 @@ proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
             quictls::rested::lemma_runs(q);
         }
         crate::home_begun::lemma_control_out(s.hist, s.cfg, w.ls[j], q);
+        let a = whole_of(run, units, k)[j];
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        assert(strip(a) == strip(w.ls[j].acts)) by {
+            reveal(wholes);
+        }
+        assert(quictls::api_spec::qs_gone::hs_got(q.log)) by {
+            reveal(crate::home_fired::view_good);
+            crate::home_road::lemma_log_got(h, cfg, s, w, whole_of(run, units, k), c);
+        }
+        assert(crate::heard_step::slot_told(s.hist, s.cfg, w.ls[j], q)) by {
+            reveal(crate::owed::known);
+        }
+        crate::home_tally::lemma_hs_told(s.hist, s.cfg.chains, w.ls[j], q.log, a);
+        assert(discarded(h, cfg, ls[j], a, PacketKind::Initial));
     }
 }
 
@@ -603,7 +619,7 @@ proof fn lemma_anywhere_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_taken_unused(g, cfg, l, a, until);
     reveal(none_unused);
     reveal(anywhere_ok);
-    assert forall|d: Duty| anywhere(d) implies !#[trigger] owes(g, cfg, l, a, until, d) by {
+    assert forall|d: Duty| anywhere(g, cfg, l, a, d) implies !#[trigger] owes(g, cfg, l, a, until, d) by {
         match d {
             Duty::Tls(lv, n) => assert(!owes(g, cfg, l, a, until, Duty::Tls(lv, n))),
             Duty::Read(id, n) => assert(!owes(g, cfg, l, a, until, Duty::Read(id, n))),
@@ -611,6 +627,9 @@ proof fn lemma_anywhere_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             Duty::Control => {
                 assert(hs_complete(g, cfg, l, a) ==> crate::home_begun::control_begun(l));
                 assert(!owes(g, cfg, l, a, until, Duty::Control));
+            },
+            Duty::Probe(..) | Duty::Crypto(..) => {
+                crate::home_begun::lemma_crypto_free(g, cfg, l, a, until, d);
             },
             _ => {},
         }

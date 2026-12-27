@@ -4,8 +4,9 @@
 step (`home_rtt::stayed`). This area takes the duties one at a time to every life.
 
 ## Stands
-- `rests_anywhere` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin and Control of every life. Proof:
-  `resting::lemma_rests_everywhere`, from `lemma_taken_at` and `home_road::lemma_view_phase_any`, which read no address. Critic:
+- `rests_anywhere` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin and Control of every life, and once the handshake is
+  complete the CRYPTO data (of every level) and the handshake's probes (`past_handshake`). Proof:
+  `resting::lemma_rests_everywhere`, from `lemma_taken_at`, `home_road::lemma_view_phase_any` and `home_begun::lemma_crypto_free`, which read no address. Critic:
   `critic::rests::lemma_left_anywhere_rejects`.
 
 ## Its premise, narrower than `rests`
@@ -19,5 +20,5 @@ the challenge, with nothing but the time-out after it. `open_until::lemma_open_l
 | Settle | `lemma_settled_at` | `lemma_seen_all` (recovery's state per path) |
 | Probe | `lemma_probed_at` | `home_road::lemma_probe_spent`, `home_early` |
 | Wake | `home_wake::lemma_woken_at` | the round trip and the timers |
-| Challenge, Crypto, Done | `lemma_begun`, `home_crypto` | `lemma_begun_paid` |
+| Challenge, Done; Crypto before the handshake is complete | `lemma_begun`, `home_crypto` | `lemma_begun` (`validated`, `left_by`), the flight |
 | Retire, Stop, Reset, Stream, Data, StreamData, Streams, Reply | `rest_held::lemma_held_at` | `home_fits::lemma_home_owed` (what is in flight) |

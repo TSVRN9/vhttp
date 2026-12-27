@@ -224,14 +224,14 @@ pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 
 
 /// The duties of `lifted` that are said of any client, one that moved too (row mm-left-path): what was received is used, and HTTP/3's
-/// control stream is written.
-pub open spec fn anywhere(d: Duty) -> bool {
-    d is Tls || d is Read || d is Fin || d is Control
+/// control stream is written; and once the handshake is complete, no CRYPTO data and no probe of the handshake's packets is owed.
+pub open spec fn anywhere(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    d is Tls || d is Read || d is Fin || d is Control || past_handshake(h, cfg, l, a, d)
 }
 
 #[verifier::opaque]
 pub open spec fn anywhere_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
-    forall|d: Duty| anywhere(d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+    forall|d: Duty| anywhere(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
 /// ... of the wait before the clock read `h[at]`, if the connection was open then: it went on, or nothing gives a reason why it should be
@@ -264,7 +264,7 @@ pub proof fn lemma_rests_anywhere_too(h: Seq<Ev>, cfg: SpecConfig, l: Life)
                     assert(open_then(h, cfg, l, a, at));
                     reveal(rested_ok);
                     reveal(anywhere_ok);
-                    assert forall|d: Duty| anywhere(d) implies !#[trigger] owes(h.take(at), cfg, l, a, until, d) by {
+                    assert forall|d: Duty| anywhere(h.take(at), cfg, l, a, d) implies !#[trigger] owes(h.take(at), cfg, l, a, until, d) by {
                         assert(lifted(h.take(at), cfg, l, a, d));
                     }
                 }

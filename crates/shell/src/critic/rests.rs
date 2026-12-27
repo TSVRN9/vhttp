@@ -76,13 +76,13 @@ pub proof fn lemma_left_owing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: 
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
 }
 
-/// A server that slept with input unused, or its control stream unwritten: refused of every life, one whose client moved too (`rests` says nothing of that one; row
+/// A server that slept with input unused, its control stream unwritten, or handshake data unsent after the handshake: refused of every life, one whose client moved too (`rests` says nothing of that one; row
 /// mm-left-path). So it is when the connection went on, or nothing yet gave a reason why it should be over.
 pub proof fn lemma_left_anywhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
         works_on(l.acts, i) || !end_known(h, cfg, l, l.acts.take(i), at),
-        anywhere(d),
+        anywhere(h.take(at), cfg, l, l.acts.take(i), d),
         owes(h.take(at), cfg, l, l.acts.take(i), until, d),
         0 <= j < ls.len() && ls[j] == l,
     ensures
