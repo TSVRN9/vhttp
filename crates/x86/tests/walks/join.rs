@@ -165,7 +165,7 @@ impl J<'_> {
         // before it is counted from another pair that has no name yet
         if !self.busy.contains(&(o, n)) {
             self.busy.push((o, n));
-            let r = self.added(o, n);
+            let r = self.summed(o, n).or_else(|| self.added(o, n));
             self.busy.pop();
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
@@ -301,6 +301,32 @@ impl J<'_> {
             return Some(bin_c(&mut self.out, Op::Add, r, c, 8));
         } }
         None
+    }
+    /// A sum of three words or more, or less some of them, the same ones on both sides: how far a reader is behind what it has read one by one, and what it has left.
+    fn summed(&mut self, o: usize, n: usize) -> Option<usize> {
+        let (x, c) = self.signed(0, o);
+        let (mut y, d) = self.signed(1, n);
+        if x.len() < 3 || x.len() != y.len() || c != d || !x.iter().any(|x| x.1) { return None; }
+        let mut ws = vec![];
+        for x in x { let k = y.iter().position(|y| x.1 == y.1 && self.words.contains(&(x.0, y.0)) && !self.busy.contains(&(x.0, y.0)))?; ws.push((x.0, y.remove(k).0, x.1)); }
+        ws.sort_by_key(|w| !w.2);
+        let mut r = None;
+        for w in ws { let t = self.term(w.0, w.1); r = Some(match r { Some(r) => x86::tv_term::bin(&mut self.out, if w.2 { Op::Add } else { Op::Sub }, r, t, 8), None => t }); }
+        r.map(|r| bin_c(&mut self.out, Op::Add, r, c, 8))
+    }
+    /// What `t` is the sum of, down to the words of the side `s`, each with whether it is added, and a constant.
+    fn signed(&self, s: usize, t: usize) -> (Vec<(usize, bool)>, u64) {
+        let (a, mut todo, mut v, mut c) = (&self.a[s], vec![(t, true)], vec![], 0u64);
+        while let Some((x, up)) = todo.pop() {
+            let word = x != t && self.words.iter().any(|w| [w.0, w.1][s] == x);
+            match a.ns[x] {
+                Node::Const(k) => c = if up { c.wrapping_add(k) } else { c.wrapping_sub(k) },
+                Node::Bin(Op::Add, y, z) if !word && v.len() + todo.len() < 8 => todo.extend([(z, up), (y, up)]),
+                Node::Bin(Op::Sub, y, z) if !word && v.len() + todo.len() < 8 => todo.extend([(z, !up), (y, up)]),
+                _ => v.push((x, up)),
+            }
+        }
+        (v, c)
     }
     /// Two numbers, one for each way that a comparison went, as MIR has them where it has gone by it: `x + (y - x) * (it did not hold)`. Not two that follow each other or begin at 0, as those of a counter do.
     fn chosen(&mut self, o: usize, n: usize) -> Option<usize> {

@@ -114,6 +114,8 @@ Each stops the landing. 1 to 6 take minutes; 7 and 8 most of an hour.
    `rfc-quantity.sh` asks an RFC section for what such a clause reads, here a Linux error number, which has none.
 3. `cargo build --release --workspace`, then `scripts/static-build.sh`.
 4. `X86_STATIC=<os-static> cargo test --release -p x86 -p rt -p heap -p ctmir`: the proved checks on the file, the stack bound, the model against this CPU.
+   And `scripts/static-build.sh dump`, then `scripts/x86-cold.sh`: the first of the two tables holds of the file. At the landing both go into `verify.sh`, and the line of
+   `tools/gates-unwired.txt` goes.
 5. `scripts/static-interop.sh <os-static> <os>`.
 6. `scripts/ct-check.sh`: the MIR verdicts are those of the build with the new flags.
 7. `scripts/rlimit-seeds.sh` for `heap`, `ctmir`, `rt` and `x86`, 5 seeds, 8,000,000 per fn. `x86` needs 3.5 GB for each run: `RS_JOBS=3` on 16 GB.

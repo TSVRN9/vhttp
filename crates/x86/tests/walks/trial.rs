@@ -45,7 +45,13 @@ impl At<'_> {
             _ => {
                 let (lo, hi) = range(self.a, self.fs, t);
                 let r = spread(t as u64 ^ self.seed);
-                match self.seed % 4 { 0 => lo, 1 => hi, _ => if hi - lo == u64::MAX { r } else { lo + r % (hi - lo + 1) } }
+                let z = match self.seed % 4 { 0 => lo, 1 => hi, _ => if hi - lo == u64::MAX { r } else { lo + r % (hi - lo + 1) } };
+                // what is known of its low bytes alone: of a truth value, say, that a call has given in a wider register
+                let low = self.fs.iter().find_map(|f| if let Node::Bin(Op::Eq | Op::Lt, l, _) = self.a.ns[f.t] { if let Node::Low(n, x) = self.a.ns[l] { (x == t).then_some((n, l)) } else { None } } else { None });
+                match low {
+                    Some((n, l)) => { let ((p, q), y) = (range(self.a, self.fs, l), cut(n, z)); if p <= y && y <= q { z } else { z - y + if q == p { p } else { p + r % (q - p + 1) } } }
+                    None => z,
+                }
             }
         };
         self.v.insert(t, z);

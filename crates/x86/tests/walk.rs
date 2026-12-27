@@ -217,6 +217,18 @@ fn inside(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) 
     goes(h[n - 1].1, g[n - 1].1) && goes(g[n - 1].1, h[n - 1].1)
 }
 
+/// Whether MIR at `g`, a place in the loop with the head `h`, may have come there straight from the head: no call is on the way.
+fn straight(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) -> bool {
+    let n = h.len();
+    let b = m.insts[h[n - 1].0].body.as_ref().unwrap();
+    let (mut to, mut seen) = (vec![h[n - 1].1], std::collections::BTreeSet::new());
+    while let Some(k) = to.pop() {
+        if k == g[n - 1].1 { return true; }
+        if seen.insert(k) && !matches!(b.blocks[k].terminator.kind, ctmir::mir::TerminatorKind::Call { .. }) { to.extend(nexts(&b.blocks[k])); }
+    }
+    false
+}
+
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
 fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], calls: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, back: Option<&x86::ef_state::SSt>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
@@ -457,8 +469,8 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     // (facts and objects only get more on a way, and the nodes are not in the order of time where it was split)
     let sooner = |h: &x86::ef_walk::Hit, g: &x86::ef_walk::Hit| h.facts.len() <= g.facts.len() && h.st.obs.len() <= g.st.obs.len();
     // MIR may have gone in without a stop, where the first test needs no answer: at the beginning of the loop it is a lap ahead then, and the node before that in the loop is the one
-    // (one that was in the loop from the start has not gone in, where the machine is out of it)
-    let first = same.iter().position(|h| head(h)).map(|k| { let w = way(&same[k].st); let in_it = gone && v.first().is_some_and(|h| way(&h.st).get(..w.len()).is_some_and(|x| inside(m, &w, x))); &same[if on.is_empty() && clear.is_none() && !in_it { same[..k].iter().position(|h| inside(m, &w, &way(&h.st)) && sooner(h, same[k])).unwrap_or(k) } else { k }] });
+    // (one that was in the loop from the start has not gone in, where the machine is out of it, or where MIR was past a call of the lap: when it is at the beginning, the lap is over)
+    let first = same.iter().position(|h| head(h)).map(|k| { let w = way(&same[k].st); let in_it = v.first().is_some_and(|h| way(&h.st).get(..w.len()).is_some_and(|x| inside(m, &w, x) && (gone || !straight(m, &w, x)))); &same[if on.is_empty() && clear.is_none() && !in_it { same[..k].iter().position(|h| inside(m, &w, &way(&h.st)) && sooner(h, same[k])).unwrap_or(k) } else { k }] });
     let h = past.or(first).or(same.last()).ok_or(WRITES)?;
     let mut y = make(h)?;
     own(h, &mut y);
@@ -612,6 +624,7 @@ fn all() {
     }
     // functions with a cut or a site that changed since all of the function was looked at
     let mut stale = std::collections::BTreeSet::<usize>::new();
+    let mut held = false;
     walks::join::ASKED.get_or_init(|| at.iter().map(|k| {
         use x86::isa::{Alu, Instr, Opnd};
         let is = dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at);
@@ -674,7 +687,7 @@ fn all() {
                 if !ok { for h in lg.hits.iter_mut().chain(&mut lg.pins) { walks::slim::slim(h); } out.push((i, lg, took)); }
             }
         });
-        let mut bads: Vec<(At, Lg, std::time::Duration)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| s.spawn(&work)).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
+        let mut bads: Vec<(At, Lg, std::time::Duration)> = std::thread::scope(|s| { let hs: Vec<_> = (0..4).map(|_| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, &work).unwrap()).collect(); hs.into_iter().flat_map(|h| h.join().unwrap()).collect() });
         bads.sort_by_key(|b| b.0);
         let walked = t1.elapsed();
         let mut new: Vec<x86::ef_act::Site> = vec![];
@@ -993,6 +1006,8 @@ fn all() {
                 let ps = if ps.is_empty() { loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect() } else { ps };
                 if !ps.is_empty() { again.push(i); stop.extend(ps.into_iter().map(|p| (f, p))); continue; }
             }
+            // out of fuel where another way has just got a cut that this one may end at
+            if lg.left == 0 && pinned.iter().any(|p| p.1.f == f) { again.push(i); continue; }
             if early[f] == Early::Open {
                 if std::env::var("SHOW").is_ok() { eprintln!("  EARLY {}", s.name); }
                 early[f] = Early::Taken;
@@ -1136,6 +1151,8 @@ fn all() {
         // what is not still any more is that for its callers too, who said what is in memory after it
         let noisy = settle(&mut us, &calls_of);
         if !noisy.is_empty() { let by: Vec<usize> = (0..n).filter(|&f| calls_of[f].iter().any(|k| noisy.contains(k)) && !lost[f]).collect(); fresh.extend(by); }
+        // an entry that has been told a place says more than before, which its callers have not been asked for
+        stale.extend((0..n).filter(|&f| !lost[f] && calls_of[f].iter().any(|k| fresh.contains(k))));
         // what is begun anew has its rounds before it again, though not without end
         for &f in &fresh { if again_of[f] < 12 { again_of[f] += 1; tries[f] = 0; } }
         for &f in &fresh { lost[f] = false; cuts[f].m.hs = us[f].hs.iter().map(|h| x86::tv_sym::Hole { off: h.off, n: h.n }).collect(); }
@@ -1162,6 +1179,14 @@ fn all() {
                 again.extend((0..sites.len()).filter(|&i| sites[i].f == f && !us[sites[i].to].never).map(At::Ret));
             }
             again.sort();
+        }
+        // what has been walked is walked once more against the table as it is now, till all of it holds: a row may say more than when it was asked for
+        if !again.is_empty() { held = false; }
+        if again.is_empty() && !held {
+            held = true;
+            again.extend((0..cuts.len()).filter(|&i| !lost[cuts[i].f]).map(At::Cut));
+            again.extend((0..sites.len()).filter(|&i| !lost[sites[i].f] && !us[sites[i].to].never).map(At::Ret));
+            if std::env::var("SHOW").is_ok() { eprintln!("ALL OF IT, round {round}: {}", again.len()); }
         }
         todo = again;
         todo.retain(|i| !matches!(i, At::Ret(k) if idle(&sites, *k)));
@@ -1215,7 +1240,8 @@ fn all() {
         let whole = lost.iter().filter(|x| !**x).count();
         let (mut sites, mut part, bad) = (sites, part, std::env::var("COLD").unwrap());
         // what must be refused: a table that says nothing of one call, and one that takes for granted what no caller gives
-        if bad == "less" { sites.pop(); }
+        let mut k = k;
+        if bad == "less" { let j = (0..sites.len()).rev().find(|j| Some(*j) != k).unwrap(); sites.remove(j); k = k.map(|k| k - (j < k) as usize); }
         if bad == "more" { for (f, c) in part.cuts.iter_mut().filter(|c| us[c.f].g.sym == c.m.pc && us[c.f].inst != us[g].inst).enumerate() { if f == 0 { let (d, z) = (c.m.g[7], x86::tv_term::konst(&mut c.a, 0)); let t = x86::tv_term::bin(&mut c.a, x86::tv_term::Op::Eq, d, z, 8); c.facts.push(x86::tv_term::Fact { t, v: 1 }); } } }
         show(why, 4);
         assert_eq!(lost.iter().filter(|x| !**x).count(), walked, "a function of the first table has no walk");

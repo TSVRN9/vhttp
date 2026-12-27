@@ -171,6 +171,14 @@ a function that is lost where such ways had one cut is tried again with a cut fo
 
 Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.
 
+The cold run (`COLD=1`, the first table by itself) had been broken since 65b509c88 and nobody saw it, for it is not part of the survey. `scripts/x86-cold.sh` runs it and its two refusals now; it is to run with every survey.
+
+Two builds with fewer changes of conventions were tried, and neither is taken: LLVM without `argpromotion` and `deadargelim`, and with `function-attrs`, `rpo-function-attrs` and `ipsccp` off too, each with arguments that are handed
+on made copies by `ct-driver`. They walk 554 of 894 (455 with all they call, 8% more text) and 534 of 870 (432), against 540 of 877 (448) of the build as it is (8ef588504, fb3e236d7): the same share. So the executable stays what LLVM makes
+of it by itself.
+
+Open: an argument that a function hands on by its address. MIR's `Move` is a `Copy` in the model, so the callee's local is a new object, and the machine has one place for both.
+
 Open: a constant of MIR's that is not in the file, because LLVM has all its bytes as numbers in the code (129 of the 388), has no address, so a pointer to it is `CK::Any` and MIR cannot read through it.
 `oid_code_b` and `oid_code_b2` go through such strings in a loop. It takes a chunk that names the constant and an offset, whose reads give the numbers that the dump has; `ef_reads::placed` knows today only of the
 constants with a copy that they are frozen.

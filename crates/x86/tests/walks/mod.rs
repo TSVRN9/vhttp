@@ -1420,7 +1420,17 @@ pub fn alike(h: &x86::ef_walk::Hit) -> x86::ef_walk::Hit {
     let mut h = x86::ef_walk::Hit { f: h.f, to: h.to, leaf: None, haul: h.haul, a: Arena { ns: h.a.ns.clone() }, facts: h.facts.clone(), m: x86::tv_mx::ms_clone(&h.m, h.m.pc), st: x86::ef_end::st_copy(&h.st) };
     let made = |a: &Arena, t: usize| matches!(a.ns[t], Node::Bin(..) | Node::Low(..));
     let mut has: Vec<(usize, usize)> = vec![];
-    for o in h.st.obs.iter().filter(|o| o.live) { for c in &o.cs { if let CK::Int(t) = c.k { if made(&h.a, t) && !has.contains(&(t, c.n)) { has.push((t, c.n)); } } } }
+    for o in h.st.obs.iter().filter(|o| o.live) { for c in &o.cs { if let CK::Int(t) = c.k { if (made(&h.a, t) || matches!(h.a.ns[t], Node::Var(_))) && !has.contains(&(t, c.n)) { has.push((t, c.n)); } } } }
+    // (and a number of MIR's that the machine has as a choice, of which the facts tell the side)
+    let nums: Vec<usize> = h.st.obs.iter().filter(|o| o.live).flat_map(|o| &o.cs).filter_map(|c| if let CK::Int(t) = c.k { matches!(h.a.ns[t], Node::Const(_)).then_some(t) } else { None }).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    for r in [3, 5, 12, 13, 14, 15] {
+        let t = h.m.g[r];
+        if !made(&h.a, t) { continue; }
+        let u = x86::tv_mx::simp(&mut h.a, &h.facts, t, 16);
+        let (lo, hi) = x86::tv_term::range(&h.a, &h.facts, u);
+        if hi - lo > 0xff { continue; }
+        for k in &nums { let Node::Const(c) = h.a.ns[*k] else { continue }; if lo <= c && c <= hi && trial::is(&mut h.a, &h.facts, t, c) { h.m.g[r] = *k; break; } }
+    }
     has.retain(|(t, n)| *n >= 8 || x86::tv_term::range(&h.a, &h.facts, *t).1 >> (8 * n) == 0);
     if has.is_empty() || has.len() > 200 { return h; }
     // which slot or register, its term and its size

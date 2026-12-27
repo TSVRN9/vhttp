@@ -38,6 +38,6 @@ pub fn row(z: Cx, rd: &Tables, img: &Image, nm: &BTreeMap<String, u64>, mut t: C
     let bt = Boot { start: nm["_start"], main: nm["rt_start"], recs: nm["rt_recs"] };
     let stk = (u.need + 126 * u.rec + 7) / 8 * 8 + 8;
     let mut lg = super::super::log();
-    let (_, i, b) = check_first(z, rd, img, &t.funs, &t.sites, &bt, re, dies, &vec![], t.part, &c1, &o, &v, stk, 10_000, 5_000, &mut lg).map_err(|e| format!("{e}: {:x?}", lg.why.iter().rev().take(3).map(|w| w.pc).collect::<Vec<_>>()))?;
+    let (_, i, b) = check_first(z, rd, img, &t.funs, &t.sites, &bt, re, dies, &vec![], t.part, &c1, &o, &v, stk, 10_000, 5_000, &mut lg).map_err(|e| format!("{e}: {:x?}", lg.why.iter().rev().take(3).map(|w| (w.pc, w.inst, w.bb, super::super::sort(w.sort))).collect::<Vec<_>>()))?;
     Ok((i, b, c1))
 }

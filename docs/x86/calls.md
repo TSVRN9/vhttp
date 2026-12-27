@@ -332,6 +332,11 @@ named by its halves in the join.
 - Of what is read across words that have names, the word across has a name too, and the cut says of each byte that two of them share that it is the same (`across`, `Tr::astride`): a value of an enum goes by its tag and by the 31 bytes after it in the machine, and
 - A pair of the arrival that is another pair less a variable of the entry (`off = max - len`) is written so, with the fact that the subtraction does not wrap (`J::short`).
   by four words in MIR.
+- A sum of three words or more, some of them taken away, is paired word by word with that of the other side (`J::summed`): what is left of a packet is its length less all that has been read (`parse_ack`).
+- A register that the callee keeps holds a number of MIR's, or a word that MIR has whole, if the facts tell so though the terms differ (`alike` in `tests/walks/mod.rs`): `0x24 - (ok ^ 1)` where `ok` is known. Else the join would name
+  one counter twice. The trials for that respect what the facts say of a value's low byte alone, as of a truth value that came back in a wider register.
+- Where MIR was past a call of the lap when the machine left for the head of its loop, MIR's arrival at the beginning of its own is the end of the lap, and the cut is there; where it had only gone in, the node before it is taken (`straight` in `tests/walk.rs`).
+- An entry that has been told a place of the frame says more than when its callers were walked, so they are walked again; and at the end all is walked once more against the table as it is then. A function counts only after that.
 - MIR's count may be a term over the machine's, `1 - x` where the machine counts down; that it is not past its bound and not 0 is asked of it as of a name (`counts` in `J::facts`). A name that is `c - x` is known as `x * -1 + c` as well, as MIR writes it.
 - A counter that is known by its next value, `x - 1`, is named first, and so is a variable that two terms are multiples of: an address that many elements on is then told by it (`cut_of`, `Tr::term`).
 - What the machine counts down is the bound less MIR's counter, and that it is not 0 is told as `i < n` (the end of `J::facts`). A length in memory times a constant is written so (`Tr::term`), for the machine keeps an array's size in bytes.
