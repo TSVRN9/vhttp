@@ -627,3 +627,10 @@ the ops that move what the invariant reads have something to prove.
 - **One lemma for "what this unit gave", with the two parts as its result** (`gone_kept::lemma_unit_parts`): three lemmas that each unfolded it took 80% and more, and 20% over its ensures.
 - **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
   instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
+
+## From cl-actok, at the merge of cl-wake
+- **Rebuild a `forall|n|` over a predicate in two steps.** `critic::gone::lemma_hasty_kept_rejects`, 97%: its two `assert forall`s moved to one lemma ran out on two seeds of five, with the same facts as premises.
+  One lemma for one `n` (no quantifier), and the `forall` over it with every spec fn it names hidden: under 40% on five.
+- **`x matches P { at, .. } && Q ==> R` does not bind `at` in `R`**: write `x matches P { at, .. } ==> Q ==> R`.
+- **A predicate that both sides of a merge strengthened keeps both conjuncts, and then each `sat_*` lemma that builds it needs the premises of both.** `grep` the lemmas that prove its parts (`lemma_timer_told` had gained
+  `tp_told`; three callers new on the other side did not have it). Two branches that split the same proof the same way leave twins: keep one.
