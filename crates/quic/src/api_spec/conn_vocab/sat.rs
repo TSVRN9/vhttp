@@ -1833,6 +1833,7 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
 
 /// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
 /// by the op that made it.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
