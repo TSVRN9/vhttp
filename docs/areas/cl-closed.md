@@ -21,3 +21,8 @@ A connection that is not open and has neither (`close_seen` is false), by how it
 And of item (1) of `owes-lift` still: `Duty::Close` of an `ending` connection (a close in each space whose keys there are), `Duty::Wake`, and the waits of
 an Open connection whose acts give a reason why it might be over (`end_known`). For the last, `resting`'s proof needs only that the slot is open at the view:
 `open_then` is how `rests` says so of acts, and a disjunct "or the connection was in fact open" is what the lives cannot say.
+
+## Checked at the first handover
+
+Seed 0 of the whole shell crate; the changed modules and their users on seeds 0-4; the workspace tests; textgate, proof-callers, rfc-quantity, check-quotes,
+duvet, carryovers, requirements. Not run: `prepush.sh`, a whole five-seed run, ct-check, ct-binary, gate-demos, mutants.
