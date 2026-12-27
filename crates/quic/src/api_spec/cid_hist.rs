@@ -178,4 +178,31 @@ pub proof fn lemma_joined_chain(ps: Paths, c: Seq<u8>, p: PathId, q: PathId)
     }
 }
 
+// ---- Where the client's IDs are, for a server that has run out of them.
+
+/// Path `r` sends with `c` now.
+pub open spec fn cid_at(ps: Paths, r: PathId, c: Seq<u8>) -> bool {
+    ps.has(r) && ps.path(r).dcid == Some(c)
+}
+
+/// While the connection is open: each packet went under an ID its path was given, or the zero-length one, and each path's own was given to it; the paths
+/// that were given one ID are joined by the client's reuse of ours; and an active ID marked used is some path's now. The last two of an ID the
+/// client issued once, and not the zero-length one. So a path that lacks an ID while none is unused lacks it because each is another path's.
+#[verifier::opaque]
+pub open spec fn ids_home(v: SpecConn) -> bool {
+    let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
+    v.lc.lc.phase_spec() is Open ==> {
+        &&& forall|i: int, j: int|
+            0 <= i < v.out_log.len() && 0 <= j < v.out_log[i].packets.len() && (#[trigger] v.out_log[i].packets[j]).dcid.len() > 0 ==> cid_held(
+                ps,
+                v.out_log[i].path,
+                v.out_log[i].packets[j].dcid,
+            )
+        &&& forall|q: PathId, c: Seq<u8>| #[trigger] cid_at(ps, q, c) ==> cid_held(ps, q, c)
+        &&& forall|c: Seq<u8>| cid_tied(rc, c) ==> #[trigger] cid_joined(ps, c)
+        &&& forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && cid_tied(rc, e[i].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[i].1@)
+        &&& forall|q: PathId, i: int| 0 <= i < e.len() && #[trigger] cid_held(ps, q, e[i].1@) && cid_tied(rc, e[i].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[i].1@)
+    }
+}
+
 } // verus!

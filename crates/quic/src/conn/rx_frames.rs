@@ -243,7 +243,8 @@ impl Connection {
     fn settle_ids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_rw_stale() + c_owed(),
-            old(self).wf_rest(),
+            old(self).wf_rest_but(Some(crate::cid::cur_cid(old(self).peer_cids))),
+            old(self).not_stale(old(self).paths.active_spec()) ==> old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
             final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + 320,
@@ -496,11 +497,63 @@ impl Connection {
         }
     }
 
+    /// `on_new_cid` marks one CID used at most, the current one, and none while the active path keeps its own.
+    #[verifier::spinoff_prover]
+    proof fn lemma_used_after(&self, o: Connection)
+        requires
+            o.wf_dcids(),
+            o.paths.wf(),
+            o.peer_cids.wf(),
+            self.peer_cids.wf(),
+            self.paths == o.paths,
+            self.peer_cids == o.peer_cids || crate::cid::cur_fixed(o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(), self.peer_cids.current_spec()),
+            entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
+        ensures
+            super::hist::used_from(o.peer_cids.entries(), self.peer_cids.entries(), Some(crate::cid::cur_cid(self.peer_cids))),
+            self.not_stale(self.paths.active_spec()) ==> super::hist::used_from(o.peer_cids.entries(), self.peer_cids.entries(), None),
+    {
+        let (e0, e1) = (o.peer_cids.entries(), self.peer_cids.entries());
+        let (c0, c1) = (o.peer_cids.current_spec(), self.peer_cids.current_spec());
+        let a = self.paths.active_spec();
+        o.peer_cids.lemma_wf();
+        self.peer_cids.lemma_wf();
+        o.paths.lemma_wf();
+        if self.not_stale(a) {
+            reveal(parts::wf_dcids);
+            assert(o.wf_dcids());
+            let c = o.paths.path(a).dcid->0;
+            let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).1@ == c && e0[i].3;
+            let j = choose|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).1@ == c;
+            assert(e0[i].0 == e1[j].0);
+            assert(crate::cid::peer_used(e0, e0[i].0) && crate::cid::peer_has_seq(e1, e0[i].0));
+            assert(self.peer_cids != o.peer_cids ==> crate::cid::peer_used(e0, c1)) by {
+                if crate::cid::peer_has_seq(e1, c0) {
+                    assert(crate::cid::peer_used(e0, c0));
+                }
+            }
+        }
+        assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 implies (Some(crate::cid::cur_cid(self.peer_cids)) == Some(e1[j].1@) && !self.not_stale(a))
+            || used_cid(e0, e1[j].1@) by {
+            if self.peer_cids != o.peer_cids {
+                let s = e1[j].0;
+                assert(crate::cid::peer_used(e1, s));
+                if crate::cid::peer_used(e0, s) {
+                    let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == s && e0[i].3;
+                    assert(e1[j].1@ == e0[i].1@);
+                } else {
+                    assert(s == c1);
+                    crate::cid::lemma_cur_cid(self.peer_cids, e1[j].1@);
+                }
+            }
+        }
+    }
+
     /// `self` is `o` with `on_new_cid` applied: only stale paths can break `wf_dcids`.
     pub(super) proof fn lemma_after_new_cid(&self, o: Connection)
         requires
             o.wf(),
             self.peer_cids.wf(),
+            self.peer_cids == o.peer_cids || crate::cid::cur_fixed(o.peer_cids.entries(), o.peer_cids.current_spec(), self.peer_cids.entries(), self.peer_cids.current_spec()),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
             crate::cid::cids_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(), self.peer_cids.received_cids()),
             self.closed_spec() == o.closed_spec(),
@@ -520,13 +573,21 @@ impl Connection {
             self.ids == o.ids,
             Connection::n9_marks(o, *self),
         ensures
-            self.wf_rest(),
+            self.wf_rest_but(Some(crate::cid::cur_cid(self.peer_cids))),
+            self.not_stale(self.paths.active_spec()) ==> self.wf_rest(),
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
         self.peer_cids.lemma_wf();
+        assert(o.paths.wf() && o.peer_cids.wf()) by { reveal(parts::wf_parts); }
+        self.lemma_used_after(o);
+        let cur = Some(crate::cid::cur_cid(self.peer_cids));
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
-            self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid);
+            self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid, cur);
+        if self.not_stale(self.paths.active_spec()) {
+            super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
+                self.peer_cids.received_cids(), o.closed_spec(), o.hs_path, o.ids@.client_scid, None);
+        }
         super::hist::lemma_went_step(o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),
             self.peer_cids.received_cids(), o.out_log@);
         Connection::lemma_epoch_kept(o, *self);

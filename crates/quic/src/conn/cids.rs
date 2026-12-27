@@ -134,6 +134,11 @@ proof fn lemma_current_used(e: Seq<crate::cid::PeerEntry>, rpt: u64, s: u64, cur
 impl Connection {
     /// `wf` without `wf_dcids`.
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
+        self.wf_rest_but(None)
+    }
+
+    /// `wf_rest` as one of the peer's IDs, `but`, is marked used and no path has it yet.
+    pub(super) open(super) spec fn wf_rest_but(&self, but: Option<Seq<u8>>) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
         &&& self.wf_ev()
@@ -144,9 +149,29 @@ impl Connection {
         &&& self.wf_epoch()
         &&& self.wf_written()
         &&& self.wf_pieces()
-        &&& self.wf_hist()
+        &&& self.wf_hist_but(but)
         &&& self.wf_went()
         &&& self.wf_solo()
+    }
+
+    /// No ID is on its way to a path, or `but` is and some path had it before.
+    pub(super) proof fn lemma_rest_but(&self, but: Option<Seq<u8>>, d: Option<Seq<u8>>)
+        requires
+            self.wf_rest_but(but),
+            but is Some ==> d == but || super::hist::cid_in_use(self.paths, but->0),
+        ensures
+            self.wf_rest_but(d),
+    {
+        reveal(parts::wf_hist);
+        assert(self.wf_hist_but(but));
+        if !self.closed_spec() {
+            if but is Some && d != but {
+                let r = choose|r: PathId| #[trigger] self.paths.has(r) && self.paths.path(r).dcid == but;
+                assert(crate::api_spec::cid_hist::cid_held(self.paths, r, but->0));
+            }
+            super::hist::lemma_held_grew(self.paths, self.paths, self.peer_cids.entries(), but, d);
+        }
+        assert(self.wf_hist_but(d));
     }
 
     /// No path holds an unused peer CID, so `use_next()` gives a path a CID of its own. It holds
@@ -280,7 +305,7 @@ impl Connection {
     /// `q` may take the DCID of a path with the same last CID from the peer: the peer's own reuse (§9.5 MAY).
     pub(super) proof fn lemma_may_share(&self, q: PathId, r: PathId, c: Seq<u8>)
         requires
-            self.wf_rest(),
+            self.wf_rest_but(Some(c)),
             self.paths.has(q),
             self.paths.has(r),
             self.paths.path(r).dcid == Some(c),
@@ -297,7 +322,7 @@ impl Connection {
             super::hist::lemma_rebound(self.paths, r, q);
             assert(crate::api_spec::cid_hist::cid_held(self.paths, r, c)) by {
                 reveal(parts::wf_hist);
-                assert(self.wf_hist());
+                assert(self.wf_hist_but(Some(c)));
             }
         }
     }
@@ -318,7 +343,7 @@ impl Connection {
     /// `q` may take an active CID no path sends with: none ever did.
     pub(super) proof fn lemma_may_first(&self, q: PathId, c: Seq<u8>)
         requires
-            self.wf_rest(),
+            self.wf_rest_but(Some(c)),
             peer_has_cid(self.peer_cids.entries(), c),
             !super::hist::cid_in_use(self.paths, c),
             forall|i: int|
@@ -329,7 +354,7 @@ impl Connection {
     {
         if !self.closed_spec() {
             reveal(parts::wf_hist);
-            assert(self.wf_hist());
+            assert(self.wf_hist_but(Some(c)));
             let e = self.peer_cids.entries();
             let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c;
             if crate::api_spec::cid_hist::cid_tied(self.peer_cids.received_cids(), c) {
@@ -346,7 +371,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn put_dcid(&mut self, q: PathId, d: Option<&[u8]>)
         requires
-            old(self).wf_rest(),
+            old(self).wf_rest_but(opt_slice_view(d)),
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
             // §9.5: `q`'s DCID may go, and `d` may be given to it.
@@ -396,7 +421,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn hold_dcid(&mut self, q: PathId, d: Option<&[u8]>)
         requires
-            old(self).wf_rest(),
+            old(self).wf_rest_but(opt_slice_view(d)),
             old(self).dcids_weak(),
             old(self).paths.has(q),
             q == old(self).paths.active_spec() ==> d is Some,
@@ -544,7 +569,7 @@ impl Connection {
                 ),
             *self == (Connection { peer_cids: self.peer_cids, ..o }),
         ensures
-            self.wf_hist(),
+            self.wf_hist_but(Some(c)),
             self.wf_went(),
             forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
     {
@@ -565,7 +590,12 @@ impl Connection {
         self.peer_cids.lemma_wf();
         super::hist::lemma_step_marked(e0, e1, rc, w);
         crate::cid_went::lemma_went_one(e0, e1, w);
-        super::hist::lemma_hist_cids(o.paths, e0, rc, e1, rc, o.closed_spec(), o.hs_path, o.ids@.client_scid);
+        assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 implies Some(c) == Some(e1[j].1@) || used_cid(e0, e1[j].1@) by {
+            if j != w {
+                assert(e0[j].3);
+            }
+        }
+        super::hist::lemma_hist_cids(o.paths, e0, rc, e1, rc, o.closed_spec(), o.hs_path, o.ids@.client_scid, Some(c));
     }
 
     /// `q` takes an unused CID, its own; false, with nothing changed, if there is none.
@@ -694,6 +724,7 @@ impl Connection {
             let d = self.active_dcid(a);
             proof {
                 assert(s0.not_stale(a));
+                self.lemma_rest_but(None, Some(d@));
                 if empty {
                     self.lemma_may_empty(q, d@);
                 } else {
@@ -1120,6 +1151,7 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_path_walk(),
+            r ==> super::hist::cid_in_use(self.paths, cur@),
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
@@ -1438,6 +1470,7 @@ impl Connection {
             Connection::lemma_streams_conn(cs, *self);
         }
         proof { Budget::ask(bud, m_cid()); }
+        proof { self.lemma_rest_but(None, Some(cur@)); }
         self.put_dcid(a, Some(cur));
         proof {
             self.lemma_unheld_edit(s2, a);
@@ -1499,7 +1532,7 @@ impl Connection {
     #[verifier::spinoff_prover]
     proof fn lemma_cur_may(&self, a: PathId, cur: Seq<u8>)
         requires
-            self.wf_rest(),
+            self.wf_rest_but(Some(cur)),
             self.paths.has(a),
             self.paths.path(a).dcid is Some && self.paths.path(a).dcid != Some(cur),
             peer_has_cid(self.peer_cids.entries(), cur),
@@ -1531,7 +1564,7 @@ impl Connection {
     pub(super) fn rewrite_active(&mut self, a: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: PathId)
         requires
             old(bud).n() >= c_rw_active(),
-            old(self).wf_rest(),
+            old(self).wf_rest_but(Some(crate::cid::cur_cid(old(self).peer_cids))),
             old(self).dcids_weak(),
             a == old(self).paths.active_spec(),
             !old(self).not_stale(a),
@@ -1574,6 +1607,12 @@ impl Connection {
         let cur = self.peer_cids.current(Tracked(bud));
         let cur = byteq::room::copy_in(cur, Tracked(byteq::budget::Budget::room(bud, m_cid())));
         let taken = self.cur_taken(a, cur.as_slice(), Tracked(bud));
+        proof {
+            crate::cid::lemma_cur_cid(self.peer_cids, cur@);
+            if taken {
+                self.lemma_rest_but(Some(cur@), None);
+            }
+        }
         if taken && self.fresh_dcid(a, Tracked(bud)) {
             return a;
         }
@@ -1663,7 +1702,10 @@ impl Connection {
         } else if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
             proof { Budget::ask(bud, m_cid()); }
             let d = self.active_dcid(a);
-            proof { self.lemma_may_share(q, a, d@); }
+            proof {
+                self.lemma_rest_but(None, Some(d@));
+                self.lemma_may_share(q, a, d@);
+            }
             proof { Budget::ask(bud, m_cid()); }
             self.hold_dcid(q, Some(d.as_slice()));
         } else if !self.fresh_dcid(q, Tracked(bud)) {
@@ -1682,7 +1724,8 @@ impl Connection {
     pub(super) fn rewrite_stale(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_rw_stale(),
-            old(self).wf_rest(),
+            old(self).wf_rest_but(Some(crate::cid::cur_cid(old(self).peer_cids))),
+            old(self).not_stale(old(self).paths.active_spec()) ==> old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
             final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,
@@ -1721,7 +1764,8 @@ impl Connection {
     fn rewrite_ids(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
         requires
             old(bud).n() >= c_rw_stale(),
-            old(self).wf_rest(),
+            old(self).wf_rest_but(Some(crate::cid::cur_cid(old(self).peer_cids))),
+            old(self).not_stale(old(self).paths.active_spec()) ==> old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
             final(bud).asked() <= old(bud).asked() + 4 * m_cid() + 160,

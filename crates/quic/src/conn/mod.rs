@@ -1427,6 +1427,11 @@ impl Connection {
     }
 
     closed spec fn wf_hist(&self) -> bool {
+        self.wf_hist_but(None)
+    }
+
+    /// `wf_hist` as one of the peer's IDs, `but`, is marked used and no path has it yet.
+    closed spec fn wf_hist_but(&self, but: Option<Seq<u8>>) -> bool {
         parts::wf_hist(
             self.paths,
             self.peer_cids.entries(),
@@ -1434,6 +1439,7 @@ impl Connection {
             self.lc.phase_spec() is Closed,
             self.hs_path,
             self.ids@.client_scid,
+            but,
         )
     }
 

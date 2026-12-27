@@ -834,6 +834,8 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
     assert(conn_inv(z) && conn_inv(zc)) by {
         reveal(crate::rfc_resets::used_sent);
         reveal(crate::rfc_dcids::dcids_theirs);
+        reveal(crate::api_spec::cid_hist::ids_home);
+        reveal(crate::api_spec::cid_hist::cid_joined);
         crate::api_spec::ids_held::lemma_allowed_new(z.cids.local_cids, z.hs.peer_tp);
         crate::api_spec::ids_held::lemma_allowed_new(zc.cids.local_cids, zc.hs.peer_tp);
         lemma_sat_held(z);
@@ -960,7 +962,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4 && z.cids.peer_cids.entries()[0].1@.len() == 0
     &&& z.out_log.len() == 0
     &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none(z.tls_out.key)
     &&& z.rx_log.len() == 0
@@ -1509,7 +1511,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.wf(),
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
-        z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
+        z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4 && z.cids.peer_cids.entries()[0].1@.len() == 0,
         sat_unsent(z.lc.lc),
         z.cids.local_cids.active_spec().len() == 1,
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
@@ -1530,6 +1532,10 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies z.paths.paths.path(q).dcid is None by {
             assert(z.paths.paths.ids().contains(q));
         }
+    }
+    assert(crate::api_spec::cid_hist::ids_home(z)) by {
+        reveal(crate::api_spec::cid_hist::ids_home);
+        reveal(crate::api_spec::cid_hist::cid_joined);
     }
     lemma_sat_held(z);
     lemma_sat_quiet(z);
@@ -1613,7 +1619,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.wf()
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
-    &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4 && z.cids.peer_cids.entries()[0].1@.len() == 0
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
 }
 
@@ -2461,7 +2467,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4 && z.cids.peer_cids.entries()[0].1@.len() == 0
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0

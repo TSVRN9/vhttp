@@ -204,6 +204,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::rfc_resets::used_sent(v)
     // RFC 9000 §5.1.2, §7.2: a path sends under an ID the client gave, and while the connection is open under one not retired.
     &&& crate::rfc_dcids::dcids_theirs(v)
+    // RFC 9000 §9.3, §9.5: a path lacks an ID only as each is another path's, or is unused.
+    &&& crate::api_spec::cid_hist::ids_home(v)
 }
 
 /// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).

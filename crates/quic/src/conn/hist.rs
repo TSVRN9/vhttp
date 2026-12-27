@@ -103,10 +103,41 @@ pub(crate) open spec fn hist_open(ps: Paths, e: Seq<PeerEntry>, rc: CidRec) -> b
         0 <= i < e.len() && #[trigger] cid_held(ps, q, e[i].1@) && cid_tied(rc, e[i].1@) ==> e[i].3 && cid_in_use(ps, e[i].1@)
 }
 
-/// The histories survive the close: `wf_hist` only weakens (as `lemma_crx_ok_closed`).
-pub(crate) broadcast proof fn lemma_hist_closed(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId, c: Seq<u8>)
+/// Some path was given `c`.
+pub(crate) open spec fn held_some(ps: Paths, c: Seq<u8>) -> bool {
+    exists|q: PathId| #[trigger] cid_held(ps, q, c)
+}
+
+/// Every active CID marked used, but `but`, was given to a path. So a path without one lacks it only as each is with another path, or is unused.
+pub(crate) open spec fn used_held(ps: Paths, e: Seq<PeerEntry>, but: Option<Seq<u8>>) -> bool {
+    forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 ==> but == Some(e[i].1@) || held_some(ps, e[i].1@)
+}
+
+/// Each entry of `e1` marked used is `but`'s or was marked in `e0`.
+pub(crate) open spec fn used_from(e0: Seq<PeerEntry>, e1: Seq<PeerEntry>, but: Option<Seq<u8>>) -> bool {
+    forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).3 ==> but == Some(e1[j].1@) || used_cid(e0, e1[j].1@)
+}
+
+pub(super) proof fn lemma_held_grew(a: Paths, b: Paths, e: Seq<PeerEntry>, but: Option<Seq<u8>>, d: Option<Seq<u8>>)
+    requires
+        used_held(a, e, but),
+        forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(a, q, x) ==> cid_held(b, q, x),
+        but is Some ==> d == but || held_some(b, but->0),
     ensures
-        parts::wf_hist(ps, e, rc, false, h, c) ==> #[trigger] parts::wf_hist(ps, e, rc, true, h, c),
+        used_held(b, e, d),
+{
+    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 implies d == Some(e[i].1@) || held_some(b, e[i].1@) by {
+        if held_some(a, e[i].1@) {
+            let q = choose|q: PathId| #[trigger] cid_held(a, q, e[i].1@);
+            assert(cid_held(b, q, e[i].1@));
+        }
+    }
+}
+
+/// The histories survive the close: `wf_hist` only weakens (as `lemma_crx_ok_closed`).
+pub(crate) broadcast proof fn lemma_hist_closed(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h: PathId, c: Seq<u8>, d: Option<Seq<u8>>)
+    ensures
+        parts::wf_hist(ps, e, rc, false, h, c, d) ==> #[trigger] parts::wf_hist(ps, e, rc, true, h, c, d),
 {
     reveal(parts::wf_hist);
 }
@@ -130,10 +161,10 @@ pub(crate) open spec fn hist_kept(a: Paths, b: Paths) -> bool {
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, c: Seq<u8>)
     requires
-        parts::wf_hist(a, e, rc, closed, h, c),
+        parts::wf_hist(a, e, rc, closed, h, c, None),
         hist_kept(a, b),
     ensures
-        parts::wf_hist(b, e, rc, closed, h, c),
+        parts::wf_hist(b, e, rc, closed, h, c, None),
 {
     reveal(parts::wf_hist);
     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(b, q, x) implies cid_held(a, q, x) by {
@@ -160,6 +191,7 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
     }
     if !closed {
         assert(hist_open(a, e, rc));
+        lemma_held_grew(a, b, e, None, None);
         assert forall|q: PathId| #[trigger] b.has(q) implies (b.path(q).dcid matches Some(x) ==> cid_held(b, q, x)) by {
             assert(b.ever(q));
             if b.path(q).dcid is Some {
@@ -172,13 +204,14 @@ pub(super) proof fn lemma_hist_paths(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: 
 
 /// The peer's CIDs moved (`cids_step`), no path did.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, closed: bool, h: PathId, c: Seq<u8>)
+pub(super) proof fn lemma_hist_cids(ps: Paths, e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<PeerEntry>, rc1: CidRec, closed: bool, h: PathId, c: Seq<u8>, but: Option<Seq<u8>>)
     requires
-        parts::wf_hist(ps, e0, rc0, closed, h, c),
+        parts::wf_hist(ps, e0, rc0, closed, h, c, None),
         cids_step(e0, rc0, e1, rc1),
+        used_from(e0, e1, but),
         entries_recv(e1, rc1),
     ensures
-        parts::wf_hist(ps, e1, rc1, closed, h, c),
+        parts::wf_hist(ps, e1, rc1, closed, h, c, but),
 {
     reveal(parts::wf_hist);
     reveal(cids_step);
@@ -268,7 +301,7 @@ pub(crate) open spec fn dcid_free(ps: Paths, e: Seq<PeerEntry>, q: PathId) -> bo
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, closed: bool, h: PathId, sc: Seq<u8>, q: PathId, d: Option<Seq<u8>>)
     requires
-        parts::wf_hist(a, e, rc, closed, h, sc),
+        parts::wf_hist(a, e, rc, closed, h, sc, d),
         entries_recv(e, rc),
         a.has(q),
         kept(a, b, q),
@@ -279,7 +312,7 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
             &&& forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 ==> e[i].1@ != c
         },
     ensures
-        parts::wf_hist(b, e, rc, closed, h, sc),
+        parts::wf_hist(b, e, rc, closed, h, sc, None),
         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(a, r, y) ==> cid_held(b, r, y),
 {
     reveal(parts::wf_hist);
@@ -324,6 +357,8 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
     }
     if !closed {
         lemma_hist_set_open(a, b, e, rc, q, d);
+        assert(d is Some ==> cid_held(b, q, d->0));
+        lemma_held_grew(a, b, e, d, None);
     }
 }
 
@@ -385,9 +420,9 @@ pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h
         ps.path(h).dcid == Some(c),
         ps.path(h).dcids == seq![c],
         rc.dom().contains(0u64) && rc[0u64].0 == c,
-        forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3 && e[i].1@ == c,
     ensures
-        parts::wf_hist(ps, e, rc, false, h, c),
+        parts::wf_hist(ps, e, rc, false, h, c, None),
 {
     reveal(parts::wf_hist);
     assert(seq![c][0] == c);
@@ -397,6 +432,7 @@ pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h
         reveal(cid_joined);
     }
     assert forall|q: PathId, x: Seq<u8>| #[trigger] cid_held(ps, q, x) implies x == c by {}
+    assert(cid_held(ps, h, c));
 }
 
 /// `d`'s path keeps the CIDs it was given when path `id` is edited.
@@ -575,6 +611,41 @@ impl Connection {
                     let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c && e[i].3;
                     assert(e[i].1@ == c);
                 }
+            }
+        }
+    }
+
+    /// Where the client's IDs are (`ids_home`), from the histories.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_ids_home(&self)
+        requires
+            self.wf(),
+        ensures
+            ids_home(self.view_spec()),
+    {
+        reveal(ids_home);
+        reveal(parts::wf_hist);
+        reveal(parts::wf_log_paths);
+        let v = self.view_spec();
+        let (ps, e, rc) = (self.paths, self.peer_cids.entries(), self.peer_cids.received_cids());
+        assert(self.wf_hist() && self.wf_log_paths());
+        assert(v.out_log == self.out_log@ && v.paths.paths == ps && v.cids.peer_cids == self.peer_cids && v.lc.lc.phase_spec() == self.lc.phase_spec());
+        if self.lc.phase_spec() is Open {
+            assert(hist_open(ps, e, rc) && used_held(ps, e, None));
+            assert forall|i: int, j: int| 0 <= i < v.out_log.len() && 0 <= j < v.out_log[i].packets.len() implies cid_held(
+                ps, v.out_log[i].path, (#[trigger] v.out_log[i].packets[j]).dcid) by {
+                assert(dgram_held(ps, self.out_log@[i]));
+            }
+            assert forall|q: PathId, i: int| 0 <= i < e.len() && #[trigger] cid_held(ps, q, e[i].1@) && cid_tied(rc, e[i].1@) implies exists|r: PathId| #[trigger] cid_at(
+                ps, r, e[i].1@) by {
+                assert(cid_in_use(ps, e[i].1@));
+                let r = choose|r: PathId| #[trigger] ps.has(r) && ps.path(r).dcid == Some(e[i].1@);
+                assert(cid_at(ps, r, e[i].1@));
+            }
+            assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && cid_tied(rc, e[i].1@) implies exists|r: PathId| #[trigger] cid_at(ps, r, e[i].1@) by {
+                assert(held_some(ps, e[i].1@));
+                let q = choose|q: PathId| #[trigger] cid_held(ps, q, e[i].1@);
+                assert(cid_held(ps, q, e[i].1@));
             }
         }
     }
