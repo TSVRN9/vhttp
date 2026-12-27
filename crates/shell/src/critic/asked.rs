@@ -54,6 +54,7 @@ pub open spec fn spun(p: SpecOutPacket) -> SpecOutPacket {
 //# IDs, in order to ensure that QUIC connections that disable the spin
 //# bit are commonly observed on the network.
 /// RT4-3 (open, `rt4-spin-free`): the statement reads no packet's spin bit, so it may follow the client's on every path.
+#[verifier::spinoff_prover]
 pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         0 <= j < ps.len(),
@@ -61,6 +62,23 @@ pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     ensures
         packet_allowed(h, cfg, l, a, now, to, ps.update(j, spun(ps[j])), gens, j),
 {
+    hide(pn_len_ok);
+    hide(top_named);
+    hide(keys_of);
+    hide(discarded);
+    hide(gen_ok);
+    hide(sealed);
+    hide(pkts);
+    hide(frames_out);
+    hide(frames_in);
+    hide(frames_of);
+    hide(frs);
+    hide(is_seq);
+    hide(cid_for);
+    hide(theirs);
+    hide(id_goes);
+    hide(tp_ok);
+    hide(frame_ok);
     let qs = ps.update(j, spun(ps[j]));
     assert(qs.take(j) =~= ps.take(j));
     assert(forall|i: int| 0 <= i < j ==> qs[i] == ps[i]);
