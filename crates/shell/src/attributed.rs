@@ -338,6 +338,76 @@ proof fn lemma_step_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     reveal(led_at);
 }
 
+/// Of one datagram that the owners of the next view have.
+#[verifier::spinoff_prover]
+proof fn lemma_for_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, ls: Seq<Life>, e: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        all_for(h, ls, led_of(run, units, i).0.owner),
+        led_of(run, units, i + 1).0.owner.contains_key(e),
+        0 <= e < h.len() && h[e] is Recv,
+    ensures
+        0 <= led_of(run, units, i + 1).0.owner[e] < ls.len(),
+        came_for(h, ls[led_of(run, units, i + 1).0.owner[e]], e),
+{
+    hide(server_ok_run);
+    let k = i + 1;
+    let (s, new) = (run[i], run[k]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+    assert(unit_ok(s, units[i], new)) by {
+        lemma_led_step(h, cfg, run, units, i);
+    }
+    assert(e < new.hist.len()) by {
+        lemma_led_heard(h, cfg, run, units, k);
+    }
+    assert(new.hist[e] == h[e]) by {
+        crate::taken::lemma_prefix(h, cfg, run, units, k);
+    }
+    if e < s.hist.len() {
+        lemma_owner_back(s, units[i], new, place_of(run, units, i), led_of(run, units, i), e);
+        assert(w.owner.contains_key(e));
+        reveal(all_for);
+    } else {
+        lemma_unit_adds(s, units[i], new);
+        assert(e == s.hist.len());
+        assert(took(s, units[i], new, h[e]->Recv_bytes, h[e]->Recv_from, h[e]->Recv_now));
+        if units[i] is Datagram {
+            lemma_step_for(h, cfg, run, units, i, ls);
+            crate::taken::lemma_prefix(h, cfg, run, units, i);
+            lemma_taken_for(s, units[i], new, place_of(run, units, i), led_of(run, units, i), drawn_to(run, units, i), h, ls);
+        } else {
+            assert(units[i] is Dropped);
+            lemma_owner_back(s, units[i], new, place_of(run, units, i), led_of(run, units, i), e);
+            lemma_led_heard(h, cfg, run, units, i);
+        }
+    }
+}
+
+/// Over one unit.
+#[verifier::spinoff_prover]
+proof fn lemma_for_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        all_for(h, ls, led_of(run, units, i).0.owner),
+    ensures
+        all_for(h, ls, led_of(run, units, i + 1).0.owner),
+{
+    hide(server_ok_run);
+    let o = led_of(run, units, i + 1).0.owner;
+    assert forall|e: int| #[trigger] o.contains_key(e) && 0 <= e < h.len() && h[e] is Recv implies 0 <= o[e] < ls.len() && came_for(h, ls[o[e]], e) by {
+        lemma_for_unit(h, cfg, run, units, i, ls, e);
+    }
+    reveal(all_for);
+}
+
 /// At every view.
 #[verifier::spinoff_prover]
 pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, ls: Seq<Life>)
@@ -352,38 +422,11 @@ pub proof fn lemma_for_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     decreases k,
 {
     hide(server_ok_run);
-    reveal(all_for);
     if k > 0 {
-        let i = k - 1;
-        lemma_for_upto(h, cfg, run, units, i, ls);
-        let (s, new) = (run[i], run[k]);
-        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
-        assert(unit_ok(s, units[i], new)) by {
-            lemma_led_step(h, cfg, run, units, i);
-        }
-        lemma_led_heard(h, cfg, run, units, k);
-        lemma_unit_adds(s, units[i], new);
-        crate::taken::lemma_prefix(h, cfg, run, units, k);
-        assert forall|e: int| #[trigger] w2.owner.contains_key(e) && 0 <= e < h.len() && h[e] is Recv implies 0 <= w2.owner[e] < ls.len()
-            && came_for(h, ls[w2.owner[e]], e) by {
-            assert(e < new.hist.len() && new.hist[e] == h[e]);
-            if e < s.hist.len() {
-                lemma_owner_back(s, units[i], new, place_of(run, units, i), led_of(run, units, i), e);
-                assert(w.owner.contains_key(e));
-            } else {
-                assert(e == s.hist.len());
-                assert(took(s, units[i], new, h[e]->Recv_bytes, h[e]->Recv_from, h[e]->Recv_now));
-                if units[i] is Datagram {
-                    lemma_step_for(h, cfg, run, units, i, ls);
-                    crate::taken::lemma_prefix(h, cfg, run, units, i);
-                    lemma_taken_for(s, units[i], new, place_of(run, units, i), led_of(run, units, i), drawn_to(run, units, i), h, ls);
-                } else {
-                    assert(units[i] is Dropped);
-                    lemma_owner_back(s, units[i], new, place_of(run, units, i), led_of(run, units, i), e);
-                    lemma_led_heard(h, cfg, run, units, i);
-                }
-            }
-        }
+        lemma_for_upto(h, cfg, run, units, k - 1, ls);
+        lemma_for_next(h, cfg, run, units, k - 1, ls);
+    } else {
+        reveal(all_for);
     }
 }
 

@@ -1540,6 +1540,7 @@ mod crates/shell/src/lib.rs pub gone_took ;
 mod crates/shell/src/lib.rs pub gone_waited ;
 mod crates/shell/src/lib.rs pub open_until ;
 mod crates/shell/src/lib.rs pub slept ;
+mod crates/shell/src/lib.rs pub live_run ;
 mod crates/shell/src/lib.rs pub live_rx ;
 mod crates/shell/src/lib.rs pub settling ;
 mod crates/shell/src/lib.rs pub firsts ;
