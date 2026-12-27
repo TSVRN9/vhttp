@@ -529,6 +529,23 @@ proof fn lemma_unreached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_reached_got(h, a, v.ld, run[k].slots[c].addrs, x, id, o, i);
 }
 
+/// An acknowledged frame whose descriptor has the byte.
+#[verifier::spinoff_prover]
+proof fn lemma_reached_by(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, i: int, id: u64, o: nat)
+    requires
+        0 <= i < frames_out(h, a).len(),
+        desc_spec(frames_out(h, a)[i].f) == Some(g),
+        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+        has_byte(g, id, o),
+    ensures
+        byte_reached(h, a, id, o),
+{
+    hide(frames_out);
+    hide(is_acked);
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(frames_out(h, a)[i]));
+}
+
 /// ... and by the acts where it is by the history.
 #[verifier::spinoff_prover]
 proof fn lemma_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
@@ -543,8 +560,7 @@ proof fn lemma_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let v = run[k].slots[c].q.h3s.conn;
     let g = lemma_heard_frame(v, id, o);
     let i = crate::home_reset::lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-    let p = |y: Fr| covers(y, id, o);
-    assert(p(frames_out(h, a)[i]));
+    lemma_reached_by(h, a, g, i, id, o);
 }
 
 proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
