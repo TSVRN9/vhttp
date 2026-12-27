@@ -534,3 +534,9 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+
+## From cl-recvfix
+- **New specs in a module near the cap disturb its lemmas, though none reads them.** Put them, with their lemmas, in a module of their own (`shell::early_home`, `shell::first_met`, `quic::walk_own`).
+- **A new clause in a quic spec: `quick.sh` of every crate above it, not of the ones that failed to compile.** `walk_ok` got "to the first packet's ID"; quic and the shell's modules passed, and `quictls::qsg::sends::lemma_first_of` ran out:
+  it recursed over the packets and had no case for one to another ID (moves 39, 60). dev.sh had named it under NOT RECHECKED.
+- **Hides, once more.** `shell::first_out::lemma_all_first_heard` 59% with two, 2.2% with none (dev, seed 0).

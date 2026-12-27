@@ -213,3 +213,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
   opaque spec: the lemmas after it stay as they are. The cases may be said of the lives without loss recovery's acts; then nothing of them has to be proved blind to those (one try, dearest lemma 6%, dev, seed 0).
   For a clause over the packets of a datagram: name the clause for one packet (`packets_left::packet_met`), its question and its answers, and go through the server's reasons one by one. A reason with no
   counterpart in the master is a corner or a finding on the statement: so MM-175 was found.
+
+## From cl-recvfix
+- **An induction over a run that needs a fact true at some views only** (`slots_sound` holds where a datagram's or a timer's unit starts): carry that fact backward from the view that has it (`early_home::settled_at`), not forward from the birth.
+- **A corner that asks "what would a lawful client do here" may be a bug.** Two of the corners of `packets_left` were the server's: a datagram judged by the first packet that opened, not by its first (docs/rca/2026-12-27-first-that-opened.md).
+  Write the history for each corner before its row.
+- **An invariant that says "until X all is as at the start" goes in at the layer that has the field** (`quic::one_path`: until the handshake is complete there is one path), and the shell reads it at each view.
