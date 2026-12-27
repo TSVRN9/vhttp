@@ -680,7 +680,7 @@ pub proof fn lemma_ends_flights(s: SpecServer, w: World, h: Seq<Ev>, j: int, n: 
 
 /// The clause at every view, of the lives as they came to be.
 #[verifier::spinoff_prover]
-proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
+pub proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -847,7 +847,7 @@ proof fn lemma_right_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_right_upto(h, cfg, ms, run, units, n, j, x);
 }
 
-proof fn lemma_timed_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
+pub proof fn lemma_timed_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         accounts_woven(h, cfg, ls),
         0 <= j < ls.len(),
@@ -858,7 +858,7 @@ proof fn lemma_timed_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
 
 /// What came for the lives came for the whole ones.
 #[verifier::spinoff_prover]
-proof fn lemma_let_came(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, o: Map<int, int>, j: int)
+pub proof fn lemma_let_came(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, o: Map<int, int>, j: int)
     requires
         same_lives(ls, ms),
         crate::attributed::all_for(h, ls, o),
@@ -881,7 +881,7 @@ proof fn lemma_let_came(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>, o: Map<int, in
     }
 }
 
-proof fn lemma_let_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+pub proof fn lemma_let_owner(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),

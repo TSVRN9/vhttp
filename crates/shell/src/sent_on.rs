@@ -242,7 +242,7 @@ proof fn lemma_all_sent(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, on: bool, x: Addr)
 
 /// The acts that a life gained, of which all have `q`, as recovery's have.
 #[verifier::spinoff_prover]
-proof fn lemma_gained(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, q: spec_fn(Act) -> bool)
+pub proof fn lemma_gained(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int, q: spec_fn(Act) -> bool)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -316,17 +316,20 @@ pub proof fn lemma_steps_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
     reveal(LdRun::grew);
 }
 
-/// A unit that is no transmit of the life's own slot.
+/// A unit that is no transmit of the life's own slot sends nothing for it.
 #[verifier::spinoff_prover]
-proof fn lemma_other_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+pub proof fn lemma_other_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         0 <= j < led_of(run, units, i + 1).0.ls.len(),
         !(units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] == j),
-        j < led_of(run, units, i).0.ls.len() ==> all_on(h, whole_of(run, units, i)[j]),
     ensures
-        all_on(h, whole_of(run, units, i + 1)[j]),
+        ({
+            let b = if j < led_of(run, units, i).0.ls.len() { whole_of(run, units, i)[j] } else { Seq::empty() };
+            let g = whole_of(run, units, i + 1)[j];
+            b.len() <= g.len() && g.take(b.len() as int) == b && forall|n: int| b.len() <= n < g.len() ==> !((#[trigger] g[n]) is Sent)
+        }),
 {
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
@@ -346,14 +349,33 @@ proof fn lemma_other_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     assert(whole_of(run, units, i + 1) == whole_next(old, u, new, w, w2, fs));
     lemma_gained(h, old, u, new, w, w2, fs, j, q);
     reveal(goes_on);
+    let g = whole_of(run, units, i + 1)[j];
+    assert forall|n: int| b.len() <= n < g.len() implies !((#[trigger] g[n]) is Sent) by {
+        assert(q(g[n]));
+    }
+}
+
+/// ... and so keeps the clause.
+#[verifier::spinoff_prover]
+proof fn lemma_other_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        !(units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] == j),
+        j < led_of(run, units, i).0.ls.len() ==> all_on(h, whole_of(run, units, i)[j]),
+    ensures
+        all_on(h, whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(whole_of);
+    let b = if j < led_of(run, units, i).0.ls.len() { whole_of(run, units, i)[j] } else { Seq::empty() };
+    lemma_other_unsent(h, cfg, run, units, i, j);
     assert(all_on(h, b)) by {
         reveal(all_on);
     }
-    let g = whole_of(run, units, i + 1)[j];
-    assert forall|i: int| b.len() <= i < g.len() implies !((#[trigger] g[i]) is Sent) by {
-        assert(q(g[i]));
-    }
-    lemma_all_more(h, b, g);
+    lemma_all_more(h, b, whole_of(run, units, i + 1)[j]);
 }
 
 /// The acts that the transmit `u` put into the life of its slot are its sends.

@@ -385,6 +385,8 @@ pub mod no_id;
 pub mod stayed;
 #[cfg(verus_keep_ghost)]
 pub mod stayed_run;
+#[cfg(verus_keep_ghost)]
+pub mod until_moved;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod room_told;

@@ -958,6 +958,34 @@ pub proof fn lemma_put_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs
     }
 }
 
+/// `grows_met`, of the first acts alone.
+#[verifier::opaque]
+pub open spec fn grows_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(a.take(i), k, pn) && window_met(h, cfg, l, a.take(i), k, pn))
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_grows_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        all_met(h, cfg, l, a, x),
+        apart_all(pkts(h, a)),
+    ensures
+        grows_upto(h, cfg, l, a),
+{
+    reveal(grows_upto);
+    reveal(all_met);
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(a.take(i), k, pn) && window_met(h, cfg, l, a.take(i), k, pn)) by {
+        if let Act::Counted { k, pn, grow } = a[i] {
+            if grow {
+                let n = choose|n: int| 0 <= n <= i && window_full(h, cfg, l, #[trigger] a.take(n), x) && left(h, a.take(n), k, pn, x);
+                let c = a.take(i);
+                assert(c.take(n) =~= a.take(n));
+                lemma_left_found(h, a, n, i, k, pn, x);
+            }
+        }
+    }
+}
+
 // =====================================================================================================================
 // The clause
 // =====================================================================================================================
@@ -971,19 +999,9 @@ pub proof fn lemma_grows_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
     ensures
         grows_met(h, cfg, l),
 {
+    lemma_grows_upto(h, cfg, l, l.acts, x);
     reveal(grows_met);
-    reveal(all_met);
-    let a = l.acts;
-    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(a.take(i), k, pn) && window_met(h, cfg, l, a.take(i), k, pn)) by {
-        if let Act::Counted { k, pn, grow } = a[i] {
-            if grow {
-                let n = choose|n: int| 0 <= n <= i && window_full(h, cfg, l, #[trigger] a.take(n), x) && left(h, a.take(n), k, pn, x);
-                let c = a.take(i);
-                assert(c.take(n) =~= a.take(n));
-                lemma_left_found(h, a, n, i, k, pn, x);
-            }
-        }
-    }
+    reveal(grows_upto);
 }
 
 pub proof fn lemma_apart_first(xs: Seq<Pkt>, ys: Seq<Pkt>)

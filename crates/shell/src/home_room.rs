@@ -692,8 +692,40 @@ proof fn lemma_recv_came(h: Seq<Ev>, o: Map<int, int>, l: Life, j: int, n: int, 
     }
 }
 
-/// `probes_let` of a life whose acts are these.
+/// `probes_let`, of the first acts alone.
+#[verifier::opaque]
+pub open spec fn probes_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < f.len() && (#[trigger] f[i]) is Pto ==> probe_let(h, cfg, l, f.take(i))
+}
+
+/// ... of a life whose first acts are these.
 #[verifier::spinoff_prover]
+pub proof fn lemma_probes_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, o: Map<int, int>, j: int, x: Addr)
+    requires
+        all_roomy(h, o, j, f, x),
+        homebody(h, f, x),
+        f.len() > 0 ==> f[0] is Opened || f[0] is Refused,
+        forall|at: int| #[trigger] o.contains_key(at) && o[at] == j && 0 <= at < h.len() && h[at] is Recv ==> came_for(h, l, at),
+    ensures
+        probes_upto(h, cfg, l, f),
+{
+    hide(validated);
+    reveal(probes_upto);
+    reveal(all_roomy);
+    assert forall|i: int| 0 <= i < f.len() && (#[trigger] f[i]) is Pto implies probe_let(h, cfg, l, f.take(i)) by {
+        let a = f.take(i);
+        assert(i > 0);
+        assert(a[0] == f[0]);
+        assert(a.is_prefix_of(f)) by {
+            assert(f.take(a.len() as int) =~= a);
+        }
+        lemma_home_take(h, a, f, x);
+        lemma_home_path(h, cfg, l, a, x);
+        lemma_recv_came(h, o, l, j, turn_end(h, a) as int, x);
+    }
+}
+
+/// `probes_let` of a life whose acts are these.
 pub proof fn lemma_probes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int, x: Addr)
     requires
         all_roomy(h, o, j, l.acts, x),
@@ -703,20 +735,9 @@ pub proof fn lemma_probes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, 
     ensures
         probes_let(h, cfg, l),
 {
-    hide(validated);
+    lemma_probes_upto(h, cfg, l, l.acts, o, j, x);
     reveal(probes_let);
-    reveal(all_roomy);
-    assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Pto implies probe_let(h, cfg, l, l.acts.take(i)) by {
-        let a = l.acts.take(i);
-        assert(i > 0);
-        assert(a[0] == l.acts[0]);
-        assert(a.is_prefix_of(l.acts)) by {
-            assert(l.acts.take(a.len() as int) =~= a);
-        }
-        lemma_home_take(h, a, l.acts, x);
-        lemma_home_path(h, cfg, l, a, x);
-        lemma_recv_came(h, o, l, j, turn_end(h, a) as int, x);
-    }
+    reveal(probes_upto);
 }
 
 } // verus!
