@@ -2343,6 +2343,7 @@ proof fn lemma_dgram_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
         admitted_ok(v, vs[0]),
         slots_sound(v),
         routes_held(v),
+        tokens_synced(v),
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, Some(t)),
@@ -2510,6 +2511,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        tokens_synced(old(u).view()),
         old(b).n() >= x_half_max(),
         len <= MAX_RECV,
         dgrams_next@ || old(u).view().backlog.len() == 0,
@@ -2649,6 +2651,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 1, p, old(pool)@),
+        tokens_synced(old(u).view()),
         old(b).n() >= x_half_max(),
         dgrams_next || old(u).view().backlog.len() == 0 ==> held is Some || nothing_came(ask),
     ensures
@@ -3908,6 +3911,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 1, pool@, old(more)@),
         old(u).view().last_now == now,
+        tokens_synced(old(u).view()),
         old(b).n() >= x_half_max(),
         dgrams_next || old(u).view().backlog.len() == 0 ==> held is Some || nothing_came(ask),
         served is Some && !clash ==> spare_part(v2, old(u).view(), pool@, old(more)@),
@@ -4284,6 +4288,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         },
         e2 == (Ev::Rand { bytes: old(pool)@ + old(more)@ }),
         old(b).n() == X_TURN(),
+        flushed(run@, units@, run@.len() - 1),
         old(b).asked() == 0,
         dgrams_next || v0.backlog.len() == 0 ==> held is Some || nothing_came(ask),
     ensures
@@ -4327,7 +4332,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
         ),
         X_TURN() - final(b).n() <= X_TURN(),
         U::capped() ==> turn_asked(v0.hist, final(u).view().hist, final(b).asked()),
-        flushed(run@, units@, run@.len() - 1) ==> flushed(r.1@, r.2@, r.1@.len() - 1),
+        flushed(r.1@, r.2@, r.1@.len() - 1),
 {
     hide(units_inv);
     hide(turn_events_ok);
@@ -4354,6 +4359,10 @@ fn halves<'a, U: Units<'a>, I: Io>(
     let ghost at1 = b.asked();
     proof {
         lemma_kept_empty(v0.backlog, vt.backlog);
+        assert(tokens_synced(vt)) by {
+            crate::flushed::lemma_flushed_synced(runt, unitst, runt.len() - 1);
+            lemma_explained_len(vt, runt, unitst);
+        }
     }
     let (held, Ghost(run4), Ghost(units4), Ghost(din), Ghost(out2), next2, Ghost(last0), Ghost(k)) = second_half(
         u,
