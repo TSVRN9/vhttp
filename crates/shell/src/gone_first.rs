@@ -432,6 +432,7 @@ proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
             p == u64::MAX || 3 * p >= ended_for(h, cfg, l, q.push(y), false)
         }),
 {
+    hide(tp_is);
     let f = lemma_one_heard(s.q, d, 0, now, rnd, n.q, ev, k);
     lemma_slot_lone(h, cfg, l, q, s, now, x);
     lemma_first_homed(s.q, n.q, d, rnd, ev, now);

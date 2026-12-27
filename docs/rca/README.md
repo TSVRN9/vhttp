@@ -47,7 +47,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
 - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
 - `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
-- `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refuses: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6; open).
+- `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refused: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -194,6 +194,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-current-pto-without-backoff.md`: the statement's idle and closing deadlines took the PTO without its backoff, so they refused our server after a PTO; withdrawn: the server was at fault (C6).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
+- `2026-12-26-twin-in-error-owed-a-close.md`: the statement owed a close for a packet in error whose number a good packet of the same datagram had; §12.3 has it discarded (C6).
+- `2026-12-27-first-that-opened.md`: a packet was held to the ID of the first packet that opened, not of the datagram's first (§12.2), and the statement had that as an excuse (C6).
+- `2026-12-26-walk-before-the-gate.md`: the walk over a datagram ended at a packet in error that the gate then dropped, and the good packets behind it were lost.
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
 - `2026-12-27-old-keys-dropped-unanswered.md`: the statement let the old read keys go three PTOs after our own key update though the client had not used the new ones; the time now counts only once it has (C6).
 - `2026-12-27-exception-wider-than-its-reason.md`: a close could go to a second address under one ID, since the exception for retired IDs let go of §9.5 too; and a malformed request could be answered as a good one, the duty being loosened and the act not looked at (C6).
@@ -202,7 +205,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-27-backoff-outruns-idle.md`: the idle timeout counted the PTO with its backoff, so probes to a vanished client moved it away for good; found twice, mended in `2026-12-26-idle-timeout-that-never-comes.md` (C6).
 - `2026-12-27-crypto-slow-as-proved.md`: the P-256 and AES code was proved and did 17 and 19 times the work it needed, so a crowd's datagrams were dropped by the kernel, where no log sees them; the proved costs are now exact (C10, C15).
 - `2026-12-27-rebound-client-shut-out.md`: a client's fifth address was dropped for ever, as the statement allowed, since it was written from the table's size; sixteen now, and the row says what eviction must do for a client that validates each path (C6).
-- `2026-12-26-come-back-and-given-up.md`: the statement has a server leave the path its client came back to, once a challenge from when the client was away is too old, and send to the address the client left; and it has none go back to the last validated address when that one's challenge is unanswered too; open (C6).
+- `2026-12-26-come-back-and-given-up.md`: the statement has a server leave the path its client came back to, once a challenge from when the client was away is too old, and send to the address the client left; and it has none go back to the last validated address when that one's challenge is unanswered too; mended, `path_failed` (C6).
 - `2026-12-26-earlier-challenge-forgotten.md`: the server takes the answer to the newest PATH_CHALLENGE of a path alone, where RFC 9000 §8.2.3 takes that to any it sent; open (C6).
 - `2026-12-26-validation-that-never-fails.md`: the server's deadline for a PATH_RESPONSE grows with the backoff of the probes it sends meanwhile, so to a silent client the validation never failed and the server never went back (RFC 9000 §9.3.2); mended (C6).
 - `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged kept its slot for ever, and 102 of them shut the server; mended: three PTOs without backoff (C10).

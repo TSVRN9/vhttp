@@ -88,6 +88,7 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             && !keys_gone(h, cfg, l, a, p.kind)),
 {
     hide(opened_ok);
+    reveal(shuts);
     reveal(in_time);
     reveal(may_go_on);
 }
@@ -398,8 +399,21 @@ pub proof fn lemma_refused_birth_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    hide(sent_allowed);
     assert(current_path(h, cfg, l, a) == ev_peer(h[a[0]->Refused_at]));
     assert(!probing(ps[0].frames));
+    lemma_no_stay_at_birth(h, cfg, l, a, ev_peer(h[at]), ps);
+    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, 0);
+}
+
+/// Before the first packet the connection was nowhere.
+proof fn lemma_no_stay_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>)
+    requires
+        a.len() <= 1,
+    ensures
+        !stays_to_close(h, cfg, l, a, to, ps),
+{
+    reveal(stays_to_close);
 }
 
 /// Packet `j` of the datagram that act `i` of an allowed life sends is allowed. Every critic that needs it takes it here: `act_ok` is dear to unfold.

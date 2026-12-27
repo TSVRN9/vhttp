@@ -25,9 +25,9 @@ use crate::api_spec::p9c::close_carries;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::credit::{credit_ok, lemma_credit_close, lemma_credit_new, lemma_credit_open, lemma_credit_same};
 #[cfg(verus_keep_ghost)]
-use crate::cid::{ids_in_step, PEER_CID_CAP};
-#[cfg(verus_keep_ghost)]
 use crate::cid_went::{cid_given, log_given, log_marked};
+#[cfg(verus_keep_ghost)]
+use crate::cid::{ids_in_step, PEER_CID_CAP};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
