@@ -506,15 +506,127 @@ proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         id % 4 == 0 || id == 3,
         ls[led_of(run, units, k).0.who[c]].out.contains_key(id),
         high_in(run[k].slots[c].q.h3s.conn, id) < ls[led_of(run, units, k).0.who[c]].out[id].len(),
-        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id) || exists|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i),
     ensures
         busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
     hide(server_ok_run);
     let j = led_of(run, units, k).0.who[c];
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    if quic::h3s_new::uncredited(v, id) {
+        lemma_out_unfunded(h, cfg, ls, run, units, k, c, x, id);
+    } else {
+        lemma_pinched_unfunded(h, cfg, ls, run, units, k, c, x, id);
+    }
+    lemma_busy_unsent(h, cfg, l, a, id);
+}
+
+proof fn lemma_busy_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        l.out.contains_key(id),
+        high(frames_out(h, a), id) < l.out[id].len(),
+        unfunded(h, cfg, l, a, id),
+    ensures
+        busy(h, cfg, l, a, id),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_out_unfunded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
+        id % 4 == 0 || id == 3,
+        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
+    ensures
+        unfunded(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+        high(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id) == high_in(run[k].slots[c].q.h3s.conn, id),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
     let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
     lemma_counts(h, cfg, ls, run, units, k, c, x, id);
+    lemma_high_is(h, cfg, l, a, v, id);
     lemma_unfunded(h, cfg, l, a, v, id);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pinched_unfunded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].slots[c].q.h3s.conn.hs.peer_tp is Some,
+        id % 4 == 0 || id == 3,
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        exists|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i),
+    ensures
+        unfunded(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+        high(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id) == high_in(run[k].slots[c].q.h3s.conn, id),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    lemma_counts(h, cfg, ls, run, units, k, c, x, id);
+    lemma_high_is(h, cfg, l, a, v, id);
+    let i = choose|i: u64| #[trigger] pinched_by(q.h3s, i);
+    lemma_pinched(h, cfg, ls, run, units, k, c, x, i);
+    lemma_pinched_short(q.h3s, i);
+    lemma_unfunded_pinched(h, cfg, l, a, v, id);
+}
+
+proof fn lemma_high_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+    requires
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+    ensures
+        high(frames_out(h, a), id) == high_in(v, id),
+{
+    hide(tls);
+    reveal(counts_as);
+}
+
+proof fn lemma_pinched_short(v: quic::api_spec::h3s_view::SpecH3Server, i: u64)
+    requires
+        pinched_by(v, i),
+    ensures
+        credit_all(v.conn) - rfc_high_all(logs(v.conn).2) < quic::ranges::FLOOR,
+{
+}
+
+/// A stream that quic has behind its short pieces while the connection's credit has no full piece left is `stuck` by the acts.
+#[verifier::spinoff_prover]
+proof fn lemma_pinched(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, i: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        pinched_by(run[k].slots[c].q.h3s, i),
+    ensures
+        stuck(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], i),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    let (ps, o) = choose|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v, i, ps, o);
+    let s = lemma_shorts_run(h, cfg, ls, run, units, k, c, x, i, ps, o);
+    assert(short_run(h, a, i, s, o));
+    lemma_view_frames(h, cfg, run, units, k, c);
+    lemma_high(frames_out(h, a), i);
+    assert(stuck(h, l, a, i));
+}
+
+/// ... and then bytes of another stream wait for the credit too.
+proof fn lemma_unfunded_pinched(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+    requires
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        credit_all(v) - rfc_high_all(logs(v).2) < quic::ranges::FLOOR,
+        exists|i: u64| #[trigger] stuck(h, l, a, i),
+    ensures
+        unfunded(h, cfg, l, a, id),
+{
+    hide(tls);
+    reveal(counts_as);
 }
 
 /// What the history says of the credit is what quic does.
