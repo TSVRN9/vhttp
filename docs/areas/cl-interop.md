@@ -53,4 +53,8 @@ connections with 3,000 requests each, then 100,000 requests on one connection, s
 
 A client behind a NAT that takes a new port every 100 ms, 100 requests: before, 22 answered and the connection dead; after, 100 answered over 12 changes.
 
+Everything at once (merged head 62ef05ca8's server): 48 quic-go connections of 400 requests, 8 at a time, through 3% loss each way, 10% held back 8 ms, 5% duplicated, 2% corrupted and a new port every 5 s: 19,200 of 19,200 answered in 8.4 s, 24 MB
+at most. SIGTERM with 20 connections of 20 requests each under way: 13,975 answered, 188 refused with H3_REQUEST_REJECTED, the rest never sent after the GOAWAY; the process ended after 2.9 s.
+Every scenario of the first table's proxied runs was repeated on that build; those that had failed for want of a path or of CPU (a new port every 400 ms, 130 connections at once) pass.
+
 Where the time goes now (perf, a mixed load): GHASH 19%, `mont_mul` 15%, the AES S-box 9%, the rest of AES 7%, SHA-256 6%: row clio-crypto-speed.
