@@ -120,6 +120,48 @@ spec fn fresh(a: LdState, act: LdAct, k: PacketKind, x: int) -> bool {
     act is Sent && act->Sent_k == k && x == a.fl[sp(k)].len()
 }
 
+/// `lemma_came` of a packet sent.
+#[verifier::spinoff_prover]
+proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Sent,
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
+    hide(may_send);
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+}
+
+/// `lemma_came` of an act that sends none.
+#[verifier::spinoff_prover]
+proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        !(act is Sent),
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
+    hide(may_send);
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+}
+
 /// What is in flight after a step was before it, or was sent by it.
 #[verifier::spinoff_prover]
 proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
@@ -132,11 +174,11 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
-    hide(rec_step_sent);
-    hide(rec_step_push);
-    hide(rec_step_discard);
-    hide(rec_act);
-    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    if act is Sent {
+        lemma_came_sent(a, act, b, k);
+    } else {
+        lemma_came_kept(a, act, b, k);
+    }
 }
 
 pub open spec fn in_order(s: Seq<SpecRecord>) -> bool {
