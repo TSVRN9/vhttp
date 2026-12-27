@@ -84,6 +84,8 @@ FRAME_WRITES = {
 # issue say it by `conn_cids_by`.
 KEPT_CIDS = ('cids.local_cids.reset_key_spec()', 'cids.local_cids.ever_spec()')
 FRAME_KEPT = {op: KEPT_CIDS for op in ('backlog_step', 'discard_closed', 'poll_transmit')}
+# A lost RETIRE_CONNECTION_ID is owed again; the client's IDs in use, and which are used, stay.
+FRAME_KEPT['backlog_step'] += ('cids.peer_cids.entries()',)
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
