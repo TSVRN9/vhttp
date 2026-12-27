@@ -1590,6 +1590,7 @@ pub proof fn theorem_unprotect_protect_g(
 /// one processed (`theorem_decode_pn_recovers`), no HANDSHAKE_DONE (a server rejects it), our
 /// connection ID length on a short header, which ends the datagram, and a datagram within
 /// `MAX_UDP_PAYLOAD`.
+#[verifier::spinoff_prover]
 pub proof fn theorem_unprotect_protect(
     p: SpecOutPacket,
     k: SpecKeyPair,
@@ -1626,6 +1627,7 @@ pub proof fn theorem_unprotect_protect(
             ),
         ),
 {
+    hide(rfc_unprotect);
     lemma_protect_g(p, k.rx, false);
     theorem_unprotect_protect_g(p, k, false, keys, largest, rest);
 }
