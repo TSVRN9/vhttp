@@ -780,7 +780,7 @@ pub proof fn lemma_polls_low(e: LdRun, r: LdRun)
     lemma_low_on(e, r);
 }
 
-proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
+pub proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
     requires
         forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Sent),
     ensures
@@ -798,7 +798,7 @@ proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
 
 /// A unit that sent no datagram of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+pub proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         e.steps.len() == 0 || all_low(e),
         r.grew(e),
@@ -818,57 +818,8 @@ proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, 
     lemma_low_on(e, r);
 }
 
-/// At every view, the packets below 1-RTT that recovery's history has are of CRYPTO alone.
 #[verifier::spinoff_prover]
-proof fn lemma_low_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-    ensures
-        all_low(run[k].slots[c].q.h3s.conn.ld),
-    decreases k,
-{
-    hide(server_ok_run);
-    if k > 0 {
-        let i = k - 1;
-        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
-        if w.who.contains_key(c) {
-            let j = w.who[c];
-            lemma_open_step(h, cfg, run, units, i, c, x);
-            lemma_stay_on(h, cfg, w2.ls, run, units, i, j, x);
-            lemma_low_upto(h, cfg, run, units, i, c, x);
-            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[k].slots[c].q.h3s.conn.ld);
-            if units[i] is Transmit && units[i]->Transmit_slot == c {
-                lemma_open_polled(h, cfg, run, units, i, c);
-                lemma_polls_low(e, r);
-            } else {
-                if units[i] is Transmit {
-                    lemma_transmit_acts(h, cfg, run, units, i, j);
-                    lemma_unit_at(h, cfg, run, units, i);
-                    assert(world_ok(run[i], w)) by {
-                        reveal(unit_at);
-                    }
-                    lemma_alone(run[i], w, units[i]->Transmit_slot, c);
-                }
-                let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-                lemma_unit_unsent(h, cfg, run, units, i, j, w.ls[j].acts.len() as int);
-                lemma_unflown(h, xs);
-                assert(n_sent(r, e.steps.len() as int) == flights(h, whole_of(run, units, i)[j]).len()) by {
-                    reveal(even);
-                }
-                lemma_still_low(h, e, r, units[i] is Transmit, whole_of(run, units, i)[j], xs, run[k].slots[c].addrs);
-            }
-        } else {
-            lemma_low_born(h, cfg, run, units, i, c);
-        }
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_low_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_low_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -940,7 +891,7 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         reveal(crate::home_lasting::lasting_slot);
     }
     crate::home_lasting::lemma_linked_on(b, e, r);
-    lemma_low_upto(h, cfg, run, units, i, c, x);
+    crate::linked_run::lemma_low_upto(h, cfg, run, units, i, c);
     lemma_polls_low(e, r);
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }

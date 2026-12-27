@@ -576,7 +576,7 @@ pub proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
 }
 
 /// So do the acts of the steps `i` to `j`.
-proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
+pub proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -592,40 +592,6 @@ proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId
         let zs = run_acts(r, m, i, j - 1);
         lemma_linked_step(a + zs, r, j - 1, m);
         assert((a + zs) + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, m) =~= a + run_acts(r, m, i, j));
-    }
-}
-
-/// The acts of a transmit up to its `n`th datagram.
-#[verifier::spinoff_prover]
-pub proof fn lemma_linked_weave(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
-    requires
-        starts_at(h, r, true, o, b, xs, m),
-        linked(b, r, o),
-        b.len() > 0,
-        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
-        0 <= n <= xs.len(),
-    ensures
-        linked(weave(r, m, true, o, b, xs, n), r, stop(r, true, o, xs, n)),
-        weave(r, m, true, o, b, xs, n).len() > 0,
-    decreases n,
-{
-    let j = stop(r, true, o, xs, n);
-    lemma_far(h, r, true, o, b, xs, m, n);
-    assert(ld_ok(r) && 0 <= o) by {
-        reveal(starts_at);
-    }
-    if n == 0 {
-        lemma_linked_steps(b, r, o, j, m);
-    } else {
-        lemma_linked_weave(h, r, o, b, xs, m, n - 1);
-        lemma_far(h, r, true, o, b, xs, m, n - 1);
-        let (a, y) = (weave(r, m, true, o, b, xs, n - 1), xs[n - 1]);
-        let ys = seq![moved(a, y)];
-        assert(y is Sent);
-        assert(put(a, y) =~= a + ys);
-        let i = stop(r, true, o, xs, n - 1);
-        lemma_linked_more(a, ys, r, i);
-        lemma_linked_steps(put(a, y), r, i, j, m);
     }
 }
 
@@ -670,7 +636,7 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
 }
 
 /// While nothing was sent, nothing is acknowledged or lost.
-proof fn lemma_linked_none(r: LdRun, i: int)
+pub proof fn lemma_linked_none(r: LdRun, i: int)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),

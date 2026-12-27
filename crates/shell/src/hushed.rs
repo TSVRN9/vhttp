@@ -1,4 +1,4 @@
-//! RFC 9000 §13.3, §3.3: no datagram of a life whose client stayed at one address sends stream data again once recovery took in its
+//! RFC 9000 §13.3, §3.3: no datagram of a life, wherever its client goes, sends stream data again once recovery took in its
 //! acknowledgment (`hushed`). From quic's `ld_reported::sends_anew`: the streams were told by then.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -6,7 +6,8 @@ use vstd::prelude::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_fits::*;
-use crate::home_lasting::{lemma_linked_weave, linked};
+use crate::home_lasting::linked;
+use crate::linked_run::lemma_linked_weave;
 use crate::home_short::{lemma_flown_one, lemma_frame_flown, lemma_record_of};
 use crate::judged_run::*;
 use crate::master::*;
@@ -155,7 +156,6 @@ pub proof fn lemma_hushed_act(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq
         polls_on(r, o),
         all_low(r),
         linked(b, r, o),
-        b.len() > 0,
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
         0 <= n < xs.len(),
         f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n),
@@ -190,7 +190,6 @@ proof fn lemma_linked_before(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
         linked(b, r, o),
-        b.len() > 0,
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
         0 <= n < xs.len(),
         f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n),
@@ -205,7 +204,7 @@ proof fn lemma_linked_before(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<
         reveal(starts_at);
     }
     if f == weave(r, m, true, o, b, xs, n) {
-        lemma_linked_weave(h, r, o, b, xs, m, n);
+        lemma_linked_weave(h, r, true, o, b, xs, m, n);
         lemma_judged_weave(h, r, m, true, o, b, xs, m, n);
         stop(r, true, o, xs, n)
     } else {

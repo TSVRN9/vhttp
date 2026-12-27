@@ -1,6 +1,6 @@
 //! The burst limit of every life (RFC 9002 §7.7; master clause B7), wherever its client goes: `burst` reads no address, and the acts that
 //! `pathed.rs` puts in are nothing to it, nor to the probes and the keys (`lemma_paths_count`), so what `burst_run.rs` has of the count at every
-//! view limits each datagram (`all_bursts`).
+//! view limits each datagram (`all_bursts`). So it is with the stream data a datagram says again (`hush_in`), by `linked_run.rs`.
 use vstd::prelude::*;
 
 use crate::burst_run::*;
@@ -12,7 +12,10 @@ use crate::home_end::*;
 use crate::home_fits::*;
 use crate::home_rtt::tps_as;
 use crate::home_unit::*;
+use crate::home_lasting::linked;
+use crate::hushed::{hushed, lemma_close_hushed, lemma_hushed_act};
 use crate::judged_run::*;
+use crate::linked_run::{lemma_linked_upto, lemma_low_upto};
 use crate::lives::*;
 use crate::master::*;
 use crate::pathed::*;
@@ -25,6 +28,7 @@ use crate::woven::*;
 use crate::wrote::leader;
 use quic::api::recovery::BURST;
 use quic::api_spec::ld_burst::lemma_fits_burst;
+use quic::api_spec::ld_caught::all_low;
 use quic::api_spec::ld_fits::*;
 use quic::api_spec::ld_run::{ld_ok, sents, LdRun};
 use quic::datagram::PathId;
@@ -155,7 +159,7 @@ proof fn lemma_counts_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b:
 
 /// The path acts put in are none, one or two.
 #[verifier::spinoff_prover]
-proof fn lemma_paths_cases(a: Seq<Act>, f: Seq<Act>)
+pub proof fn lemma_paths_cases(a: Seq<Act>, f: Seq<Act>)
     requires
         paths_in(a, f),
     ensures
@@ -216,7 +220,66 @@ pub open spec fn burst_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
 //# and losses.  Senders MUST either use pacing or limit such bursts.
 #[verifier::opaque]
 pub open spec fn act_bursts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act) -> bool {
-    y matches Act::Sent { at, ps, .. } ==> weighs_any(h, at as int, ps) ==> burst_in(h, cfg, l, a, ps)
+    y matches Act::Sent { at, ps, .. } ==> (weighs_any(h, at as int, ps) ==> burst_in(h, cfg, l, a, ps)) && hush_in(h, a, ps)
+}
+
+/// ... and it says no stream data again whose acknowledgment recovery took in (`hushed`), no two packets of a kind having one number.
+#[verifier::opaque]
+pub open spec fn hush_in(h: Seq<Ev>, a: Seq<Act>, ps: Seq<quic::datagram::SpecOutPacket>) -> bool {
+    apart_all(pkts(h, a)) ==> hushed(h, a, ps)
+}
+
+/// What `told_first` reads is the same.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_out(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
+    requires
+        is_silent(y),
+        0 <= i <= a.len(),
+    ensures
+        frames_out(h, turned(a, i, y)) == frames_out(h, a),
+        pkts(h, turned(a, i, y)) == pkts(h, a),
+    decreases a.len(),
+{
+    hide(turned);
+    lemma_turned_last(a, i, y);
+    if i == a.len() {
+        assert(a.push(y).drop_last() =~= a);
+        assert(frames_out(h, a.push(y)) =~= frames_out(h, a));
+        assert(pkts(h, a.push(y)) =~= pkts(h, a));
+    } else {
+        let c = turned(a.drop_last(), i, y);
+        lemma_turned_out(h, a.drop_last(), i, y);
+        assert(c.push(a.last()).drop_last() =~= c);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_turned_hush(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act, ps: Seq<quic::datagram::SpecOutPacket>)
+    requires
+        is_silent(y),
+        0 <= i <= a.len(),
+        hush_in(h, a, ps),
+    ensures
+        hush_in(h, turned(a, i, y), ps),
+{
+    hide(turned);
+    let c = turned(a, i, y);
+    lemma_turned_out(h, a, i, y);
+    lemma_turned_decided(h, a, i, y);
+    reveal(hush_in);
+    if apart_all(pkts(h, c)) {
+        reveal(hushed);
+        assert forall|i: int, j: int| 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (#[trigger] ps[i].frames[j]) is Stream implies !told_first(h, c, ps[i].frames[j]) by {
+            let f = ps[i].frames[j];
+            if told_first(h, c, f) {
+                let g = frames_out(h, a);
+                let v = choose|v: int| 0 <= v < frames_out(h, c).len() && says_first(#[trigger] frames_out(h, c)[v], f) && is_acked(c, frames_out(h, c)[v].k, frames_out(h, c)[v].pn)
+                    && is_counted(c, frames_out(h, c)[v].k, frames_out(h, c)[v].pn);
+                assert(says_first(g[v], f) && is_acked(a, g[v].k, g[v].pn) && is_counted(a, g[v].k, g[v].pn));
+                assert(told_first(h, a, f));
+            }
+        }
+    }
 }
 
 /// The same of the datagram `h[at]`.
@@ -364,6 +427,10 @@ proof fn lemma_bursts_light(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y
 {
     reveal(act_bursts);
     if let Act::Sent { at, ps, .. } = y {
+        assert(hush_in(h, a, ps)) by {
+            lemma_close_hushed(h, a, ps);
+            reveal(hush_in);
+        }
         if weighs_any(h, at as int, ps) {
             let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at as int]), ev_peer(h[at as int]), ps[i])).counts;
             assert(ps[i].padding == 0);
@@ -400,6 +467,9 @@ proof fn lemma_turned_bursts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert(act_bursts(h, cfg, l, c, x)) by {
             reveal(act_bursts);
             reveal(counts_as);
+            if x is Sent {
+                lemma_turned_hush(h, d, i, y, x->Sent_ps);
+            }
         }
         lemma_bursts_push(h, cfg, l, c, x);
     }
@@ -441,6 +511,8 @@ spec fn bursts_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: S
     &&& forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent
     &&& owed_by(h, b, r.at(o))
     &&& spent_by(h, cfg, l, b, r.at(o))
+    &&& linked(b, r, o)
+    &&& all_low(r)
 }
 
 /// Datagram `n` of a transmit, after the acts before it, recovery's among them or not.
@@ -459,6 +531,16 @@ proof fn lemma_burst_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
     let p = stop(r, true, o, xs, n);
     reveal(act_bursts);
     reveal(bursts_from);
+    assert(hush_in(h, f, ps)) by {
+        reveal(hush_in);
+        assert forall|i: int| 0 <= i < xs.take(n).len() implies (#[trigger] xs.take(n)[i]) is Sent by {
+            assert(xs.take(n)[i] == xs[i]);
+        }
+        lemma_put_all_sent(b, xs.take(n));
+        if apart_all(pkts(h, f)) {
+            lemma_hushed_act(h, r, o, b, xs, m, n, f);
+        }
+    }
     if weighs_any(h, at as int, ps) {
         assert(ld_ok(r) && 0 <= o) by {
             reveal(starts_at);
@@ -500,6 +582,10 @@ proof fn lemma_bursts_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let e = run[i].slots[c].q.h3s.conn.ld;
     lemma_owed_upto(h, cfg, run, units, i, c);
     lemma_spent_upto(h, cfg, ls, run, units, i, c);
+    lemma_linked_upto(h, cfg, run, units, i, c);
+    crate::home_lasting::lemma_linked_on(whole_of(run, units, i)[led_of(run, units, i).0.who[c]], e, r);
+    lemma_low_upto(h, cfg, run, units, i, c);
+    lemma_polls_low(e, r);
     assert(r.at(e.steps.len() as int) == e.now_state()) by {
         reveal(LdRun::grew);
     }

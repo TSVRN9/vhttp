@@ -505,6 +505,9 @@ pub mod shut_on;
 pub mod pathed_burst;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod linked_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod roads;
 pub mod woven;
 pub mod worn;

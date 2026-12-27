@@ -98,8 +98,8 @@ pub open spec fn reset_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        // `hushed`, while the client is at one address (`until_moved`; row mm-rec-paths)
-        SpecFrame::Stream { .. } => stays_to(h, l, a.len() as int) || !told_first(h, a, f),
+        // `hushed`, wherever the client goes (`pathed_burst`)
+        SpecFrame::Stream { .. } => true,
         // `close_said`
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
@@ -350,7 +350,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     requires
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
-        stays_to(h, l, a.len() as int) && f is Stream ==> !told_first(h, a, f),
+        f is Stream ==> !told_first(h, a, f),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -545,7 +545,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
-        stays_to(h, l, a.len() as int) ==> crate::hushed::hushed(h, a, ps),
+        crate::hushed::hushed(h, a, ps),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -554,7 +554,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     reveal(frames_fine);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
         h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
-        assert(stays_to(h, l, a.len() as int) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
+        assert(ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
             reveal(crate::hushed::hushed);
         }
         lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
@@ -804,6 +804,30 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_hush_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+    ensures
+        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    let a = l.acts.take(n);
+    assert(all_bursts(h, cfg, l, l.acts) && crate::home_ack::apart_all(pkts(h, l.acts))) by {
+        reveal(life_had);
+        crate::home_full::lemma_rise_apart(h, l);
+    }
+    assert(crate::pathed_burst::hush_in(h, a, l.acts[n]->Sent_ps)) by {
+        reveal(all_bursts);
+        assert(act_bursts(h, cfg, l, l.acts.take(n), l.acts[n]));
+        reveal(act_bursts);
+    }
+    lemma_pkts_prefix(h, l.acts, n);
+    crate::home_full::lemma_apart_first(pkts(h, a), pkts(h, l.acts));
+    reveal(crate::pathed_burst::hush_in);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         life_had(h, cfg, l),
@@ -816,12 +840,7 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(packets_fine);
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
-    assert(young_all(h, cfg, l)) by {
-        reveal(life_had);
-    }
-    if stays_to(h, l, n) {
-        crate::stay_sent::lemma_stay_hushed(h, cfg, l, n);
-    }
+    lemma_hush_arm(h, cfg, l, n);
     assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
         lemma_had_frames(h, cfg, l);
         lemma_had_packets(h, cfg, l);

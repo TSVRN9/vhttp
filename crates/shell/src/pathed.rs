@@ -261,7 +261,7 @@ pub proof fn lemma_followed_still(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, t
 }
 
 /// What recovery decided and counted, and what left in flight.
-proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
+pub proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
     requires
         is_silent(y),
         0 <= i <= a.len(),

@@ -76,21 +76,6 @@ proof fn lemma_goes_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, x: Addr)
     }
 }
 
-/// ... and says no stream data again whose acknowledgment recovery took in.
-#[verifier::spinoff_prover]
-pub proof fn lemma_stay_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
-    requires
-        young_all(h, cfg, l),
-        stays_to(h, l, n),
-        0 <= n < l.acts.len(),
-        l.acts[n] is Sent,
-    ensures
-        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
-{
-    let x = lemma_young_act(h, cfg, l, n);
-    reveal(act_fits);
-}
-
 #[verifier::spinoff_prover]
 pub proof fn lemma_window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
