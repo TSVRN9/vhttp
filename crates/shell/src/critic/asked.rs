@@ -12,6 +12,8 @@ use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::pn::pn_len_ok;
 
 verus! {
 
