@@ -27,8 +27,8 @@ pub proof fn lemma_fragmenting_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
-//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for
-//# requests that have been partially or fully processed.
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
 /// RT4-2 (open, `rt4-rejected-echo`): the request was answered; the client's STOP_SENDING says H3_REQUEST_REJECTED and the
 /// reset copies it, which a client reads as "not processed, send it again".
 pub proof fn lemma_rejected_after_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
