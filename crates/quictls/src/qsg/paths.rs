@@ -162,8 +162,11 @@ pub proof fn lemma_pump_paths(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQu
     ensures
         conn_paths_kept(v0.h3s.conn, v2.h3s.conn),
         conn_paths_kept(v3.h3s.conn, v4.h3s.conn),
+        crate::followed::stood(v0.h3s.conn, v2.h3s.conn),
+        crate::followed::stood(v3.h3s.conn, v4.h3s.conn),
         qs_paths(v4).subset_of(qs_paths(v0)),
 {
+    crate::followed::lemma_stood_settle(v3, v4, Seq::empty(), ev);
     reveal(drain_post);
     reveal(step_post);
     reveal(crypto_post);

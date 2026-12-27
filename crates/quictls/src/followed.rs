@@ -265,7 +265,7 @@ proof fn lemma_stood_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 }
 
 /// `settle`.
-proof fn lemma_stood_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub proof fn lemma_stood_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -364,42 +364,6 @@ proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     reveal(rx_followed);
 }
 
-/// `pump_mid`'s steps before the refeed.
-#[verifier::spinoff_prover]
-proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
-    v3: SpecQuicServer)
-    requires
-        pump_mid(old, now, r, new, ev, v1, v2, v3),
-    ensures
-        stood(old.h3s.conn, v2.h3s.conn),
-{
-    hide(qs_ensures_settle);
-    if v2 != v1 {
-        reveal(pump_feed);
-    }
-}
-
-/// `pump_backlog`'s steps on an open connection.
-#[verifier::spinoff_prover]
-proof fn lemma_followed_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
-    v3: SpecQuicServer, path: PathId)
-    requires
-        pump_mid(old, now, r, new, ev, v1, v2, v3),
-        stash_path(old) matches Some(p) ==> p == path,
-    ensures
-        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
-{
-    hide(qs_ensures_settle);
-    hide(conn_step_backlog_step);
-    hide(qs_kp_glue);
-    let (a, b) = (old.h3s.conn, v2.h3s.conn);
-    lemma_stood_early(old, now, r, new, ev, v1, v2, v3);
-    lemma_told_stash(v2, v3, now, r, path);
-    lemma_told_after(a, b, v3.h3s.conn, path);
-    lemma_stood_settle(v3, new, Seq::empty(), ev);
-    lemma_told_quiet(a, v3.h3s.conn, new.h3s.conn, path);
-}
-
 /// `pump_backlog`: only the stash's refeed processes packets.
 #[verifier::spinoff_prover]
 pub proof fn lemma_followed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat), path: PathId)
@@ -407,15 +371,15 @@ pub proof fn lemma_followed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new
         pump_step(old, now, r, new, ev, prog),
         stash_path(old) matches Some(p) ==> p == path,
     ensures
-        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
+        came_along(old.h3s.conn, new.h3s.conn, path),
 {
-    hide(pump_mid);
     reveal(pump_step);
-    if new.v_conn_spec().v_phase_spec() is Open {
-        let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-            pump_mid(old, now, r, new, ev, v1, v2, v3);
-        lemma_followed_mid(old, now, r, new, ev, v1, v2, v3, path);
-    }
+    let (v2, v3) = choose|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3);
+    let (a, b) = (old.h3s.conn, v2.h3s.conn);
+    assert(v2.stash == old.stash);
+    lemma_told_stash(v2, v3, now, r, path);
+    lemma_told_after(a, b, v3.h3s.conn, path);
+    lemma_told_quiet(a, v3.h3s.conn, new.h3s.conn, path);
 }
 
 } // verus!

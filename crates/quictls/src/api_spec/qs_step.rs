@@ -600,11 +600,15 @@ pub open spec fn stash_path(q: SpecQuicServer) -> Option<PathId> {
     }
 }
 
-/// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started.
+/// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started; and there no packet is
+/// processed, so the connection stays on its path (RFC 9000 §9.3), open or not.
 pub open spec fn pump_chals(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_paths_kept(old.h3s.conn, v2.h3s.conn)
     &&& pump_refeed(v2, v3, now, r)
     &&& conn_paths_kept(v3.h3s.conn, new.h3s.conn)
+    &&& v2.stash == old.stash
+    &&& crate::followed::stood(old.h3s.conn, v2.h3s.conn)
+    &&& crate::followed::stood(v3.h3s.conn, new.h3s.conn)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.
