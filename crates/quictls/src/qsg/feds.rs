@@ -59,12 +59,18 @@ pub open spec fn feds_on(a: SpecQuicServer, b: SpecQuicServer, path: Option<Path
     conn_fed(a.h3s.conn, b.h3s.conn, path, n)
 }
 
+/// The connection sends on the path it did.
+pub open spec fn unmoved(a: SpecConn, b: SpecConn) -> bool {
+    b.paths.paths.active_spec() == a.paths.paths.active_spec()
+}
+
 /// `settle`: h3's pump, then at most `crypto_drop` on a connection not open.
 pub(super) proof fn lemma_feds_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
         feds_on(o, n, None, 0),
+        unmoved(o.h3s.conn, n.h3s.conn),
 {
     reveal(h3s_step_pump);
     reveal(quic::conn::conn_rec_kept);
@@ -84,6 +90,7 @@ pub(super) proof fn lemma_feds_aead(o: SpecQuicServer, n: SpecQuicServer, now: u
         qs_aead_close(o, n, now),
     ensures
         feds_on(o, n, None, 0),
+        unmoved(o.h3s.conn, n.h3s.conn),
 {
     reveal(quic::conn::conn_rec_kept);
     lemma_fed_kept(o.h3s.conn, n.h3s.conn, None, 0);
@@ -114,6 +121,7 @@ pub(super) proof fn lemma_feds_feed(o: SpecQuicServer, n: SpecQuicServer, l: Lev
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
     ensures
         feds_on(o, n, None, 0),
+        unmoved(o.h3s.conn, n.h3s.conn),
 {
     let (ok, w, wb) = choose|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb);
@@ -126,6 +134,7 @@ pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Leve
         qs_ensures_feed(o, n, l, now, r, was, max, ok, w, wb),
     ensures
         feds_on(o, n, None, 0),
+        unmoved(o.h3s.conn, n.h3s.conn),
 {
 }
 
@@ -134,6 +143,8 @@ pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),
+        // one of the two at most moved the connection
+        unmoved(a, b) || unmoved(b, c),
     ensures
         conn_fed(a, c, path, n),
 {
@@ -141,6 +152,60 @@ pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         lemma_fed_any(b, c, path, 0);
     }
     lemma_fed_trans(a, b, c, path, n, 0);
+}
+
+/// The pipeline's pass over a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_feds_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        feds_on(old, s1, Some(path), d.len()),
+        !old.h3s.conn.v_live(PacketKind::OneRtt) ==> unmoved(old.h3s.conn, s1.h3s.conn),
+{
+    reveal(h3s_step_receive_kp);
+    let c0 = old.h3s.conn;
+    lemma_fed_pipe(c0, rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0, d, path, now, rand, s1.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(c0, PacketKind::OneRtt);
+}
+
+/// `receive`'s first pass and TLS's step.
+#[verifier::spinoff_prover]
+proof fn lemma_feds_first_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        feds_on(old, s2, Some(path), d.len()),
+        !old.h3s.conn.v_live(PacketKind::OneRtt) ==> unmoved(old.h3s.conn, s2.h3s.conn),
+{
+    lemma_feds_pass(old, d, path, now, r.conn, s1);
+    assert(unmoved(s1.h3s.conn, s2.h3s.conn));
+    lemma_feds_then(old.h3s.conn, s1.h3s.conn, s2.h3s.conn, Some(path), d.len());
+}
+
+/// ... and the second pass, over the same datagram, where the handshake completed on it.
+#[verifier::spinoff_prover]
+proof fn lemma_feds_passes(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        old.h3s.conn.rs is Some,
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        feds_on(old, s3, Some(path), d.len()),
+{
+    let (c0, c2) = (old.h3s.conn, s2.h3s.conn);
+    let p = Some(path);
+    lemma_feds_first_pass(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_fed_some(c0, c2, p, d.len());
+        lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
+        lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
+        lemma_feds_then(c0, c2, s2b.h3s.conn, p, d.len());
+        lemma_feds_then(c0, s2b.h3s.conn, s3.h3s.conn, p, d.len());
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -154,21 +219,9 @@ pub proof fn lemma_feds_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    let (c0, c1, c2) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
+    let c0 = old.h3s.conn;
     let p = Some(path);
-    assert(conn_fed(c0, c1, p, d.len())) by {
-        reveal(h3s_step_receive_kp);
-        let rx = rx_of_kp(c0, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
-        lemma_fed_pipe(c0, rx, d, path, now, r.conn, c1);
-    }
-    lemma_feds_then(c0, c1, c2, p, d.len());
-    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_fed_some(c0, c2, p, d.len());
-        lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
-        lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
-        lemma_feds_then(c0, c2, s2b.h3s.conn, p, d.len());
-        lemma_feds_then(c0, s2b.h3s.conn, s3.h3s.conn, p, d.len());
-    }
+    lemma_feds_passes(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_feds_aead(s3, s3c, now);
     lemma_feds_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
     lemma_feds_then(c0, s3.h3s.conn, s3c.h3s.conn, p, d.len());
@@ -223,6 +276,7 @@ proof fn lemma_feds_pump_h3(m: SpecH3Server, n: SpecH3Server, ev: Seq<AppEvent>)
         h3s_step_pump(m, n, Seq::empty(), ev),
     ensures
         conn_fed(m.conn, n.conn, None, 0),
+        unmoved(m.conn, n.conn),
 {
     reveal(h3s_step_pump);
     reveal(quic::conn::conn_rec_kept);
@@ -271,12 +325,12 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
 {
     let (c0, c1, c2) = (v0.h3s.conn, v1.h3s.conn, v2.h3s.conn);
     let p = stash_path(v0);
-    assert(conn_fed(c0, c1, None, 0)) by {
+    assert(conn_fed(c0, c1, None, 0) && unmoved(c0, c1)) by {
         reveal(super::pump::drain_post);
         reveal(super::pump::step_post);
         lemma_fed_backlog(c0, c1);
     }
-    assert(conn_fed(c1, c2, None, 0)) by {
+    assert(conn_fed(c1, c2, None, 0) && unmoved(c1, c2)) by {
         reveal(pump_feed);
         if v2 == v1 {
             lemma_fed_kept(c1, c2, None, 0);
@@ -394,6 +448,7 @@ pub proof fn lemma_feds_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     reveal(accept_mid_kp);
     let c0 = lemma_feds_first(d, path, now, r.conn, tp, k, c);
     let p = Some(path);
+    assert(unmoved(c, s2.h3s.conn));
     lemma_feds_settle(s2, q, Seq::empty(), ev);
     lemma_feds_then(c0, c, s2.h3s.conn, p, d.len());
     lemma_feds_then(c0, s2.h3s.conn, q.h3s.conn, p, d.len());

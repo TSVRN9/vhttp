@@ -144,6 +144,7 @@ pub mod ids_held;
 pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
+pub mod path_left;
 pub mod path_out;
 pub mod path_run;
 #[cfg(verus_keep_ghost)]

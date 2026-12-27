@@ -934,11 +934,15 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
     assert(conn_fed(x, y, None, 0)) by {
         reveal(close_polled);
         reveal(paths_sent);
+        quic::api_spec::path_left::lemma_left_still(x.paths.paths, y.paths.paths);
         reveal(quic::api_spec::path_heard::tr_same);
         reveal(trs_lawful);
         reveal(conn_fed);
         quic::api_spec::chals_by::lemma_chals_still(x, y);
         assert(x.rx_log.take(x.rx_log.len() as int) =~= x.rx_log);
+    }
+    assert(y.paths.paths.active_spec() == x.paths.paths.active_spec()) by {
+        reveal(paths_sent);
     }
     lemma_fed_trans(q.h3s.conn, x, y, None, 0, 0);
 }

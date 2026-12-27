@@ -64,6 +64,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
+    // RFC 9000 §8.2.4, §9.3.2: what was abandoned, and the order of what was validated
+    &&& super::path_left::paths_left(a.paths.paths, b.paths.paths)
     // RFC 9000 §8.2.2: the challenges that arrived are of the packets logged, each once
     &&& chals_fed(a, b)
     // nothing reopens, and no path of an open connection owes more answers than it did and came in those packets (§8.2.2)
@@ -132,6 +134,7 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         conn_fed(a, b, path, n),
 {
     super::echoes::lemma_echoes_kept(a, b);
+    super::path_left::lemma_left_same(a.paths.paths);
     reveal(conn_fed);
     lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
@@ -168,10 +171,13 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, path, m),
+        // one of the two at most moved the connection
+        b.paths.paths.active_spec() == a.paths.paths.active_spec() || c.paths.paths.active_spec() == b.paths.paths.active_spec(),
     ensures
         conn_fed(a, c, path, n + m),
 {
     reveal(conn_fed);
+    super::path_left::lemma_left_trans(a.paths.paths, b.paths.paths, c.paths.paths);
     lemma_chals_trans(a, b, c);
     super::echoes::lemma_echoes_trans(a, b, c);
     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
@@ -252,6 +258,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
     reveal(conn_fed);
     reveal(crate::conn::conn_rec_kept);
     reveal(paths_step);
+    reveal(super::path_left::paths_left);
     lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
     let (p, q) = (a.paths.paths, b.paths.paths);
@@ -408,6 +415,10 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took);
     }
     super::conn_vocab::unfold::lemma_unfold_v_has_path(a, cx.path);
+    assert(super::path_left::paths_left(p, q)) by {
+        reveal(paths_heard);
+        reveal(super::path_left::paths_left);
+    }
     reveal(paths_heard);
     reveal(conn_fed);
 }
@@ -420,6 +431,8 @@ pub proof fn lemma_fed_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, n
         pipe_receive_rx(a, rx, d, path, now, rand, c),
     ensures
         conn_fed(a, c, Some(path), d.len()),
+        // RFC 9000 §9: before the handshake is complete no packet moves the connection
+        !a.live.complete ==> c.paths.paths.active_spec() == a.paths.paths.active_spec(),
 {
     let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
     lemma_fed_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);

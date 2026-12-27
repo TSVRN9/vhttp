@@ -565,6 +565,64 @@ proof fn lemma_flying_two(ps: Seq<SpecOutPacket>, m: int, n: int) -> (o: (int, i
     }
 }
 
+/// `lemma_flown_two`, of a packet of the last act and one before it.
+#[verifier::spinoff_prover]
+proof fn lemma_flown_across(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
+    requires
+        0 <= m < n < flights(h, a).len(),
+        elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),
+        a.len() > 0,
+        m < flights(h, a.drop_last()).len() <= n,
+    ensures
+        0 <= o.0 < o.1 < pkts(h, a).len(),
+        flew_as(flights(h, a)[m], pkts(h, a)[o.0]),
+        flew_as(flights(h, a)[n], pkts(h, a)[o.1]),
+{
+    let b = a.drop_last();
+    let (g, f) = (flights(h, b), flights(h, a));
+    let c = pkts(h, b).len() as int;
+    let ps = a.last()->Sent_ps;
+    let at = a.last()->Sent_at;
+    let (t, to) = (ev_now(h[at]), ev_peer(h[at]));
+    let i = lemma_flown_pkt(h, b, m);
+    assert(g[m] == f[m]);
+    let j = lemma_flying_from(ps, n - g.len());
+    lemma_as_pkt(ps[j], t, to);
+    assert(pkts(h, a)[i] == pkts(h, b)[i]);
+    assert(pkts(h, a)[c + j] == pkt_of(t, to, ps[j]));
+    assert(f[n] == flown(h[at], ps)[n - g.len()]);
+    (i, c + j)
+}
+
+/// `lemma_flown_two`, of two packets of the last act.
+#[verifier::spinoff_prover]
+proof fn lemma_flown_last(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
+    requires
+        0 <= m < n < flights(h, a).len(),
+        elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),
+        a.len() > 0,
+        flights(h, a.drop_last()).len() <= m,
+    ensures
+        0 <= o.0 < o.1 < pkts(h, a).len(),
+        flew_as(flights(h, a)[m], pkts(h, a)[o.0]),
+        flew_as(flights(h, a)[n], pkts(h, a)[o.1]),
+{
+    let b = a.drop_last();
+    let (g, f) = (flights(h, b), flights(h, a));
+    let c = pkts(h, b).len() as int;
+    let ps = a.last()->Sent_ps;
+    let at = a.last()->Sent_at;
+    let (t, to) = (ev_now(h[at]), ev_peer(h[at]));
+    let (i, j) = lemma_flying_two(ps, m - g.len(), n - g.len());
+    lemma_as_pkt(ps[i], t, to);
+    lemma_as_pkt(ps[j], t, to);
+    assert(pkts(h, a)[c + i] == pkt_of(t, to, ps[i]));
+    assert(pkts(h, a)[c + j] == pkt_of(t, to, ps[j]));
+    assert(f[m] == flown(h[at], ps)[m - g.len()]);
+    assert(f[n] == flown(h[at], ps)[n - g.len()]);
+    (c + i, c + j)
+}
+
 /// Of two ack-eliciting packets that left in flight, the one that left first is the acts' first.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (int, int))
@@ -579,35 +637,15 @@ pub proof fn lemma_flown_two(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (o: (in
 {
     let b = a.drop_last();
     let (g, f) = (flights(h, b), flights(h, a));
-    let c = pkts(h, b).len() as int;
     if n < g.len() {
         let (i, j) = lemma_flown_two(h, b, m, n);
         assert(pkts(h, a)[i] == pkts(h, b)[i] && pkts(h, a)[j] == pkts(h, b)[j]);
         assert(g[m] == f[m] && g[n] == f[n]);
         (i, j)
+    } else if m < g.len() {
+        lemma_flown_across(h, a, m, n)
     } else {
-        let ps = a.last()->Sent_ps;
-        let at = a.last()->Sent_at;
-        let (t, to) = (ev_now(h[at]), ev_peer(h[at]));
-        if m < g.len() {
-            let i = lemma_flown_pkt(h, b, m);
-            assert(g[m] == f[m]);
-            let j = lemma_flying_from(ps, n - g.len());
-            lemma_as_pkt(ps[j], t, to);
-            assert(pkts(h, a)[i] == pkts(h, b)[i]);
-            assert(pkts(h, a)[c + j] == pkt_of(t, to, ps[j]));
-            assert(f[n] == flown(h[at], ps)[n - g.len()]);
-            (i, c + j)
-        } else {
-            let (i, j) = lemma_flying_two(ps, m - g.len(), n - g.len());
-            lemma_as_pkt(ps[i], t, to);
-            lemma_as_pkt(ps[j], t, to);
-            assert(pkts(h, a)[c + i] == pkt_of(t, to, ps[i]));
-            assert(pkts(h, a)[c + j] == pkt_of(t, to, ps[j]));
-            assert(f[m] == flown(h[at], ps)[m - g.len()]);
-            assert(f[n] == flown(h[at], ps)[n - g.len()]);
-            (c + i, c + j)
-        }
+        lemma_flown_last(h, a, m, n)
     }
 }
 
