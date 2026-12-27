@@ -101,7 +101,7 @@ fn client_tp() -> Vec<u8> {
 /// A rustls client offering ALPN `h3` and then `pad` 40-byte dummy protocols (the server picks `h3`): `pad` 41-byte
 /// entries more in its ClientHello. A padded client offers P-256 only, so the server answers without a
 /// HelloRetryRequest and the inflated ClientHello is sent once.
-fn rustls_client(pad: usize) -> (ClientConnection, Arc<Log>) {
+fn rustls_client(pad: usize, name: &'static str) -> (ClientConnection, Arc<Log>) {
     let mut provider = default_provider();
     provider.kx_groups = if pad == 0 { vec![kx_group::X25519, kx_group::SECP256R1] } else { vec![kx_group::SECP256R1] };
     let algs = provider.signature_verification_algorithms;
@@ -120,7 +120,7 @@ fn rustls_client(pad: usize) -> (ClientConnection, Arc<Log>) {
     for i in 0..pad {
         c.alpn_protocols.push(format!("dummy-protocol-{i:025}").into_bytes());
     }
-    let name = "localhost".try_into().unwrap();
+    let name = name.try_into().unwrap();
     (ClientConnection::new(Arc::new(c), Version::V1, name, client_tp()).unwrap(), log)
 }
 
@@ -241,8 +241,17 @@ impl Client {
         Client::with_pad_odcid(0, odcid)
     }
 
+    /// A client that asks for `name` (server_name); none is sent for an IP address.
+    pub fn asking(name: &'static str) -> Client {
+        Client::with_all(0, qc::S1, name)
+    }
+
     fn with_pad_odcid(pad: usize, odcid: [u8; 8]) -> Client {
-        let (tls, log) = rustls_client(pad);
+        Client::with_all(pad, odcid, "localhost")
+    }
+
+    fn with_all(pad: usize, odcid: [u8; 8], name: &'static str) -> Client {
+        let (tls, log) = rustls_client(pad, name);
         let mut c = Client {
             tls,
             log,
@@ -739,6 +748,58 @@ fn serve(requests: u64) -> Vec<(u64, Vec<u8>)> {
         step(&mut r, &mut c, from.clone(), ds, &mut got);
     }
     got
+}
+
+/// dq-local-addr, RFC 9000 §9, §18.2: an open connection's datagram that comes to another address of the server's is dropped, and nothing
+/// leaves from there, be the client's own address the old one or new; at the address the connection began at the server answers.
+#[test]
+fn stays_at_the_address_the_connection_began_at() {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let from = addr(50010);
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &from, &mut got);
+    // The client's Finished, which `handshake` leaves unsent: this client sends nothing twice, and what goes astray below is lost.
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, from, ds, &mut got);
+    for port in [50010, 50011] {
+        let mut astray = addr(port);
+        astray.local[15] = 2;
+        let ds = c.datagrams(Some(vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)]));
+        let out = r.exchange_all(astray, ds);
+        assert!(out.iter().all(|(_, to)| to.local == from.local && to.b == from.b), "sent from a new address");
+        let out: Vec<_> = out.into_iter().map(|(d, _)| d).collect();
+        absorb_all(&mut c, &out, &mut got);
+        assert!(!got.iter().any(|(id, _)| *id == 0), "a request to another address was taken");
+    }
+    for i in 0..4 {
+        let f = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)] } else { vec![Frame::Ping] };
+        let ds = c.datagrams(Some(f));
+        let out = r.exchange_all(from, ds);
+        assert!(out.iter().all(|(_, to)| to.local == from.local));
+        let out: Vec<_> = out.into_iter().map(|(d, _)| d).collect();
+        absorb_all(&mut c, &out, &mut got);
+    }
+    check_response(&got.iter().find(|(id, _)| *id == 0).expect("a response on stream 0").1);
+}
+
+/// dq-sni, RFC 8446 §9.2, RFC 6066 §3: whatever name the client asks for, or none, the handshake goes on with the one certificate, and
+/// each request is judged by its own authority.
+#[test]
+fn a_name_refuses_no_handshake() {
+    for name in ["localhost", "elsewhere.example", "127.0.0.1"] {
+        let mut r = Rig::new();
+        let mut c = Client::asking(name);
+        let from = addr(50013);
+        let mut got = Vec::new();
+        handshake(&mut r, &mut c, &from, &mut got);
+        for i in 0..4 {
+            let f = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)] } else { vec![Frame::Ping] };
+            let ds = c.datagrams(Some(f));
+            step(&mut r, &mut c, from, ds, &mut got);
+        }
+        check_response(&got.iter().find(|(id, _)| *id == 0).unwrap_or_else(|| panic!("no response for {name}")).1);
+    }
 }
 
 #[test]

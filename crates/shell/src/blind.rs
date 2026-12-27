@@ -1234,6 +1234,24 @@ proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+#[verifier::spinoff_prover]
+pub proof fn lemma_blind_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        stays_home(h, l),
+    ensures
+        stays_home(h, m),
+{
+    lemma_blind_ends(h, l, m);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, .. } ==> at_home(h, m.acts, ev_peer(h[at]))) by {
+        if m.acts[i] is Sent {
+            let n = lemma_same_at(h, cfg, l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            assert(ev_peer(h[born(l)]) == ev_peer(h[born(m)]));
+        }
+    }
+}
+
 /// `accounts_woven` holds of the lives with loss recovery's acts if it does without them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)

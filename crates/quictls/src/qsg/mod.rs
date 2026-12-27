@@ -737,11 +737,6 @@ const _: () = assert!(
 //# Handshake packets and the handshake is not confirmed (see Section 4.1.2 of [QUIC-TLS]), even if there are no
 //# packets in flight. When the PTO fires, the client MUST send a Handshake packet if it has Handshake keys,
 //# otherwise it MUST send an Initial packet in a UDP datagram with a payload of at least 1200 bytes.
-//= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
-//= type=exception
-//= reason=This server never initiates migration and never sends from another local address.
-//# An endpoint that receives this transport parameter MUST NOT use a new local address when sending to the address
-//# that the peer used during the handshake.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.2
 //= type=exception
 //= reason=Vacuous: this server never sends preferred_address (`SpecTp`, which `spec_server_tp_bytes` writes, has no such field), so nobody migrates to one.

@@ -676,6 +676,32 @@ proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u
     }
 }
 
+/// Another life opened a packet of `h[7]`.
+#[verifier::spinoff_prover]
+proof fn lemma_token_beside_last(l: Life, p: SpecPlain)
+    ensures
+        opened_by_one(seq![l, opens_last(p)], 7),
+{
+    let two = seq![l, opens_last(p)];
+    assert(two[1].acts[0] is Opened && two[1].acts[0]->Opened_at == 7);
+    lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
+}
+
+/// The life with the token opened none.
+#[verifier::spinoff_prover]
+proof fn lemma_token_alone(c: Seq<u8>, t: Seq<u8>)
+    ensures
+        !opened_by_one(seq![token_life(c, t)], 7),
+{
+    let ls = seq![token_life(c, t)];
+    assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
+        at: n,
+        ..
+    } && n == 7) by {
+        assert(i == 0 || i == 1 || i == 2);
+    }
+}
+
 /// MM-112: when another connection opened a packet of the datagram, the token at its end is nothing to the server. When none did, it
 /// is the client's Stateless Reset (RFC 9000 §10.3.1), and a server that passes over it is refused.
 #[verifier::spinoff_prover]
@@ -695,21 +721,12 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     let h = token_run(cfg, pool, from, d, w, z);
     let t = z.skip(z.len() - 16);
     let l = token_life(c, t);
-    let two = seq![l, opens_last(p)];
-    assert(two[1].acts[0] is Opened && two[1].acts[0]->Opened_at == 7);
-    lemma_token_beside_a_packet_unowed(two, 1, 0, 7);
+    lemma_token_beside_last(l, p);
     let ls = seq![l];
     lemma_token_turn(cfg, pool, from, d, w, z, c, t);
     lemma_token_resets(cfg, pool, from, d, w, z, c);
     lemma_token_going(h, cfg, c, t);
-    assert(!opened_by_one(ls, 7)) by {
-        assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies !(ls[j].acts[i] matches Act::Opened {
-            at: n,
-            ..
-        } && n == 7) by {
-            assert(i == 0 || i == 1 || i == 2);
-        }
-    }
+    lemma_token_alone(c, t);
     lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 7);
 }
 
@@ -986,6 +1003,7 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     requires
         xs.len() == quic::path::MAX_PATHS,
         xs.no_duplicates() && !xs.contains(y),
+        y.local == xs[0].local,
     ensures
         ({
             let h = moved_run(cfg, xs, d);
@@ -1000,6 +1018,9 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     lemma_moved(cfg, xs, d, p, xs.len());
     assert(0 <= 0 < xs.len() && xs[0] == xs[0]);
     assert(addrs(h, a).contains(xs[0]));
+    assert(at_home(h, a, y)) by {
+        assert(a[0]->Opened_at == 1 && ev_peer(h[1]) == xs[0]);
+    }
     lemma_forgotten_makes_room(h, cfg, l, a, xs[0], y, xs[1]);
 }
 

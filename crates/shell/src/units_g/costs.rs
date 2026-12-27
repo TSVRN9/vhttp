@@ -34,8 +34,9 @@ pub const RESP_PER_UNIT: u64 = 1;
 /// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
 pub const SHELL_OPS: u64 = 0x100;
 
-/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
-pub const PATH_SCAN: u64 = 160;
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path, and one more for the
+/// server's own address.
+pub const PATH_SCAN: u64 = 200;
 
 /// One address comparison: 19 bytes and the step.
 pub const ADDR_CMP: u64 = 40;
