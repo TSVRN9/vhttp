@@ -37,4 +37,4 @@ A cap that is raised has its multiples written out as well: `share::share_at` ha
 
 ## Not merged into phase-srv-int (cl-echofits)
 
-Row mm-int-path: the conflicts, and the two readings of where a connection is that a merge has to choose between.
+Row mm-int-path: the conflicts, and the ruling on the two readings of where a connection is, and what a port onto phase-srv-int keeps.
