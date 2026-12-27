@@ -109,7 +109,7 @@ pub open spec fn blank_ok(b: Batch) -> bool {
 }
 
 pub struct Recovery {
-    slots: [PathSlot; 4],
+    slots: [PathSlot; MAX_PATHS],
     n: usize,
     pto_count: u32,
     loss_time: [Option<u64>; 3],
@@ -219,11 +219,11 @@ impl Recovery {
         requires
             self.wf_r(),
             self.v().cc.contains_key(q),
-            old(b).n() >= 5,
+            old(b).n() >= MAX_PATHS,
         ensures
             i < self.n,
             self.slots@[i as int].id == q,
-            old(b).n() - final(b).n() <= 5,
+            old(b).n() - final(b).n() <= MAX_PATHS,
             final(b).asked() <= old(b).asked(),
     {
         proof {
@@ -308,7 +308,8 @@ impl Recovery {
             bytes: [0, 0, 0],
             touched: [false, false, false],
         };
-        let slots = [s0, s0, s0, s0];
+        // Written out: Verus knows each element of a literal; `[s0; MAX_PATHS]` it has by an axiom on `Copy` types that it does not find here.
+        let slots = [s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0];
         // `CapVec::new` writes every slot (R8).
         tick(Tracked(b), (FIFO_CAP + 1) as u64);
         let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
@@ -663,7 +664,7 @@ impl Recovery {
                 j <= self.pto_count <= MAX_PTO_SHIFT,
                 d == sat_shl(base, j as nat),
                 old(b).n() >= 0x100,
-                old(b).n() - b.n() <= 6 + j,
+                old(b).n() - b.n() <= 1 + MAX_PATHS + j,
             decreases self.pto_count - j,
         {
             tick(Tracked(b), 1);

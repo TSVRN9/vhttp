@@ -436,7 +436,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
                 requires
                     c_turn_byte() == 0x800_0000,
-                    out_max() == 673 * 1200 && SHELL_OPS == 0x100,
+                    out_max() == 673 * 1200 && SHELL_OPS == 0x300,
                     b0 >= x_transmit(out_max(), n),
             ;
         }

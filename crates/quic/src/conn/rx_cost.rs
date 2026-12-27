@@ -337,7 +337,7 @@ impl Connection {
 /// one byte: two pages, the slots of its ring, its copy and six index nodes, 3,279 for a load of 2.
 pub(super) proof fn lemma_frame_ask(f: SpecFrame)
     ensures
-        m_c_load() * frame_load(f) >= 5 * crate::ask::m_cid() + 320,
+        m_c_load() * frame_load(f) >= 5 * crate::ask::m_cid() + 1280,
         sized() ==> 6 * crate::avl::node_bytes::<()>() + crate::streams::feed_ask(f) <= m_c_load() * frame_load(f),
         f matches SpecFrame::Crypto { data, .. } ==> m_frags(data.len()) <= m_c_load() * frame_load(f),
         f matches SpecFrame::Ack(a) ==> (sized() ==> super::rec_ack::ack_ask(a.ranges.len()) <= m_c_load() * frame_load(f)),

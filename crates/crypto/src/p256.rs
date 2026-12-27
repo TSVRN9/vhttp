@@ -12,6 +12,8 @@ use vstd::arithmetic::power2::*;
 use vstd::arithmetic::mul::*;
 #[allow(unused_imports)]
 use crate::mont::*;
+#[cfg(verus_keep_ghost)]
+use crate::p256_group::{group::{dec, enc, valid}, rcb::{rcb, Proj}};
 
 verus! {
 
@@ -234,9 +236,10 @@ pub open spec fn c_p256_public_key() -> nat {
     c_scalar_mult() + 32
 }
 
-/// `scalar_mult_ct`: 32 octets of 8 bits, each bit two point additions of one inversion (`mont_pow`'s 288).
+/// `scalar_mult_ct`: 32 octets of 8 bits, whose two point additions have no loop, and the one inversion that makes the
+/// result affine (`mont_pow`'s 288).
 pub open spec fn c_scalar_mult() -> nat {
-    32 * (1 + 8 * (1 + 2 * 288))
+    32 * (1 + 8) + 288
 }
 
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
@@ -425,6 +428,9 @@ const THREE_MONT: [u64; 4] = [0x0000000000000003, 0xfffffffd00000000, 0xffffffff
 
 // bR mod p.
 const B_MONT: [u64; 4] = [0xd89cdf6229c4bddf, 0xacf005cd78843090, 0xe5a220abf7212ed6, 0xdc30061d04874834];
+
+// 3bR mod p.
+const B3_MONT: [u64; 4] = [0x89d69e267d4e399f, 0x06d01166698c91b2, 0xb0e66203e5638c84, 0x949012590d95d89c];
 
 // Gx R mod p and Gy R mod p (t4chk/vec.py).
 const GX_MONT: [u64; 4] = [0x79e730d418a9143c, 0x75ba95fc5fedb601, 0x79fb732b77622510, 0x18905f76a53755c6];
@@ -622,15 +628,6 @@ fn fe_inv(a: [u64; 4]) -> (r: ([u64; 4], Ghost<nat>))
     mont_pow(&a, &P256_P_MINUS_2, &P_LIMBS, P_MP, &ONE_MONT, Ghost(rinv_p()))
 }
 
-// finv only sees its argument mod p.
-proof fn lemma_finv_fmod(z: int)
-    ensures
-        finv(fmod(z)) == finv(z),
-{
-    lemma_p256_consts();
-    vstd::arithmetic::power::lemma_pow_mod_noop(z, (p256_p() - 2) as nat, p256_p());
-}
-
 // `fe_from_be`'s product with R^2 is x in Montgomery form.
 proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
     requires
@@ -787,12 +784,28 @@ proof fn bv_and01(a: u64, b: u64) by (bit_vector)
 {
 }
 
+// ---- Projective points (X : Y : Z) = (X/Z, Y/Z), O = (0 : Y : 0): p256_group's `Proj` in Montgomery form ----
+
+pub(crate) struct ProjPt {
+    pub(crate) x: [u64; 4],
+    pub(crate) y: [u64; 4],
+    pub(crate) z: [u64; 4],
+}
+
+pub(crate) open spec fn pj_ok(p: ProjPt) -> bool {
+    fe_ok(p.x) && fe_ok(p.y) && fe_ok(p.z)
+}
+
+pub(crate) open spec fn pj(p: ProjPt) -> Proj {
+    Proj { x: fe(p.x), y: fe(p.y), z: fe(p.z) }
+}
+
 // Masked point select: b == 1 picks p, b == 0 picks q.
 // Not inlined, its mask from ct_mask: with `0u64.wrapping_sub(b)` inlined into scalar_mult_ct's bit loop, release
-// builds turned the `inf` select into a branch on the scalar bit (docs/rca/2026-12-09-scalar-bit-branch.md).
+// builds turned a select into a branch on the scalar bit (docs/rca/2026-12-09-scalar-bit-branch.md).
 #[inline(never)]
 #[ct::secret(b, p, q)]
-fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
+fn sel_pt(b: u64, p: &ProjPt, q: &ProjPt) -> (r: ProjPt)
     requires
         b <= 1,
     ensures
@@ -815,9 +828,13 @@ fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
         (p.y[2] & m) | (q.y[2] & !m),
         (p.y[3] & m) | (q.y[3] & !m),
     ];
-    let inf = (p.inf & m) | (q.inf & !m);
+    let z = [
+        (p.z[0] & m) | (q.z[0] & !m),
+        (p.z[1] & m) | (q.z[1] & !m),
+        (p.z[2] & m) | (q.z[2] & !m),
+        (p.z[3] & m) | (q.z[3] & !m),
+    ];
     proof {
-        bv_sel(p.inf, q.inf, b);
         bv_sel(p.x[0], q.x[0], b);
         bv_sel(p.x[1], q.x[1], b);
         bv_sel(p.x[2], q.x[2], b);
@@ -826,121 +843,211 @@ fn sel_pt(b: u64, p: &AffPt, q: &AffPt) -> (r: AffPt)
         bv_sel(p.y[1], q.y[1], b);
         bv_sel(p.y[2], q.y[2], b);
         bv_sel(p.y[3], q.y[3], b);
+        bv_sel(p.z[0], q.z[0], b);
+        bv_sel(p.z[1], q.z[1], b);
+        bv_sel(p.z[2], q.z[2], b);
+        bv_sel(p.z[3], q.z[3], b);
         if b == 1 {
             assert(x =~= p.x);
             assert(y =~= p.y);
+            assert(z =~= p.z);
         } else {
             assert(x =~= q.x);
             assert(y =~= q.y);
+            assert(z =~= q.z);
         }
     }
-    AffPt { x, y, inf }
+    ProjPt { x, y, z }
 }
 
-// The doubling num/den (rule 5) give the spec's lambda: 3 x1 x1 - 3 over 2 y1.
-proof fn lemma_point_add_dbl(x1: int, y1: int, n: int, d: int)
-    requires
-        n == fmod(fmod(fmod(fmod(x1 + x1) + x1) * x1) - 3),
-        d == fmod(y1 + y1),
+// fe is reduced, and the constants of the projective formula.
+proof fn lemma_fe_range(a: [u64; 4])
     ensures
-        fmod(n * finv(d)) == fmod((3 * x1 * x1 - 3) * finv(2 * y1)),
+        0 <= fe(a) < p256_p(),
+        fmod(fe(a)) == fe(a),
 {
-    hide(finv);
+    lemma_mont_consts_p();
+    vstd::arithmetic::div_mod::lemma_mod_pos_bound(v4(a) * rinv_p(), p256_p());
+    vstd::arithmetic::div_mod::lemma_small_mod(fe(a) as nat, p256_p() as nat);
+}
+
+proof fn lemma_b3_mont()
+    ensures
+        fe_ok(B3_MONT),
+        fe(B3_MONT) == fmod(3 * p256_b()),
+{
+    lemma_p256_consts();
+}
+
+// Three times t by two additions.
+proof fn lemma_triple(t: int, r: int)
+    requires
+        r == fmod(fmod(t + t) + t),
+    ensures
+        r == fmod(3 * t),
+{
+    lemma_mont_consts_p();
+    lemma_mod_add_cong(t + t, t, p256_p());
+}
+
+// The sums of point_add_ct, reduced after each step, are those of `rcb` mod p.
+#[verifier::spinoff_prover]
+proof fn lemma_rcb_sums(xx: int, yy: int, zz: int, t0: int, bz: int, bt: int, xx3: int, zz3: int, zz9: int, t3: int, d: int, u: int, v: int, w: int, q: int)
+    requires
+        xx3 == fmod(3 * xx),
+        zz3 == fmod(3 * zz),
+        zz9 == fmod(3 * zz3),
+        t3 == fmod(3 * fmod(t0)),
+        d == fmod(t3 - bz),
+        u == fmod(yy + d),
+        v == fmod(yy - d),
+        w == fmod(fmod(bt - xx3) - zz9),
+        q == fmod(xx3 - zz3),
+    ensures
+        u == fmod(yy + 3 * t0 - bz),
+        v == fmod(yy - 3 * t0 + bz),
+        w == fmod(-3 * xx + bt - 9 * zz),
+        q == fmod(3 * xx - 3 * zz),
+{
     let p = p256_p();
     lemma_mont_consts_p();
-    lemma_mod_add_cong(x1 + x1, x1, p);
-    assert(x1 + x1 + x1 == 3 * x1);
-    lemma_mod_mul_cong(3 * x1, x1, p);
-    lemma_mod_sub_cong(3 * x1 * x1, 3, p);
-    assert(y1 + y1 == 2 * y1);
-    lemma_finv_fmod(2 * y1);
-    lemma_mod_mul_cong(3 * x1 * x1 - 3, finv(2 * y1), p);
+    lemma_mod_mul_cong(3, t0, p);
+    lemma_mod_sub_cong(3 * t0, bz, p);
+    lemma_mod_add_cong(yy, 3 * t0 - bz, p);
+    lemma_mod_sub_cong(yy, 3 * t0 - bz, p);
+    lemma_mod_mul_cong(3, 3 * zz, p);
+    lemma_mod_sub_cong(bt, 3 * xx, p);
+    lemma_mod_sub_cong(bt - 3 * xx, 9 * zz, p);
+    lemma_mod_sub_cong(3 * xx, 3 * zz, p);
 }
 
-// The chord num/den (rule 4) give the spec's lambda: y2 - y1 over x2 - x1.
-proof fn lemma_point_add_chord(x1: int, y1: int, x2: int, y2: int, n: int, d: int)
-    requires
-        n == fmod(y2 - y1),
-        d == fmod(x2 - x1),
-    ensures
-        fmod(n * finv(d)) == fmod((y2 - y1) * finv(x2 - x1)),
-{
-    hide(finv);
-    lemma_mont_consts_p();
-    lemma_finv_fmod(x2 - x1);
-    lemma_mod_mul_cong(y2 - y1, finv(x2 - x1), p256_p());
-}
-
-// x3 = lambda^2 - x1 - x2 and y3 = lambda (x1 - x3) - y1, reduced step by step.
-proof fn lemma_point_add_xy(l: int, x1: int, y1: int, x2: int, x3: int, s: int, y3: int)
-    requires
-        x3 == fmod(fmod(fmod(l * l) - x1) - x2),
-        s == fmod(x1 - x3),
-        y3 == fmod(fmod(l * s) - y1),
-    ensures
-        x3 == fmod(l * l - x1 - x2),
-        y3 == fmod(l * (x1 - x3) - y1),
-{
-    let p = p256_p();
-    lemma_mont_consts_p();
-    lemma_mod_sub_cong(l * l, x1, p);
-    lemma_mod_sub_cong(l * l - x1, x2, p);
-    lemma_mod_mul_cong(l, x1 - x3, p);
-    lemma_mod_sub_cong(l * (x1 - x3), y1, p);
-}
-
-// SEC 1 v2 §2.2.1 rules 1-5 with masks: one inversion, no branch on the points.
-// Affine coordinates, one Fermat inversion (384 Montgomery multiplies) per point op, about 6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms). Jacobian or RCB complete formulas need FLT for p and the formula identities proved (Phase 5d).
+// The complete addition law of Renes, Costello and Batina 2016 (eq. (1), a = -3): one formula for every pair of points,
+// doubling and O included, so there is no case to select and no inversion. `p256_group` proves it equal to SEC 1 v2
+// §2.2.1's rules 1-5 (`lemma_rcb_correct`).
 #[inline(never)]
 #[ct::secret(a, b)]
 #[verifier::spinoff_prover]
-fn point_add_ct(a: &AffPt, b: &AffPt) -> (res: (AffPt, Ghost<nat>))
+fn point_add_ct(a: &ProjPt, b: &ProjPt) -> (res: ProjPt)
     requires
-        pt_ok(*a),
-        pt_ok(*b),
+        pj_ok(*a),
+        pj_ok(*b),
+    ensures
+        pj_ok(res),
+        pj(res) == rcb(pj(*a), pj(*b)),
+{
+    hide(fe);
+    hide(fe_ok);
+    proof {
+        lemma_b3_mont();
+    }
+    let xx = fe_mul(a.x, b.x);
+    let yy = fe_mul(a.y, b.y);
+    let zz = fe_mul(a.z, b.z);
+    let xz1 = fe_mul(a.x, b.z);
+    let xz2 = fe_mul(b.x, a.z);
+    let t0 = fe_add(xz1, xz2);
+    let xy1 = fe_mul(a.x, b.y);
+    let xy2 = fe_mul(b.x, a.y);
+    let s = fe_add(xy1, xy2);
+    let yz1 = fe_mul(a.y, b.z);
+    let yz2 = fe_mul(b.y, a.z);
+    let r = fe_add(yz1, yz2);
+    let bz = fe_mul(B3_MONT, zz);
+    let bt = fe_mul(B3_MONT, t0);
+    let xx3 = fe_add(fe_add(xx, xx), xx);
+    let zz3 = fe_add(fe_add(zz, zz), zz);
+    let zz9 = fe_add(fe_add(zz3, zz3), zz3);
+    let t3 = fe_add(fe_add(t0, t0), t0);
+    let d = fe_sub(t3, bz);
+    let u = fe_add(yy, d);
+    let v = fe_sub(yy, d);
+    let w = fe_sub(fe_sub(bt, xx3), zz9);
+    let q = fe_sub(xx3, zz3);
+    let su = fe_mul(s, u);
+    let rw = fe_mul(r, w);
+    let vu = fe_mul(v, u);
+    let qw = fe_mul(q, w);
+    let rv = fe_mul(r, v);
+    let sq = fe_mul(s, q);
+    let x = fe_sub(su, rw);
+    let y = fe_add(vu, qw);
+    let z = fe_add(rv, sq);
+    proof {
+        let p = p256_p();
+        lemma_mont_consts_p();
+        crate::p256_group::lemma_consts();
+        lemma_triple(fe(xx), fe(xx3));
+        lemma_triple(fe(zz), fe(zz3));
+        lemma_triple(fe(zz3), fe(zz9));
+        lemma_triple(fe(t0), fe(t3));
+        let (t0i, si, ri) = (fe(xz1) + fe(xz2), fe(xy1) + fe(xy2), fe(yz1) + fe(yz2));
+        let b3 = 3 * p256_b();
+        lemma_mod_mul_cong(b3, fe(zz), p);
+        lemma_mod_mul_cong(b3, t0i, p);
+        lemma_rcb_sums(fe(xx), fe(yy), fe(zz), t0i, fe(bz), fe(bt), fe(xx3), fe(zz3), fe(zz9), fe(t3), fe(d), fe(u), fe(v), fe(w), fe(q));
+        let ui = fe(yy) + 3 * t0i - fe(bz);
+        let vi = fe(yy) - 3 * t0i + fe(bz);
+        let wi = -3 * fe(xx) + fe(bt) - 9 * fe(zz);
+        let qi = 3 * fe(xx) - 3 * fe(zz);
+        lemma_mod_mul_cong(si, ui, p);
+        lemma_mod_mul_cong(ri, wi, p);
+        lemma_mod_mul_cong(vi, ui, p);
+        lemma_mod_mul_cong(qi, wi, p);
+        lemma_mod_mul_cong(ri, vi, p);
+        lemma_mod_mul_cong(si, qi, p);
+    }
+    ProjPt { x, y, z }
+}
+
+// (x, y) as (x : y : 1) and O as (0 : 1 : 0), by masked selects.
+#[ct::secret(p)]
+fn to_proj(p: &AffPt) -> (r: ProjPt)
+    requires
+        pt_ok(*p),
+    ensures
+        pj_ok(r),
+        pj(r) == enc(pt_view(*p)),
+{
+    let zero = [0u64; 4];
+    proof {
+        lemma_mont_consts_p();
+        assert(v4(zero) == 0);
+        vstd::arithmetic::div_mod::lemma_small_mod(0, p256_p() as nat);
+    }
+    ProjPt { x: select4(p.inf, &zero, &p.x), y: select4(p.inf, &ONE_MONT, &p.y), z: select4(p.inf, &zero, &ONE_MONT) }
+}
+
+// O.
+fn proj_o() -> (r: ProjPt)
+    ensures
+        pj_ok(r),
+        pj(r) == enc(SpecPoint::Infinity),
+{
+    let zero = [0u64; 4];
+    proof {
+        lemma_mont_consts_p();
+        assert(v4(zero) == 0);
+        vstd::arithmetic::div_mod::lemma_small_mod(0, p256_p() as nat);
+    }
+    ProjPt { x: zero, y: ONE_MONT, z: zero }
+}
+
+// (X/Z, Y/Z) with one Fermat inversion; Z = 0 is O.
+#[ct::secret(p)]
+fn to_affine(p: &ProjPt) -> (res: (AffPt, Ghost<nat>))
+    requires
+        pj_ok(*p),
     ensures
         pt_ok(res.0),
-        pt_view(res.0) == point_add(pt_view(*a), pt_view(*b)),
+        pt_view(res.0) == dec(pj(*p)),
         res.1@ == 288,
 {
     hide(finv);
-    hide(fe);
+    let (zi, Ghost(w)) = fe_inv(p.z);
     proof {
-        lemma_mont_consts_p();
+        lemma_fe_range(p.z);
     }
-    let eqx = fe_eq(a.x, b.x);
-    let s = fe_add(a.y, b.y);
-    let y0 = fe_is_zero(s);
-    // rule 5 (x1 == x2): 3 x1 x1 - 3 over 2 y1; rule 4: y2 - y1 over x2 - x1
-    let t0 = fe_add(a.x, a.x);
-    let t1 = fe_add(t0, a.x);
-    let t2 = fe_mul(t1, a.x);
-    let ndbl = fe_sub(t2, THREE_MONT);
-    let ddbl = fe_add(a.y, a.y);
-    let nch = fe_sub(b.y, a.y);
-    let dch = fe_sub(b.x, a.x);
-    let num = select4(eqx, &ndbl, &nch);
-    let den = select4(eqx, &ddbl, &dch);
-    let (inv, Ghost(w)) = fe_inv(den);
-    let lambda = fe_mul(num, inv);
-    let x3 = fe_sub(fe_sub(fe_mul(lambda, lambda), a.x), b.x);
-    let d13 = fe_sub(a.x, x3);
-    let y3 = fe_sub(fe_mul(lambda, d13), a.y);
-    // rule 3: x1 == x2 and y1 + y2 == 0 gives O
-    let o = eqx & y0;
-    proof {
-        let (x1, y1, x2, y2) = (fe(a.x), fe(a.y), fe(b.x), fe(b.y));
-        bv_and01(eqx, y0);
-        if eqx == 1 {
-            lemma_point_add_dbl(x1, y1, fe(ndbl), fe(ddbl));
-        } else {
-            lemma_point_add_chord(x1, y1, x2, y2, fe(nch), fe(dch));
-        }
-        lemma_point_add_xy(fe(lambda), x1, y1, x2, fe(x3), fe(d13), fe(y3));
-    }
-    let sum = AffPt { x: x3, y: y3, inf: o };
-    let t = sel_pt(b.inf, a, &sum);  // rule 2: b == O
-    (sel_pt(a.inf, b, &t), Ghost(w))  // rule 1: a == O
+    (AffPt { x: fe_mul(p.x, zi), y: fe_mul(p.y, zi), inf: fe_is_zero(p.z) }, Ghost(w))
 }
 
 // fmod(fmod(fmod(fmod(x x) x) - fmod(3 x)) + b) is the spec's fmod(x x x - 3 x + b).
@@ -1111,7 +1218,7 @@ proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
 // SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and
 // A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
 // big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
-// 256 doublings + 256 additions, all affine with one inversion each. A fixed window or a Montgomery ladder on projective coordinates needs 5d's RCB formulas wired to exec.
+// 256 doublings + 256 additions, all by the one complete projective formula; the only inversion makes the result affine.
 #[inline(never)]
 #[ct::secret(k, pt)]
 #[verifier::spinoff_prover]
@@ -1131,26 +1238,38 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     hide(point_add);
     hide(finv);
     hide(scalar_mult);
+    hide(rcb);
+    hide(valid);
+    hide(dec);
+    hide(fe);
+    hide(fe_ok);
     let ghost mut work: nat = 0;
     let ghost pv = pt_view(*pt);
+    let ps = to_proj(pt);
     proof {
         assert(k@.take(0) =~= Seq::<u8>::empty());
         assert(scalar_mult(0, pv) == SpecPoint::Infinity) by {
             reveal_with_fuel(scalar_mult, 1);
         }
+        crate::p256_group::group::lemma_enc_valid(pv);
+        crate::p256_group::group::lemma_dec_enc(pv);
+        crate::p256_group::group::lemma_enc_valid(SpecPoint::Infinity);
+        crate::p256_group::group::lemma_dec_enc(SpecPoint::Infinity);
     }
-    let mut r = AffPt { x: [0; 4], y: [0; 4], inf: 1 };
+    let mut r = proj_o();
     let mut j: usize = 0;
     while j < 32
         invariant
             j <= 32,
             k@.len() == 32,
-            pt_ok(*pt),
-            pv == pt_view(*pt),
+            pj_ok(ps),
+            valid(pj(ps)),
+            dec(pj(ps)) == pv,
             pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
-            pt_ok(r),
-            pt_view(r) == scalar_mult(os2ip(k@.take(j as int)), pv),
-            work == 4617 * j,
+            pj_ok(r),
+            valid(pj(r)),
+            dec(pj(r)) == scalar_mult(os2ip(k@.take(j as int)), pv),
+            work == 9 * j,
         decreases 32 - j,
     {
         let byte = k[j];
@@ -1164,32 +1283,38 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
         while b < 8
             invariant
                 b <= 8,
-                pt_ok(*pt),
-                pv == pt_view(*pt),
-                pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
-                pt_ok(r),
+                pj_ok(ps),
+            valid(pj(ps)),
+            dec(pj(ps)) == pv,
+                    pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
+                pj_ok(r),
+                valid(pj(r)),
                 ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
-                pt_view(r) == scalar_mult(ev, pv),
-                work == 4617 * j + 577 * b,
+                dec(pj(r)) == scalar_mult(ev, pv),
+                work == 9 * j + b,
             decreases 8 - b,
         {
             proof {
                 lemma_ladder_points(ev, pv);
                 lemma_ladder_bits(hi, ev, byte, b);
             }
-            let (d, Ghost(w1)) = point_add_ct(&r, &r);
-            let (a, Ghost(w2)) = point_add_ct(pt, &d);
+            let d = point_add_ct(&r, &r);
+            let a = point_add_ct(&ps, &d);
+            proof {
+                crate::p256_group::group::lemma_rcb_correct(pj(r), pj(r));
+                crate::p256_group::group::lemma_rcb_correct(pj(ps), pj(d));
+            }
             // ct: bit of the secret scalar, shifted out by the public amount 7 - b; no branch
             let bit = ((byte >> (7 - b)) & 1) as u64;
             r = sel_pt(bit, &a, &d);
             proof {
                 if bit == 1 {
-                    assert(pt_view(r) == scalar_mult((2 * ev + 1) as nat, pv));
+                    assert(dec(pj(r)) == scalar_mult((2 * ev + 1) as nat, pv));
                 } else {
-                    assert(pt_view(r) == scalar_mult((2 * ev) as nat, pv));
+                    assert(dec(pj(r)) == scalar_mult((2 * ev) as nat, pv));
                 }
                 ev = (2 * ev + bit) as nat;
-                work = work + 1 + w1 + w2;
+                work = work + 1;
             }
             b = b + 1;
         }
@@ -1203,9 +1328,15 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     }
     proof {
         assert(k@.take(32) =~= k@);
-        assert(c_scalar_mult() == 4617 * 32);
+        assert(c_scalar_mult() == 9 * 32 + 288);
     }
-    (r, Ghost(work))
+    let (q, Ghost(w)) = to_affine(&r);
+    // (X : Y : Z) says all that (X/Z, Y/Z) does, and only the caller may keep that (tr-43)
+    wipe_u64x4(&mut r.x);
+    wipe_u64x4(&mut r.y);
+    wipe_u64x4(&mut r.z);
+    assert(forall|i: int| 0 <= i < 4 ==> r.x@[i] == 0 && r.y@[i] == 0 && r.z@[i] == 0);
+    (q, Ghost(work + w))
 }
 
 } // verus!
@@ -1512,9 +1643,11 @@ mod tests {
     #[test]
     fn point_add_ladder() {
         // R = O; R = G + R, i.e. the spec's scalar_mult(k, G) = point_add(G, scalar_mult(k - 1, G)).
-        let mut r = AffPt { x: [0; 4], y: [0; 4], inf: 1 };
+        let g = to_proj(&g_point());
+        let mut p = to_proj(&AffPt { x: [0; 4], y: [0; 4], inf: 1 });
         for (k, (x, y)) in ADD_TEST_VECTORS.iter().enumerate() {
-            r = point_add_ct(&g_point(), &r).0;
+            p = point_add_ct(&g, &p);
+            let r = to_affine(&p).0;
             assert_eq!(r.inf, 0, "k = {}", k + 1);
             assert_eq!(&fe_to_be(&r.x), x, "x, k = {}", k + 1);
             assert_eq!(&fe_to_be(&r.y), y, "y, k = {}", k + 1);

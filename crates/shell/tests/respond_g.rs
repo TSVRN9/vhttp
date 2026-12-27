@@ -188,7 +188,7 @@ pub struct Client {
     level: Level,
 }
 
-/// The frames a test client sends: PING, CRYPTO, STREAM, ACK, CONNECTION_CLOSE and RETIRE_CONNECTION_ID.
+/// The frames a test client sends: PING, CRYPTO, STREAM, ACK, CONNECTION_CLOSE, RETIRE_CONNECTION_ID and PATH_RESPONSE.
 fn dup(fs: &[Frame]) -> Vec<Frame> {
     fs.iter()
         .map(|f| match f {
@@ -208,6 +208,7 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
                 ecn: a.ecn,
             }),
             Frame::RetireConnectionId(s) => Frame::RetireConnectionId(*s),
+            Frame::PathResponse(d) => Frame::PathResponse(*d),
             _ => panic!("dup"),
         })
         .collect()
@@ -917,6 +918,40 @@ fn stop_without_connections_ends_at_once() {
     r.io.stop = true;
     shell::run(r.s.take().unwrap(), &mut r.io);
     assert!(r.io.out.is_empty() && r.io.now < 10_000);
+}
+
+/// RFC 9000 §9.3: a client whose NAT gives it another port for each request, and which answers each PATH_CHALLENGE, gets each response there
+/// (docs/rca/2026-12-27-rebound-client-shut-out.md): `MAX_PATHS` addresses in all, 16. With 4 the fifth got nothing.
+#[test]
+fn rebound_client() {
+    assert_eq!(quic::path::MAX_PATHS, 16);
+    let (mut r, mut c, mut got) = (Rig::new(), Client::new(), Vec::new());
+    handshake(&mut r, &mut c, &addr(51000), &mut got);
+    for i in 0..quic::path::MAX_PATHS as u64 {
+        let from = addr(51000 + i as u16);
+        let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
+        frames.push(stream(4 * i, 0, &get(), true));
+        for _ in 0..4 {
+            let largest = c.largest[idx(Level::OneRtt)].unwrap();
+            frames.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+            let ds = c.datagrams(Some(frames));
+            frames = vec![Frame::Ping];
+            for d in r.answers(from.clone(), ds) {
+                for (_, fs) in c.absorb(&d) {
+                    for f in fs {
+                        match f {
+                            Frame::PathChallenge(x) => frames.push(Frame::PathResponse(x)),
+                            Frame::Stream { stream_id, data, .. } if stream_id == 4 * i => got.push((stream_id, data.to_vec())),
+                            _ => {},
+                        }
+                    }
+                }
+            }
+        }
+        let w: Vec<u8> = got.iter().filter(|(id, _)| *id == 4 * i).flat_map(|(_, d)| d.clone()).collect();
+        assert!(!w.is_empty(), "no response at address {i}");
+        check_response(&w);
+    }
 }
 
 #[test]

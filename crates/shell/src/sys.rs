@@ -48,6 +48,15 @@ pub const IP_PKTINFO: i32 = 8;
 
 pub const IPV6_RECVPKTINFO: i32 = 49;
 
+pub const SOL_SOCKET: i32 = 1;
+
+pub const SO_RCVBUF: i32 = 8;
+
+/// SO_RCVBUF: the datagrams the kernel keeps while the server is busy, about 1,800 full ones; its default of 212,992 bytes keeps
+/// about 90, and drops the rest of a crowd's first flights (docs/rca/2026-12-27-crypto-slow-as-proved.md). The kernel
+/// takes a lower limit of its own (`net.core.rmem_max`) in its place, and gives no error for it.
+pub const RCVBUF: i32 = 0x40_0000;
+
 /// One `read`'s buffer.
 pub const CHUNK: usize = 4096;
 

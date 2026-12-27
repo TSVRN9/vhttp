@@ -181,7 +181,7 @@ not), **missing**.
   response at a time today, and holding as many as fit would shorten that wait.
 - **A server that drops everything fails.** Every packet that opens must be opened (E4). The exceptions are written out: no
   room for a connection; a datagram to another address of the server's than the connection began at, which RFC 9000 §9.6 has no way to take, and a
-  fifth address while four are kept (`takes_from`, `at_home`, `MAX_PATHS`), and a handshake packet from elsewhere
+  seventeenth address while sixteen are kept (`takes_from`, `at_home`, `MAX_PATHS`), and a handshake packet from elsewhere
   than the handshake's address (`passed_over`); a packet with more challenges than there is room to answer (`MAX_RESPONSES`),
   which is as if lost and never acknowledged; a packet whose number lies below 32 runs of opened ones (`forgotten`), or that comes while
   32 runs are held and the lowest has an ack-eliciting packet no ACK has told yet (`ack_awaited`); a packet that no client which keeps to the RFC
@@ -204,7 +204,8 @@ Each is a question for its area: change the code, or show that the RFC allows it
 - `errors_seen` and `asleep_ok` oblige a CONNECTION_CLOSE for every violation; the refusal paths that drop a packet with an
   error code in it must close (D2).
 - A path in a full table makes room for a new address only when it is neither validated nor in use, and its connection ID can be
-  retired (`conn_next_path`). `takes_from` asks for the first four addresses only, so this meets it.
+  retired (`conn_next_path`). `takes_from` asks for the first sixteen addresses only, so this meets it. The RFC knows no such number: a client that
+  moves more often is lost (row sc-cf-path-evict, docs/rca/2026-12-27-rebound-client-shut-out.md).
 
 ## The critic's findings (docs/areas/cl-mastercheck.md, against `server_ok`)
 

@@ -1,5 +1,6 @@
 //! AES-128 block cipher (FIPS 197): spec and verified exec code written in constant-time style (timing unverified; see TRUSTED.md).
 #[allow(unused_imports)]
+use crate::aes_sbox::sbox16;
 use crate::bytes::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
@@ -180,38 +181,29 @@ proof fn bv_xtime(b: u8) by (bit_vector)
 
 // Work units (AEAD-COST ruling AEAD-R2: one per loop iteration). Private, so no exported symbol is added to crypto's
 // digest-pinned object code; the public fns state their bounds as literals.
-pub(crate) open spec fn c_gmul() -> nat {
-    8
-}
-
-// 13 multiplies (sbox_ct's addition chain).
-pub(crate) open spec fn c_sbox() -> nat {
-    104
-}
-
-// 16 S-boxes and their iterations.
+// One pass over sixteen bytes (`sbox16`), which has no loop: a unit a byte.
 pub(crate) open spec fn c_sub_bytes() -> nat {
-    1680
+    16
 }
 
-// 16 iterations, two multiplies each.
+// 16 iterations.
 pub(crate) open spec fn c_mix_columns() -> nat {
-    272
+    16
 }
 
 // One round of encrypt_rk's loop: its iteration, SubBytes, ShiftRows (16), MixColumns, AddRoundKey (16).
 pub(crate) open spec fn c_round() -> nat {
-    1985
+    65
 }
 
 // encrypt_rk: the initial AddRoundKey (16), 9 rounds, the final round without MixColumns.
 pub(crate) open spec fn c_encrypt() -> nat {
-    19593
+    649
 }
 
-// expand_key: the 16 key bytes, then 40 words, each with at most 4 S-boxes.
+// expand_key: the 16 key bytes, then 40 words, each with at most one pass of S-boxes.
 pub(crate) open spec fn c_expand() -> nat {
-    16696
+    216
 }
 
 // FIPS 197 §4.2 eq. (4.5): constant-time-style xtime.
@@ -226,296 +218,38 @@ fn xtime_ct(b: u8) -> (r: u8)
     (b << 1) ^ ((b >> 7) * 0x1b)
 }
 
-// FIPS 197 §4.2: select a when bit 0 of b is set, as a mask.
-proof fn bv_sel8(a: u8, b: u8) by (bit_vector)
-    ensures
-        (b & 1) * 0xff <= 0xff,
-        (a & (((b & 1) * 0xff) as u8)) == (if b & 1 == 1 {
-            a
-        } else {
-            0u8
-        }),
-{
-}
-
-// FIPS 197 §4.2: xor associativity and identity on bytes; 0u8 ^ p == p gives gmul_ct's
-// invariant on loop entry (acc = 0).
-proof fn bv_xor8(p: u8, q: u8, s: u8) by (bit_vector)
-    ensures
-        ((p ^ q) ^ s) == (p ^ (q ^ s)),
-        (p ^ 0u8) == p,
-        (0u8 ^ p) == p,
-{
-}
-
-// FIPS 197 §4.2: constant-time-style GF(2^8) multiplication, 8 masked shift-and-xtime steps.
-#[ct::secret(a, b)]
-fn gmul_ct(a: u8, b: u8) -> (r: (u8, Ghost<nat>))
-    ensures
-        r.0 == gmul(a, b),
-        r.1@ == c_gmul(),
-{
-    let ghost mut work: nat = 0;
-    let mut acc: u8 = 0;
-    let mut aa = a;
-    let mut bb = b;
-    let mut i: usize = 0;
-    proof {
-        bv_xor8(gmul(a, b), 0, 0);
-    }
-    while i < 8
-        invariant
-            i <= 8,
-            work == i,
-            (acc ^ gmul_n(aa, bb, (8 - i) as nat)) == gmul(a, b),
-        decreases 8 - i,
-    {
-        proof {
-            bv_sel8(aa, bb);
-            bv_xor8(
-                acc,
-                if bb & 1 == 1 {
-                    aa
-                } else {
-                    0u8
-                },
-                gmul_n(xtime(aa), bb >> 1, (8 - i - 1) as nat),
-            );
-        }
-        acc = acc ^ (aa & ((bb & 1) * 0xff));
-        aa = xtime_ct(aa);
-        bb = bb >> 1;
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    proof {
-        bv_xor8(acc, 0, 0);
-    }
-    (acc, Ghost(work))
-}
-
-spec fn sq(x: u8) -> u8 {
-    gmul(x, x)
-}
-
-// FIPS 197 §5.1.1: x^254 by an addition chain of 13 multiplies.
-spec fn ginv_chain(x: u8) -> u8 {
-    let x2 = sq(x);
-    let x3 = gmul(x2, x);
-    let x6 = sq(x3);
-    let x7 = gmul(x6, x);
-    let x14 = sq(x7);
-    let x15 = gmul(x14, x);
-    let x30 = sq(x15);
-    let x31 = gmul(x30, x);
-    let x62 = sq(x31);
-    let x63 = gmul(x62, x);
-    let x126 = sq(x63);
-    let x127 = gmul(x126, x);
-    sq(x127)
-}
-
-// FIPS 197 §5.1.1: the affine map, written as byte rotations.
-spec fn affine(x: u8) -> u8 {
-    x ^ ((x << 1) | (x >> 7)) ^ ((x << 2) | (x >> 6)) ^ ((x << 3) | (x >> 5)) ^ ((x << 4) | (x >> 4))
-        ^ 0x63
-}
-
-spec fn sbox_chunk_ok(lo: nat, hi: nat) -> bool
+spec fn mix_chunk_ok(lo: nat, hi: nat) -> bool
     decreases hi - lo,
 {
-    if lo >= hi {
-        true
-    } else {
-        affine(ginv_chain(lo as u8)) == sbox(lo as u8) && sbox_chunk_ok(lo + 1, hi)
-    }
+    lo >= hi || gmul(2, lo as u8) == xtime(lo as u8) && gmul(3, lo as u8) == xtime(lo as u8) ^ lo as u8 && mix_chunk_ok(lo + 1, hi)
 }
 
-proof fn lemma_sbox_chunk_0()
-    ensures
-        sbox_chunk_ok(0, 16),
-{
-    assert(sbox_chunk_ok(0, 16)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_1()
-    ensures
-        sbox_chunk_ok(16, 32),
-{
-    assert(sbox_chunk_ok(16, 32)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_2()
-    ensures
-        sbox_chunk_ok(32, 48),
-{
-    assert(sbox_chunk_ok(32, 48)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_3()
-    ensures
-        sbox_chunk_ok(48, 64),
-{
-    assert(sbox_chunk_ok(48, 64)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_4()
-    ensures
-        sbox_chunk_ok(64, 80),
-{
-    assert(sbox_chunk_ok(64, 80)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_5()
-    ensures
-        sbox_chunk_ok(80, 96),
-{
-    assert(sbox_chunk_ok(80, 96)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_6()
-    ensures
-        sbox_chunk_ok(96, 112),
-{
-    assert(sbox_chunk_ok(96, 112)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_7()
-    ensures
-        sbox_chunk_ok(112, 128),
-{
-    assert(sbox_chunk_ok(112, 128)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_8()
-    ensures
-        sbox_chunk_ok(128, 144),
-{
-    assert(sbox_chunk_ok(128, 144)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_9()
-    ensures
-        sbox_chunk_ok(144, 160),
-{
-    assert(sbox_chunk_ok(144, 160)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_10()
-    ensures
-        sbox_chunk_ok(160, 176),
-{
-    assert(sbox_chunk_ok(160, 176)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_11()
-    ensures
-        sbox_chunk_ok(176, 192),
-{
-    assert(sbox_chunk_ok(176, 192)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_12()
-    ensures
-        sbox_chunk_ok(192, 208),
-{
-    assert(sbox_chunk_ok(192, 208)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_13()
-    ensures
-        sbox_chunk_ok(208, 224),
-{
-    assert(sbox_chunk_ok(208, 224)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_14()
-    ensures
-        sbox_chunk_ok(224, 240),
-{
-    assert(sbox_chunk_ok(224, 240)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_15()
-    ensures
-        sbox_chunk_ok(240, 256),
-{
-    assert(sbox_chunk_ok(240, 256)) by (compute_only);
-}
-
-proof fn lemma_sbox_chunk_elem(lo: nat, hi: nat, x: nat)
+proof fn lemma_mix_elem(lo: nat, hi: nat, x: nat)
     requires
-        sbox_chunk_ok(lo, hi),
+        mix_chunk_ok(lo, hi),
         lo <= x < hi,
         x < 256,
     ensures
-        affine(ginv_chain(x as u8)) == sbox(x as u8),
+        gmul(2, x as u8) == xtime(x as u8),
+        gmul(3, x as u8) == xtime(x as u8) ^ x as u8,
     decreases x - lo,
 {
+    hide(gmul);
     if x > lo {
-        lemma_sbox_chunk_elem(lo + 1, hi, x);
+        lemma_mix_elem(lo + 1, hi, x);
     }
 }
 
-// FIPS 197 §5.1.1: the chain-and-affine S-box equals the spec S-box on all 256 inputs.
-proof fn lemma_sbox_chain(x: u8)
+/// FIPS 197 §4.2: the products by 02 and 03 that MixColumns takes, from one xtime (checked on each of the 256 bytes).
+proof fn lemma_mix_coeffs(x: u8)
     ensures
-        affine(ginv_chain(x)) == sbox(x),
+        gmul(2, x) == xtime(x),
+        gmul(3, x) == xtime(x) ^ x,
 {
-    hide(sbox);
-    hide(ginv_chain);
-    hide(affine);
-    hide(sbox_chunk_ok);
-    lemma_sbox_chunk_0();
-    lemma_sbox_chunk_1();
-    lemma_sbox_chunk_2();
-    lemma_sbox_chunk_3();
-    lemma_sbox_chunk_4();
-    lemma_sbox_chunk_5();
-    lemma_sbox_chunk_6();
-    lemma_sbox_chunk_7();
-    lemma_sbox_chunk_8();
-    lemma_sbox_chunk_9();
-    lemma_sbox_chunk_10();
-    lemma_sbox_chunk_11();
-    lemma_sbox_chunk_12();
-    lemma_sbox_chunk_13();
-    lemma_sbox_chunk_14();
-    lemma_sbox_chunk_15();
-    lemma_sbox_chunk_elem(16 * (x / 16) as nat, 16 * (x / 16) as nat + 16, x as nat);
-}
-
-// FIPS 197 §5.1.1: constant-time-style S-box, no table and no branch on x.
-// S-box = 13 constant-time-style GF(2^8) multiplies (8 masked steps each) + affine, about 9.2 µs per AES block
-// (release, Task 5 gcm_64kib). A Boyar-Peralta bitsliced circuit or AES-NI would be faster and needs its own equivalence proof.
-#[ct::secret(x)]
-pub(crate) fn sbox_ct(x: u8) -> (r: (u8, Ghost<nat>))
-    ensures
-        r.0 == sbox(x),
-        r.1@ == c_sbox(),
-{
-    let (x2, Ghost(w0)) = gmul_ct(x, x);
-    let (x3, Ghost(w1)) = gmul_ct(x2, x);
-    let (x6, Ghost(w2)) = gmul_ct(x3, x3);
-    let (x7, Ghost(w3)) = gmul_ct(x6, x);
-    let (x14, Ghost(w4)) = gmul_ct(x7, x7);
-    let (x15, Ghost(w5)) = gmul_ct(x14, x);
-    let (x30, Ghost(w6)) = gmul_ct(x15, x15);
-    let (x31, Ghost(w7)) = gmul_ct(x30, x);
-    let (x62, Ghost(w8)) = gmul_ct(x31, x31);
-    let (x63, Ghost(w9)) = gmul_ct(x62, x);
-    let (x126, Ghost(w10)) = gmul_ct(x63, x63);
-    let (x127, Ghost(w11)) = gmul_ct(x126, x);
-    let (y, Ghost(w12)) = gmul_ct(x127, x127);
-    proof {
-        lemma_sbox_chain(x);
-    }
-    (
-        y ^ ((y << 1) | (y >> 7)) ^ ((y << 2) | (y >> 6)) ^ ((y << 3) | (y >> 5)) ^ ((y << 4) | (y >> 4)) ^ 0x63,
-        Ghost(w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12),
-    )
+    hide(gmul);
+    assert(mix_chunk_ok(0, 128)) by (compute_only);
+    assert(mix_chunk_ok(128, 256)) by (compute_only);
+    lemma_mix_elem(if x < 128 { 0 } else { 128 }, if x < 128 { 128 } else { 256 }, x as nat);
 }
 
 // FIPS 197 §5.1.1 SubBytes.
@@ -526,25 +260,9 @@ fn sub_bytes_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
         r.1@ == c_sub_bytes(),
 {
     hide(sbox);
-    let ghost mut work: nat = 0;
-    let mut r = [0u8; 16];
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            i <= 16,
-            work == 105 * i,
-            forall|j: int| 0 <= j < i ==> #[trigger] r@[j] == sbox(s@[j]),
-        decreases 16 - i,
-    {
-        let (v, Ghost(w)) = sbox_ct(s[i]);
-        r[i] = v;
-        i += 1;
-        proof {
-            work = work + 1 + w;
-        }
-    }
+    let r = sbox16(s);
     assert(r@ =~= sub_bytes(s@));
-    (r, Ghost(work))
+    (r, Ghost(c_sub_bytes()))
 }
 
 // FIPS 197 §5.1.2 ShiftRows; the index depends only on the public position i.
@@ -588,7 +306,7 @@ fn mix_columns_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     while i < 16
         invariant
             i <= 16,
-            work == 17 * i,
+            work == i,
             forall|j: int|
                 0 <= j < i ==> out@[j] == gmul(2, s@[4 * (j / 4) + j % 4]) ^ gmul(
                     3,
@@ -598,12 +316,15 @@ fn mix_columns_exec(s: &[u8; 16]) -> (r: ([u8; 16], Ghost<nat>))
     {
         let r = i % 4;
         let c = i / 4;
-        let (g2, Ghost(wa)) = gmul_ct(2, s[4 * c + r]);
-        let (g3, Ghost(wb)) = gmul_ct(3, s[4 * c + (r + 1) % 4]);
-        out[i] = g2 ^ g3 ^ s[4 * c + (r + 2) % 4] ^ s[4 * c + (r + 3) % 4];
+        let g = s[4 * c + (r + 1) % 4];
+        proof {
+            lemma_mix_coeffs(s@[4 * c + r]);
+            lemma_mix_coeffs(g);
+        }
+        out[i] = xtime_ct(s[4 * c + r]) ^ (xtime_ct(g) ^ g) ^ s[4 * c + (r + 2) % 4] ^ s[4 * c + (r + 3) % 4];
         i += 1;
         proof {
-            work = work + 1 + wa + wb;
+            work = work + 1;
         }
     }
     assert(out@ =~= mix_columns(s@));
@@ -765,7 +486,7 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
                     j,
                 ),
             rc == rcon((i / 4) as nat),
-            work <= 16 + 417 * (i - 4),
+            work <= 16 + 5 * (i - 4) + (if i % 4 == 0 { 0int } else { 16 - 4 * (i % 4) }),
         decreases 44 - i,
     {
         let ghost old = rk@;
@@ -781,16 +502,10 @@ pub(crate) fn expand_key(key: &[u8]) -> (r: ([u8; 176], Ghost<nat>))
         }
         // FIPS 197 §5.2: temp = SubWord(RotWord(temp)) xor Rcon[i/Nk] when i mod Nk = 0.
         let (t0, t1, t2, t3) = if i % 4 == 0 {
-            let (s1, Ghost(v1)) = sbox_ct(w1);
-            let a1 = s1 ^ rc;
-            let (s2, Ghost(v2)) = sbox_ct(w2);
-            let a2 = s2 ^ 0;
-            let (s3, Ghost(v3)) = sbox_ct(w3);
-            let a3 = s3 ^ 0;
-            let (s0, Ghost(v0)) = sbox_ct(w0);
-            let a0 = s0 ^ 0;
+            let v = sbox16(&[w1, w2, w3, w0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            let (a1, a2, a3, a0) = (v[0] ^ rc, v[1] ^ 0, v[2] ^ 0, v[3] ^ 0);
             proof {
-                work = work + v0 + v1 + v2 + v3;
+                work = work + c_sub_bytes();
             }
             (a1, a2, a3, a0)
         } else {
@@ -880,7 +595,7 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
             1 <= r <= 10,
             rk_ok(rk@, key),
             st@ == aes128_rounds(key, block@, (r - 1) as nat),
-            work == 16 + 1985 * (r - 1),
+            work == 16 + 65 * (r - 1),
         decreases 10 - r,
     {
         let (a, Ghost(w1)) = sub_bytes_exec(&st);
@@ -901,7 +616,7 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
 }
 
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt, with its work.
-// The key schedule is recomputed per call (40 S-boxes, about 22% of one block); there is no public expanded-key type.
+// The key schedule is recomputed per call (ten passes of the S-box circuit, about a quarter of the work); there is no public expanded-key type.
 #[ct::secret(key, block)]
 pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
@@ -910,7 +625,7 @@ pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Gho
     ensures
         r.0@ == spec_aes128_encrypt(key@, block@),
         // the key schedule (c_expand) and one block (c_encrypt), in loop iterations (AEAD-R2)
-        r.1@ <= 36289,
+        r.1@ <= 865,
 {
     let (mut rk, Ghost(w1)) = expand_key(key);
     let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
