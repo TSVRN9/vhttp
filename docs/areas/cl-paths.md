@@ -34,3 +34,7 @@ the same transmit. It fits as its own step found the window (`ld_fits::lemma_fit
 among them). A datagram with a PATH frame has one packet (`path_single`), so none of data comes with it.
 
 A cap that is raised has its multiples written out as well: `share::share_at` had 64 and 8 times the old one, and dev.sh said "150%" of a lemma that was false.
+
+## Not merged into phase-srv-int (cl-echofits)
+
+Row mm-int-path: the conflicts, and the two readings of where a connection is that a merge has to choose between.
