@@ -4,7 +4,7 @@
 //! - at most `RETRY_THRESHOLD` (64) of the `MAX_CONNS` (102) slots are in their handshake, so 38 are out of reach of any
 //!   client that does not finish one;
 //! - at most `retry_hs_at()` (8) of those were created for an Initial without a valid Retry token (`unproven`): a sender of
-//!   forged source addresses, which never sees a token, holds at most 8 slots, 110,198,784 bytes of the slots' memory.
+//!   forged source addresses, which never sees a token, holds at most 8 slots, 110,919,680 bytes of the slots' memory.
 //!
 //! Not limited here: how many slots one validated address holds, in a handshake or past it (row `mem-per-address`).
 use vstd::prelude::*;
@@ -63,8 +63,8 @@ pub open spec fn share_at(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> boo
     &&& handshakes(run[i]).len() <= RETRY_THRESHOLD
     &&& unproven(run, units, i).len() <= retry_hs_at()
     &&& unproven(run, units, i).subset_of(handshakes(run[i]))
-    &&& mem_ok(run[i]) ==> slots_held(run[i], handshakes(run[i])) <= 881_590_272 && slots_held(run[i], unproven(run, units, i))
-        <= 110_198_784
+    &&& mem_ok(run[i]) ==> slots_held(run[i], handshakes(run[i])) <= 887_357_440 && slots_held(run[i], unproven(run, units, i))
+        <= 110_919_680
 }
 
 /// `share_at` at every view.

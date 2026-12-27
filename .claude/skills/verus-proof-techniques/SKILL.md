@@ -673,6 +673,8 @@ the ops that move what the invariant reads have something to prove.
 - **In shell a `hide` can be the whole cost of a lemma: try it without any before you split.** 33 of its lemmas at 65% to 91% of the cap, most of them a few calls under `hide(server_ok_run); hide(run_ok); hide(led_of); hide(whole_of);`, fell below 60%
   when every `hide` went (`sent_on::lemma_tx_sends` 91% to under 5%, `lemma_sent_on` 74% likewise), and none of them needed one. The sign: the same cost on all five seeds in a lemma whose lines all look free. Splitting such a lemma did nothing
   (`born_on::lemma_stop_unit`: 89% before, its half 107%). Strip them in all the dear lemmas of the crate at once, one dev run, and put back only where the number rose.
+- **"Over the cap" of a lemma that was cheap before may mean that it is false now.** After a constant is raised, look for its multiples written as numbers (`share::share_at`: 64 times the cap) before you split or strip a `hide`.
+
 ## From cl-interop
 - **A bitsliced circuit against a table**: do not reason about bits of the packed words. One lane lemma (each AND, XOR and NOT commutes with "take bit i of every plane", `by (bit_vector)`) says that the circuit on 16 lanes is 16 copies of the circuit
   on one byte; `by (compute_only)` then runs that one on all 256 values, sixteen to a chunk (chunks of 32 ran out). `crypto::aes_sbox`.
