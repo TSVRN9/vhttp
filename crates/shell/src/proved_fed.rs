@@ -203,7 +203,8 @@ pub open spec fn fed_more(h: Seq<Ev>, f: Fed) -> bool {
     &&& fed_told(h, f)
     &&& conn_waited(h, f.x, f.m, f.b)
     &&& addrs_apart(f.m2)
-    &&& rx_ends(f.x, f.y)
+    // (a new connection's first datagram answers nothing)
+    &&& f.b.len() > 0 ==> rx_ends(f.x, f.y)
     &&& all_held(f.x, f.m) && all_held(f.y, f.m2)
     &&& acts_by(h, f)
     &&& ends_named(h, f)
@@ -351,7 +352,7 @@ proof fn lemma_logged_in(h: Seq<Ev>, f: Fed, k: int) -> (n: int)
 pub proof fn lemma_answer_last(h: Seq<Ev>, f: Fed, n: int, d: Seq<u8>)
     requires
         fed_more(h, f),
-        f.b.len() <= n < f.g.len(),
+        0 < f.b.len() <= n < f.g.len(),
         answered_by(f.g[n], d),
     ensures
         f.g[n]->Opened_p.kind is OneRtt,
@@ -494,7 +495,6 @@ pub proof fn lemma_sure_new(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: A
 {
     hide(sure_out);
     lemma_basics(h, f);
-    lemma_answer_last(h, f, n, d);
     let (b, g) = (f.b, f.g);
     let c = g.take(n);
     assert(0 <= i < n && c[i] is Sent && !asks_else(h, c, d, x)) by {
@@ -507,6 +507,7 @@ pub proof fn lemma_sure_new(h: Seq<Ev>, f: Fed, n: int, i: int, d: Seq<u8>, x: A
             }
         }
     }
+    lemma_answer_last(h, f, n, d);
     assert(b.is_prefix_of(c)) by {
         assert(c.take(b.len() as int) =~= g.take(b.len() as int));
     }
@@ -660,6 +661,10 @@ proof fn lemma_answers_wait(h: Seq<Ev>, f: Fed, p: PathId, e: [u8; 8], n: int)
         reveal(conn_waited);
     }
     let x = f.m[p];
+    assert(b.len() > 0) by {
+        reveal(waiting);
+        reveal(out_at);
+    }
     lemma_answer_last(h, f, n, e@);
     let c = g.take(n);
     assert(b.is_prefix_of(c)) by {

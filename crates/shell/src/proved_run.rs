@@ -392,7 +392,7 @@ proof fn lemma_quiet_woven(r: quic::api_spec::ld_run::LdRun, m: Map<PathId, Addr
 
 /// ... nor into the whole life.
 #[verifier::spinoff_prover]
-proof fn lemma_quiet_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_quiet_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -448,7 +448,7 @@ proof fn lemma_quiet_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 
 /// A `Path` that `pathed` put in stands behind a packet or the timer's act, and that one is the unit's first.
 #[verifier::spinoff_prover]
-proof fn lemma_paths_at(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+pub proof fn lemma_paths_at(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
     requires
         0 < n <= a.len(),
         forall|i: int| n <= i < a.len() ==> !is_silent(#[trigger] a[i]),
@@ -584,7 +584,7 @@ proof fn lemma_over_by(x: SpecConn, y: SpecConn, p: PathId)
 
 /// The unit's `Lapsed` names the waits that the timer gave up.
 #[verifier::spinoff_prover]
-proof fn lemma_waits_over(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, f: Fed)
+pub proof fn lemma_waits_over(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, f: Fed)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -688,7 +688,7 @@ proof fn lemma_unexpired(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// Only a 1-RTT packet that a life opened has an answer.
 #[verifier::spinoff_prover]
-proof fn lemma_answers_short(s: SpecServer, w: World, c: ConnId, g: Seq<Act>, n: int)
+pub proof fn lemma_answers_short(s: SpecServer, w: World, c: ConnId, g: Seq<Act>, n: int)
     requires
         heard_ok(s, w),
         w.who.contains_key(c),

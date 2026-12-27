@@ -37,7 +37,7 @@ verus! {
 
 /// Datagram `y` of the turn is an act that the turn put into the whole life.
 #[verifier::spinoff_prover]
-proof fn lemma_sent_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, y: int) -> (n: int)
+pub proof fn lemma_sent_place(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, y: int) -> (n: int)
     requires
         road_facts(h, old, u, new, w, w2, fs),
         u is Transmit,

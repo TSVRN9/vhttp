@@ -333,7 +333,7 @@ proof fn lemma_ever_on(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, a: SpecCo
 }
 
 /// The packets processed came on its path.
-proof fn lemma_came_on(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+pub proof fn lemma_came_on(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
     ensures

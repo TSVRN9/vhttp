@@ -431,7 +431,7 @@ pub open spec fn still_from(g: Seq<Act>, n: int) -> bool {
 }
 
 #[verifier::opaque]
-pub open spec fn sends_told(h: Seq<Ev>, f: Sends) -> bool {
+pub open spec fn transmit_told(h: Seq<Ev>, f: Sends) -> bool {
     &&& sent_vals(h, f.n0, f.x, f.y, f.ps, f.k)
     &&& trs_lawful(f.x) && trs_lawful(f.y)
     &&& f.b.is_prefix_of(f.g) && still_from(f.g, f.b.len() as int)
@@ -444,7 +444,7 @@ pub open spec fn sends_told(h: Seq<Ev>, f: Sends) -> bool {
 #[verifier::spinoff_prover]
 proof fn lemma_sends_path(h: Seq<Ev>, f: Sends, p: PathId)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
     ensures
         ({
             let (v, w) = (val(f.x, p), val(f.y, p));
@@ -455,7 +455,7 @@ proof fn lemma_sends_path(h: Seq<Ev>, f: Sends, p: PathId)
         forall|k: int| tr(f.x.paths.paths, p).len() <= k < tr(f.y.paths.paths, p).len() ==> of_send(#[trigger] tr(f.y.paths.paths, p)[k]),
         run_may(tr(f.y.paths.paths, p)),
 {
-    reveal(sends_told);
+    reveal(transmit_told);
     assert(run_may(tr(f.y.paths.paths, p))) by {
         reveal(trs_lawful);
     }
@@ -467,7 +467,7 @@ proof fn lemma_sends_path(h: Seq<Ev>, f: Sends, p: PathId)
 #[verifier::spinoff_prover]
 proof fn lemma_sends_wait(h: Seq<Ev>, f: Sends, i: int, d: Seq<u8>, x: Addr) -> (p: PathId)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         sure_waits(h, f.x, f.m, f.b),
         sure_out(h, f.g, i, d, x),
     ensures
@@ -475,7 +475,7 @@ proof fn lemma_sends_wait(h: Seq<Ev>, f: Sends, i: int, d: Seq<u8>, x: Addr) -> 
 {
     let (b, g) = (f.b, f.g);
     assert(b.is_prefix_of(g)) by {
-        reveal(sends_told);
+        reveal(transmit_told);
     }
     if i < b.len() {
         lemma_sure_cut(h, b, g, i, d, x);
@@ -488,18 +488,18 @@ proof fn lemma_sends_wait(h: Seq<Ev>, f: Sends, i: int, d: Seq<u8>, x: Addr) -> 
     } else {
         assert(asks_at(h, g, i, d, x));
         assert(exists|z: int| 0 <= z < f.k && #[trigger] f.sent_as(g[i], z)) by {
-            reveal(sends_told);
+            reveal(transmit_told);
         }
         let z = choose|z: int| 0 <= z < f.k && #[trigger] f.sent_as(g[i], z);
         let p = f.ps[z];
         assert(f.there(h, z)) by {
-            reveal(sends_told);
+            reveal(transmit_told);
         }
         assert(dg_asks(f.dg(z), d));
         lemma_sends_path(h, f, p);
         let (t, u) = (tr(f.x.paths.paths, p), tr(f.y.paths.paths, p));
         assert(asked_on(f.x.paths.paths, f.y.paths.paths, p, f.dg(z), d) && sent_len(h, f.n0, f.y.v_out_log(), f.x.v_out_log().len() as int, z)) by {
-            reveal(sends_told);
+            reveal(transmit_told);
             reveal(sent_vals);
             assert(dg_asks(f.y.v_out_log()[f.x.v_out_log().len() as int + z], d));
         }
@@ -513,7 +513,7 @@ proof fn lemma_sends_wait(h: Seq<Ev>, f: Sends, i: int, d: Seq<u8>, x: Addr) -> 
 #[verifier::spinoff_prover]
 proof fn lemma_sends_full(h: Seq<Ev>, f: Sends, p: PathId)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         full_waits(h, f.x, f.m, f.b),
         f.m.contains_key(p),
         !val(f.y, p).owed,
@@ -524,7 +524,7 @@ proof fn lemma_sends_full(h: Seq<Ev>, f: Sends, p: PathId)
     let (b, g, x) = (f.b, f.g, f.m[p]);
     let c = val(f.y, p).challenge->0;
     assert(b.is_prefix_of(g) && still_from(g, b.len() as int)) by {
-        reveal(sends_told);
+        reveal(transmit_told);
     }
     lemma_sends_path(h, f, p);
     let (t, u) = (tr(f.x.paths.paths, p), tr(f.y.paths.paths, p));
@@ -541,12 +541,12 @@ proof fn lemma_sends_full(h: Seq<Ev>, f: Sends, p: PathId)
         let k = choose|k: int| t.len() <= k < u.len() && (#[trigger] u[k]) is Asked;
         lemma_asks_val(t, u, k);
         assert(exists|z: int| 0 <= z < f.k && #[trigger] f.ps[z] == p && asked_by(u[k], f.dg(z))) by {
-            reveal(sends_told);
+            reveal(transmit_told);
             reveal(sent_vals);
         }
         let z = choose|z: int| 0 <= z < f.k && #[trigger] f.ps[z] == p && asked_by(u[k], f.dg(z));
         assert(f.there(h, z) && sent_len(h, f.n0, f.y.v_out_log(), f.x.v_out_log().len() as int, z) && f.has_act(z)) by {
-            reveal(sends_told);
+            reveal(transmit_told);
             reveal(sent_vals);
         }
         let n = choose|n: int| b.len() <= n < g.len() && #[trigger] f.sent_as(g[n], z);
@@ -560,7 +560,7 @@ proof fn lemma_sends_full(h: Seq<Ev>, f: Sends, p: PathId)
 #[verifier::spinoff_prover]
 proof fn lemma_sends_known(h: Seq<Ev>, f: Sends)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         conn_proved(h, f.x, f.m, f.b),
     ensures
         valid_told(h, f.y, f.m, f.g),
@@ -572,7 +572,7 @@ proof fn lemma_sends_known(h: Seq<Ev>, f: Sends)
     hide(small_at);
     let (b, g) = (f.b, f.g);
     assert(b.is_prefix_of(g) && still_from(g, b.len() as int)) by {
-        reveal(sends_told);
+        reveal(transmit_told);
     }
     assert forall|p: PathId| #[trigger] f.m.contains_key(p) implies {
         &&& val(f.y, p).state is Validated ==> proven(h, g, f.m[p])
@@ -615,7 +615,7 @@ proof fn lemma_proof_old(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, n: int, x: Addr)
 #[verifier::spinoff_prover]
 proof fn lemma_sends_sure(h: Seq<Ev>, f: Sends)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         conn_proved(h, f.x, f.m, f.b),
     ensures
         sure_proved(h, f.y, f.m, f.g),
@@ -625,7 +625,7 @@ proof fn lemma_sends_sure(h: Seq<Ev>, f: Sends)
     hide(proves_at);
     let (b, g) = (f.b, f.g);
     assert(b.is_prefix_of(g) && still_from(g, b.len() as int) && f.y.paths.paths.hist_spec() == f.x.paths.paths.hist_spec()) by {
-        reveal(sends_told);
+        reveal(transmit_told);
         reveal(sent_vals);
     }
     assert forall|x: Addr| #[trigger] proven_sure(h, g, x) implies exists|p: PathId| #[trigger] on_addr(f.m, p, x) && val(f.y, p).state is Validated by {
@@ -657,7 +657,7 @@ proof fn lemma_sends_sure(h: Seq<Ev>, f: Sends)
 #[verifier::spinoff_prover]
 proof fn lemma_sends_size(h: Seq<Ev>, f: Sends)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         conn_proved(h, f.x, f.m, f.b),
     ensures
         sure_full(h, f.y, f.m, f.g),
@@ -666,7 +666,7 @@ proof fn lemma_sends_size(h: Seq<Ev>, f: Sends)
     hide(sure_answer);
     let (b, g) = (f.b, f.g);
     assert(b.is_prefix_of(g) && still_from(g, b.len() as int)) by {
-        reveal(sends_told);
+        reveal(transmit_told);
     }
     assert forall|x: Addr| #[trigger] carried_sure(h, g, x) implies exists|p: PathId| #[trigger] on_addr(f.m, p, x) && val(f.y, p).mtu_ok by {
         let n = choose|n: int| #[trigger] proves_sure(h, g, n, x) && crate::proved_step::carries_at(h, g, n, x);
@@ -714,7 +714,7 @@ proof fn lemma_carries_old(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>, n: int, x: Addr
 #[verifier::spinoff_prover]
 pub proof fn lemma_sends_proved(h: Seq<Ev>, f: Sends)
     requires
-        sends_told(h, f),
+        transmit_told(h, f),
         conn_proved(h, f.x, f.m, f.b),
     ensures
         conn_proved(h, f.y, f.m, f.g),

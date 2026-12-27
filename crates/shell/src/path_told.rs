@@ -589,7 +589,7 @@ proof fn lemma_same_peer(h: Seq<Ev>, g: Seq<Ev>, at: int)
 
 /// The datagram that slot `c` hears in a unit is in the history after it.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_ix(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
+pub proof fn lemma_unit_ix(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
@@ -692,7 +692,7 @@ proof fn lemma_strip_first(a: Seq<Act>)
 
 /// The acts of a new life are of the one datagram that it owns.
 #[verifier::spinoff_prover]
-proof fn lemma_new_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>, c: ConnId)
+pub proof fn lemma_new_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),
@@ -782,7 +782,7 @@ pub proof fn lemma_only_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
 
 /// Acts all of the datagram `n`, with recovery's woven in: they are still of it, and say nowhere where the connection is.
 #[verifier::spinoff_prover]
-proof fn lemma_woven_quiet(r: quic::api_spec::ld_run::LdRun, m: Map<PathId, Addr>, t: bool, xs: Seq<Act>, n: int)
+pub proof fn lemma_woven_quiet(r: quic::api_spec::ld_run::LdRun, m: Map<PathId, Addr>, t: bool, xs: Seq<Act>, n: int)
     requires
         forall|i: int, at: int| 0 <= i < xs.len() && #[trigger] takes(xs[i], at) && !(xs[i] is Reset) ==> at == n,
     ensures

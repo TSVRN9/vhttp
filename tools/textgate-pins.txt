@@ -1650,6 +1650,7 @@ mod crates/shell/src/lib.rs pub proved_fed ;
 mod crates/shell/src/lib.rs pub proved_step ;
 mod crates/shell/src/lib.rs pub proved_run ;
 mod crates/shell/src/lib.rs pub proved_sent ;
+mod crates/shell/src/lib.rs pub proved_unit ;
 mod crates/shell/src/lib.rs pub path_told ;
 mod crates/shell/src/lib.rs pub pathed ;
 mod crates/shell/src/lib.rs pub pathed_probe ;

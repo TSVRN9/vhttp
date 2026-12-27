@@ -467,6 +467,8 @@ pub mod proved_run;
 #[cfg(verus_keep_ghost)]
 pub mod proved_sent;
 #[cfg(verus_keep_ghost)]
+pub mod proved_unit;
+#[cfg(verus_keep_ghost)]
 pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]
