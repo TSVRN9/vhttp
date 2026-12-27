@@ -8,6 +8,8 @@ use crate::act_ok::act_fine;
 #[cfg(verus_keep_ghost)]
 use crate::fits_run::all_fits;
 #[cfg(verus_keep_ghost)]
+use crate::home::{home_act, homebody};
+#[cfg(verus_keep_ghost)]
 use crate::home_fits::*;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
@@ -103,10 +105,10 @@ spec fn came_from(h: Seq<Ev>, y: Act, to: Addr) -> bool {
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
+pub proof fn lemma_home_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
     requires
         act_fine(h, cfg, l, i),
-        one_address(h, l, x),
+        homebody(h, l.acts.take(i), x),
         0 <= i < l.acts.len(),
     ensures
         act_fits(h, cfg, l, x, l.acts.take(i), l.acts[i]),
@@ -123,12 +125,33 @@ proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
         lemma_let_hushed(h, cfg, l, a, at, ps, gens);
         lemma_let_peer(h, cfg, l, a, at, ps, gens);
         let m = choose|m: int| 0 <= m < a.len() && came_from(h, #[trigger] a[m], ev_peer(h[at]));
-        assert(a[m] == l.acts[m]);
+        assert(home_act(h, a[m], x)) by {
+            reveal(homebody);
+        }
     }
 }
 
+proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
+    requires
+        act_fine(h, cfg, l, i),
+        one_address(h, l, x),
+        0 <= i < l.acts.len(),
+    ensures
+        act_fits(h, cfg, l, x, l.acts.take(i), l.acts[i]),
+{
+    hide(act_ok);
+    let a = l.acts.take(i);
+    assert(homebody(h, a, x)) by {
+        reveal(homebody);
+        assert forall|m: int| 0 <= m < a.len() implies home_act(h, #[trigger] a[m], x) by {
+            assert(a[m] == l.acts[m]);
+        }
+    }
+    lemma_home_fits(h, cfg, l, x, i);
+}
+
 #[verifier::spinoff_prover]
-proof fn lemma_each_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_each_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures

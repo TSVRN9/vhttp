@@ -26,6 +26,8 @@ pub mod ends;
 pub mod exact;
 pub mod first;
 pub mod fits;
+#[cfg(verus_keep_ghost)]
+pub mod moved;
 
 pub mod timely;
 pub mod fixed;

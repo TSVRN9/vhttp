@@ -109,26 +109,6 @@ pub proof fn lemma_young_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
     }
 }
 
-/// A client that stayed did so until it moved.
-#[verifier::spinoff_prover]
-pub proof fn lemma_moved_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
-    requires
-        young_had(h, cfg, l, x, l.acts),
-        one_address(h, l, x),
-        l.acts[0] is Opened || l.acts[0] is Refused,
-    ensures
-        before_moved(h, cfg, l),
-{
-    reveal(before_moved);
-    assert forall|y: Addr, m: int| #[trigger] home_until(h, l, y, m) implies young_had(h, cfg, l, y, l.acts.take(m)) by {
-        assert(home_act(h, l.acts.take(m)[0], y)) by {
-            reveal(homebody);
-        }
-        assert(l.acts.take(m)[0] == l.acts[0]);
-        lemma_young_cut(h, cfg, l, x, l.acts, m);
-    }
-}
-
 #[verifier::spinoff_prover]
 pub proof fn lemma_young_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
@@ -220,7 +200,28 @@ pub proof fn lemma_young_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
 }
 
-/// The clauses of the first `f` acts are those of fewer.
+#[verifier::spinoff_prover]
+pub proof fn lemma_right_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, m: int)
+    requires
+        all_right(h, cfg, l, f),
+        0 <= m <= f.len(),
+    ensures
+        all_right(h, cfg, l, f.take(m)),
+{
+    let a = f.take(m);
+    reveal(all_right);
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] ruled_right(h, cfg, l, a, i) by {
+        assert(ruled_right(h, cfg, l, f, i));
+        assert(a.take(i) =~= f.take(i));
+        if quits(f, i) {
+            assert(quits(a, i)) by {
+                assert forall|n: int| i <= n < a.len() implies a[n] == f[n] by {}
+            }
+        }
+    }
+}
+
+/// The clauses of the first acts `f` are those of fewer.
 #[verifier::spinoff_prover]
 pub proof fn lemma_young_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, f: Seq<Act>, m: int)
     requires
@@ -234,18 +235,7 @@ pub proof fn lemma_young_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, f: S
     assert forall|i: int| 0 <= i < m implies #[trigger] a.take(i) == f.take(i) && a[i] == f[i] by {
         assert(a.take(i) =~= f.take(i));
     }
-    assert(all_right(h, cfg, l, a)) by {
-        reveal(all_right);
-        assert forall|i: int| 0 <= i < a.len() implies #[trigger] ruled_right(h, cfg, l, a, i) by {
-            assert(ruled_right(h, cfg, l, f, i));
-            assert(a.take(i) == f.take(i));
-            if quits(f, i) {
-                assert(quits(a, i)) by {
-                    assert forall|n: int| i <= n < a.len() implies a[n] == f[n] by {}
-                }
-            }
-        }
-    }
+    lemma_right_cut(h, cfg, l, f, m);
     assert(probes_upto(h, cfg, l, a)) by {
         reveal(probes_upto);
         assert forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Pto implies probe_let(h, cfg, l, a.take(i)) by {

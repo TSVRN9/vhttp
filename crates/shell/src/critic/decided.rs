@@ -107,7 +107,18 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         rulings_kept(h, cfg, l),
 {
+    lemma_life_right(h, cfg, l);
     reveal(rulings_kept);
+    reveal(crate::home_end::all_right);
+}
+
+pub proof fn lemma_life_right(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        crate::home_end::all_right(h, cfg, l, l.acts),
+{
+    reveal(crate::home_end::all_right);
     assert forall|i: int| 0 <= i < l.acts.len() implies #[trigger] ruled_right(h, cfg, l, l.acts, i) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
         lemma_act_ruled(h, cfg, l, i);
