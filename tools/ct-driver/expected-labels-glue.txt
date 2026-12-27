@@ -209,11 +209,9 @@ loader checked loader::load::big::is_zero secret=s ret=s
 loader checked loader::load::big::lt secret=a,b ret=s
 loader checked loader::load::big::mask8 secret=c ret=s
 loader checked loader::load::big::mul secret=a,b ret=s
-loader checked loader::load::big::mul_small secret=a,m ret=s
 loader checked loader::load::big::or_upto secret=s ret=s
 loader checked loader::load::big::pad secret=s ret=s
 loader checked loader::load::big::sel secret=c,a,b ret=s
-loader checked loader::load::big::shl8 secret=x ret=s
 loader checked loader::load::big::sub1 secret=s ret=s
 loader checked loader::load::big::sub_w secret=x,y ret=s
 loader checked loader::load::dershape::der_shape secret=b ret=s
