@@ -363,7 +363,9 @@ CLOSE_STEP = {
                     'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, error)',
                     'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))',
                     'crate::rfc_conn::conn_ends_last(old, new)',
-                    'crate::rfc_conn::conn_closed_why(old, new, path, datagram_len, now, packets, error)'],
+                    'crate::rfc_conn::conn_closed_why(old, new, path, datagram_len, now, packets, error)',
+                    # A connection that stays open has recorded no close (lifecycle's `wf`).
+                    'new.v_phase_spec() is Open ==> new.v_close_spec() is None'],
     'poll_transmit': ['close_tx_ok(old, r)', 'crate::api_spec::acks::conn_acks_told(old, new, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],

@@ -156,9 +156,11 @@ impl ConnApi for Connection {
                 crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
             }
             crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-            assert(self.phase_spec() is Open ==> self.close_spec() is None) by {
+            assert(self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_close_spec() is None) by {
                 reveal(crate::conn::parts::wf_parts);
                 self.lc.lemma_open_no_close();
+                lemma_bridge_phase_spec();
+                lemma_bridge_close_spec();
             }
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
             let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
