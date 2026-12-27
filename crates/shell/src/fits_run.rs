@@ -899,32 +899,6 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }
 
-/// Datagrams keep a life at its address, its packets apart.
-proof fn lemma_homely_first(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, n: int, x: Addr)
-    requires
-        homebody(h, b, x),
-        apart_all(pkts(h, b + xs)),
-        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
-        0 <= n <= xs.len(),
-    ensures
-        homely_acts(h, b + xs.take(n), x),
-{
-    let f = b + xs.take(n);
-    assert(homebody(h, f, x)) by {
-        reveal(homebody);
-        assert forall|v: int| 0 <= v < f.len() implies home_act(h, #[trigger] f[v], x) by {
-            if v >= b.len() {
-                assert(f[v] == xs[v - b.len()]);
-            } else {
-                assert(f[v] == b[v]);
-            }
-        }
-    }
-    lemma_pkts_cat(h, f, xs.skip(n));
-    assert(f + xs.skip(n) =~= b + xs);
-    lemma_apart_first(pkts(h, f), pkts(h, b + xs));
-}
-
 /// The acts woven up to one of them are the first of them all.
 proof fn lemma_weave_upto(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: int)
     requires

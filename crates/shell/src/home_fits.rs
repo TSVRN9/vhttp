@@ -146,36 +146,6 @@ pub proof fn lemma_probes_on(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     }
 }
 
-/// Where the steps so far are no acts, a transmit's acts are its datagrams.
-proof fn lemma_weave_puts(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
-    requires
-        starts_at(h, r, true, o, b, xs, m),
-        polls_on(r, o),
-        0 <= n <= xs.len(),
-        forall|v: int| o <= v < stop(r, true, o, xs, n) ==> !makes_room((#[trigger] r.steps[v]).act),
-    ensures
-        weave(r, m, true, o, b, xs, n) == put_all(b, xs.take(n)),
-    decreases n,
-{
-    lemma_starts_flights(h, r, true, o, b, xs, m, n);
-    lemma_far(h, r, true, o, b, xs, m, n);
-    let j = stop(r, true, o, xs, n);
-    if n == 0 {
-        lemma_poll_acts(r, m, o, o, j);
-        assert(b + Seq::<Act>::empty() =~= b);
-    } else {
-        lemma_far(h, r, true, o, b, xs, m, n - 1);
-        lemma_weave_puts(h, r, m, o, b, xs, n - 1);
-        let i = stop(r, true, o, xs, n - 1);
-        lemma_poll_acts(r, m, o, i, j);
-        let zs = xs.take(n);
-        assert(zs.drop_last() =~= xs.take(n - 1));
-        assert(zs.last() == xs[n - 1]);
-        let d = put(put_all(b, xs.take(n - 1)), xs[n - 1]);
-        assert(d + Seq::<Act>::empty() =~= d);
-    }
-}
-
 // =====================================================================================================================
 // A datagram and its steps
 // =====================================================================================================================
