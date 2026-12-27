@@ -58,7 +58,7 @@ pub proof fn lemma_after_gone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         x is Tick || x is Opened || x is Sent,
-        !settled(h, cfg, l, a) && !ending(h, cfg, l, a),
+        !settled(h, cfg, l, a) && !ending(h, cfg, l, a) && !shuts(h, cfg, l, a, x),
     ensures
         !act_ok(h, cfg, l, a, x),
 {
@@ -288,6 +288,7 @@ pub proof fn lemma_gone_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         end_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         !spent(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
@@ -358,6 +359,7 @@ pub proof fn lemma_to_a_stranger_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
+        !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
         0 <= i < ps.len() && !probing(ps[i].frames),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),

@@ -131,6 +131,40 @@ pub open spec fn seen_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 // The last packet
 // =====================================================================================================================
 
+/// `x` is a packet that the probe timeout of `k` waits for.
+#[verifier::opaque]
+spec fn awaited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, k: PacketKind) -> bool {
+    x.k == k && x.eliciting && outstanding(h, cfg, l, a, x)
+}
+
+/// Of the packets `xs`, the last that is `awaited`.
+#[verifier::spinoff_prover]
+proof fn lemma_last_awaited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
+    ensures
+        match last_eliciting(h, cfg, l, a, xs, k) {
+            Some(x) => exists|i: int| 0 <= i < xs.len() && #[trigger] xs[i] == x && awaited(h, cfg, l, a, x, k) && forall|j: int| i < j < xs.len() ==> !awaited(
+                h, cfg, l, a, #[trigger] xs[j], k),
+            None => forall|j: int| 0 <= j < xs.len() ==> !awaited(h, cfg, l, a, #[trigger] xs[j], k),
+        },
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        let ys = xs.drop_last();
+        lemma_last_awaited(h, cfg, l, a, ys, k);
+        assert(awaited(h, cfg, l, a, xs.last(), k) == (xs.last().k == k && xs.last().eliciting && outstanding(h, cfg, l, a, xs.last()))) by {
+            reveal(awaited);
+        }
+        assert forall|j: int| 0 <= j < ys.len() implies ys[j] == #[trigger] xs[j] by {}
+        if awaited(h, cfg, l, a, xs.last(), k) {
+            assert(xs[xs.len() - 1] == xs.last());
+        } else if let Some(x) = last_eliciting(h, cfg, l, a, ys, k) {
+            let i = choose|i: int| 0 <= i < ys.len() && #[trigger] ys[i] == x && awaited(h, cfg, l, a, x, k) && forall|j: int| i < j < ys.len() ==> !awaited(
+                h, cfg, l, a, #[trigger] ys[j], k);
+            assert(xs[i] == x);
+        }
+    }
+}
+
 /// Of the packets `xs`, the last of `k` that is ack-eliciting and outstanding.
 #[verifier::spinoff_prover]
 proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>, k: PacketKind)
@@ -140,21 +174,11 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Se
                 i < j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].eliciting ==> !outstanding(h, cfg, l, a, xs[j]),
             None => forall|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].eliciting ==> !outstanding(h, cfg, l, a, xs[j]),
         },
-    decreases xs.len(),
 {
     hide(outstanding);
-    if xs.len() > 0 {
-        let ys = xs.drop_last();
-        lemma_last_is(h, cfg, l, a, ys, k);
-        assert forall|j: int| 0 <= j < ys.len() implies ys[j] == #[trigger] xs[j] by {}
-        if xs.last().k == k && xs.last().eliciting && outstanding(h, cfg, l, a, xs.last()) {
-            assert(xs[xs.len() - 1] == xs.last());
-        } else if let Some(x) = last_eliciting(h, cfg, l, a, ys, k) {
-            let i = choose|i: int| 0 <= i < ys.len() && #[trigger] ys[i] == x && x.k == k && x.eliciting && outstanding(h, cfg, l, a, x) && forall|j: int|
-                i < j < ys.len() && (#[trigger] ys[j]).k == k && ys[j].eliciting ==> !outstanding(h, cfg, l, a, ys[j]);
-            assert(xs[i] == x);
-        }
-    }
+    hide(last_eliciting);
+    lemma_last_awaited(h, cfg, l, a, xs, k);
+    reveal(awaited);
 }
 
 /// An ack-eliciting packet of a space in use is outstanding while it is in flight.

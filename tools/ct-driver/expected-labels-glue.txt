@@ -110,6 +110,8 @@ quic checked crypto::aes_sbox::sbox16 secret=s ret=s
 quic checked crypto::aes_sbox::transpose secret=x ret=s
 quic checked crypto::aes_sbox::unplane secret=q ret=s
 quic checked crypto::bytes::copy_at secret=dst,src ret=p
+quic checked crypto::clmul::clmul64 secret=a,b ret=s
+quic checked crypto::clmul::gmul secret=x,y ret=s
 quic checked crypto::gcm::ctr_block secret=nonce ret=s
 quic checked crypto::gcm::gcm_tag_exec secret=rk,nonce,aad,c ret=s
 quic checked crypto::gcm::gctr_write secret=rk,nonce,x,out ret=p

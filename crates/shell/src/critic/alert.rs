@@ -700,6 +700,7 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(!given_up(h, cfg, l, a, from)) by {
         assert forall|n: int| 0 <= n < a.len() implies !#[trigger] challenged(h, a, n, from, false) by {}
     }
+    crate::critic::cut_short::lemma_failed_is_given_up(h, cfg, l, a, from);
     assert(ours(h, l, a, l.odcid));
     assert(dcid_of(d) == Some(p.dcid));
     assert(time_of(h, b) == read);

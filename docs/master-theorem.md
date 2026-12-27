@@ -46,10 +46,9 @@ By its definitions, not by a run, it may also ask something of a
 connection whose idle timeout or handshake deadline has passed while its slot is still there, or that closed for a reason it was allowed and not obliged to and could not yet say so
 (row mm-ended-owes). All but the first are faults of the statement (`master::debt`, `able`, `due_at`), to be corrected there with their RFC sentences.
 
-And of three lawful ends, all faults of the statement (docs/rca/2026-12-26-ends-the-acts-do-not-show.md, `critic::cut_short`): a close for an error that a server MAY close for, with an ACK behind it in the packet (row mm-may-close-settled); a close for the packet that would have
-moved the connection, sent to the address it was at (row mm-close-from-new-path); and a handshake closed by a stop with no amplification budget for the close (row mm-stop-no-budget).
+Mended in the statement too: three lawful ends that the acts do not show (`shuts`, `stays_to_close`, `shut_unsaid`; docs/rca/2026-12-26-ends-the-acts-do-not-show.md).
 
-And of a client that comes back to an address it had left: once the challenge sent there meanwhile is too old, `current_path` is the address it came from (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md, `critic::cut_short::lemma_come_back_rejects`). And of one that moved to an address where its response was lost, and is silent: the server goes back to the last validated address, and `current_path` does not, once that one's challenge is too old as well (row mm-both-given-up, `lemma_back_to_the_last_rejects`).
+Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md).
 
 No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 

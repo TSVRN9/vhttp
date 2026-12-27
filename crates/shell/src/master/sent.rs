@@ -505,6 +505,26 @@ pub open spec fn authentic(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address and MUST initiate path validation
+//# (Section 8.2) to verify the peer's ownership of the address if
+//# validation is not already underway.
+/// `ps` only closes, for a frame of the packet that act `n` opened (`frame_closed`), and `to` is where the connection was before that packet: the server
+/// permitted no migration for it. Since then it did nothing but close.
+#[verifier::opaque]
+pub open spec fn stays_to_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
+    &&& only_closes(ps)
+    &&& exists|n: int, i: int, c: u64| #[trigger] frame_closed(h, cfg, l, a, n, i, c) && 0 < n && !works_on(a, n + 1) && to == current_path(h, cfg, l, a.take(n))
+        && closes_with(ps, c)
+}
+
+/// Each CONNECTION_CLOSE in `ps` has the transport's code `c`.
+pub open spec fn closes_with(ps: Seq<SpecOutPacket>, c: u64) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> (#[trigger] ps[m].frames[x] matches SpecFrame::ConnectionClose { app, error_code, .. } ==> !app
+        && error_code == c)
+}
+
 /// B: the datagram `h[at]` is these packets, and may be sent.
 pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     let to = ev_peer(h[at]);
@@ -544,7 +564,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# packets to the new peer address and MUST initiate path validation
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
-    &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    // "if": one that closes for the packet that would have moved it permits none (`stays_to_close`)
+    &&& to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
     &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight

@@ -114,7 +114,6 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         0 <= i < l.acts.len(),
@@ -123,17 +122,105 @@ proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
         ruled_right(h, cfg, l, l.acts, i),
 {
     match l.acts[i] {
-        Act::Counted { .. } => {
-            reveal(to_count);
-        },
-        Act::Pto { .. } => {
-            reveal(pto_due);
-        },
-        Act::Persist { .. } => {
-            reveal(lasts_anew);
-        },
+        Act::Acked { .. } => lemma_acked_ruled(h, cfg, l, i),
+        Act::Lost { .. } => lemma_lost_ruled(h, cfg, l, i),
+        Act::Counted { .. } => lemma_counted_ruled(h, cfg, l, i),
+        Act::Pto { .. } => lemma_pto_ruled(h, cfg, l, i),
+        Act::Persist { .. } => lemma_persist_ruled(h, cfg, l, i),
+        Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => lemma_moved_ruled(h, cfg, l, i),
         _ => {},
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_acked_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Acked,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lost_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Lost,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_counted_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Counted,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    reveal(to_count);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_pto_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Pto,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    reveal(pto_due);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_persist_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Persist,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    reveal(lasts_anew);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_moved_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        0 <= i < l.acts.len(),
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+        l.acts[i] is Tick || l.acts[i] is Opened || l.acts[i] is Sent,
+    ensures
+        ruled_right(h, cfg, l, l.acts, i),
+{
+    hide(act_ok);
+    lemma_moved_let(h, cfg, l, l.acts.take(i), l.acts[i]);
+    lemma_shuts_quits(h, cfg, l, l.acts.take(i), l.acts[i]);
+}
+
+/// The one line of `act_ok` on order.
+#[verifier::spinoff_prover]
+proof fn lemma_moved_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        act_ok(h, cfg, l, a, x),
+        x is Tick || x is Opened || x is Sent,
+    ensures
+        settled(h, cfg, l, a) || ending(h, cfg, l, a) || shuts(h, cfg, l, a, x),
+{
+}
+
+/// The acts with which the server only closes (`master::act_ok`, `shuts`) are followed by its end.
+proof fn lemma_shuts_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    ensures
+        shuts(h, cfg, l, a, x) ==> quits(l.acts, a.len() as int),
+{
+    reveal(shuts);
 }
 
 proof fn lemma_act_used(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)

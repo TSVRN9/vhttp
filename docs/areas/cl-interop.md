@@ -60,3 +60,4 @@ Every scenario of the first table's proxied runs was repeated on that build; tho
 After the merge of cl-wake (897e215f6) every proxied run was repeated once more, with the same answers from each client; SIGTERM under 50 requests at a time ended the process after 0.4 s.
 
 Where the time goes now (perf, a mixed load): GHASH 19%, `mont_mul` 15%, the AES S-box 9%, the rest of AES 7%, SHA-256 6%: row clio-crypto-speed.
+Since then (cl-speed): GHASH and P-256 are sped up; the profile now is in docs/areas/cl-speed.md.

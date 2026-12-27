@@ -689,11 +689,22 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
   `--verify-only-module heard_out` gives the gate's numbers to the unit: `cargo clean -q -p shell --target-dir D/verus-partial`, then in `crates/shell` `CARGO_TARGET_DIR=D cargo verus focus $(../../scripts/verus-features.sh shell) --
   --rlimit 4 --no-cheating --smt-option smt.random_seed=N --verify-only-module MOD --output-json --time-expanded`. Without the clean it prints nothing and returns 0. The cure was the choice of the one `hide`: `run_ok` (which a callee
   wants whole) in place of `server_ok_run`: 1.0M on seeds 0 to 2; both hidden 105% in dev.
+- **Before a `hide`, measure with none (moves 14, 24, once more).** `shell::critic::cut_short`: `lemma_shuts` 88% to 150% with its hides, under 8% with none; `lemma_silent_with_room_rejects` 150% with eight, 30% with none; `lemma_none_unsaid` 135% with six, under 8% with none (dev, seeds 0 and 2). What did the work was
+  `#[verifier::opaque]` on the new arm (`shut_unsaid`), revealed in one lemma that only says what it is.
 
 ## From cl-actok
 - **A lemma of nothing but calls, near the cap: a `forall` that it hands over in a `requires`.** `shell::attributed::lemma_for_dgram` took 86% to 126% for one call, though every premise asserted alone cost under 1%. The premise
   `forall|j| 0 <= j < ls.len() ==> ticks_ok(h, ls[j])` was proved again at each call; `hide`s and splits only moved the cost. One opaque name for it (`all_tick`): under 5%.
 - **An induction over a run whose step does more than hand on**: name the run (`runs_whole`) and the view's lives (`world_at`) with opaque names, and keep the lemma that opens them apart from the one that has the `forall`.
   `shell::keys_live::lemma_live_upto`: 98% in the whole crate; its step in a lemma of its own with `hide(run_ok)`, `hide(led_of)`, `hide(grows)` still took 82% to 110%; with the two opaque names and no `hide` there, 16% at most.
+- **Open the meaning of a value away from the run.** `shell::home_reset::lemma_whole_through` went from 1.8M to 12M at a merge that did not touch it, and `home_short::lemma_reached` stood at 7.2M: both opened `desc_spec` (what frame a descriptor
+  stands for) among the facts of a run. One lemma of the frame, the descriptor and the byte alone (`lemma_desc_reached`), and the `choose` of the descriptor in a lemma of the connection alone: 2.3% on five seeds. Seven `hide`s instead ran out.
 - **The numbers of `dev.sh` are for the modules named with it**: the same lemma read 86% alone and 126% beside two more modules, and only the four dearest are printed. Compare variants in one run, and give a margin.
 - **A cap summed over the parts that a constant raises**: search the shell for the total (`theorem_mem_shipped`) before you raise it. The dev runs of the changed modules do not see it.
+
+## From cl-speed
+- **`by (bit_vector)` on 128-bit words**: a shift by a variable amount runs out of rlimit, and so does an XOR of sixteen 128-bit variables. Keep every shift a constant (recurse by `>> 1`, `<< 1`; a doubling chain for large ones), take a symbolic
+  shift through vstd's `lemma_u128_shr_is_div`, and regroup a long XOR by small swap and rotate lemmas. A `broadcast` of commutativity and associativity together does not end. `crypto::clmul`.
+- **A carry-less product by integer products** (`crypto::clmul`): operand classes four bits apart keep each nibble's sum under 16, so no carry is lost; the top four bits go by masked shifts. State the product as a Horner spec and prove it linear first.
+- **A new exec fn in a constant-time path** needs `#[ct::secret(..)]` on every parameter derived from a secret, the public-looking ones too (`table_ct`'s point): ct-check says `reject .. ArgLabel`, after twenty minutes.
+- **The object code of unrelated fns moves** when a crate gains a fn (two codegen units, other inlining): `rsasp1` took in five bignum helpers. Read for ct-binary per function against a build of the base on the same machine.

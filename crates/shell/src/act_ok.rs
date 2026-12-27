@@ -193,7 +193,7 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -1016,7 +1016,7 @@ proof fn lemma_used_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: 
 proof fn lemma_is_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0 && !(a.last() is Gone),
-        may_go_on(h, cfg, l, a),
+        may_go_on(h, cfg, l, a) || shuts(h, cfg, l, a, Act::Sent { at, ps, gens }),
         sent_allowed(h, cfg, l, a, at, ps, gens),
     ensures
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -1135,7 +1135,8 @@ proof fn lemma_begins_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 #[verifier::spinoff_prover]
 proof fn lemma_is_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        ends_there(h, l) && may_go_on(h, cfg, l, l.acts.take(n)),
+        ends_there(h, l),
+        may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
         l.acts[n] is Tick,
@@ -1253,7 +1254,7 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         order_left(h, cfg, l, n),
         0 < n < l.acts.len(),
     ensures
-        is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)),
+        is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
     reveal(order_left);
     if stays(h, l) && !quits(l.acts, n) {
@@ -1554,6 +1555,8 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
+    // a server that only closes opens nothing
+    assert(!shuts(h, cfg, l, l.acts.take(n), l.acts[n])) by { reveal(shuts) }
     assert(!(l.acts[n - 1] is Gone)) by {
         reveal(life_had);
         reveal(ends_there);
