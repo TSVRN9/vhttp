@@ -202,6 +202,12 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **The converse of a clause over a log is an invariant of its own.** "Every ID marked as used was sent to" (`used_sent`) was carried; "every ID sent to is marked" (`cid_went::log_marked`) was not, and only that one says that a reset is not
   passed over. In quic it went into `q_tied`: every op already hands that on, so three frames gained a clause each and no exec fn changed. Check the `sat` witness of the send at once: it had to say under which ID its PING goes.
 
+## From cl-audit
+- **Put the time that passes into both sides of a deadline.** `idle_end` read well ("three times the current PTO") and never comes: the PTO doubles while one waits. Write when the next step is due and when the deadline is, after n steps, and compare.
+- **An upper bound copied from the code's own formula says nothing of the code.** Take it from the RFC's sentence, and cite the one that bounds from above, not only the one from below.
+- **"As of the datagram" and "as of the packet" are two moments** (MM-195): the keys that open are the first, what may still be processed the second.
+- **To show that a premise is not vacuous, prove that the statement implies it** (`critic::premises`): then every accepted history meets it.
+
 ## From cl-final
 - **An open premise is an implication in `ensures`, in one named predicate** (`assembly::unproved ==> master`), never a `requires`: unverified code calls the entry points. Show that the predicate can be met (`lemma_unproved_boot`), and
   say in docs/master-theorem.md of which lawful runs it is false: there the implication says nothing.

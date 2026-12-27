@@ -33,3 +33,9 @@ dropped. Of `Opened` acts `live_rx::opened_live` has it over the lives; of `Refu
 RFC 9001 §6.6 has a server close once more packets failed authentication than the integrity limit, 2^52. The statement lets it close and does not make it (`debt::lemma_forgeries_without_end`, called from
 `critic::lemma_open_findings`; row audit-forgeries). Ours closes (`quic::api_spec::p4d`, `allowed_aead_limit_err`). A duty needs a lower count of the packets that surely failed; `packets_for` less `packets_opened` is an upper one: it has also
 those that came before their keys, and the copies.
+
+## Open: a client that vanishes keeps its slot
+
+RFC 9002 §6.2.1: "The total length of time over which consecutive PTOs expire is limited by the idle timeout." The statement, and our server, take three times the PTO *with its backoff* as the least idle timeout, so each probe that a silent client does
+not answer moves the timeout past the next one (`slept::lemma_silence_without_end`; crates/quic/tests/vanished_client.rs, where the connection is open a day later; row audit-silent-client). A fix is written down in
+docs/rca/2026-12-27-backoff-outruns-idle.md and not made: it lowers the bound that `gone_waited` ensures, and no ensures is weakened without the coordinator's word.

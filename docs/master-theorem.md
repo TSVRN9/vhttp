@@ -418,6 +418,7 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
   it sends, and §10.3 makes the Stateless Reset a MAY; ours sends each.
 
 Open:
+- `audit-silent-client`, too weak, and ours does it: the idle timeout grows with the PTO's backoff, so a client that vanishes after its handshake keeps its slot (RFC 9002 §6.2.1: the idle timeout limits consecutive PTOs).
 - MM-102's other half (`mm-held-records`), too strict: a server that sends nothing on a path that failed its 1200-byte check, the only one it has. And our server keeps new packets back from 992 records on
   (`N_DATA`), 32 short of what `may_go` excuses.
 - `echo-held-records`: our server keeps a PATH_RESPONSE back while its record table is full, which the statement refuses (RFC 9000 §8.2.2).
