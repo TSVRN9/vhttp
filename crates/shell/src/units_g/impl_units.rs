@@ -1240,7 +1240,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The backlog unit's drop of slot `c`, droppable (N3): its table entries, its timer, its slot freed, and its
     /// connection dropped (`drop_empty`). The keys are zeroed first, the connection so wiped is written whole into its
     /// slot, over whatever copy of it lay there, and is dropped there, where the `Drop`s of its key phase and reset key
-    /// run on those octets (row sc-wipe-slots).
+    /// run on those octets.
     fn drop_slot(&mut self, c: usize, g: SlotG<S>, Ghost(base0): Ghost<SpecServer>, Tracked(b): Tracked<&mut Budget>)
         requires
             c < MAX_CONNS,

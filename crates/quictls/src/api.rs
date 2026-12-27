@@ -586,7 +586,7 @@ pub trait QuicServerApi<'a>: Sized {
     /// What is left drops in O(1): nothing is backlogged, and the connection is `conn_droppable` (Closed, retired, its
     /// collections empty), so the drop frees only the fixed buffers (rule 7).
     /// The caller drops the value where it lies afterwards: the key slots and secrets are zeroed there first, not in a
-    /// moved copy (row sc-wipe-slots).
+    /// moved copy.
     fn drop_empty(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

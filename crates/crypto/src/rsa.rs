@@ -1007,7 +1007,7 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
     let (mut em_be, Ghost(w3)) = pad_be(em, 8 * nl);
     let (m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
     let (a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
-    // the padded copies go zeroed: the loader's primality checks give a secret prime for n (row sc-wipe-rsa-ints)
+    // the padded copies go zeroed: the loader's primality checks give a secret prime for n
     let Ghost(wn) = wipe_prefix(&mut n_be, 8 * nl);
     let Ghost(we) = wipe_prefix(&mut em_be, 8 * nl);
     let ghost nn = nl as nat;

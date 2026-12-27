@@ -249,7 +249,7 @@ pub proof fn lemma_parity(s: Seq<u8>)
 }
 
 /// `free` of a buffer that held a secret: zeroed first, one unit each, so that the block the allocator gets back holds
-/// none of it (row sc-wipe-rsa-ints). The wipe is `byteq`'s and this fn is not: rustc deletes a wipe that its own crate
+/// none of it. The wipe is `byteq`'s and this fn is not: rustc deletes a wipe that its own crate
 /// makes of a buffer it is about to drop (byteq/src/wipe.rs).
 #[ct::secret(v)]
 pub fn drop_wiped(v: Vec<u8>, Tracked(lv): Tracked<&mut Live>) -> (w: Ghost<nat>)

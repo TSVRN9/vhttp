@@ -51,6 +51,10 @@ added there is not caught (the RCA says so).
 - quictls: `expand_16`, `expand_12`, `initial_keys_w`, `on_secrets`, `install_1rtt` (its early return is before the keys are derived),
   `tls_failed`, `sync_keys`, `forget_pair`, `forget_sec`, `next_pair`, `advance_sec`, `initiate_kp`, `drop_empty`, `refeed_rx`, `rx_pipe`.
 - quic: `KeyPhase::retire`, `note_validated` and `abandon_at` (reset tokens: the peer has them).
+- crypto and loader, from cl-wipes: `limbs_to_be_n`; `load::big::{add, mul, drop_wiped}`, `fixw::{mul_w, pow_w}`,
+  `pratt::{modpow_is_one, factor_cheap_x, prod_eq, lucas_one, check_node}`, `rsakey::{congruent, rsa_arith_ok}`. A buffer one of
+  them returns is its caller's to wipe.
+- shell, from cl-wipes: `drop_slot`.
 - shell: `boot_keys`, `Server::turn`, `part_work`, `serve_again`, `timer_unit` (its early return is before the draw), `draw_open`,
   `draw_secret`.
 
