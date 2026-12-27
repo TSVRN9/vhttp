@@ -270,3 +270,9 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **When the statement refuses the server, do not take the server for lawful.** Row mm-wake-backoff had the right history and blamed the statement; run it on, to the end, before you say who is wrong; and look at what quiche, quinn and ngtcp2 do with the same sentence.
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
+
+## From cl-debt
+- **A row that says "the code lets it go" may be wrong about where.** Read the gate before the queue: quic drops a whole packet that would overflow a path's answers, unacknowledged, and
+  `passed_over` already accepts it, so row mm-echo-cap needed no exception.
+- **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
+  (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
