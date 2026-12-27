@@ -55,7 +55,6 @@ proof fn lemma_base(x: SpecPathRtt, mad: u64, k: PacketKind)
 }
 
 /// The last 1-RTT packet sent when the response is out is the response's.
-#[verifier::spinoff_prover]
 proof fn lemma_last_one_rtt(r: Run)
     requires
         calm_run(r),
