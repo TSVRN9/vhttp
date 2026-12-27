@@ -85,9 +85,11 @@ Not said yet: a datagram whose first bytes name the connection itself (`receive`
 
 Where the two stand (read by cl-resets, not proved):
 - **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
-  passes it to `on_reset_candidate`. Proved of it is one direction (`resets::lemma_receive_drained`: nothing else drains). Missing: `rx.reset_tail` matching ends an open connection, through
-  `lemma_drained_pass`'s `c1`, then the `Reset` act in the server, and `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened, `received_ok` already excuses it
-  (`opened_by_one`).
+  passes it to `on_reset_candidate`. Proved in quictls, both ways: nothing else drains (`resets::lemma_receive_drained`), and where nothing of the datagram opened a tail looked for drains an
+  open connection in the pipeline's pass (`lemma_drained_pass`, by `lemma_unopened_resets`). Missing, in order: the same through the rest of `receive`; in the server, that no act `Opened` for
+  the life means `receive` got no packet and no error, and then the `Reset` act (`reset_now`); `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened,
+  `received_ok` already excuses it (`opened_by_one`). A first packet that decrypts and is then turned away needs a narrow excuse in the statement: §10.3.1 makes the comparison a MUST only
+  where the first packet cannot be associated or decrypted.
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
