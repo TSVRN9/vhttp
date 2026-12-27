@@ -92,21 +92,19 @@ pub open spec fn reset_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     ||| code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
 }
 
-/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-resent-acked, refusals-why).
+/// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryover mm-reset-through, refusals-why).
 #[verifier::opaque]
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        SpecFrame::Stream { stream_id, offset, data, .. } => {
-            // mm-resent-acked: an acknowledgment not yet reported to the streams
-            // `goaways_after`: past its SETTINGS our control stream goes on only after a clock read that came after the stop
-            !all_through(h, a, stream_id)
-        },
+        // `hushed`, of a life whose client stays at one address (row mm-rec-paths)
+        SpecFrame::Stream { .. } => stays(h, l) || !told_first(h, a, f),
         // `close_said`
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
+            // mm-reset-through: quic forgets at a reset what of the stream was acknowledged
             &&& !all_through(h, a, stream_id)
             // of a response that was refused: it was past the client's limit
             &&& refused_late(h, a, stream_id, error_code) ==> reset_reason(h, cfg, l, a, stream_id, error_code)
@@ -120,7 +118,7 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     }
 }
 
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-resent-acked).
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-reset-through).
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
@@ -309,7 +307,7 @@ proof fn lemma_stream_order(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 proof fn lemma_stream_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is Stream,
-        !all_through(h, a, f->Stream_stream_id),
+        !told_first(h, a, f),
         !reset_by(s, f->Stream_stream_id),
         stream_said(h, cfg, l, a, f),
         crate::goaway_sent::goaway_let(h, a, f),
@@ -343,13 +341,14 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     requires
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
+        stays(h, l) && f is Stream ==> !told_first(h, a, f),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
     if f is Stream {
         lemma_stream_had(h, cfg, l, a, s, k, pn, to, f);
         lemma_stream_order(h, cfg, l, a, s, k, pn, to, f);
-        assert(!all_through(h, a, f->Stream_stream_id)) by {
+        assert(!told_first(h, a, f)) by {
             reveal(frame_left);
         }
         lemma_stream_arm(h, cfg, l, a, s, k, pn, to, f);
@@ -534,8 +533,10 @@ spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
 #[verifier::spinoff_prover]
 proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
+        0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
+        stays(h, l) ==> crate::hushed::hushed(h, a, ps),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -544,6 +545,9 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     reveal(frames_fine);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
         h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
+        assert(stays(h, l) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
+            reveal(crate::hushed::hushed);
+        }
         lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
     }
 }
@@ -803,6 +807,12 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(packets_fine);
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
+    assert(windows_fit(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    if stays(h, l) {
+        crate::stay_sent::lemma_stay_hushed(h, cfg, l, n);
+    }
     assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
         lemma_had_frames(h, cfg, l);
         lemma_had_packets(h, cfg, l);

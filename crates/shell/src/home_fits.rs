@@ -73,7 +73,7 @@ pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<A
 
 #[verifier::opaque]
 pub open spec fn act_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, y: Act) -> bool {
-    y matches Act::Sent { at, ps, .. } ==> weighs_any(h, at as int, ps) ==> fits_in(h, cfg, l, x, a, ps)
+    y matches Act::Sent { at, ps, .. } ==> (weighs_any(h, at as int, ps) ==> fits_in(h, cfg, l, x, a, ps)) && crate::hushed::hushed(h, a, ps)
 }
 
 // =====================================================================================================================
@@ -182,7 +182,7 @@ proof fn lemma_weave_puts(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b:
 
 /// Packet `e` in flight of datagram `n` is what the step at its mark sent.
 #[verifier::spinoff_prover]
-proof fn lemma_mark_flown(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, e: int) -> (v: int)
+pub proof fn lemma_mark_flown(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, e: int) -> (v: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
@@ -638,6 +638,8 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& owed_by(h, b, r.at(o))
     &&& spent_by(h, cfg, l, b, r.at(o))
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
+    &&& crate::home_lasting::linked(b, r, o)
+    &&& quic::api_spec::ld_caught::all_low(r)
 }
 
 /// One datagram leaves TLS as it is.
@@ -840,6 +842,10 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     let (ps, at) = (xs[n]->Sent_ps, xs[n]->Sent_at);
     let (p, q) = (stop(r, true, o, xs, n), stop(r, true, o, xs, n + 1));
     reveal(act_fits);
+    assert(crate::hushed::hushed(h, f, ps)) by {
+        reveal(sends_from);
+        crate::hushed::lemma_hushed_act(h, r, o, b, xs, m, n, f);
+    }
     if weighs_any(h, at as int, ps) {
         assert(starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o)) && spent_by(h, cfg, l, b, r.at(o)) && homed(r, 0) && unreset(r)
             && one_addr(m, 0, x) && slot_addr(m, 0) == x && windowed(h, b, r.at(o), x) && forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent) by {

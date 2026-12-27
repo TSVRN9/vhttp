@@ -210,6 +210,12 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A new fact of every call goes into a relation that every call already composes**, stated as an equality of a fold, and made transitive with the order of the phases in it.
 - **Acts of one life at two views are equal only up to `blank`.**
 - **A state after a step is not a state after a poll**: `slot_sound` holds what only a poll restores (`tokens_held`); between them use `slot_fit`.
+- **A new fact about a packet: put it in a ghost trace that already runs through the layers, as a new event** (`AmpEv::Used`). A new conjunct or parameter has to be threaded through each of them.
+- **State a fact about each step of a history, not a set carried along it.** `ld_reported::step_anew(r, i)` stays true as the history grows, so it fits into a predicate that runs along the chain already (`polls_on`), and only the ends of the chain need a proof.
+- **An append-only fact of recovery at a view** goes by induction over the views with what sent the acts (`fits_run::lemma_low_upto`), when the slot's invariant is known only after a poll.
+- **Quantify over a named existential predicate** rather than over extra `Option` variables.
+- **An rlimit failure in a lemma of two calls is often a missing hypothesis**: ask for the failed precondition alone before splitting.
+- **A stored struct that grows** changes the memory constants: check `conn::mem` first.
 
 ## From cl-recvfix
 - **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds

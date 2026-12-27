@@ -99,6 +99,7 @@ pub open spec fn polled_sent(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: S
     &&& p0.len() <= p1.len()
     &&& p1.subrange(0, p0.len() as int) == p0
     &&& hist_sent(s0, s1, ISet::empty(), None, frame_set(p1.skip(p0.len() as int)))
+    &&& s0.marks_spec().heard.subset_of(s1.marks_spec().heard)
 }
 
 /// `polled` as it was, or with the HANDSHAKE_DONE placed: nothing of the streams'.

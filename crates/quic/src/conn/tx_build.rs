@@ -20,6 +20,8 @@ use crate::api_spec::conn_marks::{marks_got, marks_out};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_held::held;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_reported::{dgram_anew, poll_anew};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
@@ -100,7 +102,9 @@ impl Connection {
                 (#[trigger] d@.packets[i]).frames, d@.packets[i].kind),
             Connection::streams_first(m, n, r),
             n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
+            r matches Some(d) ==> transmit_ok(m, n, d@),
         ensures
+            held(o.view_spec()) ==> poll_anew(f.view_spec(), match r { Some(d) => Some(d@), None => None }),
             conn_ld_sent(o.view_spec(), f.view_spec(), r is None),
             crate::api_spec::ld_sent::conn_sent_counted(o.view_spec(), f.view_spec(), match r { Some(d) => Some(d@), None => None }),
             held(o.view_spec()) ==> held(f.view_spec()),
@@ -129,8 +133,28 @@ impl Connection {
             Connection::lemma_poll_held(m, n, r);
             if r is None {
                 Connection::lemma_mark_held(n, f);
+            } else {
+                Connection::lemma_poll_anew(m, n, (r->0)@);
+                assert(crate::api_spec::ld_caught::all_low(n.rs.ld())) by {
+                    reveal(crate::api_spec::ld_caught::caught);
+                }
             }
         }
+    }
+
+    /// RFC 9000 §13.3: no STREAM frame begins with what a report said is acknowledged.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_anew(m: Connection, n: Connection, d: SpecOutDatagram)
+        requires
+            n.rs.wf(),
+            crate::api_spec::ld_caught::caught(m.rs.ld(), m.streams),
+            crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()),
+            transmit_ok(m, n, d),
+        ensures
+            dgram_anew(n.rs.ld(), d),
+    {
+        n.rs.lemma_wf();
+        crate::api_spec::ld_reported::lemma_dgram_anew(m.rs.ld(), n.rs.ld(), m.streams, d);
     }
 
     /// RFC 9000 §13.3: what a datagram carries has its record.
@@ -1613,6 +1637,8 @@ impl Connection {
             conn_ld_sent(old(self).view_spec(), final(self).view_spec(), r is None),
             // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged.
             held(old(self).view_spec()) ==> held(final(self).view_spec()),
+            // ... and no STREAM frame begins with what the client is known to have.
+            held(old(self).view_spec()) ==> poll_anew(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // RFC 9000 §8, §9: what the send did to the paths.
             crate::api_spec::conn_paths::conn_paths_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),

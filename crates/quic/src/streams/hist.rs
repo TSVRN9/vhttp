@@ -464,7 +464,7 @@ pub open spec fn rx_part_same(a: SpecRecv, b: SpecRecv) -> bool {
     b.ins == a.ins && b.final_size == a.final_size && (b.state == a.state || (a.state is DataRecvd && b.state is DataRead))
 }
 
-/// `c`'s streams, if it has any, are `o`'s with nothing more written, and none more reset or stopped.
+/// `c`'s streams, if it has any, are `o`'s with nothing more written, none more reset or stopped, and no acknowledgement forgotten.
 pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
     match (o, c) {
         (_, None) => true,
@@ -472,6 +472,7 @@ pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
             &&& s1.tx_hist() == s0.tx_hist()
             &&& forall|x: u64| #[trigger] s1.reset_code(x) == s0.reset_code(x)
             &&& forall|x: u64| (#[trigger] s1.rx_spec(x)).stop == s0.rx_spec(x).stop
+            &&& s0.marks_spec().heard.subset_of(s1.marks_spec().heard)
         },
         (None, Some(_)) => false,
     }
@@ -483,11 +484,11 @@ pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
 //# any terminal state -- that is, after sending a RESET_STREAM frame.
 /// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`), which
 /// is not reset; a RESET_STREAM frame carries the code its stream was reset with, a STOP_SENDING the code it was stopped
-/// with. We send no STREAM_DATA_BLOCKED.
+/// with. We send no STREAM_DATA_BLOCKED. Nor does a STREAM frame begin with what the client acknowledged (`unheard`).
 pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, fin } => match s {
-            Some(s0) => stream_from(s0, stream_id, offset, data, fin) && s0.reset_code(stream_id) is None,
+            Some(s0) => stream_from(s0, stream_id, offset, data, fin) && s0.reset_code(stream_id) is None && unheard(s0.marks_spec(), f),
             None => false,
         },
         SpecFrame::ResetStream { stream_id, error_code, .. } => match s {

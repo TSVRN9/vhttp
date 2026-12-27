@@ -563,7 +563,7 @@ proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
 }
 
 /// Acts that acknowledge, lose and count nothing.
-proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     requires
         linked(a, r, i),
         forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Acked || ys[n] is Lost || ys[n] is Counted || ys[n] is Persist),
@@ -573,6 +573,60 @@ proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     reveal(linked);
     lemma_known_more(a, ys, r, i);
     lemma_tallied_more(a, ys, r, i);
+}
+
+/// So do the acts of the steps `i` to `j`.
+proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        linked(a, r, i),
+    ensures
+        linked(a + run_acts(r, m, i, j), r, j),
+    decreases j - i,
+{
+    if i == j {
+        assert(a + run_acts(r, m, i, j) =~= a);
+    } else {
+        lemma_linked_steps(a, r, i, j - 1, m);
+        let zs = run_acts(r, m, i, j - 1);
+        lemma_linked_step(a + zs, r, j - 1, m);
+        assert((a + zs) + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, m) =~= a + run_acts(r, m, i, j));
+    }
+}
+
+/// The acts of a transmit up to its `n`th datagram.
+#[verifier::spinoff_prover]
+pub proof fn lemma_linked_weave(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        linked(b, r, o),
+        b.len() > 0,
+        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
+        0 <= n <= xs.len(),
+    ensures
+        linked(weave(r, m, true, o, b, xs, n), r, stop(r, true, o, xs, n)),
+        weave(r, m, true, o, b, xs, n).len() > 0,
+    decreases n,
+{
+    let j = stop(r, true, o, xs, n);
+    lemma_far(h, r, true, o, b, xs, m, n);
+    assert(ld_ok(r) && 0 <= o) by {
+        reveal(starts_at);
+    }
+    if n == 0 {
+        lemma_linked_steps(b, r, o, j, m);
+    } else {
+        lemma_linked_weave(h, r, o, b, xs, m, n - 1);
+        lemma_far(h, r, true, o, b, xs, m, n - 1);
+        let (a, y) = (weave(r, m, true, o, b, xs, n - 1), xs[n - 1]);
+        let ys = seq![moved(a, y)];
+        assert(y is Sent);
+        assert(put(a, y) =~= a + ys);
+        let i = stop(r, true, o, xs, n - 1);
+        lemma_linked_more(a, ys, r, i);
+        lemma_linked_steps(put(a, y), r, i, j, m);
+    }
 }
 
 /// The two packets of a batch that show persistent congestion are counted, and were not both at an earlier one.
@@ -1814,7 +1868,7 @@ proof fn lemma_tallied_on(a: Seq<Act>, e: LdRun, r: LdRun)
 }
 
 /// What the first steps decided is the same in the longer history.
-proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
+pub proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
     requires
         linked(a, e, e.steps.len() as int),
         r.grew(e),

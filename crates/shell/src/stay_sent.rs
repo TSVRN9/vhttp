@@ -74,6 +74,25 @@ proof fn lemma_goes_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, x: Addr)
     assert(a[i] == l.acts[i]);
 }
 
+/// ... and says no stream data again whose acknowledgment recovery took in.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stay_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        windows_fit(h, cfg, l),
+        stays(h, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+    ensures
+        crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    let x = choose|x: Addr| #[trigger] one_address(h, l, x);
+    assert(act_fits(h, cfg, l, x, l.acts.take(n), l.acts[n])) by {
+        reveal(windows_fit);
+        reveal(all_fits);
+    }
+    reveal(act_fits);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires

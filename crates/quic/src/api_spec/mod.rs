@@ -124,6 +124,7 @@ pub mod ld_floor;
 pub mod ld_persist;
 #[cfg(verus_keep_ghost)]
 pub mod ld_anew;
+pub mod ld_reported;
 #[cfg(verus_keep_ghost)]
 pub mod ld_order;
 #[cfg(verus_keep_ghost)]

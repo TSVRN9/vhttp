@@ -38,6 +38,8 @@ use quic::api_spec::ld_after::lemma_step_at;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_aloft::n_sent;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_caught::all_low;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fits::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::{given_up, paired};
@@ -568,6 +570,7 @@ proof fn lemma_fits_light(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<
 {
     reveal(act_fits);
     if let Act::Sent { at, ps, .. } = y {
+        crate::hushed::lemma_close_hushed(h, a, ps);
         if weighs_any(h, at as int, ps) {
             let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(ev_now(h[at as int]), ev_peer(h[at as int]), ps[i])).counts;
             assert(ps[i].padding == 0);
@@ -635,6 +638,8 @@ proof fn lemma_sends_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Ld
         polls_on(r, e.steps.len() as int),
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
         starts_at(h, r, true, e.steps.len() as int, b, xs, m),
+        crate::home_lasting::linked(b, r, e.steps.len() as int),
+        all_low(r),
     ensures
         sends_from(h, cfg, l, r, e.steps.len() as int, b, xs, m, x),
         homebody(h, b, x),
@@ -655,6 +660,166 @@ proof fn lemma_sends_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, e: Ld
     lemma_polls_home(e, r);
     lemma_seen_keys(h, cfg, l, b, e, m, x);
     reveal(sends_from);
+}
+
+/// The steps from the `o`th on sent CRYPTO alone below 1-RTT, and so did those before.
+#[verifier::spinoff_prover]
+proof fn lemma_low_on(e: LdRun, r: LdRun)
+    requires
+        e.steps.len() == 0 || all_low(e),
+        r.grew(e),
+        forall|t: int| e.steps.len() <= t < r.steps.len() ==> quic::api_spec::ld_held::sends_low((#[trigger] r.steps[t]).act),
+    ensures
+        all_low(r),
+{
+    reveal(all_low);
+    reveal(LdRun::grew);
+    assert forall|t: int| 0 <= t < r.steps.len() implies quic::api_spec::ld_held::sends_low((#[trigger] r.steps[t]).act) by {
+        if t < e.steps.len() {
+            assert(r.steps.subrange(0, e.steps.len() as int)[t] == e.steps[t]);
+        }
+    }
+}
+
+pub proof fn lemma_polls_low(e: LdRun, r: LdRun)
+    requires
+        all_low(e),
+        r.grew(e),
+        polls_on(r, e.steps.len() as int),
+    ensures
+        all_low(r),
+{
+    assert forall|t: int| e.steps.len() <= t < r.steps.len() implies quic::api_spec::ld_held::sends_low((#[trigger] r.steps[t]).act) by {
+        reveal(polls_on);
+        reveal(quic::api_spec::ld_reported::sends_anew);
+        assert(quic::api_spec::ld_reported::step_anew(r, t));
+    }
+    lemma_low_on(e, r);
+}
+
+proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Sent),
+    ensures
+        flights(h, xs).len() == 0,
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        assert(!(xs[xs.len() - 1] is Sent));
+        assert forall|v: int| 0 <= v < xs.drop_last().len() implies !((#[trigger] xs.drop_last()[v]) is Sent) by {
+            assert(xs.drop_last()[v] == xs[v]);
+        }
+        lemma_unflown(h, xs.drop_last());
+    }
+}
+
+/// A unit that sent no datagram of the life.
+#[verifier::spinoff_prover]
+proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+    requires
+        e.steps.len() == 0 || all_low(e),
+        r.grew(e),
+        starts_at(h, r, tx, e.steps.len() as int, b, xs, m),
+        n_sent(r, e.steps.len() as int) == flights(h, b).len(),
+        flights(h, xs).len() == 0,
+    ensures
+        all_low(r),
+{
+    let (o, n) = (e.steps.len() as int, r.steps.len() as int);
+    lemma_starts_flights(h, r, tx, o, b, xs, m, 0);
+    assert forall|t: int| o <= t < n implies quic::api_spec::ld_held::sends_low((#[trigger] r.steps[t]).act) by {
+        quic::api_spec::ld_fate::lemma_sents_take(r.steps, t);
+        quic::api_spec::ld_fate::lemma_sents_grow(r.steps, o, t);
+        quic::api_spec::ld_fate::lemma_sents_grow(r.steps, t + 1, n);
+    }
+    lemma_low_on(e, r);
+}
+
+/// At every view, the packets below 1-RTT that recovery's history has are of CRYPTO alone.
+#[verifier::spinoff_prover]
+proof fn lemma_low_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        all_low(run[k].slots[c].q.h3s.conn.ld),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k > 0 {
+        let i = k - 1;
+        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+        if w.who.contains_key(c) {
+            let j = w.who[c];
+            lemma_open_step(h, cfg, run, units, i, c, x);
+            lemma_stay_on(h, cfg, w2.ls, run, units, i, j, x);
+            lemma_low_upto(h, cfg, run, units, i, c, x);
+            let (e, r) = (run[i].slots[c].q.h3s.conn.ld, run[k].slots[c].q.h3s.conn.ld);
+            if units[i] is Transmit && units[i]->Transmit_slot == c {
+                lemma_open_polled(h, cfg, run, units, i, c);
+                lemma_polls_low(e, r);
+            } else {
+                if units[i] is Transmit {
+                    lemma_transmit_acts(h, cfg, run, units, i, j);
+                    lemma_unit_at(h, cfg, run, units, i);
+                    assert(world_ok(run[i], w)) by {
+                        reveal(unit_at);
+                    }
+                    lemma_alone(run[i], w, units[i]->Transmit_slot, c);
+                }
+                let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+                lemma_unit_unsent(h, cfg, run, units, i, j, w.ls[j].acts.len() as int);
+                lemma_unflown(h, xs);
+                assert(n_sent(r, e.steps.len() as int) == flights(h, whole_of(run, units, i)[j]).len()) by {
+                    reveal(even);
+                }
+                lemma_still_low(h, e, r, units[i] is Transmit, whole_of(run, units, i)[j], xs, run[k].slots[c].addrs);
+            }
+        } else {
+            lemma_low_born(h, cfg, run, units, i, c);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_low_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        !led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        all_low(run[i + 1].slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    let r = new.slots[c].q.h3s.conn.ld;
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    assert(w2.who[c] >= w.ls.len()) by {
+        reveal(unit_at);
+        assert(new.slots.dom().contains(c));
+    }
+    let e = LdRun { steps: Seq::empty(), ..r };
+    assert(r.grew(e)) by {
+        reveal(LdRun::grew);
+        assert(r.steps.subrange(0, 0) =~= e.steps);
+    }
+    let (b, xs) = (Seq::<Act>::empty(), w2.ls[w2.who[c]].acts.skip(0));
+    assert(n_sent(r, 0) == 0) by {
+        assert(r.steps.take(0) =~= Seq::empty());
+        reveal_with_fuel(sents, 1);
+    }
+    lemma_starts_flights(h, r, u is Transmit, 0, b, xs, new.slots[c].addrs, 0);
+    assert(flights(h, b).len() == 0);
+    lemma_still_low(h, e, r, u is Transmit, b, xs, new.slots[c].addrs);
 }
 
 /// A view of an open connection is where its transmit begins; `r` is its history, gone on by polls.
@@ -685,6 +850,15 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_home_window(h, cfg, ls, run, units, i, c, x);
     lemma_owed_upto(h, cfg, run, units, i, c, x);
     lemma_spent_upto(h, cfg, ls, run, units, i, c, x);
+    lemma_view_in(h, cfg, run, units, i);
+    assert(0 <= j < led_of(run, units, i).0.ls.len());
+    crate::home_lasting::lemma_lasting_upto(h, cfg, ls, run, units, i, j, x);
+    assert(crate::home_lasting::linked(b, e, o)) by {
+        reveal(crate::home_lasting::lasting_slot);
+    }
+    crate::home_lasting::lemma_linked_on(b, e, r);
+    lemma_low_upto(h, cfg, run, units, i, c, x);
+    lemma_polls_low(e, r);
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }
 

@@ -74,7 +74,9 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# A sender MUST NOT send a STREAM or
             //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
             //# any terminal state -- that is, after sending a RESET_STREAM frame.
-            &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
+            &&& !reset_by(s, stream_id)
+            // nor in "Data Recvd": there every byte is acknowledged, and so how `f` begins
+            &&& !told_first(h, a, f)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
@@ -259,6 +261,27 @@ pub open spec fn reached_them(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> b
 pub open spec fn all_through(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     ||| reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
     ||| exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) && forall|o: nat| o <= n ==> #[trigger] byte_reached(h, a, id, o)
+}
+
+/// Frame `x` carries the first byte of the STREAM frame `f`, or, if `f` has no data, the end of its stream.
+pub open spec fn says_first(x: Fr, f: SpecFrame) -> bool {
+    f matches SpecFrame::Stream { stream_id, offset, data, .. } && (x.f matches SpecFrame::Stream { stream_id: d, offset: o, data: b, fin } && d == stream_id
+        && if data.len() > 0 {
+        o <= offset < o + b.len()
+    } else {
+        fin
+    })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.
+/// A packet that carried how `f` begins is acknowledged, and loss recovery took that in (`Counted`): an acknowledgment waits its turn for
+/// that, one packet at a time, and what is sent until then may repeat.
+pub open spec fn told_first(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame) -> bool {
+    exists|i: int|
+        0 <= i < frames_out(h, a).len() && says_first(#[trigger] frames_out(h, a)[i], f) && is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+            && is_counted(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
 }
 
 /// Byte `o` of stream `id`, or its end there, is acknowledged.

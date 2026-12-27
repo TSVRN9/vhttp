@@ -78,6 +78,22 @@ proof fn lemma_let_peer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     assert(came_from(h, a[i], ev_peer(h[at])));
 }
 
+/// ... and that it says no stream data again.
+#[verifier::spinoff_prover]
+proof fn lemma_let_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+    ensures
+        crate::hushed::hushed(h, a, ps),
+{
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && (#[trigger] ps[j].frames[i]) is Stream implies !told_first(h, a, ps[j].frames[i]) by {
+        assert(packet_allowed(h, cfg, l, a, now, to, ps, gens_at(gens, j), j));
+        assert(frame_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]));
+    }
+    reveal(crate::hushed::hushed);
+}
+
 /// The packet of act `y` came from `to`.
 spec fn came_from(h: Seq<Ev>, y: Act, to: Addr) -> bool {
     match y {
@@ -104,6 +120,7 @@ proof fn lemma_one_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, i: int)
         if weighs_any(h, at, ps) {
             lemma_window_fits(h, cfg, l, a, ev_peer(h[at]), ps);
         }
+        lemma_let_hushed(h, cfg, l, a, at, ps, gens);
         lemma_let_peer(h, cfg, l, a, at, ps, gens);
         let m = choose|m: int| 0 <= m < a.len() && came_from(h, #[trigger] a[m], ev_peer(h[at]));
         assert(a[m] == l.acts[m]);

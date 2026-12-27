@@ -5606,6 +5606,7 @@ proof fn lemma_max_data_kept(s0: Streams, s1: Streams, s2: Streams, n: int, out:
         s2 == (Streams { conn_recv: s2.conn_recv, marks: s2.marks, ..s1 }),
         marks_by(s1.marks@, s2.marks@, None),
         conn_told(s2.ids, s2.conn_recv, s2.marks@),
+        s2.marks@.heard == s1.marks@.heard,
     ensures
         kept(s0, s2),
         sends_same(s0, s2),
@@ -5651,6 +5652,7 @@ proof fn lemma_max_streams_kept(
         s2 == (Streams { ids: s2.ids, marks: s2.marks, ..s1 }),
         marks_by(s1.marks@, s2.marks@, None),
         conn_told(s2.ids, s2.conn_recv, s2.marks@),
+        s2.marks@.heard == s1.marks@.heard,
     ensures
         kept(s0, s2),
         sends_same(s0, s2),
@@ -6142,6 +6144,7 @@ proof fn lemma_over_gc(s0: Streams, s1: Streams, i: int)
 }
 
 /// `gc`'s removal preserves the invariant.
+#[verifier::spinoff_prover]
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
         s1.entries.wf(),
@@ -6408,9 +6411,20 @@ pub open spec fn stream_from(s: Streams, id: u64, offset: u64, data: Seq<u8>, fi
     &&& data.len() > 0 || fin
 }
 
-/// `p` is stream `id`'s sending part, not reset, as `s` records it.
+/// The STREAM frame `f` begins with a byte that the client did not acknowledge, by `m`; or, with none, it did not acknowledge the end.
+pub open spec fn unheard(m: Marks, f: SpecFrame) -> bool {
+    f matches SpecFrame::Stream { stream_id, offset, data, .. } ==> if data.len() > 0 {
+        !m.heard.contains(byte(stream_id, offset as nat))
+    } else {
+        !m.heard.contains(Claim::End { id: stream_id })
+    }
+}
+
+/// `p` is stream `id`'s sending part, not reset, as `s` records it, and knows of each acknowledgement of its bytes and their end.
 spec fn part_of(s: Streams, id: u64, p: SendStream) -> bool {
-    p.all_written() == s.wrote(id) && (p.fin_written_spec() ==> s.fin_sent(id)) && s.reset_code(id) is None
+    &&& p.all_written() == s.wrote(id) && (p.fin_written_spec() ==> s.fin_sent(id)) && s.reset_code(id) is None
+    &&& forall|o: nat| s.marks_spec().heard.contains(#[trigger] byte(id, o)) ==> p.ackd(o)
+    &&& s.marks_spec().heard.contains(Claim::End { id }) ==> p.fin_acked_spec()
 }
 
 /// An entry's sending part that may still send data is `part_of` the state the poll started from.
@@ -6426,6 +6440,7 @@ proof fn lemma_part_of(s0: Streams, s: Streams, i: int)
     lemma_wrote_part(s.entries@, i, s.resets@, s.removed@, s.fins@);
     lemma_send_pre(s, i);
     s.entries@[i].send->0.lemma_wf();
+    lemma_told_ent(s, i);
 }
 
 /// What each frame `poll_frames` returns guarantees besides being sendable, judged against the
@@ -6433,7 +6448,8 @@ proof fn lemma_part_of(s0: Streams, s: Streams, i: int)
 /// not stop, STREAM never from a sending part in Data Recvd, Reset Sent or Reset Recvd, and
 /// RESET_STREAM only with the code it was reset with (by `reset` or the peer's STOP_SENDING), STOP_SENDING only with the
 /// code the application stopped the stream with. A STREAM frame carries
-/// bytes the application wrote (`stream_from`) on a stream not reset; no STREAM_DATA_BLOCKED is sent.
+/// bytes the application wrote (`stream_from`) on a stream not reset, and begins with one not acknowledged (`unheard`); no
+/// STREAM_DATA_BLOCKED is sent.
 pub open spec fn polled_rule(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::MaxStreamData { stream_id, .. } => s.rx_live(stream_id) && s.rx_spec(
@@ -6442,7 +6458,7 @@ pub open spec fn polled_rule(s: Streams, f: SpecFrame) -> bool {
         SpecFrame::Stream { stream_id, offset, data, fin } => (match s.tx_part(stream_id) {
             Some(p) => !no_data(p.state()),
             None => false,
-        }) && stream_from(s, stream_id, offset, data, fin) && s.reset_code(stream_id) is None,
+        }) && stream_from(s, stream_id, offset, data, fin) && s.reset_code(stream_id) is None && unheard(s.marks_spec(), f),
         SpecFrame::StreamDataBlocked { .. } => false,
         SpecFrame::ResetStream { stream_id, error_code, .. } => s.reset_code(stream_id) == Some(
             error_code,
@@ -7354,6 +7370,7 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
     &&& s.fins == s0.fins
     &&& s.released == s0.released
     &&& s.grants == s0.grants
+    &&& s.marks@.heard == s0.marks@.heard
     &&& ends_up(s0, s)
     &&& forall|b: bool| #[trigger] s0.ids.peer_limit_spec(b) <= s.ids.peer_limit_spec(b)
     &&& inits_kept(s0, s)
@@ -7681,6 +7698,7 @@ proof fn lemma_recv_op_post(
         s2.entries.wf(),
         s2 == (Streams { entries: s2.entries, rtr: s2.rtr, marks: s2.marks, ..s1 }),
         marks_by(s1.marks@, s2.marks@, None),
+        s2.marks@.heard == s1.marks@.heard,
         ent_claims_kept(s1.entries@[i], ne) && s2.marks@ == s1.marks@ || ent_told(ne, s2.marks@),
     ensures
         out_tx(s2, n, o),
@@ -7818,6 +7836,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         s2.failed == s1.failed,
         s2.removed == s1.removed,
         s2.grants == s1.grants,
+        s2.marks@.heard == s1.marks@.heard,
         ends_up(s1, s2),
         s2.rx_bidi == s1.rx_bidi,
         s2.rx_uni == s1.rx_uni,

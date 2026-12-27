@@ -307,6 +307,7 @@ proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         if q.h3s.conn.v_phase_spec() is Open || !quic::conn::only_close(last_dgram(q)) {
             lemma_grew_trans(q0.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld);
             quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
+            quictls::qsg::polls::lemma_anew_transmit(p, now, q, Some(paths[i - 1]), e->Sent_bytes);
             lemma_polls_then(q0.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.v_peer_mad_spec(), false);
         }
     }
@@ -331,6 +332,7 @@ pub proof fn lemma_open_polls(old: SpecServer, c: ConnId, now: u64, new: SpecSer
     }
     if !(k > 0 && chain[k + 1] == chain[k]) {
         quictls::qsg::polls::lemma_polls_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
+        quictls::qsg::polls::lemma_anew_transmit(chain[k], now, chain[k + 1], None, Seq::empty());
         lemma_polls_then(old.slots[c].q.h3s.conn.ld, chain[k].h3s.conn.ld, chain[k + 1].h3s.conn.ld, chain[k].h3s.conn.v_peer_mad_spec(), true);
     }
 }

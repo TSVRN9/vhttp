@@ -28,7 +28,7 @@ whose response is owed, and of its pumps while one response is owed at most 100 
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-resent-acked, mm-quits-settled, refusals-why, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-persist-all, mm-reset-through, mm-quits-settled, refusals-why, e5-deadlines |
 | `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-held-up, mm-send-cap, mm-echo-cap, mm-id-draw, mm-reset-late, mm-wake-backoff |
 | `replies_due` | `moves` of `Duty::Reply` | E6 | moves-replies-due, refusals-why, refusals-pending |
 | `packets_opened` | `received_ok`: `all_opened` | E4 | cl-recv, e4-gen-tried, e4-end-wide |
@@ -329,7 +329,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-80 every datagram from a new address could be passed over | `takes_from` |
 | MM-81 a close in one space only | `Duty::Close` per kind of packet (RFC 9000 §10.2.3) |
 | MM-82 a request after our GOAWAY was still owed its response | `turned_away`: its stream is reset instead |
-| MM-85 STREAM or RESET_STREAM after the client has it all | `all_through` (RFC 9000 §3.3) |
+| MM-85 STREAM or RESET_STREAM after the client has it all | `told_first`, `all_through` (RFC 9000 §3.3) |
 | MM-87 a RESET_STREAM or STOP_SENDING that was lost | `owes_reset`, `owes_stop` (RFC 9000 §13.3) |
 | MM-88 the frames of a packet declared lost and acknowledged since were owed again | `missing`: not once it is acknowledged (RFC 9000 §13.3) |
 | MM-90 the path the client left was owed no challenge | `owes_left` in `Duty::Challenge` (RFC 9000 §9.3.3): one since the move, none while an earlier one is out or once the client is back. Our server sends it; the duty over the lives of a client that moved is not proved, see E7 |
@@ -395,6 +395,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-177 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
 | MM-178 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |
 | MM-179 losses were judged for persistent congestion by the round trip held when the controller took them, not when they were declared lost | `Act::Lost` carries the round trip, `lost_ok` checks it (`est_lost`), `persistent_loss` goes by it (`est_of`; RFC 9002 B.8) |
+| MM-180 stream data whose acknowledgment was read, but not yet taken in by loss recovery, could not go again; and data acknowledged of a stream not yet through could | `told_first` in `frame_ok`: how the frame begins is acknowledged and `Counted` (RFC 9000 §13.3, SHOULD; §3.3) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |
