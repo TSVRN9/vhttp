@@ -10,14 +10,14 @@ mod torsion;
 mod torsion_cert;
 mod poly;
 mod red;
-mod rcb;
+pub(crate) mod rcb;
 mod grid_small;
 mod assoc_id;
 mod grid_assoc_a;
 mod grid_assoc_b;
 mod grid_assoc_c;
 mod grid_assoc_d;
-mod group;
+pub(crate) mod group;
 mod order;
 mod chain;
 
@@ -28,6 +28,15 @@ use group::*;
 use vstd::prelude::*;
 
 verus! {
+
+/// The literals of the `rcb` formula are the spec's constants.
+pub(crate) proof fn lemma_consts()
+    ensures
+        p256_p() == field::P_LIT(),
+        p256_b() == field::B_LIT(),
+{
+    field::lemma_group_consts();
+}
 
 /// kP stays on the curve (or O): induction on k through `point_add`'s closure.
 #[verifier::spinoff_prover]
