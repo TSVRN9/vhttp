@@ -591,6 +591,18 @@ the ops that move what the invariant reads have something to prove.
 - **A `hide` has a price of its own, and two can cost more than none.** `critic::debt::lemma_due_stream`: 60 to 72% with `hide(tls)`, 124% with `hide(owes_stream)`, out of budget with both, or with either and any third. Its profile showed 376,000
   instances of `.._nondefault_fuel_definition`, the axiom that a `hide` brings in, and Z3 goes through it again at each case split. Try each `hide` alone before you add one to another. What held: the `match` arm as one equation with no premises (`lemma_stream_debt`, `debt(..Stream..) == (its conjuncts)`, `hide(tls)`: 28 to 30% on five seeds), and the old lemma calls it with `hide(debt)`. To see it: `--log smt --log-dir DIR` on the Verus command, then `z3 smt.qi.profile=true FILE`.
 
+## From cl-replies
+- **Two arms that call fns with one big shared `requires`: prove it once before the branch.** `UnitsG::finish` 88% to 62% (dev, seed 0) by `assert(self.mid(..));` before its `if`; the closing lemmas of an arm in one lemma had gained nothing.
+- **The end of a short exec fn over two big step relations, in a lemma of the views** (moves 44, 62): `H3ServerG::refeed_kp` 7.5M to 1.7M (quick.sh of the module, seed 0). `reveal` late or `spinoff_prover` alone made it dearer.
+
+**A lemma with five `reveal`s that runs out on some seeds only: one lemma for each half of the goal.** `shell::slept::lemma_slot_wakes` was 47% on seed 1 and over 150% on seeds 2 and 4: it opened the server's view, the slot's timers and the
+acts' folds in one query. Now one lemma reads the timers off the view, one each proves the idle half and the handshake half with only the `reveal`s it reads, and the parent opens the goal last: 35% to 37% on five seeds (dev).
+
+## From cl-replies
+- **An induction of two calls that carries the run, all three moves at once.** `shell::calm::lemma_calm_upto` (a `hide`, a base case, two lemma calls) passed five seeds before a merge and after it ran out on seed 3 alone, though
+  2.1M on the others and 40% in dev on every seed, seed 3 too: dev does not show such a one, its cost for so little does. With the run's premises and the conclusion each under an opaque name, the base case in a lemma of its own and
+  the public lemma a wrapper: under 7% on five seeds in dev. An induction that only hands facts on and costs over 1M is the next merge's failure.
+
 ## A lemma about one arm of a big `match` (cl-audit)
 `master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
 - State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).

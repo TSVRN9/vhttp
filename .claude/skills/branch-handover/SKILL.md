@@ -97,3 +97,6 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   sends nothing twice, and `handshake` returns with its Finished unsent: send that first, or a datagram the test has the server drop takes it along, and the server looks at fault.
 - A constant of a lower crate that you change (quic's MAX_PATHS) reaches every crate above it: run `scripts/quick.sh shell` before the push, not only the crate you edited. cl-interop pushed the constant with quic proved whole, and shell was red for
   eight commits, until its seed run. `cargo test` and the cheap gates were green all the while.
+- Two whole-crate Verus runs fill 15 GB (shell's Verus 6.6 GB, quic's 5 to 7): a `cargo test --workspace` beside them and the kernel kills one, which reads as "Verus failed" with an empty `seed-0.json` and no `error:` in `seed-0.err`. `dmesg | grep -i killed`
+  says so. Once a run's `seed-0.json` is there, only small replays are left: start the next crate then.
+- A lemma that costs 14% in `dev.sh` and 101% (quic `streams::lemma_gc`), or 3% and fails (quictls `lemma_fed_next`), in the merged crate has nothing to split: it pays for its module's shared process. `spinoff_prover` on it.

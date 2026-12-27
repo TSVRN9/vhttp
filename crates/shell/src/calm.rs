@@ -162,6 +162,60 @@ proof fn lemma_work_adds(old: SpecServer, u: Unit, new: SpecServer, r: int)
     }
 }
 
+/// Before the first unit nobody lives.
+#[verifier::spinoff_prover]
+proof fn lemma_calm_none(run: Seq<SpecServer>, units: Seq<Unit>, hi: int)
+    ensures
+        all_calm(led_of(run, units, 0).0.ls, hi),
+{
+    reveal(all_calm);
+}
+
+/// The lives of view `k` are calm.
+#[verifier::opaque]
+spec fn calm_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
+    all_calm(led_of(run, units, k).0.ls, drawn_to(run, units, k))
+}
+
+/// The run, for an induction that only hands it on.
+#[verifier::opaque]
+spec fn calm_runs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_calm_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        calm_runs(h, cfg, run, units),
+        0 <= k < units.len(),
+        calm_at(run, units, k),
+    ensures
+        calm_at(run, units, k + 1),
+{
+    hide(server_ok_run);
+    reveal(calm_runs);
+    reveal(calm_at);
+    lemma_calm_next(h, cfg, run, units, k);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_calm_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        calm_runs(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        calm_at(run, units, k),
+    decreases k,
+{
+    if k == 0 {
+        reveal(calm_at);
+        lemma_calm_none(run, units, drawn_to(run, units, 0));
+    } else {
+        lemma_calm_all(h, cfg, run, units, k - 1);
+        lemma_calm_on(h, cfg, run, units, k - 1);
+    }
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -171,21 +225,11 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= k <= units.len(),
     ensures
         all_calm(led_of(run, units, k).0.ls, drawn_to(run, units, k)),
-    decreases k,
 {
     hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(drawn_to);
-    hide(all_calm);
-    if k == 0 {
-        reveal(all_calm);
-        reveal(led_of);
-        reveal(drawn_to);
-    } else {
-        lemma_calm_upto(h, cfg, run, units, k - 1);
-        lemma_calm_next(h, cfg, run, units, k - 1);
-    }
+    reveal(calm_runs);
+    reveal(calm_at);
+    lemma_calm_all(h, cfg, run, units, k);
 }
 
 /// Every view's history begins with the start.

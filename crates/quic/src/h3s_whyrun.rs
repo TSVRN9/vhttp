@@ -132,8 +132,9 @@ proof fn lemma_one_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64
     }
     let s = v.conn.streams.streams->0;
     let gs = v.h3.v_goaways();
+    let g = crate::h3s_why::grounds(v.h3, v.refused);
     if s.reset_ours(x) || s.rx_spec(x).stop is Some {
-        assert(why_one(s, gs, x)) by {
+        assert(why_one(s, g, x)) by {
             reveal(h3s_why);
         }
         lemma_fresh_part(x);
@@ -148,7 +149,7 @@ proof fn lemma_one_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64
         assert(data_of(e) == b);
         let fin = rx_over(e) && e.last() is Data;
         assert(why_trace(e, gs, x).req == Map::<u64, Seq<u8>>::empty().insert(x, b));
-        assert(s.reset_ours(x) && stop_why(e, gs, x, s.reset_code(x)->0) ==> bytes_why(fs, gs, x, s.reset_code(x)->0, n, fin));
+        assert(s.reset_ours(x) && stop_why(e, g, x, s.reset_code(x)->0) ==> bytes_why(fs, gs, x, s.reset_code(x)->0, n, fin));
         assert(s.rx_spec(x).stop is Some ==> bytes_why(fs, gs, x, s.rx_spec(x).stop->0, n, fin));
     }
 }
