@@ -300,13 +300,29 @@ proof fn lemma_app_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     }
 }
 
-/// The codes that `close_known` leaves open need nothing: of the others `may_close` reads no act of recovery's.
+/// INVALID_TOKEN's reason is the token of the first datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_may_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        same_life(l, m) && l.acts.len() > 0,
+        alike(l, m, a, b),
+        may_close(h, cfg, l, a, false, INVALID_TOKEN),
+    ensures
+        may_close(h, cfg, m, b, false, INVALID_TOKEN),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    lemma_blind_ends(h, l, m);
+    crate::blind_timely::lemma_strip_shut(h, a);
+    crate::blind_timely::lemma_strip_shut(h, b);
+}
+
+/// The codes that `close_known` leaves open need nothing. INVALID_TOKEN is above; of the others `may_close` reads no act of recovery's.
 #[verifier::spinoff_prover]
 proof fn lemma_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
         may_close(h, cfg, l, a, app, c),
-        app || c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
+        app || c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR && c != INVALID_TOKEN,
     ensures
         may_close(h, cfg, m, b, app, c),
 {
@@ -386,6 +402,7 @@ proof fn lemma_known_ids(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, c: u64)
     requires
         alike(l, m, a, b),
+        same_life(l, m) && l.acts.len() > 0,
         close_known(h, cfg, l, a, k, false, c),
         c != AEAD_LIMIT_REACHED && c != CONNECTION_ID_LIMIT_ERROR,
     ensures
@@ -395,6 +412,8 @@ proof fn lemma_known_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     lemma_folds(h, cfg, l, m, a, b);
     if broken(h, cfg, l, a, false, c) {
         lemma_broken(h, cfg, l, m, a, b, false, c);
+    } else if may_close(h, cfg, l, a, false, c) && c == INVALID_TOKEN {
+        lemma_may_token(h, cfg, l, m, a, b);
     } else if may_close(h, cfg, l, a, false, c) {
         lemma_may(h, cfg, l, m, a, b, false, c);
     } else if closed_by_them(h, a) && c == NO_ERROR {
@@ -426,6 +445,7 @@ pub proof fn lemma_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
         same_life(l, m),
         life_timed(h, l),
         life_timed(h, m),
+        l.acts.len() > 0,
         close_known(h, cfg, l, a, k, app, c),
     ensures
         close_known(h, cfg, m, b, k, app, c),

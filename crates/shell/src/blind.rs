@@ -1055,18 +1055,19 @@ proof fn lemma_blind_amp(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         same_life(l, m),
         life_timed(h, l),
         life_timed(h, m),
-        amp_kept(h, l),
+        amp_kept(h, cfg, l),
     ensures
-        amp_kept(h, m),
+        amp_kept(h, cfg, m),
 {
     hide(life_timed);
     hide(validated);
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, m, m.acts.take(i), at)) by {
+    lemma_blind_ends(h, l, m);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, m, m.acts.take(i), at)) by {
         if let Act::Sent { at, .. } = m.acts[i] {
             let n = lemma_same_at(h, cfg, l, m, i);
             let (a, b, to) = (l.acts.take(n), m.acts.take(i), ev_peer(h[at]));
             assert(l.acts[n] == m.acts[i]);
-            assert(amp_ok(h, l, a, at));
+            assert(amp_ok(h, cfg, l, a, at));
             lemma_blind_to(h, a, to);
             lemma_blind_to(h, b, to);
             lemma_blind_for(h, l, m, at as nat, to);
@@ -1290,8 +1291,8 @@ pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         assert(room_kept(h, ls[j]));
         lemma_blind_room(h, cfg, ls[j], ms[j]);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, #[trigger] ms[j]) by {
-        assert(amp_kept(h, ls[j]));
+    assert forall|j: int| 0 <= j < ms.len() implies amp_kept(h, cfg, #[trigger] ms[j]) by {
+        assert(amp_kept(h, cfg, ls[j]));
         assert(life_timed(h, ls[j]) && life_timed(h, ms[j]));
         lemma_blind_amp(h, cfg, ls[j], ms[j]);
     }

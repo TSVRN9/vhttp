@@ -455,6 +455,13 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# packet protected with old keys where any acknowledged packet was
     //# protected with newer keys MAY treat that as a connection error of
     //# type KEY_UPDATE_ERROR.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+    //# Instead, the
+    //# server SHOULD immediately close (Section 10.2) the connection with an
+    //# INVALID_TOKEN error.
+    // the token of the client's first datagram is a Retry's of ours, and expired or another address's; "immediately": nothing went out before
+    // the close, which may itself be sent again. A server that let the client proceed has made the other choice that §8.1.2 gives it.
+    ||| !app && c == INVALID_TOKEN && token_in(h, cfg, born(l)) is Stale && (frames_out(h, a).len() == 0 || closed_by_us(h, a) == Some((false, INVALID_TOKEN)))
     ||| !app && c == KEY_UPDATE_ERROR && old_ack(a)
     ||| app && app_may(h, cfg, l, a, c)
 }

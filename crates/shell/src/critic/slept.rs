@@ -71,6 +71,26 @@ pub proof fn lemma_slow_handshake_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     }
 }
 
+/// A server that went on with a client past the handshake's deadline, or past the idle timeout, and then waited with nothing else to do: refused,
+/// however soon that wait was to end.
+pub proof fn lemma_kept_past_deadline_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
+    requires
+        read_at(h, l, at, i, until),
+        works_on(l.acts, i),
+        !hs_complete(h, cfg, l, l.acts.take(i)) && hs_deadline(time_of(h, l.acts.take(i).take(1))) <= time_of(h, l.acts.take(i)) || (idle_end(
+            h, cfg, l, l.acts.take(i)) matches Some(t) && t <= time_of(h, l.acts.take(i))),
+    ensures
+        !woken_by(h, cfg, l),
+{
+    reveal(woken_by);
+    reveal(wakes_for);
+    lemma_read_at(h, l, at, i, until);
+    if woken_by(h, cfg, l) {
+        assert(h[at] is Clock);
+        assert(woke_by(h, cfg, l, at, until));
+    }
+}
+
 /// So the master statement refuses the history, if the client stayed at one address.
 pub proof fn lemma_woken_late_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, x: Addr)
     requires
@@ -121,11 +141,23 @@ pub proof fn lemma_good_woken(r: Run)
             assert(l.acts[i] == act(r, i));
             assert(at == 13 + z(r) && i == 15);
             assert(l.acts.take(15) =~= a);
-            crate::critic::get::asleep::lemma_active(r);
-            crate::critic::get::state::lemma_complete(r, 15);
-            reveal(wakes_for);
+            lemma_good_wakes(r);
         }
     }
+}
+
+/// It waits before its idle timeout is over, and to no later.
+#[verifier::spinoff_prover]
+proof fn lemma_good_wakes(r: Run)
+    requires
+        good_run(r),
+    ensures
+        wakes_for(hist(r), r.cfg, life(r), upto(r, 15), Some(nap(r))),
+{
+    crate::critic::get::asleep::lemma_active(r);
+    crate::critic::get::state::lemma_complete(r, 15);
+    crate::critic::get::folds::lemma_when(r, 15);
+    reveal(wakes_for);
 }
 
 /// ... and does work on: what the clause asks is asked of a run there is.

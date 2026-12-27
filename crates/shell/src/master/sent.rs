@@ -147,7 +147,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         //# The sequence number on
         //# each newly issued connection ID MUST increase by 1.
         // it names one ID, and the client holds no more than it allows
-        SpecFrame::NewConnectionId { seq, cid, .. } => {
+        SpecFrame::NewConnectionId { seq, retire_prior_to, cid, .. } => {
             &&& id_numbered(s, seq, cid)
             &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. }
                 ==> (q == seq) == (d == cid))
@@ -156,7 +156,12 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# MUST NOT be issued more than once on the same connection.
             // nor is it number 0, the one our long headers carry (those of this datagram too: our transport parameters name it)
             &&& !our_id(h, a, 0, cid) && !names_id(l.tp, cid)
-            &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+            //# An endpoint MAY
+            //# send connection IDs that temporarily exceed a peer's limit if the
+            //# NEW_CONNECTION_ID frame also requires the retirement of any excess,
+            //# by including a sufficiently large value in the Retire Prior To field.
+            &&& our_seqs(s, g).insert(seq).filter(|q: u64| q >= retire_prior_to).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -487,7 +492,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
-    &&& amp_ok(h, l, a, at)
+    &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
     //# (see Appendix B.2) to be larger than the congestion window, unless
