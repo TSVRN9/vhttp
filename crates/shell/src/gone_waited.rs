@@ -41,7 +41,7 @@ verus! {
 // =====================================================================================================================
 
 /// A backoff that does not reach the end of the clock is exact.
-proof fn lemma_shl_exact(v: u64, n: nat)
+pub proof fn lemma_shl_exact(v: u64, n: nat)
     ensures
         sat_shl(v, n) == u64::MAX || sat_shl(v, n) == v * pow2(n),
     decreases n,
@@ -127,16 +127,17 @@ proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
             let (u, y) = (cfg.params@.max_idle_timeout, their_tp(tls(h, cfg, l, a).1).max_idle_timeout);
             t == if u == 0 { y } else if y == 0 || u < y { u } else { y }
         }),
-        now == u64::MAX || now >= last_active(h, a) + t * 1000 && now >= last_active(h, a) + 3 * p,
+        now < u64::MAX,
+        now >= last_active(h, a) + t * 1000 && now >= last_active(h, a) + 3 * p,
     ensures
-        now == u64::MAX || (idle_end(h, cfg, l, a) matches Some(d) && d <= now),
+        idle_end(h, cfg, l, a) matches Some(d) && d <= now,
 {
     let (base, q) = (rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt), pow2(pto_count(h, cfg, l, a)));
     lemma_three(h, cfg, l, a, x);
     lemma_thrice(base as int, q as int);
 }
 
-proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+pub proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         current_path(h, cfg, l, a) == x,
     ensures
@@ -144,7 +145,7 @@ proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
 {
 }
 
-proof fn lemma_thrice(b: int, q: int)
+pub proof fn lemma_thrice(b: int, q: int)
     ensures
         (3 * b) * q == 3 * (b * q),
 {
@@ -157,12 +158,12 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     requires
         k.v_phase_spec() is Open,
         k.v_deadline_passed(now),
+        now < u64::MAX,
     ensures
         ({
             let u = k.hs.local_tp@.max_idle_timeout;
             let y = match k.hs.peer_tp { Some(t) => t@.max_idle_timeout, None => 0u64 };
             let t = if u == 0 { y } else if y == 0 || u < y { u } else { y };
-            ||| now == u64::MAX
             ||| t > 0 && now >= k.lc.idle.last + t * 1000 && now >= k.lc.idle.last + 3 * k.v_pto_spec()
             ||| !k.live.complete && now >= k.v_hs_dl_spec()
         }),
@@ -177,7 +178,7 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
 proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
-        now == u64::MAX || (idle_end(h, cfg, l, a) matches Some(d) && d <= now) || !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= now,
+        (idle_end(h, cfg, l, a) matches Some(d) && d <= now) || !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= now,
     ensures
         waited_at(h, cfg, l, a, a.len() as int),
 {
@@ -207,6 +208,7 @@ proof fn lemma_slot_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
     requires
         slot_seen(h, cfg, l, a, s, now, x),
         s.q.h3s.conn.v_deadline_passed(now),
+        now < u64::MAX,
     ensures
         waited_at(h, cfg, l, a, a.len() as int),
 {
@@ -226,7 +228,7 @@ proof fn lemma_slot_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a:
     }
     let (u, y) = (cfg.params@.max_idle_timeout, their_tp(tls(h, cfg, l, a).1).max_idle_timeout);
     let t = if u == 0 { y } else if y == 0 || u < y { u } else { y };
-    if now != u64::MAX && t > 0 && now >= k.lc.idle.last + t * 1000 && now >= k.lc.idle.last + 3 * k.v_pto_spec() {
+    if t > 0 && now >= k.lc.idle.last + t * 1000 && now >= k.lc.idle.last + 3 * k.v_pto_spec() {
         lemma_idle_from(h, cfg, l, a, x, k.v_pto_spec(), t, now);
     }
     lemma_waited_here(h, cfg, l, a, now);
@@ -331,7 +333,7 @@ proof fn lemma_after_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The acts `f` are the first of the whole acts `g`, and tell less than the acts `b` before the last of the life: they are before `Gone`.
 #[verifier::spinoff_prover]
-proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
+pub proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
     requires
         b.len() > 0 && b.last() is Gone,
         a0.is_prefix_of(b.drop_last()),
@@ -416,7 +418,7 @@ proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 
 /// A timer had run out at unit `m`: `g` are the acts of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
+pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, i: int, c: ConnId, x: Addr,
     b: Seq<Act>, g: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ts),
@@ -435,7 +437,7 @@ proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         exists|n: int| #[trigger] waited_at(h, cfg, ls[led_of(run, units, i).0.who[c]], g.drop_last(), n),
 {
     hide(server_ok_run);
-    assert(server_ok_run(h, cfg, run, units)) by {
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {
         reveal(run_told);
     }
     let n = units.len() as int;
@@ -446,6 +448,7 @@ proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_stayed_at(h, cfg, run, units, ts, m, n, j, x);
     lemma_stayed_at(h, cfg, run, units, ls, m, n, j, x);
     lemma_timer_seen(h, cfg, run, units, ts, ls, m, c, x);
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, m);
     lemma_slot_waited(h, cfg, ls[j], run[m].slots[c], f, run[m].last_now, x);
     lemma_waited_on(h, cfg, ls[j], f, g.drop_last());
 }
@@ -500,15 +503,6 @@ pub proof fn lemma_lift_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         } else if moved_about(h, l) {
             lemma_moved(h, l, m);
             assert(false);
-        } else if run[i].last_now == u64::MAX {
-            lemma_idled(h, cfg, run, units, i);
-            assert(time_of(h, a) == u64::MAX) by {
-                reveal(idled_at);
-            }
-            lemma_blind(h, a);
-            lemma_blind(h, g);
-            assert(g.take(g.len() as int) =~= g);
-            assert(waited_at(h, cfg, m, g, g.len() as int));
         } else {
             let k = choose|k: int| #[trigger] timed_slot(run, units, k, i, c);
             assert(strip(m.acts) == strip(l.acts)) by {

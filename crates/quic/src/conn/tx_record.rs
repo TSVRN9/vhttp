@@ -939,6 +939,7 @@ impl Connection {
                 self.lemma_tx_trans(c, o, now);
                 Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_ended_same(c, *self);
+                Connection::lemma_sent_pto(c, *self);
                 Connection::lemma_stx_cut(c, *self);
                 Connection::lemma_stx_in_trans(o, c, *self);
             }
@@ -948,6 +949,20 @@ impl Connection {
                 lemma_recorded_step(self.rs, self.rs, s, i as int);
             }
         }
+    }
+
+    /// A packet sent leaves the PTO as it was: it reads the paths, their RTT estimates and the backoff.
+    #[verifier::spinoff_prover]
+    proof fn lemma_sent_pto(o: Connection, c: Connection)
+        requires
+            Connection::tx_frame(o, c),
+            o.rs_view() is Some == c.rs_view() is Some,
+            o.rs_view() matches Some(v) ==> c.rs_view()->0.pto_count == v.pto_count && c.rs_view()->0.rtt == v.rtt,
+        ensures
+            c.pto_spec() <= o.pto_spec(),
+    {
+        reveal(Connection::tx_frame);
+        o.lemma_pto_spec_grows(c);
     }
 
     /// The active path's slot and its bytes' bound (`rec_inv`).
