@@ -1682,7 +1682,7 @@ impl Connection {
             old(self).not_stale(a),
         ensures
             final(bud).asked() <= old(bud).asked() + 40 * old(self).paths.ids().len(),
-            old(self).paths.ids().len() <= 4,
+            old(self).paths.ids().len() <= crate::path::MAX_PATHS,
             old(bud).n() - final(bud).n() <= c_path_walk() * (1 + c_rw_path()),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
