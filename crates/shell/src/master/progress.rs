@@ -320,6 +320,28 @@ pub open spec fn owes_challenge(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     !validated(h, a, to) && !challenge_out(h, cfg, l, a, to)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// The client answered a challenge that went to `x` in a datagram of less than 1200 bytes, none went there in one of 1200, and none is out; and the client
+/// has sent more from there since the answer (`came_after`).
+#[verifier::opaque]
+pub open spec fn owes_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    &&& exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, true) && ev_data(h[a[n]->Sent_at]).len() < MIN_INITIAL_DATAGRAM && exists|i: int|
+        n < i < a.len() && #[trigger] came_after(h, a, n, i, x)
+    &&& forall|n: int, b: bool| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, b) ==> ev_data(h[a[n]->Sent_at]).len() < MIN_INITIAL_DATAGRAM
+    &&& !challenge_out(h, cfg, l, a, x)
+}
+
+/// Act `i` opened a 1-RTT packet from `x`, itself no answer to a challenge, when one that act `n` sent there was answered already. (A packet may answer
+/// several paths' challenges at once, and a server may start the second validations one packet after another.)
+pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) -> bool {
+    &&& a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && forall|j: int| 0 <= j < p.frames.len() ==> !((
+    #[trigger] p.frames[j]) is PathResponse)
+    &&& challenged(h, a.take(i), n, x, true)
+}
+
 /// A challenge to `x` waits for its answer, neither `missing` nor given up.
 pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
@@ -1045,7 +1067,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Stream(id, o) => up && owes_stream(h, cfg, a, l, id, o),
         Duty::Crypto(k, o) => live && owes_crypto(h, cfg, l, a, k, o),
         Duty::Done => up && owes_done(h, cfg, l, a),
-        Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a) || owes_left(h, cfg, l, a, x)),
+        Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && (owes_challenge(h, cfg, l, a) || owes_wide(h, cfg, l, a, x)) || owes_left(h, cfg, l, a, x)),
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, cfg, a, seq),
