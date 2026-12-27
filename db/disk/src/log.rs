@@ -1619,6 +1619,39 @@ proof fn lemma_joins_write(m: Media, b: Seq<Seq<u8>>, n: int, x: Seq<u8>, y: Seq
     }
 }
 
+/// `done` stands in the blocks after the `n`-th, not yet moved by a flush; `more`: the last of them says that another follows.
+#[verifier::opaque]
+spec fn laid(m: Media, n: int, b: Seq<Seq<u8>>, done: Seq<Seq<u8>>, more: bool) -> bool {
+    &&& forall|j: int| 0 <= j < done.len() ==> (#[trigger] done[j]).len() <= DATA
+    &&& forall|j: int| 0 <= j < done.len() ==> #[trigger] m.cur[n + 1 + j] == block_of(place(b, n + 1 + j), done[j], more || j + 1 < done.len())
+        && !m.loose[n + 1 + j]
+}
+
+/// One block more.
+proof fn lemma_laid(m: Media, n: int, b: Seq<Seq<u8>>, done: Seq<Seq<u8>>, p: Seq<u8>, next: bool, x: Seq<u8>)
+    requires
+        m.wf(),
+        laid(m, n, b, done, true),
+        0 <= n,
+        n + 1 + done.len() < m.cur.len(),
+        p.len() <= DATA,
+        x == block_of(place(b, n + 1 + done.len()), p, next),
+    ensures
+        laid(m.write(n + 1 + done.len(), x), n, b, done.push(p), next),
+{
+    hide(block_of);
+    hide(place);
+    reveal(laid);
+    let w = m.write(n + 1 + done.len(), x);
+    let d = done.push(p);
+    assert forall|j: int| 0 <= j < d.len() implies #[trigger] w.cur[n + 1 + j] == block_of(place(b, n + 1 + j), d[j], next || j + 1 < d.len())
+        && !w.loose[n + 1 + j] by {
+        if j < done.len() {
+            assert(m.cur[n + 1 + j] == block_of(place(b, n + 1 + j), done[j], true) && !m.loose[n + 1 + j]);
+        }
+    }
+}
+
 /// The new blocks `done` written after a clean log `a` make, but for the flag of its last block, the log `b`.
 proof fn lemma_joined(m: Media, a: Seq<Seq<u8>>, done: Seq<Seq<u8>>, b: Seq<Seq<u8>>, y: Seq<u8>)
     requires
@@ -2420,6 +2453,9 @@ impl Log {
         let mut last: Vec<u8> = Vec::new();
         let ghost mut done: Seq<Seq<u8>> = Seq::empty();
         let mut more = true;
+        assert(laid(part.on(dev@), a.len() as int, b, done, more)) by {
+            reveal(laid);
+        }
         assert(data@.skip(0) =~= data@);
         assert(done + chunks(data@) =~= chunks(data@));
         while more
@@ -2453,12 +2489,7 @@ impl Log {
                 at == a.len() + done.len(),
                 more ==> done + chunks(data@.skip(off as int)) == chunks(data@),
                 !more ==> done == chunks(data@) && last@ == part.on(dev@).cur[at as int] && done.len() > 0,
-                forall|j: int| 0 <= j < done.len() ==> (#[trigger] done[j]).len() <= DATA,
-                forall|j: int| 0 <= j < done.len() ==> #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
-                    place(b, a.len() + 1 + j),
-                    done[j],
-                    more || j + 1 < done.len(),
-                ) && !part.on(dev@).loose[a.len() + 1 + j],
+                laid(part.on(dev@), a.len() as int, b, done, more),
             decreases data@.len() - off, (if more { 1int } else { 0 }),
         {
             let ghost d1 = dev@;
@@ -2496,16 +2527,7 @@ impl Log {
             }
             proof {
                 done = done.push(p);
-                assert(part.on(dev@).cur[(a.len() + 1 + done0.len()) as int] == x@);
-                assert forall|j: int| 0 <= j < done.len() implies #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
-                    place(b, a.len() + 1 + j),
-                    done[j],
-                    next || j + 1 < done.len(),
-                ) && !part.on(dev@).loose[a.len() + 1 + j] by {
-                    if j < done0.len() {
-                        assert(part.on(d1).cur[a.len() + 1 + j] == block_of(place(b, a.len() + 1 + j), done0[j], true));
-                    }
-                }
+                lemma_laid(part.on(d1), a.len() as int, b, done0, p, next, x@);
             }
             off = to;
             at += 1;
@@ -2516,15 +2538,7 @@ impl Log {
         let ghost d2 = dev@;
         let r = part.flush(dev);
         proof {
-            lemma_flushed(part.on(d2));
-            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
-                if r is Ok {
-                    lemma_flushed_image(part.on(d2), img);
-                }
-                assert(part.on(d2).crash_image(img));
-                lemma_clean_both(part.on(d2), a, b, img);
-            }
-            part.lemma_steps_one(d2, dev@, q);
+            Self::lemma_lay_flushed(part, d2, dev@, a, b);
             part.lemma_steps_trans(d0, d2, dev@, q);
         }
         if r.is_err() {
@@ -2540,9 +2554,39 @@ impl Log {
                 }
             }
             lemma_block_of(place(b, n), page_at(b, n), true);
+            assert(laid(part.on(d2), n, b, done, false));
+            reveal(laid);
             lemma_joined(part.on(d2), a, done, b, y);
         }
         Ok((at, last))
+    }
+
+    /// The flush after them.
+    proof fn lemma_lay_flushed(part: Part, d: DiskState, e: DiskState, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
+        requires
+            part.ready(d),
+            3 <= part.n,
+            part.moved(d, e),
+            !e.dead ==> e.media.wf(),
+            e.dead ==> part.on(e).may == part.on(d).may,
+            !e.dead ==> part.on(e) == part.on(d).flushed(),
+            clean(part.on(d), a),
+        ensures
+            part.steps(d, e, |img: Image| yields(img, a, b)),
+    {
+        hide(yields);
+        hide(clean);
+        let m = part.on(d);
+        let q = |img: Image| yields(img, a, b);
+        part.lemma_wf(d);
+        assert forall|img: Image| #[trigger] part.on(e).crash_image(img) implies q(img) by {
+            if !e.dead {
+                lemma_flushed_image(m, img);
+            }
+            assert(m.crash_image(img));
+            lemma_clean_both(m, a, b, img);
+        }
+        part.lemma_steps_one(d, e, q);
     }
 
     /// One block written after the last.

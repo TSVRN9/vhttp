@@ -1774,6 +1774,64 @@ fn parse_foreign(t: &Vec<Token>, i: usize) -> (r: Option<(TabCon, usize)>)
     None
 }
 
+proof fn lemma_tabcon_check(e: SExpr, r: Seq<STok>)
+    requires
+        wf_expr(e),
+    ensures
+        p_tabcon(y_tabcon(STabCon::Check(e)) + r) == Some((STabCon::Check(e), r)),
+{
+    hide(p_paren);
+    hide(p_check);
+    hide(p_fk);
+    let s = y_tabcon(STabCon::Check(e)) + r;
+    assert(s.skip(1)[0] == s[1]);
+    assert(s.skip(2) =~= y_tuple(seq![e]) + r);
+    lemma_check_complete(e, r);
+}
+
+proof fn lemma_tabcon_refs(ns: Seq<Name>, f: SFk, r: Seq<STok>)
+    requires
+        ns.len() > 0,
+        Fk::wf(f),
+        r.len() > 0 ==> !Fk::ext(r[0]),
+    ensures
+        p_tabcon(y_tabcon(STabCon::Refs(ns, f)) + r) == Some((STabCon::Refs(ns, f), r)),
+{
+    hide(p_paren);
+    hide(p_check);
+    hide(p_fk);
+    hide(y_fk);
+    let s = y_tabcon(STabCon::Refs(ns, f)) + r;
+    assert(s.skip(1)[0] == s[1]);
+    assert(s.skip(2)[0] == s[2]);
+    assert(s.skip(3) =~= y_names(ns) + (y_fk(f) + r));
+    lemma_paren_complete::<Vec<u8>>(ns, y_fk(f) + r, |n: Name| y_name(n));
+    Fk::complete(f, r);
+}
+
+proof fn lemma_tabcon_names(ns: Seq<Name>, uniq: bool, r: Seq<STok>)
+    requires
+        ns.len() > 0,
+    ensures
+        ({
+            let v = if uniq { STabCon::Unique(ns) } else { STabCon::PrimaryKey(ns) };
+            p_tabcon(y_tabcon(v) + r) == Some((v, r))
+        }),
+{
+    hide(p_paren);
+    hide(p_check);
+    hide(p_fk);
+    let s = y_tabcon(if uniq { STabCon::Unique(ns) } else { STabCon::PrimaryKey(ns) }) + r;
+    assert(s.skip(1)[0] == s[1]);
+    if uniq {
+        assert(s.skip(2) =~= y_names(ns) + r);
+    } else {
+        assert(s.skip(2)[0] == s[2]);
+        assert(s.skip(3) =~= y_names(ns) + r);
+    }
+    lemma_paren_complete::<Vec<u8>>(ns, r, |n: Name| y_name(n));
+}
+
 impl Syn for TabCon {
     type V = STabCon;
 
@@ -1838,34 +1896,14 @@ impl Syn for TabCon {
     }
 
     proof fn complete(v: STabCon, r: Seq<STok>) {
-        hide(p_paren);
-        hide(p_check);
-        hide(p_fk);
-        hide(y_fk);
-        let s = y_tabcon(v) + r;
-        let (n, ns) = match v {
-            STabCon::PrimaryKey(ns) => (3int, ns),
-            STabCon::Unique(ns) => (2int, ns),
-            STabCon::Refs(ns, _) => (3int, ns),
-            STabCon::Check(_) => (2int, Seq::empty()),
-        };
-        assert(s.skip(1)[0] == s[1]);
-        if let STabCon::Check(e) = v {
-            assert(s.skip(2) =~= y_tuple(seq![e]) + r);
-            lemma_check_complete(e, r);
-            return ;
+        hide(p_tabcon);
+        hide(y_tabcon);
+        match v {
+            STabCon::Check(e) => lemma_tabcon_check(e, r),
+            STabCon::Refs(ns, f) => lemma_tabcon_refs(ns, f, r),
+            STabCon::PrimaryKey(ns) => lemma_tabcon_names(ns, false, r),
+            STabCon::Unique(ns) => lemma_tabcon_names(ns, true, r),
         }
-        if n == 3 {
-            assert(s.skip(2)[0] == s[2]);
-        }
-        if let STabCon::Refs(_, f) = v {
-            assert(s.skip(3) =~= y_names(ns) + (y_fk(f) + r));
-            lemma_paren_complete::<Vec<u8>>(ns, y_fk(f) + r, |n: Name| y_name(n));
-            Fk::complete(f, r);
-            return ;
-        }
-        assert(s.skip(n) =~= y_names(ns) + r);
-        lemma_paren_complete::<Vec<u8>>(ns, r, |n: Name| y_name(n));
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
