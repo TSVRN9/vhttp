@@ -61,8 +61,13 @@ pub open spec fn stuck(h: Seq<Ev>, l: Life, a: Seq<Act>, j: u64) -> bool {
     &&& exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, j, s, o)
 }
 
-/// What new bytes of stream `id` may yet wait for, by what is proved: always the client, whose acknowledgement (or our finding a loss) ends it.
-/// They are `kept_back`, as the statement has it. Or, more than it lets: a whole queue of the stream is out; or the connection's credit has no
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13
+//# A sender
+//# MAY wait for a short period of time to collect multiple frames before
+//# sending a packet that is not maximally packed, to avoid sending out
+//# large numbers of small packets.
+/// What new bytes of stream `id` may wait for (`able`): always the client, whose acknowledgement (or our finding a loss) ends it.
+/// They are `kept_back`; or a whole queue of the stream is out; or the connection's credit has no
 /// full piece left and a stream that has bytes to send is behind its own short pieces; or the control stream is behind its own, however much
 /// `l` writes on it later (a GOAWAY); or ten other streams have bytes the client has yet to acknowledge. A server with nothing in flight and
 /// none of the ten never waits.
@@ -88,9 +93,8 @@ pub open spec fn retires_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool 
 /// timeout expires. And of what is sent until it is acknowledged (RFC 9000 §13.3): HANDSHAKE_DONE while the table of packets sent has room
 /// (`tracked`; row echo-held-records), RETIRE_CONNECTION_ID (until so many went,
 /// `retires_said`), STOP_SENDING, and
-/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and (when the
-/// streams are not `all_busy`) for more request streams; and each byte of a
-/// stream once it was sent, and its end once all of them were, and a byte never sent unless it is `held_up`; and a RESET_STREAM once it was
+/// (by a server whose configuration lets a client speak HTTP/3) the client's credit, for the connection, for each stream and for more
+/// request streams; and each byte of a stream, and its end, sent before or never (`able` has what a new one may wait for); and a RESET_STREAM once it was
 /// sent, one the client asked for (§3.5), and one of a request in error or given up (`cut_ground`; not yet one that our GOAWAY excluded). Every request read has its response (RFC 9114 §4.1), when a full datagram may go and the streams
 /// are not `all_busy`. HTTP/3's control stream is written once the handshake is complete, and the path the client is on, or left, is challenged (not yet that a second challenge, of 1200 bytes,
 /// follows an answered short one: `owes_wide`, RFC 9000 §8.2.1). The wait ends by the time
@@ -105,8 +109,8 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
-    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a))
-    ||| d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))
+    ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
+    ||| d is Stream
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))
     ||| d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)
     ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)

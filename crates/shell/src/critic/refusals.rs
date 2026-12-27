@@ -36,7 +36,7 @@ pub proof fn lemma_read_past_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 #[verifier::spinoff_prover]
 pub proof fn lemma_unread_byte_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: nat)
     requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
         id % 2 == 0 && !reset_by(frames_in(h, a), id) && !stopped_by(frames_out(h, a), id),
         !h3_read(a, id).1 && h3_read(a, id).0 <= n < bytes_in(frames_in(h, a), id).len(),
     ensures
@@ -109,6 +109,8 @@ pub proof fn lemma_error_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         free(h, cfg, l, a),
         id % 4 == 0 && stream_error(h, a, id),
+        // MM-reset-late: no response was written before the error was known
+        !replied_first(h, a, id),
         !all_through(h, a, id) && !(exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)),
         !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
     ensures
@@ -164,6 +166,7 @@ pub proof fn lemma_turned_away_unreset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         id % 4 == 0 && turns_away(h, l, a, id) && h3_read(a, id).0 > 0,
         !all_through(h, a, id) && !(exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n)),
         !carried_by(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+        !clogged(h, l, a) && !all_busy(h, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

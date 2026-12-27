@@ -32,6 +32,9 @@ pub proof fn lemma_waits_for_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     requires
         crate::critic::held::new_due(h, cfg, l, a, id, n),
         forall|x: nat| x < high(frames_out(h, a), id) ==> #[trigger] byte_reached(h, a, id, x),
+        may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= quic::ranges::FLOOR || forall|j: u64|
+            !#[trigger] stuck(h, l, a, j),
+        forall|js: Seq<u64>| !#[trigger] ten_busy(h, l, a, js, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
@@ -51,6 +54,12 @@ pub proof fn lemma_waits_for_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
             assert(byte_reached(h, a, id, o));
         }
     }
+    assert forall|o: nat| !#[trigger] queue_out(h, a, id, o) by {
+        if queue_out(h, a, id, o) {
+            assert(byte_reached(h, a, id, o));
+        }
+    }
+    crate::critic::held::lemma_not_held(h, cfg, l, a, id);
     crate::critic::held::lemma_new_owed(h, cfg, l, a, id, n, until);
 }
 
@@ -71,6 +80,7 @@ pub proof fn lemma_echo_waits_for_table_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 
 /// The breach: the handshake is complete, the window lets HANDSHAKE_DONE go, and the server sleeps for want of room to remember it (RFC 9001
 /// §4.1.2: "as soon as").
+#[verifier::spinoff_prover]
 pub proof fn lemma_done_waits_for_table_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         debt(h, cfg, l, a, until, Duty::Done),
@@ -80,11 +90,42 @@ pub proof fn lemma_done_waits_for_table_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    hide(debt);
-    assert(owes(h, cfg, l, a, until, Duty::Done));
+    crate::critic::debt::lemma_owing(h, cfg, l, a, until, Duty::Done);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Done);
+}
+
+/// The room of a datagram, and one place left in the table, is all these wait for.
+#[verifier::spinoff_prover]
+proof fn lemma_room_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
+    requires
+        d is Crypto || d is Retire || d is Stop || d is NewId || d is Data || d is StreamData || d is Streams,
+        may_fly(h, cfg, l, a),
+        !spent(h, cfg, l, a),
+        tracked(h, cfg, l, a) == N_DATA - 1,
+    ensures
+        able(h, cfg, l, a, d),
+{
+    hide(tls);
+    hide(spent);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_room_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        may_fly(h, cfg, l, a),
+        !spent(h, cfg, l, a),
+        tracked(h, cfg, l, a) == N_DATA - 1,
+        stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a),
+    ensures
+        able(h, cfg, l, a, Duty::Reset(id)),
+{
+    hide(tls);
+    hide(spent);
+    hide(clogged);
 }
 
 /// The breach: one place that is not a probe's is left in the table, and a server that says it is full is refused.
+#[verifier::spinoff_prover]
 pub proof fn lemma_table_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty, until: Option<u64>)
     requires
         debt(h, cfg, l, a, until, d),
@@ -92,11 +133,17 @@ pub proof fn lemma_table_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         may_fly(h, cfg, l, a),
         !spent(h, cfg, l, a),
         tracked(h, cfg, l, a) == N_DATA - 1,
+        d matches Duty::Reset(id) ==> stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    hide(debt);
-    assert(owes(h, cfg, l, a, until, d));
+    if let Duty::Reset(id) = d {
+        lemma_room_reset(h, cfg, l, a, id);
+    } else {
+        lemma_room_able(h, cfg, l, a, d);
+    }
+    crate::critic::debt::lemma_owing(h, cfg, l, a, until, d);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, d);
 }
 
 } // verus!

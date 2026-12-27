@@ -71,7 +71,6 @@ pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
     let (g, a) = (h.take(at), l.acts.take(i));
     lemma_grounded(g, cfg, l, a, u, id);
-    lemma_unkept(g, cfg, l, a, id);
     lemma_byte_due(g, cfg, l, a, id, n, until);
     lemma_byte_able(g, cfg, l, a, id, n);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Stream(id, n));
@@ -120,6 +119,7 @@ pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
         !rests(h, cfg, l),
 {
     let (g, a) = (h.take(at), l.acts.take(i));
+    assert(stream_reset_due(g, a, id) || !clogged(g, l, a) && !all_busy(g, l, a)) by { reveal(cut_ground); }
     lemma_cut_owed(g, cfg, l, a, until, id);
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Reset(id));
 }
@@ -129,6 +129,7 @@ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     requires
         free(h, cfg, l, a),
         owes_reset(h, cfg, l, a, id),
+        stream_reset_due(h, a, id) || !clogged(h, l, a) && !all_busy(h, l, a),
     ensures
         owes(h, cfg, l, a, until, Duty::Reset(id)),
 {

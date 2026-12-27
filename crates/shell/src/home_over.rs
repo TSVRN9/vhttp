@@ -460,7 +460,6 @@ proof fn lemma_over_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     requires
         waits_over(h, cfg, ls, run, units, k, c, x, m),
         id % 4 == 0,
-        !all_busy(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         stream_over(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
     ensures
         run[k].slots[c].q.h3s.conn.streams.streams->0.is_removed(id),
@@ -691,7 +690,6 @@ proof fn lemma_used_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64
 proof fn lemma_still_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, n: u64)
     requires
         waits_over(h, cfg, ls, run, units, k, c, x, m),
-        !all_busy(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
         forall|y: u64| #[trigger] run[k].slots[c].q.h3s.conn.streams.streams->0.peer_open(true).contains(y) ==> y % 4 == 0 && y / 4 < n
             && !run[k].slots[c].q.h3s.conn.streams.streams->0.is_removed(y),
     ensures
@@ -757,7 +755,6 @@ proof fn lemma_opens_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     requires
         waits_over(h, cfg, ls, run, units, k, c, x, m),
         params_ok(cfg),
-        !all_busy(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
     ensures
         !owes_streams(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], n),
 {
@@ -776,10 +773,10 @@ proof fn lemma_opens_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     }
 }
 
-/// Of a server whose configuration lets a client speak HTTP/3, whose streams are not `all_busy`.
+/// Of a server whose configuration lets a client speak HTTP/3.
 #[verifier::opaque]
 pub open spec fn opens_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    params_ok(cfg) && !all_busy(h, l, a) ==> forall|n: u64| !#[trigger] owes_streams(h, cfg, l, a, n)
+    params_ok(cfg) ==> forall|n: u64| !#[trigger] owes_streams(h, cfg, l, a, n)
 }
 
 #[verifier::spinoff_prover]
@@ -802,7 +799,7 @@ pub proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
     crate::home_replies::lemma_leads(h, cfg, ls, run, units, k, c, x);
     lemma_there(cfg, q, l, a);
     reveal(opens_quiet);
-    if params_ok(cfg) && !all_busy(h, l, a) {
+    if params_ok(cfg) {
         assert forall|n: u64| !#[trigger] owes_streams(h, cfg, l, a, n) by {
             lemma_opens_kept(h, cfg, ls, run, units, k, c, x, m, n);
         }
