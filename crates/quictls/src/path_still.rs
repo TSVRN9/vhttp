@@ -27,12 +27,21 @@ pub open spec fn road_id(s: SpecQuicServer) -> PathId {
     s.h3s.conn.paths.paths.active_spec()
 }
 
+/// The datagram went on the path that the connection `q` was on, or only probed (RFC 9000 §9.3); of a connection that was not open it is a close
+/// alone (§10.2.1).
+pub open spec fn went_there(q: SpecQuicServer, d: SpecOutDatagram) -> bool {
+    &&& d.path == road_id(q) || forall|i: int| 0 <= i < d.packets.len() ==> quic::api_spec::conn_paths::frames_probe((#[trigger] d.packets[i]).frames)
+    &&& q.h3s.conn.v_phase_spec() is Open || quic::conn::only_close(d)
+}
+
 /// `transmit`.
 pub proof fn lemma_still_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(old, now, new, p, out),
     ensures
         road_id(new) == road_id(old),
+        new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open,
+        p is Some ==> went_there(old, new.h3s.conn.v_out_log().last()),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -43,6 +52,11 @@ pub proof fn lemma_still_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
     reveal(quic::api_spec::path_heard::paths_sent);
+    if dg is Some {
+        let d = dg->0;
+        assert(new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log().push(d));
+        assert(quic::api_spec::path_heard::on_active(m.h3s.conn.paths.paths, d));
+    }
 }
 
 proof fn lemma_fallback_has(hist: Seq<quic::datagram::PathId>, ps: quic::path::Paths)

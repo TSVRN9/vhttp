@@ -488,6 +488,14 @@ pub open spec fn frame_out(e: AmpEv, f: SpecFrame, now: u64, n: nat) -> bool {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient permits the migration, it MUST send subsequent
+//# packets to the new peer address
+/// The datagram goes on the path the connection is on, or only probes.
+pub open spec fn on_active(a: Paths, d: SpecOutDatagram) -> bool {
+    d.path == a.active_spec() || forall|i: int| 0 <= i < d.packets.len() ==> super::conn_paths::frames_probe((#[trigger] d.packets[i]).frames)
+}
+
 /// The paths' step over a poll that sent `r` at `now`: its path sent each PATH frame of the datagram and then the
 /// datagram's bytes, nothing else happened to it, and nothing happened to any other path; no PATH frame is anywhere
 /// else in the datagram. A poll that sent nothing did nothing to any path.
@@ -499,6 +507,7 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
         Some(d) => {
             let (t, u, fs) = (tr(a, d.path), tr(b, d.path), path_frames(d));
             let n = out_datagram_len(d);
+            &&& on_active(a, d)
             &&& forall|q: PathId| #[trigger] b.ever(q) == a.ever(q)
             &&& forall|q: PathId| q != d.path ==> #[trigger] tr(b, q) == tr(a, q)
             &&& tr_grew(t, u)
@@ -553,6 +562,7 @@ proof fn lemma_unsent(t: Seq<AmpEv>, es: Seq<AmpEv>)
 /// A datagram without a PATH frame, charged to its path.
 pub proof fn lemma_sent_plain(a: Paths, b: Paths, d: SpecOutDatagram, now: u64)
     requires
+        d.path == a.active_spec(),
         a.has(d.path),
         kept(a, b, d.path),
         b.amp_trace(d.path) == a.amp_trace(d.path).push(AmpEv::Sent(out_datagram_len(d))),
@@ -609,6 +619,7 @@ pub proof fn lemma_sent_owed(a: Paths, m: Paths, b: Paths, d: SpecOutDatagram, p
         }
     }
     assert(path_frame(fs[0]));
+    assert(super::conn_paths::frames_probe(fs));
     assert forall|i: int| 0 <= i < fs.len() implies frame_out(#[trigger] u[t.len() + i], fs[i], now, out_datagram_len(d)) by {
         assert(u[t.len() + i] == es[i]);
     }

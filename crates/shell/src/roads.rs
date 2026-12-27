@@ -489,7 +489,7 @@ proof fn lemma_new_opened(old: SpecServer, u: Unit, new: SpecServer, w: World, w
 }
 
 /// What holds of the acts from the `n`th on, and of the acts put in, holds of all from there.
-proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
+pub proof fn lemma_pathed_all(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr, q: spec_fn(Act) -> bool)
     requires
         0 <= n <= a.len(),
         forall|i: int| n <= i < a.len() ==> q(#[trigger] a[i]),

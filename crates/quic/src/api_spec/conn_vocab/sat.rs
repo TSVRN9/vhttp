@@ -354,6 +354,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
         // What the paths did, with no packet's work.
         crate::api_spec::path_heard::paths_heard(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path,
             crate::conn::RxCx { path, packets, now, tp, len, rand }, true),
+        n.paths.paths.active_spec() == o.paths.paths.active_spec(),
         n.rs == o.rs,
         n.ld == o.ld,
         n.spaces == o.spaces,

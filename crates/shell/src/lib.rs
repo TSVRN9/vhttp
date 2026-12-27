@@ -451,6 +451,8 @@ pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]
 pub mod pathed_probe;
+#[cfg(verus_keep_ghost)]
+pub mod sent_on;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod roads;

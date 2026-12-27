@@ -80,7 +80,7 @@ proof fn lemma_went_is(h: Seq<Ev>, a: Seq<Act>, n: int)
 }
 
 /// Where no packet was opened, it stays.
-proof fn lemma_still(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_still(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 < n <= a.len(),
         unsaid(a, n),
@@ -476,7 +476,7 @@ proof fn lemma_held_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 
 /// What one unit goes by.
 #[verifier::opaque]
-spec fn on_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
+pub open spec fn on_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>) -> bool {
     &&& unit_at(h, old, u, new, w, w2)
     &&& acts_as(w2, acts_next(old, u, new, w))
     &&& amps_told(h, old, w) && amps_told(h, new, w2)
