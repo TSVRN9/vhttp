@@ -636,7 +636,7 @@ the ops that move what the invariant reads have something to prove.
   `tp_told`; three callers new on the other side did not have it). Two branches that split the same proof the same way leave twins: keep one.
 
 ## From cl-paths
-- **A slice of a file may pass while the fn alone runs out** (`home_short::lemma_flies_way`, 113%). Run each heavy fn by itself (`dev.sh CRATE/MOD/FN`) before the whole crate does.
+- **A slice of a file may pass while the fn alone runs out** (`home_short::lemma_flies_way`, 143%). Run each heavy fn by itself (`dev.sh CRATE/MOD/FN`) before the whole crate does.
 - **`hide` only what the module reaches**: of a fn it does not, dev.sh leaves the line out and says so, and the whole crate crashes on it ("undeclared variable fuel%").
 - **A slice does not check the callers of a lemma whose `requires` changed.** `grep` them and put their files into the slice.
-- **A lemma that finds a fact and then carries it over a step: two lemmas.** The second one is pure, with the first one's `ensures` as opaque names in its `requires` (`lemma_carried_way`).
+- **A lemma that finds a fact and then carries it over a step: two lemmas.** The second one is pure, with the first one's `ensures` as opaque names in its `requires`.

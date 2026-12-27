@@ -563,6 +563,43 @@ proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
     fs[i]
 }
 
+/// A frame kept whose descriptor has the byte carries it.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_carries(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, id: u64, o: nat)
+    requires
+        crate::home_held::kept_in(h, a, g),
+        has_byte(g, id, o),
+    ensures
+        carried_by(h, a, |y: Fr| covers(y, id, o)),
+{
+    hide(frames_out);
+    hide(missing);
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(fo[i]));
+}
+
+/// The frame that flies is one that the acts keep.
+#[verifier::spinoff_prover]
+proof fn lemma_flies_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat) -> (g: RecFrame)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        flies(run[k].slots[c].q.h3s.conn, id, o),
+    ensures
+        has_byte(g, id, o),
+        crate::home_held::kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    let g = choose|g: RecFrame| #[trigger] has_byte(g, id, o) && carry(r.now_state(), Claim::Is(g));
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    lemma_carry_kept(h, cfg, ls[j], whole_of(run, units, k)[j], r, run[k].slots[c].addrs, x, g);
+    g
+}
+
 /// What flies is on its way.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
@@ -575,34 +612,12 @@ pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         on_way(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
 {
     hide(server_ok_run);
-    let j = led_of(run, units, k).0.who[c];
-    let a = whole_of(run, units, k)[j];
-    let r = run[k].slots[c].q.h3s.conn.ld;
-    let g = choose|g: RecFrame| #[trigger] has_byte(g, id, o) && carry(r.now_state(), Claim::Is(g));
-    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    lemma_carry_kept(h, cfg, ls[j], a, r, run[k].slots[c].addrs, x, g);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let g = lemma_flies_kept(h, cfg, ls, run, units, k, c, x, id, o);
+    lemma_kept_carries(h, a, g, id, o);
     if byte_reached(h, a, id, o) {
         lemma_unreached(h, cfg, ls, run, units, k, c, x, id, o);
     }
-    lemma_carried_way(h, a, g, id, o);
-}
-
-/// A frame with the byte flies, and none that had it was acknowledged.
-#[verifier::spinoff_prover]
-proof fn lemma_carried_way(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, id: u64, o: nat)
-    requires
-        carried_by(h, a, |y: Fr| desc_spec(y.f) == Some(g)),
-        has_byte(g, id, o),
-        !byte_reached(h, a, id, o),
-    ensures
-        on_way(h, a, id, o),
-{
-    hide(byte_reached);
-    let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
-    let p = |y: Fr| covers(y, id, o);
-    assert(p(fo[i]));
 }
 
 /// The short pieces are frames sent, in their order.
