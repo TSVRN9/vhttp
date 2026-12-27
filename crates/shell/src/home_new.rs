@@ -361,7 +361,7 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
         known(h, cfg, m, q),
         q.h3s.conn.v_phase_spec() is Open,
         forall|id: u64| id % 4 == 0 && #[trigger] m.out.contains_key(id) ==> l.out.contains_key(id) && l.out[id] == m.out[id],
-        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].len() <= l.out[3].len(),
+        m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].is_prefix_of(l.out[3]),
     ensures
         wrote_as(q, l),
 {
@@ -515,6 +515,17 @@ proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
     lemma_counts(h, cfg, ls, run, units, k, c, x, id);
     lemma_unfunded(h, cfg, l, a, v, id);
+    lemma_busy_unsent(h, cfg, l, a, id);
+}
+
+proof fn lemma_busy_unsent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        l.out.contains_key(id),
+        high(frames_out(h, a), id) < l.out[id].len(),
+        unfunded(h, cfg, l, a, id),
+    ensures
+        busy(h, cfg, l, a, id),
+{
 }
 
 /// What the history says of the credit is what quic does.

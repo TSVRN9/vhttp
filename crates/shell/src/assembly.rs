@@ -66,7 +66,6 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     &&& packets_opened(h, cfg, y.ls, ls)
     &&& errors_answered(h, cfg, y.ls, ls)
     &&& resets_answered(h, cfg, y.ls, ls)
-    &&& given_answered(h, cfg, ls)
 }
 
 /// Every act of every life is allowed after those before it (`act_ok`).
@@ -124,27 +123,20 @@ pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls:
 pub open spec fn met_as_asked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     &&& version_told(h, cfg, ls, at)
     &&& reset_sent(h, cfg, ls, at)
-    &&& opens_conn(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> client_met(h, cfg, ls, at)
+    &&& opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> client_met(h, cfg, ls, at)
 }
 
 /// The Version Negotiation packet (RFC 9000 §6.1).
 pub open spec fn version_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    names_none(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
+    names_none(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
         + 1] matches Ev::Sent { to, bytes, .. } && to == ev_peer(h[at]) && bytes == v))
 }
 
 /// The Stateless Reset (RFC 9000 §10.3).
 pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     rfc_reset_dcid(ev_data(h[at])) matches Some(c) ==> ((forall|j: int| #![trigger ls[j]]
-        alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_token(h, ls, at) ==> at + 1
+        alive(h, ls, at).contains(j) ==> !ours(h, ls[j], acts_before(ls[j], at), c) && !issued_id(h, ls[j], c)) && !ends_in_given(h, cfg, ls, at) ==> at + 1
         < h.len() && h[at + 1] is Sent && stateless_reset(h, cfg, ls, at + 1))
-}
-
-/// So also of a datagram that ends in a reset token which the client of a connection that was over gave (`ends_in_given`), and which is none in
-/// use (`ends_in_token`): of every other it is proved (`answered_ok`, `begun_ok`; row e4-token-retired).
-#[verifier::opaque]
-pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int| came_well(h, ls, at) && #[trigger] ends_in_given(h, cfg, ls, at) && !ends_in_token(h, ls, at) ==> met_as_asked(h, cfg, ls, at)
 }
 
 // =====================================================================================================================
@@ -154,7 +146,7 @@ pub open spec fn given_answered(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
 #[verifier::spinoff_prover]
 proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        answered_ok(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at),
+        answered_ok(h, cfg, ls, at),
     ensures
         version_told(h, cfg, ls, at),
 {
@@ -164,7 +156,7 @@ proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 #[verifier::spinoff_prover]
 proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        answered_ok(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at),
+        answered_ok(h, cfg, ls, at),
     ensures
         reset_sent(h, cfg, ls, at),
 {
@@ -174,19 +166,14 @@ proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 #[verifier::spinoff_prover]
 proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        given_answered(h, cfg, ls),
         answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
-        came_well(h, ls, at),
+        !unlucky_turn(h, ls, at),
     ensures
         met_as_asked(h, cfg, ls, at),
 {
-    if ends_in_given(h, cfg, ls, at) {
-        reveal(given_answered);
-    } else {
-        lemma_met_version(h, cfg, ls, at);
-        lemma_met_reset(h, cfg, ls, at);
-        reveal(begun_ok);
-    }
+    lemma_met_version(h, cfg, ls, at);
+    lemma_met_reset(h, cfg, ls, at);
+    reveal(begun_ok);
 }
 
 /// `reset_seen`, of every datagram.
@@ -428,7 +415,6 @@ proof fn lemma_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
         packets_all(h, cfg, ls),
         errors_all(h, cfg, ls),
         resets_all(h, cfg, ls),
-        given_answered(h, cfg, ls),
         0 <= at < h.len(),
         h[at] is Recv,
     ensures
@@ -454,7 +440,6 @@ proof fn lemma_all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         packets_all(h, cfg, ls),
         errors_all(h, cfg, ls),
         resets_all(h, cfg, ls),
-        given_answered(h, cfg, ls),
     ensures
         all_received(h, cfg, ls),
 {
@@ -810,7 +795,6 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     reveal(packets_opened);
     reveal(errors_answered);
     reveal(resets_answered);
-    reveal(given_answered);
 }
 
 /// What `mastered` is for: when nothing is left unproved, the statement.
