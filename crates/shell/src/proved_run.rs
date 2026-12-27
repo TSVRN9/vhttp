@@ -587,6 +587,7 @@ proof fn lemma_over_by(x: SpecConn, y: SpecConn, p: PathId)
 pub proof fn lemma_waits_over(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, f: Fed)
     requires
         unit_ok(old, u, new),
+        slots_on_paths(old),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         u matches Unit::Transmit { slot, .. } ==> slot != c,
         fed_told(h, f),
@@ -644,6 +645,7 @@ pub proof fn lemma_waits_over(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
 proof fn lemma_unexpired(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
+        slots_on_paths(old),
         !(u is Timer),
         u matches Unit::Transmit { slot, .. } ==> slot != c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -660,6 +662,9 @@ proof fn lemma_unexpired(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         crate::home_unit::lemma_pumped_is(old, u, new);
         let (e, ev, prog) = pumped(old, u, new);
         if e == c {
+            assert(quictls::api_spec::qs_view::stash_on_path(a.q)) by {
+                reveal(slots_on_paths);
+            }
             lemma_feds_pump(a.q, u->Pump_now, u->Pump_rnd, b.q, ev, prog);
         } else {
             crate::amps::lemma_same_still(old, new, c);
