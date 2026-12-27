@@ -209,3 +209,9 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+
+## A clause about where, not what
+
+`master::stays_home` (every datagram of a life leaves from the address of its first act) in the order that worked: the exec check in the one fn that finds a path; the step relation (`path_of`, `shut_out`); the slot invariant (`addrs_apart`);
+then the lives, by induction over the run in a module of its own (`stays.rs`), the blindness lemma, the lift, one conjunct of `accounts_proved`. The progress clause must give way at the same place (`takes_from`), or the server owes an answer it may not send;
+and the critic lemmas that build an address from nothing then need it to share `local`. An exception that says "we never .." is such a clause not yet written: cite the lemma or prove one.
