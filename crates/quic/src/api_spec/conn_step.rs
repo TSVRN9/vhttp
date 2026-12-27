@@ -597,6 +597,8 @@ pub open spec fn conn_step_on_datagram(
     &&& crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))
     &&& crate::rfc_conn::conn_ends_last(old, new)
     &&& crate::rfc_conn::conn_closed_why(old, new, path, datagram_len, now, packets, error)
+    // A connection that stays open has recorded no close.
+    &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }

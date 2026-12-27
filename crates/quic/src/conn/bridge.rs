@@ -2205,6 +2205,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         crate::rfc_conn::conn_ends_last(old.view_spec(), new.view_spec()),
         crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
+        new.phase_spec() is Open ==> new.close_spec() is None,
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
 {
@@ -2222,6 +2223,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_crypto_came();
     lemma_bridge_dgram_in();
     lemma_bridge_dgram_took();
+    lemma_bridge_close_spec();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.
