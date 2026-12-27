@@ -395,7 +395,7 @@ proof fn lemma_said_reset(p: Option<SpecQuicServer>, q: SpecQuicServer, a: Seq<A
 
 /// What life `j` said at the unit's end, after the acts it had.
 #[verifier::spinoff_prover]
-proof fn lemma_said_of(old: SpecServer, new: SpecServer, m: World, j: int)
+pub proof fn lemma_said_of(old: SpecServer, new: SpecServer, m: World, j: int)
     requires
         0 <= j < m.ls.len(),
     ensures
