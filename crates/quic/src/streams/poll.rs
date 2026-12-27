@@ -1793,6 +1793,31 @@ fn poll_chunk_b(
     }
 }
 
+/// Three passes that sent nothing with room for it (`sa` after the second, `sf` after the third): each left the state as it
+/// found it, and found nothing owed.
+#[verifier::spinoff_prover]
+proof fn lemma_none_due(s0: Streams, sa: Streams, sf: Streams)
+    requires
+        s0.wf(),
+        sa.wf(),
+        s0.conn_recv.pending_spec() is None,
+        s0.ids.pending_max_streams_spec(true) is None,
+        s0.ids.pending_max_streams_spec(false) is None,
+        forall|x: u64| !(#[trigger] avl::has_key(s0.entries.ix_set_of(0), x)),
+        forall|x: u64| !(#[trigger] avl::has_key(s0.entries.ix_set_of(1), x)),
+        new_goes(sa) ==> forall|x: u64| !(#[trigger] avl::has_key(sa.entries.ix_set_of(2), x)),
+        sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send,
+        sf.entries@ == s0.entries@ && sf.conn_send == s0.conn_send && sf.ids == s0.ids && sf.conn_recv == s0.conn_recv,
+    ensures
+        !sf.tx_due(),
+{
+    lemma_set_empty(s0, 0);
+    lemma_set_empty(s0, 1);
+    if new_goes(s0) {
+        lemma_set_empty(sa, 2);
+    }
+}
+
 /// `poll_frames_b`'s contract, from what its three passes did (`sf`): only the cursor moves after them.
 #[verifier::spinoff_prover]
 proof fn lemma_poll_end(s0: Streams, sf: Streams, s1: Streams, budget: usize, pre: Seq<Frame>, out: Seq<Frame>)
@@ -1899,18 +1924,8 @@ impl Streams {
             lemma_poll_post(s0, *self, pre, b, out@, room);
             assert(pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() ==> !self.tx_due()) by {
                 if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
-                    // Nothing sent: each step left the state as it found it, and found nothing owed.
                     assert(sm == s0);
-                    assert(s0.conn_recv.pending_spec() is None);
-                    lemma_set_empty(s0, 0);
-                    lemma_set_empty(s0, 1);
-                    assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
-                    if new_goes(s0) {
-                        lemma_set_empty(sa, 2);
-                    }
-                    assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
-                        && self.conn_recv == s0.conn_recv);
-                    assert(!self.tx_due());
+                    lemma_none_due(s0, sa, *self);
                 }
             }
         }
