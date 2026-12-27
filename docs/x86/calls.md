@@ -272,6 +272,16 @@ or because no value is left between the bounds they give (`tv_few`).
 | a table is read as one load only where a MIR body that runs there reads an array at an index; the compiler's own table for a `match`, or for its jumps, is taken apart value by value | `ef_tabled::has_rows`, `ef_walk::walk_on` |
 | `x + p < x + w` where a fact has `p < w` and neither sum goes round: an array `i + n + 1` long, written at `i + j` for `j < n + 1` | `tv_beside::beside` |
 | `x` is between `c + l` and `c + h` where a fact has `x - w` as `c` and others bound `w`: what a loop that is at its end knows of its count | `tv_beside::onward`, `tv_term::range` |
+| `w + (u - w)` is `u`, anywhere in two sums | `tv_rule_gone::gone` |
+| `y - j` is below `y` where some `v < y` is `y - m` for an `m` not below `j`: a counter near its bound | `tv_beside::behind` |
+| two terms are equal where neither is below the other: the machine tests with `jb` and MIR with `<`, one after the other | `tv_lin::says_eq` |
+| a load or a store at an address that only the facts simplify: as it stands first, and then as `simp` makes it | `tv_step_rg::by_facts`, `tv_step_wr::wr_by_facts` |
+| two pairs compared in one, `(x ^ y) \| (z ^ w) == 0`, where MIR compares one and then the other | `tv_naught::naught` |
+| a comparison of a byte with one of MIR's constant, which the machine has as a number in its code: the constant's load is that number | `ef_told_rom::rom_told` |
+| what a function returns comes out of a table that LLVM made of a `match`: where the facts leave only entries of one number, the load is that number | `ef_told_row::row_told` |
+| a node that no machine state has: a choice by a condition of which each side says so, or an `\|` that is 1 and has neither side | `ef_void_by::void_by` |
+| the bytes of `8 * len`, which MIR shifts down, are bytes of `len`, which the machine takes from there; a narrow half shifted down is the word | `tv_rule_shl::shl` |
+| `t = x + y`: `t < x` and `t < y` are one question | `tv_over::over` |
 | what the machine is to write next, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::placed` |
 | an object that nothing has been written to and nothing points to stays MIR's own before a call: its place may be lent to a later one for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |

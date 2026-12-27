@@ -157,16 +157,23 @@ contract. The list is that of `docs/x86/inventory.md` §6.
 | `_Unwind_*`, `dl_iterate_phdr` | gone with `panic = "abort"` |
 | `dup`, `fcntl`, `lseek64`, `stat64`, `statx`, `readlink`, `realpath`, `getcwd`, `getenv`, `writev`, `__xpg_strerror_r` | gone with std's files, environment and backtraces |
 
-## Where the work stands (2026-12-26)
+## Where the work stands (2026-12-27)
 
-504 of the 877 functions are walked, 426 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
+522 of the 877 functions are walked, 437 with all that they call (`ALL=1 SECS=2700` on `tests/walk.rs`; one run, all functions at once, 20 minutes). The count goes both ways between
 runs: a function is lost where a cut that one more caller proposed says less than before. Runs that can be compared: 276 and 193, 277 and 190, 326 and 225, 331 and 199, 355 and 256, 377 and 273 (commit 174fce134), 413 and 274 (1a4aa0ce4, a new build of the file),
 427 and 338, 444 and 367 (890684fe4), 456 and 377 (a8871a23d), 460 and 384 (704044b22), 461 and 380 (f07beed56), 475 and 399 (b85092e49), 480 and 402 (db049d7c0), 485 and 405 (3046521c7), 491 and 411 (65b509c88), 493 and 413 (17ae47d0e), 493 and 412 (bbeff25bc), 498 and 418 (1a0b61185), 505 and 426, 509 and 430 (before `ef_long` and the indexed arrays), 504 and 427 (5c99724b9, with them: five functions lost to the time bound of a round and to callees that asked for the place of a local; the commit after it repairs the latter), 507 and 428 (6d6b8cfb4), 489 and 400 (7709e1646: pushed before its survey had run; its rule for tables also took the compiler's jump tables, and one for masks took differences), 504 and 426 (the commit after it), 499 and 419 (b50c5e791, whose last changes had no survey: `slim` left out facts that others imply, which the rules need by their own words, and cuts bounded every variable where only arguments were meant; the next commit undoes both).
 
 `RawVecInner::finish_grow` of the executable's own crate had `GlobalAlloc::realloc`'s default body inlined, so the machine called alloc, memcpy and dealloc where MIR has one step. `tools/ct-driver` keeps the allocator's
 entry points from being inlined there now (`alias.rs`).
 
+Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437: facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
+a function that is lost where such ways had one cut is tried again with a cut for each).
+
 Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.
+
+Open: a constant of MIR's that is not in the file, because LLVM has all its bytes as numbers in the code (129 of the 388), has no address, so a pointer to it is `CK::Any` and MIR cannot read through it.
+`oid_code_b` and `oid_code_b2` go through such strings in a loop. It takes a chunk that names the constant and an offset, whose reads give the numbers that the dump has; `ef_reads::placed` knows today only of the
+constants with a copy that they are frozen.
 
 Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
 

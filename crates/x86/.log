@@ -1,0 +1,235 @@
+warning: use of deprecated method `vstd::set::Set::<A>::finite`: Every Set is always finite, so this is always true.
+  --> crates/ctmir/src/e9_run.rs:66:16
+   |
+66 |             vs.finite(), order@.len() == vs.len(), forall|k: int| #[trigger] vs.contains(k) <==> (0 <= k < n && vis@[k]),
+   |                ^^^^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated method `vstd::set::Set::<A>::finite`: Every Set is always finite, so this is always true.
+  --> crates/ctmir/src/e9_run.rs:86:20
+   |
+86 |                 vs.finite(), order@.len() == vs.len(), forall|k: int| #[trigger] vs.contains(k) <==> (0 <= k < n && vis@[k]),
+   |                    ^^^^^^
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+  --> crates/ctmir/src/sem_eff_ready.rs:74:5
+   |
+74 |     assert forall|k: int| 0 <= k < g.len() implies ((#[trigger] g[k]).live ==> room(Mem { objs: g.update(k, Obj { live: false, ..g[k...
+   |     ^^^^^^
+   |
+   = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+   = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+  --> crates/ctmir/src/sem_eff_agree_b.rs:68:9
+   |
+68 | ...   assert forall|i: int| 0 <= i < a.drop_first().len() implies ((#[trigger] a.drop_first()[i]) is By ==> c.drop_first()[i] is By ...
+   |       ^^^^^^
+   |
+   = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+   = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/ctmir/src/sem_eff_agree_r.rs:242:5
+    |
+242 |     assert forall|i: int| 0 <= i < n implies (#[trigger] w2[i] ==> w[i] && (p2[i] is Un || p2[i] == p[i])) by {
+    |     ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/ctmir/src/sem_eff_agree_p.rs:244:42
+    |
+244 | ...   assert(cov(p, a, p, c)) by { assert forall|i: int| 0 <= i < z implies (#[trigger] c[i] ==> a[i]) by { assert(w2[o + i] ==> w1...
+    |                                    ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/ctmir/src/sem_eff_agree_p.rs:256:5
+    |
+256 |     assert forall|i: int| 0 <= i < n implies (#[trigger] wpart(w2, off, n)[i] ==> wpart(w1, off, n)[i] || co - off <= i < co - off ...
+    |     ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/ctmir/src/sem_eff_agree_w.rs:273:5
+    |
+273 |     assert forall|i: int| 0 <= i < w1(r.id).len() implies (#[trigger] w2(r.id)[i] ==> w1(r.id)[i] || r.off <= i < r.off + size0(m, ...
+    |     ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: `ctmir` (lib) generated 8 warnings
+    Checking x86 v0.1.0 (/home/user/vhttp/crates/x86)
+warning: field `dst` has inconsistent type or visibility in different variants
+         ->dst syntax will not be available for this field
+         use #[allow(inconsistent_fields)] on the struct to silence the warnign
+   --> crates/x86/src/isa.rs:88:1
+    |
+ 88 | / #[derive(PartialEq, Eq, Clone, Copy)]
+ 89 | | pub enum Instr {
+ 90 | |     Alu { op: Alu, w: Width, dst: Opnd, src: Opnd },
+ 91 | |     Mov { w: Width, dst: Opnd, src: Opnd },
+...   |
+133 | |     Atomic { op: LockOp, w: Width, dst: Mem, src: Opnd },
+134 | | }
+    | |_^
+
+warning: field `op` has inconsistent type or visibility in different variants
+         ->op syntax will not be available for this field
+         use #[allow(inconsistent_fields)] on the struct to silence the warnign
+   --> crates/x86/src/isa.rs:88:1
+    |
+ 88 | / #[derive(PartialEq, Eq, Clone, Copy)]
+ 89 | | pub enum Instr {
+ 90 | |     Alu { op: Alu, w: Width, dst: Opnd, src: Opnd },
+ 91 | |     Mov { w: Width, dst: Opnd, src: Opnd },
+...   |
+133 | |     Atomic { op: LockOp, w: Width, dst: Mem, src: Opnd },
+134 | | }
+    | |_^
+
+warning: field `src` has inconsistent type or visibility in different variants
+         ->src syntax will not be available for this field
+         use #[allow(inconsistent_fields)] on the struct to silence the warnign
+   --> crates/x86/src/isa.rs:88:1
+    |
+ 88 | / #[derive(PartialEq, Eq, Clone, Copy)]
+ 89 | | pub enum Instr {
+ 90 | |     Alu { op: Alu, w: Width, dst: Opnd, src: Opnd },
+ 91 | |     Mov { w: Width, dst: Opnd, src: Opnd },
+...   |
+133 | |     Atomic { op: LockOp, w: Width, dst: Mem, src: Opnd },
+134 | | }
+    | |_^
+
+warning: field `t` has inconsistent type or visibility in different variants
+         ->t syntax will not be available for this field
+         use #[allow(inconsistent_fields)] on the struct to silence the warnign
+   --> crates/x86/src/isa.rs:88:1
+    |
+ 88 | / #[derive(PartialEq, Eq, Clone, Copy)]
+ 89 | | pub enum Instr {
+ 90 | |     Alu { op: Alu, w: Width, dst: Opnd, src: Opnd },
+ 91 | |     Mov { w: Width, dst: Opnd, src: Opnd },
+...   |
+133 | |     Atomic { op: LockOp, w: Width, dst: Mem, src: Opnd },
+134 | | }
+    | |_^
+
+warning: field `imm` has inconsistent type or visibility in different variants
+         ->imm syntax will not be available for this field
+         use #[allow(inconsistent_fields)] on the struct to silence the warnign
+   --> crates/x86/src/isa.rs:88:1
+    |
+ 88 | / #[derive(PartialEq, Eq, Clone, Copy)]
+ 89 | | pub enum Instr {
+ 90 | |     Alu { op: Alu, w: Width, dst: Opnd, src: Opnd },
+ 91 | |     Mov { w: Width, dst: Opnd, src: Opnd },
+...   |
+133 | |     Atomic { op: LockOp, w: Width, dst: Mem, src: Opnd },
+134 | | }
+    | |_^
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_own.rs:265:5
+    |
+265 |     assert forall|i: int| 0 <= i < bs.len() implies ((#[trigger] (g1.f)(0 + i)) is Some ==> (g1.f)(0 + i) == (g0.f)(d + i)) by { as...
+    |     ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_own.rs:279:9
+    |
+279 | ...   assert forall|i: int| 0 <= i < cs.len() implies ((#[trigger] cs[i]).k is Word || cs[i].k is Own ==> cs[i].n == 8) by { if i >...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_told.rs:100:9
+    |
+100 | ...   assert forall|i: int| 0 <= i < e.len() implies ((#[trigger] (g.f)(o + n + i)) is Some ==> has_prov(e[i])) by { assert((g.f)(o...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_told.rs:133:17
+    |
+133 | ...   assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] (mask(b, h, d, spots_of(q, st.obs@)).f)(0 + i)) is Some ==> has_p...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_val.rs:230:9
+    |
+230 | ...   assert forall|i: int| 0 <= i < cs.len() - 1 implies ((#[trigger] cs.drop_first()[i]).k is Word || cs.drop_first()[i].k is Own...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_val.rs:248:9
+    |
+248 | ...   assert forall|i: int| 0 <= i < bs.len() - n implies ((#[trigger] (g2.f)(o2 + n + i)) is Some ==> (g2.f)(o2 + n + i) == (g.f)(...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_end.rs:115:9
+    |
+115 | ...   assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.o...
+    |       ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/ef_end.rs:132:5
+    |
+132 |     assert forall|i: int| 0 <= i < z.obs@.len() implies ((#[trigger] z.obs@[i]).live ==> st.obs@[i].live && z.obs@[i].cs@ == st.obs...
+    |     ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/tv_case.rs:646:9
+    |
+646 |         assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f1) <== facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) == 1 by {}
+    |         ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: using ==> in `assert forall` does not currently assume the antecedent in the body; consider using `implies` instead of `==>`
+   --> crates/x86/src/tv_rule_div.rs:197:13
+    |
+197 |     proof { assert forall|u: u64| c != 0 ==> #[trigger] op_val(Op::Div, u, c) == u as int / c as int by { lemma_div_val(u, c); } }
+    |             ^^^^^^
+    |
+    = help: to suppress this warning, use `#[verifier::allow(assert_forall_implication)]` on the surrounding function, datatype, or module or `#![verifier::allow(assert_forall_implication)]` in the module or crate
+    = help: If you didn't mean to assume the antecedent, we're very curious to hear why! To tell us, please open an issue on the Verus issue tracker on github with the title `Don't always make assert forall assume the antecedent`. If no one opens such an issue, we'll soon change the behavior of Verus to always assume the antecedent of the outermost implication
+
+warning: `x86` (lib) generated 15 warnings
+error: could not compile `x86` (lib); 15 warnings emitted
+
+Caused by:
+  process didn't exit successfully: `/root/.local/opt/verus/0.2026.10.04.426d8b0/verus-x86-linux/verus /root/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/rustc --crate-name x86 --edition=2021 crates/x86/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs --check-cfg 'cfg(verus_only)' --check-cfg 'cfg(verus_keep_ghost)' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f9e1ddb6ff9b9645 -C extra-filename=-c15b4cdb49c54a8f --out-dir /home/user/vhttp/target/verus-partial/debug/deps -C incremental=/home/user/vhttp/target/verus-partial/debug/incremental -L dependency=/home/user/vhttp/target/verus-partial/debug/deps --extern ctcore=/home/user/vhttp/target/verus-partial/debug/deps/libctcore-d461c3082f84e85d.rmeta --extern ctmir=/home/user/vhttp/target/verus-partial/debug/deps/libctmir-5e0a5dd8b6038a8d.rmeta --extern heap=/home/user/vhttp/target/verus-partial/debug/deps/libheap-7aed43b1f855e9c6.rmeta --extern vstd=/home/user/vhttp/target/verus-partial/debug/deps/libvstd-8c4d8ba33f7ad30d.rmeta -Z checksum-hash-algorithm=blake3` (signal: 9, SIGKILL: kill)

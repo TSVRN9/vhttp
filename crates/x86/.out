@@ -1,0 +1,6 @@
+exit 101
+error: could not compile `x86` (lib); 15 warnings emitted
+
+Caused by:
+  process didn't exit successfully: `/root/.local/opt/verus/0.2026.10.04.426d8b0/verus-x86-linux/verus /root/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/rustc --crate-name x86 --edition=2021 crates/x86/src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata -C embed-bitcode=no -C debuginfo=2 --warn=unexpected_cfgs --check-cfg 'cfg(verus_only)' --check-cfg 'cfg(verus_keep_ghost)' --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=f9e1ddb6ff9b9645 -C extra-filename=-c15b4cdb49c54a8f --out-dir /home/user/vhttp/target/verus-partial/debug/deps -C incremental=/home/user/vhttp/target/verus-partial/debug/incremental -L dependency=/home/user/vhttp/target/verus-partial/debug/deps --extern ctcore=/home/user/vhttp/target/verus-partial/debug/deps/libctcore-d461c3082f84e85d.rmeta --extern ctmir=/home/user/vhttp/target/verus-partial/debug/deps/libctmir-5e0a5dd8b6038a8d.rmeta --extern heap=/home/user/vhttp/target/verus-partial/debug/deps/libheap-7aed43b1f855e9c6.rmeta --extern vstd=/home/user/vhttp/target/verus-partial/debug/deps/libvstd-8c4d8ba33f7ad30d.rmeta -Z checksum-hash-algorithm=blake3` (signal: 9, SIGKILL: kill)
+nojson substring not found

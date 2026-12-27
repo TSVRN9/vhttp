@@ -231,11 +231,28 @@ pub open spec fn memo_ok(ns: Seq<Node>, facts: Seq<Fact>, c: Seq<(usize, usize)>
         && forall|q: Rho| facts_ok(ns, q, facts) ==> #[trigger] val(ns, q, c[k].1) == val(ns, q, c[k].0)
 }
 
+/// How many nodes the term has as a tree, counted down from `left`; 0 if there are more.
+fn count(a: &Arena, i: usize, left: u16) -> (r: u16)
+    requires a.wf(), a.has(i),
+    ensures r <= left,
+    decreases i,
+{
+    if left == 0 { return 0; }
+    proof { assert(node_ok(a.ns@[i as int], i as int)); }
+    let left = left - 1;
+    match a.ns[i] {
+        Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => { let l = count(a, x, left); count(a, y, l) },
+        Node::Low(_, x) | Node::Load(_, x) => count(a, x, left),
+        _ => left,
+    }
+}
+
 /// How long the table is for the term `i`, whose parts all have smaller ids: most terms are small, and to fill a table takes longer than to simplify them.
-fn memo_len(i: usize) -> (r: usize)
+fn memo_len(a: &Arena, i: usize) -> (r: usize)
+    requires a.wf(), a.has(i),
     ensures r > 0,
 {
-    if i < 256 { 256 } else if i < 1024 { 1024 } else { 4096 }
+    if count(a, i, 48) > 0 { 64 } else if i < 256 { 256 } else if i < 1024 { 1024 } else { 4096 }
 }
 
 proof fn lemma_memo_ext(a0: Arena, a1: Arena, facts: Seq<Fact>, c: Seq<(usize, usize)>)
@@ -263,7 +280,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
     proof { lemma_ext(*a, *a); }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
     if matches!(a.ns[i], Node::Const(_) | Node::Var(_) | Node::Can(_, _, _) | Node::Live(_, _)) { return i; }
-    let n = memo_len(i);
+    let n = memo_len(a, i);
     let mut c: Vec<(usize, usize)> = Vec::with_capacity(n);
     while c.len() < n
         invariant c.len() <= n, forall|k: int| 0 <= k < c.len() ==> (#[trigger] c@[k]).0 == usize::MAX,

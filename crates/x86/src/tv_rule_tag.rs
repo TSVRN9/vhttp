@@ -103,14 +103,20 @@ pub fn tag(a: &mut Arena, i: usize) -> (r: usize)
     match asks(a, i, w, u, k) { Some(r) => r, None => i }
 }
 
-/// The rules of `tv_rule_brw`, of this file, of `tv_rule_swap` and of `tv_rule_pick`, one after the other.
+/// The rules of `tv_rule_gone`, of `tv_rule_shl`, of `tv_rule_brw`, of this file, of `tv_rule_swap` and of `tv_rule_pick`, one after the other.
 pub fn more(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(i), facts_in(old(a).ns@, fs@),
     ensures grew(*old(a), *final(a), r), forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, r) == val(old(a).ns@, q, i),
 {
     let ghost a0 = *a;
-    let r = crate::tv_rule_brw::borrow(a, i);
+    let i1 = crate::tv_rule_gone::gone(a, i);
+    let ghost c0 = *a;
+    let i0 = crate::tv_rule_shl::shl(a, i1);
+    let ghost b0 = *a;
+    proof { lemma_ext_trans(a0, c0, b0); assert forall|q: Rho| #[trigger] val(b0.ns@, q, i0) == val(a0.ns@, q, i) by { let _ = val(c0.ns@, q, i1); } }
+    let r = crate::tv_rule_brw::borrow(a, i0);
     let ghost a1 = *a;
+    proof { lemma_ext_trans(a0, b0, a1); assert forall|q: Rho| #[trigger] val(a1.ns@, q, r) == val(a0.ns@, q, i) by { let _ = val(b0.ns@, q, i0); } }
     let s = tag(a, r);
     let ghost a2 = *a;
     let t = crate::tv_rule_swap::swap(a, s);

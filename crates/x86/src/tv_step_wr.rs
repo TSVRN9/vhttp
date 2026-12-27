@@ -239,6 +239,29 @@ pub proof fn lemma_put_miss(m: Map<u64, u8>, a: u64, n: nat, v: nat, x: u64)
     }
 }
 
+/// The address if the store is allowed, else what the facts make of it, if it is allowed there (`tv_step_rg::by_facts`).
+fn wr_by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> {
+            &&& final(a).has(t)
+            &&& forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, t) == val(old(a).ns@, q, ad)
+            &&& forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(final(a).ns@, q, t)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(final(a).ns@, q, fs@) ==> in_x(q, q.gs, s0, val(final(a).ns@, q, t), n)
+        },
+{
+    hide(pin);
+    hide(in_x);
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    if may_wr(a, gs, fs, ad, n) { return Some(ad); }
+    let t = crate::tv_mx::simp(a, fs, ad, 16);
+    proof { lemma_ext(a0, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+    if t == ad || !may_wr(a, gs, fs, t, n) { return None; }
+    Some(t)
+}
+
 /// Store the `n` low bytes of `v` at the operand, in an exclusive region: the address's term.
 #[verifier::spinoff_prover]
 pub fn sym_rg_write(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, mm: Mem, w: Width, v: usize) -> (r: Option<usize>)
@@ -262,8 +285,11 @@ pub fn sym_rg_write(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &m
     let ghost m0 = *m;
     let ad = sym_ea(a, stk, m, mm);
     let n = wn_x(w);
-    proof { lemma_rel_ext(a0, *a, stk, m0); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); lemma_ext(a0, *a); }
-    if !may_wr(a, gs, fs, ad, n) { return None; }
+    let ghost (a1, ad0) = (*a, ad);
+    proof { lemma_ext(a0, a1); crate::tv_cut::lemma_facts_ext(a0, a1, fs@); }
+    let ad = wr_by_facts(a, gs, fs, ad, n);
+    proof { lemma_ext(a1, *a); lemma_ext_trans(a0, a1, *a); lemma_rel_ext(a0, *a, stk, m0); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); lemma_ext(a0, *a); }
+    let ad = ad?;
     let wr = Wr { at: ad, n, t: v };
     m.log.push(wr);
     proof {
@@ -280,6 +306,8 @@ pub fn sym_rg_write(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &m
             }) by {
             assert(rel(a.ns@, q, lay, s0, m0, stk, s));
             assert(pin(q, lay, s0));
+            assert(val(a1.ns@, q, ad0) == ea(s, mm, next));
+            assert(facts_ok(a1.ns@, q, fs@));
             assert(val(a.ns@, q, ad) == ea(s, mm, next));
             assert(val(a.ns@, q, v) == val(a0.ns@, q, v));
             assert(facts_ok(a.ns@, q, fs@));

@@ -772,6 +772,36 @@ fn sym_addr(a: &mut Arena, stk: u64, m: &MS, mm: Mem, to: u64) -> (t: usize)
     t
 }
 
+/// The address if the access is allowed, else what the facts make of it, if it is allowed there: the last lap of a loop has its counter as a number, by which MIR may have named the place.
+fn by_facts(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), old(a).has(ad), facts_in(old(a).ns@, fs@), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> {
+            &&& final(a).has(t)
+            &&& forall|q: Rho| facts_ok(old(a).ns@, q, fs@) ==> #[trigger] val(final(a).ns@, q, t) == val(old(a).ns@, q, ad)
+            &&& forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(old(a).ns@, q, ad)]
+                pin(q, lay, s0) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) && mem_rel(lay, s0, s) ==> off_own(q.may, lay, s, val(old(a).ns@, q, ad), n)
+        },
+{
+    hide(mem_rel);
+    hide(off_own);
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    if in_rgs(a, gs, fs, ad, n) || crate::tv_step_tab::in_can(a, fs, ad, n) { return Some(ad); }
+    let t = crate::tv_mx::simp(a, fs, ad, 16);
+    proof { lemma_ext(a0, *a); lemma_facts_ext(a0, *a, fs@); }
+    if t == ad || !in_rgs(a, gs, fs, t, n) { return None; }
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a0.ns@, q, ad)]
+            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && mem_rel(lay, s0, s) implies off_own(q.may, lay, s, val(a0.ns@, q, ad), n) by {
+            assert(facts_ok(a.ns@, q, fs@));
+            assert(val(a.ns@, q, t) == val(a0.ns@, q, ad));
+        }
+    }
+    Some(t)
+}
+
 /// Read a word of the image or `n` bytes of a region: the value's term and the address's.
 #[verifier::spinoff_prover]
 pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, w: Width, to: u64) -> (r: Option<(usize, usize)>)
@@ -811,11 +841,13 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         }
         return Some((t, ad));
     }
-    proof { lemma_facts_ext(a1, a2, fs@); lemma_ext(a1, a2); }
-    if !in_rgs(a, gs, fs, ad, n) && !crate::tv_step_tab::in_can(a, fs, ad, n) {
-        proof { lemma_ext_trans(a0, a1, a2); }
-        return None;
-    }
+    let ghost ad0 = ad;
+    proof { lemma_facts_ext(a1, a2, fs@); lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+    let ad = by_facts(a, gs, fs, ad, n);
+    let ghost ab = a2;
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a1, ab, a2); lemma_ext(a1, a2); lemma_facts_ext(a1, a2, fs@); lemma_ext_trans(a0, a1, a2); }
+    let ad = ad?;
     proof {
         lemma_ext(a0, a1);
         lemma_lmem_ext(a0, a1, rho0(), m.log@);
@@ -837,10 +869,12 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
                 read_opnd(s, Opnd::Mem(mm), w, next) == Some((val(a.ns@, q, t), seq![Leak::Rd(val(a.ns@, q, ad), width_bytes(w))])) by {
             lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
             assert(pin(q, lay, s0)) by { reveal(mrel); }
-            let v = val(a1.ns@, q, ad);
+            let v = val(a1.ns@, q, ad0);
             assert(v == ea(s, mm, next));
-            assert(facts_ok(a1.ns@, q, fs@) && facts_ok(a2.ns@, q, fs@));
+            assert(facts_ok(a1.ns@, q, fs@) && facts_ok(a2.ns@, q, fs@) && facts_ok(ab.ns@, q, fs@));
+            assert(val(ab.ns@, q, ad0) == v);
             assert(val(a2.ns@, q, ad) == v);
+            lemma_ext_val(a2, *a, q, ad);
             assert(off_own(q.may, lay, s, v, n));
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
             lemma_lmem_ext(a0, a1, q, m.log@);

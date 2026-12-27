@@ -196,7 +196,7 @@ fn inside(m: &ctmir::mir::MirCrate, h: &[(usize, usize)], g: &[(usize, usize)]) 
 
 /// A cut at one of the nodes `v` with the machine at one stop: one like a cut `on` that there is, else one where a loop of MIR begins, else the last, where MIR could not go on; but only
 /// where both have written the same.
-fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, early: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
+fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], on: &[(usize, &x86::ef_cut::Stop)], to: &[usize], dead: &[usize], deep: usize, gone: bool, clear: Option<usize>, early: &mut Early, flags: &mut Early) -> Result<(Option<usize>, x86::ef_cut::Stop), &'static str> {
     let same: Vec<&x86::ef_walk::Hit> = v.iter().filter(|h| { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) }).collect();
     // the bytes that have been written otherwise
     if same.is_empty() && std::env::var("DIF").is_ok() { for h in v.iter().take(4) {
@@ -350,9 +350,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         own(h, &mut y);
         let mut best: Option<(usize, usize, x86::ef_cut::Stop)> = None;
         let mut bad = None;
-        for (k, c) in &of { match join::together(c, &y, None) { Ok((c, _, n)) => if best.as_ref().is_none_or(|b| n < b.0) { best = Some((n, *k, c)); }, Err(e) => bad = Some(e) } }
+        for (k, c) in &of { match join::together(c, &y, None) { Ok((c, _, n)) => { let n = flagged(n, flags); if best.as_ref().is_none_or(|b| n < b.0) { best = Some((n, *k, c)); } }, Err(e) => bad = Some(e) } }
         match best {
-            Some((n, k, c)) if n == 0 || of.len() >= WAYS => return Ok((Some(k), c)),
+            Some((n, k, c)) if n == 0 || of.len() >= if n < join::FLAG { WAYS } else { 3 * WAYS } => return Ok((Some(k), c)),
             Some(_) => { apart.get_or_insert(y); },
             // none has this shape, as where a local has its place in the frame from the second round on
             None if of.len() < WAYS => { apart.get_or_insert(y); },
@@ -377,7 +377,13 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
     own(h, &mut y);
     Ok((None, y))
 }
-/// Whether a function's cuts are made at the first of two loops of MIR that one stop of the machine may stand for: not yet asked, to be tried when the function is lost, done.
+/// How much a join has forgotten: flags count when the function has been lost without them.
+fn flagged(n: usize, flags: &mut Early) -> usize {
+    if n < join::FLAG || *flags == Early::Taken { return n; }
+    *flags = Early::Open;
+    n % join::FLAG
+}
+/// Whether a function's cuts are made at the first of two loops of MIR that one stop of the machine may stand for: not yet asked, to be tried when the function is lost, done. The same of cuts of their own for the ways that a flag of MIR tells apart.
 #[derive(Clone, Copy, PartialEq)]
 enum Early { No, Open, Taken }
 /// Why no cut was made: at no node there have both written the same.
@@ -546,6 +552,7 @@ fn all_functions() {
     // loop heads of the machine that MIR has no place for: LLVM's loop for one large assignment or swap. Its count is a constant, so the walk goes through it lap by lap
     let mut through = vec![Vec::<u64>::new(); n];
     let mut early = vec![Early::No; n];
+    let mut flags = vec![Early::No; n];
     let (mut firm, mut seen) = (vec![false; n], vec![Vec::<(usize, args::Fits)>::new(); n]);
     // the entries whose ranges were in the way
     let mut flat = vec![false; n];
@@ -642,7 +649,7 @@ fn all_functions() {
                         if mine.is_empty() { again.push(i); continue }
                         if matches!(l.r, Rou::Exit | Rou::Sys { .. }) && std::env::var("SHOW").is_ok() { for &k in &mine { let y = &t.t.leafs[k]; eprintln!("  SYS {:x} {}: {}", h.m.pc, s.name, join::missed_leaf(&t.c, t.t.funs, y, &t.t.cuts[y.to], h)); } }
                         // with the one that has most in common with it
-                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), n)) }) };
+                        let with = |k: usize| { let y = &t.t.leafs[k]; (k, if l.r != y.r { Err("too many calls of a leaf") } else { join::together(&y.c0, &l.c0, Some([&y.y.d1, &l.y.d1])).map(|(c, d, n)| (c, d.unwrap(), flagged(n, &mut flags[f].clone()))) }) };
                         let rs: Vec<_> = std::thread::scope(|w| { let hs: Vec<_> = mine.iter().map(|&k| { let with = &with; w.spawn(move || with(k)) }).collect(); hs.into_iter().map(|h| h.join().unwrap()).collect() });
                         let (k, r) = rs.into_iter().min_by_key(|(_, r)| r.as_ref().map_or((1, 0, 0, 0), |(c, _, n)| (0, *n, c.nv, usize::MAX - c.facts.len()))).unwrap();
                         let ways = t.t.leafs.iter().filter(|y| y.c0.f == f && (y.y.c1.m.pc, y.c0.m.pc) == (l.y.c1.m.pc, l.c0.m.pc) && way(&y.c0.st) == way(&l.c0.st)).count();
@@ -813,7 +820,7 @@ fn all_functions() {
                 }
                 // why each cut that is there does not take it
                 if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { for (k, c) in &on { for h in &v { if way(&h.st) == way(&c.st) { let mut a = x86::tv_term::Arena { ns: h.a.ns.clone() }; let fs = x86::ef_lent::off_lent(vstd::prelude::Ghost::assume_new(), vstd::prelude::Ghost::assume_new(), &t.t.funs[f], &mut a, h.facts.clone(), &h.m.log); eprintln!("  NOT {pc:x} by cut {k}: {:?}", join::missed(c, &a, &fs, &h.m, &h.st, &vec![])); } } } }
-                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) == 0, clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f]) } {
+                match if lap { Err(WRITES) } else { pin(&m, &t.t.funs[f], &v, &on, &to, &walks::regs::dead(&dis(&bytes(&img, s.at, s.size), s.at), pc), if rounds { nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) } else { 0 }, nested_at(&dis(&bytes(&img, s.at, s.size), s.at), pc) == 0, clear_at(&dis(&bytes(&img, s.at, s.size), s.at), pc), &mut early[f], &mut flags[f]) } {
                     Ok((_, c)) if !x86::ef_table::stop_x(t.t.funs, &c) => { lost[f] = true; why.entry("a pin that is no cut".into()).or_default().push(format!("{pc:x} {}", s.name)); continue }
                     Ok(x) => { if std::env::var("MERGE").is_ok_and(|d| s.name.contains(&d)) { node(&x.1.a, &x.1.facts, &x.1.st, &x.1.m); for e in &x.1.cans { eprintln!("  can [{}]{} h{} {}", term(&x.1.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&x.1.a, o.t)))); } }
                         if std::env::var("SHOW").is_ok() { eprintln!("  PIN {pc:x} {:?} {} {}", way(&x.1.st), x.0.is_some(), s.name); } pinned.push(x); again.push(i); continue }
@@ -859,6 +866,8 @@ fn all_functions() {
                     Sort::Fuel => { let v: Vec<u64> = loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(); if v.is_empty() { here() } else { v } }
                     // the last refusal is only where the fuel ran out: a loop without a cut has been followed round and round
                     _ if lg.left == 0 && loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().any(|p| !stops.contains(p)) => loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(),
+                    // the machine is at a panic that a lap of a loop without a cut has led to: a cut there would keep the machine from what the loop knows
+                    Sort::Block if t.t.dies.contains(&l.pc) && !bare(f) => loops(&dis(&bytes(&img, s.at, s.size), s.at)).into_iter().filter(|p| !stops.contains(p)).collect(),
                     Sort::Block if lg.at.as_ref().is_some_and(|x| !x.3.log.is_empty()) => here(),
                     _ => vec![],
                 };
@@ -876,6 +885,13 @@ fn all_functions() {
             if early[f] == Early::Open {
                 if std::env::var("SHOW").is_ok() { eprintln!("  EARLY {}", s.name); }
                 early[f] = Early::Taken;
+                fresh.insert(f);
+                continue;
+            }
+            // or two ways that MIR has told apart by a flag had one cut
+            if flags[f] == Early::Open {
+                if std::env::var("SHOW").is_ok() { eprintln!("  FLAGS {}", s.name); }
+                flags[f] = Early::Taken;
                 fresh.insert(f);
                 continue;
             }

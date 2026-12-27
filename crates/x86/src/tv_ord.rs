@@ -842,7 +842,7 @@ pub fn ord(a: &Arena, fs: &Vec<Fact>, t: usize) -> (r: Option<u64>)
                 proof { assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == 1 by { assert(le_at(a.ns@, q, x, y, 0) && eq_at(a.ns@, q, x, y) == 0); } }
                 return Some(1);
             }
-            if crate::tv_beside::beside(a, fs, x, y) { return Some(1); }
+            if crate::tv_beside::beside(a, fs, x, y) || crate::tv_beside::behind(a, fs, x, y) { return Some(1); }
             None
         },
         Node::Bin(Op::Eq, x, y) => {

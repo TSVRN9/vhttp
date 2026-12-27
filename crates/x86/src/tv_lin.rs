@@ -443,7 +443,7 @@ pub open spec fn eq_is(a: Arena, fs: Seq<Fact>, u: usize, w: usize, v: bool) -> 
     forall|q: Rho| facts_ok(a.ns@, q, fs) ==> (#[trigger] val(a.ns@, q, u) == #[trigger] val(a.ns@, q, w)) == v
 }
 
-/// What the fact `i`, or two of them, says of two terms being equal: `u == w`, `u != w`; `u < w`; or `u + 1 == w` from `u < w` and `!(u + 1 < w)`.
+/// What the fact `i`, or two of them, says of two terms being equal: `u == w`, `u != w`; `u < w`; or `u + 1 == w` from `u < w` and `!(u + 1 < w)`; or `u == w`, where neither is below the other.
 #[verifier::spinoff_prover]
 fn says_eq(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<(usize, usize, bool)>)
     requires a.wf(), facts_in(a.ns@, fs@), i < fs@.len(),
@@ -472,6 +472,18 @@ fn says_eq(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<(usize, usize, boo
                 let g = fs[k];
                 proof { assert(fs@[k as int].t < a.ns@.len()); assert(node_ok(a.ns@[g.t as int], g.t as int)); }
                 if let Node::Bin(Op::Lt, x, y) = a.ns[g.t] {
+                    // nor the other way round
+                    if g.v == 0 && alike(a, x, w) && alike(a, y, u) {
+                        proof {
+                            lemma_node_bin(*a, g.t, Op::Lt, x, y);
+                            assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies (#[trigger] val(a.ns@, q, u) == #[trigger] val(a.ns@, q, w)) == true by {
+                                assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                                assert(val(a.ns@, q, x) == val(a.ns@, q, w) && val(a.ns@, q, y) == val(a.ns@, q, u));
+                                assert(val(a.ns@, q, g.t) == op_val(Op::Lt, val(a.ns@, q, x), val(a.ns@, q, y)));
+                            }
+                        }
+                        return Some((u, w, true));
+                    }
                     if g.v == 1 && alike(a, y, w) {
                         let d = diff(a, u, x);
                         if d.ts.len() == 0 && d.k == 1 {

@@ -752,6 +752,9 @@ fn meets(z: &Wk, f: usize, m: &MS, h: Went) -> (r: bool)
     m.pc == OUT || h.mach && at_stop(&z.t.funs[f].g.stops, m.pc) && (h.mir || at_routine(z, m.pc)) && !at_stop(&z.t.dies, m.pc)
 }
 
+/// The machine is about to return.
+fn at_ret(u: &Fun, pc: u64) -> (r: bool) { pc >= u.g.sym && pc - u.g.sym < u.g.code.len() as u64 && u.g.code[(pc - u.g.sym) as usize] == 0xc3 }
+
 /// The walk with one more object of MIR's in its place, if there is one.
 fn seen_x(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m: &MS, st: &SSt, h: Went, fuel: u64, lg: &mut Lg, hint: &Vec<Wr>) -> (r: Option<bool>)
     requires z_ok(*z), node(*z, f, bs@, *old(a), facts@, *m, *st), fuel > 0,
@@ -813,6 +816,10 @@ pub fn walk(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: Vec<Fact>, 
     let ghost (a1, g2) = (*a, f2@);
     proof { lemma_node_ext(*z, f, bs@, a0, a1, g1, m, st); reveal(z_ok); }
     let f3 = crate::ef_told_rom::rom_told(z.img, a, f2, &st.log);
+    let ghost g0 = f3@;
+    // what the function returns may come out of a table
+    let f3 = if at_ret(&z.t.funs[f], m.pc) { crate::ef_told_row::row_told(z.img, a, f3, m.g[0]) } else { proof { crate::ef_told_rom::lemma_rom_refl(*z.img, a.ns@, f3@); } f3 };
+    proof { crate::ef_told_rom::lemma_rom_trans(*z.img, a.ns@, g2, g0, f3@); }
     let ghost gt = f3@;
     let f3 = match crate::ef_tabled::index_of(&z.c, &st, Ghost(a.ns@)) { Some(t) => crate::ef_told_rom::at_index(z.img, a, f3, t), None => { proof { crate::ef_told_rom::lemma_rom_refl(*z.img, a.ns@, gt); } f3 } };
     proof { crate::ef_told_rom::lemma_rom_trans(*z.img, a.ns@, g2, gt, f3@); }
@@ -1456,7 +1463,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
         }
         let ghost a3 = *a;
         proof { lemma_node_ext(*z, f, bs@, a1, a3, facts@, *m, s0); lemma_ext_trans(a0, a1, a3); }
-        if crate::ef_void::void_x(a, facts) {
+        if crate::ef_void::void_x(a, facts) || crate::ef_void_by::void_by(a, facts) {
             proof { assert(a.ns@ == a3.ns@); lemma_ext_trans(a0, a3, *a); lemma_led_none(*z, f as nat, a3.ns@, facts@, *m, s0, h); lemma_led_back(*z, f as nat, a0, a3, facts@, *m, s0, h); }
             return true;
         }
@@ -1468,7 +1475,7 @@ fn mir_on(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>, m
     let ghost a1 = *a;
     if die && (m.pc == OUT || !at_stop(&z.t.dies, m.pc)) {
         proof { lemma_node_ext(*z, f, bs@, a0, a1, facts@, *m, s0); }
-        let r = crate::ef_void::void_x(a, facts);
+        let r = crate::ef_void::void_x(a, facts) || crate::ef_void_by::void_by(a, facts);
         proof {
             assert(a.ns@ == a1.ns@);
             assert(ext(a1, *a));

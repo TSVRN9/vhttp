@@ -902,17 +902,25 @@ impl Tr<'_> {
         }
         // and a sum of two of these: MIR has `(p + i) + n`, the machine `p` and `i + n`
         let mut sums: Vec<(usize, Vec<usize>)> = vec![];
-        for &t in ts { let mut v = vec![]; if addends(a, t, &mut v, 6) && !v.is_empty() && !sums.iter().any(|x| x.0 == t) { v.sort(); sums.push((t, v)); } }
+        let bare = |t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t };
+        for &t in ts {
+            let t = bare(t);
+            let mut v = vec![];
+            // (the machine has the bytes of a length together by `|`)
+            let or = matches!(a.ns[t], Node::Bin(Op::Or, ..));
+            let c = if or { x86::tv_mx::simp(&mut a2, fs, t, 16) } else { t };
+            if addends(&a2, c, &mut v, 6) && !v.is_empty() && !sums.iter().any(|x| x.0 == t) { v.sort(); sums.push((t, v)); }
+        }
         let mut both = BTreeMap::new();
         for (w, v) in sums.iter().filter(|x| x.1.len() > 2) {
             let two = sums.iter().filter(|x| x.1.len() < v.len()).find_map(|(x, u)| {
                 let mut rest = v.clone();
                 for i in u { let k = rest.iter().position(|j| j == i)?; rest.remove(k); }
-                sums.iter().find(|y| y.1 == rest).map(|y| (*x, y.0))
+                // (or of one and an argument)
+                sums.iter().find(|y| y.1 == rest).map(|y| (*x, y.0)).or_else(|| match rest[..] { [r] if matches!(a.ns.get(r), Some(Node::Var(k)) if *k < V_CUT) => Some((*x, r)), _ => None })
             });
             if let Some(two) = two { both.insert(*w, two); }
         }
-        let bare = |t: usize| match a.ns[t] { Node::Bin(Op::Add, x, c) if matches!(a.ns[c], Node::Const(_)) => x, _ => t };
         let all = ts.iter().map(|t| bare(*t)).collect();
         let mut b = Arena { ns: vec![] };
         let to = firm.into_iter().map(|(t, c)| (t, konst(&mut b, c))).collect();
@@ -1073,10 +1081,27 @@ impl Tr<'_> {
         }
         None
     }
+    /// A place chosen by a condition that the facts decide, as one that is to be named and a constant: the machine has read there before MIR was asked which it is.
+    fn past(&mut self, t: usize) -> Option<(usize, u64)> {
+        if !matches!(self.a.ns[t], Node::Bin(Op::Add, ..)) || !chooses(self.a, t, 4) { return None; }
+        let c = x86::tv_mx::simp(&mut self.a2, self.fs, t, 16);
+        if chooses(&self.a2, c, 4) { return None; }
+        // (as MIR has it, it may be a term already)
+        if c < self.a.ns.len() { if let Node::Bin(Op::Add, x, k) = self.a.ns[c] { if let Node::Const(k) = self.a.ns[k] { return Some((x, k)); } } }
+        let none = Vec::new();
+        let ks: Vec<(usize, usize)> = self.part.iter().filter(|(u, w)| w.0 == 0 && matches!(self.a2.ns[**u], Node::Bin(Op::Add, ..))).map(|(u, w)| (*u, w.1)).collect();
+        ks.into_iter().filter(|x| x.1 != t).find_map(|(u, w)| x86::tv_lin::off(&self.a2, &none, c, u).map(|d| (w, d)))
+    }
     fn term(&mut self, t: usize) -> usize {
         if let Node::Load(n, x) = self.a.ns[t] { if let Some(&(k, w)) = self.wide.get(&x) { if n < k { self.term(w); } } }
         if let Some(&(_, w)) = self.over.get(&t) { self.term(w); }
         if let Some(w) = self.same.remove(&t) { let r = self.term(w); self.to.insert(t, r); return r; }
+        if let (false, Some((w, c))) = (self.to.contains_key(&t), self.past(t)) {
+            let x = self.term(w);
+            let r = x86::tv_term::bin_c(&mut self.b, Op::Add, x, c, 8);
+            self.to.insert(t, r);
+            return r;
+        }
         if let Some(r) = self.old(t) { return r; }
         // `p + k` stays one, for what else is known of `p`
         if let Node::Bin(Op::Add, x, y) = self.a.ns[t] { if let Node::Const(_) = self.a.ns[y] { let x = self.term(x); let y = self.term(y);

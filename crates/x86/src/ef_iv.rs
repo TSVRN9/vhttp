@@ -867,7 +867,7 @@ fn carry(ls: &Vec<Ln>, s: &mut St, ps: &Vec<(usize, usize)>, cs: &Vec<usize>, n:
     }
 }
 
-/// Each comparison with those before it whose left side has the same value: `head` has the last one of these by the value's number, `prev` the one before.
+/// Each comparison with those before it whose sides may have the same values: `head` has the last one of these by a number made of the two values', `prev` the one before.
 fn twins(ls: &Vec<Ln>, s: &mut St, cs: &Vec<usize>, Ghost(a): Ghost<Arena>, Ghost(fs): Ghost<Seq<Fact>>, Ghost(ks): Ghost<Seq<usize>>)
     requires listed(a, ks, ls@), so(a.ns@, fs, ks, *old(s)),
     ensures so(a.ns@, fs, ks, *final(s)),
@@ -885,7 +885,7 @@ fn twins(ls: &Vec<Ln>, s: &mut St, cs: &Vec<usize>, Ghost(a): Ghost<Arena>, Ghos
         decreases cs.len() - i,
     {
         let c = cs[i];
-        let x = if c < l { if let Ln::Bin(_, x, _) = ls[c] { if x < s.al.len() { s.al[x] } else { l } } else { l } } else { l };
+        let x = if c < l { if let Ln::Bin(_, x, y) = ls[c] { if x < s.al.len() && y < s.al.len() { s.al[x].wrapping_mul(31).wrapping_add(s.al[y]) % l } else { l } } else { l } } else { l };
         // one more than the place in `cs`
         let mut j = if x < head.len() { head[x] } else { 0 };
         prev.push(j);
@@ -896,7 +896,11 @@ fn twins(ls: &Vec<Ln>, s: &mut St, cs: &Vec<usize>, Ghost(a): Ghost<Arena>, Ghos
         {
             if j - 1 >= prev.len() { break; }
             let d = cs[j - 1];
-            if c < l && d < l { pair1(ls, s, c, d, Ghost(a), Ghost(fs), Ghost(ks)); }
+            if c < l && d < l {
+                pair1(ls, s, c, d, Ghost(a), Ghost(fs), Ghost(ks));
+                // the others that it is alike have been put with that one
+                if s.al[c] == s.al[d] { break; }
+            }
             let k = prev[j - 1];
             j = if k < j { k } else { 0 };
         }

@@ -51,7 +51,7 @@ fn word_at(img: &Image, a: &Arena, t: usize) -> (r: Option<u64>)
 }
 
 /// The number that the file has at `c`, where the load `t` reads if its address `p` is that.
-fn word_of(img: &Image, a: &Arena, t: usize, n: u8, p: usize, c: u64) -> (r: Option<u64>)
+pub fn word_of(img: &Image, a: &Arena, t: usize, n: u8, p: usize, c: u64) -> (r: Option<u64>)
     requires a.wf(), a.has(t), a.has(p), segs_apart(*img), a.ns@[t as int] == Node::Load(n, p),
     ensures r matches Some(v) ==> forall|q: Rho| #![trigger val(a.ns@, q, t), as_file(*img, q)] as_file(*img, q) && val(a.ns@, q, p) == c ==> val(a.ns@, q, t) == v,
 {
@@ -155,32 +155,59 @@ pub proof fn lemma_rom_trans(img: Image, ns: Seq<Node>, f0: Seq<Fact>, f1: Seq<F
     assert forall|q: Rho| #[trigger] facts_ok(ns, q, f0) && #[trigger] as_file(img, q) implies facts_ok(ns, q, f2) by { assert(facts_ok(ns, q, f1)); }
 }
 
-/// The facts with those of the constants that the writes `log` hold.
+/// The facts with that of the constant `t`, if it is one that has none.
+fn tell(img: &Image, a: &Arena, fs: Vec<Fact>, t: usize) -> (r: Vec<Fact>)
+    requires a.wf(), segs_apart(*img), facts_in(a.ns@, fs@), a.has(t),
+    ensures facts_in(a.ns@, r@), rom_more(*img, a.ns@, fs@, r@),
+{
+    let ghost f0 = fs@;
+    let mut r = fs;
+    if !matches!(a.ns[t], Node::Load(..)) { return r; }
+    if let Some(v) = word_at(img, a, t) {
+        if known(a, &r, t).is_some() { return r; }
+        r.push(Fact { t, v });
+        proof {
+            assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) && #[trigger] as_file(*img, q) implies facts_ok(a.ns@, q, r@) by {
+                assert(val(a.ns@, q, t) == v);
+                crate::ef_apart::lemma_push(a.ns@, q, f0, Fact { t, v });
+            }
+        }
+    }
+    r
+}
+
+/// The facts with those of the constants that the writes `log` hold, and of those that a comparison has: MIR compares with a string of its own, where the machine has the byte in its code.
 pub fn rom_told(img: &Image, a: &Arena, fs: Vec<Fact>, log: &Vec<Wr>) -> (r: Vec<Fact>)
     requires a.wf(), segs_apart(*img), facts_in(a.ns@, fs@), log_in(a.ns@, log@),
     ensures facts_in(a.ns@, r@), rom_more(*img, a.ns@, fs@, r@),
 {
     let ghost f0 = fs@;
     let mut r = fs;
+    let n = r.len();
     let mut k: usize = 0;
     while k < log.len()
         invariant k <= log@.len(), a.wf(), segs_apart(*img), log_in(a.ns@, log@), facts_in(a.ns@, r@), rom_more(*img, a.ns@, f0, r@),
         decreases log@.len() - k,
     {
-        let t = log[k].t;
         proof { assert(wr_in(a.ns@, log@[k as int])); }
-        if matches!(a.ns[t], Node::Load(..)) && known(a, &r, t).is_none() {
-            if let Some(v) = word_at(img, a, t) {
-                let ghost r0 = r@;
-                r.push(Fact { t, v });
-                proof {
-                    assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) && #[trigger] as_file(*img, q) implies facts_ok(a.ns@, q, r@) by {
-                        assert(facts_ok(a.ns@, q, r0));
-                        assert(val(a.ns@, q, t) == v);
-                        crate::ef_apart::lemma_push(a.ns@, q, r0, Fact { t, v });
-                    }
-                }
-            }
+        let ghost r0 = r@;
+        r = tell(img, a, r, log[k].t);
+        proof { lemma_rom_trans(*img, a.ns@, f0, r0, r@); }
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < n && k < r.len()
+        invariant a.wf(), segs_apart(*img), facts_in(a.ns@, r@), rom_more(*img, a.ns@, f0, r@),
+        decreases n - k,
+    {
+        let t = r[k].t;
+        proof { assert(r@[k as int].t < a.ns@.len()); assert(node_ok(a.ns@[t as int], t as int)); }
+        if let Node::Bin(Op::Eq, x, y) = a.ns[t] {
+            let ghost r0 = r@;
+            r = tell(img, a, r, x);
+            let ghost r1 = r@;
+            r = tell(img, a, r, y);
+            proof { lemma_rom_trans(*img, a.ns@, r0, r1, r@); lemma_rom_trans(*img, a.ns@, f0, r0, r@); }
         }
         k += 1;
     }

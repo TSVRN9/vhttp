@@ -138,4 +138,75 @@ pub fn onward(a: &Arena, fs: &Vec<Fact>, x: usize) -> (r: Option<(u64, u64)>)
     None
 }
 
+/// `y - x` as a number, where no term is left of it.
+fn ahead(a: &Arena, y: usize, x: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(x), a.has(y),
+    ensures r matches Some(k) ==> forall|q: Rho| cg(k as int, #[trigger] val(a.ns@, q, y) - #[trigger] val(a.ns@, q, x)),
+{
+    let d = diff(a, y, x);
+    if d.ts.len() != 0 { return None; }
+    proof {
+        assert forall|q: Rho| cg(d.k as int, #[trigger] val(a.ns@, q, y) - #[trigger] val(a.ns@, q, x)) by {
+            assert(cg(lval(a.ns@, q, d), val(a.ns@, q, y) - val(a.ns@, q, x)));
+            assert(lval(a.ns@, q, d) == d.k) by { reveal_with_fuel(lsum, 1); }
+        }
+    }
+    Some(d.k)
+}
+
+/// `x` is `y` less a number, and less than `y`: something below `y` is, by the facts, `y` less a number that is no smaller. A counter that comes near its bound by another test than the loop's.
+pub fn behind(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
+    requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) < #[trigger] val(a.ns@, q, y),
+{
+    let j = match ahead(a, y, x) { Some(j) => j, None => return false };
+    if j == 0 { return false; }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@), j > 0, forall|q: Rho| cg(j as int, #[trigger] val(a.ns@, q, y) - #[trigger] val(a.ns@, q, x)),
+        decreases fs.len() - k,
+    {
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        let t = fs[k].t;
+        if fs[k].v == 1 {
+            if let Node::Bin(Op::Lt, v, w) = a.ns[t] {
+                proof { assert(node_ok(a.ns@[t as int], t as int)); lemma_node_bin(*a, t, Op::Lt, v, w); }
+                if w == y {
+                    if let Some(m) = off(a, fs, y, v) {
+                        if j <= m {
+                            proof {
+                                assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, x) < #[trigger] val(a.ns@, q, y) by {
+                                    assert(val(a.ns@, q, fs@[k as int].t) == 1);
+                                    lemma_behind(val(a.ns@, q, x), val(a.ns@, q, y), val(a.ns@, q, v), j, m);
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+proof fn lemma_behind(x: u64, y: u64, v: u64, j: u64, m: u64)
+    requires v < y, cg(j as int, y - x), y == crate::state::wrap(v + m), 0 < j <= m,
+    ensures x < y,
+{
+    vstd::arithmetic::div_mod::lemma_small_mod(j as nat, md() as nat);
+    if v + m >= md() {
+        vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(1, v + m - md(), md());
+        vstd::arithmetic::div_mod::lemma_small_mod((v + m - md()) as nat, md() as nat);
+    } else {
+        vstd::arithmetic::div_mod::lemma_small_mod((v + m) as nat, md() as nat);
+    }
+    assert(y - v == m);
+    if x > y {
+        vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(1, y - x, md());
+        vstd::arithmetic::div_mod::lemma_small_mod((y - x + md()) as nat, md() as nat);
+    }
+}
+
 } // verus!

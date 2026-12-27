@@ -235,3 +235,133 @@ fn a_counter_that_comes_to_the_count() {
     assert_eq!(x86::tv_case::decide(&mut a, &fs, p), Some(1));
     assert_eq!(x86::tv_case::decide(&mut a, &fs, q), Some(1));
 }
+
+/// `not` of a byte in a wider register is what MIR's `!` of the byte is: LLVM and MIR choose between two bytes by it.
+#[test]
+fn the_not_of_a_byte() {
+    use x86::tv_term::low;
+    let mut a = Arena { ns: vec![] };
+    let [v, p, r] = [28, 29, 30].map(|k| intern(&mut a, Node::Var(k)));
+    let (b, l, m) = (low(&mut a, 1, v), low(&mut a, 1, p), low(&mut a, 1, r));
+    let ff = konst(&mut a, 0xff);
+    let n1 = bin(&mut a, Op::Sub, ff, b, 8);
+    let n1 = low(&mut a, 1, n1);
+    let n2 = bin_c(&mut a, Op::Xor, b, 0xff, 8);
+    assert!(x86::ef_same::same_val(&mut a, &vec![], n1, n2, x86::ef_same::NEST), "the not");
+    let (x, y) = (bin(&mut a, Op::And, n1, l, 8), bin(&mut a, Op::And, n2, l, 8));
+    assert!(x86::ef_same::same_val(&mut a, &vec![], x, y, x86::ef_same::NEST), "under a mask");
+    let k = bin(&mut a, Op::And, b, m, 8);
+    let (x, y) = (bin(&mut a, Op::Or, k, x, 8), bin(&mut a, Op::Or, k, y, 8));
+    assert!(x86::ef_same::same_val(&mut a, &vec![], x, y, x86::ef_same::NEST), "the choice");
+}
+
+/// A counter that is by the facts `n - 3`, and that is below `n`: one more is below `n` too.
+#[test]
+fn a_counter_near_its_bound() {
+    let mut a = Arena { ns: vec![] };
+    let i = intern(&mut a, Node::Var(28)); // older than `n - 3`
+    let [d, e] = [13, 12].map(|k| intern(&mut a, Node::Var(k)));
+    let d = bin(&mut a, Op::Sub, d, e, 8);
+    let [n, n2, n3] = [1u64, 3, 4].map(|k| bin_c(&mut a, Op::Add, d, k.wrapping_neg(), 8));
+    let mut fs = vec![];
+    for (x, y, v) in [(i, n, 1), (i, n3, 0), (n3, i, 0)] { let t = bin(&mut a, Op::Lt, x, y, 8); fs.push(Fact { t, v }); }
+    assert!(x86::tv_beside::behind(&a, &fs, n2, n));
+    let t = bin(&mut a, Op::Lt, n2, n, 8);
+    assert!(x86::ef_same::is_val(&mut a, &fs, t, 1));
+    let i1 = bin_c(&mut a, Op::Add, i, 1, 8);
+    let t = bin(&mut a, Op::Eq, i1, n2, 8);
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, t), Some(1));
+    let t = bin(&mut a, Op::Eq, n2, i1, 8);
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, t), Some(1));
+}
+
+/// Of a fact that two terms are equal and of one about the one of them follows what is said of the other.
+#[test]
+fn a_pair_that_is_expected() {
+    let mut a = Arena { ns: vec![] };
+    let [p, n] = [10, 28].map(|k| intern(&mut a, Node::Var(k)));
+    let s = bin(&mut a, Op::Add, p, n, 8);
+    let s = bin_c(&mut a, Op::Add, s, 5, 8);
+    let [x, y] = [52, 49].map(|k| intern(&mut a, Node::Var(k)));
+    let e = bin(&mut a, Op::Eq, s, x, 8);
+    let d = bin(&mut a, Op::Sub, s, y, 8);
+    let mut fs = vec![Fact { t: e, v: 1 }, Fact { t: d, v: 1 }];
+    let u = bin(&mut a, Op::Xor, s, x, 8);
+    assert!(x86::ef_same::is_val(&mut a, &fs, u, 0));
+    let w = bin(&mut a, Op::Sub, x, y, 8);
+    let w = bin_c(&mut a, Op::Xor, w, 1, 8);
+    assert!(x86::ef_same::is_val(&mut a, &fs, w, 0));
+    let t = bin(&mut a, Op::Or, u, w, 8);
+    let t = bin_c(&mut a, Op::Eq, t, 0, 8);
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, t), Some(1));
+    fs.push(Fact { t, v: 0 });
+    assert!(x86::ef_iv::refute(&a, &fs, 40) || x86::ef_void::void_x(&mut a, &fs));
+}
+
+/// The smaller of two is 0, the one is not, and MIR has found that the other is not below that one.
+#[test]
+fn the_smaller_of_two() {
+    let mut a = Arena { ns: vec![] };
+    let v: Vec<usize> = [20, 21, 22, 23].iter().map(|k| intern(&mut a, Node::Var(*k))).collect();
+    let (p, q) = (bin(&mut a, Op::Sub, v[0], v[1], 8), bin(&mut a, Op::Sub, v[2], v[3], 8));
+    let c = bin(&mut a, Op::Lt, p, q, 8);
+    let z = konst(&mut a, 0);
+    let k = intern(&mut a, Node::Bin(Op::Sub, z, c));
+    let x = intern(&mut a, Node::Bin(Op::Xor, p, q));
+    let m = intern(&mut a, Node::Bin(Op::And, x, k));
+    let w = intern(&mut a, Node::Bin(Op::Xor, q, m));
+    let l = intern(&mut a, Node::Bin(Op::Lt, m, p));
+    let b = bin_c(&mut a, Op::Lt, p, 0x100, 8);
+    let mut fs = vec![Fact { t: w, v: 0 }, Fact { t: l, v: 0 }, Fact { t: b, v: 0 }];
+    for x in [0, 1] {
+        fs.push(Fact { t: c, v: x });
+        assert!(x86::ef_iv::refute(&a, &fs, 40) || x86::ef_void::void_x(&mut a, &fs), "{x}");
+        fs.pop();
+    }
+    assert!(x86::ef_void_by::void_by(&mut a, &fs));
+}
+
+/// `sha256_cat`: the length in bits, byte by byte, by MIR of `8 * len` and by LLVM of `len`.
+#[test]
+fn the_bytes_of_a_length_in_bits() {
+    for (k, n) in [(0x38, 1u8), (0x30, 1), (0x20, 1), (0x18, 1), (0x10, 1), (0x8, 1), (0x20, 4), (0x4, 1)] {
+        let mut a = Arena { ns: vec![] };
+        let v: Vec<usize> = [6, 12].iter().map(|k| intern(&mut a, Node::Var(*k))).collect();
+        let len = bin(&mut a, Op::Add, v[0], v[1], 8);
+        let bits = bin_c(&mut a, Op::Mul, len, 8, 8);
+        let (x, y) = (bin_c(&mut a, Op::Shr, bits, k, 8), bin_c(&mut a, Op::Shr, len, k - 3, 8));
+        let (x, y) = (low(&mut a, n, x), low(&mut a, n, y));
+        let r = [x, y].map(|t| x86::tv_mx::simp(&mut a, &vec![], t, 16));
+        assert_eq!(r[0], r[1], "{k:x}: {} / {}", walks(&a, r[0]), walks(&a, r[1]));
+        // of the lower half only
+        if k <= 0x1b && n == 1 {
+            let h = low(&mut a, 4, len);
+            let h = bin_c(&mut a, Op::Shr, h, k - 3, 8);
+            let h = low(&mut a, n, h);
+            assert_eq!(x86::tv_mx::simp(&mut a, &vec![], h, 16), r[0], "{k:x}, narrow");
+        }
+        // three bits further on it is another
+        let z = bin_c(&mut a, Op::Shr, len, k, 8);
+        let z = low(&mut a, n, z);
+        assert_ne!(x86::tv_mx::simp(&mut a, &vec![], z, 16), r[0]);
+    }
+}
+
+fn walks(a: &Arena, t: usize) -> String { match a.ns[t] { Node::Var(k) => format!("v{k}"), Node::Const(c) => format!("{c:x}"), Node::Low(n, x) => format!("low{n}({})", walks(a, x)), Node::Bin(p, x, y) => format!("({} {} {})", walks(a, x), p as u8, walks(a, y)), _ => "?".into() } }
+
+/// `parse_ecn_at`: the end of a record is not past what a word holds, told of one part and asked of the other.
+#[test]
+fn a_sum_that_does_not_run_over() {
+    let mut a = Arena { ns: vec![] };
+    let v: Vec<usize> = [10, 29, 47].iter().map(|k| intern(&mut a, Node::Var(*k))).collect();
+    let t = bin(&mut a, Op::Add, v[0], v[1], 8);
+    let t = bin(&mut a, Op::Add, t, v[2], 8);
+    let s = bin(&mut a, Op::Add, v[1], v[2], 8);
+    let (f, q) = (intern(&mut a, Node::Bin(Op::Lt, t, v[0])), intern(&mut a, Node::Bin(Op::Lt, t, s)));
+    // of a part of it that is not the rest, nothing
+    let p = intern(&mut a, Node::Bin(Op::Lt, t, v[1]));
+    for x in [0, 1] {
+        assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: f, v: x }], q), Some(x));
+        assert_eq!(x86::tv_case::decide(&mut a, &vec![Fact { t: f, v: x }], p), None);
+    }
+}

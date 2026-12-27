@@ -297,6 +297,13 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     }
     back_to(a, n, Ghost(a0));
     if r.is_none() {
+        if let Node::Bin(Op::Eq, x, y) = a.ns[c] {
+            proof { lemma_node_bin(a0, c, Op::Eq, x, y); }
+            if matches!(a.ns[x], Node::Bin(Op::Or, _, _)) && matches!(as_const(a, y), Some(0)) && crate::tv_naught::naught(a, fs, x, 4) {
+                proof { lemma_node_const(a0, y, 0); }
+                return Some(1);
+            }
+        }
         if let Node::Bin(Op::Lt, x, y) = a.ns[c] {
             proof { lemma_node_bin(a0, c, Op::Lt, x, y); }
             if let Some(k) = as_const(a, y) {
@@ -304,6 +311,10 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
                     proof { lemma_node_const(a0, y, k); assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) implies #[trigger] val(a0.ns@, q, c) == 0 by { assert(val(a0.ns@, q, x) >= k); } }
                     return Some(0);
                 }
+            } else if matches!(a.ns[x], Node::Bin(Op::Add, _, _)) {
+                let r = crate::tv_over::over(a, fs, x, y);
+                proof { assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) && r is Some implies #[trigger] val(a0.ns@, q, c) == r->Some_0 by { assert(op_val(Op::Lt, val(a0.ns@, q, x), val(a0.ns@, q, y)) == r->Some_0); } }
+                return r;
             }
         }
     }

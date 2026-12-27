@@ -180,7 +180,8 @@ pub fn intern(a: &mut Arena, n: Node) -> (r: usize)
     ensures grew(*old(a), *final(a), r), final(a).ns@[r as int] == n,
 {
     let len = a.ns.len();
-    let mut i: usize = 0;
+    // a node comes after its parts
+    let mut i: usize = match n { Node::Bin(_, x, y) | Node::Can(_, x, y) | Node::Live(x, y) => (if x < y { y } else { x }) + 1, Node::Low(_, x) | Node::Load(_, x) => x + 1, _ => 0 };
     while i < len
         invariant len == a.ns@.len(), *a == *old(a), i <= len, old(a).wf(),
         decreases len - i,

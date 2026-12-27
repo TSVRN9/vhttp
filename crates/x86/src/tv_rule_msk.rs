@@ -311,7 +311,7 @@ proof fn lemma_shr_shr(v: u64, h: u64, j: u64)
     vstd::arithmetic::div_mod::lemma_div_denominator(v as int, pow2(h as nat) as int, pow2(j as nat) as int);
 }
 
-proof fn lemma_mul_bits(v: u64, k: u64)
+pub proof fn lemma_mul_bits(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Mul, v, 1u64 << k) == v << k,
 {
