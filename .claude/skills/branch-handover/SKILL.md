@@ -52,7 +52,8 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
   requires with the clause its callee has today before you split it. If they agree, take out its `hide`s first, then split.
 - A fn that your side split off has the ensures of the day it was split. When the other side adds a clause to every fn (bytes asked), the pieces
   need it too, and what now runs after the call that had it charged (an Initial space dropped at the end) must fit the same sum.
-- The five seeds of shell, with cargo's tests and another crate's seeds beside them on 4 cores, did not end in two hours; the run was stopped and its replays are lost, for it judges only at its end. Alone it takes 80 minutes.
+- Read the output of a seed run (`rlreplay: seed N: .. 'unknown'`) as soon as its replays are over, not at its end: for each such seed the script starts Verus again on the whole crate, 45 minutes each for shell, and is
+  stopped at two hours before it judges. Two runs of shell went that way with one lemma over the cap (`calm::lemma_calm_upto`, seeds 1 and 3), and `rlseeds.py` over the finished seeds showed a third.
 - A background command stops after two hours: run `scripts/prepush.sh -k` for one crate at a time; the last run over all of them takes the passes
   from the cache.
 - Two branches that each add a parameter to the same log spec (`got_run`: one the exact generation, the other a bound on it): keep both parameters.
