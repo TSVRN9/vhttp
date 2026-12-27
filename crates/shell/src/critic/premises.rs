@@ -1,6 +1,6 @@
-//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Five of its seven premises ask
+//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Five of its six premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The other two are about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The sixth, `lives_asleep`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
