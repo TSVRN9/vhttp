@@ -661,4 +661,6 @@ the ops that move what the invariant reads have something to prove.
 - **A lemma that finds a fact and then carries it over a step: two lemmas.** The second one is pure, with the first one's `ensures` as opaque names in its `requires`.
 - **When a merge makes a spec fn opaque, put every file that names it into one dev run** (`grep -rlw owes_stream`). The lemmas that read it fail one per whole-crate run, and worse: a `hide` of a fn that only its body reached
   now reaches nothing, and the whole crate crashes there and says nothing of what comes after. Three runs of shell were lost to one opaque fn.
-- **`hide(run_ok)` alone was 67% of a lemma that only recurses** (`attributed::lemma_for_upto`; under 18% without). Where every line of a small lemma looks free, take the `hide`s out one by one.
+- **In shell a `hide` can be the whole cost of a lemma: try it without any before you split.** 33 of its lemmas at 65% to 91% of the cap, most of them a few calls under `hide(server_ok_run); hide(run_ok); hide(led_of); hide(whole_of);`, fell below 60%
+  when every `hide` went (`sent_on::lemma_tx_sends` 91% to under 5%, `lemma_sent_on` 74% likewise), and none of them needed one. The sign: the same cost on all five seeds in a lemma whose lines all look free. Splitting such a lemma did nothing
+  (`born_on::lemma_stop_unit`: 89% before, its half 107%). Strip them in all the dear lemmas of the crate at once, one dev run, and put back only where the number rose.
