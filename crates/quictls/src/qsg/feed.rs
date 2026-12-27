@@ -454,6 +454,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
     &&& w.h3s.conn.now == v0.h3s.conn.now
+    &&& crate::api_spec::tls_broke::uncalled(v0, w)
     &&& h3s_conn_only(v0.h3s, w.h3s)
     &&& w.h3s.conn.v_phase_spec() is Open && v0.h3s.conn.v_crypto_contiguous_spec(level_kind(l))
         <= v0.h3s.conn.v_crypto_base_spec(level_kind(l)) + max ==> v_crypto_drained(w.h3s.conn, level_kind(l))
@@ -647,6 +648,7 @@ pub open spec fn tls_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     &&& v1.tls == tls_next(v0.tls, l, data, rt)
     &&& secrets_kept(v0.tls.wire, v1.tls.wire)
     &&& log_by(v0.log, v1.log, None, rt)
+    &&& !crate::api_spec::tls_broke::unfed(v0.log, v1.log)
     &&& match spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 {
         Err(e) => res == Err::<(), u64>(e) && v1.tls.wire.out == tls::rfc8446::SpecHsOut::Alert(e),
         Ok(evs) => res is Ok && !(l is OneRtt) && dv == evs && (!(v0.tls.hs.phase is Failed) ==> !(
@@ -669,6 +671,16 @@ proof fn lemma_call_secrets(t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
     reveal(rfc8446_server);
     reveal(secrets_kept);
     lemma_next_secrets(t, l, data, rand);
+}
+
+proof fn lemma_fed_entry(a: Seq<TlsCall>, e: TlsCall)
+    requires
+        e is Fed,
+    ensures
+        !crate::api_spec::tls_broke::unfed(a, a.push(e)),
+{
+    reveal(crate::api_spec::tls_broke::unfed);
+    assert(a.push(e)[a.len() as int] is Fed);
 }
 
 /// The log's entry of TLS's call on `data`.
@@ -759,6 +771,7 @@ proof fn lemma_applied_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicS
         kp_step(v0, v1),
         kp_step(v1, v),
         tls_only(v1.log, v.log),
+        !crate::api_spec::tls_broke::unfed(v0.log, v1.log),
         v.tls == v1.tls,
         told_at(v1, dv, 0),
         events_ok(v1, dv),
@@ -772,6 +785,14 @@ proof fn lemma_applied_told(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicS
     hide(batch_stop);
     if kp_ok(v0) {
         assert(v0.h3s.conn.v_phase_spec() is Open);
+        assert(!crate::api_spec::tls_broke::unfed(v0.log, v.log)) by {
+            reveal(tls_only);
+            reveal(log_by);
+            reveal(crate::api_spec::qs_held::log_ext);
+            reveal(crate::api_spec::tls_broke::unfed);
+            let i = choose|i: int| v0.log.len() <= i < v1.log.len() && (#[trigger] v1.log[i]) is Fed;
+            assert(v.log[i] is Fed);
+        }
         if v.h3s.conn.v_phase_spec() is Open {
             lemma_tls_told_on(v0, v);
         } else {
@@ -817,6 +838,23 @@ proof fn lemma_ended_read(v0: SpecQuicServer, w: SpecQuicServer, l: Level, max: 
     }
 }
 
+proof fn lemma_told_after(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer)
+    requires
+        w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec(),
+        tls_told(v0, w),
+        w.tls == v0.tls,
+        w.log == v0.log,
+        crate::api_spec::tls_broke::uncalled(v0, w),
+        tls_told(w, v),
+    ensures
+        tls_told(v0, v),
+{
+    assert(crate::api_spec::tls_broke::unfed(v0.log, w.log)) by {
+        reveal(crate::api_spec::tls_broke::unfed);
+    }
+    reveal(tls_told);
+}
+
 /// A read ends nothing; what TLS then does with the bytes is told.
 #[verifier::spinoff_prover]
 proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServer, l: Level, max: nat, data: Seq<u8>, rt: Seq<u8>, was: bool, ok: bool)
@@ -831,9 +869,11 @@ proof fn lemma_feed_told(v0: SpecQuicServer, w: SpecQuicServer, v: SpecQuicServe
     lemma_tls_told_on(v0, w);
     lemma_kp_same(v0, w);
     if v != w || data.len() > 0 {
-        reveal(feed_tls_post);
+        assert(kp_ok(w) ==> tls_told(w, v)) by {
+            reveal(feed_tls_post);
+        }
         if kp_ok(v0) {
-            reveal(tls_told);
+            lemma_told_after(v0, w, v);
         }
     }
 }
@@ -947,6 +987,7 @@ proof fn lemma_called_batch(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     reveal(qsg_known_ok);
     let e = called_entry(v0, l, data, rand);
     lemma_by_push(v0.log, e, rand);
+    lemma_fed_entry(v0.log, e);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log, t0, l, data, rand);
     lemma_new_data_push(v0.log, t0, v1.tls, e);
@@ -1487,6 +1528,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 v_report_code(code)),
             kp_step(v0, old(self).view()),
             log_by(v0.log, old(self).view().log, None, rt),
+            !crate::api_spec::tls_broke::unfed(v0.log, old(self).view().log),
             v0.h3s.conn.v_phase_spec() is Open,
             !was ==> !v0.h3s.conn.v_live(PacketKind::OneRtt),
             was ==> l is OneRtt,

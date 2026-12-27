@@ -15,8 +15,8 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 | echo-held-records | **server** | a PATH_RESPONSE waited for a record though the window had room (§8.2.2); mended from 992 records on, left with all 1024 in use, which needs a ruling |
 
 ## By premise
-- `acts_allowed`: seven rows above (all but mm-idle-endless), all but two of clients with several addresses. Whoever proves row mm-rec-paths needs `current_path`, `given_up` and `last_valid` corrected first.
-- `lives_asleep`: mm-idle-endless, echo-held-records.
+- `acts_allowed`: seven rows above (all but mm-idle-endless and echo-held-records), all but two of clients with several addresses. Whoever proves row mm-rec-paths needs `current_path`, `given_up` and `last_valid` corrected first.
+- `lives_asleep`: echo-held-records. mm-idle-endless was one too until `idle_at` took the PTO's backoff (MM-170, cl-wake); now the statement lets the server keep a silent client for ever, and only the tests show it.
 - `replies_due`: nothing new. phase-cl-replies found it false, mended the server and proved it.
 - `packets_opened`, `errors_answered`, `resets_answered`, `given_answered`: read against the corners that branch claude/http3-recv-verification-yc7v5e lists (rows gate-walk-errors, cl-reset-corners, e4-*); no run found beyond those. No test was made to attack them.
 

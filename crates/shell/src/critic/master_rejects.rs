@@ -278,6 +278,7 @@ proof fn lemma_done_complete(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// HANDSHAKE_DONE is sent before the handshake is complete (RFC 9001 §4.1.2).
+#[verifier::spinoff_prover]
 pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int,
     i: int)
     requires
@@ -288,6 +289,7 @@ pub proof fn lemma_early_done_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    hide(tls::server::spec_on_crypto);
     if sent_allowed(h, cfg, l, a, at, ps, gens) {
         lemma_frame(h, cfg, l, a, at, ps, gens, j, i);
         let (now, to) = (ev_now(h[at]), ev_peer(h[at]));

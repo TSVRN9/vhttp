@@ -573,7 +573,7 @@ proof fn lemma_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecP
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at) by {
         crate::critic::begun::lemma_received_begun(h, cfg, ls, at);
     }
-    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
     crate::critic::get::whole::lemma_recovery_is(h, cfg, l, ls);
     crate::critic::shut::lemma_one_datagram(l, 0);
     crate::critic::first::lemma_open_first(h, cfg, l, 0);
