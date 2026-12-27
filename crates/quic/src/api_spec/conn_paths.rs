@@ -80,14 +80,31 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# validation is not already underway.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
 /// connection is on `path` now, or could not go there.
-pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>) -> bool {
-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path)
+pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, zero_len: bool) -> bool {
+    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (zero_len ==> has_dcid(c, path))
+}
+
+/// Path `q` has a connection ID of the peer's to send to (the empty one, if the peer's is empty).
+pub open spec fn has_dcid(c: crate::path::Paths, q: PathId) -> bool {
+    c.path(q).dcid is Some
+}
+
+/// What the clause refuses of a client with a zero-length connection ID: to stay away from a path of full size.
+pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>)
+    requires
+        !frames_probe(fs),
+        c.active_spec() != path,
+        !c.path(path).mtu_failed,
+    ensures
+        !path_followed(c, path, fs, true),
+{
 }
 
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
     &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+    &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q)
 }
 
 pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
@@ -99,6 +116,9 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
 {
     assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
         assert(reaches(b, q) == reaches(z, q));
+    }
+    assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) by {
+        assert(has_dcid(b, q) == has_dcid(z, q));
     }
 }
 
