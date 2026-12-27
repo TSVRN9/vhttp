@@ -632,6 +632,10 @@ impl Connection {
         assert(v.out_log == self.out_log@ && v.paths.paths == ps && v.cids.peer_cids == self.peer_cids && v.lc.lc.phase_spec() == self.lc.phase_spec());
         if self.lc.phase_spec() is Open {
             assert(hist_open(ps, e, rc) && used_held(ps, e, None));
+            assert(ps.path(ps.active_spec()).dcid is Some) by {
+                reveal(parts::wf_dcids);
+                assert(self.wf_rest());
+            }
             assert forall|i: int, j: int| 0 <= i < v.out_log.len() && 0 <= j < v.out_log[i].packets.len() implies cid_held(
                 ps, v.out_log[i].path, (#[trigger] v.out_log[i].packets[j]).dcid) by {
                 assert(dgram_held(ps, self.out_log@[i]));

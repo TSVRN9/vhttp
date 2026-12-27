@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::cid_hist::{cid_chain, cid_once, cid_reuse_ok, cid_tied};
+use crate::api_spec::cid_hist::{cid_at, cid_chain, cid_held, cid_joined, cid_once, cid_parted, cid_rebound, cid_reuse_ok, cid_tied, ids_home};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_step::conn_step_poll_transmit;
 #[cfg(verus_keep_ghost)]
@@ -24,7 +24,7 @@ use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_cids::{gave, peer_tied, rets_tied, told_prior};
+use crate::rfc_cids::{gave, gives, peer_tied, rets_tied, told_prior};
 #[cfg(verus_keep_ghost)]
 use crate::rfc_conn::{conn_tied, ends_of, frames_of, log_frames, q_tied, rx_of};
 #[cfg(verus_keep_ghost)]
@@ -209,6 +209,32 @@ pub open spec fn given_once(v: SpecConn, c: Seq<u8>) -> bool {
     forall|s: u64, t: u64| #[trigger] was_given(v, s, c) && #[trigger] was_given(v, t, c) ==> s == t
 }
 
+/// The connection has it under one number too.
+proof fn lemma_once(v: SpecConn, c: Seq<u8>)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        given_once(v, c),
+    ensures
+        cid_once(v.cids.peer_cids.received_cids(), c),
+{
+    unfold::lemma_unfold_v_phase_spec(v);
+    let (q, g, l) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
+    let rc = q.received_cids();
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
+        reveal(q_tied);
+    }
+    reveal(peer_tied);
+    let cs = v.hs.ids@.client_scid;
+    assert forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == c && rc[t].0 == c implies s == t by {
+        let (x, y) = (crate::rfc_cids::tok_view(rc[s].1), crate::rfc_cids::tok_view(rc[t].1));
+        assert(gave(cs, g, s, c, x));
+        assert(gave(cs, g, t, c, y));
+        assert(was_given(v, s, c) && was_given(v, t, c));
+    }
+}
+
 /// Two packets that went on two paths under one ID of the client's, not empty and given once: the client's own packets lead from the one path
 /// to the other (`cid_hist::cid_chain`).
 #[verifier::spinoff_prover]
@@ -225,25 +251,179 @@ pub proof fn lemma_one_chain(v: SpecConn, i: int, a: int, j: int, b: int) -> (ch
     ensures
         cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path),
 {
-    let (q, g, l, c) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log), v.out_log[i].packets[a].dcid);
+    let c = v.out_log[i].packets[a].dcid;
     assert(conn_tied(v) && cid_reuse_ok(v));
-    assert(rxq_of(v).peer_cids == q);
-    let rc = q.received_cids();
-    assert(cid_once(rc, c)) by {
-        assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
-            reveal(q_tied);
-        }
-        reveal(peer_tied);
-        let cs = v.hs.ids@.client_scid;
-        assert forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == c && rc[t].0 == c implies s == t by {
-            let (x, y) = (crate::rfc_cids::tok_view(rc[s].1), crate::rfc_cids::tok_view(rc[t].1));
-            assert(gave(cs, g, s, c, x));
-            assert(gave(cs, g, t, c, y));
-            assert(was_given(v, s, c) && was_given(v, t, c));
-        }
-    }
+    lemma_once(v, c);
     reveal(cid_reuse_ok);
     choose|ch: Seq<PathId>| #[trigger] cid_chain(v.paths.paths, c, ch, v.out_log[i].path, v.out_log[j].path)
+}
+
+// ---- Every ID of the client's is some path's (RFC 9000 §9.3, §9.5).
+
+/// The client gave `c` as its number `s`, which names no other ID, and did not tell us to retire it.
+pub open spec fn has_given(v: SpecConn, s: u64, c: Seq<u8>) -> bool {
+    &&& was_given(v, s, c) && s >= told_prior(frames_of(rx_of(v.rx_log)))
+    &&& forall|d: Seq<u8>| #[trigger] was_given(v, s, d) ==> d == c
+}
+
+/// The connection has it, active.
+#[verifier::spinoff_prover]
+proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>) -> (k: int)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        has_given(v, s, c),
+    ensures
+        0 <= k < v.cids.peer_cids.entries().len() && v.cids.peer_cids.entries()[k].1@ == c,
+{
+    unfold::lemma_unfold_v_phase_spec(v);
+    let (q, g, l) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
+    let cs = v.hs.ids@.client_scid;
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
+        reveal(q_tied);
+    }
+    let t = choose|t: Option<Seq<u8>>| #[trigger] gave(cs, g, s, c, t);
+    assert(q.received_cids().dom().contains(s)) by {
+        if s == 0 && c == cs && t is None {
+            crate::rfc_cids::lemma_given_first(ends_of(v).cs, rxq_of(v).cid_limit, g, q);
+        } else {
+            let i = choose|i: int| 0 <= i < g.len() && t is Some && gives(#[trigger] g[i], s, c, t->0);
+            crate::rfc_cids::lemma_given_there(ends_of(v).cs, rxq_of(v).cid_limit, g, q, i);
+        }
+    }
+    reveal(peer_tied);
+    q.lemma_wf();
+    let d = q.received_cids()[s].0;
+    assert(gave(cs, g, s, d, crate::rfc_cids::tok_view(q.received_cids()[s].1)));
+    assert(was_given(v, s, d));
+    assert(crate::cid::peer_has_seq(q.entries(), s));
+    choose|k: int| 0 <= k < q.entries().len() && (#[trigger] q.entries()[k]).0 == s
+}
+
+/// The client gave the zero-length ID, so each of several paths can be sent to (`conn_paths::sends_empty`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_empty_everywhere(v: SpecConn, s: u64, x: PathId)
+    requires
+        conn_inv(v),
+        v.paths.paths.has(x) && x != v.paths.paths.active_spec(),
+        v.v_phase_spec() is Open,
+        has_given(v, s, Seq::empty()),
+    ensures
+        crate::api_spec::conn_paths::sends_empty(v.paths.paths),
+{
+    let k = lemma_given_active(v, s, Seq::empty());
+    let (q, ps) = (v.cids.peer_cids, v.paths.paths);
+    assert(q.wf()) by {
+        reveal(q_tied);
+        reveal(peer_tied);
+        assert(conn_tied(v));
+    }
+    q.lemma_wf();
+    assert(q.zero_len_spec());
+    unfold::lemma_unfold_v_phase_spec(v);
+    ps.lemma_wf();
+    let a = ps.active_spec();
+    assert(dcids_theirs(v));
+    reveal(dcids_theirs);
+    assert(ps.has(a));
+    assert(ids_home(v));
+    reveal(ids_home);
+    let d = ps.path(a).dcid->0;
+    let i = choose|i: int| 0 <= i < q.entries().len() && (#[trigger] q.entries()[i]).1@ == d;
+    assert(q.entries()[i].1@.len() == 0);
+}
+
+/// Two parts of `ids_home`.
+proof fn lemma_used_at(v: SpecConn, i: int)
+    requires
+        ids_home(v),
+        v.lc.lc.phase_spec() is Open,
+        0 <= i < v.cids.peer_cids.entries().len(),
+        v.cids.peer_cids.entries()[i].3,
+        cid_tied(v.cids.peer_cids.received_cids(), v.cids.peer_cids.entries()[i].1@),
+    ensures
+        exists|r: PathId| #[trigger] cid_at(v.paths.paths, r, v.cids.peer_cids.entries()[i].1@),
+{
+    reveal(ids_home);
+    let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
+    assert(forall|k: int| 0 <= k < e.len() && (#[trigger] e[k]).3 && cid_tied(rc, e[k].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[k].1@));
+}
+
+proof fn lemma_held_at(v: SpecConn, q: PathId, i: int)
+    requires
+        ids_home(v),
+        v.lc.lc.phase_spec() is Open,
+        0 <= i < v.cids.peer_cids.entries().len(),
+        cid_held(v.paths.paths, q, v.cids.peer_cids.entries()[i].1@),
+        cid_tied(v.cids.peer_cids.received_cids(), v.cids.peer_cids.entries()[i].1@),
+    ensures
+        exists|r: PathId| #[trigger] cid_at(v.paths.paths, r, v.cids.peer_cids.entries()[i].1@),
+{
+    reveal(ids_home);
+    let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
+    assert(forall|p: PathId, k: int| 0 <= k < e.len() && #[trigger] cid_held(ps, p, e[k].1@) && cid_tied(rc, e[k].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[k].1@));
+}
+
+/// An ID that the client gave once, with none unused: some path sends with it now.
+#[verifier::spinoff_prover]
+pub proof fn lemma_at_some(v: SpecConn, s: u64, c: Seq<u8>) -> (r: PathId)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        has_given(v, s, c),
+        given_once(v, c),
+        c.len() > 0,
+        crate::api_spec::conn_paths::ids_spent(v.cids.peer_cids.entries()),
+    ensures
+        cid_at(v.paths.paths, r, c),
+{
+    let k = lemma_given_active(v, s, c);
+    lemma_once(v, c);
+    unfold::lemma_unfold_v_phase_spec(v);
+    assert(ids_home(v));
+    reveal(ids_home);
+    let e = v.cids.peer_cids.entries();
+    assert(e[k].3 && e[k].1@ == c && cid_tied(v.cids.peer_cids.received_cids(), c));
+    lemma_used_at(v, k);
+    assert(exists|r: PathId| #[trigger] cid_at(v.paths.paths, r, c));
+    choose|r: PathId| #[trigger] cid_at(v.paths.paths, r, c)
+}
+
+/// An ID that went out on path `p`, which sends with another now: the client used one ID of ours on it and on some other path.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_shared(v: SpecConn, s: u64, i: int, j: int) -> (w: PathId)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        0 <= i < v.out_log.len() && 0 <= j < v.out_log[i].packets.len(),
+        has_given(v, s, v.out_log[i].packets[j].dcid),
+        given_once(v, v.out_log[i].packets[j].dcid),
+        v.out_log[i].packets[j].dcid.len() > 0,
+        v.paths.paths.path(v.out_log[i].path).dcid != Some(v.out_log[i].packets[j].dcid),
+    ensures
+        w != v.out_log[i].path && v.paths.paths.ever(v.out_log[i].path) && v.paths.paths.ever(w) && cid_rebound(v.paths.paths, v.out_log[i].path, w),
+{
+    let (ps, p, c) = (v.paths.paths, v.out_log[i].path, v.out_log[i].packets[j].dcid);
+    let k = lemma_given_active(v, s, c);
+    lemma_once(v, c);
+    unfold::lemma_unfold_v_phase_spec(v);
+    assert(ids_home(v));
+    reveal(ids_home);
+    let e = v.cids.peer_cids.entries();
+    assert(cid_held(ps, p, c) && cid_tied(v.cids.peer_cids.received_cids(), c) && e[k].1@ == c);
+    assert(cid_held(ps, p, e[k].1@));
+    lemma_held_at(v, p, k);
+    let r = choose|r: PathId| #[trigger] cid_at(ps, r, c);
+    assert(cid_at(ps, r, c));
+    assert(cid_held(ps, r, c));
+    assert(cid_joined(ps, c));
+    reveal(cid_joined);
+    let only = |x: PathId| x == p;
+    assert(cid_parted(ps, c, only, p, r));
+    let (u, w) = choose|u: PathId, w: PathId| #![trigger cid_held(ps, u, c), cid_held(ps, w, c)]
+        cid_held(ps, u, c) && cid_held(ps, w, c) && only(u) && !only(w) && cid_rebound(ps, u, w);
+    w
 }
 
 // ---- What the statement refuses.

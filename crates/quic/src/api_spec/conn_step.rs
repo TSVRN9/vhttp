@@ -147,6 +147,8 @@ pub open spec fn conn_step_accept(
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& old.now <= new.now
+    // A lost RETIRE_CONNECTION_ID is owed again; the client's IDs in use, and which are used, stay.
+    &&& new.cids.peer_cids.entries() == old.cids.peer_cids.entries()
     &&& new.hs.hs_path == old.hs.hs_path
     &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp

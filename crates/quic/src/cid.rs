@@ -1871,6 +1871,11 @@ pub open spec fn peer_shape(e: Seq<PeerEntry>, lrpt: u64) -> bool {
     forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).1@.len() <= MAX_CID_LEN && e[i].0 >= lrpt
 }
 
+/// A peer that chose the zero-length CID has that one, and no other has it (RFC 9000 §5.1.1, §19.15).
+pub open spec fn lens_ok(e: Seq<PeerEntry>, zero: bool) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> ((#[trigger] e[i]).1@.len() == 0) == zero
+}
+
 /// `PeerCids::rings_ok`'s body, opaque and over the two rings alone, so a fn that moves no ring keeps it by congruence.
 #[verifier::opaque]
 spec fn rings_of(active: SmallQ<PeerEntry>, rp: SmallQ<u64>) -> bool {
@@ -2047,6 +2052,7 @@ impl PeerCids {
         &&& peer_sorted(e)
         &&& peer_distinct(e)
         &&& peer_shape(e, self.largest_rpt)
+        &&& lens_ok(e, self.zero_len)
         &&& self.largest_rpt <= VARINT_MAX
         &&& self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS
         &&& self.retire_next <= self.largest_rpt
@@ -2226,6 +2232,7 @@ impl PeerCids {
             peer_sorted(self.entries()),
             peer_distinct(self.entries()),
             peer_shape(self.entries(), self.largest_rpt_spec()),
+            lens_ok(self.entries(), self.zero_len_spec()),
             peer_used(self.entries(), self.current_spec()),
             forall|s: u64| #[trigger]
                 self.received_cids().dom().contains(s) ==> peer_has_seq(self.entries(), s)
@@ -2387,6 +2394,7 @@ impl PeerCids {
     fn insert_entry(&mut self, seq: u64, cid: &[u8], token: [u8; 16], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf_parts(),
+            !old(self).zero_len,
             old(bud).n() >= 2 * c_pc_walk(),
             old(self).active@.len() < PEER_CID_CAP,
             !peer_has_seq(old(self).active@, seq),
@@ -2893,6 +2901,7 @@ impl PeerCids {
     fn add_fresh(&mut self, k: usize, seq: u64, rpt: u64, cid: &[u8], token: [u8; 16], Ghost(local_limit): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            !old(self).zero_len,
             old(bud).n() >= c_pc_prefix() + 3 * c_pc_walk() + 1,
             rpt <= seq,
             seq <= VARINT_MAX,
@@ -3702,6 +3711,7 @@ impl PeerCids {
             peer_shape(self.active@, self.largest_rpt),
             self.largest_rpt <= VARINT_MAX,
             self.retire_unacked.wf() && self.retire_unacked.cap() == RETIRE_SLOTS,
+            lens_ok(self.active@, self.zero_len),
             self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS,
             self.retire_next <= self.largest_rpt,
             self.acked@.finite(),
@@ -5138,6 +5148,7 @@ proof fn lemma_mark_parts(a: PeerCids, b: PeerCids, i: int)
         0 <= i < a.active@.len(),
         b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, true, a.active@[i].4)),
         b.rings_ok(),
+        b.zero_len == a.zero_len,
         b.largest_rpt == a.largest_rpt,
         b.retire_again == a.retire_again,
         b.retire_next == a.retire_next,
@@ -5151,6 +5162,11 @@ proof fn lemma_mark_parts(a: PeerCids, b: PeerCids, i: int)
     lemma_update_used(a.active@, i, a.largest_rpt);
     lemma_used_after_mark(a.active@, i);
     let e = b.active@;
+    assert(lens_ok(e, b.zero_len)) by {
+        assert forall|j: int| 0 <= j < e.len() implies ((#[trigger] e[j]).1@.len() == 0) == b.zero_len by {
+            assert(e[j].1 == a.active@[j].1);
+        }
+    }
     lemma_ev_same(a.active@, e, a.ev, a.largest_rpt);
     assert forall|x: u64| x < b.largest_rpt implies #[trigger] b.retired(x) by {
         assert(a.retired(x));

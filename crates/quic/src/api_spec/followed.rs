@@ -282,7 +282,7 @@ pub proof fn lemma_followed_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: P
         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
         c.rx_log == b.rx_log,
         c.paths.paths == b.paths.paths,
-        c.cids.peer_cids == b.cids.peer_cids,
+        c.cids.peer_cids.entries() == b.cids.peer_cids.entries(),
     ensures
         rx_followed(a, c, path),
 {

@@ -56,7 +56,7 @@ pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
     &&& n.rx_log == o.rx_log
     &&& n.paths.paths == o.paths.paths
-    &&& n.cids.peer_cids == o.cids.peer_cids
+    &&& n.cids.peer_cids.entries() == o.cids.peer_cids.entries()
 }
 
 /// What a call says of the packets it processed on `path`.

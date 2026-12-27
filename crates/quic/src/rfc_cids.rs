@@ -574,6 +574,28 @@ pub proof fn lemma_given_there(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pe
     lemma_given_in(g, i);
 }
 
+/// So the handshake's, number 0.
+pub proof fn lemma_given_first(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids)
+    requires
+        peer_tied(cs, limit, g, q),
+        told_prior(g) == 0,
+    ensures
+        q.received_cids().dom().contains(0),
+{
+    reveal(peer_tied);
+    lemma_given_zero(g);
+}
+
+proof fn lemma_given_zero(g: Seq<SpecFrame>)
+    ensures
+        given_seqs(g).contains(0),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        lemma_given_zero(g.drop_last());
+    }
+}
+
 proof fn lemma_given_in(g: Seq<SpecFrame>, i: int)
     requires
         0 <= i < g.len(),
