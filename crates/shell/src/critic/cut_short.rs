@@ -157,23 +157,55 @@ pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
-/// Row mm-return-given-up. The client left the validated address `x` for `y`, so the server sent `x` a challenge (act `n`, §9.3.3), which nobody was
-/// there to answer; the client came back to `x` (act `m`) and was heard no more once that challenge's time was over. The server stays at `x`.
-/// Refused: the acts have it at `y`, which the client left.
-pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+/// The client left the validated address `x` for another, so the server sent `x` a challenge (act `n`, §9.3.3), which
+/// nobody was there to answer; the client came back to `x` and was heard no more once that challenge's time was over. The connection is at
+/// `x`, which carried 1200 bytes, and a server that sends anywhere else is refused.
+pub proof fn lemma_come_back_leaves_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
-        0 <= n < m < a.len() - 1,
+        a.len() > 0,
         a.last() is Tick,
-        x != y && validated(h, a.take(n), x),
-        // the challenge, and its time
-        challenged(h, a, n, x, false),
-        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
-        // the client came back, and spoke no more after that time
-        a[m] matches Act::Opened { at: b, p, .. } && ev_peer(h[b]) == x && p.kind is OneRtt && !probing(p.frames),
         current_path(h, cfg, l, a.drop_last()) == x,
-        forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
-        last_valid(h, cfg, l, a, a.len()) == Some(y),
-        // what the server sends the client
+        out_of_time(h, cfg, l, a, n, x),
+        validated(h, a, x) && carried_full(h, a, x),
+        ev_peer(h[at]) != x,
+        0 <= k < ps.len() && !probing(ps[k].frames),
+    ensures
+        current_path(h, cfg, l, a) == x,
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    lemma_stays_valid(h, cfg, l, a, x);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// A path that failed is given up, and one that carried 1200 bytes did not fail.
+pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    ensures
+        path_failed(h, cfg, l, a, x) ==> given_up(h, cfg, l, a, x) && (!validated(h, a, x) || !carried_full(h, a, x)),
+{
+}
+
+proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        validated(h, a, x) && carried_full(h, a, x),
+    ensures
+        current_path(h, cfg, l, a) == x,
+{
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+}
+
+/// The near case: `x` was never validated, or did not carry the 1200 bytes of the challenge, which is out of time. A server that goes on there is refused, for the
+/// address `y` was validated (§9.3.2, §14.2).
+pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        out_of_time(h, cfg, l, a, n, x),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200,
+        last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
         ev_peer(h[at]) == x,
         0 <= k < ps.len() && !probing(ps[k].frames),
     ensures
@@ -192,6 +224,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         out_of_time(h, cfg, l, a, n, x),
     ensures
         given_up(h, cfg, l, a, x),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
     assert(challenged(h, a, n, x, false));
 }
@@ -202,7 +235,7 @@ proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr
         a.len() > 0,
         a.last() is Tick,
         current_path(h, cfg, l, a.drop_last()) == x,
-        given_up(h, cfg, l, a, x),
+        path_failed(h, cfg, l, a, x),
     ensures
         current_path(h, cfg, l, a) == (match last_valid(h, cfg, l, a, a.len()) {
             Some(y) => y,
@@ -249,6 +282,7 @@ pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         // the one address validated
         validated(h, a, x),
         forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
+        !validated(h, a, y),
         out_of_time(h, cfg, l, a, n, y),
         out_of_time(h, cfg, l, a, m, x),
         // what the server sends the client

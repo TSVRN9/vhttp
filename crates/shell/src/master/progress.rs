@@ -44,8 +44,13 @@ verus! {
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
 /// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
-/// once validating that one failed, the last validated. Where it cannot go there, `Act::Path` says where it is.
+/// once validating that one failed, the last validated. An address that was validated is no new one: that a challenge there has no answer (the client
+/// had left when it went out, §9.3.3, and came back) takes the connection away only if it was the check that the path carries 1200 bytes
+/// (`path_failed`). Where it cannot go there, `Act::Path` says where it is.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
     decreases a.len(), 1nat, 0nat, 0nat,
 {
@@ -60,7 +65,7 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             Act::Path { to } => to,
             _ => {
                 let x = current_path(h, cfg, l, a.drop_last());
-                if given_up(h, cfg, l, a, x) {
+                if path_failed(h, cfg, l, a, x) {
                     match last_valid(h, cfg, l, a, a.len()) {
                         Some(y) => y,
                         None => x,
@@ -748,6 +753,19 @@ pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+    }
+}
+
+/// `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
+/// carries 1200 bytes (§14.2, as in `too_small`).
+pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
+    decreases a.len(), 0nat, 0nat, 0nat,
+{
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
+        &&& t <= time_of(h, a)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
 }
 

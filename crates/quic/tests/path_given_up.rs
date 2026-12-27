@@ -1,5 +1,5 @@
-//! Where a server sends after a PATH_CHALLENGE stayed without its answer: a run of our own in which `master::current_path` has it elsewhere
-//! (row mm-return-given-up, docs/rca/2026-12-26-come-back-and-given-up.md).
+//! Where a server sends after a PATH_CHALLENGE stayed without its answer (`master::current_path`,
+//! docs/rca/2026-12-26-come-back-and-given-up.md).
 mod common;
 
 use common::*;
@@ -124,7 +124,7 @@ fn the_path_come_back_to_is_kept() {
     // path 0's challenge is given up by now, path 1's is not
     let on = t.went(left + THREE, again + THREE);
     assert!(!on.is_empty() && on.iter().all(|q| *q == 0), "{on:?}");
-    // nor does it leave when its own timer, which backs off (row mm-return-given-up), has looked
+    // nor does it leave when its own timer, has looked
     t.wait(20 * THREE);
     assert_eq!((t.c.active_path(), t.c.path_state(0)), (0, Some(PathState::Validated)));
 }
