@@ -190,6 +190,36 @@ pub proof fn lemma_silent_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
+/// A close would have room where the client is, by the clock of the first `m` events; or at no act three PTOs ago or more was there an error to close
+/// for with nothing opened or sent since.
+#[verifier::opaque]
+pub open spec fn near_case(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: nat) -> bool {
+    close_fits(h, cfg, l, a, m, current_path(h, cfg, l, a)) || forall|n: int|
+        0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
+            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
+            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
+        }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_nothing_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
+        !hs_complete(h, cfg, l, a),
+        time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
+    ensures
+        !gone_ok(h, cfg, l, a),
+{
+    hide(gone_ok);
+    lemma_no_end(h, cfg, l, a);
+    assert(a.take(a.len() as int) =~= a);
+    lemma_not_spent(h, cfg, l, a);
+    lemma_no_ground(h, cfg, l, a);
+}
+
 /// The near cases: nothing the client did ended the connection, no close went, and the state goes before the idle timeout and the handshake's
 /// deadline. Refused if the close had room where the client is (`close_fits`), or if the server had no error to close for three PTOs ago, or has
 /// opened or sent something since.
@@ -201,18 +231,12 @@ pub proof fn lemma_silent_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         last_tick(a) == Some(t),
-        close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)) || forall|n: int| 0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
-            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
-            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
-        },
+        near_case(h, cfg, l, a, t as nat),
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
-    lemma_no_end(h, cfg, l, a);
-    assert(a.take(a.len() as int) =~= a);
-    lemma_not_spent(h, cfg, l, a);
     lemma_none_unsaid(h, cfg, l, a, t);
-    lemma_no_ground(h, cfg, l, a);
+    lemma_nothing_due(h, cfg, l, a);
     crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
 }
 
@@ -220,13 +244,11 @@ pub proof fn lemma_silent_with_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 proof fn lemma_none_unsaid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
     requires
         last_tick(a) == Some(t),
-        close_fits(h, cfg, l, a, t as nat, current_path(h, cfg, l, a)) || forall|n: int| 0 < n <= a.len() && time_of(h, #[trigger] a.take(n)) + kept_for(h, cfg, l, a.take(n), false) <= time_of(h, a) ==> {
-            ||| forall|app: bool, c: u64| !#[trigger] may_close(h, cfg, l, a.take(n), app, c)
-            ||| exists|i: int| n <= i < a.len() && ((#[trigger] a[i]) is Opened || a[i] is Sent)
-        },
+        near_case(h, cfg, l, a, t as nat),
     ensures
         forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n),
 {
+    reveal(near_case);
     assert forall|n: int| !#[trigger] shut_unsaid(h, cfg, l, a, n) by {
         lemma_unsaid_is(h, cfg, l, a, n);
         let _ = a.take(n);
