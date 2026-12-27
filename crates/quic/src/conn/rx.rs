@@ -423,6 +423,8 @@ impl Connection {
                 && why == Seq::<u8>::empty()),
             final(self).phase_spec() is Closing ==> Connection::admits(*old(self), h@),
             crate::api_spec::path_by::path_held(old(self).paths, final(self).paths, path, false),
+            // RFC 9000 §9.3: a packet that is not processed moves nothing.
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_ended(*old(self), *final(self)),

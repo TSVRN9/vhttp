@@ -2448,6 +2448,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.rs == Some(z.ld.now_state().v)
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.spaces.recv_1.eliciting_since_ack() == 0 || sat_owed(z.spaces.recv_1) && z.hs.local_tp.max_ack_delay == 25
     &&& sat_tops(z)
     &&& z.paths.paths.wf()
@@ -2701,6 +2702,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
+    assert(crate::api_spec::conn_paths::hs_alone(z));
     lemma_sat_rx_none(z);
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);

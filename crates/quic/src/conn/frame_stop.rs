@@ -811,6 +811,8 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
     &&& packets_from(v0, path, len, ps, n, v, new, err)
     &&& marks_run(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v)
     &&& forall|i: int| n <= i < took.len() ==> #[trigger] took[i] == (i == n && !(new.v_phase_spec() is Open))
+    // RFC 9000 §9.3: only a packet moves the connection to another path, so not the close for one in error
+    &&& n == ps.len() ==> new.paths.paths.active_spec() == v.paths.paths.active_spec()
 }
 
 /// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
@@ -830,7 +832,7 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
     } else {
         &&& forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
         // RFC 9000 §9.3: with no packet, the connection stays on its path
-        &&& old.v_phase_spec() is Open && new.v_phase_spec() is Open ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
+        &&& new.paths.paths.active_spec() == old.paths.paths.active_spec()
     }
     &&& conn_firsts(old, new, len, ps, err, took)
 }

@@ -740,6 +740,7 @@ impl Connection {
             Connection::dgram_frame(o, b),
             Connection::n9_kept(b, c),
             c.phase_spec() is Open ==> c == b,
+            c.paths.active_spec() == b.paths.active_spec(),
             c.live_i == b.live_i,
             crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), ISet::empty()),
             crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),

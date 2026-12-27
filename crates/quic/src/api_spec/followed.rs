@@ -166,12 +166,12 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
     }
 }
 
-/// A step from `o` to `n` that processed no packet left the connection, open after it, on its path (RFC 9000 §9.3: "An endpoint only changes the
-/// address to which it sends packets in response to the highest-numbered non-probing packet").
+/// A step from `o` to `n` that processed no packet left the connection on its path, also if it ended it (RFC 9000 §9.3: "An endpoint only changes
+/// the address to which it sends packets in response to the highest-numbered non-probing packet").
 #[verifier::opaque]
 pub open spec fn rx_still(o: SpecConn, n: SpecConn) -> bool {
-    n.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (n.rx_log.len() == o.rx_log.len() ==> n.paths.paths.active_spec()
-        == o.paths.paths.active_spec())
+    &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
+    &&& n.rx_log.len() == o.rx_log.len() ==> n.paths.paths.active_spec() == o.paths.paths.active_spec()
 }
 
 /// Packets none of which was processed.
@@ -206,10 +206,32 @@ pub proof fn lemma_dgram_still(o: SpecConn, n: SpecConn, path: PathId, len: usiz
 {
     reveal(rx_still);
     reveal(conn_marked);
-    if n.v_phase_spec() is Open && n.rx_log.len() == o.rx_log.len() && ps.len() > 0 {
+    if o.v_phase_spec() is Open && n.rx_log.len() == o.rx_log.len() && ps.len() > 0 {
         let (v0, i, v) = choose|v0: SpecConn, i: int, v: SpecConn| conn_counted(o, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, i, v, n, err, took);
+        lemma_marked_none(path, now, sent, ps, took);
+        assert(i < ps.len() ==> !took[i]);
         lemma_marked_prefix(path, now, sent, ps, took, i);
         lemma_marks_still(v0, path, now, sent, len, ps[0].dcid, ps.take(i), took.take(i), v);
+    }
+}
+
+/// No packet, so none is marked.
+proof fn lemma_marked_none(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took.len() <= ps.len(),
+        marked_pkts(path, now, sent, ps, took).len() == 0,
+    ensures
+        forall|j: int| 0 <= j < took.len() ==> !#[trigger] took[j],
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        lemma_marked_none(path, now, sent, ps, t);
+        assert forall|j: int| 0 <= j < took.len() implies !#[trigger] took[j] by {
+            if j < t.len() {
+                assert(!t[j]);
+            }
+        }
     }
 }
 
