@@ -34,6 +34,7 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 
 A reviewer sends a branch back most often for: a statement that lets a bad server through (skill theorem-clauses), a row closed for
 half of its sentence, a secret copied by a move or a realloc, and a contract changed without a word in the last commit.
+Before you write "no exec fn gained a requires", compare the signatures of the exec fns before and after each of your commits (not the merges) by a script: it takes seconds.
 
 ## Merge several branches into one batch
 - Merge one branch at a time and get it through `scripts/dev.sh` on the modules that conflicted before the next. git's clean merges break too:
