@@ -60,6 +60,7 @@ impl Streams {
         let ghost s1 = *self;
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_release(s0, s1, i as int, ne);
             lemma_send_swap_measure(s0, s1, i as int, ne);
             lemma_part_at(s0, i as int);
@@ -88,6 +89,7 @@ impl Streams {
             }
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {}
             lemma_grants_trans(s0, s1, *self);
+            lemma_tidy_gc(s0, s1, *self, id);
             lemma_release_post(s0, *self, id);
         }
     }
@@ -143,6 +145,7 @@ impl Streams {
         let ghost s1 = *self;
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
+            lemma_tidy_update(s0, *self, i as int, ne);
             lemma_release(s0, s1, i as int, ne);
             lemma_send_swap_measure(s0, s1, i as int, ne);
             lemma_part_at(s0, i as int);
@@ -177,6 +180,7 @@ impl Streams {
             }
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {}
             lemma_grants_trans(s0, s1, *self);
+            lemma_tidy_gc(s0, s1, *self, id);
             lemma_release_post(s0, *self, id);
         }
     }

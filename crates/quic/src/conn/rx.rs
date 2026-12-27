@@ -614,6 +614,7 @@ impl Connection {
             self.rs.add_path_core(slot_of(path));
             proof {
                 self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
+                lemma_crypt_did(self.ctx_i, self.ctx_h, r0.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
                 let r = self.rs;
                 reveal(parts::wf_pn);
                 reveal(rs_pend_of);
@@ -829,7 +830,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
             self.wf_hist(),
-            self.rs == o.rs ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h ==> self.wf_epoch(),
     {
         reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
@@ -837,7 +838,7 @@ impl Connection {
         assert(o.paths.has(id));
         self.lemma_path_edit(o, id);
         self.lemma_dcids_same(o, id);
-        if self.rs == o.rs {
+        if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_validated_grew(o.paths, self.paths, id);
             Connection::lemma_epoch_kept(o, *self);
         }
@@ -884,14 +885,14 @@ impl Connection {
             self.wf_log_paths(),
             self.paths.amp_trace(id) == o.paths.amp_trace(id) ==> crate::api_spec::path_heard::tr_same(o.paths, self.paths),
             // QC6CUT6-R7: `id` kept validated if it was, `rs` alone.
-            self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id)
-                is Validated) ==> self.wf_epoch(),
+            self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id)
+                is Validated ==> self.paths.state_spec(id) is Validated) ==> self.wf_epoch(),
     {
         if self.paths.amp_trace(id) == o.paths.amp_trace(id) {
             crate::api_spec::path_heard::lemma_tr_edit(o.paths, self.paths, id);
         }
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
-        if self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id) is Validated) {
+        if self.rs == o.rs && self.recv_h == o.recv_h && self.hs_path == o.hs_path && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id) is Validated) {
             assert forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated implies self.paths.state_spec(q) is Validated by {
                 if q != id {
                     assert(self.paths.path(q) == o.paths.path(q));
@@ -1117,6 +1118,10 @@ impl Connection {
             }
             assert(self.recv(k).received_pns().contains(pn));
             assert(Connection::idle_rx(o, *self));
+            assert(self.wf_epoch()) by {
+                assert(o.wf_epoch());
+                reveal(parts::wf_epoch);
+            }
         }
     }
 
@@ -3012,6 +3017,7 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
+            final(self).paths.state_spec(final(self).hs_path) is Validated,
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -3364,6 +3370,8 @@ impl Connection {
             assert(s1.rs.store(PacketKind::Handshake).next_pn_spec() == s01.rs.store(PacketKind::Handshake).next_pn_spec());
             assert(s1.rs.store(PacketKind::OneRtt).next_pn_spec() == s01.rs.store(PacketKind::OneRtt).next_pn_spec());
             assert(s1.rxq() == s00.rxq());
+            s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
+            lemma_crypt_did(s1.ctx_i, s1.ctx_h, s01.rs.ld(), s1.rs.ld(), crate::api_spec::ld_run::LdAct::Burst);
         }
         proof {
             Connection::lemma_fixed_frame(s01, s1);

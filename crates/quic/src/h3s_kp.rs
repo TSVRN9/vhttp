@@ -198,7 +198,6 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
                 requires
                     c_h3s_byte() == 0x10_0000,
             ;
-            reveal(h3s_step_refeed_kp);
         }
         let ghost c0 = self.conn.view();
         let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
@@ -210,7 +209,10 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         assert(w <= d.len() + 24);
         let hdr = match hdr {
             Some(h) => h,
-            None => return,
+            None => {
+                proof { reveal(h3s_step_refeed_kp); }
+                return;
+            },
         };
         let first = match &hdr {
             Header::Long { dcid, .. } => dcid,
@@ -227,6 +229,7 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
         self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        proof { reveal(h3s_step_refeed_kp); }
     }
 
     fn protect_kp(

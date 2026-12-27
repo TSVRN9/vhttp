@@ -149,12 +149,29 @@ pub open spec fn conn_acks_told(old: SpecConn, new: SpecConn, r: Option<SpecOutD
     )
 }
 
-/// The packet numbers the connection holds as processed are those of packets of the log, and the time it holds for the
+/// The packet numbers the connection holds as processed are those of the packets of the log, and the time it holds for the
 /// largest 1-RTT one is when that packet was processed.
 #[verifier::opaque]
 pub open spec fn got_tied(v: SpecConn) -> bool {
     &&& forall|k: PacketKind, n: u64| #[trigger] v.v_recv(k).received_pns().contains(n) ==> rx_has(v.rx_log, k, n)
     &&& v.v_recv(PacketKind::OneRtt).top() matches Some(t) ==> rx_at(v.rx_log, t.0, t.1)
+    &&& all_got(v, v.rx_log)
+}
+
+/// Every packet of `l` is among those `v` holds as processed.
+pub open spec fn all_got(v: SpecConn, l: Seq<RxPkt>) -> bool {
+    forall|j: int| 0 <= j < l.len() ==> v.v_recv((#[trigger] l[j]).p.kind).received_pns().contains(l[j].p.pn)
+}
+
+/// A packet of the log was processed in its space.
+pub proof fn lemma_got_at(v: SpecConn, j: int)
+    requires
+        got_tied(v),
+        0 <= j < v.rx_log.len(),
+    ensures
+        v.v_recv(v.rx_log[j].p.kind).received_pns().contains(v.rx_log[j].p.pn),
+{
+    reveal(got_tied);
 }
 
 /// `got_tied` over the log `l`.
@@ -168,6 +185,7 @@ pub proof fn lemma_got_new(v: SpecConn)
     requires
         forall|k: PacketKind| (#[trigger] v.v_recv(k)).received_pns() == Set::<u64>::empty(),
         v.v_recv(PacketKind::OneRtt).top() is None,
+        v.rx_log.len() == 0,
     ensures
         got_tied(v),
 {
@@ -191,10 +209,12 @@ pub proof fn lemma_got_same(o: SpecConn, n: SpecConn)
 proof fn lemma_got_moved(o: SpecConn, n: SpecConn, l: Seq<RxPkt>)
     requires
         got_in(o, l),
+        all_got(o, l),
         n.v_phase_spec() is Open,
         n.v_pns_same(o),
     ensures
         got_in(n, l),
+        all_got(n, l),
 {
     use crate::api_spec::conn_vocab::unfold;
     unfold::lemma_unfold_v_pns_same(n, o);
@@ -254,10 +274,12 @@ proof fn lemma_got_more(v: SpecConn, l: Seq<RxPkt>, x: RxPkt)
 proof fn lemma_got_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize, now: u64, sent: nat, first: Seq<u8>, ps: Seq<SpecPlain>, v2: SpecConn, add: Seq<RxPkt>)
     requires
         got_in(v, l),
+        all_got(v, l),
         packets_got(v, path, len, now, sent, first, ps, v2, add),
         v2.v_now_spec() == now,
     ensures
         got_in(v2, l + add),
+        all_got(v2, l + add),
     decreases ps.len(),
 {
     reveal(packets_got);
@@ -280,6 +302,14 @@ proof fn lemma_got_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize, now
                 if k == p.kind && n == p.pn {
                 } else {
                     assert(m.v_recv(k).received_pns().contains(n));
+                }
+            }
+            assert(all_got(v2, l2)) by {
+                assert forall|j: int| 0 <= j < l2.len() implies v2.v_recv((#[trigger] l2[j]).p.kind).received_pns().contains(l2[j].p.pn) by {
+                    if j < l2.len() - 1 {
+                        assert(l2[j] == (l + a)[j]);
+                        assert(m.v_recv(l2[j].p.kind).received_pns().contains(l2[j].p.pn));
+                    }
                 }
             }
             if let Some(t) = v2.v_recv(PacketKind::OneRtt).top() {

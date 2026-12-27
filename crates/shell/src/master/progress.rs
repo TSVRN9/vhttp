@@ -17,7 +17,7 @@ use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::{loss_delay_spec, rtt_base};
 #[allow(unused_imports)]
-use quic::api::recovery::{BURST, MAX_RECORDS};
+use quic::api::recovery::{BURST, N_DATA};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[allow(unused_imports)]
@@ -28,10 +28,6 @@ use quic::datagram::SpecPlain;
 use quic::frame::SpecFrame;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
-#[allow(unused_imports)]
-use quic::ranges::{FLOOR, MAX_FLUSH};
-#[allow(unused_imports)]
-use quic::send_stream::MAX_SEND_RANGES;
 #[allow(unused_imports)]
 use tls::flight::Level;
 
@@ -174,89 +170,36 @@ pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
     forall|c: Seq<u8>| !#[trigger] cid_for(h, a, c, current_path(h, cfg, l, a))
 }
 
-/// Nothing but the client's silence keeps a full datagram from going out: the window, the burst limit and the
-/// amplification limit all have room, and there is a connection ID to send with.
+/// Nothing but the client's silence keeps a full datagram from going out: there is room for it (`room_on`) and a connection ID to send it
+/// with, and the path carries 1200 bytes (RFC 9000 §14.2, quoted at `too_small`).
 pub open spec fn may_fly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
+    room_on(h, cfg, l, a, to) && !mute(h, cfg, l, a) && !too_small(h, cfg, l, a, to)
+}
+
+/// The window of the path to `to`, the burst limit and the amplification limit all have room for a full datagram.
+pub open spec fn room_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
-    &&& burst(h, a, true) + MIN_INITIAL_DATAGRAM <= BURST
-    &&& roomy(h, cfg, l, a, h.len(), to) && !mute(h, cfg, l, a)
+    // (a probe's datagrams among them, which the connection counts too: RFC 9002 §7.7)
+    &&& burst_most(h, a) + MIN_INITIAL_DATAGRAM <= BURST
+    &&& roomy(h, cfg, l, a, h.len(), to)
 }
 
 /// And the server has room to remember one more packet: a client that acknowledges nothing could else have us remember any number.
-/// No excuse where an RFC has the frame sent at once: `able` asks `may_fly` alone of a PATH_RESPONSE and a HANDSHAKE_DONE.
+/// No excuse where an RFC has the frame sent at once: `able` asks this neither of a PATH_RESPONSE nor of a HANDSHAKE_DONE.
 pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    may_fly(h, cfg, l, a) && sent_unsettled(h, cfg, l, a, pkts(h, a)) < MAX_RECORDS
+    may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < N_DATA
 }
 
-/// How many of the packets `xs` are in flight, on any path: neither acknowledged nor lost, or not yet taken by the congestion controller.
-pub open spec fn sent_unsettled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs: Seq<Pkt>) -> nat
-    decreases xs.len(),
-{
-    if xs.len() == 0 {
-        0
-    } else {
-        sent_unsettled(h, cfg, l, a, xs.drop_last()) + if flies(h, cfg, l, a, xs.last()) { 1nat } else { 0 }
-    }
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-13
-//# A sender
-//# MAY wait for a short period of time to collect multiple frames before
-//# sending a packet that is not maximally packed, to avoid sending out
-//# large numbers of small packets.
-/// The new bytes of stream `id`, among them `o`, that the server may keep back though the client's credit lets them go. No RFC asks for a byte at
-/// once, and a client that gives credit a byte at a time, or acknowledges every other packet, could else have us remember a piece for each byte.
-/// So they may wait while fewer than `FLOOR` may go, and `MAX_FLUSH` pieces as short went that the client has not acknowledged up to their
-/// end; and while what it acknowledged lies in `MAX_SEND_RANGES` pieces apart. What was lost is sent again, and the end alone goes.
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.1
+//# To correctly implement congestion control, a QUIC sender tracks every
+//# ack-eliciting packet until the packet is acknowledged or lost
+/// How many packets the server has to remember: those in flight and neither acknowledged nor lost. One that has `N_DATA` may wait until
+/// the client or the loss timer frees one. The number is our own, no RFC gives one: a table of `MAX_RECORDS`, whose last `R_P` places are
+/// kept for the probes, which must go whatever is in flight (RFC 9002 §6.2.4, §7.5; `Duty::Probe`).
 #[verifier::opaque]
-pub open spec fn dripping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat) -> bool {
-    let s = frames_out(h, a);
-    &&& high(s, id) <= o && high(s, id) < l.out[id].len()
-    &&& new_ready(h, cfg, l, a, id) < FLOOR && short_open(h, a, id, s.len()) >= MAX_FLUSH || acked_apart(h, a, id, high(s, id)) >= MAX_SEND_RANGES
-}
-
-/// How many new bytes of stream `id` there are that the client's credit lets go.
-pub open spec fn new_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> int {
-    let (ev, g, s) = (tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a));
-    let (x, y, z) = (l.out[id].len() - high(s, id), may_send(ev, g, id) - high(s, id), may_send_all(ev, g) - high_all(s));
-    if x <= y && x <= z {
-        x
-    } else if y <= z {
-        y
-    } else {
-        z
-    }
-}
-
-/// Byte `o` of stream `id` was in a packet acknowledged.
-pub open spec fn byte_acked(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
-    reached_them(h, a, |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id == id && offset <= o < offset + data.len())
-}
-
-/// Of the first `n` frames sent, those that brought fewer than `FLOOR` new bytes of stream `id`, and before whose end a byte is not acknowledged.
-pub open spec fn short_open(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> nat
-    decreases n,
-{
-    let s = frames_out(h, a);
-    if n == 0 || n > s.len() {
-        0
-    } else {
-        let e = high(s.take(n as int), id);
-        let b = high(s.take(n - 1), id);
-        short_open(h, a, id, (n - 1) as nat) + if b < e < b + FLOOR && exists|o: nat| o < e && !#[trigger] byte_acked(h, a, id, o) { 1nat } else { 0 }
-    }
-}
-
-/// In how many pieces the acknowledged bytes of stream `id` below `n` lie, the one it begins with not counted.
-pub open spec fn acked_apart(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> nat
-    decreases n,
-{
-    if n <= 1 {
-        0
-    } else {
-        acked_apart(h, a, id, (n - 1) as nat) + if byte_acked(h, a, id, (n - 1) as nat) && !byte_acked(h, a, id, (n - 2) as nat) { 1nat } else { 0 }
-    }
+pub open spec fn tracked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> nat {
+    pkts(h, a).filter(|x: Pkt| x.counts && outstanding(h, cfg, l, a, x)).len()
 }
 
 /// A packet that is not `missing` carries what `carries` looks for.
@@ -294,6 +237,67 @@ pub open spec fn has_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ))
     // the end alone needs no credit
     ||| o == l.out[id].len() && o == high(s, id)
+}
+
+/// Byte `o` of stream `id` is on its way: a packet not `missing` carries it, and none that does is acknowledged.
+pub open spec fn on_way(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    carried_by(h, a, |x: Fr| covers(x, id, o)) && !byte_reached(h, a, id, o)
+}
+
+/// `x` is a STREAM frame of `id` with fewer than `FLOOR` bytes, and with some.
+pub open spec fn short_piece(x: Fr, id: u64) -> bool {
+    x.f matches SpecFrame::Stream { stream_id, data, .. } && stream_id == id && 0 < data.len() < quic::ranges::FLOOR
+}
+
+/// The frames `s` of those sent are `MAX_FLUSH` short pieces of stream `id`, each begun where or after the one before it ended, and all end
+/// past byte `o`, which is on its way.
+pub open spec fn short_run(h: Seq<Ev>, a: Seq<Act>, id: u64, s: Seq<int>, o: nat) -> bool {
+    let f = frames_out(h, a);
+    &&& s.len() == quic::ranges::MAX_FLUSH && on_way(h, a, id, o)
+    &&& forall|i: int| 0 <= i < s.len() ==> 0 <= #[trigger] s[i] < f.len() && short_piece(f[s[i]], id) && o < end_on(f[s[i]].f, id)
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> end_on(f[#[trigger] s[i]].f, id) <= f[#[trigger] s[j]].f->Stream_offset
+}
+
+/// Each of `s` begins a run of acknowledged bytes of stream `id`: `MAX_SEND_RANGES` runs, behind byte `o`, which is on its way.
+pub open spec fn gap_run(h: Seq<Ev>, a: Seq<Act>, id: u64, s: Seq<nat>, o: nat) -> bool {
+    &&& s.len() == quic::send_stream::MAX_SEND_RANGES && on_way(h, a, id, o)
+    &&& forall|i: int| 0 <= i < s.len() ==> o < #[trigger] s[i] < high(frames_out(h, a), id) && byte_reached(h, a, id, s[i]) && !byte_reached(
+        h,
+        a,
+        id,
+        (s[i] - 1) as nat,
+    )
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
+}
+
+/// How many bytes of stream `id` never sent before the client's credit lets go.
+pub open spec fn new_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> int {
+    let ev = tls(h, cfg, l, a).1;
+    let (s, g) = (frames_out(h, a), frames_in(h, a));
+    let x = l.out[id].len() - high(s, id);
+    let y = may_send(ev, g, id) - high(s, id);
+    let z = may_send_all(ev, g) - high_all(s);
+    if x <= y && x <= z { x } else if y <= z { y } else { z }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13
+//# A sender
+//# MAY wait for a short period of time to collect multiple frames before
+//# sending a packet that is not maximally packed, to avoid sending out
+//# large numbers of small packets.
+/// The server may keep the next new bytes of stream `id` until the client acknowledges more of it: they would make one more short piece
+/// behind `MAX_FLUSH` others, or its record of what was acknowledged out of order has `MAX_SEND_RANGES` runs. No sentence of an RFC has a
+/// byte leave at once; both counts keep what a client can make a server remember small, and both rest on a byte on its way, so that an
+/// acknowledgement or a loss ends the wait.
+#[verifier::opaque]
+pub open spec fn kept_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
+    ||| new_left(h, cfg, l, a, id) < quic::ranges::FLOOR && exists|s: Seq<int>, o: nat| #[trigger] short_run(h, a, id, s, o)
+    ||| exists|s: Seq<nat>, o: nat| #[trigger] gap_run(h, a, id, s, o)
+}
+
+/// Byte `o` of stream `id`, or its end there, waits behind bytes never sent, or is one.
+pub open spec fn is_new(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64, o: nat) -> bool {
+    high(frames_out(h, a), id) <= o && high(frames_out(h, a), id) < l.out[id].len()
 }
 
 pub open spec fn owes_crypto(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, o: nat) -> bool {
@@ -462,11 +466,14 @@ pub open spec fn kept_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr> {
 //# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
 //# sender being blocked for the rest of the connection.
 /// What the client may send, by the packets not lost, is `n`, and it sent it all, with no byte missing before it: on the
-/// connection;
+/// connection, if it sent nothing past the end of a stream (§4.5: what is past it uses no credit); and there is a larger limit to give
+/// (`VARINT_MAX` is the largest a frame can say, §16);
 pub open spec fn owes_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
     let g = frames_in(h, a);
     &&& n == max_data(kept_out(h, a), cfg.params@.initial_max_data) && high_all(g) >= n
     &&& forall|k: u64| #[trigger] bytes_in(g, k).len() == high(g, k) || reset_by(g, k)
+    &&& forall|k: u64, m: nat| #[trigger] final_size(g, k, m) ==> high(g, k) <= m
+    &&& n < h3::frame::VARINT_MAX
 }
 
 /// on its stream `id`, whose end has not come and which we did not stop;
@@ -478,7 +485,7 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
         s,
         id,
         if id % 4 == 0 { cfg.params@.initial_max_stream_data_bidi_remote } else { cfg.params@.initial_max_stream_data_uni },
-    ) && bytes_in(g, id).len() >= n
+    ) && bytes_in(g, id).len() >= n && n < h3::frame::VARINT_MAX
     &&& !(exists|m: nat| #[trigger] final_size(g, id, m)) && !stopped_by(s, id)
 }
 
@@ -490,8 +497,8 @@ pub open spec fn owes_stream_data(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, id: 
 //# not to send STREAMS_BLOCKED frames.
 /// or request streams: it opened all it may, and fewer than half as many as it might at first, or none, are not over yet. One request
 /// that takes long keeps no other from being made.
-pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: u64) -> bool {
-    let c = streams_open(h, a, n);
+pub open spec fn owes_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64) -> bool {
+    let c = streams_open(h, l, a, n);
     &&& n == max_streams(kept_out(h, a), true, cfg.params@.initial_max_streams_bidi) && n < pow2(60)
     &&& n > 0 ==> opened_up_to(frames_in(h, a), (4 * (n - 1)) as u64)
     &&& c == 0 || 2 * c < cfg.params@.initial_max_streams_bidi
@@ -503,16 +510,27 @@ pub open spec fn opened_up_to(g: Seq<Fr>, id: u64) -> bool {
 }
 
 /// How many of the first `n` request streams are not over.
-pub open spec fn streams_open(h: Seq<Ev>, a: Seq<Act>, n: u64) -> nat {
-    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, a, (4 * k) as u64)).len()
+pub open spec fn streams_open(h: Seq<Ev>, l: Life, a: Seq<Act>, n: u64) -> nat {
+    vstd::set_lib::set_int_range(0, n as int).filter(|k: int| !stream_over(h, l, a, (4 * k) as u64)).len()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+//# In either case, the endpoint sends a
+//# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
+//# state.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
+//# Once a packet containing a RESET_STREAM has been acknowledged, the
+//# sending part of the stream enters the "Reset Recvd" state, which is a
+//# terminal state.
 /// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
-/// acknowledged our end or our reset.
-pub open spec fn stream_over(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+/// acknowledged our end, or, of one we reset, the reset. (One we reset is not counted while bytes of another response wait to be sent: its
+/// own response may wait behind them, `clogged`.)
+pub open spec fn stream_over(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
     &&& all_through(h, a, id)
+    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
+        && stream_id == id)
 }
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.
@@ -540,11 +558,12 @@ pub open spec fn run_starts(a: Seq<Act>, k: PacketKind, s: Seq<u64>) -> bool {
 //# unvalidated address to three times the amount of data received from
 //# that address.
 /// The amplification limit lets an acknowledgement of `k`'s packets go to where the client is: one of every run opened, or of the
-/// `MAX_ACK_RANGES` a server need remember (`forgotten`).
+/// `MAX_ACK_RANGES` a server need remember (`forgotten`). On a path that carries no 1200 bytes none goes (§14.2, quoted at `too_small`).
 #[verifier::opaque]
 pub open spec fn ack_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     let to = current_path(h, cfg, l, a);
-    validated(h, a, to) || forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) && s.len() <= quic::ack_track::MAX_ACK_RANGES ==> bytes_to(h, a, to)
+    &&& !too_small(h, cfg, l, a, to)
+    &&& validated(h, a, to) || forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) && s.len() <= quic::ack_track::MAX_ACK_RANGES ==> bytes_to(h, a, to)
         + ack_datagram(s.len()) <= 3 * bytes_from(h, cfg, l, h.len(), to)
 }
 
@@ -555,7 +574,7 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
     } else {
         // the probe timeout (RFC 9002 §6.2), not set while the amplification limit leaves nothing to send
         ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && !mute(h, cfg, l, a) && (validated(h, a, current_path(h, cfg, l, a))
-            || may_fly(h, cfg, l, a))
+            || may_answer(h, cfg, l, a))
         ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
         // unless the amplification limit leaves no room for one
@@ -1220,28 +1239,41 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Echo(n, x) => up && owes_echo(h, a, n, x),
         Duty::Data(n) => up && owes_data(h, cfg, a, n),
         Duty::StreamData(id, n) => up && owes_stream_data(h, cfg, a, id, n),
-        Duty::Streams(n) => up && owes_streams(h, cfg, a, n),
+        Duty::Streams(n) => up && owes_streams(h, cfg, l, a, n),
     }
 }
 
-/// Nothing but the server itself keeps it from doing `d`: the client's credit and the limits on sending leave room.
+/// Doing `d` sends a packet, other than one that closes (`debt` of `Duty::Close` says when that may go).
+pub open spec fn puts_out(d: Duty) -> bool {
+    !(d is Wake || d is Tls || d is Read || d is Fin || d is Settle || d is Persist || d is Control || d is Reply || d is Close)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// Nothing but the server itself keeps it from doing `d`: the client's credit and the limits on sending leave room, and what sends a packet has
+/// a key and a number for it.
 pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    match d {
+    (puts_out(d) ==> !spent(h, cfg, l, a)) && match d {
         Duty::Wake(_) | Duty::Tls(..) | Duty::Read(..) | Duty::Fin(_) | Duty::Settle(_) | Duty::Persist(..) | Duty::Control => true,
         // a response may wait while bytes of another wait to be sent: a client that takes no response in could else have us
         // hold any number of them
         Duty::Reply(_) => !clogged(h, l, a),
-        // the window does not hold these back
-        Duty::Close(_) | Duty::Probe(..) => may_answer(h, cfg, l, a),
-        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !dripping(h, cfg, l, a, id, o),
+        // the window does not hold these back, nor a path too small a close (RFC 9000 §14.2)
+        Duty::Close(_) => may_answer(h, cfg, l, a),
+        Duty::Probe(..) => may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && kept_back(h, cfg, l, a, id)),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT delay transmission of a
         //# packet containing a PATH_RESPONSE frame unless constrained by
         //# congestion control.
         // so a full table of packets sent is no excuse; it goes where the challenge came from
-        Duty::Echo(n, _) => may_fly(h, cfg, l, a) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        Duty::Echo(n, _) => may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
         // to the path the client is on, or the one it left
-        Duty::Challenge(x) => may_go(h, cfg, l, a) && may_reach(h, cfg, l, a, x),
+        Duty::Challenge(x) => may_reach(h, cfg, l, a, x) && tracked(h, cfg, l, a) < N_DATA,
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
         //# The server MUST send a
         //# HANDSHAKE_DONE frame as soon as the handshake is complete.
@@ -1250,9 +1282,10 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
     }
 }
 
-/// A full datagram may go to `y`, under an ID that may be used there (RFC 9000 §9.5).
+/// A full datagram may go to `y`, whatever holds back the path the connection is on, under an ID that may be used there (RFC 9000 §9.5). One
+/// of 1200 bytes with nothing but what validates a path may go to one too small, too (§14.2).
 pub open spec fn may_reach(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr) -> bool {
-    roomy(h, cfg, l, a, h.len(), y) && exists|c: Seq<u8>| #[trigger] cid_for(h, a, c, y)
+    room_on(h, cfg, l, a, y) && exists|c: Seq<u8>| #[trigger] cid_for(h, a, c, y)
 }
 
 /// E: the connection has something to do now, `d`, and can do it.

@@ -9,6 +9,8 @@ pub mod slots;
 pub mod state;
 pub mod api_impl;
 pub mod spaces;
+#[cfg(verus_keep_ghost)]
+pub mod riding;
 
 verus! {
 

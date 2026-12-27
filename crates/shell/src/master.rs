@@ -20,6 +20,7 @@ pub mod limits;
 pub mod opened;
 pub mod progress;
 pub mod recovery;
+pub mod rests;
 pub mod sent;
 pub mod slept;
 
@@ -41,6 +42,8 @@ pub use opened::*;
 pub use progress::*;
 #[allow(unused_imports)]
 pub use recovery::*;
+#[allow(unused_imports)]
+pub use rests::*;
 #[allow(unused_imports)]
 pub use sent::*;
 #[allow(unused_imports)]
@@ -1145,10 +1148,11 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //# an acknowledgment of a sent packet.
 /// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
 /// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
-/// bits reckon (row mm-loss-sat).
+/// bits reckon (row mm-loss-sat): then only the time is not judged, and a 1-RTT timeout still waits for the handshake.
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) || time_of(h, a) >= 0x4000_0000_0000_0000
+    ||| pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
+    ||| time_of(h, a) >= 0x4000_0000_0000_0000 && (k is OneRtt ==> hs_complete(h, cfg, l, a))
 }
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
@@ -1187,6 +1191,7 @@ pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> probes_let(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> grows_met(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> woken_by(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> rests(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_waited(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_kept(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_took(h, cfg, ls[j])

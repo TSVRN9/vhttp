@@ -10,8 +10,8 @@ What was asked of each clause of `crates/shell/src/master.rs`: which lawful serv
 | MM-170 the idle wake without the PTO's backoff | too strict | `idle_at(.., true)` | `lemma_idle_without_backoff_rejects` |
 | MM-171 a handshake past its deadline is never given up | too weak | `woken_by`: no wait begins with one | `critic::slept::lemma_kept_past_deadline_rejects` |
 | MM-172 connections closed for a refused ClientHello from forged addresses excuse refusing everyone else | too weak | `tls_over`: TLS answered `Complete` | `critic::begun::lemma_one_initial_rejects` |
-| MM-101 a piece owed for each few bytes of credit | too strict | `able`: `dripping` | `critic::held_bytes::lemma_piece_for_each_grant_rejects`; the breach: `lemma_sits_on_bytes_rejects`, `lemma_waits_for_nothing_rejects` |
-| MM-102 a packet owed though the table of those in flight is full | too strict | `may_go`: `sent_unsettled` | `lemma_remember_without_end_rejects`; `lemma_none_in_flight_rejects` says that with none in flight there is room |
+| MM-101 a piece owed for each few bytes of credit | too strict | `able`: `kept_back` (cl-owes3's form of `dripping`, joined at the merge) | `critic::held::lemma_short_pieces_owed_rejects`; the breach: `lemma_few_pieces_rejects`, `lemma_long_piece_kept_rejects`, `critic::held_bytes::lemma_waits_for_nothing_rejects` |
+| MM-102 a packet owed though the table of those in flight is full | too strict | `may_go`: `tracked` below `N_DATA` | `lemma_full_records_owed_rejects`; `lemma_table_with_room_rejects` and `lemma_empty_record_excuse_rejects` say that with fewer in flight there is room |
 | MM-86, MM-91, MM-93 (cl-mastercheck) | too strict | `frame_ok`, `may_close`, `amp_ok` | `lemma_retired_ids_count_rejects`, `lemma_invalid_token_no_ground_rejects`, `lemma_token_validates_nothing_rejects` |
 
 RCA: docs/rca/2026-12-26-lawful-closes-refused.md for MM-170, MM-86, MM-91, MM-93;

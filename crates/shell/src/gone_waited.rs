@@ -434,7 +434,15 @@ pub proof fn lemma_timed_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
             &&& strip(g) == strip(b) && strip(g.drop_last()) == strip(b.drop_last())
         }),
     ensures
-        exists|n: int| #[trigger] waited_at(h, cfg, ls[led_of(run, units, i).0.who[c]], g.drop_last(), n),
+        led_of(run, units, m).0.who.contains_key(c),
+        led_of(run, units, m).0.who[c] == led_of(run, units, i).0.who[c],
+        waited_at(
+            h,
+            cfg,
+            ls[led_of(run, units, i).0.who[c]],
+            g.drop_last(),
+            whole_of(run, units, m)[led_of(run, units, i).0.who[c]].len() as int,
+        ),
 {
     hide(server_ok_run);
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)) by {

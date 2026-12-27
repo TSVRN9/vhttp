@@ -23,6 +23,10 @@ Stop at a head that can land: three clauses proved and landed beat six half done
 4. ct-check (`scripts/ct-check.sh`) exits 0. ct-binary.sh is red on a machine whose objdump is not 2.47: not yours to fix.
    A new exec fn of a shipped crate that takes `Tracked<&mut Budget>` and is not generic needs a line in tools/ct-driver/expected-budget.txt (sorted by LC_ALL=C), also when nothing calls it; without one ct-check stops at "takes the Budget is no cost-root", after many minutes. The verdict takes seconds: `target/ct/front/release/ct-front costrel MIR.json OUT manifest-parsers.txt MANIFEST`, as the budget section of scripts/ct-check.sh calls it.
    A contract you changed on purpose may have a test that asserts the old one, and a branch you merged may bring such a test, or an unlisted fn, too: run `cargo test --no-fail-fast` and ct-check the hour you change it.
+   prepush.sh's text gates read names, not types, and take a minute together: run them by hand (the `gate` lines) at every merge, not at the end. Each of
+   these cost a new quic run on cl-owes3: conn_vocab.rs, unfold.rs, bridge.rs and conn_step.rs edited by hand (`sc_conn_view.py` writes them: change it, or the
+   source); two spec fns of one name in two crates (`told`, `hs_quiet`: rfc-quantity calls it ambiguous); `p.flush()` where another type's `flush` allocates
+   (write `SendStream::flush(&mut p)`); `use .. as` in a proof (ask_sites.py crashes with a KeyError); a critic lemma nobody calls and not named `*_rejects`.
 5. MAX_UNCALLED and MAX_UNSHIPPED have not gone up.
 6. A last commit whose body has, each on lines of its own:
    - `Ready: <sha that was checked>`
@@ -66,6 +70,13 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
   `slot_sound` had gained `tokens_held`, and `gone_waited::lemma_waited_here`, two asserts in its module's shared process, ran out on seeds 1, 2 and 4 and not on 0. When one side strengthens a
   bundle, grep the other side's new asserts of it. When a seed run is long, read each seed's file as it comes: `target/rlimit-seeds/CRATE/seed-N.json`.
 - A background script's two hours count from its start, waiting included: one that waited behind another was killed in the middle of its last seed. Start each run when the one before it ends.
+- A container may restart in the middle of the long seed run of shell (about 33 minutes of Verus, then the replays), and `rlimit-seeds.sh` removes its logs as it is stopped. As soon as
+  `target/rlimit-seeds/CRATE/logs.*/done` is there, keep them: `cp -al .../smt KEEP/smt`, `seed-0.json` and `seed-0.err` into `KEEP/out`, `done` into `KEEP`. Then
+  `python3 -I tools/rlreplay.py --logs KEEP/smt --out KEEP/out --done KEEP/done --z3 Z3 --seeds 5` does the four seeds alone, and `tools/rlseeds.py` judges `KEEP/out/seed-[0-4].json`.
+- Kept logs are large (shell 11 GB, quic 4, quictls 3) and the disk is a fixed allowance: look at `df -h .` before ct-check. On a full disk it says "the eval/interp tests failed" (rustc stopped, not a test).
+  Where nothing may be deleted, `mv` the logs of a judged run to /dev/shm, but not beside a Verus run, which needs that memory.
+- `rlreplay: ... Z3 exited -9` is the kernel short of memory (`dmesg | grep -i killed`), not a failing fn: something else ran beside quic's Verus. The script would answer with four whole Verus
+  runs; the kept logs, replayed alone, take half an hour.
 - While `quick.sh` reads the tree, edit nothing in it. A second worktree (`git worktree add --detach`) for the long runs lets you go on in the first; 15 GB carry one whole-crate run and one dev.sh beside it, not three.
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through

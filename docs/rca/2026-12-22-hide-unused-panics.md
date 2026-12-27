@@ -12,3 +12,7 @@
 - **Class status**: open. A useless `hide` is still found only by the whole-crate run. Run `scripts/quick.sh CRATE` before
   committing a `hide`.
 - **Evidence**: `scripts/quick.sh quic` exit 1 with the hide; exit 0 on ce3ef6450.
+- **Again (2026-12-26, cl-owes3)**: `Streams::send_op_at` and `send_op_at_b` kept `hide(ent_told)` and `hide(marks_by)` after 94455de2f moved
+  the proof that used them into `lemma_op_done`. Five seeds of quic, over an hour, gave 0 verified. dev.sh had passed the module on
+  every seed. The module form of quick.sh meets the crash too, in 2 minutes: `scripts/quick.sh quic/streams::acked`.
+  So: after a proof is moved out of a fn that has `hide`s, that run on its module, before the commit.

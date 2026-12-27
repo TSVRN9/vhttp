@@ -3293,6 +3293,12 @@ impl RecSpaces {
         recs_pieces(recs_view(self.store(k).ents())).add(bl_pieces_s(self.rec.v().backlog, self.rec.v().space_gen, sp(k) as nat))
     }
 
+    pub proof fn lemma_pieces_def(&self, k: PacketKind)
+        ensures
+            self.pieces(k) == recs_pieces(recs_view(self.store(k).ents())).add(bl_pieces_s(self.view().backlog, self.view().space_gen, sp(k) as nat)),
+    {
+    }
+
     /// A fresh state (empty stores, empty backlog) holds no piece.
     pub proof fn lemma_pieces_fresh(&self)
         requires

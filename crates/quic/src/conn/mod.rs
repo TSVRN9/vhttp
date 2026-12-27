@@ -60,6 +60,10 @@ use crate::api_spec::conn_view::pns_of;
 use crate::api_spec::acks::{frames_retire, frames_timed, packet_says, retires_other, told_same};
 #[allow(unused_imports)]
 use crate::api_spec::crypto_log::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_run::lemma_grew_refl;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_crypt::{conn_crypt, crypt, lemma_crypt_ack, lemma_crypt_did, lemma_crypt_none, lemma_crypt_on, lemma_crypt_ran, lemma_crypt_step, lemma_crypt_took, lemma_rec_piece, lemma_report_took, piece_heard, rec_heard};
 use crate::api_spec::evict::*;
 use crate::recv_stream::*;
 use crate::route::*;
@@ -78,6 +82,7 @@ use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 
+mod open_road;
 mod parts;
 // COORD-CT121: records' sizes against the logged packets.
 mod sizes;
@@ -109,6 +114,12 @@ pub use took::*;
 pub use crypto_out::{crypto_carried, crypto_step};
 #[cfg(verus_keep_ghost)]
 use half_rtt::{hd_ok, lone_early};
+#[cfg(verus_keep_ghost)]
+mod dues;
+mod told_rep;
+pub use told_rep::*;
+#[cfg(verus_keep_ghost)]
+pub use dues::*;
 mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
@@ -194,6 +205,9 @@ pub use timers::*;
 pub(crate) use helpers::covers;  // crate-visible: api_spec names it (S19), and it shadows a clashing glob
 #[cfg(feature = "test-support")]
 mod test_support;
+
+#[cfg(verus_keep_ghost)]
+use crate::recovery::riding::rides;
 
 verus! {
 
@@ -907,6 +921,7 @@ impl Connection {
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.tp_same(o)
+        &&& crypt(o.ctx_i, o.ctx_h, o.ld_run()) ==> crypt(self.ctx_i, self.ctx_h, self.ld_run())
     }
 
     /// Every level's CRYPTO frames of `o`, and later ones.
@@ -1397,8 +1412,13 @@ impl Connection {
         parts::wf_log_paths(self.out_log@, self.paths)
     }
 
+    /// A Handshake packet was processed.
+    closed spec fn hs_seen(&self) -> bool {
+        self.recv_h.received_pns() != Set::<u64>::empty()
+    }
+
     closed spec fn wf_epoch(&self) -> bool {
-        parts::wf_epoch(self.rs, self.paths)
+        parts::wf_epoch(self.rs, self.paths, self.hs_seen(), self.hs_path)
     }
 
     closed spec fn wf_hist(&self) -> bool {
@@ -1464,6 +1484,8 @@ impl Connection {
             forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
+            c.hs_path == o.hs_path,
+            c.recv_h.received_pns() == o.recv_h.received_pns(),
         ensures
             c.wf_epoch(),
     {
@@ -1483,6 +1505,8 @@ impl Connection {
             o.wf_epoch(),
             c.paths == o.paths,
             c.rs_view() == o.rs_view(),
+            c.hs_path == o.hs_path,
+            c.recv_h.received_pns() == o.recv_h.received_pns(),
         ensures
             c.wf_epoch(),
     {
@@ -1567,6 +1591,58 @@ impl Connection {
         }
         assert(c1.rs_pend() == c0.rs_pend());
         assert(c0.pieces_with(c0.pend@));
+    }
+
+    /// Nothing polled waits for its record: each piece in flight is in one (`conn_flown::flown`).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_flown(&self)
+        requires
+            self.wf(),
+            self.settled(),
+        ensures
+            crate::api_spec::conn_flown::flown(self.view_spec()),
+    {
+        broadcast use vstd::multiset::group_multiset_axioms;
+        reveal(crate::api_spec::conn_flown::flown);
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(pieces_ok);
+        reveal(rec_pieces);
+        reveal(rs_pend_of);
+        assert(self.wf_pn());
+        assert(self.pieces_with(self.pend@));
+        let x = self.rs_pend();
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        lemma_padd(x, pend_empty(), i, Multiset::empty());
+        assert(padd(pend_empty(), x) == x) by {
+            reveal(padd);
+            assert(msum(Multiset::empty(), x.i) =~= x.i);
+            assert(msum(Multiset::empty(), x.h) =~= x.h);
+            assert(msum(Multiset::empty(), x.o) =~= x.o);
+        }
+        let v = self.view_spec();
+        if let Some(s) = self.streams {
+            assert forall|id: u64, p: (u64, u64)| !s.send_reset(id) && #[trigger] s.tx_flight(id).contains(p) && p.0 < p.1 implies rides(
+                v.ld.now_state(), 2, (Some(id), p)) by {
+                assert(s.tx_view()(id) == (s.send_reset(id), s.tx_flight(id)));
+                assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.o).count((Some(id), p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((Some(id), p)) == 0);
+            assert(self.rs.pieces(o).count((Some(id), p)) == 1);
+                self.rs.lemma_rides(o, (Some(id), p));
+            }
+        }
+        assert forall|p: (u64, u64)| #[trigger] self.ctx_i.flight_spec().contains(p) && p.0 < p.1 implies rides(v.ld.now_state(), 0, (None, p)) by {
+            assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.i).count((None, p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((None, p)) == 0);
+            assert(self.rs.pieces(i).count((None, p)) == 1);
+            self.rs.lemma_rides(i, (None, p));
+        }
+        assert forall|p: (u64, u64)| #[trigger] self.ctx_h.flight_spec().contains(p) && p.0 < p.1 implies rides(v.ld.now_state(), 1, (None, p)) by {
+            assert(rec_pieces(Seq::<SentPacket>::empty()).add(x.h).count((None, p)) == 1);
+            assert(rec_pieces(Seq::<SentPacket>::empty()).count((None, p)) == 0);
+            assert(self.rs.pieces(h).count((None, p)) == 1);
+            self.rs.lemma_rides(h, (None, p));
+        }
     }
 
     /// QC6CUT6-R7: `rs` reset validated path `q`'s slot (RFC 9000 §9.4, `rec_step_validated`) and nothing else: `wf`
@@ -1895,7 +1971,7 @@ impl Connection {
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).sub(ms_of(piece_of(f)))),
         ensures
             c1.pieces_with(np),
-            c1.paths == c0.paths ==> c1.wf_epoch() == c0.wf_epoch(),
+            c1.paths == c0.paths && c1.hs_path == c0.hs_path && c1.recv_h == c0.recv_h ==> c1.wf_epoch() == c0.wf_epoch(),
     {
         reveal(parts::wf_pieces);
         let x = c0.rs_pend();

@@ -33,14 +33,15 @@ pub mod get;
 pub mod goaway;
 pub mod gone;
 pub mod goodbye;
+pub mod held;
 pub mod hello;
 pub mod homes;
 pub mod http;
 pub mod idlimit;
 pub mod keys;
+pub mod lawful;
 #[cfg(verus_keep_ghost)]
 pub mod left;
-pub mod lawful;
 pub mod master_rejects;
 pub mod received;
 #[cfg(verus_keep_ghost)]
@@ -80,6 +81,10 @@ pub mod rtt;
 pub mod runs;
 pub mod settled;
 pub mod silent;
+pub mod rests;
+pub mod rests_begun;
+pub mod rests_sent;
+pub mod rests_wake;
 pub mod slept;
 pub mod stuck;
 pub mod theirs;

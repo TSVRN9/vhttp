@@ -745,6 +745,9 @@ impl Connection {
         self.rs.discard_b(k, Tracked(bud));
         proof {
             self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Discard { k });
+            lemma_grew_refl(r0.ld());
+            lemma_crypt_step(old(self).ctx_i, old(self).ctx_h, r0.ld(), self.ctx_i, self.ctx_h, r0.ld());
+            lemma_crypt_did(self.ctx_i, self.ctx_h, r0.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Discard { k });
             assert forall|j: PacketKind| #[trigger] self.rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
                 && self.rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
