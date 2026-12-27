@@ -62,7 +62,7 @@ pub open spec fn packet_under(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket, closes:
 
 #[verifier::opaque]
 pub open spec fn dgram_under(h: Seq<Ev>, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>) -> bool {
-    forall|j: int| 0 <= j < ps.len() ==> packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(h, a, to, ps[j].dcid))
+    forall|j: int| 0 <= j < ps.len() ==> packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && road_let(h, a, to, ps[j].dcid)
 }
 
 /// Of every datagram of the life.
@@ -273,18 +273,18 @@ proof fn lemma_dgram_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: Spec
     lemma_out_log(h, a, o.h3s.conn.out_log);
     lemma_unfold_v_out_log(c);
     lemma_unfold_v_out_log(v);
-    assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(
+    assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, a, #[trigger] ps[j], only_closes(ps)) && road_let(
         h,
         a,
         ev_peer(h[at]),
         ps[j].dcid,
-    )) by {
+    ) by {
         lemma_poll_under(c, v, now, d, j);
         lemma_theirs_acts(h, a, v, ps[j].dcid);
+        lemma_road_let(h, owner, j0, n0, a, l.acts[n], q, s.addrs, d, j);
         if v.v_phase_spec() is Open {
             let x = choose|x: u64| #[trigger] unretired(v, x, ps[j].dcid);
             lemma_held(h, a, v, o.h3s.conn.out_log, d, j, x);
-            lemma_road_let(h, owner, j0, n0, a, l.acts[n], q, s.addrs, d, j);
         }
     }
     reveal(dgram_under);
@@ -413,17 +413,17 @@ pub proof fn lemma_under_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             assert(dgram_under(h, a, ev_peer(h[at]), ps));
             lemma_folds(h, cfg, l, m, a, b);
             reveal(dgram_under);
-            assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, b, #[trigger] ps[j], only_closes(ps)) && (only_closes(ps) || road_let(
+            assert forall|j: int| 0 <= j < ps.len() implies packet_under(h, b, #[trigger] ps[j], only_closes(ps)) && road_let(
                 h,
                 b,
                 ev_peer(h[at]),
                 ps[j].dcid,
-            )) by {
+            ) by {
                 assert(packet_under(h, a, ps[j], only_closes(ps)));
+                lemma_road_strip(h, a, b, ev_peer(h[at]), ps[j].dcid);
                 if !only_closes(ps) {
                     let s = choose|s: u64| #[trigger] held_id(h, a, ps[j], s);
                     assert(held_id(h, b, ps[j], s));
-                    lemma_road_strip(h, a, b, ev_peer(h[at]), ps[j].dcid);
                 }
             }
         }
@@ -439,7 +439,7 @@ pub proof fn lemma_under_packet(h: Seq<Ev>, l: Life, n: int, j: int)
         0 <= j < l.acts[n]->Sent_ps.len(),
     ensures
         packet_under(h, l.acts.take(n), l.acts[n]->Sent_ps[j], only_closes(l.acts[n]->Sent_ps)),
-        only_closes(l.acts[n]->Sent_ps) || road_let(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps[j].dcid),
+        road_let(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps[j].dcid),
 {
     reveal(dgrams_under);
     assert(dgram_under(h, l.acts.take(n), ev_peer(h[l.acts[n]->Sent_at]), l.acts[n]->Sent_ps));

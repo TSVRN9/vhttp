@@ -209,13 +209,53 @@ pub open spec fn given_once(v: SpecConn, c: Seq<u8>) -> bool {
     forall|s: u64, t: u64| #[trigger] was_given(v, s, c) && #[trigger] was_given(v, t, c) ==> s == t
 }
 
+/// A frame of a packet processed is one of the frames received.
+proof fn lemma_frame_there(l: Seq<RxPkt>, i: int, x: int) -> (k: int)
+    requires
+        0 <= i < l.len(),
+        0 <= x < l[i].p.frames.len(),
+    ensures
+        0 <= k < frames_of(rx_of(l)).len(),
+        frames_of(rx_of(l))[k] == l[i].p.frames[x],
+    decreases l.len(),
+{
+    let b = l.drop_last();
+    if i == l.len() - 1 {
+        frames_of(rx_of(b)).len() + x
+    } else {
+        lemma_frame_there(b, i, x)
+    }
+}
+
+/// An ID on record was given, open or not.
+#[verifier::spinoff_prover]
+proof fn lemma_record_given(v: SpecConn, s: u64)
+    requires
+        conn_tied(v),
+        v.cids.peer_cids.received_cids().dom().contains(s),
+    ensures
+        was_given(v, s, v.cids.peer_cids.received_cids()[s].0),
+{
+    let (r, g) = (v.cids.peer_cids.received_cids()[s], frames_of(rx_of(v.rx_log)));
+    assert(tokens_given(v));
+    reveal(recorded_told);
+    if let Some(t) = r.1 {
+        assert(id_told(v.rx_log, s, r.0, t@));
+        let (i, x) = choose|i: int, x: int| #[trigger] crate::rfc_tokens::id_at(v.rx_log, i, x, s, r.0, t@);
+        let k = lemma_frame_there(v.rx_log, i, x);
+        assert(crate::rfc_cids::gives(g[k], s, r.0, t@));
+        assert(gave(v.hs.ids@.client_scid, g, s, r.0, Some(t@)));
+    } else {
+        assert(gave(v.hs.ids@.client_scid, g, s, r.0, None));
+    }
+}
+
 /// Two packets that went on two paths under one ID of the client's, not empty and given once: the client's own packets lead from the one path
-/// to the other (`cid_hist::cid_chain`).
+/// to the other (`cid_hist::cid_chain`). Of a connection that has closed too.
 #[verifier::spinoff_prover]
 pub proof fn lemma_one_chain(v: SpecConn, i: int, a: int, j: int, b: int) -> (ch: Seq<PathId>)
     requires
         conn_inv(v),
-        v.v_phase_spec() is Open,
         0 <= i < v.out_log.len() && 0 <= a < v.out_log[i].packets.len(),
         0 <= j < v.out_log.len() && 0 <= b < v.out_log[j].packets.len(),
         v.out_log[i].packets[a].dcid == v.out_log[j].packets[b].dcid,
@@ -225,20 +265,13 @@ pub proof fn lemma_one_chain(v: SpecConn, i: int, a: int, j: int, b: int) -> (ch
     ensures
         cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path),
 {
-    let (q, g, l, c) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log), v.out_log[i].packets[a].dcid);
+    let c = v.out_log[i].packets[a].dcid;
     assert(conn_tied(v) && cid_reuse_ok(v));
-    assert(rxq_of(v).peer_cids == q);
-    let rc = q.received_cids();
+    let rc = v.cids.peer_cids.received_cids();
     assert(cid_once(rc, c)) by {
-        assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
-            reveal(q_tied);
-        }
-        reveal(peer_tied);
-        let cs = v.hs.ids@.client_scid;
         assert forall|s: u64, t: u64| #[trigger] rc.dom().contains(s) && #[trigger] rc.dom().contains(t) && rc[s].0 == c && rc[t].0 == c implies s == t by {
-            let (x, y) = (crate::rfc_cids::tok_view(rc[s].1), crate::rfc_cids::tok_view(rc[t].1));
-            assert(gave(cs, g, s, c, x));
-            assert(gave(cs, g, t, c, y));
+            lemma_record_given(v, s);
+            lemma_record_given(v, t);
             assert(was_given(v, s, c) && was_given(v, t, c));
         }
     }

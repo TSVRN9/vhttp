@@ -119,12 +119,10 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     }
 }
 
-/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-reset-through) and, of a datagram that
-/// only closes, that its connection ID may go to this address (carryover mm-close-road).
+/// Of packet `j` of `ps`: what of `packet_allowed` is not proved, that of its frames (`frame_left`; carryover mm-reset-through).
 #[verifier::opaque]
 pub open spec fn packet_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    &&& only_closes(ps) ==> id_goes(h, a, p.dcid, to)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_left(
         h,
         cfg,
@@ -430,7 +428,7 @@ spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, 
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
     &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
-    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps)) && (only_closes(ps) || road_let(h, a, to, p.dcid))
+    &&& protect_ok(p) && numbered(h, a, p) && packet_under(h, a, p, only_closes(ps)) && road_let(h, a, to, p.dcid)
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_had(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), p.kind, p.pn, to, #[trigger] p.frames[i])
 }
@@ -629,6 +627,7 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     reveal(packet_had);
     reveal(packet_left);
     let (p, g) = (ps[j], frames_in(h, a));
+    reveal(road_let);
     if only_closes(ps) {
         assert forall|i: int| 0 <= i < p.frames.len() implies (#[trigger] p.frames[i]) is ConnectionClose by {
             assert(ps[j].frames[i] is ConnectionClose);
@@ -636,7 +635,6 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     } else {
         let s = choose|s: u64| #[trigger] held_id(h, a, p, s);
         assert(is_seq(g, a, s, p.dcid));
-        reveal(road_let);
         if !retires_other(h, a, p) {
             let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) && is_seq(g, a, q, p.dcid));
             let q = p.frames[i]->RetireConnectionId_0;
