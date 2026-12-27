@@ -370,13 +370,18 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(slot_sound(q)) by {
         reveal(slots_sound);
     }
+    assert(q.v_conn_spec().v_tokens_in_sync()) by {
+        assert(unit_ok(s, units[k], run[k + 1]) && unit_turn(s, units[k]));
+        reveal(slots_sound);
+        reveal(crate::theorem::tokens_synced);
+    }
     crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
     if q.h3s.conn.v_phase_spec() is Open {
         assert(reset_ok(h, m.acts.take(e), n));
         assert(ends_in_token(h, ls, n));
     } else {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
-        assert(had_by(ls[j], n, e) && token_sent_by(h, ls[j].acts.take(e), d));
+        assert(had_by(ls[j], n, e) && held_to(h, ls[j].acts.take(e), d));
     }
 }
 

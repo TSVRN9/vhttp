@@ -2,6 +2,8 @@
 //! than there were and came in the packets it processed on that path. `echoes_out`: a call that sends takes off each one it answers.
 //! They compose, so the layers above can say of a run's own frames why a packet's challenges found no room (`refusals::dropped_for`).
 //! The same calls and the challenges of our own (§8.2.3): one that is out was sent, and nothing answered it since (`asks_fed`, `asks_out`).
+//! And each challenge's data, not their number alone: a packet processed queues every one it holds (`holds_fed`), and one leaves the
+//! queue only in a PATH_RESPONSE with its data, sent on its path (`holds_out`).
 use vstd::prelude::*;
 
 use super::conn_fed::{answers, trs_lawful};
@@ -11,11 +13,12 @@ use super::conn_vocab::v_count_ch;
 use super::path_heard::{frame_out, path_frames, paths_sent, paths_step, tr, tr_grew, tr_same, why_ok, PathWhy};
 use super::path_run::{path_ran, run_may, val_may, val_run, val_step};
 use crate::amp::AmpEv;
-use crate::conn::{out_unanswered, challenges_in, data_views, known_path, owed_cap, owed_ch, path_took, paths_took, taken_frames};
+use crate::conn::{conn_counted, conn_marked, gate_moves, marks_from, marks_run, out_unanswered, challenges_in, data_views, known_path, owed_cap,
+    owed_ch, packet_runs, packet_taken, path_took, paths_took, taken_frames};
 use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
-use crate::path::SpecPath;
-use crate::rfc_conn::marked_pkts;
+use crate::path::{SpecPath, MAX_RESPONSES};
+use crate::rfc_conn::{conn_took_logged, marked_pkts, rx_time};
 
 verus! {
 
@@ -75,6 +78,33 @@ pub open spec fn asks_out(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>) 
         SpecFrame::PathChallenge(d@)))
 }
 
+/// Path `q` has the PATH_CHALLENGE with the data `y` still to echo.
+pub open spec fn to_echo(c: SpecConn, q: PathId, y: Seq<u8>) -> bool {
+    c.paths.paths.has(q) && data_views(c.paths.paths.path(q).responses).contains(y)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+//# On receiving a PATH_CHALLENGE frame, an endpoint MUST respond by
+//# echoing the data contained in the PATH_CHALLENGE frame in a
+//# PATH_RESPONSE frame.
+/// From `a` to `b` nothing was sent: what waited for its echo still does, and so does every challenge of a packet logged since. (A path
+/// of a table that was never built by the connection could hold more than `MAX_RESPONSES`: nothing is said of one.)
+#[verifier::opaque]
+pub open spec fn holds_fed(a: SpecConn, b: SpecConn) -> bool {
+    &&& forall|q: PathId| #[trigger] owed_ch(a, q) <= MAX_RESPONSES ==> owed_ch(b, q) <= MAX_RESPONSES
+    &&& forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) && owed_ch(a, q) <= MAX_RESPONSES ==> to_echo(b, q, y)
+    &&& forall|k: int, y: Seq<u8>|
+        a.rx_log.len() <= k < b.rx_log.len() && #[trigger] b.rx_log[k].p.frames.contains(SpecFrame::PathChallenge(y)) && owed_ch(a, b.rx_log[k].path)
+            <= MAX_RESPONSES ==> to_echo(b, b.rx_log[k].path, y)
+}
+
+/// From `a` to `b` nothing came, and `r` was sent: what waited for its echo still does, or `r` carries it.
+#[verifier::opaque]
+pub open spec fn holds_out(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) ==> to_echo(b, q, y) || (r matches Some(x) && x.path == q && path_frames(x).contains(
+        SpecFrame::PathResponse(y)))
+}
+
 /// From `a` to `b` nothing was sent, and a connection open after was open before: no path owes more than it did and came on it since.
 #[verifier::opaque]
 pub open spec fn echoes_fed(a: SpecConn, b: SpecConn) -> bool {
@@ -82,6 +112,7 @@ pub open spec fn echoes_fed(a: SpecConn, b: SpecConn) -> bool {
         &&& a.v_phase_spec() is Open
         &&& forall|q: PathId| #[trigger] owed_ch(b, q) <= owed_ch(a, q) + log_ch(b.rx_log, q) - log_ch(a.rx_log, q)
         &&& asks_fed(a, b)
+        &&& holds_fed(a, b)
     }
 }
 
@@ -90,6 +121,7 @@ pub open spec fn echoes_fed(a: SpecConn, b: SpecConn) -> bool {
 pub open spec fn echoes_out(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     &&& forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(r, q) <= owed_ch(a, q)
     &&& asks_out(a, b, r)
+    &&& holds_out(a, b, r)
 }
 
 pub proof fn lemma_echoes_kept(a: SpecConn, b: SpecConn)
@@ -102,6 +134,7 @@ pub proof fn lemma_echoes_kept(a: SpecConn, b: SpecConn)
 {
     reveal(echoes_fed);
     reveal(asks_fed);
+    reveal(holds_fed);
     assert forall|q: PathId| #[trigger] owed_ch(b, q) == owed_ch(a, q) by {
         super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
         super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
@@ -121,6 +154,37 @@ pub proof fn lemma_echoes_trans(a: SpecConn, b: SpecConn, c: SpecConn)
             assert(owed_ch(b, q) <= owed_ch(a, q) + log_ch(b.rx_log, q) - log_ch(a.rx_log, q));
         }
         lemma_asks_trans(a, b, c);
+        assert(a.rx_log.is_prefix_of(b.rx_log) && b.rx_log.is_prefix_of(c.rx_log)) by {
+            reveal(asks_fed);
+        }
+        lemma_holds_trans(a, b, c);
+    }
+}
+
+proof fn lemma_holds_trans(a: SpecConn, b: SpecConn, c: SpecConn)
+    requires
+        holds_fed(a, b),
+        holds_fed(b, c),
+        a.rx_log.is_prefix_of(b.rx_log),
+        b.rx_log.is_prefix_of(c.rx_log),
+    ensures
+        holds_fed(a, c),
+{
+    reveal(holds_fed);
+    assert forall|q: PathId| #[trigger] owed_ch(a, q) <= MAX_RESPONSES implies owed_ch(c, q) <= MAX_RESPONSES by {
+        assert(owed_ch(b, q) <= MAX_RESPONSES);
+    }
+    assert forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) && owed_ch(a, q) <= MAX_RESPONSES implies to_echo(c, q, y) by {
+        assert(to_echo(b, q, y) && owed_ch(b, q) <= MAX_RESPONSES);
+    }
+    assert forall|k: int, y: Seq<u8>| a.rx_log.len() <= k < c.rx_log.len() && #[trigger] c.rx_log[k].p.frames.contains(SpecFrame::PathChallenge(y))
+        && owed_ch(a, c.rx_log[k].path) <= MAX_RESPONSES implies to_echo(c, c.rx_log[k].path, y) by {
+        let q = c.rx_log[k].path;
+        assert(owed_ch(b, q) <= MAX_RESPONSES);
+        if k < b.rx_log.len() {
+            assert(b.rx_log[k] == c.rx_log[k]);
+            assert(to_echo(b, q, y));
+        }
     }
 }
 
@@ -165,11 +229,17 @@ pub proof fn lemma_echoes_quiet(a: SpecConn, b: SpecConn)
     }
     reveal(asks_fed);
     reveal(asks_out);
+    reveal(holds_fed);
+    reveal(holds_out);
+    assert forall|q: PathId| #[trigger] owed_ch(a, q) <= MAX_RESPONSES implies owed_ch(b, q) <= MAX_RESPONSES by {
+        assert(owed_ch(b, q) <= owed_ch(a, q));
+    }
 }
 
 /// Paths that owe what they owed, and no answer sent.
 pub proof fn lemma_echoes_still(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>)
     requires
+        forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> b.paths.paths.has(q),
         forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> a.paths.paths.has(q) && b.paths.paths.path(q).responses == a.paths.paths.path(q).responses
             && b.paths.paths.path(q).challenge == a.paths.paths.path(q).challenge && b.paths.paths.path(q).owed == a.paths.paths.path(q).owed,
         r matches Some(d) ==> path_frames(d).len() == 0,
@@ -178,6 +248,10 @@ pub proof fn lemma_echoes_still(a: SpecConn, b: SpecConn, r: Option<SpecOutDatag
 {
     reveal(echoes_out);
     reveal(asks_out);
+    reveal(holds_out);
+    assert forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) implies to_echo(b, q, y) by {
+        assert(b.paths.paths.has(q));
+    }
     assert forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(r, q) <= owed_ch(a, q) by {
         super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
         super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
@@ -244,30 +318,151 @@ proof fn lemma_taken_ch(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, t
     }
 }
 
-/// An answer in a packet logged is one of the frames taken.
-proof fn lemma_taken_answer(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, k: int, d: Seq<u8>)
+/// A frame of a packet logged is one of the frames taken.
+proof fn lemma_taken_frame(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, k: int, f: SpecFrame)
     requires
         took.len() <= ps.len(),
         0 <= k < marked_pkts(path, now, sent, ps, took).len(),
-        answers(marked_pkts(path, now, sent, ps, took)[k], d),
+        marked_pkts(path, now, sent, ps, took)[k].p.frames.contains(f),
     ensures
-        taken_frames(ps, took).contains(SpecFrame::PathResponse(d)),
+        marked_pkts(path, now, sent, ps, took)[k].path == path,
+        taken_frames(ps, took).contains(f),
     decreases took.len(),
 {
-    let f = SpecFrame::PathResponse(d);
     if took.len() > 0 {
         let (n, t) = (took.len() - 1, took.drop_last());
         let a = marked_pkts(path, now, sent, ps, t);
         let g = taken_frames(ps, t);
         if k < a.len() {
             assert(marked_pkts(path, now, sent, ps, took)[k] == a[k]);
-            lemma_taken_answer(path, now, sent, ps, t, k, d);
+            lemma_taken_frame(path, now, sent, ps, t, k, f);
             let i = g.index_of(f);
             assert(taken_frames(ps, took)[i] == f);
         } else {
             let i = ps[n].frames.index_of(f);
             assert(taken_frames(ps, took)[g.len() + i] == f);
         }
+    }
+}
+
+/// The data of a PATH_CHALLENGE among `fs` is among their challenges'.
+proof fn lemma_ch_has(fs: Seq<SpecFrame>, y: Seq<u8>)
+    requires
+        fs.contains(SpecFrame::PathChallenge(y)),
+    ensures
+        challenges_in(fs).contains(y),
+    decreases fs.len(),
+{
+    let f = SpecFrame::PathChallenge(y);
+    let i = fs.index_of(f);
+    if i < fs.len() - 1 {
+        assert(fs.drop_last()[i] == f);
+        lemma_ch_has(fs.drop_last(), y);
+        let c = challenges_in(fs.drop_last());
+        let j = c.index_of(y);
+        assert(challenges_in(fs)[j] == y);
+    } else {
+        assert(fs.last() == f);
+        assert(challenges_in(fs)[challenges_in(fs).len() - 1] == y);
+    }
+}
+
+// ---- The gate drops a packet with more challenges than there is room for, whole.
+
+/// So the walk over a datagram's packets queued every challenge of those processed.
+proof fn lemma_walk_owed(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+    requires
+        marks_run(v, path, len, first, ps, took, v2),
+        owed_ch(v, path) <= MAX_RESPONSES,
+    ensures
+        took.len() == ps.len(),
+        owed_ch(v2, path) == owed_ch(v, path) + challenges_in(taken_frames(ps, took)).len(),
+        owed_ch(v2, path) <= MAX_RESPONSES,
+    decreases ps.len(),
+{
+    reveal(marks_run);
+    if ps.len() == 0 {
+        assert(taken_frames(ps, took) =~= Seq::<SpecFrame>::empty());
+        assert(challenges_in(taken_frames(ps, took)) =~= Seq::<Seq<u8>>::empty());
+    } else {
+        let (n, p) = (ps.len() - 1, ps.last());
+        let m = choose|m: SpecConn| marks_run(v, path, len, first, ps.drop_last(), took.drop_last(), m) && #[trigger] packet_runs(m, path, len, first, p, v2)
+            && took.last() == packet_taken(m, path, len, first, p);
+        lemma_walk_owed(v, path, len, first, ps.drop_last(), took.drop_last(), m);
+        lemma_taken_same(ps, took.drop_last());
+        let g = taken_frames(ps, took.drop_last());
+        if took.last() {
+            assert(taken_frames(ps, took) == g + p.frames);
+            lemma_ch_app(g, p.frames);
+            lemma_ch_count(p.frames);
+            reveal(packet_runs);
+            reveal(gate_moves);
+            super::conn_vocab::unfold::lemma_unfold_v_gate_spec(m, path, len, p);
+            super::conn_vocab::unfold::lemma_unfold_v_has_path(m, path);
+            super::conn_vocab::unfold::lemma_unfold_v_has_path(v2, path);
+        } else {
+            reveal(packet_runs);
+        }
+    }
+}
+
+/// The frames of the first packets alone are those of the whole datagram's marked among them.
+proof fn lemma_taken_same(ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        ps.len() > 0,
+        took.len() < ps.len(),
+    ensures
+        taken_frames(ps.drop_last(), took) == taken_frames(ps, took),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        lemma_taken_same(ps, took.drop_last());
+        assert(ps.drop_last()[took.len() - 1] == ps[took.len() - 1]);
+    }
+}
+
+/// What a datagram adds to the queue of its path fits there.
+proof fn lemma_dgram_fits(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        a.v_phase_spec() is Open,
+        b.v_phase_spec() is Open,
+        conn_marked(a, b, path, len, ps, err, took),
+        owed_ch(a, path) <= MAX_RESPONSES,
+    ensures
+        owed_ch(a, path) + challenges_in(taken_frames(ps, took)).len() <= MAX_RESPONSES,
+{
+    reveal(conn_marked);
+    if ps.len() > 0 {
+        let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(a, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, b, err, took);
+        lemma_walk_owed(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
+        lemma_taken_prefix(ps, took, n);
+    } else {
+        assert(took =~= Seq::<bool>::empty());
+        assert(challenges_in(taken_frames(ps, took)) =~= Seq::<Seq<u8>>::empty());
+    }
+}
+
+/// Unmarked packets add no frame.
+proof fn lemma_taken_prefix(ps: Seq<SpecPlain>, took: Seq<bool>, n: int)
+    requires
+        0 <= n <= ps.len(),
+        took.len() == ps.len(),
+        forall|i: int| n <= i < took.len() ==> !#[trigger] took[i],
+    ensures
+        taken_frames(ps.take(n), took.take(n)) == taken_frames(ps, took),
+    decreases took.len(),
+{
+    if n == ps.len() {
+        assert(ps.take(n) =~= ps && took.take(n) =~= took);
+    } else {
+        let (q, t) = (ps.drop_last(), took.drop_last());
+        assert(!took[took.len() - 1]);
+        assert forall|i: int| n <= i < t.len() implies !#[trigger] t[i] by {
+            assert(t[i] == took[i]);
+        }
+        lemma_taken_prefix(q, t, n);
+        lemma_taken_same(ps, t);
+        assert(q.take(n) =~= ps.take(n) && t.take(n) =~= took.take(n));
     }
 }
 
@@ -286,7 +481,9 @@ proof fn lemma_asks_took(a: SpecConn, b: SpecConn, path: PathId, now: u64, sent:
     }
     assert forall|q: PathId, d: [u8; 8], k: int| #[trigger] asked_out(b, q, d) && a.rx_log.len() <= k < b.rx_log.len() && answers(#[trigger] b.rx_log[k], d@)
         implies asked_too(a, q, d) by {
-        lemma_taken_answer(path, now, sent, ps, took, k - a.rx_log.len(), d@);
+        let m = marked_pkts(path, now, sent, ps, took);
+        assert(b.rx_log[k] == m[k - a.rx_log.len()]);
+        lemma_taken_frame(path, now, sent, ps, took, k - a.rx_log.len(), SpecFrame::PathResponse(d@));
         reveal(paths_took);
         reveal(out_unanswered);
         assert(y.has(q) && crate::path::answers(y.path(q), d));
@@ -296,34 +493,112 @@ proof fn lemma_asks_took(a: SpecConn, b: SpecConn, path: PathId, now: u64, sent:
     reveal(asks_fed);
 }
 
-pub proof fn lemma_echoes_took(a: SpecConn, b: SpecConn, path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+pub proof fn lemma_echoes_took(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         took.len() == ps.len(),
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && b.v_dgram_took(a, path, ps, took),
-        b.rx_log == a.rx_log + marked_pkts(path, now, sent, ps, took),
+        conn_took_logged(a, b, path, len, now, ps, err, took),
+        forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> b.paths.paths.has(q),
     ensures
         echoes_fed(a, b),
 {
     reveal(echoes_fed);
+    let (t, sent) = (rx_time(a, now), a.out_log.len());
+    assert(b.rx_log == a.rx_log + marked_pkts(path, t, sent, ps, took) && conn_marked(a, b, path, len, ps, err, took)) by {
+        reveal(conn_took_logged);
+    }
     if b.v_phase_spec() is Open {
         super::conn_vocab::unfold::lemma_unfold_v_dgram_took(b, a, path, ps, took);
-        lemma_asks_took(a, b, path, now, sent, ps, took);
-        reveal(paths_took);
-        let (x, y, fs) = (a.paths.paths, b.paths.paths, taken_frames(ps, took));
-        assert forall|q: PathId| #[trigger] owed_ch(b, q) <= owed_ch(a, q) + log_ch(b.rx_log, q) - log_ch(a.rx_log, q) by {
-            super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
-            super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
-            lemma_log_ch_app(a.rx_log, marked_pkts(path, now, sent, ps, took), q);
-            lemma_taken_ch(path, now, sent, ps, took, q);
-            if y.has(q) {
-                let ch = if q == path { challenges_in(fs) } else { Seq::empty() };
-                let (p, r) = (known_path(x, q), y.path(q));
-                assert(path_took(p, r, ch, fs, q == a.hs.hs_path));
-                assert(data_views(r.responses).len() == r.responses.len());
-                assert(data_views(p.responses).len() == p.responses.len());
-                assert(owed_cap(data_views(p.responses) + ch).len() <= p.responses.len() + ch.len());
-            }
+        lemma_asks_took(a, b, path, t, sent, ps, took);
+        lemma_owed_took(a, b, path, t, sent, ps, took);
+        lemma_holds_took(a, b, path, len, t, sent, ps, err, took);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_owed_took(a: SpecConn, b: SpecConn, path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took.len() == ps.len(),
+        paths_took(a.paths.paths, b.paths.paths, a.hs.hs_path, path, taken_frames(ps, took)),
+        b.rx_log == a.rx_log + marked_pkts(path, now, sent, ps, took),
+    ensures
+        forall|q: PathId| #[trigger] owed_ch(b, q) <= owed_ch(a, q) + log_ch(b.rx_log, q) - log_ch(a.rx_log, q),
+{
+    reveal(paths_took);
+    let (x, y, fs) = (a.paths.paths, b.paths.paths, taken_frames(ps, took));
+    assert forall|q: PathId| #[trigger] owed_ch(b, q) <= owed_ch(a, q) + log_ch(b.rx_log, q) - log_ch(a.rx_log, q) by {
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
+        lemma_log_ch_app(a.rx_log, marked_pkts(path, now, sent, ps, took), q);
+        lemma_taken_ch(path, now, sent, ps, took, q);
+        if y.has(q) {
+            let ch = if q == path { challenges_in(fs) } else { Seq::empty() };
+            let (p, r) = (known_path(x, q), y.path(q));
+            assert(path_took(p, r, ch, fs, q == a.hs.hs_path));
+            assert(data_views(r.responses).len() == r.responses.len());
+            assert(data_views(p.responses).len() == p.responses.len());
+            assert(owed_cap(data_views(p.responses) + ch).len() <= p.responses.len() + ch.len());
         }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_holds_took(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, sent: nat, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
+    took: Seq<bool>)
+    requires
+        took.len() == ps.len(),
+        a.v_phase_spec() is Open,
+        b.v_phase_spec() is Open,
+        conn_marked(a, b, path, len, ps, err, took),
+        paths_took(a.paths.paths, b.paths.paths, a.hs.hs_path, path, taken_frames(ps, took)),
+        b.rx_log == a.rx_log + marked_pkts(path, now, sent, ps, took),
+        forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> b.paths.paths.has(q),
+    ensures
+        holds_fed(a, b),
+{
+    reveal(paths_took);
+    reveal(holds_fed);
+    let (x, y, fs) = (a.paths.paths, b.paths.paths, taken_frames(ps, took));
+    // Path by path: the queue after is the queue before and the challenges taken on it.
+    assert forall|q: PathId| #[trigger] y.has(q) && owed_ch(a, q) <= MAX_RESPONSES implies data_views(y.path(q).responses) == data_views(known_path(x, q).responses)
+        + (if q == path { challenges_in(fs) } else { Seq::empty() }) && owed_ch(b, q) <= MAX_RESPONSES by {
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
+        let ch = if q == path { challenges_in(fs) } else { Seq::empty() };
+        let (p, r) = (known_path(x, q), y.path(q));
+        assert(path_took(p, r, ch, fs, q == a.hs.hs_path));
+        if q == path {
+            lemma_dgram_fits(a, b, path, len, ps, err, took);
+        }
+        assert(data_views(p.responses).len() == p.responses.len());
+        assert(data_views(r.responses).len() == r.responses.len());
+        assert((data_views(p.responses) + ch).len() <= MAX_RESPONSES);
+        assert(data_views(r.responses) =~= data_views(p.responses) + ch);
+    }
+    assert forall|q: PathId| #[trigger] owed_ch(a, q) <= MAX_RESPONSES implies owed_ch(b, q) <= MAX_RESPONSES by {
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
+        if y.has(q) {
+        }
+    }
+    assert forall|q: PathId, d: Seq<u8>| #[trigger] to_echo(a, q, d) && owed_ch(a, q) <= MAX_RESPONSES implies to_echo(b, q, d) by {
+        assert(y.has(q));
+        let v = data_views(x.path(q).responses);
+        let i = v.index_of(d);
+        assert(data_views(y.path(q).responses)[i] == d);
+    }
+    assert forall|k: int, d: Seq<u8>| a.rx_log.len() <= k < b.rx_log.len() && #[trigger] b.rx_log[k].p.frames.contains(SpecFrame::PathChallenge(d))
+        && owed_ch(a, b.rx_log[k].path) <= MAX_RESPONSES implies to_echo(b, b.rx_log[k].path, d) by {
+        let m = marked_pkts(path, now, sent, ps, took);
+        let j = k - a.rx_log.len();
+        assert(b.rx_log[k] == m[j]);
+        lemma_taken_frame(path, now, sent, ps, took, j, SpecFrame::PathChallenge(d));
+        lemma_ch_has(fs, d);
+        assert(y.has(path)) by {
+            assert(fs.len() > 0);
+        }
+        let (v, c) = (data_views(known_path(x, path).responses), challenges_in(fs));
+        let i = c.index_of(d);
+        assert(data_views(y.path(path).responses)[v.len() + i] == d);
     }
 }
 
@@ -498,6 +773,7 @@ pub proof fn lemma_echoes_timed(a: SpecConn, b: SpecConn)
 {
     reveal(echoes_out);
     lemma_asks_timed(a, b);
+    lemma_holds_timed(a, b);
     let (x, y) = (a.paths.paths, b.paths.paths);
     assert forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(None, q) <= owed_ch(a, q) by {
         super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
@@ -512,6 +788,160 @@ pub proof fn lemma_echoes_timed(a: SpecConn, b: SpecConn)
             lemma_echoed_pos(tr(y, q), tr(x, q).len() as int);
         }
     }
+}
+
+/// A challenge queued after the events `t` is queued after `u`, or was echoed in between.
+proof fn lemma_run_holds(t: Seq<AmpEv>, u: Seq<AmpEv>, d: [u8; 8]) -> (i: int)
+    requires
+        tr_grew(t, u),
+        run_may(u),
+        val_run(t).responses.contains(d),
+        forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Challenged),
+    ensures
+        i < 0 ==> val_run(u).responses.contains(d),
+        i >= 0 ==> t.len() <= i < u.len() && u[i] == AmpEv::Echoed(d),
+    decreases u.len(),
+{
+    if t.len() == u.len() {
+        assert(t =~= u);
+        -1
+    } else {
+        let v = u.drop_last();
+        let j = lemma_run_holds(t, v, d);
+        assert(u.last() == u[u.len() - 1]);
+        assert(val_may(val_run(v), u.last()));
+        if j >= 0 {
+            assert(v[j] == u[j]);
+            j
+        } else if u.last() is Echoed {
+            let s = val_run(v).responses;
+            let k = s.index_of(d);
+            if k == 0 {
+                u.len() - 1
+            } else {
+                assert(s.drop_first()[k - 1] == d);
+                -1
+            }
+        } else {
+            -1
+        }
+    }
+}
+
+/// ... for a path that both have.
+proof fn lemma_path_holds(a: SpecConn, b: SpecConn, q: PathId, d: [u8; 8]) -> (i: int)
+    requires
+        trs_lawful(a),
+        trs_lawful(b),
+        a.paths.paths.has(q),
+        b.paths.paths.has(q),
+        a.paths.paths.path(q).responses.contains(d),
+        tr_grew(tr(a.paths.paths, q), tr(b.paths.paths, q)),
+        forall|i: int| tr(a.paths.paths, q).len() <= i < tr(b.paths.paths, q).len() ==> !((#[trigger] tr(b.paths.paths, q)[i]) is Challenged),
+    ensures
+        i < 0 ==> b.paths.paths.path(q).responses.contains(d),
+        i >= 0 ==> tr(a.paths.paths, q).len() <= i < tr(b.paths.paths, q).len() && tr(b.paths.paths, q)[i] == AmpEv::Echoed(d),
+{
+    reveal(trs_lawful);
+    a.paths.paths.lemma_wf();
+    b.paths.paths.lemma_wf();
+    reveal(path_ran);
+    let (x, y) = (a.paths.paths.path(q), b.paths.paths.path(q));
+    assert(crate::path::path_ok(x) && crate::path::path_ok(y));
+    lemma_run_holds(tr(a.paths.paths, q), tr(b.paths.paths, q), d)
+}
+
+/// The data of `d` is queued on `q`: which of its queued values has it.
+proof fn lemma_queued(c: SpecConn, q: PathId, y: Seq<u8>) -> (d: [u8; 8])
+    requires
+        to_echo(c, q, y),
+    ensures
+        d@ == y,
+        c.paths.paths.path(q).responses.contains(d),
+{
+    let s = c.paths.paths.path(q).responses;
+    let i = data_views(s).index_of(y);
+    assert(s[i]@ == y);
+    s[i]
+}
+
+proof fn lemma_queued_data(c: SpecConn, q: PathId, d: [u8; 8])
+    requires
+        c.paths.paths.has(q),
+        c.paths.paths.path(q).responses.contains(d),
+    ensures
+        to_echo(c, q, d@),
+{
+    let s = c.paths.paths.path(q).responses;
+    let i = s.index_of(d);
+    assert(data_views(s)[i] == d@);
+}
+
+proof fn lemma_holds_timed(a: SpecConn, b: SpecConn)
+    requires
+        trs_lawful(a),
+        trs_lawful(b),
+        super::conn_paths::conn_paths_timed(a, b),
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q),
+    ensures
+        holds_out(a, b, None),
+{
+    let (x, y) = (a.paths.paths, b.paths.paths);
+    assert forall|q: PathId, z: Seq<u8>| #[trigger] to_echo(a, q, z) implies to_echo(b, q, z) by {
+        assert(y.has(q));
+        reveal(paths_step);
+        let w = PathWhy::Timer(a.v_pto_spec());
+        assert(tr_grew(tr(x, q), tr(y, q)));
+        assert forall|i: int| tr(x, q).len() <= i < tr(y, q).len() implies !((#[trigger] tr(y, q)[i]) is Challenged) && !(tr(y, q)[i] is Echoed) by {
+            assert(why_ok(w, tr(y, q)[i], b.now, Seq::empty()));
+        }
+        let d = lemma_queued(a, q, z);
+        let i = lemma_path_holds(a, b, q, d);
+        lemma_queued_data(b, q, d);
+    }
+    reveal(holds_out);
+}
+
+proof fn lemma_holds_sent(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64)
+    requires
+        trs_lawful(a),
+        trs_lawful(b),
+        paths_sent(a.paths.paths, b.paths.paths, r, now),
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q),
+    ensures
+        holds_out(a, b, r),
+{
+    let (x, y) = (a.paths.paths, b.paths.paths);
+    assert forall|q: PathId, z: Seq<u8>| #[trigger] to_echo(a, q, z) implies to_echo(b, q, z) || (r matches Some(w) && w.path == q && path_frames(w).contains(
+        SpecFrame::PathResponse(z))) by {
+        assert(y.has(q));
+        reveal(paths_sent);
+        reveal(tr_same);
+        let (t, u) = (tr(x, q), tr(y, q));
+        let d = lemma_queued(a, q, z);
+        if r is Some && (r->0).path == q {
+            let w = r->0;
+            let (fs, n) = (path_frames(w), out_datagram_len(w));
+            assert forall|i: int| t.len() <= i < u.len() implies !((#[trigger] u[i]) is Challenged) && (u[i] == AmpEv::Echoed(d) ==> fs[i - t.len()]
+                == SpecFrame::PathResponse(z) && i - t.len() < fs.len()) by {
+                if i < u.len() - 1 {
+                    let j = i - t.len();
+                    assert(frame_out(u[t.len() + j], fs[j], now, n));
+                }
+            }
+            let i = lemma_path_holds(a, b, q, d);
+            if i >= 0 {
+                assert(fs[i - t.len()] == SpecFrame::PathResponse(z));
+            } else {
+                lemma_queued_data(b, q, d);
+            }
+        } else {
+            assert(t == u);
+            let i = lemma_path_holds(a, b, q, d);
+            lemma_queued_data(b, q, d);
+        }
+    }
+    reveal(holds_out);
 }
 
 proof fn lemma_echoed_pos(t: Seq<AmpEv>, n: int)
@@ -557,6 +987,7 @@ pub proof fn lemma_echoes_sent(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagr
 {
     reveal(echoes_out);
     lemma_asks_sent(a, b, r, now);
+    lemma_holds_sent(a, b, r, now);
     let (x, y) = (a.paths.paths, b.paths.paths);
     assert forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(r, q) <= owed_ch(a, q) by {
         super::conn_vocab::unfold::lemma_unfold_v_has_path(b, q);
@@ -617,6 +1048,23 @@ pub proof fn lemma_answered_waits_rejects(a: SpecConn, b: SpecConn, q: PathId, d
     reveal(echoes_out);
     reveal(asks_fed);
     reveal(asks_out);
+}
+
+/// A challenge gone from the queue with nothing received, and with no PATH_RESPONSE that carries it sent: refused both ways.
+pub proof fn lemma_dropped_echo_rejects(a: SpecConn, b: SpecConn, q: PathId, y: Seq<u8>, r: Option<SpecOutDatagram>)
+    requires
+        b.v_phase_spec() is Open,
+        owed_ch(a, q) <= MAX_RESPONSES,
+        to_echo(a, q, y),
+        !to_echo(b, q, y),
+    ensures
+        !echoes_fed(a, b),
+        !(r matches Some(x) && x.path == q && path_frames(x).contains(SpecFrame::PathResponse(y))) ==> !echoes_out(a, b, r),
+{
+    reveal(echoes_fed);
+    reveal(echoes_out);
+    reveal(holds_fed);
+    reveal(holds_out);
 }
 
 /// The PATH_CHALLENGE frames of all packets of `l`.

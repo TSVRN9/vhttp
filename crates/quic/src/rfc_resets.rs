@@ -8,7 +8,7 @@ use crate::api::conn::conn_inv;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::acks::frames_retire;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_view::{RxPkt, SpecConn};
+use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold;
 #[allow(unused_imports)]
@@ -28,9 +28,7 @@ use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::rfc_cids::{contradicts, gave, gives, peer_tied, rets_tied, tok_view, told_prior};
 #[cfg(verus_keep_ghost)]
-use crate::rfc_conn::{conn_tied, ends_of, frames_of, log_frames, pkt_frames, q_tied, rx_of};
-#[cfg(verus_keep_ghost)]
-use crate::rfc_tokens::{cid_at, cid_told, recorded_told, tokens_given};
+use crate::rfc_conn::{conn_tied, ends_of, frames_of, log_frames, q_tied, rx_of};
 
 verus! {
 
@@ -54,67 +52,7 @@ pub open spec fn reset_by(g: Seq<SpecFrame>, log: Seq<SpecOutDatagram>, i: int, 
 //# An endpoint MUST NOT check for any stateless reset tokens associated
 //# with connection IDs it has not used or for connection IDs that have
 //# been retired.
-/// Frame `i` of those received gave the connection ID numbered `s` with the token `t`, and a datagram of `log` went under it: an ID that was
-/// used, retired since or not.
-pub open spec fn sent_by(g: Seq<SpecFrame>, log: Seq<SpecOutDatagram>, i: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
-    0 <= i < g.len() && gives(g[i], s, c, t) && gone_under(log, c)
-}
-
 /// `t` is the token of such an ID.
-pub open spec fn token_sent(v: SpecConn, t: Seq<u8>) -> bool {
-    exists|i: int, s: u64, c: Seq<u8>| #[trigger] sent_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
-}
-
-/// A frame of a packet is one of the frames of the log.
-proof fn lemma_rx_has(l: Seq<RxPkt>, i: int, j: int) -> (k: int)
-    requires
-        0 <= i < l.len(),
-        0 <= j < l[i].p.frames.len(),
-    ensures
-        0 <= k < frames_of(rx_of(l)).len(),
-        frames_of(rx_of(l))[k] == l[i].p.frames[j],
-    decreases l.len(),
-{
-    let a = l.drop_last();
-    let y = pkt_frames(l.last());
-    assert(rx_of(l) == rx_of(a) + y);
-    if i == l.len() - 1 {
-        assert(y[j].f == l[i].p.frames[j]);
-        rx_of(a).len() + j
-    } else {
-        assert(a[i] == l[i]);
-        lemma_rx_has(a, i, j)
-    }
-}
-
-/// The token of an ID in use, one that was sent under, is one of them, open or not.
-pub proof fn lemma_matched_sent(v: SpecConn, t: Seq<u8>)
-    requires
-        conn_inv(v),
-        v.v_reset_matches(t),
-    ensures
-        token_sent(v, t),
-{
-    let q = v.cids.peer_cids;
-    let e = q.entries();
-    unfold::lemma_unfold_v_reset_matches(v, t);
-    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 && tok_is(e[k].2, t);
-    let (s, c) = (e[k].0, e[k].1@);
-    assert(tokens_given(v) && used_sent(v)) by {
-        reveal(crate::rfc_conn::conn_tied);
-    }
-    q.lemma_wf();
-    assert(q.received_cids().dom().contains(s));
-    assert(q.received_cids()[s] == (e[k].1@, e[k].2));
-    reveal(recorded_told);
-    assert(cid_told(v.rx_log, s, c, t));
-    let (i, j) = choose|i: int, j: int| #[trigger] cid_at(v.rx_log, i, j, s, c, t);
-    let n = lemma_rx_has(v.rx_log, i, j);
-    reveal(used_sent);
-    assert(sent_by(frames_of(rx_of(v.rx_log)), v.out_log, n, s, c, t));
-}
-
-/// `t` is the token of an ID to take.
 pub open spec fn reset_told(v: SpecConn, t: Seq<u8>) -> bool {
     exists|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t)
 }
@@ -154,13 +92,11 @@ pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     assert(reset_by(g, v.out_log, i, s, c, t));
 }
 
-/// The tokens in the shell's route table: each is of an ID that a datagram went under (`token_sent`), whatever became of the connection; and
-/// an open connection's are all ones to take, by its logs. So they are after each poll of its updates (`lemma_polled_held`), and until it
-/// receives again (`lemma_held_on`): a datagram the table takes for its Stateless Reset is one.
+/// An open connection's tokens in the shell's route table are all ones to take, by its logs. So they are after each poll of its updates
+/// (`lemma_polled_held`), and until it receives again (`lemma_held_on`): a datagram the table takes for its Stateless Reset is one.
 #[verifier::opaque]
 pub open spec fn tokens_held(v: SpecConn) -> bool {
-    &&& v.v_phase_spec() is Open ==> forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) ==> reset_told(v, t@)
-    &&& forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) ==> token_sent(v, t@)
+    v.v_phase_spec() is Open ==> forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) ==> reset_told(v, t@)
 }
 
 /// The poll registers the tokens looked for.
@@ -172,12 +108,10 @@ pub proof fn lemma_polled_held(v: SpecConn)
         tokens_held(v),
 {
     reveal(tokens_held);
-    assert forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) implies token_sent(v, t@) && (v.v_phase_spec() is Open
-        ==> reset_told(v, t@)) by {
-        unfold::lemma_unfold_v_tokens_in_sync(v);
-        unfold::lemma_unfold_v_reset_matches(v, t@);
-        lemma_matched_sent(v, t@);
-        if v.v_phase_spec() is Open {
+    if v.v_phase_spec() is Open {
+        assert forall|t: [u8; 16]| #[trigger] v.cids.tokens_registered.contains(t) implies reset_told(v, t@) by {
+            unfold::lemma_unfold_v_tokens_in_sync(v);
+            unfold::lemma_unfold_v_reset_matches(v, t@);
             lemma_reset_told(v, t@);
         }
     }
@@ -198,15 +132,8 @@ pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
         tokens_held(n),
 {
     reveal(tokens_held);
-    assert forall|t: [u8; 16]| #[trigger] n.cids.tokens_registered.contains(t) implies token_sent(n, t@) by {
-        let g = frames_of(rx_of(o.rx_log));
-        let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] sent_by(g, o.out_log, i, s, c, t@);
-        let k = choose|k: int| 0 <= k < o.out_log.len() && (#[trigger] o.out_log[k]).packets.len() > 0 && o.out_log[k].packets[0].dcid == c;
-        assert(n.out_log[k] == o.out_log[k]);
-        assert(sent_by(g, n.out_log, i, s, c, t@));
-    }
     if n.v_phase_spec() is Open {
-    assert forall|t: [u8; 16]| #[trigger] n.cids.tokens_registered.contains(t) implies reset_told(n, t@) by {
+        assert forall|t: [u8; 16]| #[trigger] n.cids.tokens_registered.contains(t) implies reset_told(n, t@) by {
             let g = frames_of(rx_of(o.rx_log));
             let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(g, o.out_log, i, s, c, t@);
             let k = choose|k: int| 0 <= k < o.out_log.len() && (#[trigger] o.out_log[k]).packets.len() > 0 && o.out_log[k].packets[0].dcid == c;
@@ -226,7 +153,7 @@ pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
                 }
             }
             assert(reset_by(g, n.out_log, i, s, c, t@));
-    }
+        }
     }
 }
 

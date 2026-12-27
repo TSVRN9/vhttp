@@ -12,7 +12,7 @@ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_held::told_held;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_caught::caught, ld_set::set_held};
+use crate::api_spec::{conn_marks::{marks_got, marks_out}, ld_caught::caught, ld_set::{set_held, waits_held}};
 #[cfg(verus_keep_ghost)]
 use crate::rec_link::store_link;
 #[cfg(verus_keep_ghost)]
@@ -286,6 +286,9 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         crate::api_spec::ld_held::lemma_told_pump(r1.ld(), r2.ld(), act, done);
         let (o0, g0) = (marks_out(c0.streams, c0.local_cids, c0.peer_cids), marks_got(c0.streams, c0.local_cids, c0.peer_cids));
         crate::api_spec::ld_set::lemma_set_unsent(r0.ld(), r1.ld(), o0, g0, o0, g0);
+        let w0 = c0.peer_cids.retire_unacked_spec();
+        reveal(crate::api_spec::ld_run::ld_dry);
+        crate::api_spec::ld_set::lemma_waits_on(r0.ld(), r1.ld(), w0, c1.peer_cids.retire_unacked_spec());
         assert(crate::api_spec::ld_held::low(r1.ld().now_state())) by {
             reveal(crate::api_spec::ld_held::told_held);
         }
@@ -293,6 +296,18 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
             pump_report(r1.view()), c1.streams, c1.local_cids, c1.peer_cids, c2.streams, c2.local_cids, c2.peer_cids);
         crate::api_spec::ld_set::lemma_set_pump(r1.ld(), r2.ld(), act, o0, g0,
             marks_out(c2.streams, c2.local_cids, c2.peer_cids), marks_got(c2.streams, c2.local_cids, c2.peer_cids));
+        reveal(super::ids_report);
+        assert forall|s: u64| #[trigger] c2.peer_cids.retire_unacked_spec().contains(s) implies c1.peer_cids.retire_unacked_spec().contains(s)
+            && !(pump_report(r1.view()) matches Some((_, r)) && crate::api_spec::ld_held::bears(r.frames,
+            crate::api_spec::ld_held::Claim::Is(crate::sent::RecFrame::RetireConnectionId(s)))) by {
+            if let Some((_, rec)) = pump_report(r1.view()) {
+                if rec.frames.contains(crate::sent::RecFrame::RetireConnectionId(s)) {
+                    let i = choose|i: int| 0 <= i < rec.frames.len() && rec.frames[i] == crate::sent::RecFrame::RetireConnectionId(s);
+                    assert(rec.frames[i] == crate::sent::RecFrame::RetireConnectionId(s));
+                }
+            }
+        }
+        crate::api_spec::ld_set::lemma_waits_pump(r1.ld(), r2.ld(), act, c1.peer_cids.retire_unacked_spec(), c2.peer_cids.retire_unacked_spec());
         crate::api_spec::ld_caught::lemma_caught_unsent(r0.ld(), r1.ld(), c0.streams, c0.streams);
         crate::api_spec::ld_caught::lemma_caught_pump(r1.ld(), r2.ld(), act, c1.streams, c2.streams);
         assert(super::streams_tidy(c1.streams, c2.streams)) by {
@@ -309,6 +324,7 @@ impl Connection {
     pub open(super) spec fn marked_held(c: Connection) -> bool {
         &&& told_held(c.rs.ld(), c.hs_done)
         &&& set_held(c.rs.ld(), marks_out(c.streams, c.local_cids, c.peer_cids), marks_got(c.streams, c.local_cids, c.peer_cids))
+        &&& waits_held(c.rs.ld(), c.peer_cids.retire_unacked_spec())
         &&& caught(c.rs.ld(), c.streams)
         &&& c.streams matches Some(s) ==> crate::streams::tidy(s)
     }

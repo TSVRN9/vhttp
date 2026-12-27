@@ -399,7 +399,7 @@ proof fn lemma_there_step(a: Seq<Act>, b: Seq<Act>, r: LdRun, i: int)
     }
 }
 
-proof fn lemma_waits(a: Seq<Act>, r: LdRun, i: int, n: int)
+pub proof fn lemma_waits(a: Seq<Act>, r: LdRun, i: int, n: int)
     requires
         agrees(a, r, i),
         0 <= n < waiting(r.at(i).v.backlog).len(),

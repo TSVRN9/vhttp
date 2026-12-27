@@ -54,9 +54,7 @@ What these do not say:
 - Packets of a datagram that came before the handshake was complete, and is kept until then (the stash): RFC 9001 §5.7 lets a server store them or not, so there is no duty; those ours opens are acts (`held_back`). That any 1-RTT packet is read late breaks no order `in_order_at` asks for: it is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
 - `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
 - `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`): one address until the handshake is complete (`early_home::all_early`).
-- Open rows: e4-end-wide, e4-gen-tried, e4-token-retired, gate-walk-errors.
-- cl-e4ends: the excuse of a connection that was over asks now that the token's ID was sent to (`token_sent_by`). `rfc_resets::tokens_held` says so of every connection; it needs
-  only `used_sent` and the frame that gave the token (`rfc_tokens::recorded_told` keeps its number and ID), both kept in every phase.
+- Open rows: e4-end-wide, e4-gen-tried, gate-walk-errors.
 
 ## Left
 

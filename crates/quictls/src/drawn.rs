@@ -151,7 +151,7 @@ pub open spec fn token_given(log: Seq<TlsCall>, t: Seq<u8>) -> bool {
 }
 
 /// Frame `j` of packet `i` is one of the frames.
-proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
+pub proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
     requires
         0 <= i < ps.len(),
         0 <= j < ps[i].frames.len(),
@@ -167,8 +167,7 @@ proof fn lemma_frame_in(ps: Seq<SpecPlain>, i: int, j: int) -> (m: int)
     }
 }
 
-/// The client gave each token that the connection has registered with the table (RFC 9000 §10.3.1), by its logs, the packets of one being
-/// those of the other.
+/// The client gave each token that the connection has registered with the table (RFC 9000 §10.3.1), by the logs alone.
 pub proof fn lemma_told_given(q: SpecQuicServer, t: [u8; 16])
     requires
         quic::rfc_tokens::registered_told(q.h3s.conn),

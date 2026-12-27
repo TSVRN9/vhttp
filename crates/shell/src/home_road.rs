@@ -360,16 +360,15 @@ pub open spec fn slot_waits(q: SpecQuicServer) -> bool {
     &&& q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v)
 }
 
-/// The whole acts of slot `c`'s life: TLS is where the slot's is, and stopped at no error; 1-RTT is not discarded.
+/// `lemma_view_phase`, wherever the client was.
 #[verifier::spinoff_prover]
-pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_phase_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -394,6 +393,31 @@ pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     }
     assert(w.ls[j].tp == ls[j].tp);
     lemma_app_told(h, cfg, ls[j], s, w, fs, c);
+}
+
+/// The whole acts of slot `c`'s life: TLS is where the slot's is, and stopped at no error; 1-RTT is not discarded.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (a, q) = (whole_of(run, units, k)[j], run[k].slots[c].q);
+            &&& 0 <= j < led_of(run, units, k).0.ls.len()
+            &&& hs_complete(h, cfg, ls[j], a) == (q.tls.hs.phase is Complete)
+            &&& !(tls(h, cfg, ls[j], a).0.phase is Failed)
+            &&& !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt)
+            &&& view_good(h, cfg, run[k], led_of(run, units, k).0, whole_of(run, units, k))
+        }),
+{
+    hide(server_ok_run);
+    lemma_view_phase_any(h, cfg, ls, run, units, k, c);
 }
 
 /// A slot whose log took a Handshake packet is on an open road.

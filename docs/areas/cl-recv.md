@@ -24,15 +24,18 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 
 ## The excuse `ends_in_given`
 
-`received_ok` lets a server leave a datagram that ends in the reset token of a connection there, if something was sent to the ID that the token is for and that ID is not retired (`ends_in_token`, RFC 9000 §10.3.1).
-`answered_ok` and `begun_ok` excuse that, and one thing more: the token of an ID that was sent to (`token_sent_by`), of a connection that was over (`master::was_over`: from then on it takes in nothing and sends nothing but its close, and there is a reason for it). Row e4-token-table, closed; row e4-token-retired has what is left. How:
+`received_ok`, `answered_ok` and `begun_ok` let a server leave a datagram that ends in the reset token of a connection there (`ends_in_given`; RFC 9000 §10.3.1): of an ID that
+something was sent to and that is not retired (`ends_in_token`), or that a connection which was over (`master::was_over`: from then on it takes in nothing and sends nothing but its
+close, and there is a reason for it) still had when it ended (`held_to`; rows e4-token-table and e4-token-retired, closed). How:
 
-- The route table gets a slot's tokens from the poll of its updates, when they are the ones looked for (`v_tokens_in_sync`). `quic::rfc_resets::tokens_held` says that each is of an ID sent to, and that each of an open connection is one to take by its two logs. The poll gives it
+- The route table gets a slot's tokens from the poll of its updates, when they are the ones looked for (`v_tokens_in_sync`). `quic::rfc_resets::tokens_held` says that each of an open connection is one to take by its two logs. The poll gives it
   (`lemma_polled_held`); a call that receives nothing keeps it, since what was sent stays sent and we retire only what the client told us to (`lemma_held_on`; `quictls::held` for `transmit` and the shell's answers).
 - It is in the units' invariant (`slot_base`) and in `slot_sound`, which `unit_turn` has when a datagram comes.
 - The acts are the life's at that view: `had_by(l, at, m)` cuts them there. `acts_before` would add packets that were kept for their keys and processed later.
-- Why a connection that is over keeps the excuse: a packet in error may bring a Retire Prior To behind the frame in error, which its log has and its IDs have not seen, and its table entries stay until the next poll. Nothing answers for such a
-  connection anyway (§10.2). Two of the reasons are wide: row e4-end-wide.
+- A connection that has ended: `quic::rfc_tokens::tokens_given` (in `conn_inv`, every phase) says where each token came from, that no frame acted on asked for more to be retired
+  than the connection has, and that nothing sent since retired anything; `tokens_here::lemma_held_here` takes it to the acts (`client_reset::lemma_held_acts`).
+- The frames of the last packet processed do not count against it (`retired_by_end`): they may stand behind the error that ended the connection, and were not acted on. One of the two
+  reasons for being over is wide: row e4-end-wide.
 
 ## `all_opened` and `errors_seen` in the master's words
 
@@ -79,6 +82,17 @@ The ways out, each with its reason:
 - the connection was over (`was_over`), or the turn's draw was unlucky.
 
 Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
+
+Where the two stand (read by cl-resets, not proved):
+- **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
+  passes it to `on_reset_candidate`. Proved of it is one direction (`resets::lemma_receive_drained`: nothing else drains). Missing: `rx.reset_tail` matching ends an open connection, through
+  `lemma_drained_pass`'s `c1`, then the `Reset` act in the server, and `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened, `received_ok` already excuses it
+  (`opened_by_one`).
+- **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
+  cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
+  own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
+  connection's (§10.3: "endpoints MUST treat any packet ending in a valid stateless reset token as a Stateless Reset"; the packet statements then need that excuse), or a second slot's turn after a
+  first packet that did not open (a two-slot unit).
 
 ## What `all_opened` and `errors_seen` needed
 
