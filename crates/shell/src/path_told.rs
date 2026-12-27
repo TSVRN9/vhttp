@@ -758,7 +758,7 @@ proof fn lemma_owns_one(h: Seq<Ev>, o: Map<int, int>, l: Life, j: int, n: int, m
 }
 
 /// Only a datagram's unit makes a slot, and one.
-proof fn lemma_only_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_only_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),

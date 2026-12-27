@@ -153,7 +153,7 @@ proof fn lemma_acts_on(old: SpecServer, slot: ConnId, now: u64, new: SpecServer,
 // =====================================================================================================================
 
 /// Recovery's acts, whatever is asked of the others.
-proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, o: int, q: spec_fn(Act) -> bool)
+pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, o: int, q: spec_fn(Act) -> bool)
     requires
         forall|y: Act| is_rec(y) && !is_silent(y) ==> #[trigger] q(y),
     ensures
@@ -279,7 +279,7 @@ pub open spec fn is_opened(y: Act) -> bool {
 }
 
 /// The record's steps only grow, and a new one's are all new.
-proof fn lemma_steps_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_steps_from(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w2.who.contains_key(c),
@@ -338,7 +338,7 @@ proof fn lemma_other_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// The acts that the transmit `u` put into the life of its slot are its sends.
 #[verifier::spinoff_prover]
-proof fn lemma_tx_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>)
+pub proof fn lemma_tx_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, h: Seq<Ev>)
     requires
         u is Transmit,
         unit_at(h, old, u, new, w, w2),
@@ -490,7 +490,7 @@ proof fn lemma_whole_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 // The run
 // =====================================================================================================================
 
-proof fn lemma_none_on(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, j: int)
+pub proof fn lemma_none_on(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, j: int)
     requires
         0 <= j < led_of(run, units, 0).0.ls.len(),
     ensures
@@ -546,7 +546,7 @@ pub proof fn lemma_sent_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-proof fn lemma_run_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+pub proof fn lemma_run_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
     ensures

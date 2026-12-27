@@ -91,6 +91,30 @@ proof fn lemma_answer_was(t: Seq<AmpEv>, lo: int, n: int)
 // A unit that sends nothing
 // =====================================================================================================================
 
+/// A path with no history gains no answer: nothing was asked.
+pub proof fn lemma_answer_born(a: SpecConn, b: SpecConn, path: Option<PathId>, len: nat, p: PathId)
+    requires
+        conn_fed(a, b, path, len),
+        trs_lawful(b),
+        tr(a.paths.paths, p).len() == 0,
+    ensures
+        !has_answer(tr(b.paths.paths, p)),
+{
+    let u = tr(b.paths.paths, p);
+    if has_answer(u) {
+        let n = choose|n: int| 0 <= n < u.len() && #[trigger] u[n] is Answered;
+        assert(run_may(u)) by {
+            reveal(trs_lawful);
+        }
+        reveal(conn_fed);
+        assert forall|i: int| 0 <= i < u.len() implies !(#[trigger] u[i] is Asked) by {
+            assert(!quic::api_spec::conn_on::of_send(u[i]));
+        }
+        lemma_answer_was(u, 0, n);
+        assert(u.take(0) =~= Seq::<AmpEv>::empty());
+    }
+}
+
 /// An answer that path `p`'s history gained is in a packet that the connection processed, and to a challenge it waited on.
 #[verifier::spinoff_prover]
 pub proof fn lemma_answer_new(a: SpecConn, b: SpecConn, path: Option<PathId>, len: nat, p: PathId) -> (r: (int, [u8; 8]))

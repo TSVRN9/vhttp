@@ -8,7 +8,8 @@ Goal: `master::act_ok` for lives of several addresses (rows mm-rec-paths, mm-pat
 | 2 | `on_path` of the whole acts is the address of the active path (`road`), at every view of an open connection (`path_told::lemma_paths_named`; the slot always has an address for that path) | done, not yet in `accounts` |
 | 3 | A datagram that is no probe goes on the active path only (`paths_sent`, `path_heard::on_active`), so each `Sent` of a life goes to `on_path` or only probes (`sent_on::lemma_whole_on`, in `act_ok::life_had`) | done, but for a datagram that is a close alone |
 | 3b | ... and the close: a unit that ends the connection writes no `Path` (`woven::whole_one`), so where the server did not follow the packet that it closes on, the acts name an address that the close does not go to | open, `act_ok::window_left` |
-| 4 | `path_ok` and `lapse_ok` of each act that a run writes | open |
+| 4a | Each address that a `Lapsed` names has a challenge out (`master::out_at`), and a connection that stays where it gave up had seen the client there (`waited.rs`, `waited_run.rs`, `lapsed_run::lemma_whole_lapsed`, in `act_ok::life_had`). `act_ok::act_left` asks of a `Lapsed` the time waited only (`waited_enough`), and of the acts after it no more than that the path is not too small (`stays_small`) | done |
+| 4 | `path_ok` of each `Path` that a run writes, and `lapse_ok`'s time | open |
 | 5a | The burst limit of each datagram, of any number of addresses (`pathed_burst.rs`; `burst_run.rs` and the probes owed ask for one address no more) | done |
 | 5 | Round trip, probe timeout, bytes in flight and window by address (`home_*.rs` have them of one) | open |
 

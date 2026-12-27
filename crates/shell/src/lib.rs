@@ -453,6 +453,10 @@ pub mod lawful;
 #[cfg(verus_keep_ghost)]
 pub mod waited;
 #[cfg(verus_keep_ghost)]
+pub mod waited_run;
+#[cfg(verus_keep_ghost)]
+pub mod lapsed_run;
+#[cfg(verus_keep_ghost)]
 pub mod path_told;
 pub mod pathed;
 #[cfg(verus_keep_ghost)]

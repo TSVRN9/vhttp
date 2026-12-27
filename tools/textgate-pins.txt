@@ -1641,6 +1641,8 @@ mod crates/shell/src/lib.rs pub recs ;
 mod crates/shell/src/lib.rs pub answered ;
 mod crates/shell/src/lib.rs pub lawful ;
 mod crates/shell/src/lib.rs pub waited ;
+mod crates/shell/src/lib.rs pub waited_run ;
+mod crates/shell/src/lib.rs pub lapsed_run ;
 mod crates/shell/src/lib.rs pub path_told ;
 mod crates/shell/src/lib.rs pub pathed ;
 mod crates/shell/src/lib.rs pub pathed_probe ;

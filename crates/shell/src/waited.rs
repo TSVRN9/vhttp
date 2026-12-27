@@ -222,7 +222,7 @@ pub open spec fn wait_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_new_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_new_said(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         road_facts(h, old, u, new, w, w2, fs),
         w.who.contains_key(c) && w2.who.contains_key(c),
@@ -300,7 +300,7 @@ proof fn lemma_dgram_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -
 proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> (r: (Option<PathId>, nat))
     requires
         unit_ok(old, u, new),
-        !(u is Transmit),
+        u matches Unit::Transmit { slot, .. } ==> slot != c,
         old.slots.contains_key(c) && new.slots.contains_key(c),
         old.slots[c].q.h3s.conn.rs is Some,
     ensures
@@ -309,7 +309,11 @@ proof fn lemma_unit_fed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) ->
 {
     reveal(hears);
     let (a, b) = (old.slots[c].q, new.slots[c].q);
-    if u is Pump {
+    if u is Transmit {
+        assert(new.slots[c] == old.slots[c]);
+        crate::amps::lemma_same_still(old, new, c);
+        (None, 0)
+    } else if u is Pump {
         crate::home_unit::lemma_pumped_is(old, u, new);
         if hears(old, u, new, c) {
             let (now, rnd) = (u->Pump_now, u->Pump_rnd);
@@ -552,7 +556,7 @@ proof fn lemma_fed_proves(h: Seq<Ev>, f: Fed, p: PathId)
     }
 }
 
-proof fn lemma_fed_waited(h: Seq<Ev>, f: Fed)
+pub proof fn lemma_fed_waited(h: Seq<Ev>, f: Fed)
     requires
         fed_told(h, f),
         conn_waited(h, f.x, f.m, f.b),
@@ -605,10 +609,10 @@ proof fn lemma_fed_acts(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 
 /// A slot that the unit let hear or do something, but send nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_waited_fed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (f: Fed)
+pub proof fn lemma_waited_fed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (f: Fed)
     requires
         wait_facts(h, old, u, new, w, w2, fs),
-        !(u is Transmit),
+        u matches Unit::Transmit { slot, .. } ==> slot != c,
         w.who.contains_key(c) && w2.who.contains_key(c),
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
@@ -653,7 +657,7 @@ proof fn lemma_waited_fed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     f
 }
 
-proof fn lemma_told_laws(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_told_laws(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         wait_facts(h, old, u, new, w, w2, fs),
         old.slots.contains_key(c) && new.slots.contains_key(c),
@@ -675,7 +679,7 @@ proof fn lemma_told_laws(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A slot keeps the addresses it has.
-proof fn lemma_slot_addrs(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_slot_addrs(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         old.slots.contains_key(c) && new.slots.contains_key(c),
