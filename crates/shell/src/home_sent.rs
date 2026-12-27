@@ -540,6 +540,7 @@ pub proof fn lemma_old_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     hide(high);
     hide(frames_out);
     hide(frames_in);
+    reveal(owes_stream);
     if owes_stream(h, cfg, a, l, id, o) {
         reveal(bytes_quiet);
         reveal(ends_quiet);

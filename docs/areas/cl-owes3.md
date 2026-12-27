@@ -11,7 +11,7 @@
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
 | owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok`; `Retire` until `retires_said` |
 | (none) | MM-187, no credit owed for bytes past a stream's end; MM-188, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
-| owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address |
+| owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address; left: the second challenge, of 1200 bytes (`owes_wide`, which cl-audit added to the duty; row dq-second-probe) |
 | owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done, but for the four reasons of row mm-held-up |
 | owes-lift | `Reset`: sent before, asked by the client, or with a `cut_ground` (`home_reset.rs`, `home_replies.rs`; h3s_queued.rs, h3s_cuts.rs) | done; left: a request our GOAWAY excluded, an empty one (row mm-reset-late has two cases for a ruling) |
 | owes-lift | `Reply` (`home_replies.rs`) | done, when a full datagram may go and no ten streams are busy |
