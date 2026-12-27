@@ -20,7 +20,7 @@
   starved turn drops a datagram uncounted) has to be settled first.
 - Read, not proved: the Initial probe timeout may also need a "no loss time in any space" guard (RFC 9002 A.8 gives loss times precedence); look before writing the clause.
 
-## Checked at 270c47ab1
+## Checked at 577532396
 quic and shell whole on seed 0; the changed shell modules and their users on seeds 0-4 (at most 3.6M); quic on five seeds before the last merge, which brought only
 `conn/stream_count.rs` of phase-srv-int's; `cargo test --workspace`; the text gates of prepush.sh. Not run: mutants and their rekey, shell's whole five seeds, ct-check
-(no exec code of this area changed).
+(no exec code of this area changed). 577532396 has phase-srv-int b79294b00 merged: quic and shell whole on seed 0 again (at most 7.5M), tests and gates again.
