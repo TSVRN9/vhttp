@@ -64,10 +64,10 @@ pub closed spec fn x_bstep() -> nat {
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
-/// (`conn::mem::conn_mem_sum`, 4,332,025 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`. Raised by 8 KiB
+/// (`conn::mem::conn_mem_sum`, 4,433,401 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`. Raised by 108 KiB
 /// from 0x42_0000 (2026-12-27) for the RTT bases each loss batch keeps; the server's share per connection, `mem_h3s`, stays.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x42_2000
+    0x43_B000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -129,19 +129,19 @@ pub open spec fn x_rec(k: nat) -> nat {
 
 /// The recovery state's memory (F-QREC, coordinator ruling R5, 2026-12-03, derived): at most `3 · N` held records
 /// (the live ones `records_total` counts, plus the two discarded spaces' stores and stale batches, R3), each a
-/// 104-byte node and at most `MAX_REC_FRAMES` 32-byte descriptors, and the FIFO's `N` 56-byte slots:
-/// 3 · 1024 · (104 + 16 · 32) + 1024 · 56 = 1,949,696 bytes. Within the connection's `conn_mem_cap`.
+/// 104-byte node and at most `MAX_REC_FRAMES` 32-byte descriptors, and the FIFO's `N` 152-byte slots:
+/// 3 · 1024 · (104 + 16 · 32) + 1024 · 152 = 2,048,000 bytes. Within the connection's `conn_mem_cap`.
 pub closed spec fn rec_mem_cap() -> nat {
-    0x1D_C000
+    0x1F_4000
 }
 
 /// `rec_mem_cap`'s value, for `Recovery::lemma_wf_r`.
 pub proof fn lemma_rec_mem_value()
     ensures
-        rec_mem_cap() == 0x1D_C000,
-        0x1D_C000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 56,
+        rec_mem_cap() == 0x1F_4000,
+        0x1F_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 152,
 {
-    assert(0x1D_C000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 56) by (compute);
+    assert(0x1F_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 152) by (compute);
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -150,11 +150,11 @@ pub proof fn lemma_conn_cost_values()
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
-        conn_mem_cap() == 0x42_2000,
+        conn_mem_cap() == 0x43_B000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
-        rec_mem_cap() == 0x1D_C000,
+        rec_mem_cap() == 0x1F_4000,
 {
 }
 

@@ -4,7 +4,7 @@
 //! every datagram lowers it (`poll_transmit_ensures`), whatever state `on_timeout` left.
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::recovery::{rec_step_sent, send_room_spec, sp, sub0, BURST};
+use crate::api::recovery::{cc_room_spec, rec_step_sent, sp, sub0, BURST};
 #[allow(unused_imports)]
 use crate::api_spec::conn_api::SpecRecovery;
 #[allow(unused_imports)]
@@ -69,7 +69,7 @@ pub(super) proof fn lemma_rec_left_sent(
         rec_step_sent(v, w, k, pn, t, q, size, true, probe),
         v.probes_owed.len() == 3,
         size >= MIN_PACKET,
-        if probe { v.probes_owed[sp(k)] > 0 } else { size <= send_room_spec(v, q) },
+        if probe { v.probes_owed[sp(k)] > 0 } else { size <= cc_room_spec(v, q) },
     ensures
         rec_left(w) < rec_left(v),
 {

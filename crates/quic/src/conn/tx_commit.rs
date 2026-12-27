@@ -1307,7 +1307,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
-            <= crate::api::recovery::send_room_spec(old(rs).view(), q),
+            <= crate::api::recovery::gate_room(old(rs).view(), q, pd),
         pd || old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(old(rs).view()),
         old(bud).n() >= c_tx_com(),
     ensures
@@ -1478,7 +1478,7 @@ impl Connection {
             self.rs.view().records_total < crate::api::recovery::MAX_RECORDS,
             self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
             !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
-                <= crate::api::recovery::send_room_spec(self.rs.view(), path_slot(q)),
+                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd),
             pd || self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || !crate::api_spec::ld_run::probe_owed(self.rs.view()),
             self.tx_live(p.kind),
             crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),

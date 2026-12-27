@@ -231,12 +231,13 @@ fn timeout_lowest_first() {
 #[test]
 fn path_cap() {
     let mut p = Paths::new(0);
-    assert!(p.insert(1));
-    assert!(p.insert(2));
-    assert!(p.insert(3));
-    assert!(!p.insert(4));
-    assert_eq!(p.index(3), Some(3));
-    assert_eq!(p.index(4), None);
+    let m = MAX_PATHS as u64;
+    for id in 1..m {
+        assert!(p.insert(id));
+    }
+    assert!(!p.insert(m));
+    assert_eq!(p.index(m - 1), Some(MAX_PATHS - 1));
+    assert_eq!(p.index(m), None);
 }
 
 fn evict(p: &mut Paths) -> Option<u64> {
@@ -248,20 +249,23 @@ fn evict(p: &mut Paths) -> Option<u64> {
 fn evicts_oldest_unvalidated() {
     let mut p = Paths::new(0);
     p.set_validated(0);
-    for id in 1..4 {
+    let m = MAX_PATHS as u64;
+    for id in 1..m {
         assert!(p.insert(id));
     }
     p.set_active(1);
     p.on_recv(2, 100);
     assert_eq!(evict(&mut p), Some(2));
-    assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (3, 1, None, Some(2)));
+    assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (MAX_PATHS - 1, 1, None, Some(2)));
     assert_eq!(p.last_validated(), Some(0));
     // An evicted path's id is never used again; its slot's next one is a new path: nothing received, nothing to send.
     assert!(!p.insert(2));
-    assert!(p.insert(6));
-    assert_eq!((p.budget(6), p.len()), (0, 4));
-    assert_eq!(evict(&mut p), Some(3));
-    assert_eq!(evict(&mut p), Some(6));
+    assert!(p.insert(2 + m));
+    assert_eq!((p.budget(2 + m), p.len()), (0, MAX_PATHS));
+    for id in 3..m {
+        assert_eq!(evict(&mut p), Some(id));
+    }
+    assert_eq!(evict(&mut p), Some(2 + m));
     assert_eq!(evict(&mut p), None);
     assert_eq!(p.len(), 2);
 }

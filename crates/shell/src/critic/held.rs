@@ -339,20 +339,7 @@ pub proof fn lemma_pto_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# To avoid excessively small idle timeout periods, endpoints MUST
 //# increase the idle timeout period to be at least three times the
 //# current Probe Timeout (PTO).
-/// MM-150 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
-/// the idle timeout of `m` milliseconds. The connection's idle end was due after three PTOs without the doubling, so a server that waits as long
-/// as RFC 9000 has it wait was refused. It may wait until then,
-pub proof fn lemma_backed_off_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
-    requires
-        cfg.params@.max_idle_timeout == m && m > 0,
-        their_tp(tls(h, cfg, l, a).1).max_idle_timeout == 0,
-        longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a)) > m * 1000,
-    ensures
-        idle_at(h, cfg, l, a, true) == Some(last_active(h, a) + longest_ptos(h, cfg, l, a, a.len()) * pow2(pto_count(h, cfg, l, a))),
-{
-}
-
-/// and no longer.
+/// A server waits until the idle end and no longer.
 pub proof fn lemma_idle_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, until: Option<u64>)
     requires
         !ending(h, cfg, l, a),
@@ -473,7 +460,7 @@ proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     ensures
         debt(h, cfg, l, a, until, Duty::Settle(i)),
 {
-    hide(uncounted);
+    hide(tls);
 }
 
 } // verus!

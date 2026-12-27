@@ -252,7 +252,8 @@ pub proof fn lemma_slot_next(v: PathId)
         epoch_cap((v + MAX_PATHS) as u64, false) == epoch_cap(v, false) + 2,
         epoch_cap(v, false) + 1 < u32::MAX,
 {
-    assert((v + 4) % 4 == v % 4 && (v + 4) / 4 == v / 4 + 1) by (nonlinear_arith);
+    assert(MAX_PATHS == 16);
+    assert((v + 16) % 16 == v % 16 && (v + 16) / 16 == v / 16 + 1) by (nonlinear_arith);
 }
 
 /// `i1` is `i0` with entry `n` gone and `q`, of the same slot, at the end: the same slots, and no other path.
@@ -315,33 +316,98 @@ pub open spec fn rec_with(r: SpecRecovery, q: PathId) -> SpecRecovery {
     }
 }
 
-/// The recovery of a full table on slots 0 to 3.
-pub open spec fn sat_rec_full() -> SpecRecovery {
-    rec_with(rec_with(rec_with(crate::api::recovery::rec_init(0), 1), 2), 3)
+/// The recovery of a table on slots 0 to `n`.
+pub open spec fn sat_rec(n: nat) -> SpecRecovery
+    decreases n,
+{
+    if n == 0 {
+        crate::api::recovery::rec_init(0)
+    } else {
+        rec_with(sat_rec((n - 1) as nat), n as u64)
+    }
 }
 
-proof fn lemma_sat_rec_full()
+/// The recovery on slots 0 to `n` keeps its invariants, and a table with the paths 0 to 15 has no free slot among its last `n + 1`: the two
+/// facts of a full table, by one induction.
+proof fn lemma_sat_rec_full(ps: Paths, n: nat)
+    requires
+        n < MAX_PATHS,
+        forall|q: PathId| q < MAX_PATHS ==> #[trigger] ps.has(q),
     ensures
-        rec_inv(sat_rec_full()),
-        rec_acct(sat_rec_full()),
-        sat_rec_full().cc.dom() =~= set![0u64, 1u64, 2u64, 3u64],
-        sat_rec_full().cc.dom().len() == 4,
-        forall|s: PathId| #[trigger] sat_rec_full().cc.contains_key(s) ==> sat_rec_full().cc[s].epoch == 0,
+        first_free(ps, (MAX_PATHS - 1 - n) as u64) is None,
+        rec_inv(sat_rec(n)),
+        rec_acct(sat_rec(n)),
+        forall|s: PathId| #[trigger] sat_rec(n).cc.contains_key(s) <==> s <= n,
+        sat_rec(n).cc.dom().finite(),
+        sat_rec(n).cc.dom().len() == n + 1,
+        forall|s: PathId| #[trigger] sat_rec(n).cc.contains_key(s) ==> sat_rec(n).cc[s].epoch == 0,
+    decreases n,
 {
-    let r0 = crate::api::recovery::rec_init(0);
-    let (r1, r2) = (rec_with(r0, 1), rec_with(rec_with(r0, 1), 2));
-    crate::api::recovery_inv::lemma_init_acct(0);
-    assert(r0.cc.dom() =~= Set::<u64>::empty().insert(0));
-    crate::api::recovery_inv::lemma_pres_add_path(r0, r1, 1);
-    assert(r1.cc.dom() =~= r0.cc.dom().insert(1));
-    crate::api::recovery_inv::lemma_pres_add_path(r1, r2, 2);
-    assert(r2.cc.dom() =~= r1.cc.dom().insert(2));
-    crate::api::recovery_inv::lemma_pres_add_path(r2, sat_rec_full(), 3);
-    assert(sat_rec_full().cc.dom() =~= r2.cc.dom().insert(3));
+    let s = (MAX_PATHS - 1 - n) as u64;
+    assert(ps.has(s) && path_slot(s) == s) by {
+        vstd::arithmetic::div_mod::lemma_small_mod(s as nat, MAX_PATHS as nat);
+    }
+    if n == 0 {
+        crate::api::recovery_inv::lemma_init_acct(0);
+        assert(sat_rec(0).cc.dom() =~= Set::<u64>::empty().insert(0));
+        assert(first_free(ps, (s + 1) as u64) is None);
+    } else {
+        let r = sat_rec((n - 1) as nat);
+        lemma_sat_rec_full(ps, (n - 1) as nat);
+        crate::api::recovery_inv::lemma_pres_add_path(r, sat_rec(n), n as u64);
+        assert(sat_rec(n).cc.dom() =~= r.cc.dom().insert(n as u64));
+    }
+}
+
+/// A full table: the paths 0 (active) to 15, each as it was added.
+#[cfg(verus_keep_ghost)]
+fn sat_paths_full() -> (p: Paths)
+    ensures
+        p.wf(),
+        p.ids() == Seq::new(MAX_PATHS as nat, |j: int| j as u64),
+        p.active_spec() == 0,
+        p.path(0).dcid is None,
+        forall|q: PathId| 1 <= q < MAX_PATHS ==> #[trigger] p.path(q) == crate::path::fresh_path(q),
+{
+    proof {
+        assert forall|q: PathId| q < MAX_PATHS implies #[trigger] path_slot(q) == q by {
+            vstd::arithmetic::div_mod::lemma_small_mod(q as nat, MAX_PATHS as nat);
+        }
+    }
+    let mut p = Paths::new(0);
+    let ghost p00 = p;
+    proof {
+        assert(p.ids()[0] == 0);
+        assert(p.ids() =~= Seq::new(1, |j: int| j as u64));
+    }
+    let mut i: usize = 1;
+    while i < MAX_PATHS
+        invariant
+            1 <= i <= MAX_PATHS,
+            p.wf(),
+            p.ids() == Seq::new(i as nat, |j: int| j as u64),
+            p.active_spec() == p00.active_spec(),
+            p.path(0) == p00.path(0),
+            forall|q: PathId| 1 <= q < i ==> #[trigger] p.path(q) == crate::path::fresh_path(q),
+            forall|q: PathId| q < MAX_PATHS ==> #[trigger] path_slot(q) == q,
+            forall|s: PathId| i <= s < MAX_PATHS ==> #[trigger] p.next_id(s) == 0,
+        decreases MAX_PATHS - i,
+    {
+        proof {
+            assert forall|q: PathId| #[trigger] p.has(q) implies q < i by {}
+            assert(path_slot(i as u64) == i);
+        }
+        let ghost ids = p.ids();
+        let ok = p.insert(i as u64);
+        assert(ok);
+        assert(p.ids() =~= Seq::new((i + 1) as nat, |j: int| j as u64));
+        i += 1;
+    }
+    p
 }
 
 /// `conn_evicts`' satisfiability witness (design §7.3; an exec fn as `sat_ConnApi` is, never called): the full table of
-/// paths 0 (active) to 3 gives path 1's slot to path 5 and retires path 1's CID, by `Paths`' and `PeerCids`' own ops. Before and after, the paths are `wf`, the
+/// paths 0 (active) to 15 gives path 1's slot to path 17 and retires path 1's CID, by `Paths`' and `PeerCids`' own ops. Before and after, the paths are `wf`, the
 /// recovery keeps its invariants and the two are tied as `Connection::wf` ties them, so a step that contradicts one of
 /// these fails here (the step moves nothing else of the connection).
 #[cfg(verus_keep_ghost)]
@@ -359,26 +425,7 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
         r.0@.paths.paths.path(1).dcid is Some && r.1@.cids.peer_cids.entries().len() < r.0@.cids.peer_cids.entries().len(),
 {
     let (Ghost(z), Ghost(_zc), _tp, _tp_peer) = crate::api::conn::sat_ConnApi();
-    let mut p = Paths::new(0);
-    proof {
-        assert(p.ids()[0] == 0);
-        assert forall|q: PathId| #[trigger] p.has(q) implies q == 0 by {}
-        assert(p.next_id(1) == 0 && p.next_id(2) == 0 && p.next_id(3) == 0);
-    }
-    let i1 = p.insert(1);
-    assert(i1);
-    assert(p.next_id(2) == 0 && p.next_id(3) == 0);
-    let ghost p1 = p;
-    let i2 = p.insert(2);
-    assert(i2) by {
-        assert forall|q: PathId| #[trigger] p1.has(q) implies q == 0 || q == 1 by {}
-    }
-    assert(p.next_id(3) == 0);
-    let ghost p2 = p;
-    let i3 = p.insert(3);
-    assert(i3) by {
-        assert forall|q: PathId| #[trigger] p2.has(q) implies q == 0 || q == 1 || q == 2 by {}
-    }
+    let mut p = sat_paths_full();
     let cid = [1u8; 1];
     let mut pc = crate::cid::sat_peer_cids(&cid);
     assert(p.has(1)) by {
@@ -387,7 +434,7 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
     p.set_dcid(1, Some(cid.as_slice()), Ghost(true));
     let ghost p0 = p;
     let ghost pc0 = pc;
-    let ghost r0 = sat_rec_full();
+    let ghost r0 = sat_rec(15);
     let ghost c0 = SpecConn {
         paths: super::conn_view::SpecPaths { paths: p0, ..z.paths },
         cids: super::conn_view::SpecCids { peer_cids: pc0, ..z.cids },
@@ -396,16 +443,31 @@ pub fn sat_conn_evicts(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>
     };
     proof {
         p0.lemma_wf();
-        lemma_sat_rec_full();
-        assert(p0.ids() =~= seq![0u64, 1u64, 2u64, 3u64]);
-        assert(p0.ids()[0] == 0 && p0.ids()[1] == 1 && p0.ids()[2] == 2 && p0.ids()[3] == 3);
-        assert(p0.has(0) && p0.has(1) && p0.has(2) && p0.has(3));
+        assert(p0.ids() =~= Seq::new(16, |j: int| j as u64));
+        assert(p0.ids()[0] == 0 && p0.ids()[1] == 1);
+        assert forall|q: PathId| q < 16 implies #[trigger] p0.has(q) by {
+            assert(p0.ids()[q as int] == q);
+        }
         reveal_with_fuel(first_evictable, 3);
-        reveal_with_fuel(first_free, 5);
+        assert forall|q: PathId| q < MAX_PATHS implies #[trigger] path_slot(q) == q by {
+            vstd::arithmetic::div_mod::lemma_small_mod(q as nat, MAX_PATHS as nat);
+        }
+        lemma_sat_rec_full(p0, 15);
         assert(first_evictable(p0.ids(), p0) == Some(1u64)) by {
             assert(p0.ids().drop_first()[0] == 1);
         }
         assert(slots(p0.ids()) =~= p0.ids());
+        assert forall|s: PathId| #[trigger] slots(p0.ids()).contains(s) <==> r0.cc.contains_key(s) by {
+            if s < 16 {
+                assert(p0.ids()[s as int] == s);
+            }
+        }
+        assert(slots_tied(p0, r0)) by {
+            assert forall|q: PathId| #[trigger] p0.has(q) implies r0.cc[path_slot(q)].epoch <= epoch_cap(q, p0.state_spec(q) is Validated) by {
+                assert(q < 16);
+                assert(r0.cc.contains_key(q));
+            }
+        }
         assert(p0.path(1).dcid == Some(cid@));
         assert(!dcid_shared(p0, 1)) by {
             assert forall|q: PathId| #[trigger] p0.has(q) && q != 1 implies p0.path(q).dcid is None by {}

@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/streams/acked.rs b/crates/quic/src/streams/acked.rs
-index 44ac29f10..11abae16f 100644
+index 4ac795836..67e03b45d 100644
 --- a/crates/quic/src/streams/acked.rs
 +++ b/crates/quic/src/streams/acked.rs
 @@ -560,7 +560,8 @@ impl Streams {

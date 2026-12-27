@@ -143,12 +143,12 @@ impl Recovery {
         requires
             old.parts_ok(),
             x.est@ == old.v().rtt,
-            forall|m: int| 0 <= m < 4 ==> #[trigger] x.bases@[m] == if m < old.n { rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] x.bases@[m] == if m < old.n { rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
         ensures
             est_ok(x, old.slots@, old.n as nat),
     {
         reveal(est_ok);
-        assert forall|m: int| 0 <= m < 4 implies #[trigger] x.bases@[m] == if m < old.n { est_base(x.est@, old.slots@[m].id) } else { u64::MAX } by {
+        assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] x.bases@[m] == if m < old.n { est_base(x.est@, old.slots@[m].id) } else { u64::MAX } by {
             if m < old.n {
                 old.lemma_slot(m);
             }
@@ -375,7 +375,7 @@ impl Recovery {
                 i < 3,
                 j <= self.n,
                 forall|m: int| 0 <= m < j ==> Self::disc_slot(#[trigger] self.slots@[m], old(self).slots@[m], i as int),
-                forall|m: int| j <= m < 4 ==> #[trigger] self.slots@[m] == old(self).slots@[m],
+                forall|m: int| j <= m < MAX_PATHS ==> #[trigger] self.slots@[m] == old(self).slots@[m],
                 self.pto_count == old(self).pto_count,
                 self.loss_time == old(self).loss_time,
                 self.probes_owed == old(self).probes_owed,

@@ -473,7 +473,7 @@ impl Connection {
         }
     }
 
-    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
+    /// The 1-RTT probe timeout, without the probes' backoff (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
@@ -533,7 +533,7 @@ impl Connection {
                         assert(ids.take(i + 1).last() == q);
                         reveal(pto_max);
                     }
-                    let p = rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
+                    let p = rs.rec().base_core(q, mad);
                     if p > m {
                         m = p;
                     }
@@ -564,11 +564,15 @@ impl Connection {
         assert(ids.contains(a));
         let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
         lemma_pto_max_ge(self.rs.view(), ids, self.peer_mad_spec(), i);
-        lemma_pto_period_pos(self.rs.view(), a, self.peer_mad_spec());
     }
 }
 
-/// QC6CUT6-R6: the largest 1-RTT `pto_period_spec` over the paths `ids`, 0 for none.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When an ack-eliciting packet is transmitted, the sender schedules a
+//# timer for the PTO period as follows:
+/// The largest 1-RTT PTO over the paths `ids`, 0 for none: the period by that formula, without the backoff that §6.2.1 gives the probe timer
+/// (`pto_period_spec`). With the backoff each probe would move the end of the idle timeout, and of a path's validation, past the next probe, and
+/// a client that is gone would never be given up (docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 #[verifier::opaque]
 pub open spec fn pto_max(v: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64) -> u64
     decreases ids.len(),
@@ -577,7 +581,7 @@ pub open spec fn pto_max(v: crate::api_spec::conn_api::SpecRecovery, ids: Seq<Pa
         0
     } else {
         let a = pto_max(v, ids.drop_last(), mad);
-        let b = crate::api::recovery::pto_period_spec(v, ids.last(), PacketKind::OneRtt, mad);
+        let b = crate::api::recovery::rtt_base(v.rtt[ids.last()], mad, PacketKind::OneRtt);
         if a < b { b } else { a }
     }
 }
@@ -587,7 +591,7 @@ pub proof fn lemma_pto_max_ge(v: crate::api_spec::conn_api::SpecRecovery, ids: S
     requires
         0 <= i < ids.len(),
     ensures
-        crate::api::recovery::pto_period_spec(v, ids[i], PacketKind::OneRtt, mad) <= pto_max(v, ids, mad),
+        crate::api::recovery::rtt_base(v.rtt[ids[i]], mad, PacketKind::OneRtt) <= pto_max(v, ids, mad),
     decreases ids.len(),
 {
     reveal(pto_max);
@@ -597,22 +601,12 @@ pub proof fn lemma_pto_max_ge(v: crate::api_spec::conn_api::SpecRecovery, ids: S
     }
 }
 
-/// A PTO is at least the granularity: the base is, and doubling only grows it.
-pub proof fn lemma_pto_period_pos(v: crate::api_spec::conn_api::SpecRecovery, q: PathId, mad: u64)
-    ensures
-        crate::api::recovery::pto_period_spec(v, q, PacketKind::OneRtt, mad) >= crate::api::recovery::K_GRANULARITY_US,
-{
-    crate::recovery::lemma_shl_grows(crate::api::recovery::rtt_base(v.rtt[q], mad, PacketKind::OneRtt), 0, v.pto_count as nat);
-}
-
-/// The paths' RTT estimates (smoothed, variance) as in `v`, the backoff no lower: `pto_max` no lower (RFC 9002
-/// §6.2.1: a PTO's period depends on nothing else).
-pub proof fn lemma_pto_max_grows(v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
+/// The paths' RTT estimates (smoothed, variance) as in `v`: `pto_max` as in `v`, whatever probes went out.
+pub proof fn lemma_pto_max_same(v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
     requires
-        v.pto_count <= w.pto_count,
         forall|q: PathId| #[trigger] ids.contains(q) ==> w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var,
     ensures
-        pto_max(v, ids, mad) <= pto_max(w, ids, mad),
+        pto_max(v, ids, mad) == pto_max(w, ids, mad),
     decreases ids.len(),
 {
     reveal(pto_max);
@@ -623,27 +617,12 @@ pub proof fn lemma_pto_max_grows(v: crate::api_spec::conn_api::SpecRecovery, w: 
             assert(ids[j] == q);
             assert(ids.contains(q));
         }
-        lemma_pto_max_grows(v, w, d, mad);
+        lemma_pto_max_same(v, w, d, mad);
         let q = ids.last();
         assert(ids.contains(q)) by {
             assert(ids[ids.len() - 1] == q);
         }
-        let b = crate::api::recovery::rtt_base(v.rtt[q], mad, PacketKind::OneRtt);
-        assert(crate::api::recovery::rtt_base(w.rtt[q], mad, PacketKind::OneRtt) == b);
-        crate::recovery::lemma_shl_grows(b, v.pto_count as nat, w.pto_count as nat);
     }
-}
-
-/// The paths' RTT estimates and the backoff as in `v`: `pto_max` as in `v`.
-pub proof fn lemma_pto_max_same(v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
-    requires
-        v.pto_count == w.pto_count,
-        forall|q: PathId| #[trigger] ids.contains(q) ==> w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var,
-    ensures
-        pto_max(v, ids, mad) == pto_max(w, ids, mad),
-{
-    lemma_pto_max_grows(v, w, ids, mad);
-    lemma_pto_max_grows(w, v, ids, mad);
 }
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.

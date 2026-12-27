@@ -449,6 +449,7 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
     hide(rec_step_push);
     hide(rec_step_discard);
     hide(rec_act);
+    hide(may_send);
     let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
     let (g, f) = (a.fl[sp(k)], b.fl[sp(k)]);
     reveal(all_fenced);

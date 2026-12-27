@@ -120,6 +120,97 @@ spec fn fresh(a: LdState, act: LdAct, k: PacketKind, x: int) -> bool {
     act is Sent && act->Sent_k == k && x == a.fl[sp(k)].len()
 }
 
+/// `lemma_came` of a packet sent.
+#[verifier::spinoff_prover]
+proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Sent,
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
+    hide(may_send);
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+}
+
+/// `s` without `[i, j)`, as an acknowledgement leaves it: each packet left was in `s`.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_kept(s: Seq<SpecRecord>, i: int, j: int)
+    requires
+        0 <= i <= j <= s.len(),
+    ensures
+        ({
+            let t = s.subrange(0, i) + first_after_acked(s.subrange(j, s.len() as int));
+            &&& t.len() == s.len() - j + i
+            &&& forall|x: int| 0 <= x < t.len() ==> same_packet(s[if x < i { x } else { x - i + j }], #[trigger] t[x])
+        }),
+{
+    let r = s.subrange(j, s.len() as int);
+    let t = s.subrange(0, i) + first_after_acked(r);
+    assert forall|x: int| 0 <= x < t.len() implies same_packet(s[if x < i { x } else { x - i + j }], #[trigger] t[x]) by {
+        if x >= i {
+            assert(r[x - i] == s[x - i + j]);
+        }
+    }
+}
+
+/// `lemma_came` of packets acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_came_acked(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        act is Acked,
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(detected);
+    hide(first_after_acked);
+    let (k2, i, j) = (act->Acked_k, act->Acked_i, act->Acked_j);
+    let s = a.fl[sp(k2)];
+    lemma_cut_kept(s, i, j);
+    if sp(k2) == sp(k) {
+        assert(b.fl[sp(k)] == s.subrange(0, i) + first_after_acked(s.subrange(j, s.len() as int)));
+    } else {
+        assert(b.fl[sp(k)] == a.fl[sp(k)]);
+    }
+}
+
+/// `lemma_came` of any other act.
+#[verifier::spinoff_prover]
+proof fn lemma_came_kept(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        shaped(a),
+        !(act is Sent),
+        !(act is Acked),
+    ensures
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
+            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
+        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
+        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
+{
+    hide(rec_step_sent);
+    hide(rec_step_push);
+    hide(rec_step_discard);
+    hide(rec_act);
+    hide(may_send);
+    hide(acked_step);
+    hide(detected);
+    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+}
+
 /// What is in flight after a step was before it, or was sent by it.
 #[verifier::spinoff_prover]
 proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
@@ -132,83 +223,13 @@ proof fn lemma_came(a: LdState, act: LdAct, b: LdState, k: PacketKind)
         forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
         act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
 {
-    hide(rec_step_sent);
-    hide(rec_step_push);
-    hide(rec_step_discard);
-    hide(rec_act);
     if act is Sent {
         lemma_came_sent(a, act, b, k);
-        return;
-    }
-    if act is Acked {
+    } else if act is Acked {
         lemma_came_acked(a, act, b, k);
-        return;
+    } else {
+        lemma_came_kept(a, act, b, k);
     }
-    if act is Lost {
-        lemma_came_lost(a, act, b, k);
-        return;
-    }
-    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-}
-
-/// Such a step that sent a packet.
-#[verifier::spinoff_prover]
-proof fn lemma_came_sent(a: LdState, act: LdAct, b: LdState, k: PacketKind)
-    requires
-        act is Sent,
-        ld_step(a, act, b),
-        shaped(a),
-    ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
-        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
-{
-    hide(rec_step_sent);
-    hide(rec_step_push);
-    hide(rec_step_discard);
-    hide(rec_act);
-    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-}
-
-/// Such a step that took an ACK's range out.
-#[verifier::spinoff_prover]
-proof fn lemma_came_acked(a: LdState, act: LdAct, b: LdState, k: PacketKind)
-    requires
-        act is Acked,
-        ld_step(a, act, b),
-        shaped(a),
-    ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
-        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
-{
-    hide(rec_step_sent);
-    hide(rec_step_push);
-    hide(rec_step_discard);
-    hide(rec_act);
-    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-}
-
-/// Such a step that found packets lost.
-#[verifier::spinoff_prover]
-proof fn lemma_came_lost(a: LdState, act: LdAct, b: LdState, k: PacketKind)
-    requires
-        act is Lost,
-        ld_step(a, act, b),
-        shaped(a),
-    ensures
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && !fresh(a, act, k, x) ==> 0 <= came(act, k, x) < a.fl[sp(k)].len()
-            && same_packet(a.fl[sp(k)][came(act, k, x)], #[trigger] b.fl[sp(k)][x]),
-        forall|x: int| 0 <= x < b.fl[sp(k)].len() && fresh(a, act, k, x) ==> (#[trigger] b.fl[sp(k)][x]) == act->Sent_r,
-        act is Sent && act->Sent_k == k ==> forall|x: int| 0 <= x < a.fl[sp(k)].len() ==> (#[trigger] a.fl[sp(k)][x]).pn < act->Sent_r.pn,
-{
-    hide(rec_step_sent);
-    hide(rec_step_push);
-    hide(rec_step_discard);
-    hide(rec_act);
-    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
 }
 
 pub open spec fn in_order(s: Seq<SpecRecord>) -> bool {
@@ -452,10 +473,10 @@ proof fn lemma_sent_gate(a: LdState, k: PacketKind, p: SpecRecord, b: LdState)
         ld_step(a, LdAct::Sent { k, r: p, probe: false }, b),
     ensures
         a.v.cc.contains_key(p.path),
-        p.size <= send_room_spec(a.v, p.path),
+        p.size <= cc_room_spec(a.v, p.path),
 {
     hide(rec_step_sent);
-    hide(send_room_spec);
+    hide(cc_room_spec);
 }
 
 proof fn lemma_fit_at(r: LdRun, i: int)

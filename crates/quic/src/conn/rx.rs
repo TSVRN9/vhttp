@@ -3187,8 +3187,8 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
-            // The discard ends the backoff (RFC 9002 §6.2.2), so the PTO does not grow.
-            s0.lemma_pto_spec_grows(*self);
+            // The discard moves no round trip, and `pto_spec` has no backoff.
+            s0.lemma_pto_spec_kept(*self);
             crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);
             assert forall|p: PathId| #[trigger] paths_took(s0.paths, self.paths, s0.hs_path, p, Seq::empty()) by {
                 lemma_took_idle(s0.paths, self.paths, s0.hs_path, p);

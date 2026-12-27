@@ -1,5 +1,8 @@
 # The current PTO without its backoff (MM-180, cl-wake, 2026-12-26)
 
+**Withdrawn (cl-falsify, 2026-12-27)**: the statement was right and the server wrong. With the backoff the end of the idle timeout moves past each next probe, and a client that is gone is kept for ever; quinn, quiche and ngtcp2 count no backoff there. `kept_for`, `idle_end` and the
+connection's `pto_max` have none now, and the critics named below are replaced by `critic::acts::lemma_idle_with_backoff_rejects` and `lemma_end_with_backoff_rejects`: see 2026-12-26-idle-timeout-that-never-comes.md. What follows is as it was written.
+
 - **Defect**: `master::kept_for` had three times the PTO of the base period. RFC 9000 §10.1 and §10.2 say "the current" PTO, and RFC 9002 §6.2.1 doubles that with each PTO that expired. So `due_at` (Duty::Wake) refused a lawful server, ours: idle after a
   PTO, with a short idle timeout, it sleeps until `3 * PTO << pto_count`; and the same when it closes after a PTO, as its closing period has the backoff, too. `gone_ok` accepted the reverse, a server that drops an idle connection after three PTOs
   without the backoff, which breaks the MUST of §10.1.

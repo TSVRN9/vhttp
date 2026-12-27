@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::{lemma_sized, m_c_transmit, m_closing, m_frames, m_packet, m_path, m_record, measure, packet_list, path_list, sized};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
+use crate::api::recovery::{cc_room_spec, sp, MAX_RECORDS};
 #[cfg(verus_keep_ghost)]
 use super::tx_record::{elic, lemma_n_elic_same, rec_pushed};
 #[cfg(verus_keep_ghost)]
@@ -302,7 +302,7 @@ impl Connection {
         let v = self.rs.view();
         &&& v.space_gen[sp(PacketKind::OneRtt)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, path_slot(q))
+        &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= cc_room_spec(v, path_slot(q))
     }
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
@@ -311,7 +311,7 @@ impl Connection {
     pub open(super) spec fn path_fits(&self, q: PathId) -> bool {
         match self.rs_view() {
             Some(v) => {
-                let room = crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(q));
+                let room = crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(q));
                 &&& self.paths.path(q).dcid is Some
                 &&& v.space_gen[crate::api::recovery::sp(PacketKind::OneRtt)] == 0
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -451,7 +451,7 @@ impl Connection {
             }
             // Outside the window (RFC 9002 §7) the frames wait, as §8.2.2 lets a PATH_RESPONSE.
             let need = if padded { MIN_INITIAL_DATAGRAM } else { len };
-            if self.rs.space_live(PacketKind::OneRtt) && need as u64 <= self.rs.rec().window_room(slot_of(q), Tracked(bud)) {
+            if self.rs.space_live(PacketKind::OneRtt) && need as u64 <= self.rs.rec().cc_room(slot_of(q), Tracked(bud)) {
                 return Some((q, padded, Some(pn_len)));
             }
         }
@@ -881,7 +881,7 @@ impl Connection {
             0 < w.frames.len() <= MAX_REC_FRAMES,
             out_packet_sized(w),
             out_datagram_len(d) <= MAX_DATAGRAM,
-            out_datagram_len(d) <= send_room_spec(self.rs.view(), path_slot(d.path)),
+            out_datagram_len(d) <= cc_room_spec(self.rs.view(), path_slot(d.path)),
             self.rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             self.rs.view().records_total < MAX_RECORDS,
         ensures
@@ -1039,7 +1039,7 @@ impl Connection {
             }),
             out_datagram_len(d@) <= MAX_DATAGRAM,
             out_datagram_len(d@) <= old(self).paths.budget_spec(d@.path),
-            out_datagram_len(d@) <= send_room_spec(old(self).rs.view(), path_slot(d@.path)),
+            out_datagram_len(d@) <= cc_room_spec(old(self).rs.view(), path_slot(d@.path)),
             has_response(d@) ==> old(self).paths.path(d@.path).responses.len() == 0 && old(self).slack(d@.path),
             old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             old(self).rs.view().records_total < MAX_RECORDS,

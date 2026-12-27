@@ -24,7 +24,6 @@ use quic::payload::PacketKind;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_tls::answers;
-use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -101,20 +100,6 @@ proof fn lemma_three_long(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
     reveal(thrice_to);
 }
 
-proof fn lemma_backed(p: int, q: int, n: int)
-    requires
-        p <= q,
-        0 <= n,
-    ensures
-        p * n <= q * n,
-{
-    assert(p * n <= q * n) by (nonlinear_arith)
-        requires
-            p <= q,
-            0 <= n,
-    ;
-}
-
 /// Of a client that stayed at one address, the idle timeout is no later than the latest it may be taken to be.
 #[verifier::spinoff_prover]
 proof fn lemma_idle_no_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
@@ -128,9 +113,7 @@ proof fn lemma_idle_no_later(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     hide(their_tp);
     hide(longest_ptos);
     hide(three_ptos);
-    hide(pto_count);
     hide(last_active);
-    lemma_backed(three_ptos(h, cfg, l, a), longest_ptos(h, cfg, l, a, a.len()), pow2(pto_count(h, cfg, l, a)) as int);
 }
 
 /// The connection counts its idle time by the parameters that the acts tell, as `slept::lemma_view_tps` has it at the end of the run.
