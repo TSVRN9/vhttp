@@ -22,6 +22,7 @@ use crate::home_unit::*;
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
+use crate::pathed_burst::{counts_as, lemma_paths_count, paths_in};
 use crate::numbers::{lemma_unit_silent, none_sent};
 use crate::outs::sent_acts;
 use crate::recs::{all_close, closes_from, conn_rec, flights, tied};
@@ -170,6 +171,22 @@ proof fn lemma_owed_still(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, 
 // The probes owed, over the run
 // =====================================================================================================================
 
+/// The acts of a view are those of the one before, with the unit's.
+proof fn lemma_acts_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        0 <= i < units.len(),
+    ensures
+        acts_as(led_of(run, units, i + 1).0, acts_next(run[i], units[i], run[i + 1], led_of(run, units, i).0)),
+{
+    reveal(led_next);
+}
+
+/// Past its first `n` acts, `a` has no datagram.
+#[verifier::opaque]
+spec fn silent_from(a: Seq<Act>, n: int) -> bool {
+    forall|v: int| 0 <= v < a.skip(n).len() ==> !((#[trigger] a.skip(n)[v]) is Sent)
+}
+
 /// A unit that is no transmit adds no datagram to a life.
 #[verifier::spinoff_prover]
 proof fn lemma_unsent(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int)
@@ -182,8 +199,9 @@ proof fn lemma_unsent(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: W
         0 <= j < w2.ls.len(),
         n == (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }),
     ensures
-        forall|v: int| 0 <= v < w2.ls[j].acts.skip(n).len() ==> !((#[trigger] w2.ls[j].acts.skip(n)[v]) is Sent),
+        silent_from(w2.ls[j].acts, n),
 {
+    reveal(silent_from);
     lemma_unit_silent(old, u, new, w);
     let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };
     let b = w2.ls[j].acts;
@@ -210,7 +228,79 @@ proof fn lemma_begun(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
     assert(s.slots.dom().contains(c));
 }
 
-/// A unit on a slot whose connection was open and is: recovery's log and the life's acts step from the same place.
+/// The acts of a life after a unit: those before, woven with what the unit did, and the acts that say where the connection sends.
+pub proof fn lemma_next_in(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        w2.who.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = w2.who[c];
+            let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
+            paths_in(woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n)), whole_next(old, u, new, w, w2, fs)[j])
+        }),
+{
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
+    reveal(paths_in);
+}
+
+/// A unit on a slot whose connection was open and is: recovery's log and the life's acts step from the same place, wherever its client went.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_went(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+            let j = w.who[c];
+            let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
+            let (o, b, xs) = (e.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+            &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len() && w.ls[j].acts.len() <= w2.ls[j].acts.len()
+            &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
+            &&& paths_in(woven(r, m, units[i] is Transmit, o, b, xs), whole_of(run, units, i + 1)[j])
+            &&& even(h, r, o, b)
+            &&& r.at(o) == e.now_state() && r.grew(e)
+            &&& b.len() > 0
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_judged_upto(h, cfg, run, units, i);
+    lemma_wholes_upto(h, cfg, run, units, i, i);
+    lemma_same_who(h, old, u, new, w, w2, c);
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_in(h, old, u, new, w, w2, fs, c);
+    lemma_whole_flights(h, w.ls, fs, j);
+    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    assert(r.at(o) == e.now_state() && r.steps.take(o) == e.steps) by {
+        reveal(LdRun::grew);
+        assert(r.steps.take(o) =~= e.steps);
+    }
+    assert(even(h, r, o, fs[j])) by {
+        reveal(even);
+    }
+    assert(world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_begun(h, old, w, c);
+    assert(fs[j].len() > 0) by {
+        reveal(wholes);
+        crate::strip::lemma_strip_len(w.ls[j].acts);
+    }
+}
+
+/// A unit on a slot whose connection was open and is: recovery's log and the life's acts step from the same place, and of a client that stayed they are no more.
 #[verifier::spinoff_prover]
 pub proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
@@ -235,38 +325,15 @@ pub proof fn lemma_open_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         }),
 {
     hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
-    let j = w.who[c];
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_open_went(h, cfg, run, units, i, c);
     lemma_unit_at(h, cfg, run, units, i);
-    lemma_judged_upto(h, cfg, run, units, i);
-    lemma_wholes_upto(h, cfg, run, units, i, i);
-    lemma_same_who(h, old, u, new, w, w2, c);
-    lemma_unit_before(h, old, u, new, w, w2, c);
-    lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
-    lemma_whole_flights(h, w.ls, fs, j);
-    let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
-    let o = e.steps.len() as int;
-    assert(r.at(o) == e.now_state() && r.steps.take(o) == e.steps) by {
-        reveal(LdRun::grew);
-        assert(r.steps.take(o) =~= e.steps);
-    }
-    assert(even(h, r, o, fs[j])) by {
-        reveal(even);
-    }
-    assert(world_ok(old, w)) by {
-        reveal(unit_at);
-    }
-    lemma_begun(h, old, w, c);
-    assert(fs[j].len() > 0) by {
-        reveal(wholes);
-        crate::strip::lemma_strip_len(w.ls[j].acts);
-    }
+    lemma_unit_before(h, run[i], units[i], run[i + 1], w, w2, c);
+    lemma_next_woven(h, run[i], units[i], run[i + 1], w, w2, whole_of(run, units, i), c, x);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -277,7 +344,6 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
             whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
             run[i].slots[c].q.h3s.conn.ld.now_state(),
         ),
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
     ensures
         owed_by(h, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q.h3s.conn.ld.now_state()),
 {
@@ -285,10 +351,12 @@ proof fn lemma_owed_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_step(h, cfg, run, units, i, c, x);
+    lemma_open_went(h, cfg, run, units, i, c);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
+    lemma_paths_count(h, cfg, arbitrary(), woven(r, m, u is Transmit, o, b, xs), whole_of(run, units, i + 1)[j]);
+    reveal(counts_as);
     if u is Transmit && u->Transmit_slot == c {
         lemma_transmit_acts(h, cfg, run, units, i, j);
         assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
@@ -338,6 +406,25 @@ pub proof fn lemma_open_polled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     lemma_open_polls(old, c, u->Transmit_now, new);
 }
 
+/// A unit that is no transmit adds no datagram to a life.
+#[verifier::spinoff_prover]
+proof fn lemma_plain_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, n: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        n == (if j < led_of(run, units, i).0.ls.len() { led_of(run, units, i).0.ls[j].acts.len() as int } else { 0 }),
+        !(units[i] is Transmit),
+    ensures
+        silent_from(led_of(run, units, i + 1).0.ls[j].acts, n),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_led_step(h, cfg, run, units, i);
+    lemma_acts_step(run, units, i);
+    lemma_unsent(run[i], units[i], run[i + 1], w, w2, j, n);
+}
+
 /// Only a transmit of its own slot adds a datagram to a life.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unit_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, n: int)
@@ -352,16 +439,14 @@ pub proof fn lemma_unit_unsent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
             0 <= v < led_of(run, units, i + 1).0.ls[j].acts.skip(n).len() ==> !((#[trigger] led_of(run, units, i + 1).0.ls[j].acts.skip(n)[v]) is Sent),
 {
     hide(server_ok_run);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     if units[i] is Transmit {
         lemma_transmit_acts(h, cfg, run, units, i, j);
-        assert(w2.ls[j].acts.skip(n) =~= Seq::<Act>::empty());
+        let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+        assert(b == a);
+        assert(b.skip(n) =~= Seq::<Act>::empty());
     } else {
-        lemma_led_step(h, cfg, run, units, i);
-        assert(acts_as(w2, acts_next(run[i], units[i], run[i + 1], w))) by {
-            reveal(led_next);
-        }
-        lemma_unsent(run[i], units[i], run[i + 1], w, w2, j, n);
+        lemma_plain_unsent(h, cfg, run, units, i, j, n);
+        reveal(silent_from);
     }
 }
 
@@ -405,15 +490,14 @@ proof fn lemma_owed_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_owing_on(r, 0, r.steps.len() as int);
 }
 
-/// At every view, recovery owes no more probes than the acts of the life let go, whose client stayed at `x`.
+/// At every view, recovery owes no more probes than the acts of the life let go.
 #[verifier::spinoff_prover]
-pub proof fn lemma_owed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_owed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         owed_by(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld.now_state()),
     decreases k,
@@ -422,10 +506,9 @@ pub proof fn lemma_owed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     if k > 0 {
         let i = k - 1;
         if led_of(run, units, i).0.who.contains_key(c) {
-            lemma_open_step(h, cfg, run, units, i, c, x);
-            lemma_stay_on(h, cfg, led_of(run, units, k).0.ls, run, units, i, led_of(run, units, i).0.who[c], x);
-            lemma_owed_upto(h, cfg, run, units, i, c, x);
-            lemma_owed_on(h, cfg, run, units, i, c, x);
+            lemma_open_went(h, cfg, run, units, i, c);
+            lemma_owed_upto(h, cfg, run, units, i, c);
+            lemma_owed_on(h, cfg, run, units, i, c);
         } else {
             lemma_owed_born(h, cfg, run, units, i, c);
         }
@@ -683,8 +766,8 @@ proof fn lemma_sends_from(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_seen_all(h, cfg, ls, run, units, i, c, x);
     lemma_view_stayed(h, cfg, ls, run, units, i, c, x);
     lemma_home_window(h, cfg, ls, run, units, i, c, x);
-    lemma_owed_upto(h, cfg, run, units, i, c, x);
-    lemma_spent_upto(h, cfg, ls, run, units, i, c, x);
+    lemma_owed_upto(h, cfg, run, units, i, c);
+    lemma_spent_upto(h, cfg, ls, run, units, i, c);
     lemma_sends_is(h, cfg, ls[j], b, e, r, xs, m, x);
 }
 
@@ -1023,6 +1106,23 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
+/// What the lives' parameters are they were one unit before.
+pub proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+    ensures
+        tps_as(led_of(run, units, i).0, ls),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_led_step(h, cfg, run, units, i);
+    assert forall|v: int| 0 <= v < w.ls.len() implies (#[trigger] w.ls[v]).tp == ls[v].tp by {
+        assert(life_grows(w.ls[v], w2.ls[v]));
+    }
+}
+
 /// A life that stayed had stayed one unit before.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stay_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
@@ -1043,9 +1143,7 @@ pub proof fn lemma_stay_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(led_next);
     }
     lemma_stayed_back(h, run[i], units[i], run[i + 1], w, w2, j, x);
-    assert forall|v: int| 0 <= v < w.ls.len() implies (#[trigger] w.ls[v]).tp == ls[v].tp by {
-        assert(life_grows(w.ls[v], w2.ls[v]));
-    }
+    lemma_tps_back(h, cfg, ls, run, units, i);
 }
 
 proof fn lemma_led_none(run: Seq<SpecServer>, units: Seq<Unit>)

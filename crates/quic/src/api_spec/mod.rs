@@ -86,6 +86,8 @@ pub mod ld_last;
 #[cfg(verus_keep_ghost)]
 pub mod ld_due;
 #[cfg(verus_keep_ghost)]
+pub mod ld_burst;
+#[cfg(verus_keep_ghost)]
 pub mod ld_fits;
 #[cfg(verus_keep_ghost)]
 pub mod ld_out;

@@ -9,7 +9,8 @@ Goal: `master::act_ok` for lives of several addresses (rows mm-rec-paths, mm-pat
 | 3 | A datagram that is no probe goes on the active path only (`paths_sent`, `path_heard::on_active`), so each `Sent` of a life goes to `on_path` or only probes (`sent_on::lemma_whole_on`, in `act_ok::life_had`) | done, but for a datagram that is a close alone |
 | 3b | ... and the close: a unit that ends the connection writes no `Path` (`woven::whole_one`), so where the server did not follow the packet that it closes on, the acts name an address that the close does not go to | open, `act_ok::window_left` |
 | 4 | `path_ok` and `lapse_ok` of each act that a run writes | open |
-| 5 | Round trip, probe timeout, bytes in flight, window and burst by address (`home_*.rs` have them of one) | open |
+| 5a | The burst limit of each datagram, of any number of addresses (`pathed_burst.rs`; `burst_run.rs` and the probes owed ask for one address no more) | done |
+| 5 | Round trip, probe timeout, bytes in flight and window by address (`home_*.rs` have them of one) | open |
 
 Where the acts stand: the path timer runs before recovery's in `on_timeout`, so `Lapsed` stands first in the unit's acts, and `Path` right after it if the connection moved. A timer's unit opens no packet (`placed::lemma_lapse_quiet`), so no `seen` of an `Opened`
 is moved by it. A `Path` after a packet stands where it did (`pathed::followed`).

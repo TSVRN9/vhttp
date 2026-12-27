@@ -42,6 +42,7 @@ use crate::strip::{same_life, same_lives};
 #[allow(unused_imports)]
 use crate::home_fits::{none_kept, weighs_any};
 #[allow(unused_imports)]
+use crate::pathed_burst::{act_bursts, all_bursts, bursts_at};
 use crate::sent_on::{all_on, closes_only, probes_only, sent_on, went_on};
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
@@ -161,7 +162,7 @@ pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
 
-/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-rec-paths).
+/// Of where the datagram `h[at]` goes, and of its window, what is not proved (carryover mm-persist-all, mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
@@ -175,7 +176,6 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             h,
             a,
         ) > 0 && can_probe(ps)
-        &&& weighs_any(h, at, ps) ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     }
 }
 
@@ -275,7 +275,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l)
-    &&& all_on(h, l.acts)
+    &&& all_on(h, l.acts) && all_bursts(h, cfg, l, l.acts)
 }
 
 // =====================================================================================================================
@@ -916,6 +916,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
         went_on(h, a, at, ps),
+        bursts_at(h, cfg, l, a, at, ps),
     ensures
         window_fine(h, cfg, l, a, at, ps),
 {
@@ -934,6 +935,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     reveal(window_had);
     reveal(window_fine);
     reveal(went_on);
+    reveal(bursts_at);
     assert(current_path(h, cfg, l, a) == on_path(h, a)) by {
         reveal(current_path);
     }
@@ -964,6 +966,7 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
         dgram_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
         went_on(h, a, at, ps),
+        bursts_at(h, cfg, l, a, at, ps),
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -1500,6 +1503,24 @@ proof fn lemma_went_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(went_on);
 }
 
+/// The burst limit, of a client at any address.
+proof fn lemma_bursts_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+    ensures
+        bursts_at(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at as int, l.acts[n]->Sent_ps),
+{
+    assert(all_bursts(h, cfg, l, l.acts)) by {
+        reveal(life_had);
+    }
+    reveal(all_bursts);
+    assert(act_bursts(h, cfg, l, l.acts.take(n), l.acts[n]));
+    reveal(act_bursts);
+    reveal(bursts_at);
+}
+
 /// `Sent`: B.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
@@ -1524,6 +1545,7 @@ proof fn lemma_sent_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     }
     lemma_window_arm(h, cfg, l, n);
     lemma_went_arm(h, cfg, l, n);
+    lemma_bursts_arm(h, cfg, l, n);
     lemma_sent_let(h, cfg, l, a, at, ps, gens);
 }
 
@@ -1837,6 +1859,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::refused_when::lemma_up_whole(h, cfg, l, m);
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     crate::sent_on::lemma_whole_on(h, cfg, y.run, y.units, y.ls, j);
+    crate::pathed_burst::lemma_whole_bursts(h, cfg, y.run, y.units, y.ls, j);
     reveal(life_had);
 }
 

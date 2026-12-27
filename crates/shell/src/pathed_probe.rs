@@ -81,7 +81,7 @@ proof fn lemma_turned_folds(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_turned_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, y: Act)
+pub proof fn lemma_turned_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, y: Act)
     requires
         is_silent(y),
         0 <= i <= a.len(),
