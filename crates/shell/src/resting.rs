@@ -364,7 +364,7 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -459,6 +459,7 @@ proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         crate::gone_told::run_told(h, cfg, run, units, ts),
         one_clock(h),
@@ -483,7 +484,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let l = ls[j];
     assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until)) by {
         if let Ev::Clock { slept: Some(until), .. } = h[at] {
-            if until_tick(l, at) is Some && open_from(h, cfg, l, until_tick(l, at)->0.len() as int) {
+            if until_tick(l, at) is Some && open_then(h, cfg, l, until_tick(l, at)->0, at) {
                 let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
                 let a = l.acts.take(i);
                 assert(until_tick(l, at) == Some(a));
@@ -491,6 +492,8 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
                 let w = led_of(run, units, k).0;
                 if works_on(l.acts, a.len() as int) {
                     lemma_open_then(h, cfg, run, units, k, j);
+                } else if !end_known(h, cfg, l, a, at) {
+                    crate::open_until::lemma_open_unended(h, cfg, run, units, ts, ls, k, j);
                 } else {
                     crate::open_until::lemma_open_later(h, cfg, run, units, ts, ls, k, j, x);
                 }

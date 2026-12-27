@@ -15,7 +15,7 @@ Found by cl-owes (MM-101, MM-102) and by cl-owes3, which read each gate that qui
      right in `window_met`; the two readers of the limit are now of one function, `burst_most`.
 - **Escape**: `asleep_ok` is an open clause, so no proof of ours met it. Its critics each gave `may_go` as a premise and asked nothing of a history where one of the limits is met.
 - **Class**: C6. The shape: one predicate for "it may send" served duties that go to different places and under different limits.
-- **Fix**: `room_on` is of a path, with `tracked` for the record; `may_go` is `room_on` of the current path with an ID and not `too_small`; `may_reach` is `room_on` of the path the datagram goes to; `Duty::Probe`, `ack_room`
+- **Fix**: `room_on` is of a path; `may_fly` is `room_on` of the current path with an ID and not `too_small`, and `may_go` that with `tracked` for the record (which excuses no PATH_RESPONSE and no HANDSHAKE_DONE); `may_reach` is `room_on` of the path the datagram goes to; `Duty::Probe`, `ack_room`
   and the timer have the limits that hold for them. `kept_back` excuses new bytes of a stream behind the short pieces (`short_run`) or the runs (`gap_run`), and both need a byte of the stream on its way.
 - **Catch**: `critic/held.rs`. The histories refused before are accepted (`lemma_short_pieces_owed_rejects`, `lemma_gaps_owed_rejects`, `lemma_full_records_owed_rejects`, `lemma_too_small_owed_rejects`, `lemma_other_window_rejects`).
   The excuses end where they should: with nothing in flight (`lemma_none_in_flight_rejects`, `lemma_empty_record_excuse_rejects`), with 256 bytes to send (`lemma_long_piece_kept_rejects`), with fewer than four short pieces

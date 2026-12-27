@@ -197,13 +197,30 @@ proof fn lemma_last_of(xs: Seq<Pkt>, ps: Seq<SpecOutPacket>, t: u64, to: Addr)
             assert(flying(ps)[m] == flying(qs)[m]);
         }
         lemma_last_of(xs, qs, t, to);
-        assert(ys.drop_last() =~= xs + qs.map_values(g));
-        assert(ys.last() == pkt_of(t, to, ps.last()));
-        assert(elic(ps.last()) == eliciting(ps.last().frames));
         if quic::api_spec::ld_sent::in_flight(ps.last()) {
             assert(flying(ps)[flying(qs).len() as int] == ps.last());
         }
+        lemma_last_one(xs, ps, t, to);
     }
+}
+
+/// The last packet of a datagram is the last in flight, or leaves that as it was.
+proof fn lemma_last_one(xs: Seq<Pkt>, ps: Seq<SpecOutPacket>, t: u64, to: Addr)
+    requires
+        ps.len() > 0,
+        quic::api_spec::ld_sent::in_flight(ps.last()) ==> elic(ps.last()),
+    ensures
+        last_flight(xs + ps.map_values(|p: SpecOutPacket| pkt_of(t, to, p))) == if quic::api_spec::ld_sent::in_flight(ps.last()) {
+            t
+        } else {
+            last_flight(xs + ps.drop_last().map_values(|p: SpecOutPacket| pkt_of(t, to, p)))
+        },
+{
+    let g = |p: SpecOutPacket| pkt_of(t, to, p);
+    let ys = xs + ps.map_values(g);
+    assert(ys.drop_last() =~= xs + ps.drop_last().map_values(g));
+    assert(ys.last() == pkt_of(t, to, ps.last()));
+    assert(elic(ps.last()) == eliciting(ps.last().frames));
 }
 
 // =====================================================================================================================
@@ -838,7 +855,6 @@ pub proof fn lemma_starts_flights(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq
 }
 
 /// The steps that belong to act `n - 1` of `xs` come after its first packet, if it sent any in flight.
-#[verifier::spinoff_prover]
 proof fn lemma_clocked(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
@@ -847,41 +863,61 @@ proof fn lemma_clocked(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: 
     ensures
         clocked(flights(h, b) + flights(h, xs.take(n)), r, if n == 0 { o } else { stop(r, tx, o, xs, n - 1) }, stop(r, tx, o, xs, n)),
 {
+    let i = if n == 0 { o } else { stop(r, tx, o, xs, n - 1) };
+    assert forall|v: int| i <= v < stop(r, tx, o, xs, n) && (#[trigger] r.steps[v]).act is Pump && n_sent(r, v) > 0 implies on_time(
+        flights(h, b) + flights(h, xs.take(n)),
+        r.at(v).clock,
+    ) by {
+        lemma_clocked_at(h, r, tx, o, b, xs, m, n, v);
+    }
+    reveal(clocked);
+}
+
+/// ... one of them.
+#[verifier::spinoff_prover]
+proof fn lemma_clocked_at(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, v: int)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        even(h, r, o, b),
+        0 <= n <= xs.len(),
+        (if n == 0 { o } else { stop(r, tx, o, xs, n - 1) }) <= v < stop(r, tx, o, xs, n),
+        r.steps[v].act is Pump,
+        n_sent(r, v) > 0,
+    ensures
+        on_time(flights(h, b) + flights(h, xs.take(n)), r.at(v).clock),
+{
     let (fb, fs) = (flights(h, b), flights(h, b) + flights(h, xs));
     let gs = fb + flights(h, xs.take(n));
     let i = if n == 0 { o } else { stop(r, tx, o, xs, n - 1) };
     let j = stop(r, tx, o, xs, n);
+    let q = n_sent(r, v) - 1;
     lemma_starts_flights(h, r, tx, o, b, xs, m, n);
     lemma_far(h, r, tx, o, b, xs, m, n);
     lemma_flights_marks(h, xs, n);
+    assert(n_sent(r, o) == fb.len()) by {
+        reveal(even);
+    }
     if n > 0 {
         lemma_far(h, r, tx, o, b, xs, m, n - 1);
         lemma_flights_marks(h, xs, n - 1);
     }
-    assert(n_sent(r, o) == fb.len()) by {
-        reveal(even);
+    lemma_sents_grow(r.steps, o, v);
+    lemma_sents_grow(r.steps, v, j);
+    if tx && n > 0 {
+        let c = marks_in(xs, true, n - 1);
+        lemma_nth_exact(r.steps, o, c);
+        assert(v > i);
+        lemma_sents_take(r.steps, i);
+        lemma_sents_grow(r.steps, i + 1, v);
+        let ys = flights(h, seq![xs[n - 1]]);
+        let e = q - fb.len() - c;
+        lemma_one_time(h, xs[n - 1], e);
+        assert(gs[q] == ys[e]);
+        assert(gs.last() == ys.last());
+    } else {
+        assert(q == gs.len() - 1);
     }
-    assert forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Pump && n_sent(r, v) > 0 implies on_time(gs, r.at(v).clock) by {
-        lemma_sents_grow(r.steps, o, v);
-        lemma_sents_grow(r.steps, v, j);
-        let q = n_sent(r, v) - 1;
-        if tx && n > 0 {
-            let c = marks_in(xs, true, n - 1);
-            lemma_nth_exact(r.steps, o, c);
-            assert(v > i);
-            lemma_sents_take(r.steps, i);
-            lemma_sents_grow(r.steps, i + 1, v);
-            let ys = flights(h, seq![xs[n - 1]]);
-            let e = q - fb.len() - c;
-            lemma_one_time(h, xs[n - 1], e);
-            assert(gs[q] == ys[e]);
-            assert(gs.last() == ys.last());
-        } else {
-            assert(q == gs.len() - 1);
-        }
-        lemma_timed(r, v, fs, m, gs);
-    }
-    reveal(clocked);
+    lemma_timed(r, v, fs, m, gs);
 }
 
 /// ... and those after the last act.

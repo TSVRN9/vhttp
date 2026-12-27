@@ -217,6 +217,16 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **An rlimit failure in a lemma of two calls is often a missing hypothesis**: ask for the failed precondition alone before splitting.
 - **A stored struct that grows** changes the memory constants: check `conn::mem` first.
 
+## From cl-redteam
+- **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
+  itself (`shown`, `tls_over`) or to a life that is not over.
+- **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
+- **A deadline clause says what holds when the wait begins** (`wakes_for`): "it woke in time" is met by a server that then goes on as if nothing were due.
+- **A duty "at once" needs an RFC sentence.** Without one, give it the exception that the code has (`kept_back`), read off the acts, and refuse the server that waits though the client acknowledged all.
+- **An open arm often closes by one conjunct in the reason that already travels** (`few_uni`, `closed_for`). Look whether a private invariant has the fact (`done_told`) and export it through `qs_inv` before you plan an induction.
+- **Fetch the integration branch before each row you take, not only before the handover.** Three clauses and two rows were done twice here, since another area landed them while this one worked; the area docs of the branches under way name their rows.
+- **A new `pub spec fn` in master: grep its name in every file of `master*` too.** A second one in a submodule compiles there and gives another function to who globs `master::*`.
+
 ## From cl-recvfix
 - **A verdict on what came "after" needs both sides' first moment.** "A close is allowed once the client closed" let the server close twice with a code whose ground came after the client's close. Ask where in the acts the ground first holds
   (`master::ours_first`), not whether it holds at the end.
@@ -230,3 +240,7 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **A theorem that joins large specs: one opaque name for each conjunct, one lemma that proves it, one that unfolds.** `lemma_accounts`, `lemma_life` and `lemma_received` ran out (150%) with five to eight `hide`s in one body; cut so, all but one
   are under 7% (dev, seed 0).
 - **Do not start a carryover id with a word that a document's name starts with** (`master-`): carryovers.sh then reads every `docs/master-theorem.md` in a comment as an id.
+- **A state that no act shows, by the reason that its absence would have.** That a connection was open at a wait looked provable only from what it did later (`works_on`, `timed_later`), one lemma for each way to end.
+  A connection that is not open has a reason in the acts at every view (`over_why::lemma_end_known`), so acts with no such reason are of an open one, whatever came later (`master::open_then`). Look for the
+  lemma that proves the opposite state's reason before you list the futures.
+- **A lemma of a merged branch may gain a premise or a case that `cargo check` cannot see** (`lemma_gone_how`: `one_clock`, `failed_shut`). After a merge run dev on each module that calls a lemma the merge changed.

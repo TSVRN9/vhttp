@@ -15,6 +15,7 @@ pub mod caused;
 pub mod clauses;
 pub mod closed;
 pub mod closes;
+pub mod closes_lawful;
 pub mod conns;
 pub mod cost;
 pub mod cut;
@@ -51,6 +52,7 @@ pub mod master_runs;
 pub mod causes;
 pub mod credit;
 pub mod echoes;
+pub mod held_bytes;
 pub mod id_nums;
 pub mod numbers;
 #[cfg(verus_keep_ghost)]

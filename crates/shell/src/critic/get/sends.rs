@@ -1063,7 +1063,7 @@ proof fn lemma_new_id_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         frame_fine(h, cfg, l, a, s, PacketKind::OneRtt, 0, to, f),
 {
     lemma_none_issued(s);
-    let x = our_seqs(s, frames_in(h, a)).insert(1);
+    let x = our_seqs(s, frames_in(h, a)).insert(1).filter(|q: u64| q >= f->NewConnectionId_retire_prior_to);
     assert(x.subset_of(set![0u64, 1]));
     assert(set![0u64, 1].len() == 2);
     vstd::set_lib::lemma_len_subset(x, set![0u64, 1]);

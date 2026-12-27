@@ -202,6 +202,9 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
     `hide(run_ok)` there had not been enough. `step_of` serves every such induction (`causes`, `id_nums`).
 78. **A critic lemma from `act_ok` to one arm of `frame_ok`: two lemmas.** `packet_allowed` and the arm unfolded in one body ran out (150%) in `critic::causes` and `critic::id_nums`;
     with "`frame_ok` and the frame's kind give the named clause" in a lemma of its own, 5% (dev, seed 0).
+    `critic::timers::lemma_pto_unconfirmed_rejects` (7.51M after a merge, seed 0): `hide(pto_at)` alone 96%, no hide 108%; with two small lemmas split off and both `act_ok` and `pto_at` hidden, under 25%
+    (dev, seed 0; the crate passes on five).
+    `critic::master_rejects::lemma_early_done_rejects` too: 7.05M on seed 2 of the whole crate, under 13% with that lemma over any `s: Seq<Fr>` (`lemma_done_complete`; dev, seed 0).
 79. **After specs grow, run the whole crate: a lemma you never touched can run out.** `shell::heard_fold::lemma_keys_app` (two calls, one unfolding of `keys_of`) went over 12M once `master.rs` gained three
     clauses; `dev.sh` of the changed modules had not shown it. `spinoff_prover` alone did not help. Hiding the key derivations did (dev, seed 0): `rfc_next_keys` 97%, `rfc_packet_keys` 40%, both 50%, both and the two
     `nth_secret`s 18%.
@@ -560,13 +563,9 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **`git commit -a` with half-adapted files in the tree** pushed a head that did not verify. Stage by name.
 - **A lemma that runs out on one seed in the crate's run and never in dev** (`critic::retried::lemma_beside`: 15% to 17% there, 12M on seed 1 in shell): take its text from target/rlimit-seeds/CRATE/logs.*/smt while the run stands, or from a run with
   `--verify-only-module M --verify-function F --log smt --log-dir D`, and give it to the pinned z3 with line 10's `random_seed` changed (a seed set before it is overwritten by the file). A second a seed. One `hide(accounts_woven)`: 2.8M to 3.1M on eight.
-- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module of the
-  crate type-checks all of its ghost code in a minute: do it before the merge is pushed. An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
-
-- **`reveal(tx_frame)` at the top of an exec fn, once more.** `Connection::build_space_packet_b` 95% on all five seeds, 46% with the reveal inside `assert(..) by` at the two facts that read it and
-  `lemma_tx_frame_trans` for the relation it ensures.
-- **A long postcondition shared by two halves of a split fn is a spec fn with a name** (`Connection::collected`): the halves then hand on one fact, not twenty (150% to 49%).
-- **An assert chain that a merge breaks on one seed of five** (`SendStream::lemma_idle_parts`) usually repeats a lemma that is there (`lemma_empty_window`): call it.
+- **After a merge, `cargo check` says nothing of ghost code.** Two branches had each a spec fn `slots_held`, and a module that glob-imports both failed under Verus alone. A dev.sh run of one small module
+  type-checks the names and signatures of its crate in a minute, but not the bodies outside its targets: a call with the old arguments passes (`lemma_next_woven`). Before the merge is pushed, type-check all of it:
+  `cd crates/CRATE && cargo verus focus $(../../scripts/verus-features.sh CRATE) -- --no-verify` (5 min on shell). An explicit `use` of the one meant, under `cfg(verus_keep_ghost)`, goes before the globs.
 - **Memory of the seed runs**: rust_verify takes 9 GB on quic. A dev run of 150 shell modules beside it had Z3 killed, and `rlreplay` then says "Z3 exited -9" for every other seed, so each runs whole.
   Beside a seed run, 45 modules at most and none while rust_verify is up. After a `timeout` on dev.sh look for the rust_verify it left behind.
 
@@ -607,3 +606,5 @@ the ops that move what the invariant reads have something to prove.
 - **An induction that chooses witnesses in its step: the step for one pushed element in its own lemma.** `shell::home_fits::lemma_sent_keys` 47% to 108% by the seed; with `lemma_sent_key` over `a.push(e)` 48% on all five.
 - **dev.sh's cost can say the opposite of the whole crate's.** `quic::Connection::on_datagram_b`: an assert took it from 61% to 44% in dev, and from 7.16M to 7.26M in the whole crate. `scripts/quick.sh CRATE/MODULE` (real Verus, one module, 84 s)
   gave the whole crate's figure of its neighbours to the digit: take the cost of a cut from that. What helped was moving the proof of the one long `*_ensures_b` into a lemma over ghost states, with that spec hidden in the exec fn: 2.1M.
+- **dev passes what real Verus refuses, both ways of `hide`**: a `hide` left behind when a step moved to its own lemma crashes the whole crate (`fuel%`), and a two-line wrapper with `hide(lifted); hide(owes)` ran out (150%)
+  that passes with none. After any change to `hide`s run real Verus on the module: `cargo verus focus $vf -- --rlimit 4 --verify-only-module M` takes many `--verify-only-module` at once (40 of shell: 8 min).

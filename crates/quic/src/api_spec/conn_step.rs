@@ -1122,7 +1122,6 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_limited(new, r)
     &&& crate::conn::sent_marked(new, r)
     &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
-    // RFC 9000 §13.3: no STREAM frame begins with what a report said the client acknowledged (api_spec/ld_reported.rs).
     &&& crate::api_spec::ld_reported::poll_anew(new, r)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_same(old, new)

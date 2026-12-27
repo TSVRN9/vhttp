@@ -1,5 +1,5 @@
 //! `master::rests` refuses a server that slept past a time at which its connection had to act (`Duty::Wake`): a packet to declare lost, an
-//! acknowledgement due, the probe timeout.
+//! acknowledgement due, the probe timeout, the idle timeout.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -124,6 +124,22 @@ pub proof fn lemma_waited_hs_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
             &&& 0 <= n < a.len() && unacked(g, cfg, l, a, n) && a[n]->Opened_p.kind is Handshake && ack_room(g, cfg, l, a, PacketKind::Handshake)
             &&& t == time_of(g, a.take(n))
         }),
+        t < u64::MAX,
+        overslept(until, t),
+    ensures
+        !rests(h, cfg, l),
+{
+    reveal(timer_at);
+    lemma_overslept(h, cfg, l, at, i, until, t);
+}
+
+/// The connection has been idle too long at `t`, by the latest reading of the RFC.
+pub proof fn lemma_waited_past_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, t: int)
+    requires
+        read_at(h, l, at, i, until),
+        open_from(h, cfg, l, i),
+        !ending(h.take(at), cfg, l, l.acts.take(i)),
+        idle_at(h.take(at), cfg, l, l.acts.take(i), true) == Some(t),
         t < u64::MAX,
         overslept(until, t),
     ensures

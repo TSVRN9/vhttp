@@ -244,7 +244,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused)
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
-    &&& room_kept(h, l) && amp_kept(h, l) && echoes_kept(h, l) && closes_kept(h, l)
+    &&& room_kept(h, l) && amp_kept(h, cfg, l) && echoes_kept(h, l) && closes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
@@ -334,6 +334,10 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     reveal(id_counted);
     reveal(credit_opened);
     reveal(close_fine);
+    if let SpecFrame::NewConnectionId { seq, retire_prior_to, .. } = f {
+        // no more than the client allows, counted before any is retired (RFC 9000 §5.1.1)
+        our_seqs(s, frames_in(h, a)).insert(seq).lemma_len_filter(|q: u64| q >= retire_prior_to);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -787,7 +791,7 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
     &&& shape_ok(ps, gens) && ev_data(h[at]) == wire(h, cfg, l, a, ps, gens)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
     &&& asks_anew(h, l, a, at, ps)
-    &&& amp_ok(h, l, a, at)
+    &&& amp_ok(h, cfg, l, a, at)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
     &&& shut_had(h, cfg, l, a, ps)
     &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
@@ -826,7 +830,7 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        dgrams_sealed(h, cfg, l) && amp_kept(h, l) && closes_kept(h, l) && all_fresh(h, cfg, l),
+        dgrams_sealed(h, cfg, l) && amp_kept(h, cfg, l) && closes_kept(h, l) && all_fresh(h, cfg, l),
         errors_end(h, cfg, l) && close_last(l) && reads_heard(h, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
@@ -864,7 +868,7 @@ spec fn dgram_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, 
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len() >= MIN_INITIAL_DATAGRAM
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i] is Refused && ev_peer(
         h[a[i]->Refused_at]) == to)
-    &&& amp_ok(h, l, a, at)
+    &&& amp_ok(h, cfg, l, a, at)
     &&& ending(h, cfg, l, a) ==> only_closes(ps)
     &&& (exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames)) || only_closes(ps) || acks_news(a, ps)
     &&& !was_reset(a) && !spent(h, cfg, l, a)

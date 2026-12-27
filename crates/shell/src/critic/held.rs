@@ -56,16 +56,6 @@ pub open spec fn new_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
-    requires
-        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
-        owes_stream(h, cfg, a, l, id, n),
-    ensures
-        debt(h, cfg, l, a, until, Duty::Stream(id, n)),
-{
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_byte_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat)
     requires
         may_go(h, cfg, l, a),
@@ -89,7 +79,7 @@ pub proof fn lemma_byte_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     hide(tls);
     hide(owes_stream);
     lemma_free_up(h, cfg, l, a);
-    lemma_due_byte(h, cfg, l, a, id, n, until);
+    crate::critic::debt::lemma_due_byte(h, cfg, l, a, id, n, until);
 }
 
 #[verifier::spinoff_prover]
@@ -114,7 +104,7 @@ pub proof fn lemma_byte_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 /// A new byte that is not held back is a debt.
 #[verifier::spinoff_prover]
-proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         new_due(h, cfg, l, a, id, n),
         !kept_back(h, cfg, l, a, id),
@@ -208,7 +198,7 @@ pub proof fn lemma_few_pieces_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 pub proof fn lemma_full_records_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         tracked(h, cfg, l, a) >= N_DATA,
-        d is Stream || d is Crypto || d is Done || d is Challenge || d is Reset || d is Retire || d is Echo || d is Stop || d is NewId || d is Data
+        d is Stream || d is Crypto || d is Challenge || d is Reset || d is Retire || d is Stop || d is NewId || d is Data
             || d is StreamData || d is Streams,
     ensures
         !owing(h, cfg, l, a, until, d),
@@ -350,7 +340,7 @@ pub proof fn lemma_pto_behind_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# To avoid excessively small idle timeout periods, endpoints MUST
 //# increase the idle timeout period to be at least three times the
 //# current Probe Timeout (PTO).
-/// MM-170 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
+/// MM-150 (fixed), which was too strict: the client fell silent, `n` probe timeouts doubled the PTO `n` times, and three of it are longer than
 /// the idle timeout of `m` milliseconds. The connection's idle end was due after three PTOs without the doubling, so a server that waits as long
 /// as RFC 9000 has it wait was refused. It may wait until then,
 pub proof fn lemma_backed_off_idle_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int)
@@ -457,7 +447,6 @@ proof fn lemma_spent_unable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d
 }
 
 /// but what was received is still to be used: a server that sleeps on a verdict is refused, spent or not.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -465,9 +454,27 @@ pub proof fn lemma_spent_settles_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
-    crate::critic::rests::lemma_settle_owed(h, cfg, l, a, until, i);
-    reveal(owing);
+    lemma_settle_due(h, cfg, l, a, until, i);
+    lemma_settle_able(h, cfg, l, a, i);
+    lemma_owing(h, cfg, l, a, until, Duty::Settle(i));
     lemma_debt(h, cfg, l, a, until, Duty::Settle(i));
+}
+
+proof fn lemma_settle_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int)
+    ensures
+        able(h, cfg, l, a, Duty::Settle(i)),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
+    requires
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        0 <= i < pkts(h, a).len() && uncounted(h, cfg, l, a, pkts(h, a)[i]),
+    ensures
+        debt(h, cfg, l, a, until, Duty::Settle(i)),
+{
+    hide(uncounted);
 }
 
 } // verus!
