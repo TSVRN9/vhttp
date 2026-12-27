@@ -684,11 +684,52 @@ proof fn lemma_quiet_addrs(h: Seq<Ev>, a: Seq<Act>, x: int, y: int)
     }
 }
 
+/// Both begin at the same address of the server's.
+#[verifier::spinoff_prover]
+proof fn lemma_home_too(h: Seq<Ev>, l: Life, z: Life, n: int, m: int, x: Addr)
+    requires
+        same_life(l, z),
+        l.acts.len() > 0,
+        l.acts[0] is Opened || l.acts[0] is Refused,
+        0 < n <= z.acts.len(),
+        0 <= m <= l.acts.len(),
+        at_home(h, z.acts.take(n), x),
+    ensures
+        at_home(h, l.acts.take(m), x),
+{
+    lemma_blind_ends(h, l, z);
+    if m > 0 {
+        assert(l.acts.take(m)[0] == l.acts[0] && z.acts.take(n)[0] == z.acts[0]);
+    }
+}
+
+/// The first act of `z` is no clock read, so there is one before each.
+#[verifier::spinoff_prover]
+proof fn lemma_read_later(l: Life, z: Life, t: int)
+    requires
+        same_life(l, z),
+        l.acts.len() > 0,
+        l.acts[0] is Opened || l.acts[0] is Refused,
+        until_tick(z, t) is Some,
+    ensures
+        until_tick(z, t)->0.len() > 0,
+        until_tick(z, t)->0 == z.acts.take(until_tick(z, t)->0.len() as int),
+{
+    let i = choose|i: int| 0 <= i < z.acts.len() && z.acts[i] == (Act::Tick { at: t });
+    assert(blank(l.acts[0]) == blank(z.acts[0])) by {
+        reveal(same_life);
+        lemma_strip_len(l.acts);
+        lemma_strip_len(z.acts);
+    }
+    assert(i != 0);
+}
+
 /// A life that takes datagrams from the address at the clock read does when the datagram is taken up.
 #[verifier::spinoff_prover]
 proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
     requires
         same_life(l, z),
+        ticks_ok(h, l),
         life_timed(h, l),
         life_timed(h, z),
         until_tick(z, tick_of(h, at)) is Some,
@@ -709,6 +750,8 @@ proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
     let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
     assert(u =~= l.acts.take(i + 1));
     lemma_quiet_addrs(h, l.acts, u.len() as int, m);
+    lemma_read_later(l, z, t);
+    lemma_home_too(h, l, z, a.len() as int, m, ev_peer(h[at]));
 }
 
 /// **One packet**: outside the corners `heard_out` gives what the master asks.
@@ -716,6 +759,7 @@ proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
 proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
     requires
         same_life(l, z),
+        ticks_ok(h, l),
         life_timed(h, l),
         life_timed(h, z),
         until_tick(z, tick_of(h, at)) is Some,

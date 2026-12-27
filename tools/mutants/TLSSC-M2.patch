@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/client_hello.rs b/crates/tls/src/client_hello.rs
-index 52e468b3..510f9a50 100644
+index 11c32e615..9caf64309 100644
 --- a/crates/tls/src/client_hello.rs
 +++ b/crates/tls/src/client_hello.rs
 @@ -323,6 +323,8 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
@@ -8,6 +8,6 @@ index 52e468b3..510f9a50 100644
                  Err(ALERT_ILLEGAL_PARAMETER)
 +            } else if f.compression != seq![0u8] {
 +                Err(ALERT_ILLEGAL_PARAMETER)
-             } else if f.legacy_version <= SSL30 {
+             } else if f.legacy_version != LEGACY_VERSION {
                  // 4
-                 //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+                 // RFC 9846 (obsoletes 8446) §4.2.2: "A server which receives a legacy_version value not equal to 0x0303

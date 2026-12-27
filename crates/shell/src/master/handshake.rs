@@ -187,6 +187,13 @@ pub open spec fn discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     }
 }
 
+/// `discarded`, asked where a packet has its turn: one packet of a datagram takes the keys of the next one in it. (`taken_ok` asks it of the acts before
+/// the datagram, whose keys the server tried on all of it.)
+#[verifier::opaque]
+pub open spec fn keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    discarded(h, cfg, l, a, k)
+}
+
 /// TLS has left level `lv`: it gave the keys of a higher one, and waits for no more bytes there.
 pub open spec fn level_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lv: Level) -> bool {
     match lv {

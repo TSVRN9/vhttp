@@ -107,6 +107,36 @@ pub open spec fn amp_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> amp_ok(h, cfg, l, l.acts.take(i), at))
 }
 
+/// The server's address in `x`, a path's two ends, is the one the connection began at: where the first datagram of `a` came to.
+pub open spec fn at_home(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    a.len() > 0 ==> x.local == ev_peer(h[match a[0] {
+        Act::Opened { at, .. } => at,
+        Act::Refused { at, .. } => at,
+        _ => 0,
+    }]).local
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9
+//# If the peer sent the disable_active_migration transport parameter, an
+//# endpoint also MUST NOT send packets (including probing packets; see
+//# Section 9.1) from a different local address to the address the peer
+//# used during the handshake, unless the endpoint has acted on a
+//# preferred_address transport parameter from the peer.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
+//# An endpoint that receives this transport
+//# parameter MUST NOT use a new local address when sending to the
+//# address that the peer used during the handshake.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6
+//# Migrating a connection to a new server address mid-connection is not
+//# supported by the version of QUIC specified in this document.
+/// Every datagram of the connection's leaves from the server's address that it began at, whatever the client's parameters say.
+/// `sent_allowed` asks it of each (`critic::homes`).
+pub open spec fn stays_home(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> at_home(h, l.acts, ev_peer(h[at])))
+}
+
 pub open spec fn bytes_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> nat
     decreases a.len(),
 {

@@ -118,7 +118,7 @@ fn codepoints() {
         [45, 48, 50, 51]
     );
     assert_eq!(EXT_QUIC_TRANSPORT_PARAMETERS, 0x39);
-    assert_eq!([LEGACY_VERSION, TLS13, SSL30, TLS_AES_128_GCM_SHA256], [0x0303, 0x0304, 0x0300, 0x1301]);
+    assert_eq!([LEGACY_VERSION, TLS13, TLS_AES_128_GCM_SHA256], [0x0303, 0x0304, 0x1301]);
     assert_eq!([CRYPTO_ERROR_BASE, PROTOCOL_VIOLATION, CRYPTO_BUFFER_EXCEEDED], [0x100, 0x0a, 0x0d]);
     assert_eq!(MAX_HS_BODY, 65536);
 }

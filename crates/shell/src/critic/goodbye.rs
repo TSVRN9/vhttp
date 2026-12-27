@@ -87,7 +87,57 @@ proof fn lemma_kept_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, lon
     assert(three_ptos(h, cfg, l, a) * 1 == three_ptos(h, cfg, l, a));
 }
 
-/// Three PTOs, as the packet left them.
+/// Three PTOs to any address, as the packet left them.
+#[verifier::spinoff_prover]
+proof fn lemma_ptos_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: SpecPlain, ch: Seq<u8>)
+    requires
+        1 <= a.len() <= 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a.len() == 2 ==> a[1] is Tls,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        tls(h, cfg, l, a).1.len() == 0,
+    ensures
+        ptos_to(h, cfg, l, a, to) == first_closing(),
+{
+    lemma_unmeasured(h, cfg, l, a, to, p, ch);
+    lemma_first_period();
+    lemma_first_delay();
+    assert(tls(h, cfg, l, a).1 =~= Seq::empty());
+}
+
+/// The longest of them is that.
+#[verifier::spinoff_prover]
+proof fn lemma_longest_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
+    requires
+        1 <= a.len() <= 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a.len() == 2 ==> a[1] is Tls,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        tls(h, cfg, l, a).1.len() == 0,
+    ensures
+        longest_ptos(h, cfg, l, a, a.len()) == first_closing(),
+{
+    let to = ev_peer(h[a[0]->Opened_at]);
+    lemma_ptos_first(h, cfg, l, a, to, p, ch);
+    lemma_longest_first(h, cfg, l, a);
+}
+
+/// Those of the address the connection is at are.
+#[verifier::spinoff_prover]
+proof fn lemma_three_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
+    requires
+        1 <= a.len() <= 2,
+        a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        a.len() == 2 ==> a[1] is Tls,
+        p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
+        tls(h, cfg, l, a).1.len() == 0,
+    ensures
+        three_ptos(h, cfg, l, a) == first_closing(),
+{
+    lemma_ptos_first(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
+}
+
+/// No timeout expired, so nothing doubled it.
 #[verifier::spinoff_prover]
 proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, long: bool)
     requires
@@ -99,12 +149,13 @@ proof fn lemma_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPl
     ensures
         kept_for(h, cfg, l, a, long) == first_closing(),
 {
-    lemma_unmeasured(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
-    lemma_unmeasured(h, cfg, l, a, ev_peer(h[3]), p, ch);
-    lemma_first_period();
-    lemma_first_delay();
-    assert(tls(h, cfg, l, a).1 =~= Seq::empty());
-    lemma_longest_first(h, cfg, l, a);
+    hide(tls);
+    hide(pto_count);
+    hide(longest_ptos);
+    hide(three_ptos);
+    hide(kept_for);
+    lemma_three_is(h, cfg, l, a, p, ch);
+    lemma_longest_is(h, cfg, l, a, p, ch);
     crate::critic::acts::lemma_no_backoff(h, cfg, l, a);
     lemma_kept_plain(h, cfg, l, a, long);
 }

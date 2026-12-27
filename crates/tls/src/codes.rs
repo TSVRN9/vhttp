@@ -15,7 +15,6 @@ pub const HT_FINISHED: u8 = 20;  // finished
 // ProtocolVersion (RFC 8446 §4.1.2, §4.2.1, Appendix D)
 pub const LEGACY_VERSION: u16 = 0x0303;  // legacy_version (TLS 1.2)
 pub const TLS13: u16 = 0x0304;  // TLS 1.3
-pub const SSL30: u16 = 0x0300;  // SSL 3.0
 
 // CipherSuite (RFC 8446 Appendix B.4)
 pub const TLS_AES_128_GCM_SHA256: u16 = 0x1301;  // TLS_AES_128_GCM_SHA256

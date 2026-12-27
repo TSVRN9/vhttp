@@ -174,8 +174,11 @@ pub open spec fn rfc_sn_twice(d: Seq<u8>) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
 //# Additionally, all implementations MUST support the use of the
 //# "server_name" extension with applications capable of using it.
-// by construction: parsed and exposed as ClientHello.server_name; a single-certificate
-// server is not capable of using it, so nothing is acknowledged (Decision 11).
+// The name is parsed, and a malformed or doubled one refused. To act on it is a MAY (RFC 6066 §3: a server "MAY use the information
+// contained in the extension to guide its selection of an appropriate certificate"), and this server has nothing for it to choose: there is
+// one certificate chain, and each HTTP/3 request names its own authority, which is judged by that certificate's names (421 otherwise). So a
+// name selects and refuses nothing (`negotiate::lemma_name_refused_rejects`), and none is acknowledged (RFC 6066 §3: a server that
+// used the name answers with an empty server_name extension; this one did not).
 pub open spec fn rfc_server_name(d: Seq<u8>) -> Option<Option<Seq<u8>>> {
     match rfc_host_names(d) {
         Some(h) => Some(sn_first(h)),

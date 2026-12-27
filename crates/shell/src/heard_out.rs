@@ -378,7 +378,7 @@ pub proof fn lemma_shut_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
         w.ls[w.who[c]].acts.len() > 0,
         w.ls[w.who[c]].acts[0] is Opened || w.ls[w.who[c]].acts[0] is Refused,
         s.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        paths_full(s.slots[c], from),
+        shut_out(s.slots[c], from),
     ensures
         !takes_from(h, w.ls[w.who[c]].acts, from),
 {
@@ -574,7 +574,7 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         return;
     }
     lemma_view_known(h, cfg, run, units, k, c);
-    if paths_full(s.slots[c], from) {
+    if shut_out(s.slots[c], from) {
         lemma_amps_upto(h, cfg, run, units, k);
         lemma_homes(h, cfg, run, units, k);
         lemma_paths_there(h, cfg, run, units, k);

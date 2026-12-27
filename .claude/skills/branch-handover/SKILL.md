@@ -79,3 +79,6 @@ Before you write "no exec fn gained a requires", compare the signatures of the e
   seed). After a merge, run dev.sh on each lemma you split whose `requires` or `ensures` the other side changed. And run the small crates' seeds before shell's: this one showed only after shell's 80 minutes.
 - Two branches that mend one bug, one in the clause and one in a spec fn it calls, merge clean and mend it twice (`pow2(pto_count)` in `idle_at` and in `kept_for`). A bound that got too wide fails no proof. After a
   merge read `git diff MERGE_HEAD -- crates/shell/src/master*` and the same against your own side, whole; and give each bound a critic from both sides.
+- A fresh cloud clone is shallow and has no local `main`: `git fetch --unshallow origin` and `git branch main origin/main`, or carryovers.sh and requirements.sh are red for that alone.
+- Run a new regression test on the commit before the fix too (a detached worktree with its own `CARGO_TARGET_DIR`): red there, for the reason you say, is the evidence the RCA wants. In crates/shell/tests/respond_g.rs the client
+  sends nothing twice, and `handshake` returns with its Finished unsent: send that first, or a datagram the test has the server drop takes it along, and the server looks at fault.

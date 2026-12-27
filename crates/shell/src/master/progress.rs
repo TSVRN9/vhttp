@@ -270,6 +270,7 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
+#[verifier::opaque]
 pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
     &&& answered(h, cfg, l, a, id) && !stream_stopped(h, a, id)
     &&& if id == 3 { o < ctrl_preamble().len() } else { o <= l.out[id].len() }
@@ -398,6 +399,28 @@ pub open spec fn owes_echo(h: Seq<Ev>, a: Seq<Act>, n: int, x: Seq<u8>) -> bool 
 pub open spec fn owes_challenge(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     !validated(h, a, to) && !challenge_out(h, cfg, l, a, to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// The client answered a challenge that went to `x` in a datagram of less than 1200 bytes, none went there in one of 1200, and none is out; and the client
+/// has sent more from there since the answer (`came_after`).
+#[verifier::opaque]
+pub open spec fn owes_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    &&& exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, true) && ev_data(h[a[n]->Sent_at]).len() < MIN_INITIAL_DATAGRAM && exists|i: int|
+        n < i < a.len() && #[trigger] came_after(h, a, n, i, x)
+    &&& forall|n: int, b: bool| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, b) ==> ev_data(h[a[n]->Sent_at]).len() < MIN_INITIAL_DATAGRAM
+    &&& !challenge_out(h, cfg, l, a, x)
+}
+
+/// Act `i` opened a 1-RTT packet from `x`, itself no answer to a challenge, when one that act `n` sent there was answered already. (A packet may answer
+/// several paths' challenges at once, and a server may start the second validations one packet after another.)
+pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) -> bool {
+    &&& a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && forall|j: int| 0 <= j < p.frames.len() ==> !((
+    #[trigger] p.frames[j]) is PathResponse)
+    &&& challenged(h, a.take(i), n, x, true)
 }
 
 /// A challenge to `x` waits for its answer, neither `missing` nor given up.
@@ -753,12 +776,19 @@ pub open spec fn challenged(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr, answered: 
 //# in which case it MAY continue to use the current connection ID with
 //# the new remote address while still sending from the same local
 //# address.
-/// The client's ID `c` may be used to send to `x`: not retired, and, unless it is empty (§5.1), used to another address only
-/// if the client's own packets from there and from `x` had one ID.
+/// The client's ID `c` may be used to send to `x`: not retired, and it may go there (`id_goes`).
 pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& c == first_scid(a) && !we_retired(h, a, 0) || exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { seq, cid, .. } && cid == c && !we_retired(h, a, seq))
-    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y)
+    &&& id_goes(h, a, c, x)
+}
+
+/// Nothing was sent with `c` yet, or something to `x` or to an address the client's own packets join to `x` (§9.5): they came from there and from `x`
+/// with one ID. An empty ID joins nothing (§5.1). Each packet is judged so, thus all addresses that `c` went to are joined, some through others.
+pub open spec fn id_goes(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    ||| c.len() == 0
+    ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
+    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || same_id(h, a, x, y))
 }
 
 /// Packets came from `x` and from `y` with the same Destination Connection ID.
@@ -832,11 +862,15 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
 /// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
-/// (`may_update`); and the one before until three PTOs
-/// after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
+/// (`may_update`); and the one before, until a packet under the newest was opened and three PTOs
+/// went by after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
 pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
     ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+    //# An endpoint MUST retain old keys until it has successfully
+    //# unprotected a packet sent using the new keys.
+    ||| g + 1 == n && gen_got(a) < n
     ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
         + three_ptos(h, cfg, l, a.take(i + 1))
 }
@@ -1058,9 +1092,10 @@ pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     }
 }
 
-/// The connection takes datagrams from `x`: it knows the address, or knows fewer than it keeps, `MAX_PATHS`.
+/// The connection takes datagrams from `x`: they come to the server's address that it began at, and it knows the client's, or knows
+/// fewer than it keeps, `MAX_PATHS`.
 pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
-    addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
+    at_home(h, a, x) && (addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS)
 }
 
 /// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.
@@ -1182,7 +1217,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         Duty::Stream(id, o) => up && owes_stream(h, cfg, a, l, id, o),
         Duty::Crypto(k, o) => live && owes_crypto(h, cfg, l, a, k, o),
         Duty::Done => up && owes_done(h, cfg, l, a),
-        Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && owes_challenge(h, cfg, l, a) || owes_left(h, cfg, l, a, x)),
+        Duty::Challenge(x) => up && (x == current_path(h, cfg, l, a) && (owes_challenge(h, cfg, l, a) || owes_wide(h, cfg, l, a, x)) || owes_left(h, cfg, l, a, x)),
         Duty::Reset(id) => up && owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => up && owes_stop(h, a, id),
         Duty::Retire(seq) => up && owes_retire(h, cfg, a, seq),
