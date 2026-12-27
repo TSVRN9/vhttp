@@ -17,3 +17,10 @@ New: `Paths::challenge_waits`, the witness `sat_paths_asked` (both arms, the exp
 ## Open
 - mm-left-outlived: a challenge out when the client leaves may expire or be lost afterwards; `master::owes_left` then owes one that the server does not send.
 - `quic::conn::Connection::on_gated_one_b` is at 7.8M on seed 0, as on the integration head before this branch.
+
+## Checked
+Code head 71c85586d (the later commits are docs). quic and shell whole on seed 0; the changed modules (`api_spec::conn_paths`, `conn::cids`, `conn::rx`,
+`path`, `conn::bridge`, `api_spec::conn_vocab::sat`, `critic::get::asleep`) on seeds 0 to 4; cheap gates and `cargo test`. Seed 1 of the quic modules
+ran at 9b692ea23, before the merge that changed only `conn::stream_count`; quictls whole ran there too.
+Before that merge of the integration branch: quic and shell whole on five seeds (2e4ca1f72), `scripts/ct-check.sh` green.
+Not run since: ct-check; `scripts/prepush.sh` as one (it rekeys mutants); gate-demos, ct-binary; verify.sh.
