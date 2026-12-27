@@ -6147,6 +6147,7 @@ proof fn lemma_over_gc(s0: Streams, s1: Streams, i: int)
 }
 
 /// `gc`'s removal preserves the invariant.
+#[verifier::spinoff_prover]
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
         s1.entries.wf(),
