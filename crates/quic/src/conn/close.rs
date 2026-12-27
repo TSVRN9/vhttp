@@ -686,7 +686,7 @@ impl Connection {
             k is Initial ==> final(self).crx_h == old(self).crx_h,
             !old(self).live(k) ==> *final(self) == *old(self),
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(Connection::moved_discard); }
         proof {
             reveal(crate::crx::crx_ok);
         }
