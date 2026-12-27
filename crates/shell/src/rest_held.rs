@@ -167,7 +167,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
+pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c) && s.slots[c].q == q,

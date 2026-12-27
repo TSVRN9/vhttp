@@ -8,6 +8,8 @@ use crate::cut_run::*;
 use crate::decided::*;
 use crate::echo_from::{echoes_by, echoes_named, queued_at};
 use crate::exact::*;
+use crate::flushed::polls_end;
+use crate::resting::lemma_cut_polls;
 use crate::heard::*;
 use crate::home::*;
 use crate::home_ack::*;
@@ -188,8 +190,8 @@ proof fn lemma_echo_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let q = run[k].slots[c].q;
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
     crate::resting::lemma_queue_empty(h, cfg, run, units, k, c, until);
-    lemma_waited(h, cfg, run, units, k);
     lemma_read_state(h, cfg, run, units, k, c, until);
+    crate::rest_held::lemma_done_at(q, run[k], c, until);
     assert(q.h3s.conn.v_paths_out()) by {
         reveal(crate::settled::clocked_ok);
         reveal(crate::settled::owes_none);
@@ -230,6 +232,7 @@ proof fn lemma_echo_path(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
@@ -246,16 +249,48 @@ pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     if hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS {
         assert forall|n: int, y: Seq<u8>| #[trigger] owes_echo(g, a, n, y) implies !may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) by {
             if may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) {
+                assert(room_on(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])));
                 lemma_echo_owed_not(h, cfg, run, units, ls, k, c, x, until, n, y);
             }
         }
     }
 }
 
+/// At the wait the client's one path has nothing queued.
+#[verifier::spinoff_prover]
+proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (g, a) = (run[k].hist, whole_of(run, units, k)[j]);
+            &&& hs_complete(g, cfg, ls[j], a)
+            &&& tracked(g, cfg, ls[j], a) < MAX_RECORDS
+            &&& room_on(g, cfg, ls[j], a, x)
+        }),
+    ensures
+        run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,
+{
+    hide(server_ok_run);
+    let (r2, u2) = cut(run, units, k);
+    crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
+    lemma_cut_polls(run, units, k);
+    lemma_echo_wait(h, cfg, run, units, k, c, x, until);
+    lemma_echoes_gone_at(run[k].hist, cfg, ls, r2, u2, k, c, x);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>, n: int, y: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
         units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
         tps_as(led_of(run, units, k).0, ls),
@@ -268,22 +303,18 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             &&& hs_complete(g, cfg, ls[j], a)
             &&& tracked(g, cfg, ls[j], a) < MAX_RECORDS
             &&& owes_echo(g, a, n, y)
-            &&& may_reach(g, cfg, ls[j], a, ev_peer(g[a[n]->Opened_at]))
+            &&& room_on(g, cfg, ls[j], a, ev_peer(g[a[n]->Opened_at]))
         }),
     ensures
         false,
 {
     hide(server_ok_run);
-    let (g, s) = (run[k].hist, run[k].slots[c]);
-    let j = led_of(run, units, k).0.who[c];
-    let (l, a) = (ls[j], whole_of(run, units, k)[j]);
+    let s = run[k].slots[c];
     let (r2, u2) = cut(run, units, k);
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
-    lemma_echo_path(g, cfg, ls, r2, u2, k, c, x, n, y);
-    assert(room_on(g, cfg, l, a, x));
-    lemma_echo_wait(h, cfg, run, units, k, c, x, until);
+    lemma_echo_path(run[k].hist, cfg, ls, r2, u2, k, c, x, n, y);
+    lemma_echo_gone_wait(h, cfg, run, units, ls, k, c, x, until);
     lemma_queued_at_wait(h, cfg, run, units, k, c, x, n, y);
-    lemma_echoes_gone_at(g, cfg, ls, r2, u2, k, c, x);
     let p = choose|p: quic::datagram::PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x && to_echo(s.q.h3s.conn, p, y);
     assert(p == 0);
 }
@@ -293,6 +324,7 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -333,6 +365,7 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 proof fn lemma_echoes_gone_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        polls_end(run, units, 0, units.len() as int),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
