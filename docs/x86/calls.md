@@ -308,6 +308,10 @@ or because no value is left between the bounds they give (`tv_few`).
 | the file is loaded at 0, so an address of the image is a number: asked at returns, calls and calls of routines | `ef_walk::{based_x, enter_x, leaf_on, out_x}` |
 | a cut may say of an object how many bytes it has and no more, in whatever pieces it arrives | `ef_cut::unsaid` |
 | `mem::swap`, `mem::replace`, `mem::take` (`typed_swap_nonoverlapping`) are two typed reads and two typed writes | `ef_swap` |
+| the machine comes to a place in a ring by a sum that is written otherwise than MIR's; its load is made at the term that the permission and the facts about the bytes have | `tv_named::named` |
+| a comparison that the machine has made of a selection, where an earlier fact tells the side, is written once more without the selection; that of the low bytes of a difference is written once more with the order of its sides | `ef_sided::sided` |
+| the low bytes of `x + c`, `x - y` or `x - y - 1` in a comparison are the sum itself where the facts keep it within them: the machine counts down in 4 bytes what is left of a count, MIR counts up to it | `tv_fit::fit` |
+| a saturating sum: the choice of all ones by a mask is an `\|` with the mask; `x \| !0` is `!0`; `x - !u` is `x + u + 1` | `tv_rule_ones`, `tv_rule_lin::r_less_compl` |
 
 **How the producer joins two ways that meet.** It runs in rounds: walk, take the nodes where the walk stopped, make cuts of them, join those of one place. Three rules decide how much survives:
 
@@ -327,6 +331,9 @@ named by its halves in the join.
 - An entry says between which bounds an argument is at every call (`args::Fits::hi`): LLVM carries the range into an internal function, and drops what it rules out (`grow_one` for elements of no size).
 - A loop's counter that ends at an argument is written as that argument, and MIR's running length as the machine's sum less 1 (`Tr::level`, the first rules of `J::term`): `Vec::extend_with` counts `len + 1` in each lap in MIR, and the machine
   makes `len + n - 1` of it after the last.
+- What the machine has left of a count, in a register of 4 bytes, is written as the low bytes of the count in memory less MIR's counter (`Tr::rest`, `J::left`), and the cut says that the counter is below the count
+  where both sides show it: without that MIR's next test goes both ways.
+- Where the machine writes before a block of MIR reads what the write may have changed, the cut goes before the write (`before` in `tests/walk.rs`): both logs are empty there.
 - A count is no more than the address that goes up beside it, if both ways know so (the end of `J::facts`): this is what shows that MIR's overflow check of the count passes. LLVM dropped it because the count is at most a capacity.
 - Where three joins in a row each lose one value of a row of like places (an array that a loop fills, seen one element later each time), the whole row is dropped at once (`whole_row` in `tests/walk.rs`).
 - A function whose entry has changed begins its rounds anew, a dozen times at most (`again_of`).
