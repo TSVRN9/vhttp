@@ -77,8 +77,8 @@ What this does not say:
 - The acknowledgments and losses in a life's recovery history are not matched with the packets the life received. The history is the connection's
   own as of its last open state, or its last datagram that was no close (`recovered`, shell/recovered.rs), so none is made up beside the run; but that each acknowledgment in it is of a packet with an `Opened` act needs
   quic to say that a packet it dropped acknowledges nothing (`mm-rec-acts`; its `Ack` events do not name the marks of `conn_took_logged` yet). Two paths of a connection may have one address.
-- `Act::Lapsed` is in a run's lives where a timer's unit dropped a challenge (`pathed::lapses`); that its time had come (`lapse_ok`), and that no connection stays on the path it gave up (`left_stranded`), is not proved (`mm-path-act`).
-- `Act::Path` is in a run's lives where the connection does not follow its client, and the path table's reason is proved (`roads::roads_told`); that the reason is the RFC's by the acts (`path_ok`) is not (`mm-path-act`).
+- `Act::Lapsed` is in a run's lives where a timer's unit dropped a challenge (`pathed::lapses`); that no connection stays on a path that it gave up and cannot use (`left_stranded`), and that it goes back to the address validated last (`path_back`), is proved (`went_back_run`); that the wait's time had come (`lapse_ok`) is not proved (`mm-path-act`).
+- `Act::Path` is in a run's lives where the connection does not follow its client, and the path table's reason is proved (`roads::roads_told`); that the reason is the RFC's by the acts (`path_kept`) is not proved (`mm-path-act`), but for the act after a `Lapsed` (`path_back`).
 - The lives name some things by a choice among equals: which of two equal places of a draw, and the states inside the transmit unit that ended with the connection not open (`cl-exact`).
 
 ## Reading it

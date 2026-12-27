@@ -91,7 +91,7 @@ pub open spec fn hears_on(u: Unit, new: SpecServer, w: World, w2: World, c: Conn
 
 /// What of the facts the lemmas use.
 #[verifier::spinoff_prover]
-proof fn lemma_prove_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+pub proof fn lemma_prove_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
     ensures
@@ -109,7 +109,7 @@ proof fn lemma_prove_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_road_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
+pub proof fn lemma_road_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         road_facts(h, old, u, new, w, w2, fs),
     ensures
@@ -127,7 +127,7 @@ proof fn lemma_road_basics(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// The slot holds an address for each path.
-proof fn lemma_held_all(s: SpecServer, c: ConnId)
+pub proof fn lemma_held_all(s: SpecServer, c: ConnId)
     requires
         slots_on_paths(s),
         paths_kept(s),
@@ -237,7 +237,7 @@ proof fn lemma_still_log(b: Seq<Act>, g: Seq<Act>)
 
 /// Where the acts say the connection is, and the timer's.
 #[verifier::spinoff_prover]
-proof fn lemma_fed_paths(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
+pub proof fn lemma_fed_paths(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         hears_on(u, new, w, w2, c),
@@ -261,7 +261,7 @@ proof fn lemma_fed_paths(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 
 /// ... and the acts name it.
 #[verifier::spinoff_prover]
-proof fn lemma_fed_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
+pub proof fn lemma_fed_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         hears_on(u, new, w, w2, c),
@@ -411,7 +411,7 @@ proof fn lemma_proved_none(h: Seq<Ev>, k: SpecConn, m: Map<PathId, Addr>, i: Pat
 
 /// A life drops no packet that it opened.
 #[verifier::spinoff_prover]
-proof fn lemma_born_kept(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_kept_all(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         road_facts(h, old, u, new, w, w2, fs),
         w2.who.contains_key(c),
@@ -494,7 +494,7 @@ proof fn lemma_born_acts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     assert(h[n0] == new.hist[n0]) by {
         assert(h.take(new.hist.len() as int)[n0] == h[n0]);
     }
-    lemma_born_kept(h, old, u, new, w, w2, fs, c);
+    lemma_kept_all(h, old, u, new, w, w2, fs, c);
 }
 
 /// A slot that the unit made: as if its connection, to which nothing had happened, took the datagram.
@@ -579,7 +579,7 @@ pub open spec fn sends_of(old: SpecServer, u: Unit, new: SpecServer, w: World, w
 
 /// Each act that the transmit put in is one of its datagrams, or says nothing of a packet or a path.
 #[verifier::spinoff_prover]
-proof fn lemma_tx_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, f: Sends)
+pub proof fn lemma_tx_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, f: Sends)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         u is Transmit,

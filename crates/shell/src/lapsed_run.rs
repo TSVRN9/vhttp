@@ -1,6 +1,6 @@
 //! `Act::Lapsed` in the whole lives (`woven::whole_of`; RFC 9000 §8.2.4, §9.3.2; carryover mm-path-act): each address it names has a
-//! PATH_CHALLENGE out to it (`master::out_at`), and one that names the address the connection is on is followed by a `Path`, or the client
-//! had proved that address before (`lapse_on`). How long the server waited for the answer is not said here (`act_ok::lapse_left`).
+//! PATH_CHALLENGE out to it (`master::out_at`, `lapse_on`). Where the connection goes then is in `went_back_run`; how long the server waited
+//! for the answer is what `act_ok::act_left` asks (`waited_enough`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -52,17 +52,10 @@ pub open spec fn all_out(h: Seq<Ev>, a: Seq<Act>, of: ISet<Addr>) -> bool {
     forall|y: Addr| #[trigger] of.contains(y) ==> exists|d: Seq<u8>| #[trigger] waiting(h, a, d, y)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
-//# To protect the connection from failing due to such a spurious
-//# migration, an endpoint MUST revert to using the last validated peer
-//# address when validation of a new peer address fails.
-/// If act `n` of `f` gives up waits: each was out, and the connection leaves the address it is on at once, or the client had proved it.
+/// If act `n` of `f` gives up waits, each was out.
 #[verifier::opaque]
 pub open spec fn lapse_on(h: Seq<Ev>, f: Seq<Act>, n: int) -> bool {
-    f[n] matches Act::Lapsed { of } ==> {
-        &&& all_out(h, f.take(n), of)
-        &&& of.contains(on_path(h, f.take(n))) ==> (n + 1 < f.len() && f[n + 1] is Path) || proven(h, f.take(n), on_path(h, f.take(n)))
-    }
+    f[n] matches Act::Lapsed { of } ==> all_out(h, f.take(n), of)
 }
 
 #[verifier::opaque]
@@ -87,9 +80,6 @@ proof fn lemma_lapsed_more(h: Seq<Ev>, b: Seq<Act>, g: Seq<Act>)
             assert(g.take(b.len() as int) == b);
             assert(g[n] == b[n]);
             assert(g.take(n) =~= b.take(n));
-            if n + 1 < b.len() {
-                assert(g[n + 1] == b[n + 1]);
-            }
         }
     }
 }
@@ -105,44 +95,8 @@ proof fn lemma_lapse_none(h: Seq<Ev>, f: Seq<Act>, n: int)
     reveal(all_out);
 }
 
-// =====================================================================================================================
-// The timer
-// =====================================================================================================================
-
-/// The Handshake packet that validated a path is among the acts of the whole life.
-#[verifier::spinoff_prover]
-proof fn lemma_hs_proven(h: Seq<Ev>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, r: PathId, n: int)
-    requires
-        w.who.contains_key(c),
-        0 <= w.who[c] < w.ls.len(),
-        amps_told(h, s, w),
-        wholes(w.ls, fs),
-        0 <= n < tr(s.slots[c].q.h3s.conn.paths.paths, r).len(),
-        tr(s.slots[c].q.h3s.conn.paths.paths, r)[n] is Validated,
-    ensures
-        proven(h, fs[w.who[c]], s.slots[c].addrs[r]),
-{
-    let j = w.who[c];
-    let (a, f, k, m) = (w.ls[j].acts, fs[j], s.slots[c].q.h3s.conn, s.slots[c].addrs);
-    let t = tr(k.paths.paths, r);
-    assert(strip(f) == strip(a)) by {
-        reveal(wholes);
-    }
-    assert(ev_at(h, a, k.rx_log, r, t[n], m) && forall|i: int| 0 <= i < k.rx_log.len() ==> rx_at(h, a, #[trigger] k.rx_log[i], m)) by {
-        reveal(amps_told);
-        assert(slot_amp(h, s, w, c));
-        reveal(amp_told);
-    }
-    let i = choose|i: int| 0 <= i < k.rx_log.len() && #[trigger] hs_on(k.rx_log[i], r);
-    assert(rx_at(h, a, k.rx_log[i], m));
-    let e = choose|e: int| 0 <= e < a.len() && is_hs_from(h, #[trigger] a[e], m[r]);
-    let z = lemma_place(f, a, e);
-    assert(blank(f[z]) == blank(a[e]));
-    assert(proves_at(h, f, z, m[r]));
-}
-
 /// The timer's step is the slot's whose wait it gave up.
-proof fn lemma_timer_of(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q: PathId) -> (ev: Seq<AppEvent>)
+pub proof fn lemma_timer_of(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q: PathId) -> (ev: Seq<AppEvent>)
     requires
         unit_ok(old, u, new),
         u is Timer,
@@ -165,6 +119,10 @@ proof fn lemma_timer_of(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q:
     ev
 }
 
+// =====================================================================================================================
+// The timer
+// =====================================================================================================================
+
 /// The waits given up were out.
 #[verifier::spinoff_prover]
 proof fn lemma_lapse_out(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>)
@@ -185,51 +143,13 @@ proof fn lemma_lapse_out(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     reveal(all_out);
 }
 
-/// The connection stays where it gave up a wait: the client is there.
-#[verifier::spinoff_prover]
-proof fn lemma_lapse_stays(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
-    requires
-        unit_ok(old, u, new),
-        old.slots.contains_key(c) && new.slots.contains_key(c),
-        w.who.contains_key(c),
-        0 <= w.who[c] < w.ls.len(),
-        amps_told(h, old, w),
-        wholes(w.ls, fs),
-        conn_waited(h, old.slots[c].q.h3s.conn, old.slots[c].addrs, fs[w.who[c]]),
-        addrs_apart(old.slots[c].addrs),
-        trs_lawful(old.slots[c].q.h3s.conn),
-        old.slots[c].q.h3s.conn.now <= u->Timer_now,
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        on_road(old, new, c),
-        lapses(old, u, new, c).contains(road(old, c)),
-        road(new, c) == road(old, c),
-        new.slots[c].q.h3s.conn.paths.paths.has(road_id(new.slots[c].q)),
-    ensures
-        proven(h, fs[w.who[c]], road(old, c)),
-{
-    let (a, b, m) = (old.slots[c].q, new.slots[c].q, old.slots[c].addrs);
-    let r = road_id(a);
-    let q = choose|q: PathId| #[trigger] unwaited(old, new, c, q) && m[q] == road(old, c);
-    assert(q == r);
-    let ev = lemma_timer_of(old, u, new, c, q);
-    assert(road_id(b) == r);
-    let n = lemma_stayed_proved(a, u->Timer_now, u->Timer_rnd.conn, b, ev);
-    let t = tr(a.h3s.conn.paths.paths, r);
-    if t[n] is Answered {
-        assert(has_answer(t));
-        reveal(conn_waited);
-    } else {
-        lemma_hs_proven(h, old, w, fs, c, r, n);
-    }
-}
-
 // =====================================================================================================================
 // One unit
 // =====================================================================================================================
 
 /// Acts woven into a life that the unit's timer gave up no wait of.
 #[verifier::spinoff_prover]
-proof fn lemma_unlapsed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+pub proof fn lemma_unlapsed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
     requires
         unit_at(h, old, u, new, w, w2),
         0 <= j < w2.ls.len(),
@@ -239,7 +159,7 @@ proof fn lemma_unlapsed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
             let b = if j < w.ls.len() { fs[j] } else { Seq::empty() };
             let g = whole_next(old, u, new, w, w2, fs)[j];
             &&& b.is_prefix_of(g)
-            &&& forall|n: int| b.len() <= n < g.len() ==> !((#[trigger] g[n]) is Lapsed)
+            &&& forall|n: int| b.len() <= n < g.len() ==> !((#[trigger] g[n]) is Lapsed) && !(g[n] is Path)
         }),
 {
     let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
@@ -268,7 +188,7 @@ proof fn lemma_unlapsed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         lemma_on_put_all(b, xs, q);
     }
     reveal(goes_on);
-    assert forall|n: int| b.len() <= n < g.len() implies !((#[trigger] g[n]) is Lapsed) by {
+    assert forall|n: int| b.len() <= n < g.len() implies !((#[trigger] g[n]) is Lapsed) && !(g[n] is Path) by {
         assert(q(g[n]));
     }
 }
@@ -387,16 +307,6 @@ proof fn lemma_lapse_unit(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
         }
         assert(g.take(b.len() as int) == b);
         lemma_lapse_out(h, old, u, new, c, b);
-        if of.contains(road(old, c)) && road(new, c) == road(old, c) {
-            assert(new.slots[c].q.h3s.conn.paths.paths.has(road_id(new.slots[c].q))) by {
-                reveal(wait_facts);
-                reveal(crate::slot_paths::slots_on_paths);
-                assert(crate::slot_paths::slot_on_paths(new.slots[c]));
-                quic::api_spec::conn_paths::lemma_conn_paths(new.slots[c].q.h3s.conn);
-                assert(new.slots[c].addrs.dom().contains(road_id(new.slots[c].q)));
-            }
-            lemma_lapse_stays(h, old, u, new, w, fs, c);
-        }
     }
     reveal(lapse_on);
 }
@@ -553,12 +463,6 @@ pub open spec fn waited_enough(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     (exists|d: Seq<u8>| #[trigger] waiting(h, a, d, y)) ==> lapse_ok(h, cfg, l, a, y)
 }
 
-/// A connection stays at an address that the client had proved, though its path is too small for a QUIC packet.
-#[verifier::opaque]
-pub open spec fn stays_small(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    left_stranded(h, a) && proven(h, a, on_path(h, a))
-}
-
 pub proof fn lemma_all_lapse(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         all_lapsed(h, l.acts),
@@ -580,35 +484,6 @@ pub proof fn lemma_all_lapse(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert(waited_enough(h, cfg, l, l.acts.take(n), y));
     }
     reveal(all_lapse);
-}
-
-/// No act but a `Path` comes where a connection is left stranded, but for a path too small.
-#[verifier::spinoff_prover]
-pub proof fn lemma_not_stranded(h: Seq<Ev>, f: Seq<Act>, n: int)
-    requires
-        all_lapsed(h, f),
-        0 < n < f.len(),
-        !(f[n] is Path),
-        !stays_small(h, f.take(n)),
-    ensures
-        !left_stranded(h, f.take(n)),
-{
-    let a = f.take(n);
-    if left_stranded(h, a) {
-        reveal(left_stranded);
-        reveal(on_path);
-        assert(a.drop_last() =~= f.take(n - 1));
-        assert(a.last() == f[n - 1]);
-        assert(on_path(h, a) == on_path(h, f.take(n - 1)));
-        assert(proven(h, f.take(n - 1), on_path(h, a))) by {
-            reveal(all_lapsed);
-            assert(lapse_on(h, f, n - 1));
-            reveal(lapse_on);
-        }
-        assert(f.take(n - 1).is_prefix_of(a));
-        lemma_proven_more(h, f.take(n - 1), a, on_path(h, a));
-        reveal(stays_small);
-    }
 }
 
 } // verus!

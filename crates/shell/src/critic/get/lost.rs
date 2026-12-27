@@ -580,23 +580,6 @@ proof fn lemma_tail_valid(r: Run, n: nat)
     assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
 }
 
-proof fn lemma_tail_unchallenged(r: Run, n: nat)
-    requires
-        tail(r, n),
-    ensures
-        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(hist(r), upto(r, n), i, x, b),
-{
-    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] challenged(hist(r), upto(r, n), i, x, b) by {
-        if i < 16 {
-            lemma_each(i);
-        }
-        assert(upto(r, n)[i] == act(r, i));
-        lemma_of_two(0, x, o_hello(r), o_flight(r));
-        lemma_of_one(0, x, o_done(r));
-        lemma_of_one(0, x, o_resp(r));
-    }
-}
-
 proof fn lemma_tail_path(r: Run, n: nat)
     requires
         tail(r, n),

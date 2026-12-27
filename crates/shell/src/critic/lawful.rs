@@ -514,16 +514,6 @@ pub proof fn lemma_left_unanswered_rejects(h: Seq<Ev>, a: Seq<Act>, n: int, i: i
     assert(moves_off(h, b, m, x));
 }
 
-/// The clock moves no connection.
-pub proof fn lemma_clock_moves_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
-    requires
-        a.len() > 0,
-    ensures
-        current_path(h, cfg, l, a.push(Act::Tick { at })) == current_path(h, cfg, l, a),
-{
-    assert(a.push(Act::Tick { at }).drop_last() =~= a);
-}
-
 /// The breach: the new address did not answer in time, and the connection does something else, `y`, than leave it, say send there.
 pub proof fn lemma_stays_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act)
     requires

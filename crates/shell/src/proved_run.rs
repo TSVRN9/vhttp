@@ -506,7 +506,7 @@ pub open spec fn prove_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
 
 /// The timer's own unit, or one that left the connection as it was.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         u is Timer,
