@@ -619,7 +619,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
 
 /// One unit, of a slot that it left open.
 #[verifier::spinoff_prover]
-proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, m: int)
+pub proof fn lemma_road_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, m: int)
     requires
         unit_at(h, old, u, new, w, w2),
         acts_as(w2, acts_next(old, u, new, w)),

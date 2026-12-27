@@ -280,7 +280,7 @@ pub proof fn lemma_fed_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
 
 /// Such a unit has all that `proved_step` asks.
 #[verifier::spinoff_prover]
-proof fn lemma_fed_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
+pub proof fn lemma_fed_whole(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, f: Fed)
     requires
         prove_facts(h, old, u, new, w, w2, fs),
         hears_on(u, new, w, w2, c),

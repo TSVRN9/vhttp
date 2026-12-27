@@ -102,6 +102,49 @@ pub proof fn lemma_still(h: Seq<Ev>, a: Seq<Act>, n: int)
     }
 }
 
+/// The act that `followed` puts in: right after the last packet, the only one of its kind, and the acts before it have the connection elsewhere.
+#[verifier::spinoff_prover]
+pub proof fn lemma_followed_off(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, m: int)
+    requires
+        0 < n <= a.len(),
+        unsaid(a, n),
+        on_path(h, a.take(n)) == from,
+        n <= m < followed(h, a, n, from, to).len(),
+        followed(h, a, n, from, to)[m] is Path,
+    ensures
+        ({
+            let g = followed(h, a, n, from, to);
+            &&& n < m && g[m] == (Act::Path { to }) && g[m - 1] is Opened
+            &&& on_path(h, g.take(m)) != to
+            &&& forall|i: int| n <= i < g.len() && i != m ==> !is_silent(#[trigger] g[i])
+            &&& forall|i: int| m <= i < g.len() ==> !((#[trigger] g[i]) is Opened)
+        }),
+{
+    reveal(followed);
+    let g = followed(h, a, n, from, to);
+    let k = last_opened(a, n);
+    lemma_last_opened(a, n);
+    if g == a {
+        assert(!is_silent(a[m]));
+        return;
+    }
+    let y = Act::Path { to };
+    assert(g[k] == y);
+    assert forall|i: int| n <= i < g.len() && i != k implies !is_silent(#[trigger] g[i]) && (i > k ==> !(g[i] is Opened)) by {
+        if i < k {
+            assert(g[i] == a[i]);
+        } else {
+            assert(g[i] == a[i - 1]);
+        }
+    }
+    assert(m == k);
+    assert(g[k - 1] == a[k - 1]);
+    assert(g.take(k) =~= a.take(k));
+    lemma_went_is(h, a, n);
+    assert forall|i: int| k <= i < a.len() implies !is_silent(#[trigger] a[i]) && !(a[i] is Opened) by {}
+    lemma_still(h, a, k);
+}
+
 /// `Act::Path`, with no packet opened after it, says where it is.
 proof fn lemma_turned_to(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     requires
@@ -182,7 +225,7 @@ pub proof fn lemma_begun_on(h: Seq<Ev>, a: Seq<Act>, x: Addr)
 }
 
 /// `pathed` reads of the history only where the packets came from.
-proof fn lemma_pathed_hist(g: Seq<Ev>, h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+pub proof fn lemma_pathed_hist(g: Seq<Ev>, h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
     requires
         forall|i: int| 0 <= i < a.len() && n <= i && (#[trigger] a[i]) is Opened ==> ev_peer(g[a[i]->Opened_at]) == ev_peer(h[a[i]->Opened_at]),
     ensures
@@ -576,7 +619,7 @@ pub proof fn lemma_plains_none(a: Seq<Act>, n: int)
 }
 
 /// The unit's datagram is the same in the history so far.
-proof fn lemma_same_peer(h: Seq<Ev>, g: Seq<Ev>, at: int)
+pub proof fn lemma_same_peer(h: Seq<Ev>, g: Seq<Ev>, at: int)
     requires
         g.is_prefix_of(h),
         0 <= at < g.len(),

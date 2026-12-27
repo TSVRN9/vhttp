@@ -38,7 +38,7 @@ verus! {
 /// Act `n` of the unit `f` says that the connection is at `to`, where it was before the packet that act `n - 1` opened from `x`; the slot's path
 /// to `x` is `p`.
 #[verifier::opaque]
-pub open spec fn held_back(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId) -> bool {
+pub open spec fn kept_off(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId) -> bool {
     &&& fed_more(h, f) && conn_proved(h, f.x, f.m, f.b) && conn_proved(h, f.y, f.m2, f.g)
     &&& 0 < f.b.len() < n < f.g.len() && f.g[n] == (Act::Path { to }) && f.g[n - 1] is Opened
     &&& so_far(f.g, f.g.take(n))
@@ -51,12 +51,12 @@ pub open spec fn held_back(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: Pat
 #[verifier::spinoff_prover]
 proof fn lemma_was_off(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
     requires
-        held_back(h, f, n, x, to, p),
+        kept_off(h, f, n, x, to, p),
     ensures
         on_path(h, f.b) != x,
         ev_peer(h[f.g[n - 1]->Opened_at]) == x && f.g[n - 1]->Opened_p.kind is OneRtt,
 {
-    reveal(held_back);
+    reveal(kept_off);
     let (b, g, lo) = (f.b, f.g, f.b.len() as int);
     lemma_basics(h, f);
     assert(g.take(lo) =~= b);
@@ -79,14 +79,14 @@ proof fn lemma_was_off(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
 #[verifier::spinoff_prover]
 proof fn lemma_uncarried(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
     requires
-        held_back(h, f, n, x, to, p),
+        kept_off(h, f, n, x, to, p),
         val(f.y, p).mtu_failed,
     ensures
         !carried_sure(h, f.g.take(n), x),
 {
     hide(sure_out);
     lemma_was_off(h, f, n, x, to, p);
-    reveal(held_back);
+    reveal(kept_off);
     lemma_basics(h, f);
     let (g, c) = (f.g, f.g.take(n));
     assert(no_drop(g)) by {
@@ -161,7 +161,7 @@ proof fn lemma_carried_path(h: Seq<Ev>, f: Fed, x: Addr, p: PathId, z: int)
 #[verifier::spinoff_prover]
 pub proof fn lemma_small_here(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: PathId)
     requires
-        held_back(h, f, n, x, to, p),
+        kept_off(h, f, n, x, to, p),
         val(f.y, p).mtu_failed,
     ensures
         too_small(h, f.g.take(n), x),
@@ -170,7 +170,7 @@ pub proof fn lemma_small_here(h: Seq<Ev>, f: Fed, n: int, x: Addr, to: Addr, p: 
     hide(small_at);
     hide(carried_sure);
     lemma_uncarried(h, f, n, x, to, p);
-    reveal(held_back);
+    reveal(kept_off);
     let (g, c) = (f.g, f.g.take(n));
     assert(exists|i: int| #[trigger] small_at(h, g, i, x)) by {
         reveal(small_told);

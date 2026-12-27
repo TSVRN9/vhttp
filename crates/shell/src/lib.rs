@@ -383,6 +383,8 @@ pub mod opened_from;
 pub mod no_id;
 #[cfg(verus_keep_ghost)]
 pub mod stayed;
+#[cfg(verus_keep_ghost)]
+pub mod stayed_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod room_told;
