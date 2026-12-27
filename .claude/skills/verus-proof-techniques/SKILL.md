@@ -515,3 +515,5 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+105. **A loop that writes block after block: its `forall` over what is written, opaque, with a push lemma.** `db_disk::log::Log::lay` (seven `hide`s, all needed: without them 15M to 19M) 7.39M to 5.62M with `laid` and
+    `lemma_laid`; a lemma for the flush after the loop had gained 0.07M. A parser's `complete` over four constraint forms, `TabCon::complete`, 9.10M to under 5.5M with one lemma a form (seed 0).
