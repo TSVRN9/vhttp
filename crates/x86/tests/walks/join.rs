@@ -1378,8 +1378,10 @@ pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: 
         return format!("the registers are not the arguments: {} | {regs}", l.args.iter().map(of).collect::<Vec<_>>().join(", "));
     }
     if !x86::ef_left_x::comes_back_x(Ghost::assume_new(), u, &y.c0, c1, y.k, x86::ef_seg_leaf::need_x(y.r), Ghost::assume_new()) { return "the cut after the return".into(); }
-    if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &h.facts, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) {
-        let e = missed(&y.c0, &a, &h.facts, &h.m, &h.st, &vec![]);
+    // as the walk asks: with what the area lent tells
+    let fs = x86::ef_lent::off_lent(Ghost::assume_new(), Ghost::assume_new(), u, &mut a, h.facts.clone(), &h.m.log);
+    if !x86::ef_arrive::joins_x(Ghost::assume_new(), u, &y.c0, &bs, &mut a, &fs, Ghost::assume_new(), &h.m, &h.st, &ids, &ps) {
+        let e = missed(&y.c0, &a, &fs, &h.m, &h.st, &vec![]);
         if e.is_none() && !x86::ef_logs::logs_same(&mut a, &h.facts, &h.m.log, &h.st.log, x86::ef_arrive::but_x(u)) { return format!("the writes: {} | {}", wrote(&a, &h.m.log), wrote(&a, &h.st.log)); }
         if e.is_none() { return format!("the writes before: {} | {}", y.c0.m.log.len(), h.m.log.len()); }
         return format!("the cut before it: {e:?}");
@@ -1389,7 +1391,15 @@ pub fn missed_leaf(c: &ctmir::sem_eff_xt::Cx, us: &[Fun], y: &Lc, c2: &Stop, h: 
     let n = if cs.is_empty() { 0 } else { 8 };
     if !x86::ef_seg_leaf::place_x(c, &l.d, n) { return "the place of the result".into(); }
     if l.k.is_none() { return "it does not return".into(); }
-    if x86::ef_dest_x::lands_x(Ghost::assume_new(), u, c1, c2, &y.y.d1, &cs, n, l.k.unwrap(), &y.y.bs, &y.y.ids, &y.y.ps).is_none() { return "the cut that follows".into(); }
+    if x86::ef_dest_x::lands_x(Ghost::assume_new(), u, c1, c2, &y.y.d1, &cs, n, l.k.unwrap(), &y.y.bs, &y.y.ids, &y.y.ps).is_none() {
+        // which part of it
+        if std::env::var("MERGE").is_ok() {
+            let mut a = Arena { ns: c1.a.ns.clone() };
+            let to = x86::ef_put::put(&mut a, x86::ef_end::st_copy(&c1.st), &y.y.d1, &cs, n).and_then(|s| x86::ef_term::jump(s, l.k.unwrap()));
+            eprintln!("  THEN {:?}", to.map(|to| missed(c2, &a, &c1.facts, &c1.m, &to, &c1.cans)));
+        }
+        return "the cut that follows".into();
+    }
     "nothing".into()
 }
 

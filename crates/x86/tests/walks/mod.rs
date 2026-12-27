@@ -1631,6 +1631,8 @@ pub fn after_leaf(r: Rou, k: u64, tail: bool, c0: Stop, d1: SPl, block: Option<u
     let news = matches!(r, Rou::Alloc | Rou::Zeroed { .. });
     let again = || -> Vec<Rd> { c0.cans.iter().map(|e| match r {
         _ if news => Rd { t: e.t, n: e.n, w: e.w.filter(|w| w.n as u64 <= e.h), h: e.h },
+        // (and what was in it nobody reads again)
+        Rou::Dealloc | Rou::Free { .. } if x86::tv_ret::x_off(&c0.a, e.t, c0.m.g[7]).is_some_and(|d| d < 1 << 40) => Rd { t: e.t, n: e.n, w: None, h: 0 },
         Rou::Dealloc | Rou::Free { .. } | Rou::Exit => Rd { t: e.t, n: e.n, w: e.w, h: 0 },
         _ => Rd { t: e.t, n: e.n, w: None, h: 0 },
     }).collect() };

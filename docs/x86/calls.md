@@ -354,6 +354,7 @@ named by its halves in the join.
 - An array of MIR's gets the place in the frame where the machine has at least half of the bytes that MIR knows, no byte under another name, and never one where a register of the caller's is kept (`arrays`, `kept` in `tests/walks/mod.rs`).
 - Where MIR has copied a local that others see into one of its own, word by word, the cut says of the first's place what is in it, by the second's words (`doubled`): the machine never made the copy, and reads the first at an index.
 - Two ways have one cut only if the same locals of MIR's have places in both (`alike` in `tests/walk.rs`): one that was never written on a way has none there.
+- After a block is given back the cut says nothing of what was in it (`after_leaf`): before, it knew that its caller's area is elsewhere because the block was alive.
 - A cut may be made at an earlier node of the same way than the one that asked for it, but at none that knows more (`sooner`).
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
