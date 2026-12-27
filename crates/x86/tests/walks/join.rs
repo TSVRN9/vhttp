@@ -5,7 +5,7 @@ use x86::tv_term::{bin_c, known, low};
 
 /// The two sides, with the facts and the places that may be read of each, and the terms of the join. `ps[k]`: what variable `V_CUT + k` is on the one side and on the other.
 /// `nums`: the arguments that one side knows as a number. `held`: the bytes that are in memory at places that have names. `plain`: the variables by what the facts of each side make of the two terms.
-struct J<'a> { short: BTreeMap<(usize, usize), usize>, asked: &'static [u64], bounds: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, words: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
+struct J<'a> { short: BTreeMap<(usize, usize), usize>, asked: &'static [u64], bounds: &'static [u64], a: [Arena; 2], f: [&'a Vec<Fact>; 2], ids: [Vec<usize>; 2], out: Arena, to: BTreeMap<(usize, usize), usize>, ps: Vec<(usize, usize)>, all: Vec<(usize, usize)>, words: Vec<(usize, usize)>, fours: Vec<(usize, usize)>, plain: BTreeMap<(usize, usize), usize>, held: [Vec<usize>; 2], busy: Vec<(usize, usize)>, open: Vec<(usize, usize)>, told: Vec<(usize, usize)>, nums: Vec<usize> }
 
 /// A comparison, or whether one does not hold.
 fn bit(a: &Arena, t: usize) -> bool { matches!(a.ns[t], Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)) }
@@ -427,8 +427,14 @@ impl J<'_> {
     fn left(&mut self, o: usize, n: usize) -> Option<usize> {
         let fixed = |a: &Arena, t: usize| matches!(a.ns[t], Node::Const(_));
         if fixed(&self.a[0], o) && fixed(&self.a[1], n) { return None; }
+        // (in a register of 4 bytes the difference is cut to these)
+        let half = |a: &Arena, t: usize| match a.ns[t] { Node::Low(4, x) => (x, true), _ => (t, false) };
+        let whole = (o, n);
+        let ((o, h0), (n, h1)) = (half(&self.a[0], o), half(&self.a[1], n));
         if ![(0, o), (1, n)].iter().any(|(s, t)| matches!(self.a[*s].ns[*t], Node::Bin(Op::Add | Op::Sub, ..))) { return None; }
-        let ws: Vec<_> = self.words.iter().copied().filter(|w| *w != (o, n) && !self.busy.contains(w)).collect();
+        // (the count may be in memory only)
+        let mut ws: Vec<_> = self.words.iter().copied().filter(|w| *w != whole && !self.busy.contains(w)).collect();
+        if h0 || h1 { for w in self.fours.iter().chain(&self.told) { if *w != whole && !self.busy.contains(w) && !ws.contains(w) { ws.push(*w); } } }
         // not one number on both sides: that is no counter
         let mut sum = |s: usize, t: usize| x86::tv_mx::simp(&mut self.a[s], self.f[s], t, 16);
         let ws: Vec<_> = ws.into_iter().map(|w| (w, [sum(0, w.0), sum(1, w.1)])).collect();
@@ -446,7 +452,8 @@ impl J<'_> {
                 if c.min(c.wrapping_neg()) > 1 || less(1) != Some(c) { continue; }
                 let (u, w) = (self.term(x.0, x.1), self.term(y.0, y.1));
                 let r = x86::tv_term::bin(&mut self.out, Op::Sub, u, w, 8);
-                return Some(bin_c(&mut self.out, Op::Add, r, c, 8));
+                let r = bin_c(&mut self.out, Op::Add, r, c, 8);
+                return Some(if h0 || h1 { low(&mut self.out, 4, r) } else { r });
             }
         }
         None
@@ -949,6 +956,7 @@ impl J<'_> {
         }
         // the machine counts down where MIR counts up: what is left is the bound less the counter, and is not 0
         let down: Vec<(usize, usize, u64)> = self.to.values().filter_map(|&t| {
+            let t = match self.out.ns[t] { Node::Low(4, x) => x, _ => t };
             let (t, c) = match self.out.ns[t] { Node::Bin(Op::Add, x, c) => match self.out.ns[c] { Node::Const(c) => (x, c), _ => (t, 0) }, _ => (t, 0) };
             match self.out.ns[t] { Node::Bin(Op::Sub, b, x) if matches!(self.out.ns[x], Node::Var(k) if k >= V_CUT) => Some((b, x, c)), _ => None }
         }).collect::<std::collections::BTreeSet<_>>().into_iter().take(8).collect();
@@ -1233,10 +1241,10 @@ fn deep(a: &Arena, t: usize) -> u8 {
     choice(a, t) as u8
 }
 
-/// Those that MIR has as numbers of eight bytes.
-fn words(st: [&SSt; 2]) -> Vec<(usize, usize)> {
+/// Those that MIR has as numbers of `size` bytes.
+fn words(st: [&SSt; 2], size: u64) -> Vec<(usize, usize)> {
     let mut v = vec![];
-    for (o, q) in st[0].obs.iter().zip(&st[1].obs) { for (c, d) in o.cs.iter().zip(&q.cs) { if let (8, 8, CK::Int(x), CK::Int(y)) = (c.n, d.n, c.k, d.k) { v.push((x, y)); } } }
+    for (o, q) in st[0].obs.iter().zip(&st[1].obs) { for (c, d) in o.cs.iter().zip(&q.cs) { if let (CK::Int(x), CK::Int(y)) = (c.k, d.k) { if (c.n as u64, d.n as u64) == (size, size) { v.push((x, y)); } } } }
     v
 }
 
@@ -1267,7 +1275,7 @@ fn start<'a>(f0: usize, a: [&Arena; 2], f: [&'a Vec<Fact>; 2], m: [&MS; 2], st: 
     let ids: [Vec<usize>; 2] = ids;
     let nums = (V_GPR..V_GPR + 16).filter(|&k| (0..2).any(|s| { let r = x86::tv_term::range(&a[s], f[s], ids[s][k]); r.0 == r.1 })).collect();
     let all = pairs(m, st).into_iter().map(|w| if w.0 == w.1 { w } else { (plain_num(&mut a[0], f[0], w.0), plain_num(&mut a[1], f[1], w.1)) }).collect();
-    J { short: BTreeMap::new(), a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, words: words(st), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), bounds: BOUNDS.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
+    J { short: BTreeMap::new(), a, f, ids, out: Arena { ns: vec![] }, to: BTreeMap::new(), ps: vec![], all, words: words(st, 8), fours: words(st, 4), plain: BTreeMap::new(), asked: ASKED.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), bounds: BOUNDS.get().and_then(|v| v.get(f0)).map_or(&[], |v| v.as_slice()), held: [vec![], vec![]], busy: vec![], open: vec![], told: vec![], nums }
 }
 
 /// Whether two terms are made alike of pairs that there are; `true` if of one that memory tells or that is fixed: an address counted from there.

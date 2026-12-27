@@ -19,7 +19,7 @@ pub const NEST: u8 = 4;
 /// The two terms have one value where the facts hold.
 pub open spec fn same(ns: Seq<Node>, fs: Seq<Fact>, x: usize, y: usize) -> bool { forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> val(ns, q, x) == val(ns, q, y) }
 
-/// The first comparison that `x` or `y` is made of and the facts do not know; without any, the first lowest bit of a word (`v & 1`), which a mask is made of.
+/// The first comparison that `x` or `y` is made of and the facts do not know, but before it one with a number, of a term that the facts bound already: the case may leave that one value. Without any, the first lowest bit of a word (`v & 1`), which a mask is made of.
 fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
     requires a.wf(), a.has(x), a.has(y), facts_in(a.ns@, fs@),
     ensures r matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
@@ -36,10 +36,12 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
     }
     let mut best: Option<usize> = None;
     let mut low: Option<usize> = None;
+    let mut near: Option<usize> = None;
     let mut i = n;
     while i > 0
         invariant a.wf(), i <= n, n <= a.ns@.len(), on@.len() == n, facts_in(a.ns@, fs@), best matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
             low matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
+            near matches Some(c) ==> a.has(c) && forall|q: Rho| #[trigger] val(a.ns@, q, c) <= 1,
         decreases i,
     {
         i -= 1;
@@ -49,14 +51,33 @@ fn open_cmp(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: Option<usize>)
             Node::Bin(_, u, w) => {
                 on.set(u, true);
                 on.set(w, true);
-                if cmp_node(a, i) { if known(a, fs, i).is_none() { best = Some(i); } }
+                if cmp_node(a, i) { if known(a, fs, i).is_none() { best = Some(i); if as_const(a, w).is_some() && bounded(a, fs, u) { near = Some(i); } } }
                 else if best.is_none() && is_bit(a, i) && known(a, fs, i).is_none() { low = Some(i); }
             },
             Node::Low(_, u) => { on.set(u, true); },
             _ => {},
         }
     }
-    if best.is_some() { best } else { low }
+    if near.is_some() { near } else if best.is_some() { best } else { low }
+}
+
+/// The facts say of the term itself how large it is.
+fn bounded(a: &Arena, fs: &Vec<Fact>, t: usize) -> bool
+    requires a.wf(), facts_in(a.ns@, fs@),
+{
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@),
+        decreases fs.len() - i,
+    {
+        proof { assert(a.has(fs@[i as int].t)); }
+        if let Node::Bin(Op::Lt, x, y) = a.ns[fs[i].t] {
+            proof { assert(node_ok(a.ns@[fs@[i as int].t as int], fs@[i as int].t as int)); }
+            if x == t && as_const(a, y).is_some() { return true; }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Is `i` the lowest bit of something?

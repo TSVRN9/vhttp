@@ -665,6 +665,18 @@ fn small(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
 /// What an address is the sum of, in one order, and a constant.
 fn place(a: &Arena, t: usize) -> (Vec<usize>, u64) { let (mut v, c) = join::flat(a, t); v.sort(); (v, c) }
 
+/// A counter by which the cut has what is left of a count is below it, where that is so: MIR will ask, and the machine has asked of what is left.
+fn below(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
+    for (u, n) in t.left.clone() {
+        let mut a = Arena { ns: h.a.ns.clone() };
+        let q = x86::tv_term::bin(&mut a, Op::Lt, u, n, 8);
+        if !trial::is(&mut a, &h.facts, q, 1) { continue; }
+        let (u, n) = (t.term(u), t.term(n));
+        let f = x86::tv_term::bin(&mut t.b, Op::Lt, u, n, 8);
+        if !matches!(t.b.ns[f], Node::Const(_)) && !facts.iter().any(|g| g.t == f) { facts.push(Fact { t: f, v: 1 }); }
+    }
+}
+
 /// Two words read one across the other, as where a value goes from place to place by its tag and by the rest of it: each byte that they share. By names of their own nothing tells it.
 fn across(h: &x86::ef_walk::Hit, t: &mut Tr, facts: &mut Vec<Fact>) {
     let vs: Vec<(Vec<usize>, u64, u8, usize)> = t.to.iter().filter(|(x, y)| **x < h.a.ns.len() && matches!(t.b.ns[**y], Node::Var(k) if k >= V_CUT)).filter_map(|(x, y)| {
@@ -871,7 +883,7 @@ pub fn needs(us: &mut [Fun], to: &[Vec<usize>]) {
 
 /// Terms of one arena in another without memory: what reads memory, or is a variable of the piece, becomes a new variable. `part`: what the facts make of a term, for the terms to be
 /// named (0 bytes) and the low bytes of those; terms of one value get one variable.
-struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, same: BTreeMap<usize, usize>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)>, over: BTreeMap<usize, (u64, usize)> }
+struct Tr<'a> { a: &'a Arena, all: std::collections::BTreeSet<usize>, a2: Arena, fs: &'a Vec<Fact>, part: BTreeMap<usize, (u8, usize)>, plus: BTreeMap<usize, (u8, usize, u64)>, both: BTreeMap<usize, (usize, usize)>, same: BTreeMap<usize, usize>, mem: Option<&'a Vec<Wr>>, b: Arena, to: BTreeMap<usize, usize>, nv: usize, wide: BTreeMap<usize, (u8, usize)>, over: BTreeMap<usize, (u64, usize)>, left: Vec<(usize, usize)> }
 
 /// The low `n` bytes of `x`, if the facts fix them: of a choice by a condition, that both cases are the one constant, too.
 pub fn lows(a: &mut Arena, fs: &Vec<Fact>, n: u8, x: usize) -> Option<u64> {
@@ -904,10 +916,13 @@ fn consts(a: &Arena, fs: &Vec<Fact>, t: usize, d: usize) -> std::collections::BT
     }
 }
 
-/// `x ^ (m & y)` with a mask `m` of a condition.
+/// `x ^ (m & y)` or `x | m` with a mask `m` of a condition.
 pub fn choice(a: &Arena, t: usize) -> bool {
     let mask = |t: usize| matches!(a.ns[t], Node::Bin(Op::Sub, z, _) if matches!(a.ns[z], Node::Const(0)));
+    // all of the bits or none of them
+    let whole = |t: usize| mask(t) || matches!(a.ns[t], Node::Bin(Op::Add, b, c) if matches!(a.ns[c], Node::Const(u64::MAX)) && matches!(a.ns[b], Node::Bin(Op::Lt | Op::Slt | Op::Eq, ..)));
     matches!(a.ns[t], Node::Bin(Op::Xor, x, y) if [x, y].iter().any(|t| matches!(a.ns[*t], Node::Bin(Op::And, u, w) if mask(u) || mask(w))))
+        || matches!(a.ns[t], Node::Bin(Op::Or, x, y) if whole(x) || whole(y))
 }
 
 /// Whether `t` is a multiple of a sum or of a difference, or such a one and a base.
@@ -1001,7 +1016,7 @@ impl Tr<'_> {
         let all = ts.iter().map(|t| bare(*t)).collect();
         let mut b = Arena { ns: vec![] };
         let to = firm.into_iter().map(|(t, c)| (t, konst(&mut b, c))).collect();
-        Tr { a, all, a2, fs, part, plus, both, same, mem: None, b, to, nv: 0, wide, over }
+        Tr { a, all, a2, fs, part, plus, both, same, mem: None, b, to, nv: 0, wide, over, left: vec![] }
     }
     /// From the terms that are there already.
     fn old(&mut self, t: usize) -> Option<usize> {
@@ -1041,6 +1056,35 @@ impl Tr<'_> {
         let Node::Const(c) = self.a.ns[c] else { return None };
         let l = match self.a.ns[y] { Node::Low(j, l) if j >= k => l, _ => y };
         self.kept(l, log).or_else(|| if y == l { None } else { self.kept(y, log) }).map(|x| (k, x.0, c))
+    }
+    /// The low four bytes of `n - i` and a constant, of a count `n` that is in memory and a counter: by MIR's counter as it is now, which is the old one and a constant.
+    fn rest(&mut self, t: usize) -> Option<usize> {
+        let log = self.mem?;
+        let Node::Low(4, s) = self.a.ns[t] else { return None };
+        // (as sums of four bytes: the low bytes of a part count as the part)
+        fn of(a: &Arena, t: usize) -> x86::tv_lin::Lin {
+            let mut l = x86::tv_lin::Lin { ts: vec![], k: 0 };
+            x86::tv_lin::add_to(a, &mut l, t, 1, 30);
+            while let Some(j) = l.ts.iter().position(|p| matches!(a.ns[p.0], Node::Low(4, _))) {
+                let (u, c) = l.ts.remove(j);
+                if let Node::Low(_, x) = a.ns[u] { x86::tv_lin::add_to(a, &mut l, x, c, 30); }
+            }
+            l
+        }
+        let l = of(self.a, s);
+        let [x, y] = l.ts[..] else { return None };
+        let (n, i) = if (x.1, y.1) == (1, u64::MAX) { (x.0, y.0) } else if (y.1, x.1) == (1, u64::MAX) { (y.0, x.0) } else { return None };
+        if !matches!(self.a.ns[i], Node::Var(k) if k >= V_CUT) || !matches!(self.a.ns[n], Node::Var(_) | Node::Load(..)) { return None; }
+        let (u, c) = self.all.iter().find_map(|&u| {
+            let l = of(self.a, u);
+            (l.ts[..] == [(i, 1)]).then_some((u, l.k))
+        })?;
+        if !self.all.contains(&n) && self.kept(n, log)?.1 < 4 { return None; }
+        self.left.push((u, n));
+        let (n, u) = (self.term(n), self.term(u));
+        let r = x86::tv_term::bin(&mut self.b, Op::Sub, n, u, 8);
+        let r = x86::tv_term::bin_c(&mut self.b, Op::Add, r, l.k.wrapping_add(c), 8);
+        Some(x86::tv_term::low(&mut self.b, 4, r))
     }
     /// `x` if it is at a place that the cut has a name for, and the width: it is read there, or the facts tell so.
     fn kept(&mut self, x: usize, log: &Vec<Wr>) -> Option<(usize, u8)> {
@@ -1303,6 +1347,8 @@ impl Tr<'_> {
             self.to.insert(t, r);
             return r;
         }
+        // or how many rounds are left of a count that is in memory
+        if let Some(r) = self.rest(t) { self.to.insert(t, r); return r; }
         // or a condition of what the machine holds, which it is yet to find
         if x86::tv_term::ub(self.a, t, 8) <= 1 { if let Some(r) = self.asks(t, 5) { self.to.insert(t, r); return r; } }
         // or a sum of such with what is in memory, which MIR is yet to read
@@ -1603,6 +1649,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     }
     small(h, &mut t, &mut facts);
     across(h, &mut t, &mut facts);
+    below(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: vec![], x: vec![], hs: m.hs.clone() };
     let mark = (n, obs.len());
@@ -1761,6 +1808,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     // last: what has a name by now only because memory has it counts too
     small(h, &mut t, &mut facts);
     across(h, &mut t, &mut facts);
+    below(h, &mut t, &mut facts);
     renamed(&mut t.b, &mut facts);
     let (nv, mark) = (t.nv, (frs.len(), obs.len()));
     let s = SSt { frs, obs, log: vec![], mark, hint: vec![] };

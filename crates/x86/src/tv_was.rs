@@ -14,6 +14,18 @@ proof fn lemma_xor_zero(x: u64, y: u64)
     assert(x ^ y == 0u64 ==> x == y) by (bit_vector);
 }
 
+/// Whether `narrow` may write `x` as `i`: seen from the terms alone, for the facts are many and it asks them all.
+fn may_be(a: &Arena, x: usize, i: usize) -> bool
+    requires a.wf(), a.has(x), a.has(i),
+{
+    if x == i { return true; }
+    match a.ns[x] {
+        Node::Low(_, y) => y == i || matches!(a.ns[i], Node::Low(1, z) if z == y),
+        Node::Bin(Op::And, y, _) => y == i,
+        _ => false,
+    }
+}
+
 /// The facts say that `x` is not less than `y`, both as `narrow` writes them.
 fn not_less(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
     requires a.wf(), facts_in(a.ns@, fs@), a.has(x), a.has(y),
@@ -29,7 +41,7 @@ fn not_less(a: &Arena, fs: &Vec<Fact>, x: usize, y: usize) -> (r: bool)
         if fs[k].v == 0 {
             if let Node::Bin(Op::Lt, u, w) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
-                if crate::tv_simp::narrow(a, fs, u) == x && crate::tv_simp::narrow(a, fs, w) == y {
+                if may_be(a, u, x) && may_be(a, w, y) && crate::tv_simp::narrow(a, fs, u) == x && crate::tv_simp::narrow(a, fs, w) == y {
                     proof {
                         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, x) >= val(a.ns@, q, y) by {
                             assert(val(a.ns@, q, fs@[k as int].t) == 0);
@@ -72,7 +84,7 @@ pub fn ordered(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
     let mut k: usize = 0;
     while k < fs.len()
         invariant
-            a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(), a.has(x0), a.has(y0),
+            a.wf(), a.has(i), facts_in(a.ns@, fs@), k <= fs@.len(), a.has(x0), a.has(y0), a.has(x), a.has(y),
             forall|q: Rho| #[trigger] val(a.ns@, q, i) == op_val(op, val(a.ns@, q, x0), val(a.ns@, q, y0)),
             forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x0),
             forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, y) == val(a.ns@, q, y0),
@@ -93,7 +105,8 @@ pub fn ordered(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
         }
         if let Node::Bin(Op::Lt, u0, w0) = a.ns[t] {
             proof { lemma_node_bin(*a, t, Op::Lt, u0, w0); }
-            let (u, w) = (crate::tv_simp::narrow(a, fs, u0), crate::tv_simp::narrow(a, fs, w0));
+            let near = may_be(a, u0, x) && may_be(a, w0, y) || may_be(a, u0, y) && may_be(a, w0, x);
+            let (u, w) = if near { (crate::tv_simp::narrow(a, fs, u0), crate::tv_simp::narrow(a, fs, w0)) } else { (u0, w0) };
             if let Some(r) = by_order(op, x, y, u, w, fs[k].v) {
                 proof {
                     assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == r by {
@@ -212,7 +225,8 @@ pub fn told(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: usize)
             if let Node::Bin(Op::Lt, x, y) = a.ns[t] {
                 proof { assert(node_ok(a.ns@[t as int], t as int)); }
                 // each as `simp` writes it
-                let (u, w) = (crate::tv_simp::narrow(a, fs, x), crate::tv_simp::narrow(a, fs, y));
+                let near = may_be(a, x, i) || may_be(a, y, i);
+                let (u, w) = if near { (crate::tv_simp::narrow(a, fs, x), crate::tv_simp::narrow(a, fs, y)) } else { (x, y) };
                 if ((u == i && w < u) || (w == i && u < w)) && not_less(a, fs, w, u) {
                     proof {
                         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies val(a.ns@, q, u) == val(a.ns@, q, w) by {

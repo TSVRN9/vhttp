@@ -635,7 +635,7 @@ proof fn lemma_compl(x: u64, u: u64)
     assert(op_val(Op::Xor, u, u64::MAX) == u64::MAX - u);
 }
 
-/// `x + !u` is `x - u - 1`.
+/// `x + !u` is `x - u - 1`, unless `!u` is a sum that stays within a word (`tv_rule_ones`).
 pub fn r_compl(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
@@ -645,7 +645,7 @@ pub fn r_compl(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     proof { assert(node_ok(a.ns@[x as int], x as int) && node_ok(a.ns@[y as int], y as int)); }
     if let Node::Bin(Op::Xor, u, w) = a.ns[y] {
         if let Some(c) = as_const(a, w) {
-            if c == u64::MAX {
+            if c == u64::MAX && crate::tv_rule_ones::masked(a, u, None).is_none() {
                 proof {
                     lemma_node_bin(*a, y, Op::Xor, u, w);
                     lemma_node_const(*a, w, c);
@@ -657,13 +657,46 @@ pub fn r_compl(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     }
     if let Node::Bin(Op::Xor, u, w) = a.ns[x] {
         if let Some(c) = as_const(a, w) {
-            if c == u64::MAX {
+            if c == u64::MAX && crate::tv_rule_ones::masked(a, u, None).is_none() {
                 proof {
                     lemma_node_bin(*a, x, Op::Xor, u, w);
                     lemma_node_const(*a, w, c);
                     assert forall|q: Rho| #[trigger] val(a.ns@, q, y) == val(a.ns@, q, y) implies op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) == rw_val(a.ns@, q, Rw::Sum(Op::Sub, y, u, 1)) by { lemma_compl(val(a.ns@, q, y), val(a.ns@, q, u)); }
                 }
                 return Some(Rw::Sum(Op::Sub, y, u, 1));
+            }
+        }
+    }
+    None
+}
+
+proof fn lemma_less_compl(x: u64, u: u64)
+    ensures op_val(Op::Sub, x, op_val(Op::Xor, u, u64::MAX)) == op_val(Op::Add, op_val(Op::Add, x, u), 1),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    assert(u ^ 0xffff_ffff_ffff_ffff == sub(0xffff_ffff_ffff_ffff, u)) by (bit_vector);
+    assert(op_val(Op::Xor, u, u64::MAX) == u64::MAX - u);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop((x + u) as int, 1, m);
+    vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(x - (u64::MAX - u), m);
+}
+
+/// `x - !u` is `x + u + 1`.
+pub fn r_less_compl(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    hide(op_val);
+    if !op_eq(op, Op::Sub) { return None; }
+    proof { assert(node_ok(a.ns@[y as int], y as int)); }
+    if let Node::Bin(Op::Xor, u, w) = a.ns[y] {
+        if let Some(c) = as_const(a, w) {
+            if c == u64::MAX {
+                proof {
+                    lemma_node_bin(*a, y, Op::Xor, u, w);
+                    lemma_node_const(*a, w, c);
+                    assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x) implies op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) == rw_val(a.ns@, q, Rw::Sum(Op::Add, x, u, 1)) by { lemma_less_compl(val(a.ns@, q, x), val(a.ns@, q, u)); }
+                }
+                return Some(Rw::Sum(Op::Add, x, u, 1));
             }
         }
     }

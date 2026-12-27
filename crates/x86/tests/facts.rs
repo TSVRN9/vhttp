@@ -612,3 +612,69 @@ fn a_choice_that_the_other_order_tells() {
         assert_eq!(!x86::ef_same::clash(&a, &fs), ok, "{v} {w}");
     }
 }
+
+/// `recovery::deadline`: four times the deviation, a thousand at least, and the round trip and the delay, each sum as far as a word goes. The machine selects where MIR branches.
+#[test]
+fn a_deadline_that_a_word_bounds() {
+    for (big, late, off) in [(false, true, 0u64), (false, false, 0), (true, true, 0), (true, false, 0), (false, true, 1), (true, false, 1)] {
+        let mut a = Arena { ns: vec![Node::Var(28), Node::Var(29), Node::Var(12)] };
+        let (dev, trip, delay) = (0, 1, 2);
+        let pick = |a: &mut Arena, t: usize, v: usize, o: usize| { let z = konst(a, 0); let m = bin(a, Op::Sub, z, t, 8); let d = bin(a, Op::Xor, o, v, 8); let e = bin(a, Op::And, d, m, 8); bin(a, Op::Xor, o, e, 8) };
+        let sum = |a: &mut Arena, x: usize, y: usize| { let s = bin(a, Op::Add, x, y, 8); let c = bin(a, Op::Lt, s, x, 8); let m = konst(a, u64::MAX); pick(a, c, m, s) };
+        // the other way round, as MIR's own says it: the sum where it is no less, all ones else
+        let mir = |a: &mut Arena, x: usize, y: usize| { let s = bin(a, Op::Add, x, y, 8); let c = bin(a, Op::Lt, s, x, 8); let c = bin_c(a, Op::Eq, c, 0, 8); let m = konst(a, u64::MAX); pick(a, c, s, m) };
+        let two = sum(&mut a, dev, dev);
+        let four = sum(&mut a, two, two);
+        let low = konst(&mut a, 1000);
+        let few = bin_c(&mut a, Op::Lt, four, 1000, 8);
+        let mut fs = vec![];
+        x86::tv_mx::add_fact(&mut a, &mut fs, few, !big as u64);
+        let fs = x86::ef_same::restated(&mut a, fs, 0, &vec![]);
+        // MIR has branched
+        let m = if big { four } else { low };
+        let m = mir(&mut a, m, trip);
+        let m = if late { mir(&mut a, m, delay) } else { m };
+        let c = bin_c(&mut a, Op::Lt, four, 1001 + off, 8);
+        let x = pick(&mut a, c, low, four);
+        let x = sum(&mut a, trip, x);
+        let x = if late { sum(&mut a, x, delay) } else { x };
+        let (x, m) = (x86::tv_mx::simp(&mut a, &vec![], x, 16), x86::tv_mx::simp(&mut a, &fs, m, 16));
+        let r = x86::ef_same::same_val(&mut a, &fs, x, m, x86::ef_same::NEST);
+        assert_eq!(r, !big || off == 0, "{big} {late} {off}");
+    }
+}
+
+/// `recovery::deadline`'s loop: the machine counts down in four bytes what is left of `n`, MIR counts `i` up to it. While `n - i` is not 1 there is another round.
+#[test]
+fn rounds_left_in_four_bytes() {
+    for (last, first) in [(false, false), (true, false), (false, true)] {
+        let mut a = Arena { ns: vec![Node::Var(28), Node::Var(29)] };
+        let (n, i) = (0, 1);
+        let mut fs = vec![];
+        for t in [n, i] { let t = bin_c(&mut a, Op::Lt, t, 1 << 32, 8); x86::tv_mx::add_fact(&mut a, &mut fs, t, 1); }
+        let on = if first { let t = bin_c(&mut a, Op::Eq, n, 0, 8); x86::tv_mx::add_fact(&mut a, &mut fs, t, 0); low(&mut a, 4, n) } else {
+            let t = bin(&mut a, Op::Lt, i, n, 8);
+            x86::tv_mx::add_fact(&mut a, &mut fs, t, 1);
+            let d = bin(&mut a, Op::Sub, n, i, 8);
+            low(&mut a, 4, d)
+        };
+        // the machine's `dec`, and its zero flag
+        let d = bin_c(&mut a, Op::Add, on, u64::MAX, 8);
+        let d = low(&mut a, 4, d);
+        let z = bin_c(&mut a, Op::Eq, d, 0, 8);
+        let z = x86::tv_mx::simp(&mut a, &fs, z, 16);
+        x86::tv_mx::add_fact(&mut a, &mut fs, z, last as u64);
+        // MIR's next `<`
+        let j = if first { konst(&mut a, 1) } else { let j = low(&mut a, 4, i); let j = bin_c(&mut a, Op::Add, j, 1, 8); low(&mut a, 4, j) };
+        let m = low(&mut a, 4, n);
+        let t = bin(&mut a, Op::Lt, j, m, 8);
+        assert!(x86::ef_same::is_val(&mut a, &fs, t, !last as u64), "{last} {first}");
+        assert!(!x86::ef_same::is_val(&mut a, &fs, t, last as u64));
+        if last { continue; }
+        // and what is left then
+        x86::tv_mx::add_fact(&mut a, &mut fs, t, 1);
+        let r = bin(&mut a, Op::Sub, n, j, 8);
+        let r = low(&mut a, 4, r);
+        assert!(x86::ef_same::same_val(&mut a, &fs, d, r, x86::ef_same::NEST), "{first}: {} {}", walks(&a, d), walks(&a, r));
+    }
+}

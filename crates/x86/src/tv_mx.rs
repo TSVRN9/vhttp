@@ -307,7 +307,10 @@ fn simp1(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usi
     let n = c.len();
     let ghost (a2, r2) = (*a, r);
     let r = crate::tv_rule_bit::bits(a, r);
+    let ghost (a4, r4) = (*a, r);
+    let r = crate::tv_rule_ones::ones(a, r);
     let ghost (a5, r5) = (*a, r);
+    proof { lemma_ext(a2, a4); lemma_ext_trans(a2, a4, a5); assert forall|q: Rho| #[trigger] val(a5.ns@, q, r5) == val(a2.ns@, q, r2) by { assert(val(a4.ns@, q, r4) == val(a2.ns@, q, r2)); } }
     proof { lemma_ext(a2, a5); lemma_ext_trans(a0, a2, a5); lemma_facts_ext(a0, a5, facts@); lemma_facts_ext(a0, a2, facts@); }
     let r = crate::tv_span::sums(a, facts, r);
     proof { lemma_ext_trans(a2, a5, *a); lemma_ext_trans(a0, a2, *a); lemma_ext(a2, *a); }
@@ -403,6 +406,30 @@ fn simp_or(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(u
     r
 }
 
+/// The two sides of a comparison, each without the cut to its low bytes where the facts keep it within them.
+fn two_fit(a: &mut Arena, facts: &Vec<Fact>, u: usize, v: usize) -> (r: (usize, usize))
+    requires old(a).wf(), old(a).has(u), old(a).has(v), facts_in(old(a).ns@, facts@),
+    ensures
+        grew(*old(a), *final(a), r.0), final(a).has(r.1),
+        forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, facts@) ==> val(final(a).ns@, q, r.0) == val(old(a).ns@, q, u) && val(final(a).ns@, q, r.1) == val(old(a).ns@, q, v),
+{
+    let ghost a0 = *a;
+    let x = crate::tv_fit::fit(a, facts, u);
+    let ghost a1 = *a;
+    proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
+    let y = crate::tv_fit::fit(a, facts, v);
+    proof {
+        lemma_ext(a1, *a);
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a.ns@, q, x) == val(a0.ns@, q, u) && val(a.ns@, q, y) == val(a0.ns@, q, v) by {
+            assert(facts_ok(a1.ns@, q, facts@));
+            assert(val(a.ns@, q, x) == val(a1.ns@, q, x));
+            assert(val(a1.ns@, q, v) == val(a0.ns@, q, v));
+        }
+    }
+    (x, y)
+}
+
 /// `simp2` of an operation.
 #[verifier::spinoff_prover]
 fn simp_bin(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(usize, usize)>) -> (r: usize)
@@ -421,13 +448,17 @@ fn simp_bin(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(
     proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
     let v = simp1(a, facts, y, fuel - 1, c);
     let ghost a2 = *a;
-    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); lemma_facts_ext(a0, a2, facts@); }
+    let ghost (u0, v0) = (u, v);
+    let (u, v) = if matches!(op, Op::Lt | Op::Eq) { two_fit(a, facts, u, v) } else { proof { lemma_ext(a2, a2); } (u, v) };
+    let ghost b2 = *a;
     let r = bin(a, op, u, v, 8);
     let ghost (a3, r3) = (*a, r);
     let r = crate::tv_rule_or::gather(a, r);
     let ghost (a4, r4) = (*a, r);
     let r = crate::tv_rule_msk::masks(a, r);
     proof {
+        lemma_ext_trans(a2, b2, a3);
         lemma_ext_trans(a0, a2, a3);
         lemma_ext_trans(a0, a3, a4);
         lemma_ext_trans(a0, a4, *a);
@@ -438,10 +469,12 @@ fn simp_bin(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u16, c: &mut Vec<(
         assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
             assert(val(a.ns@, q, r) == val(a4.ns@, q, r4));
             assert(val(a4.ns@, q, r4) == val(a3.ns@, q, r3));
-            assert(val(a1.ns@, q, u) == val(a0.ns@, q, x));
-            assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
+            assert(val(a1.ns@, q, u0) == val(a0.ns@, q, x));
+            assert(facts_ok(a2.ns@, q, facts@));
+            assert(val(b2.ns@, q, u) == val(a2.ns@, q, u0) && val(b2.ns@, q, v) == val(a2.ns@, q, v0));
+            assert(val(a2.ns@, q, u0) == val(a1.ns@, q, u0));
             assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
-            assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
+            assert(val(a2.ns@, q, v0) == val(a1.ns@, q, y));
         }
     }
     r

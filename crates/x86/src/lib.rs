@@ -313,6 +313,8 @@ pub mod tv_span;
 pub mod tv_rule_gone;
 pub mod tv_rule_shl;
 pub mod tv_rule_tag;
+pub mod tv_fit;
+pub mod tv_rule_ones;
 pub mod tv_rule_part;
 pub mod tv_rule_lin;
 pub mod tv_rule_mulh;

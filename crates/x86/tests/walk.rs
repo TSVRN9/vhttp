@@ -183,6 +183,9 @@ fn nexts(k: &ctmir::mir::BasicBlock) -> Vec<usize> {
     }
 }
 
+/// How many of the nodes at one stop are tried with the cuts there.
+const TRIES: usize = 64;
+
 /// The activations that MIR is in, and the block of each.
 fn way(st: &x86::ef_state::SSt) -> Vec<(usize, usize)> { st.frs.iter().map(|f| (f.inst, f.bb)).collect() }
 
@@ -474,8 +477,9 @@ fn pin(m: &ctmir::mir::MirCrate, u: &x86::ef_act::Fun, v: &[x86::ef_walk::Hit], 
         if std::env::var("SHOW").is_ok() { if let Some(e) = join::missed(y, &a, &fs, &h.m, &h.st, &vec![]) { eprintln!("  OWN {:x} refuses its own: {e}, inst {}", h.m.pc, h.st.frs[0].inst); } }
     };
     // one with the cut that is there, unless that forgets what a term of each is made of, and there are not too many yet
+    // (and of many nodes the first ones: each is made into a cut to try)
     let mut apart = None;
-    for h in &same {
+    for h in same.iter().take(TRIES) {
         let of: Vec<_> = on.iter().filter(|(_, c)| alike(&c.st, &h.st)).collect();
         if of.is_empty() { continue; }
         let mut y = make(h)?;
@@ -739,13 +743,14 @@ fn all() {
                 let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&i) = todo.get(k) else { return out };
                 let c = match i { At::Cut(i) => &t.t.cuts[i], At::Ret(k) => &t.t.rets[k].as_ref().unwrap().r };
-                let mut lg = Lg { left: nodes[c.f], ask: true, ..log() };
+                let most = std::env::var("NODES").ok().and_then(|n| n.parse().ok()).unwrap_or(nodes[c.f]);
+                let mut lg = Lg { left: most, ask: true, ..log() };
                 let t1 = std::time::Instant::now();
                 if std::env::var("STARTS").is_ok() { eprintln!("start {k} {}", ss[at[c.f]].name); }
                 if std::env::var("CUT").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == c.m.pc)) { eprintln!("CUT {k} of {}", ss[at[c.f]].name); node(&c.a, &c.facts, &c.st, &c.m); for e in &c.cans { eprintln!("  can [{}]{} h{} {}", term(&c.a, e.t), e.n, e.h, e.w.map_or(String::new(), |o| format!("is {} {}", o.n, term(&c.a, o.t)))); } }
                 let ok = x86::ef_table::walk_one(&t, c, 5_000, &mut lg);
                 if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
-                if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
+                if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), most - lg.left, ss[at[c.f]].name); }
                 let took = t1.elapsed();
                 if ok && (held || asking) { gave.lock().unwrap().push((c.f, std::mem::take(&mut lg.gave))); }
                 if !ok { for h in lg.hits.iter_mut().chain(&mut lg.pins) { walks::slim::slim(h); } out.push((i, lg, took)); }
@@ -1072,7 +1077,7 @@ fn all() {
                 }).map(|p| whole(&dis(&bytes(&img, s.at, s.size), s.at), p)).filter(|p| own(p) && !stops.contains(p)).collect::<Vec<u64>>();
                 if std::env::var("DUMP").is_ok_and(|d| s.name.contains(&d)) { for w in &lg.why { eprintln!("  WHY {:x} {} {} {}", w.pc, w.inst, w.bb, sort(w.sort)); } }
                 if std::env::var("SHOW").is_ok() { eprintln!("  LAST {:x} {:?} left {} of {} took {:?} {}", l.pc, matches!(l.sort, Sort::Fuel), lg.left, nodes[f], took, s.name); }
-                if let (true, Some((a, fs, st, m1))) = (std::env::var("ATLAST").is_ok(), lg.at.as_ref()) { node(a, fs, st, m1); }
+                if let (true, Some((a, fs, st, m1))) = (std::env::var("ATLAST").is_ok(), lg.at.as_ref()) { node(a, fs, st, m1); if matches!(l.sort, Sort::Gives | Sort::Block) && st.frs.len() == 1 { let b = x86::tv_term::Arena { ns: a.ns.clone() }; ungiven(t.rd, b, &t.c, fs, st, m1, &t.t.funs[f]); } if matches!(l.sort, Sort::Block) { let (mut b, g, s1) = (x86::tv_term::Arena { ns: a.ns.clone() }, x86::tv_seg::facts_clone(fs), x86::ef_end::st_copy(st)); eprintln!("  refused {}", refused(t.rd, &mut b, &t.c, g, s1)); } eprintln!("  as {}", sort(l.sort)); }
                 let bare = |f: usize| loops(&dis(&bytes(&img, s.at, s.size), s.at)).iter().all(|p| stops.contains(p)) && f < nodes.len();
                 // every loop has its cut, and many ways meet at a place that has none
                 if lg.left == 0 && bare(f) {
