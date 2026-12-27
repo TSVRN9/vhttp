@@ -179,21 +179,21 @@ spec fn calm_at(run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> bool {
 
 /// The run, for an induction that only hands it on.
 #[verifier::opaque]
-spec fn runs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+spec fn calm_runs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
     server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units)
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_calm_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
-        runs(h, cfg, run, units),
+        calm_runs(h, cfg, run, units),
         0 <= k < units.len(),
         calm_at(run, units, k),
     ensures
         calm_at(run, units, k + 1),
 {
     hide(server_ok_run);
-    reveal(runs);
+    reveal(calm_runs);
     reveal(calm_at);
     lemma_calm_next(h, cfg, run, units, k);
 }
@@ -201,7 +201,7 @@ proof fn lemma_calm_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 #[verifier::spinoff_prover]
 proof fn lemma_calm_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
-        runs(h, cfg, run, units),
+        calm_runs(h, cfg, run, units),
         0 <= k <= units.len(),
     ensures
         calm_at(run, units, k),
@@ -227,7 +227,7 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         all_calm(led_of(run, units, k).0.ls, drawn_to(run, units, k)),
 {
     hide(server_ok_run);
-    reveal(runs);
+    reveal(calm_runs);
     reveal(calm_at);
     lemma_calm_all(h, cfg, run, units, k);
 }
