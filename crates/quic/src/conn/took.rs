@@ -173,6 +173,8 @@ impl Connection {
         &&& !o.recv(h.kind).received_pns().contains(h.pn)
         &&& h.dcid == o.odcid_spec() || self.issued_g@.contains(h.dcid)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
+        // and the packets of `took`, those of its own datagram, had not taken the Initial keys (RFC 9001 §4.9.1)
+        &&& h.kind is Initial ==> self.live(h.kind)
     }
 
     /// Why the datagram closed the connection with `c`: a processed packet's frames, or the error handed over.

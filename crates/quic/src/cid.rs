@@ -1924,6 +1924,7 @@ impl PeerCids {
         &&& peer_sorted(e)
         &&& peer_distinct(e)
         &&& peer_shape(e, self.largest_rpt)
+        &&& self.zero_len ==> forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).1@.len() == 0
         &&& self.largest_rpt <= VARINT_MAX
         &&& self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS
         &&& self.retire_next <= self.largest_rpt
@@ -2107,6 +2108,7 @@ impl PeerCids {
             forall|s: u64| #[trigger]
                 self.received_cids().dom().contains(s) ==> peer_has_seq(self.entries(), s)
                     || self.retire_queued(s) || self.acked().contains(s) || self.evicted(s),
+            self.zero_len_spec() ==> forall|i: int| 0 <= i < self.entries().len() ==> (#[trigger] self.entries()[i]).1@.len() == 0,
             // `evict_cid`'s.
             forall|s: u64| #[trigger] self.evicted(s) && s >= self.largest_rpt_spec() ==> !peer_has_seq(self.entries(), s),
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
@@ -2131,6 +2133,29 @@ impl PeerCids {
         assert forall|s: u64, c: Seq<u8>, t: Seq<u8>| #[trigger]
             peer_same(self.entries(), s, c, t) implies !peer_clash(self.entries(), s, c, t) by {
             lemma_same_not_clash(self.active@, s, c, t);
+        }
+    }
+
+    /// A report of the RETIRE_CONNECTION_ID for `seq` (`retire_acked`, `retire_lost`) takes it out of those that wait, and
+    /// puts none in.
+    pub proof fn lemma_unacked_less(&self, n: PeerCids, seq: u64)
+        requires
+            self.wf(),
+            self.retire_unacked_spec().contains(seq) ==> exists|i: int| 0 <= i < self.retire_unacked_spec().len() && #[trigger] self.retire_unacked_spec()[i]
+                == seq && n.retire_unacked_spec() == self.retire_unacked_spec().remove(i),
+            !self.retire_unacked_spec().contains(seq) ==> n.retire_unacked_spec() == self.retire_unacked_spec(),
+        ensures
+            forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) ==> self.retire_unacked_spec().contains(s) && s != seq,
+    {
+        self.lemma_unacked_apart();
+        let u = self.retire_unacked_spec();
+        if u.contains(seq) {
+            let i = choose|i: int| 0 <= i < u.len() && #[trigger] u[i] == seq && n.retire_unacked_spec() == u.remove(i);
+            assert forall|s: u64| #[trigger] n.retire_unacked_spec().contains(s) implies u.contains(s) && s != seq by {
+                let j = choose|j: int| 0 <= j < n.retire_unacked_spec().len() && n.retire_unacked_spec()[j] == s;
+                let k = if j < i { j } else { j + 1 };
+                assert(u[k] == s && k != i);
+            }
         }
     }
 
@@ -2303,6 +2328,7 @@ impl PeerCids {
             seq >= old(self).largest_rpt,
             seq <= VARINT_MAX,
             !old(self).evicted(seq),
+            !old(self).zero_len,
             1 <= cid@.len() <= MAX_CID_LEN,
         ensures
             final(self).acked() == old(self).acked(),
@@ -2794,6 +2820,7 @@ impl PeerCids {
     fn add_fresh(&mut self, k: usize, seq: u64, rpt: u64, cid: &[u8], token: [u8; 16], Ghost(local_limit): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            !old(self).zero_len,
             old(bud).n() >= c_pc_prefix() + 3 * c_pc_walk() + 1,
             rpt <= seq,
             seq <= VARINT_MAX,
@@ -3551,6 +3578,7 @@ impl PeerCids {
             peer_sorted(self.active@),
             peer_distinct(self.active@),
             peer_shape(self.active@, self.largest_rpt),
+            self.zero_len ==> forall|i: int| 0 <= i < self.active@.len() ==> (#[trigger] self.active@[i]).1@.len() == 0,
             self.largest_rpt <= VARINT_MAX,
             self.retire_unacked.wf() && self.retire_unacked.cap() == RETIRE_SLOTS,
             self.retire_again@.len() + self.retire_unacked@.len() <= RETIRE_SLOTS,
@@ -4989,6 +5017,7 @@ proof fn lemma_mark_parts(a: PeerCids, b: PeerCids, i: int)
         b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, true, a.active@[i].4)),
         b.rings_ok(),
         b.largest_rpt == a.largest_rpt,
+        b.zero_len == a.zero_len,
         b.retire_again == a.retire_again,
         b.retire_next == a.retire_next,
         b.retire_unacked == a.retire_unacked,

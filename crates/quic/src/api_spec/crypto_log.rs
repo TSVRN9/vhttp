@@ -94,6 +94,55 @@ pub open spec fn log_crypto(log: Seq<SpecOutDatagram>, w: SpecTlsOut) -> bool {
     forall|i: int| 0 <= i < log.len() ==> dgram_crypto(#[trigger] log[i], w)
 }
 
+/// Each CRYPTO frame of `fs` that has bytes ends at or before `end`.
+pub open spec fn frames_below(fs: Seq<SpecFrame>, end: nat) -> bool {
+    forall|j: int| 0 <= j < fs.len() ==> (#[trigger] fs[j] matches SpecFrame::Crypto { offset, data } ==> (data.len() > 0 ==> offset + data.len() <= end))
+}
+
+/// `frames_below` each Handshake packet of `d`.
+pub open spec fn dgram_below(d: SpecOutDatagram, end: nat) -> bool {
+    forall|a: int| 0 <= a < d.packets.len() ==> ((#[trigger] d.packets[a]).kind is Handshake ==> frames_below(d.packets[a].frames, end))
+}
+
+/// No Handshake CRYPTO frame ever sent goes past `end`, the bytes its context counts as sent (`conn_inv`): so a byte that was sent
+/// and lost is told from one never sent.
+pub open spec fn crypto_below(log: Seq<SpecOutDatagram>, end: nat) -> bool {
+    forall|i: int| 0 <= i < log.len() ==> dgram_below(#[trigger] log[i], end)
+}
+
+/// A later end, and one more datagram within it.
+pub proof fn lemma_below_push(log: Seq<SpecOutDatagram>, end: nat, d: SpecOutDatagram, end2: nat)
+    requires
+        crypto_below(log, end),
+        end <= end2,
+        dgram_below(d, end2),
+    ensures
+        crypto_below(log.push(d), end2),
+{
+    lemma_below_grew(log, end, end2);
+    assert forall|i: int| 0 <= i < log.push(d).len() implies dgram_below(#[trigger] log.push(d)[i], end2) by {
+        if i < log.len() {
+            assert(dgram_below(log[i], end2));
+        }
+    }
+}
+
+pub proof fn lemma_below_grew(log: Seq<SpecOutDatagram>, end: nat, end2: nat)
+    requires
+        crypto_below(log, end),
+        end <= end2,
+    ensures
+        crypto_below(log, end2),
+{
+    assert forall|i: int| 0 <= i < log.len() implies dgram_below(#[trigger] log[i], end2) by {
+        let d = log[i];
+        assert(dgram_below(d, end));
+        assert forall|a: int| 0 <= a < d.packets.len() && (#[trigger] d.packets[a]).kind is Handshake implies frames_below(d.packets[a].frames, end2) by {
+            assert(frames_below(d.packets[a].frames, end));
+        }
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
 //# Thus, a client MUST discard Initial keys when it first sends a
 //# Handshake packet and a server MUST discard Initial keys when it first
