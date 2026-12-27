@@ -236,10 +236,10 @@ pub open spec fn c_p256_public_key() -> nat {
     c_scalar_mult() + 32
 }
 
-/// `scalar_mult_ct`: 32 octets of 8 bits, whose two point additions have no loop, and the one inversion that makes the
-/// result affine (`mont_pow`'s 288).
+/// `scalar_mult_ct`: the table's 14 additions, 32 octets (two windows each, which have no loop), and the one inversion
+/// that makes the result affine (`mont_pow`'s 288).
 pub open spec fn c_scalar_mult() -> nat {
-    32 * (1 + 8) + 288
+    14 + 32 + 288
 }
 
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
@@ -921,6 +921,61 @@ proof fn lemma_rcb_sums(xx: int, yy: int, zz: int, t0: int, bz: int, bt: int, xx
     lemma_mod_sub_cong(3 * xx, 3 * zz, p);
 }
 
+// (a1 + a2)(b1 + b2) - a1 b1 - a2 b2 is a1 b2 + a2 b1, with each step reduced mod p.
+#[verifier::spinoff_prover]
+proof fn lemma_cross(a1: int, a2: int, b1: int, b2: int)
+    ensures
+        fmod(fmod(fmod(fmod(a1 + a2) * fmod(b1 + b2)) - fmod(a1 * b1)) - fmod(a2 * b2)) == fmod(
+            fmod(a1 * b2) + fmod(a2 * b1),
+        ),
+{
+    let p = p256_p();
+    lemma_mont_consts_p();
+    let m = (a1 + a2) * (b1 + b2);
+    lemma_mod_mul_cong(a1 + a2, b1 + b2, p);
+    lemma_mod_sub_cong(m, a1 * b1, p);
+    lemma_mod_sub_cong(m - a1 * b1, a2 * b2, p);
+    lemma_mod_add_cong(a1 * b2, a2 * b1, p);
+    assert(m - a1 * b1 - a2 * b2 == a1 * b2 + a2 * b1) by (nonlinear_arith)
+        requires
+            m == (a1 + a2) * (b1 + b2),
+    ;
+}
+
+// The second cross product in the order `rcb` writes it.
+proof fn lemma_cross_order(a1: int, a2: int, b1: int, b2: int)
+    ensures
+        fmod(a2 * b1) == fmod(b1 * a2),
+{
+    assert(a2 * b1 == b1 * a2) by (nonlinear_arith);
+}
+
+// a1 b2 + a2 b1 mod p by one product, from the two diagonal ones.
+#[ct::secret(a1, a2, b1, b2, m1, m2)]
+fn fe_cross(a1: [u64; 4], a2: [u64; 4], b1: [u64; 4], b2: [u64; 4], m1: [u64; 4], m2: [u64; 4]) -> (r: [u64; 4])
+    requires
+        fe_ok(a1),
+        fe_ok(a2),
+        fe_ok(b1),
+        fe_ok(b2),
+        fe_ok(m1),
+        fe_ok(m2),
+        fe(m1) == fmod(fe(a1) * fe(b1)),
+        fe(m2) == fmod(fe(a2) * fe(b2)),
+    ensures
+        fe_ok(r),
+        fe(r) == fmod(fmod(fe(a1) * fe(b2)) + fmod(fe(a2) * fe(b1))),
+{
+    hide(fe);
+    hide(fe_ok);
+    let m = fe_mul(fe_add(a1, a2), fe_add(b1, b2));
+    let r = fe_sub(fe_sub(m, m1), m2);
+    proof {
+        lemma_cross(fe(a1), fe(a2), fe(b1), fe(b2));
+    }
+    r
+}
+
 // The complete addition law of Renes, Costello and Batina 2016 (eq. (1), a = -3): one formula for every pair of points,
 // doubling and O included, so there is no case to select and no inversion. `p256_group` proves it equal to SEC 1 v2
 // §2.2.1's rules 1-5 (`lemma_rcb_correct`).
@@ -943,15 +998,9 @@ fn point_add_ct(a: &ProjPt, b: &ProjPt) -> (res: ProjPt)
     let xx = fe_mul(a.x, b.x);
     let yy = fe_mul(a.y, b.y);
     let zz = fe_mul(a.z, b.z);
-    let xz1 = fe_mul(a.x, b.z);
-    let xz2 = fe_mul(b.x, a.z);
-    let t0 = fe_add(xz1, xz2);
-    let xy1 = fe_mul(a.x, b.y);
-    let xy2 = fe_mul(b.x, a.y);
-    let s = fe_add(xy1, xy2);
-    let yz1 = fe_mul(a.y, b.z);
-    let yz2 = fe_mul(b.y, a.z);
-    let r = fe_add(yz1, yz2);
+    let t0 = fe_cross(a.x, a.z, b.x, b.z, xx, zz);
+    let s = fe_cross(a.x, a.y, b.x, b.y, xx, yy);
+    let r = fe_cross(a.y, a.z, b.y, b.z, yy, zz);
     let bz = fe_mul(B3_MONT, zz);
     let bt = fe_mul(B3_MONT, t0);
     let xx3 = fe_add(fe_add(xx, xx), xx);
@@ -980,7 +1029,14 @@ fn point_add_ct(a: &ProjPt, b: &ProjPt) -> (res: ProjPt)
         lemma_triple(fe(zz), fe(zz3));
         lemma_triple(fe(zz3), fe(zz9));
         lemma_triple(fe(t0), fe(t3));
-        let (t0i, si, ri) = (fe(xz1) + fe(xz2), fe(xy1) + fe(xy2), fe(yz1) + fe(yz2));
+        let (t0i, si, ri) = (
+            fmod(fe(a.x) * fe(b.z)) + fmod(fe(b.x) * fe(a.z)),
+            fmod(fe(a.x) * fe(b.y)) + fmod(fe(b.x) * fe(a.y)),
+            fmod(fe(a.y) * fe(b.z)) + fmod(fe(b.y) * fe(a.z)),
+        );
+        lemma_cross_order(fe(a.x), fe(a.z), fe(b.x), fe(b.z));
+        lemma_cross_order(fe(a.x), fe(a.y), fe(b.x), fe(b.y));
+        lemma_cross_order(fe(a.y), fe(a.z), fe(b.y), fe(b.z));
         let b3 = 3 * p256_b();
         lemma_mod_mul_cong(b3, fe(zz), p);
         lemma_mod_mul_cong(b3, t0i, p);
@@ -1182,43 +1238,218 @@ pub(crate) proof fn lemma_g_on_curve()
 }
 
 // One double-and-add-always step of scalar_mult_ct: the doubling D = ev P + ev P is (2 ev) P and
-// A = P + D is (2 ev + 1) P.
-proof fn lemma_ladder_points(ev: nat, pv: SpecPoint)
+/// The window's table: entry k is k times `pv`, k < 16.
+spec fn table_ok(t: Seq<ProjPt>, pv: SpecPoint) -> bool {
+    &&& t.len() == 16
+    &&& forall|k: int| 0 <= k < 16 ==> entry_ok(#[trigger] t[k], k as nat, pv)
+}
+
+spec fn entry_ok(e: ProjPt, k: nat, pv: SpecPoint) -> bool {
+    &&& pj_ok(e)
+    &&& valid(pj(e))
+    &&& dec(pj(e)) == scalar_mult(k, pv)
+}
+
+spec fn on_curve_or_o(pv: SpecPoint) -> bool {
+    pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1))
+}
+
+// One complete addition of two multiples of `pv`.
+proof fn lemma_add_multiples(x: Proj, y: Proj, m: nat, n: nat, pv: SpecPoint)
     requires
-        pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
+        valid(x),
+        valid(y),
+        dec(x) == scalar_mult(m, pv),
+        dec(y) == scalar_mult(n, pv),
+        on_curve_or_o(pv),
     ensures
-        point_add(scalar_mult(ev, pv), scalar_mult(ev, pv)) == scalar_mult((2 * ev) as nat, pv),
-        point_add(pv, scalar_mult((2 * ev) as nat, pv)) == scalar_mult((2 * ev + 1) as nat, pv),
+        valid(rcb(x, y)),
+        dec(rcb(x, y)) == scalar_mult(m + n, pv),
 {
     hide(point_add);
-    crate::p256_group::lemma_scalar_mult_double(ev, pv);
-    // one unfold: (2 ev + 1) P = P + (2 ev) P
-    assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
+    hide(scalar_mult);
+    hide(rcb);
+    hide(valid);
+    hide(dec);
+    crate::p256_group::group::lemma_rcb_correct(x, y);
+    crate::p256_group::lemma_scalar_mult_add(m, n, pv);
 }
 
-// The scalar prefix after bit b of byte: ev' = 2 ev + bit.
-proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
+// k P + P for the table: entry k + 1 from entry k and `ps`.
+fn table_ct(ps: &ProjPt, Ghost(pv): Ghost<SpecPoint>) -> (t: ([ProjPt; 16], Ghost<nat>))
     requires
-        b < 8,
-        ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
+        pj_ok(*ps),
+        valid(pj(*ps)),
+        dec(pj(*ps)) == pv,
+        on_curve_or_o(pv),
     ensures
-        ((byte >> (7 - b)) & 1) <= 1,
-        (2 * ev + ((byte >> (7 - b)) & 1)) as nat == hi * pow2((b + 1) as nat) + ((byte as u32) >> ((8 - (b + 1))
-            as u32)),
+        table_ok(t.0@, pv),
+        t.1@ == 14,
 {
-    bv_bit_u8(byte, b);
-    lemma_pow2_unfold((b + 1) as nat);
-    let (p, p1) = (pow2(b as nat), pow2((b + 1) as nat));
-    assert(hi * p1 == 2 * (hi * p)) by (nonlinear_arith)
-        requires
-            p1 == 2 * p,
-    ;
+    hide(point_add);
+    hide(scalar_mult);
+    hide(rcb);
+    hide(valid);
+    hide(dec);
+    hide(fe);
+    hide(fe_ok);
+    let o = proj_o();
+    let mut t = [o, ProjPt { x: ps.x, y: ps.y, z: ps.z }, proj_o(), proj_o(), proj_o(), proj_o(), proj_o(), proj_o(),
+        proj_o(), proj_o(), proj_o(), proj_o(), proj_o(), proj_o(), proj_o(), proj_o()];
+    proof {
+        assert(scalar_mult(0, pv) == SpecPoint::Infinity) by {
+            reveal_with_fuel(scalar_mult, 1);
+        }
+        assert(scalar_mult(1, pv) == pv) by {
+            reveal_with_fuel(scalar_mult, 2);
+            reveal(point_add);
+        }
+        crate::p256_group::group::lemma_enc_valid(SpecPoint::Infinity);
+        crate::p256_group::group::lemma_dec_enc(SpecPoint::Infinity);
+    }
+    let ghost mut work: nat = 0;
+    let mut i: usize = 2;
+    while i < 16
+        invariant
+            2 <= i <= 16,
+            work == i - 2,
+            pj_ok(*ps),
+            valid(pj(*ps)),
+            dec(pj(*ps)) == scalar_mult(1, pv),
+            on_curve_or_o(pv),
+            t@.len() == 16,
+            forall|k: int| 0 <= k < i ==> entry_ok(#[trigger] t@[k], k as nat, pv),
+        decreases 16 - i,
+    {
+        let e = point_add_ct(&t[i - 1], ps);
+        proof {
+            assert(entry_ok(t@[i - 1], (i - 1) as nat, pv));
+            lemma_add_multiples(pj(t@[i - 1]), pj(*ps), (i - 1) as nat, 1, pv);
+        }
+        t[i] = e;
+        i = i + 1;
+        proof {
+            work = work + 1;
+        }
+    }
+    (t, Ghost(work))
 }
 
-// SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and
-// A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
-// big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
-// 256 doublings + 256 additions, all by the one complete projective formula; the only inversion makes the result affine.
+proof fn bv_nib_bits(n: u8) by (bit_vector)
+    requires
+        n < 16,
+    ensures
+        (n & 1) <= 1,
+        ((n >> 1) & 1) <= 1,
+        ((n >> 2) & 1) <= 1,
+        ((n >> 3) & 1) <= 1,
+        n == add(add(add(n & 1, mul(2, (n >> 1) & 1)), mul(4, (n >> 2) & 1)), mul(8, (n >> 3) & 1)),
+{
+}
+
+// Entry `nib` of the table by fifteen selects, one bit of `nib` a level: every entry is read, whatever `nib`.
+#[inline(never)]
+#[ct::secret(t, nib)]
+fn lookup_ct(t: &[ProjPt; 16], nib: u8) -> (r: ProjPt)
+    requires
+        nib < 16,
+    ensures
+        r == t@[nib as int],
+{
+    proof {
+        bv_nib_bits(nib);
+    }
+    let b0 = (nib & 1) as u64;
+    let b1 = ((nib >> 1) & 1) as u64;
+    let b2 = ((nib >> 2) & 1) as u64;
+    let b3 = ((nib >> 3) & 1) as u64;
+    let a0 = sel_pt(b0, &t[1], &t[0]);
+    let a1 = sel_pt(b0, &t[3], &t[2]);
+    let a2 = sel_pt(b0, &t[5], &t[4]);
+    let a3 = sel_pt(b0, &t[7], &t[6]);
+    let a4 = sel_pt(b0, &t[9], &t[8]);
+    let a5 = sel_pt(b0, &t[11], &t[10]);
+    let a6 = sel_pt(b0, &t[13], &t[12]);
+    let a7 = sel_pt(b0, &t[15], &t[14]);
+    let c0 = sel_pt(b1, &a1, &a0);
+    let c1 = sel_pt(b1, &a3, &a2);
+    let c2 = sel_pt(b1, &a5, &a4);
+    let c3 = sel_pt(b1, &a7, &a6);
+    let d0 = sel_pt(b2, &c1, &c0);
+    let d1 = sel_pt(b2, &c3, &c2);
+    let r = sel_pt(b3, &d1, &d0);
+    proof {
+        let j0 = 2 * (nib / 2) as int;
+        assert(a0 == t@[0 + b0 as int] && a1 == t@[2 + b0 as int] && a2 == t@[4 + b0 as int] && a3 == t@[6 + b0 as int]);
+        assert(a4 == t@[8 + b0 as int] && a5 == t@[10 + b0 as int] && a6 == t@[12 + b0 as int] && a7 == t@[14
+            + b0 as int]);
+        assert(c0 == t@[2 * b1 as int + b0 as int] && c1 == t@[4 + 2 * b1 as int + b0 as int]);
+        assert(c2 == t@[8 + 2 * b1 as int + b0 as int] && c3 == t@[12 + 2 * b1 as int + b0 as int]);
+        assert(d0 == t@[4 * b2 as int + 2 * b1 as int + b0 as int] && d1 == t@[8 + 4 * b2 as int + 2 * b1 as int
+            + b0 as int]);
+        assert(nib as int == b0 as int + 2 * b1 as int + 4 * b2 as int + 8 * b3 as int);
+    }
+    r
+}
+
+// One window: four doublings (the complete formula), then the addition of entry `nib`: 16 ev + nib.
+#[inline(never)]
+#[ct::secret(r, t, nib)]
+#[verifier::spinoff_prover]
+fn window_ct(r: &ProjPt, t: &[ProjPt; 16], nib: u8, Ghost(ev): Ghost<nat>, Ghost(pv): Ghost<SpecPoint>) -> (res: ProjPt)
+    requires
+        nib < 16,
+        entry_ok(*r, ev, pv),
+        table_ok(t@, pv),
+        on_curve_or_o(pv),
+    ensures
+        entry_ok(res, 16 * ev + nib as nat, pv),
+{
+    hide(point_add);
+    hide(scalar_mult);
+    hide(rcb);
+    hide(valid);
+    hide(dec);
+    hide(fe);
+    hide(fe_ok);
+    let d1 = point_add_ct(r, r);
+    proof {
+        lemma_add_multiples(pj(*r), pj(*r), ev, ev, pv);
+    }
+    let d2 = point_add_ct(&d1, &d1);
+    proof {
+        lemma_add_multiples(pj(d1), pj(d1), ev + ev, ev + ev, pv);
+    }
+    let d3 = point_add_ct(&d2, &d2);
+    proof {
+        lemma_add_multiples(pj(d2), pj(d2), 4 * ev, 4 * ev, pv);
+    }
+    let d4 = point_add_ct(&d3, &d3);
+    proof {
+        lemma_add_multiples(pj(d3), pj(d3), 8 * ev, 8 * ev, pv);
+    }
+    let e = lookup_ct(t, nib);
+    let res = point_add_ct(&d4, &e);
+    proof {
+        assert(entry_ok(t@[nib as int], nib as nat, pv));
+        lemma_add_multiples(pj(d4), pj(e), 16 * ev, nib as nat, pv);
+    }
+    res
+}
+
+proof fn bv_nibbles(b: u8) by (bit_vector)
+    ensures
+        (b >> 4) < 16,
+        (b & 15) < 16,
+        b == add(mul(16, b >> 4), b & 15),
+{
+}
+
+// SEC 1 v2 §2.2.1 kP by a fixed window of four bits, most significant first: for every nibble four doublings and one
+// addition of a table entry read in constant time. The nibbles are those of the big-endian scalar, so after byte j
+// R = (prefix) P (D6).
+// 256 doublings, 64 additions and 14 for the table, all by the one complete projective formula; the only inversion makes
+// the result affine.
 #[inline(never)]
 #[ct::secret(k, pt)]
 #[verifier::spinoff_prover]
@@ -1238,7 +1469,6 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     hide(point_add);
     hide(finv);
     hide(scalar_mult);
-    hide(rcb);
     hide(valid);
     hide(dec);
     hide(fe);
@@ -1256,79 +1486,39 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
         crate::p256_group::group::lemma_enc_valid(SpecPoint::Infinity);
         crate::p256_group::group::lemma_dec_enc(SpecPoint::Infinity);
     }
+    let (t, Ghost(wt)) = table_ct(&ps, Ghost(pv));
     let mut r = proj_o();
     let mut j: usize = 0;
     while j < 32
         invariant
             j <= 32,
             k@.len() == 32,
-            pj_ok(ps),
-            valid(pj(ps)),
-            dec(pj(ps)) == pv,
-            pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
-            pj_ok(r),
-            valid(pj(r)),
-            dec(pj(r)) == scalar_mult(os2ip(k@.take(j as int)), pv),
-            work == 9 * j,
+            on_curve_or_o(pv),
+            table_ok(t@, pv),
+            entry_ok(r, os2ip(k@.take(j as int)), pv),
+            work == j,
         decreases 32 - j,
     {
         let byte = k[j];
         let ghost hi = os2ip(k@.take(j as int));
-        let ghost mut ev: nat = hi;
         proof {
-            bv_bit_u8(byte, 0);
-            lemma2_to64();
+            bv_nibbles(byte);
         }
-        let mut b: u8 = 0;
-        while b < 8
-            invariant
-                b <= 8,
-                pj_ok(ps),
-            valid(pj(ps)),
-            dec(pj(ps)) == pv,
-                    pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
-                pj_ok(r),
-                valid(pj(r)),
-                ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
-                dec(pj(r)) == scalar_mult(ev, pv),
-                work == 9 * j + b,
-            decreases 8 - b,
-        {
-            proof {
-                lemma_ladder_points(ev, pv);
-                lemma_ladder_bits(hi, ev, byte, b);
-            }
-            let d = point_add_ct(&r, &r);
-            let a = point_add_ct(&ps, &d);
-            proof {
-                crate::p256_group::group::lemma_rcb_correct(pj(r), pj(r));
-                crate::p256_group::group::lemma_rcb_correct(pj(ps), pj(d));
-            }
-            // ct: bit of the secret scalar, shifted out by the public amount 7 - b; no branch
-            let bit = ((byte >> (7 - b)) & 1) as u64;
-            r = sel_pt(bit, &a, &d);
-            proof {
-                if bit == 1 {
-                    assert(dec(pj(r)) == scalar_mult((2 * ev + 1) as nat, pv));
-                } else {
-                    assert(dec(pj(r)) == scalar_mult((2 * ev) as nat, pv));
-                }
-                ev = (2 * ev + bit) as nat;
-                work = work + 1;
-            }
-            b = b + 1;
-        }
+        // ct: nibbles of the secret scalar, shifted and masked by public amounts; no branch, no index
+        let r1 = window_ct(&r, &t, byte >> 4, Ghost(hi), Ghost(pv));
+        r = window_ct(&r1, &t, byte & 15, Ghost(16 * hi + (byte >> 4) as nat), Ghost(pv));
         proof {
-            let t = k@.take(j + 1);
-            assert(t.drop_last() =~= k@.take(j as int));
-            assert(t.last() == byte);
+            let pre = k@.take(j + 1);
+            assert(pre.drop_last() =~= k@.take(j as int));
+            assert(pre.last() == byte);
+            assert(os2ip(pre) == 16 * (16 * hi + (byte >> 4) as nat) + (byte & 15) as nat);
             work = work + 1;
         }
         j = j + 1;
     }
     proof {
         assert(k@.take(32) =~= k@);
-        assert(c_scalar_mult() == 9 * 32 + 288);
+        assert(c_scalar_mult() == 14 + 32 + 288);
     }
     let (q, Ghost(w)) = to_affine(&r);
     // (X : Y : Z) says all that (X/Z, Y/Z) does, and only the caller may keep that (tr-43)
@@ -1336,7 +1526,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     wipe_u64x4(&mut r.y);
     wipe_u64x4(&mut r.z);
     assert(forall|i: int| 0 <= i < 4 ==> r.x@[i] == 0 && r.y@[i] == 0 && r.z@[i] == 0);
-    (q, Ghost(work + w))
+    (q, Ghost(wt + work + w))
 }
 
 } // verus!
