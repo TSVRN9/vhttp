@@ -22,3 +22,12 @@ certificates or TLS's own KeyUpdate and record layer (QUIC has neither, RFC 9001
 | 7.4.2 | the ECDH secret's leading zeros stay | 32 octets always, as RFC 8446 §7.4.2 |
 
 The specification file stays RFC 8446 until the citations are moved in one step; RFC 9846 is quoted in plain comments.
+
+## The local address (dq-local-addr)
+
+A connection has one address of the server's, that of its first datagram. Down the crates: `path_for` finds no path for another (`path_astray`); the unit drops it (`theorem::elsewhere`, `shut_out`); the slot's addresses share it (`slot_paths::addrs_apart`);
+path 0's is where the life began (`birthplace::homes`); so each datagram of the life leaves from there (`stays.rs`, `master::stays_home`). `takes_from` asks for no answer to one that came elsewhere (`at_home`).
+
+## server_name (dq-sni)
+
+Ruled: no use for it here. docs/rca/2026-12-27-server-name-has-no-use.md.

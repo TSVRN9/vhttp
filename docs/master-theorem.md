@@ -175,7 +175,8 @@ not), **missing**.
   responses. The price is that one stream the client does not read holds up the requests after it; the server holds one
   response at a time today, and holding as many as fit would shorten that wait.
 - **A server that drops everything fails.** Every packet that opens must be opened (E4). The exceptions are written out: no
-  room for a connection; a fifth address while four are kept (`takes_from`, `MAX_PATHS`), and a handshake packet from elsewhere
+  room for a connection; a datagram to another address of the server's than the connection began at, which RFC 9000 §9.6 has no way to take, and a
+  fifth address while four are kept (`takes_from`, `at_home`, `MAX_PATHS`), and a handshake packet from elsewhere
   than the handshake's address (`passed_over`); a packet with more challenges than there is room to answer (`MAX_RESPONSES`),
   which is as if lost and never acknowledged; a packet whose number lies below 32 runs of opened ones (`forgotten`), or that comes while
   32 runs are held and the lowest has an ack-eliciting packet no ACK has told yet (`ack_awaited`); a packet that no client which keeps to the RFC
@@ -385,6 +386,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
 | MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
+| (dq) a connection could go on from another address of the server's, where a client's datagram came to | `stays_home`, asked by `sent_allowed` (RFC 9000 §9, §18.2, §9.6) |
 | (duvetquic) RETIRE_CONNECTION_ID of a number whose NEW_CONNECTION_ID was lost; an ACK's delay in the handshake | `told_to_retire`; 0 but for 1-RTT |
 | (halfrtt) a packet to an ID drawn whose NEW_CONNECTION_ID has not gone out yet; keys turned by a packet that authenticates and is then refused | `issued_id`: the ID comes from the same draw as one of this connection's IDs (`ids`), so another connection's ID still does not count; `gen_ok`: `authentic` (RFC 9001 §6.2) |
 | (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |

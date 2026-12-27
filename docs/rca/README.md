@@ -44,6 +44,8 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
 - `2026-12-27-legacy-version-superseded.md`: a rule of RFC 8446 that RFC 9846 had tightened; the successor's new sentences are read one by one (C20).
 - `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
+- `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
+- `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).

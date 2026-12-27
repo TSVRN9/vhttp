@@ -81,7 +81,7 @@ Allowed by the RFC, and the reason why many sentences have nothing to bind:
 | 7.4.2 | the shared secret keeps its leading zeros; the all-zero check | `spec_p256_ecdh` gives 32 bytes; the check is for X25519 and X448 |
 | 9.1 | TLS_AES_128_GCM_SHA256, secp256r1, ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256 in certificates | the choices above; both kinds of key load (`loader::load`) |
 | 9.2 | supported_groups without key_share or the reverse, neither of them: missing_extension | `rfc_tls13_cert_server_missing_ext_abort` |
-| 9.2 | the extensions that must be implemented, server_name among them | each is parsed (`ch_ext_body_bad`) and used where it applies. The server has one certificate, so server_name selects nothing, and EncryptedExtensions does not answer it: RFC 6066 §3 asks for the answer only of a server that used the name. What is still open of server_name is row `dq-sni` |
+| 9.2 | the extensions that must be implemented, server_name among them | each is parsed (`ch_ext_body_bad`) and used where it applies. The server has one certificate, so server_name selects nothing, and EncryptedExtensions does not answer it: RFC 6066 §3 asks for the answer only of a server that used the name. No name refuses a handshake either: `negotiate::lemma_name_refused_rejects` |
 | B | a value marked reserved is not sent, and one received is unknown | the messages sent are given whole by `rfc_handshake_msgs` and hold none; received: as 9.3 |
 | B.3.1.4, D.5 | no obsolete group, no RC4, no weak cipher, no Truncated HMAC; legacy_version 0x0300: protocol_version | the choices above; `rfc_answers`; `rfc_server_ch_legacy_version_abort` |
 | C.5 | no unauthenticated server | a Certificate and a CertificateVerify are in every flight |

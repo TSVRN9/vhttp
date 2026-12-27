@@ -2373,19 +2373,10 @@ impl Connection {
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9
     //= type=exception
-    //= reason=We never initiate migration and never send from another local address.
+    //= reason=Vacuous: to initiate it is to send from a new local address (§9.2), and no connection does (`shell::master::stays_home`).
     //# An endpoint MUST NOT initiate
     //# connection migration before the handshake is confirmed, as defined in
     //# Section 4.1.2 of [QUIC-TLS].
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9
-    //= type=exception
-    //= reason=We never initiate migration and never send from another local address.
-    //# If the peer sent the disable_active_migration transport parameter, an
-    //# endpoint also MUST NOT send packets (including probing packets; see
-    //# Section 9.1) from a different local address to the address the peer
-    //# used during the handshake, unless the endpoint has acted on a
-    //# preferred_address transport parameter from the peer.
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9
     //= type=exception
@@ -2407,7 +2398,7 @@ impl Connection {
     //
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //= type=exception
-    //= reason=We never initiate migration and never send from another local address.
+    //= reason=Vacuous: every datagram of a connection leaves from the one local address it began at (`shell::master::stays_home`).
     //# An endpoint MUST NOT reuse a connection ID when sending from more
     //# than one local address -- for example, when initiating connection
     //# migration as described in Section 9.2 or when probing a new network

@@ -168,23 +168,34 @@ pub(crate) fn pool_rand_keyed(p: &Pool, key: &[u8; 16]) -> (r: Rand)
     r
 }
 
+/// Path 0 is at another address of the server's than `from` (`theorem::elsewhere`).
+pub open spec fn path_astray(a: [Option<Addr>; MAX_PATHS], from: Addr) -> bool {
+    a@[0] matches Some(x) && x.local != from.local
+}
+
 /// Path `p` holds `from`; or it is free, and no path holds `from`.
 pub open spec fn path_free(a: [Option<Addr>; MAX_PATHS], from: Addr, p: int) -> bool {
-    ||| a@[p] == Some(from)
-    ||| a@[p] is None && forall|q: int| 0 <= q < MAX_PATHS ==> #[trigger] a@[q] != Some(from)
+    &&& !path_astray(a, from)
+    &&& a@[p] == Some(from) || a@[p] is None && forall|q: int| 0 <= q < MAX_PATHS ==> #[trigger] a@[q] != Some(from)
 }
 
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
-/// holds another address (aud-s6).
+/// holds another address (aud-s6), or the datagram came to another address of the server's than the connection's first did.
 pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
         old(b).n() >= PATH_SCAN,
     ensures
         old(b).n() - final(b).n() <= PATH_SCAN,
         r matches Some(p) ==> p < MAX_PATHS && path_free(*a, *from, p as int),
-        r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
+        r is None ==> path_astray(*a, *from) || forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
         final(b).asked() <= old(b).asked(),
 {
+    tick(Tracked(b), ADDR_CMP);
+    if let Some(x) = &a[0] {
+        if !bytes_eq(&x.local, &from.local) {
+            return None;
+        }
+    }
     let ghost b0 = b.n();
     let mut free: Option<usize> = None;
     let mut i: usize = 0;
@@ -192,9 +203,10 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
         invariant
             b.asked() <= old(b).asked(),
             i <= MAX_PATHS,
-            b0 == old(b).n(),
-            b0 >= PATH_SCAN,
+            b0 == old(b).n() - ADDR_CMP,
+            b0 >= MAX_PATHS * ADDR_CMP,
             b0 - b.n() == i * ADDR_CMP,
+            !path_astray(*a, *from),
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),

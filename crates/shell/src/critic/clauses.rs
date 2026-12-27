@@ -201,6 +201,7 @@ pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, x: Addr, y: Addr)
     requires
         addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
+        at_home(h, a, x),
     ensures
         takes_from(h, a.push(Act::Dropped { to }), x),
         !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),

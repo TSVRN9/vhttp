@@ -986,6 +986,7 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     requires
         xs.len() == quic::path::MAX_PATHS,
         xs.no_duplicates() && !xs.contains(y),
+        y.local == xs[0].local,
     ensures
         ({
             let h = moved_run(cfg, xs, d);
@@ -1000,6 +1001,9 @@ pub proof fn lemma_forgets_two_rejects(cfg: SpecConfig, l: Life, xs: Seq<Addr>, 
     lemma_moved(cfg, xs, d, p, xs.len());
     assert(0 <= 0 < xs.len() && xs[0] == xs[0]);
     assert(addrs(h, a).contains(xs[0]));
+    assert(at_home(h, a, y)) by {
+        assert(a[0]->Opened_at == 1 && ev_peer(h[1]) == xs[0]);
+    }
     lemma_forgotten_makes_room(h, cfg, l, a, xs[0], y, xs[1]);
 }
 

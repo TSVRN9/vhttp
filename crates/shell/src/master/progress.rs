@@ -910,9 +910,10 @@ pub open spec fn addrs(h: Seq<Ev>, a: Seq<Act>) -> Set<Addr>
     }
 }
 
-/// The connection takes datagrams from `x`: it knows the address, or knows fewer than it keeps, `MAX_PATHS`.
+/// The connection takes datagrams from `x`: they come to the server's address that it began at, and it knows the client's, or knows
+/// fewer than it keeps, `MAX_PATHS`.
 pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
-    addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS
+    at_home(h, a, x) && (addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS)
 }
 
 /// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.

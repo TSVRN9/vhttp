@@ -17,13 +17,14 @@ verus! {
 //# An endpoint MUST
 //# perform path validation (Section 8.2) if it detects any change to a
 //# peer's address, unless it has previously validated that address.
-/// MM-80 (fixed): a datagram from an address new to connection `j`, which keeps fewer than it may, is not taken up: a client whose NAT
+/// MM-80 (fixed): a datagram from an address new to connection `j`, which keeps fewer than it may, sent to the address of the server's that
+/// the connection began at, is not taken up: a client whose NAT
 /// gives it another port had lost its connection.
 pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int, a: Seq<Act>)
     requires
         0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
         !gone_by(ls[j], at),
-        addrs(h, a).len() < quic::path::MAX_PATHS,
+        addrs(h, a).len() < quic::path::MAX_PATHS && at_home(h, a, ev_peer(h[at])),
         !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
     ensures
