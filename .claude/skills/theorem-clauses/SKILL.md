@@ -286,3 +286,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
 - **Narrowing `debt` or `able` breaks only critics, each for a missing premise.** Add the premise, then write the neighbour as its own `*_rejects` lemma from facts of the history
   (critic/silences.rs): before the deadline, with no draw, with no `Reply` act. A premise `!lapsed(..)` alone shows nothing to a reviewer.
+
+## From cl-shake
+- **"Sent until acknowledged" needs "sent" tied to the state.** That a lost byte goes again at once needs that no frame ever sent ends past the context's sent mark, or a byte lost is not told
+  from one never sent. It is an invariant of the log against the mark (`crypto_below`), not of the records, which forget a lost packet. A duty can then be lifted for every byte sent
+  before the question of the never-sent ones (held back by piece and range caps) is ruled on.
