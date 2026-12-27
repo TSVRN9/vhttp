@@ -22,7 +22,7 @@
 
 - **`all_opened`, `errors_seen`.** An address slot is now taken only with a path of quic's (cl-slotfix); that a packet opened from it, over a run, is row cl-path-opened. After that, from `drops_known`: `not_ours` to `passed_over`
   and `addressed`, `refused_for` to `full_record` and `forgotten` (both are over the packets processed and the ACKs sent, which the lives have: `acts_heard`), `no_room` to `takes_from`, the connection's path of the
-  handshake to `current_path`; and that `opened_by` is every packet that opens, which it is not where the walk ends early (row gate-walk-ends).
+  handshake to `current_path`; and that `opened_by` is every packet that opens, which it was not while the walk ended early (mended, cl-recvfix).
 - **Version Negotiation, Stateless Reset, a new connection.** `took` has them by the table's route. The step to the lives fails at one fact: a datagram routed to `Reset(c)` ends in a token that the client gave with an ID we
   have used (`ends_in_token`). Row e4-token-table, closed since.
 - With cl-witness2 merged, `addressed` has part of `misplaced` (another ID than the datagram's first; an ID not in use). Both stand: `misplaced` also has the keys that went.

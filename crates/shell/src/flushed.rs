@@ -11,15 +11,17 @@ use crate::compose::{explained, ran};
 #[cfg(verus_keep_ghost)]
 use crate::fair::Turn;
 #[cfg(verus_keep_ghost)]
-use crate::theorem::units_frame;
+use crate::theorem::{tokens_synced, units_frame};
 #[cfg(verus_keep_ghost)]
 use crate::units::{lemma_sent_polled, sent_polled, swept};
 #[allow(unused_imports)]
-use crate::theorem::{SpecServer, Unit};
+use crate::theorem::{SpecServer, SpecSlot, Unit};
 #[cfg(verus_keep_ghost)]
 use crate::units::{tail_served, unit_served};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api::qs_poll_cids_step;
 #[allow(unused_imports)]
 use quic::route::ConnId;
 
@@ -91,6 +93,30 @@ pub proof fn lemma_flushed_polls(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
         polls_end(run, units, 0, n),
 {
     reveal(flushed);
+}
+
+/// So no reset token waits for the table: the poll that ended each transmit took them all.
+pub proof fn lemma_flushed_synced(run: Seq<SpecServer>, units: Seq<Unit>, n: int)
+    requires
+        flushed(run, units, n),
+    ensures
+        tokens_synced(run[n]),
+{
+    reveal(flushed);
+    reveal(tokens_synced);
+    assert forall|c: ConnId| #[trigger] run[n].slots.contains_key(c) implies run[n].slots[c].q.v_conn_spec().v_tokens_in_sync() by {
+        let k = choose|k: int| 0 <= k < n - 1 && #[trigger] swept_at(run, units, k, c) && run[k + 2].slots[c] == run[n].slots[c];
+        lemma_swept_synced(run[k + 1].slots[c], run[k + 2].slots[c]);
+    }
+}
+
+proof fn lemma_swept_synced(a: SpecSlot, b: SpecSlot)
+    requires
+        swept(a, b),
+    ensures
+        b.q.v_conn_spec().v_tokens_in_sync(),
+{
+    reveal(qs_poll_cids_step);
 }
 
 /// The steps of a run that goes on, and those after them.

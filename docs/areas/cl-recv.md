@@ -10,8 +10,8 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 | 3. `answered_ok`: Version Negotiation and Stateless Reset | proved (`answers.rs`) |
 | 4. `begun_ok`: a client's first Initial gets a connection or a Retry, or there is a reason not to | proved (`begun.rs`, `unlucky.rs`) |
 | 5. `all_opened`, `errors_seen` | said of the lives, packets in error too, by `heard_out.rs`, `first_out.rs`, `second_out.rs` (docs/areas/cl-received.md) |
-| 5b. `reset_seen` | open; quic and quictls done, the route table missing |
-| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the fix of the walk itself is open |
+| 5b. `reset_seen` | said of the lives by `reset_out.rs`, of a datagram whose first bytes name no connection there; the others are open (below) |
+| 6. gate-walk-ends: what the walk over a datagram's packets leaves out | said over the run (`whole_by`, `error_dropped`), proved; the walk goes on behind a packet in error, and holds each packet to the first header's ID (cl-recvfix); two in error in one datagram: row gate-walk-errors |
 
 ## How it goes to the lives
 
@@ -34,29 +34,63 @@ of its own in `accounts_proved`; `received_ok` still includes them.
 - Why a connection that is over keeps the excuse: a packet in error may bring a Retire Prior To behind the frame in error, which its log has and its IDs have not seen, and its table entries stay until the next poll. Nothing answers for such a
   connection anyway (§10.2). Two of the reasons are wide: row e4-end-wide.
 
-## What `reset_seen` still needs
+## `all_opened` and `errors_seen` in the master's words
 
-`reset_seen`: a datagram that ends in the reset token of an ID we sent to, and that nothing else took, ends that connection.
+`packets_left::lemma_packet_heard` takes `all_heard_out` to the lives with loss recovery's acts and to the master's own reasons, a packet at a time. `assembly::packets_opened` and `errors_answered` ask for what it leaves, `packet_corner`:
 
-1. quic: done. `cid_went::log_marked`, a conjunct of `rfc_conn::q_tied` (so of `conn_inv`): an ID with a token, not told to retire and given under one number, that a datagram of `out_log` went under, is marked as
-   sent with. Beside it `log_given`: every datagram went under an ID that the client gave. `rfc_resets::lemma_told_matches` reads it off the logs: an open connection looks for each token of `told_alone`. Left out are the IDs, numbers and
-   tokens that the client gave twice (`rfc_cids::contradicts`, against §19.15).
-2. quictls: done for `on_reset_candidate` (`resets::lemma_reset_drained`): an open connection given such a tail is not open afterwards. Not said of `receive`, which looks at the tail only when the first packet did not open.
-3. shell. The routing gives the datagram to that connection: by its token, or by the ID it seems to name. If its first bytes name another life, that one gets it and compares its own tokens only (row cl-reset-corners).
-   Missing is the converse of `token_table::tokens_tied`: each token that a connection registered is in the table under its name. As it stands that is false when two clients give one token: `CidTable::apply` keeps the first, and when
-   that connection ends the second one's token is in no table. So the clause needs "no other connection was given it", said of the lives.
+| Corner | Why it is not proved | To close |
+|---|---|---|
+| the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
+| a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
+| a packet in error in front of another | the last alone is judged | row gate-walk-errors |
+| turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | row gate-log-offsets: exact offsets in `Opened`, out of quictls' log |
+
+A handshake packet from another address than the connection's first is no corner any more: the master leaves out a packet that did not come from `current_path`, the server one that did not come from where the connection began, and
+these are one address while the handshake lasts (`early_home::all_early`, a conjunct of `story::accounted_by`; critic `critic::met::lemma_early_mover_rejects`). quic has one path until then (`held::one_path`, in `conn_inv`), so every
+packet opened came from there, and none carried a PATH_RESPONSE (`qs_undone::lemma_undone_answers`: only 1-RTT packets may); a datagram that comes later finds the Initial and Handshake keys discarded, or a connection that was over.
+
+The datagram that begins a connection has its own: `first_met::lemma_first_met` does the same with `first_out::all_first_heard`, and the two premises ask for `first_corner`:
+
+| Corner | Why it is not proved | To close |
+|---|---|---|
+| the life was over when it was done with the datagram | as above | row e4-end-wide |
+| an Initial that opens with its number read against the first act's, and not with no number known | the master reads it so, the server with what it knew before the datagram | row gate-first-num |
+| a packet in error in front of another | the last alone is judged | row gate-walk-errors |
+| its number was refused out of order (`full_oddly`) | the acts' offsets, as above | as above |
+
+Proved with it: of that datagram the master asks for Initials alone, since a life has no other keys after its first act (`lemma_initial_alone`); and the ID of the life is the one in the datagram's first header (`first_heard` says it now).
+
+## How `reset_seen` is said
+
+`reset_seen`: a datagram that ends in the reset token of an ID we sent to, and that nothing else took, ends that connection. `reset_out::all_resets_heard`, a conjunct of `story::accounted_by`, says it of the history and the lives: if the first bytes
+of `h[at]` name no connection there (`names_nobody`), each life that was there, was not over and has the token by its acts (`token_alone`) has a `Reset { at }` act. Critic: `critic::met::lemma_passed_reset_rejects`.
+
+1. quic. `cid_went::log_marked`, a conjunct of `rfc_conn::q_tied` (so of `conn_inv`): an ID with a token, not told to retire and given under one number, that a datagram of `out_log` went under, is marked as
+   sent with. Beside it `log_given`: every datagram went under an ID that the client gave. `rfc_resets::lemma_told_matches` reads it off the logs: an open connection looks for each token of `told_alone`.
+2. quictls. `resets::lemma_reset_quiet`: an open connection given such a tail by the route table drains with no close, which is when its life gets the act. `qs_poll_cids_step` says that each token registered was told (`registered_told`).
+3. shell. The table has each token looked for (`theorem::tokens_synced`, at every datagram: docs/rca/2026-12-25-token-before-use.md). The table refuses a token only if another connection has it (`tokens_room::tokens_led`, one
+   unit; row aud-s5), and over the run, by the lives: a token registered was given in a frame of an opened packet, and leads to its connection or was given to another life too (`token_lives::tokens_given`).
+
+The ways out, each with its reason:
+
+- the client gave the ID, its number or its token twice with something else beside it (`rfc_cids::contradicts`, §19.15);
+- another connection, there or gone, was given the same token before the datagram came (`given_elsewhere`; §10.3.1: "The same stateless reset token MUST NOT be used for multiple connection IDs"). `CidTable::apply` keeps the first, and when
+  that connection ends the second one's token is in no table, so "gone" cannot be left out;
+- the connection was over (`was_over`), or the turn's draw was unlucky.
+
+Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
 
 ## What `all_opened` and `errors_seen` needed
 
 `taken::drops_known` has, of each datagram for a connection there: every packet that opens is processed or dropped for a reason (`dropped_for`), one in error closes or is dropped for a reason, and what the walk
-did not come to lies behind a packet in error or past the integrity limit. To the lives:
+leaves out is a packet in error in front of another, or lies past the integrity limit. To the lives:
 
 1. The keys: `opens_at` is of the keys the connection holds, `all_opened` of `keys_of` with `tries_gen` over the acts. `heard` has one direction (a key used is `keys_of`'s); missing: a key of
    `keys_of` that is not `discarded` is held, for 1-RTT the generations of `tries_gen`.
 2. The reasons, over the acts: `not_ours` to `misplaced` or `addressed`; `no_room` to `takes_from`; `ended_before` to `ending`; the challenges to `echoes_due`; `refused_for` to `full_record` and `forgotten`.
    Each at an `n` between the datagram and the turn's end (`in_order_at`): acts only grow by the packets of this datagram there, in order.
 3. Past the integrity limit the connection closes in that `receive` (`ending`).
-4. False of the server until the walk goes on behind a packet in error that the gate drops (row gate-walk-ends).
+4. Was false of the server until the walk went on behind a packet in error that the gate drops (docs/rca/2026-12-26-walk-before-the-gate.md).
 5. The second pass over the datagram that completed the handshake, the stash, and the first datagram of a connection have no `drops_known`.
 
 ## Findings
