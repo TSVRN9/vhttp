@@ -187,6 +187,15 @@ pub open spec fn discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
+//# An endpoint MUST discard its Handshake keys when the TLS handshake is
+//# confirmed (Section 4.1.2).
+/// The connection is done with space `k`: its keys are `discarded`, or TLS said that the handshake was complete, which discards those of
+/// Initial and Handshake for good, also where TLS refused a later message (`discarded` reads TLS's state now).
+pub open spec fn space_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    discarded(h, cfg, l, a, k) || !(k is OneRtt) && tls(h, cfg, l, a).1.contains(SpecTlsEvent::Complete)
+}
+
 /// `discarded`, asked where a packet has its turn: one packet of a datagram takes the keys of the next one in it. (`taken_ok` asks it of the acts before
 /// the datagram, whose keys the server tried on all of it.)
 #[verifier::opaque]

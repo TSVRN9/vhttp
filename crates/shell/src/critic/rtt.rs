@@ -11,6 +11,8 @@ use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::rtt_init;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::datagram::MAX_DATAGRAM;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -33,6 +35,27 @@ proof fn lemma_opened_judges_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<A
     ensures
         !persistent_judged(h, cfg, l, b, to, i, j),
 {
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
+/// MM-195 (fixed): a loss is judged by another round trip than the one held when it was declared.
+pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
+    requires
+        find_pkt(pkts(h, a), k, pn) matches Some(x) && est != est_lost(h, cfg, l, a, x, x.to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
+{
+}
+
+/// MM-195 (fixed): a sample that comes after the loss judges it.
+pub proof fn lemma_later_sample_judges_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind, pn: u64)
+    requires
+        x is Opened,
+    ensures
+        est_of(a.push(x), k, pn) == est_of(a, k, pn),
+{
+    assert(a.push(x).drop_last() =~= a);
 }
 
 /// MM-42 (fixed), which was too strict: losses judged before the packet `x` came are not judged again by its estimate.
@@ -167,7 +190,7 @@ pub proof fn lemma_second_ack_unsampled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// MM-46 (fixed), which was too strict: a burst at its limit (RFC 9002 §7.7) lets the window grow as a full window does.
 pub proof fn lemma_paced_window_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y),
         is_acked(a, k, pn),
         burst_most(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST,

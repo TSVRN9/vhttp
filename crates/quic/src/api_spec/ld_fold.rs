@@ -79,7 +79,7 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
 
 /// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2).
 pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch, mad: u64) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), pc_duration(v.rtt[q], mad)))
+    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, mad)))
 }
 
 /// The events of step `act` from `v`.
@@ -189,16 +189,16 @@ proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, 
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, b.records, b.floor, mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, b.records, b.floor, mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b, mad) }),
+        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, b.records, b.floor, b.est, mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b, mad) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, b.records, b.floor, mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= m.cc.dom());
 }
 
 proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch, mad: u64)
     ensures
-        pc_apply(done, b.records, b.floor, mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= done.cc.dom(),
 {
 }
 
@@ -568,6 +568,15 @@ proof fn lemma_waiting_front(b: Seq<SpecRecBatch>)
     }
 }
 
+proof fn lemma_front_open(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        v.backlog.len() > 0,
+    ensures
+        v.backlog[0].next < v.backlog[0].records.len(),
+{
+}
+
 /// A push queues its packets last; a pump step takes the oldest; nothing else touches the queue.
 #[verifier::spinoff_prover]
 pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
@@ -577,8 +586,6 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
     ensures
         waiting(a.v.backlog) + detects(a, act) == takes(a, act) + waiting(b.v.backlog),
 {
-    hide(rec_inv);
-    hide(pc_apply);
     let (p, q) = (a.v.backlog, b.v.backlog);
     let none = Seq::<Fate>::empty();
     if act is Acked || act is Lost || act is Evicted {
@@ -593,7 +600,7 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
         assert(waiting(p) + d =~= none + waiting(q));
     } else if act is Pump {
         if a.v.teardown == 0 && p.len() > 0 {
-            assert(p[0].next < p[0].records.len()) by { reveal(rec_inv); }
+            lemma_front_open(a.v);
             lemma_waiting_front(p);
             lemma_pump_queue(a.v, b.v, act->Pump_mad, act->Pump_now);
         } else {
@@ -617,7 +624,7 @@ pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
 {
 }
 
-proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
     requires
         rec_step_pump(v, w, mad, now),
     ensures

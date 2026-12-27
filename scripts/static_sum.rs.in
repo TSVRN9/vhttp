@@ -83,9 +83,9 @@ spec fn sum_auto(n: Seq<u8>, v: Seq<u8>) -> LineSum {
     }
 }
 
-/// Entry `i`'s table row is the automata's summary of it, and a target class has a value of at most one byte.
+/// There is an entry `i`, its table row is the automata's summary of it, and a target class has a value of at most one byte.
 spec fn entry_ok(i: nat) -> bool {
-    spec_static_entry(i) matches Some(e) ==> tab_sum(i) == sum_auto(e.0, e.1) && (class_target(tab_sum(i).class)
+    spec_static_entry(i) matches Some(e) && tab_sum(i) == sum_auto(e.0, e.1) && (class_target(tab_sum(i).class)
         is Some ==> e.1.len() <= 1)
 }
 
@@ -118,6 +118,7 @@ proof fn lemma_entry(i: nat)
     ensures
         entry_ok(i),
 {
+    reveal(spec_static_entry);
     assert(entries_from(0)) by (compute_only);
     lemma_entries_from(0, i);
 }

@@ -74,7 +74,7 @@ pub open spec fn conn_got(v: SpecConn) -> spec_fn(Claim) -> bool {
 /// Nothing more counts, of the client's IDs.
 pub open spec fn peer_marks(p: PeerCids, p2: PeerCids) -> bool {
     &&& forall|s: u64| #[trigger] retire_out(p2, s) ==> retire_out(p, s)
-    &&& forall|s: u64| #[trigger] p2.acked().contains(s) ==> p.acked().contains(s)
+    &&& p2.acked() == p.acked()
 }
 
 /// Nothing more counts.
@@ -144,7 +144,7 @@ pub proof fn lemma_marks_reported(r: Option<(bool, SpecRecord)>, st: Option<Stre
     }
 }
 
-proof fn lemma_rec_retires(fs: Seq<RecFrame>, s: u64)
+pub(super) proof fn lemma_rec_retires(fs: Seq<RecFrame>, s: u64)
     ensures
         rec_retires(fs, s) == bears(fs, Claim::Is(RecFrame::RetireConnectionId(s))),
 {

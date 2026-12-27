@@ -152,7 +152,7 @@ pub open spec fn reply_due(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Con
 
 /// The response is owed at step `k` and could go out, and yet other output of the connection waits before it.
 #[verifier::opaque]
-pub open spec fn held_up(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
+pub open spec fn out_waits(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, id: u64, k: int) -> bool {
     owed_at(r, h, cfg, l, Duty::Reply(id), k) && r.views[k].slots[c].q.h3s.pending.len() > 0
 }
 
@@ -163,7 +163,7 @@ pub open spec fn late(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, i
     if x >= y {
         0
     } else {
-        let w2 = w || held_up(r, h, cfg, l, c, id, x);
+        let w2 = w || out_waits(r, h, cfg, l, c, id, x);
         if r.ts[x].pumped == Some(c) {
             late(r, h, cfg, l, c, id, x + 1, y, false) + if w2 {
                 1nat

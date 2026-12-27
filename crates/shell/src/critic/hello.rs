@@ -194,7 +194,7 @@ pub proof fn lemma_drawn_two(h: Seq<Ev>, at: int, u: Use, pool: Seq<u8>, q: int,
 pub open spec fn hello(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>) -> bool {
     &&& h.len() >= 4 && read < u64::MAX
     &&& h[0] == (Ev::Start { cfg })
-    &&& h[1] == (Ev::Clock { read, now: read, slept: None })
+    &&& h[1] == (Ev::Clock { read, now: read, slept: None }) && read < crate::io::CLOCK_END
     &&& h[2] is Rand
     &&& h[3] == (Ev::Recv { now: read, from, bytes: d })
 }
@@ -483,11 +483,11 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
-        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
@@ -552,6 +552,33 @@ pub proof fn lemma_a_size(ch: Seq<u8>)
     quic::protect::lemma_rfc_protect_len(a_packet(ch), rfc_initial_keys(a_dcid()).rx);
 }
 
+/// Keys of three levels, the first being `k`.
+proof fn lemma_only_keys(k: SpecKeyPair) -> (r: (Seq<Option<SpecKeyPair>>, Seq<Option<u64>>))
+    ensures
+        r.0.len() == 3 && r.1.len() == 3,
+        r.0[0] == Some(k) && r.1[0] is None,
+{
+    (Seq::new(3, |i: int| Some(k)), Seq::new(3, |i: int| None::<u64>))
+}
+
+/// A datagram that opens as an Initial has a long header of our version.
+proof fn lemma_opens_header(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        opens_to(d, odcid, p, n),
+        p.kind is Initial,
+    ensures
+        !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+        quic::stateless::rfc_reset_dcid(d) is None,
+{
+    hide(rfc_unprotect);
+    hide(rfc_header);
+    hide(rfc_initial_keys);
+    hide(quic::stateless::rfc_reset_dcid);
+    let (keys, lg) = lemma_only_keys(rfc_initial_keys(odcid));
+    reveal(opens_to);
+    lemma_opened_header(d, keys, lg, p, n);
+}
+
 pub proof fn lemma_a_header(ch: Seq<u8>)
     requires
         ch.len() == 241,
@@ -559,10 +586,8 @@ pub proof fn lemma_a_header(ch: Seq<u8>)
         !(rfc_header(a_datagram(ch), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
         quic::stateless::rfc_reset_dcid(a_datagram(ch)) is None,
 {
-    let keys = Seq::new(3, |i: int| if i == 0 { Some(rfc_initial_keys(a_dcid())) } else { None::<SpecKeyPair> });
-    let lg = Seq::new(3, |i: int| None::<u64>);
-    lemma_a_opens(ch, keys, lg);
-    lemma_opened_header(a_datagram(ch), keys, lg, a_plain(ch), 1200);
+    lemma_a_opens_to(ch);
+    lemma_opens_header(a_datagram(ch), a_dcid(), a_plain(ch), 1200);
 }
 
 proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
@@ -654,7 +679,7 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
 
 proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
     ensures
         a_run(cfg, read, pool, from, d).len() == 4,
         hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
@@ -675,7 +700,7 @@ pub proof fn lemma_a_facts(ch: Seq<u8>)
 /// connection it begins.
 pub proof fn lemma_good_first_packet(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ch: Seq<u8>)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
     ensures
         accounts(a_run(cfg, read, pool, from, a_datagram(ch)), cfg, Seq::empty().push(a_life(a_plain(ch)))),
@@ -689,7 +714,7 @@ pub proof fn lemma_good_first_packet(cfg: SpecConfig, read: u64, pool: Seq<u8>, 
 
 proof fn lemma_good_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, n: nat)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
         d.len() >= 1200,
         p.kind is Initial,
         p.dcid.len() >= 8,

@@ -419,7 +419,6 @@ pub(crate) proof fn lemma_field_line_append(b: Seq<u8>, t: Seq<u8>)
 {
     hide(rfc_string);
     hide(rfc_prefix_int);
-    hide(spec_static_entry);
     let b0 = b[0];
     assert((b + t)[0] == b0);
     if b0 & 0x80u8 != 0 {
@@ -600,6 +599,7 @@ pub proof fn lemma_static_size(i: nat)
     ensures
         spec_static_entry(i) matches Some(e) ==> e.0.len() + e.1.len() <= 76,
 {
+    reveal(spec_static_entry);
     assert(static_sizes_from(0)) by (compute_only);
     if i < 99 {
         lemma_sizes_from(0, i);
@@ -1216,6 +1216,7 @@ proof fn lemma_entry_17()
     ensures
         spec_static_entry(17) == Some((seq![58u8, 109u8, 101u8, 116u8, 104u8, 111u8, 100u8], seq![71u8, 69u8, 84u8])),
 {
+    reveal(spec_static_entry);
     assert(spec_static_entry(17) == Some((seq![58u8, 109u8, 101u8, 116u8, 104u8, 111u8, 100u8], seq![71u8, 69u8, 84u8])))
         by (compute_only);
 }

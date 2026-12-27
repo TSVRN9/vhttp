@@ -78,7 +78,7 @@ proof fn lemma_act_decides(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
             lemma_find_is(pkts(h, a), k, pn);
             lemma_fated_named(h, cfg, l, a, find_pkt(pkts(h, a), k, pn)->0);
         },
-        Act::Lost { k, pn } => lemma_find_is(pkts(h, a), k, pn),
+        Act::Lost { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         Act::Counted { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         _ => {},
     }
@@ -107,7 +107,18 @@ pub proof fn lemma_life_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         rulings_kept(h, cfg, l),
 {
+    lemma_life_right(h, cfg, l);
     reveal(rulings_kept);
+    reveal(crate::home_end::all_right);
+}
+
+pub proof fn lemma_life_right(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        crate::home_end::all_right(h, cfg, l, l.acts),
+{
+    reveal(crate::home_end::all_right);
     assert forall|i: int| 0 <= i < l.acts.len() implies #[trigger] ruled_right(h, cfg, l, l.acts, i) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
         lemma_act_ruled(h, cfg, l, i);
@@ -130,7 +141,7 @@ proof fn lemma_act_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
             reveal(pto_due);
         },
         Act::Persist { .. } => {
-            reveal(lasts);
+            reveal(lasts_anew);
         },
         _ => {},
     }
@@ -235,7 +246,6 @@ pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] == (Act::Pto { k }),
-        time_of(h, ls[j].acts.take(m)) < 0x4000_0000_0000_0000,
         pto_at(h, cfg, ls[j], ls[j].acts.take(m), k) matches Some(t) ==> t > time_of(h, ls[j].acts.take(m)),
     ensures
         !recovery_proved(h, cfg, ls),
@@ -296,7 +306,7 @@ pub proof fn lemma_persist_unshown_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
     ensures
         !recovery_proved(h, cfg, ls),
 {
-    reveal(lasts);
+    reveal(lasts_anew);
     assert(!ruled_right(h, cfg, ls[j], ls[j].acts, m));
     assert(!rulings_kept(h, cfg, ls[j])) by {
         reveal(rulings_kept);
@@ -329,8 +339,8 @@ pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     requires
         0 <= j < ls.len(),
         0 <= i < m < ls[j].acts.len(),
-        ls[j].acts[i] == (Act::Acked { k, pn }) || ls[j].acts[i] == (Act::Lost { k, pn }),
-        ls[j].acts[m] == (Act::Acked { k, pn }) || ls[j].acts[m] == (Act::Lost { k, pn }),
+        crate::decided::decides(ls[j].acts[i], k, pn),
+        crate::decided::decides(ls[j].acts[m], k, pn),
     ensures
         !recovery_proved(h, cfg, ls),
 {

@@ -364,13 +364,13 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire && !retires_said(h, cfg, a) || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams && !all_busy(h, l, a)) || (d matches Duty::Stream(id, o) && (is_new(h, l, a, id, o) ==> !held_up(h, cfg, l, a, id))) || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
     reveal(crate::rest_held::none_owed);
     reveal(crate::home_streams::streams_quiet);
-    if d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) {
+    if d is Control || d is Challenge || past_handshake(h, cfg, l, a, d) {
         crate::home_begun::lemma_begun_paid(h, cfg, l, a, until, d);
     }
     if d is Streams {
@@ -462,6 +462,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         one_clock(h),
         crate::flushed::polls_end(run, units, 0, units.len() as int),
         crate::gone_told::run_told(h, cfg, run, units, ts),
+        one_clock(h),
         ts == led_of(run, units, units.len() as int).0.ls,
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
         same_life(ts[j], ls[j]),

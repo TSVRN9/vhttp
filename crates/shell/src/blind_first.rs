@@ -1,14 +1,18 @@
 //! `master::closes_first` reads nothing of loss recovery's acts: the frame a close is for has its place in the whole life too, and no other act
-//! had to end the connection there that did not in the life without them.
+//! had to end the connection there that did not in the life without them. Nor do what a client's reset is (`client_reset::acts_reset`) and that
+//! no datagram goes from a spent connection (`spent::dgrams_unspent`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::blind::*;
 use crate::blind_rest::*;
+use crate::client_reset::acts_reset;
 use crate::master::*;
+use crate::spent::{dgrams_unspent, unspent};
 use crate::strip::*;
 use crate::theorem::*;
 use quic::frame::SpecFrame;
+use quic::payload::PacketKind;
 
 verus! {
 

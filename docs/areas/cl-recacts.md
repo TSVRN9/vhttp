@@ -42,10 +42,10 @@ Open: lives of several paths; what the step that closed a connection did to its 
 
 ## For R10 and R11
 
-- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is row `mm-persist-anew`.
+- `Settle`: `lemma_home_settled` gives `settled` at the view where the server waits. `Persist`: `lasts`; that none came for the two before is `home_lasting.rs` (cl-actok).
 - `Counted` arm: `to_count` and `grows_met`, as the clause asks.
 - `Pto` arm: `pto_due` and `probes_let`, as the clause asks.
-- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok` before the first PTO; after one, row `mm-evict-owed`.
+- `Acked` arm: `all_verdicts`. `Lost` arm: the same, and `lost_ok`.
 - `opaque`: `all_settled` and `all_verdicts` want a `reveal` to speak of one act.
 
 ## How
@@ -75,12 +75,12 @@ newest, with a frame that is no probing one; RFC 9000 §9.3) moved this one, or 
 | shell | `roads_told`, in `story::accounted_by`; what it refuses in critic/roads.rs | roads.rs |
 
 Not proved: `path_ok` of the act. The row lists what is missing, each by itself. One needs a ruling: for a client with an empty Source
-CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_ok` was ruled not to be weakened.
+CID `path_ok` is false of today's server (dq-migrate-zero-cid), and `cid_reuse_ok` was ruled not to be weakened. Both corrected on 2026-12-27 (docs/rca/2026-12-27-empty-id-not-followed.md).
 
 ## What does not agree
 
 No row is left with a history that shows a clause too strict (docs/areas/cl-stmt.md put right `mm-evict-probes`, `mm-active-path`, `mm-loss-frames`, `mm-persist-once`, `mm-pto-room` and `mm-burst-used`). Rows
-`mm-dropped-act`, `mm-rec-paths` and `mm-loss-sat` say what is missing.
+`mm-rec-paths` and `mm-persist-all` say what is missing.
 
 ## Handed over
 

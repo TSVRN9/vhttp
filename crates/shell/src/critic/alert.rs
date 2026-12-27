@@ -172,15 +172,17 @@ pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         opened_fine(h, cfg, l, a, at, off, gen, seen, p),
         this_turns(h, a, at),
         !discarded(h, cfg, l, a, p.kind),
-        a.len() > 0 ==> !(a.last() is Gone),
+        a.len() > 0 ==> !(a.last() is Gone) && !(a.last() is Lapsed),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
     ensures
         act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
+    hide(settled);
     assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p)) by {
         reveal(opened_fine);
     }
+    crate::critic::lawful::lemma_not_stranded(h, a);
     lemma_keys_there(h, cfg, l, a, p.kind);
     lemma_allowed_open(h, cfg, l, a, at, off, gen, seen, p);
 }
@@ -200,6 +202,7 @@ proof fn lemma_allowed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         this_turns(h, a, at),
         !keys_gone(h, cfg, l, a, p.kind),
         a.len() > 0 ==> !(a.last() is Gone),
+        !left_stranded(h, a),
         settled(h, cfg, l, a),
         a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && dcid_of(ev_data(h[at])) == Some(p.dcid) && !stopped(h, at),
     ensures
@@ -697,9 +700,6 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     let b = a.drop_last();
     assert(b.last() == a[0]);
     assert(current_path(h, cfg, l, b) == from);
-    assert(!given_up(h, cfg, l, a, from)) by {
-        assert forall|n: int| 0 <= n < a.len() implies !#[trigger] challenged(h, a, n, from, false) by {}
-    }
     assert(ours(h, l, a, l.odcid));
     assert(dcid_of(d) == Some(p.dcid));
     assert(time_of(h, b) == read);
@@ -1042,6 +1042,7 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
     lemma_alert_fed(h, a, p, ch);
     assert(tls(h, cfg, l, a.drop_last()).1.len() == 0);
     assert(tls(h, cfg, l, a).1.len() == 0);
+    crate::critic::lawful::lemma_not_stranded(h, a);
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
@@ -1059,6 +1060,7 @@ pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlai
     let a = l.acts;
     assert(a.take(2).last() == a[1]);
     lemma_alert_sent(h, cfg, l, a.take(2), p, ch, read, pool, from, d, w, a[2]->Sent_ps, a[2]->Sent_gens);
+    crate::critic::lawful::lemma_not_stranded(h, a.take(2));
     lemma_step(h, cfg, l, a.take(2), a[2]);
 }
 
@@ -1086,7 +1088,7 @@ proof fn lemma_alert_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch
 proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level: Level, data: Seq<u8>, rand: int)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
     ensures
         act_fine(h, cfg, l, a, Act::Tls { level, data, rand }),
@@ -1098,7 +1100,7 @@ proof fn lemma_step_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, level
 proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
     ensures
         act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -1110,7 +1112,7 @@ proof fn lemma_step_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 pub proof fn lemma_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
+        !(a.last() is Gone) && !left_stranded(h, a),
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         x matches Act::Sent { at, ps, gens } ==> sent_allowed(h, cfg, l, a, at, ps, gens) && ending(h, cfg, l, a),
         x is Tls || x is Sent,
@@ -1196,11 +1198,11 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
-        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
@@ -1225,11 +1227,11 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
         close_last(l),
         closes_first(h, cfg, l),
-        crate::critic::first::none_piled(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
         gone_kept(h, cfg, l),
         gone_took(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
@@ -1338,7 +1340,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
 /// with the alert.
 pub proof fn lemma_good_alert(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ch: Seq<u8>)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,
@@ -1375,7 +1377,7 @@ pub proof fn lemma_b_sealed(pool: Seq<u8>, p: SpecPlain)
 
 proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, w: Seq<u8>)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,
@@ -1391,7 +1393,7 @@ proof fn lemma_b_alerted(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, 
 #[verifier::spinoff_prover]
 proof fn lemma_good_alert_to(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, ch: Seq<u8>, n: nat)
     requires
-        read < u64::MAX,
+        read < crate::io::CLOCK_END,
         ch.len() == 241,
         ch[0] != tls::codes::HT_CLIENT_HELLO,
         pool.len() == crate::io::RAND_POOL,

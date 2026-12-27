@@ -113,12 +113,14 @@ pub proof fn lemma_blocked_past_limit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
 //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
 //# NOT refer to the Destination Connection ID field of the packet in
 //# which the frame is contained.
-/// MM-58 (fixed): a packet to the client's first ID retires that very ID.
+/// MM-58 (fixed): a packet to the client's first ID, given under one number, retires that very ID.
 pub proof fn lemma_retires_its_own_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
     requires
         ps[j].dcid == first_scid(a),
         0 <= i < ps[j].frames.len(),
         ps[j].frames[i] == SpecFrame::RetireConnectionId(0),
+        // RFC 9000 §19.15 lets a server not notice one ID under two
+        !twice_given(h, a, ps[j].dcid),
     ensures
         !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
 {
@@ -132,7 +134,7 @@ pub proof fn lemma_probes_unspent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     requires
         some_count(h, at, ps),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
-        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd || burst(h, a, false) + ps_flight(ps) > BURST,
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) > cc(h, a, ev_peer(h[at])).cwnd || burst(h, cfg, l, a, false) + ps_flight(ps) > BURST,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

@@ -47,11 +47,21 @@ pub open spec fn cid_once(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>)
         ==> s == t
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint that selects a zero-length connection ID during the
+//# handshake cannot issue a new connection ID.  A zero-length
+//# Destination Connection ID field is used in all packets sent toward
+//# such an endpoint over any network path.
+/// §9.5 holds of `c`: the peer issued it once, and it is not the zero-length ID, which goes to every address of the peer that chose it.
+pub open spec fn cid_tied(rc: Map<u64, (Seq<u8>, Option<[u8; 16]>)>, c: Seq<u8>) -> bool {
+    c.len() > 0 && cid_once(rc, c)
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// §9.5 over every pair of packets ever sent, in any space: two datagrams to different addresses carry one Destination
-/// Connection ID, one the peer issued once, only if the peer's own reuse of a CID of ours leads from one address to
+/// Connection ID, one the peer issued once and not the zero-length one (`cid_tied`), only if the peer's own reuse of a CID of ours leads from one address to
 /// the other. More than one step
 /// is the MAY applied again: the peer moves from A to B under one CID, then from B to C under another. A conjunct of
 /// `conn_inv` (`ConnApi::lemma_wf`), so it holds after every call: the evidence for a reuse is there when it is sent.
@@ -60,7 +70,7 @@ pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {
     forall|i: int, a: int, j: int, b: int|
         0 <= i < v.out_log.len() && 0 <= a < v.out_log[i].packets.len() && 0 <= j < v.out_log.len() && 0 <= b
             < v.out_log[j].packets.len() && (#[trigger] v.out_log[i].packets[a]).dcid == (
-        #[trigger] v.out_log[j].packets[b]).dcid && cid_once(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid)
+        #[trigger] v.out_log[j].packets[b]).dcid && cid_tied(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid)
             ==> v.out_log[i].path == v.out_log[j].path || exists|ch: Seq<PathId>| #[trigger]
             cid_chain(v.paths.paths, v.out_log[i].packets[a].dcid, ch, v.out_log[i].path, v.out_log[j].path)
 }
@@ -69,6 +79,7 @@ pub open spec fn cid_reuse_ok(v: SpecConn) -> bool {
 /// address, unless the peer used one of our CIDs on `p` and on some other path.
 pub proof fn lemma_cid_reuse_rejects(v: SpecConn, i: int, a: int, j: int, b: int)
     requires
+        v.out_log[i].packets[a].dcid.len() > 0,
         cid_once(v.cids.peer_cids.received_cids(), v.out_log[i].packets[a].dcid),
         0 <= i < v.out_log.len(),
         0 <= a < v.out_log[i].packets.len(),
@@ -164,6 +175,34 @@ pub proof fn lemma_joined_chain(ps: Paths, c: Seq<u8>, p: PathId, q: PathId)
         }
         assert(cid_chain(ps, c, t, p, w));
         assert(false);
+    }
+}
+
+// ---- Where the client's IDs are, for a server that has run out of them.
+
+/// Path `r` sends with `c` now.
+pub open spec fn cid_at(ps: Paths, r: PathId, c: Seq<u8>) -> bool {
+    ps.has(r) && ps.path(r).dcid == Some(c)
+}
+
+/// While the connection is open: the active path of several has an ID; each packet went under an ID its path was
+/// given, or the zero-length one, and each path's own was given to it; the paths that were given one ID are joined by the client's reuse of ours; and an active ID marked used is some path's now. The last two of an ID the
+/// client issued once, and not the zero-length one. So a path that lacks an ID while none is unused lacks it because each is another path's.
+#[verifier::opaque]
+pub open spec fn ids_home(v: SpecConn) -> bool {
+    let (ps, e, rc) = (v.paths.paths, v.cids.peer_cids.entries(), v.cids.peer_cids.received_cids());
+    v.lc.lc.phase_spec() is Open ==> {
+        &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> ps.path(ps.active_spec()).dcid is Some
+        &&& forall|i: int, j: int|
+            0 <= i < v.out_log.len() && 0 <= j < v.out_log[i].packets.len() && (#[trigger] v.out_log[i].packets[j]).dcid.len() > 0 ==> cid_held(
+                ps,
+                v.out_log[i].path,
+                v.out_log[i].packets[j].dcid,
+            )
+        &&& forall|q: PathId, c: Seq<u8>| #[trigger] cid_at(ps, q, c) ==> cid_held(ps, q, c)
+        &&& forall|c: Seq<u8>| cid_tied(rc, c) ==> #[trigger] cid_joined(ps, c)
+        &&& forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).3 && cid_tied(rc, e[i].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[i].1@)
+        &&& forall|q: PathId, i: int| 0 <= i < e.len() && #[trigger] cid_held(ps, q, e[i].1@) && cid_tied(rc, e[i].1@) ==> exists|r: PathId| #[trigger] cid_at(ps, r, e[i].1@)
     }
 }
 

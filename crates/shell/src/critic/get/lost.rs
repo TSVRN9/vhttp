@@ -398,11 +398,16 @@ proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ensures
         spent(h, cfg, l, b),
 {
+    hide(untold);
+    hide(discarded);
     lemma_quiet_wire(h, cfg, l, a, b);
     lemma_quiet_counts(h, a, b);
     lemma_quiet_kept(h, cfg, l, a, b);
-    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == sent_since_ack(h, b, k) by {
-        assert(pkts(h, a) == pkts(h, b) && frames_in(h, a) == frames_in(h, b));
+    assert forall|k: PacketKind| #[trigger] space_done(h, cfg, l, a, k) == space_done(h, cfg, l, b, k) by {
+        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, l, b, k));
+    }
+    assert forall|k: PacketKind| #[trigger] untold(h, a, k) == untold(h, b, k) by {
+        crate::sent_from::lemma_untold_same(h, a, b, k);
     }
 }
 
@@ -575,23 +580,6 @@ proof fn lemma_tail_valid(r: Run, n: nat)
     assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
 }
 
-proof fn lemma_tail_unchallenged(r: Run, n: nat)
-    requires
-        tail(r, n),
-    ensures
-        forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(hist(r), upto(r, n), i, x, b),
-{
-    assert forall|i: int, x: Addr, b: bool| 0 <= i < n implies !#[trigger] challenged(hist(r), upto(r, n), i, x, b) by {
-        if i < 16 {
-            lemma_each(i);
-        }
-        assert(upto(r, n)[i] == act(r, i));
-        lemma_of_two(0, x, o_hello(r), o_flight(r));
-        lemma_of_one(0, x, o_done(r));
-        lemma_of_one(0, x, o_resp(r));
-    }
-}
-
 proof fn lemma_tail_path(r: Run, n: nat)
     requires
         tail(r, n),
@@ -605,9 +593,7 @@ proof fn lemma_tail_path(r: Run, n: nat)
         let m = (n - 1) as nat;
         lemma_upto(r, m);
         lemma_tail_path(r, m);
-        lemma_tail_unchallenged(r, n);
         assert(quiet(act(r, m as int)));
-        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
     }
 }
 
@@ -748,13 +734,13 @@ proof fn lemma_resp_undecided(r: Run, n: nat)
 
 proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, x: Pkt)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) == Some(x),
         x.counts && x.eliciting && outstanding(h, cfg, l, a, x),
         fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, PacketKind::OneRtt) && !discarded(h, cfg, l, a, PacketKind::OneRtt),
     ensures
-        act_fine(h, cfg, l, a, Act::Lost { k, pn }),
+        act_fine(h, cfg, l, a, Act::Lost { k, pn, est: rtt(h, cfg, l, a, x.to) }),
 {
     reveal(act_fine);
 }
@@ -772,6 +758,7 @@ proof fn lemma_loss_act(r: Run)
     lemma_resp_undecided(r, 17);
     lemma_resp_found(r);
     lemma_upto(r, 16);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 17));
     lemma_lost_step(hist(r), r.cfg, life(r), upto(r, 17), PacketKind::OneRtt, 1, pkt_of(r.t3, r.from, o_resp(r)));
 }
 
@@ -786,6 +773,7 @@ proof fn lemma_count_act(r: Run)
     lemma_tail_marks(r, 18);
     lemma_resp_found(r);
     lemma_upto(r, 17);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 18));
     crate::critic::get::settles::lemma_counted_step(
         hist(r),
         r.cfg,
@@ -839,7 +827,7 @@ proof fn lemma_none_reached(h: Seq<Ev>, a: Seq<Act>)
         forall|i: int| 0 <= i < frames_out(h, a).len() ==> sent_is(#[trigger] frames_out(h, a)[i]),
         !is_acked(a, PacketKind::OneRtt, 1),
     ensures
-        !all_through(h, a, 0),
+        none_told(h, a, 0),
         !reset_by(frames_out(h, a), 0),
 {
     assert(!byte_reached(h, a, 0, 0));
@@ -852,7 +840,7 @@ proof fn lemma_not_there(r: Run)
         good_run(r),
         lossy(r),
     ensures
-        !all_through(hist(r), upto(r, 19), 0),
+        none_told(hist(r), upto(r, 19), 0),
         !reset_by(sent(r, 16), 0),
 {
     lemma_tail_state(r, 19);
@@ -1204,7 +1192,7 @@ proof fn lemma_tail_settled(r: Run)
 
 proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         settled(h, cfg, l, a),
         sendable(h, cfg, l, a, at, ps, gens),
     ensures
@@ -1286,6 +1274,7 @@ proof fn lemma_again_act(r: Run)
     lemma_again_may(r);
     lemma_tail_settled(r);
     lemma_upto(r, 18);
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, 19));
     lemma_sent_step(hist(r), r.cfg, life(r), upto(r, 19), 15 + z(r), just(o_again(r)), Seq::empty().push(late_gen(r)));
 }
 

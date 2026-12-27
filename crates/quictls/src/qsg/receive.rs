@@ -306,6 +306,7 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         crate::api_spec::qs_credit::few_told(v),
         crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
         crate::api_spec::qs_gone::gone_told(v),
+        crate::api_spec::qs_step::road_kept(v.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
@@ -1242,8 +1243,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let v = self.view();
         reveal(mid_sound);
         if v.v_conn_spec().v_phase_spec() is Open && !rx_over(v.kp, v.failed_lh) {
-            self.s.lemma_wf();
-            self.lemma_wf();
+            assert(self.wf_mid()) by {
+                self.s.lemma_wf();
+            }
+            self.lemma_mid();
             assert(crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log)) by {
                 reveal(crate::api_spec::qs_link::taken_same);
             }

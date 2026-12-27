@@ -13,9 +13,10 @@ use crate::heard::*;
 use crate::heard_fold::*;
 use crate::judged::opened_none;
 use crate::lives::*;
+use crate::close_said::*;
 use crate::master::*;
 use crate::outs::*;
-use crate::shut::recorded;
+use crate::shut::{recorded, shut_by};
 use crate::theorem::*;
 use crate::tls_judged::*;
 use crate::tp_ids::ids_told;
@@ -86,11 +87,13 @@ pub proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 /// `close_known`, for the frame `f` of a packet of kind `k`.
 #[verifier::opaque]
 pub open spec fn known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, f: SpecFrame) -> bool {
-    f matches SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(h, cfg, l, a, k, app, error_code)
+    f matches SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
+        h, cfg, l, a, k, app, error_code)
 }
 
 pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
     requires
+        why.len() == 0,
         if app {
             app_known(h, cfg, l, a, c)
         } else {
@@ -103,6 +106,25 @@ pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
     reveal(acts_so);
 }
 
+/// `code_said`, for the frame `f`.
+#[verifier::opaque]
+pub open spec fn said_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: SpecFrame) -> bool {
+    f matches SpecFrame::ConnectionClose { app, error_code, .. } ==> code_said(h, cfg, l, a, app, error_code)
+}
+
+proof fn lemma_said_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
+    requires
+        app ==> app_known(h, cfg, l, a, c) && code_kept(h, a, c),
+        !app && c == APPLICATION_ERROR ==> acts_so(h, cfg, l, a, c) && none_app(h, a),
+    ensures
+        said_so(h, cfg, l, a, close_frame_spec(app, c, why, k)),
+{
+    lemma_none_may(h, cfg, l, a);
+    reveal(said_so);
+    reveal(acts_so);
+    reveal(code_said);
+}
+
 /// The connection behind a close: it recorded that close, and why.
 #[verifier::spinoff_prover]
 proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, m: int, x: int)
@@ -111,7 +133,7 @@ proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a
         0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
     ensures
         !(q.h3s.conn.v_phase_spec() is Open),
-        q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && (app
+        q.h3s.conn.v_close_spec() matches Some((app, c, why)) && ps[m].frames[x] == close_frame_spec(app, c, why, ps[m].kind) && why.len() == 0 && (app
             || reason_known(q, c)),
         (q.h3s.conn.v_close_spec() matches Some((app, _, _)) && app) ==> app_why(h, q, a, shut_code(q)) && norm(raw(h, a)) == norm(q.log) && q.tls.cfg == chains && q.tls.tp == tp,
 {
@@ -133,12 +155,13 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
         l.acts[i] matches Act::Sent { ps, .. } && 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && ps[m].frames[x] is ConnectionClose,
     ensures
         known_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]),
+        said_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]),
 {
     let (a, ps) = (l.acts.take(i), l.acts[i]->Sent_ps);
-    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l)) by {
+    assert(exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l) && shut_by(sents(a), q.v_conn_spec())) by {
         reveal(grounded);
     }
-    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l);
+    let q = choose|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, a, ps, q) && early_so(h, cfg, l, a, q) && aead_so(h, o, j, a, ps, q) && out_in(q, l) && shut_by(sents(a), q.v_conn_spec());
     lemma_ground_why(h, cfg.chains, l.tp, a, ps, q, m, x);
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
@@ -165,7 +188,9 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
         }
         lemma_app_judged(h, cfg, l, a, q, c);
     }
+    lemma_code_kept(h, a, q.v_conn_spec());
     lemma_known_so(h, cfg, l, a, ps[m].kind, app, c, why);
+    lemma_said_so(h, cfg, l, a, ps[m].kind, app, c, why);
 }
 
 /// `first_ended` and `refused_first`, for the frame `f`.
@@ -305,6 +330,82 @@ proof fn lemma_known_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// A life whose closes are each `said_so`.
+#[verifier::spinoff_prover]
+proof fn lemma_said_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
+            0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len()
+                ==> said_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]),
+    ensures
+        codes_said(h, cfg, l),
+{
+    reveal(codes_said);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_said(h, cfg, l, l.acts.take(n), ps)) by {
+        if let Act::Sent { ps, .. } = l.acts[n] {
+            assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies said_so(
+                h, cfg, l, l.acts.take(n), #[trigger] ps[j].frames[i]) by {
+                assert(l.acts[n]->Sent_ps[j].frames[i] == ps[j].frames[i]);
+            }
+            reveal(said_so);
+            reveal(dgram_said);
+        }
+    }
+}
+
+/// Every close of a life with its grounds is for a reason, and says its code.
+#[verifier::spinoff_prover]
+proof fn lemma_reasons_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int)
+    requires
+        0 <= j < ls.len(),
+        crate::attributed::all_for(h, ls, o),
+        ticks_rise(ls[j].acts),
+        life_grounded(h, cfg, o, j, ls[j]),
+        ls[j].acts.len() > 0 && (ls[j].acts[0] is Opened || ls[j].acts[0] is Refused),
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, ls[j].tp, od, at),
+    ensures
+        closes_known(h, cfg, ls[j]),
+        codes_said(h, cfg, ls[j]),
+{
+    let l = ls[j];
+    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
+        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) && said_so(h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
+        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
+            assert(grounded(h, cfg, o, j, l, i));
+            lemma_close_reasoned(h, cfg, ls, o, j, l, i, m, x);
+        } else {
+            reveal(known_so);
+            reveal(said_so);
+        }
+    }
+    lemma_known_all(h, cfg, l);
+    lemma_said_all(h, cfg, l);
+}
+
+/// ... and the first reason there was.
+#[verifier::spinoff_prover]
+proof fn lemma_firsts_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int)
+    requires
+        life_grounded(h, cfg, o, j, l),
+        l.acts.len() > 0 && (l.acts[0] is Opened || l.acts[0] is Refused),
+        exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
+    ensures
+        closes_first(h, cfg, l),
+{
+    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
+        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies first_so(
+        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
+        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
+            assert(grounded(h, cfg, o, j, l, i));
+            lemma_close_first(h, cfg, o, j, l, i, m, x);
+        } else {
+            reveal(first_so);
+        }
+    }
+    lemma_first_all(h, cfg, l);
+}
+
 /// `closes_known` of every life of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
@@ -318,6 +419,7 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     ensures
         closes_known(h, cfg, ls[j]),
         closes_first(h, cfg, ls[j]),
+        codes_said(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     let l = ls[j];
@@ -330,28 +432,9 @@ pub proof fn lemma_lift_reasons(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_began(h, cfg, ls, j);
     assert(ticks_ok(h, l));
     assert(ticks_rise(l.acts));
-    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
-        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies known_so(
-        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].kind, l.acts[i]->Sent_ps[m].frames[x]) by {
-        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
-            assert(grounded(h, cfg, o, j, l, i));
-            lemma_close_reasoned(h, cfg, ls, o, j, l, i, m, x);
-        } else {
-            reveal(known_so);
-        }
-    }
-    lemma_known_all(h, cfg, l);
-    assert forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
-        0 <= i < l.acts.len() && l.acts[i] is Sent && 0 <= m < l.acts[i]->Sent_ps.len() && 0 <= x < l.acts[i]->Sent_ps[m].frames.len() implies first_so(
-        h, cfg, l, l.acts.take(i), l.acts[i]->Sent_ps[m].frames[x]) by {
-        if l.acts[i]->Sent_ps[m].frames[x] is ConnectionClose {
-            assert(grounded(h, cfg, o, j, l, i));
-            lemma_close_first(h, cfg, o, j, l, i, m, x);
-        } else {
-            reveal(first_so);
-        }
-    }
-    lemma_first_all(h, cfg, l);
+    assert(l.acts[0] is Opened || l.acts[0] is Refused);
+    lemma_reasons_of(h, cfg, ls, o, j);
+    lemma_firsts_of(h, cfg, l, o, j);
 }
 
 } // verus!

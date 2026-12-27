@@ -74,7 +74,9 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# A sender MUST NOT send a STREAM or
             //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
             //# any terminal state -- that is, after sending a RESET_STREAM frame.
-            &&& !reset_by(s, stream_id) && !all_through(h, a, stream_id)
+            &&& !reset_by(s, stream_id)
+            // nor in "Data Recvd": there every byte is acknowledged, and so how `f` begins
+            &&& !told_first(h, a, f)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
@@ -164,11 +166,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& our_seqs(s, g).insert(seq).filter(|q: u64| q >= retire_prior_to).len() <= their_tp(ev).active_connection_id_limit
         },
         SpecFrame::RetireConnectionId(_) => frame_caused(a, g, k, f),
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-        //# PATH_CHALLENGE frames include a different
-        //# payload each time they are sent.
-        // and it is one address's (`fresh_ok`)
-        SpecFrame::PathChallenge(x) => x.len() == 8 && times_in(s, f) == 0,
+        // eight bytes drawn at random, and anew each time: `fresh_ok`, `asks_anew`
+        SpecFrame::PathChallenge(_) => true,
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
         //# response to one PATH_CHALLENGE frame; see Section 13.3.
@@ -235,6 +234,20 @@ pub open spec fn causes_kept(h: Seq<Ev>, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_caused(h, l.acts.take(n), ps))
 }
 
+/// Each PATH_RESPONSE of the act `x`, after `a`, answers a challenge from its address that nothing sent there before did.
+#[verifier::opaque]
+pub open spec fn echoes_ok(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
+    x matches Act::Sent { at, ps, .. } ==> forall|j: int, i: int|
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::PathResponse(y) ==> times_at(
+            sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), SpecFrame::PathResponse(y), ev_peer(h[at])) < times_at(
+            frames_in(h, a), SpecFrame::PathChallenge(y), ev_peer(h[at])))
+}
+
+/// B10 of the PATH_RESPONSE frames of a life.
+pub open spec fn echoes_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> echoes_ok(h, l.acts.take(i), #[trigger] l.acts[i])
+}
+
 /// Frame `x` carries byte `o` of stream `id`, or its end, at `o`.
 pub open spec fn covers(x: Fr, id: u64, o: nat) -> bool {
     x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset + data.len() || fin
@@ -253,6 +266,27 @@ pub open spec fn reached_them(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> b
 pub open spec fn all_through(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     ||| reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
     ||| exists|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) && forall|o: nat| o <= n ==> #[trigger] byte_reached(h, a, id, o)
+}
+
+/// Frame `x` carries the first byte of the STREAM frame `f`, or, if `f` has no data, the end of its stream.
+pub open spec fn says_first(x: Fr, f: SpecFrame) -> bool {
+    f matches SpecFrame::Stream { stream_id, offset, data, .. } && (x.f matches SpecFrame::Stream { stream_id: d, offset: o, data: b, fin } && d == stream_id
+        && if data.len() > 0 {
+        o <= offset < o + b.len()
+    } else {
+        fin
+    })
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# A sender SHOULD avoid retransmitting information from packets once
+//# they are acknowledged.
+/// A packet that carried how `f` begins is acknowledged, and loss recovery took that in (`Counted`): an acknowledgment waits its turn for
+/// that, one packet at a time, and what is sent until then may repeat.
+pub open spec fn told_first(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame) -> bool {
+    exists|i: int|
+        0 <= i < frames_out(h, a).len() && says_first(#[trigger] frames_out(h, a)[i], f) && is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+            && is_counted(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
 }
 
 /// Byte `o` of stream `id`, or its end there, is acknowledged.
@@ -306,6 +340,28 @@ pub open spec fn is_seq(g: Seq<Fr>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
         && seq == q && cid == c)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+//# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
+//# previously issued connection ID with a different Stateless Reset
+//# Token field value or a different Sequence Number field value, or if a
+//# sequence number is used for different connection IDs, the endpoint
+//# MAY treat that receipt as a connection error of type
+//# PROTOCOL_VIOLATION.
+/// The client gave the ID `c` under two numbers, which no client may (§5.1). A server need not notice.
+pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
+    exists|x: u64, y: u64| x != y && #[trigger] is_seq(frames_in(h, a), a, x, c) && #[trigger] is_seq(frames_in(h, a), a, y, c)
+}
+
+/// No frame of `p` retires the ID it goes under.
+pub open spec fn retires_other(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
+    forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
+        frames_in(h, a),
+        a,
+        q,
+        p.dcid,
+    ))
+}
+
 /// Packet `j` of `ps` is well-formed and may be sent.
 pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>,
     gens: Seq<nat>, j: int) -> bool {
@@ -337,12 +393,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
     //# NOT refer to the Destination Connection ID field of the packet in
     //# which the frame is contained.
-    &&& forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
-        frames_in(h, a),
-        a,
-        q,
-        p.dcid,
-    ))
+    // an ID that the client gave under two numbers may go by the other one
+    &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
     // a close may still go out with an ID the client took back, but to no other address than any packet might (§9.5)
     &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose
@@ -468,6 +520,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& asks_anew(h, l, a, at, ps)
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
@@ -480,7 +533,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // and §8.2.2 the same of a PATH_RESPONSE
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !roomy(h, cfg, l, a, at as nat, to)
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, to) || full_fits(h, a, at as nat, to))
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
@@ -491,7 +544,10 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# packets to the new peer address and MUST initiate path validation
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
-    &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    // which a connection that ends does not wait for: its close may go where it was (`shut_since`, `waited_out`)
+    &&& to == current_path(h, cfg, l, a) || (forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)) || only_closes(ps) && (shut_since(
+        a,
+    ) || waited_out(h, a, to))
     &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
@@ -501,7 +557,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+    &&& counts ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
     // so what a PTO lets past the window and the burst limit is (`can_probe`)
@@ -509,7 +565,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
-    &&& some || ends || acks_news(a, ps)
+    // a CONNECTION_CLOSE answers nothing: it has a reason of its own (`close_ok`)
+    &&& some || only_closes(ps) || acks_news(a, ps)
     // D: once it is ending, only its close, and at most one if the client closed, but for an error that came first (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
@@ -521,7 +578,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint SHOULD limit the rate at which it generates packets in
     //# the closing state.
-    &&& closed_by_us(h, a) is Some ==> heard_since(h, cfg, l, a, at)
+    &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
     &&& !was_reset(a) && !spent(h, cfg, l, a)
 }
 
@@ -548,9 +605,15 @@ pub open spec fn holds_ack(p: SpecOutPacket) -> bool {
     exists|i: int| 0 <= i < p.frames.len() && (#[trigger] p.frames[i]) is Ack
 }
 
-/// A datagram that names the connection came after the last one it sent, before `h[at]`.
-pub open spec fn heard_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    exists|r: int| last_sent(a) < r < at && (#[trigger] h[r]) is Recv && (dcid_of(ev_data(h[r])) matches Some(c) && names(h, cfg, l, r, c))
+/// A datagram attributed to the connection came after the last one it sent, before `h[at]`.
+pub open spec fn heard_since(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
+    exists|r: int| last_sent(a) < r < at && (#[trigger] h[r]) is Recv && came_for(h, l, r)
+}
+
+/// `sent_allowed`'s clause of a close said again, over the whole life.
+pub open spec fn closes_kept(h: Seq<Ev>, l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, .. } ==> closed_by_us(h, l.acts.take(i)) is Some
+        ==> heard_since(h, l, l.acts.take(i), at))
 }
 
 /// The position of the last datagram sent.
@@ -596,6 +659,13 @@ pub open spec fn turn_end(h: Seq<Ev>, a: Seq<Act>) -> nat {
 /// The amplification limit lets a datagram of 1200 bytes go to `to`, as of the first `n` events.
 pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
     validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, cfg, l, n, to)
+}
+
+/// The limit lets a datagram of 1200 bytes go to `to` though it is not validated: what came from there by the first `n` events in datagrams
+/// that opened (`bytes_opened`) is enough for it. No more than 2^64 bytes go to an address that is not validated.
+pub open spec fn full_fits(h: Seq<Ev>, a: Seq<Act>, n: nat, to: Addr) -> bool {
+    let b = bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM;
+    b <= 3 * bytes_opened(h, a, n, to) && b <= u64::MAX
 }
 
 /// What each byte of a pool of random bytes is for, by its offset: no two uses share a byte, and none of what is sent is
@@ -667,6 +737,28 @@ pub open spec fn fresh_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spec
         ),
         _ => true,
     }
+}
+
+/// `ds` are draws of the data `x` for a challenge to the address `to`, each at a place of its own, before `h[at]`.
+pub open spec fn draws_for(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, ds: Seq<(int, int)>) -> bool {
+    &&& ds.no_duplicates()
+    &&& forall|i: int| 0 <= i < ds.len() ==> l.chals.contains_pair(#[trigger] ds[i], to) && drawn_at(h, at, Use::Challenge, x, ds[i].0, ds[i].1)
+}
+
+/// The data `x` was drawn for a challenge to `to` more than `n` times.
+pub open spec fn drawn_past(h: Seq<Ev>, l: Life, at: int, x: Seq<u8>, to: Addr, n: nat) -> bool {
+    exists|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# PATH_CHALLENGE frames include a different
+//# payload each time they are sent.
+/// Each PATH_CHALLENGE of the datagram `h[at]`, the packets `ps` sent after the acts `a`, has data drawn for it: fewer with the same data
+/// went to its address before than were drawn for it. Two draws may give the same eight bytes by chance (one in 2^64), and then both go.
+pub open spec fn asks_anew(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    let (now, to) = (ev_now(h[at]), ev_peer(h[at]));
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> ((#[trigger] ps[j].frames[i]) matches SpecFrame::PathChallenge(x)
+        ==> drawn_past(h, l, at, x, to, times_at(sent_before(h, a, now, to, ps, j, i), ps[j].frames[i], to)))
 }
 
 /// Act `x` rests on nothing after `h[at]`.

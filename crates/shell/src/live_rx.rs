@@ -34,7 +34,7 @@ pub open spec fn opened_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 
 /// From the log.
 #[verifier::spinoff_prover]
-proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>)
+pub proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>)
     requires
         told_by(h, cfg.chains, l, log),
         initials_early(got_pkts(log)),
@@ -55,7 +55,7 @@ proof fn lemma_told_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
 
 /// Recovery's acts do not matter.
 #[verifier::spinoff_prover]
-proof fn lemma_blind_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub proof fn lemma_blind_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         opened_live(h, cfg, m, m.acts),
         strip(a) == strip(m.acts),

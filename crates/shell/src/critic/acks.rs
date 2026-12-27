@@ -28,11 +28,16 @@ pub open spec fn elicits_none(ps: Seq<SpecOutPacket>) -> bool {
 pub proof fn lemma_ack_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         elicits_none(ps),
-        !ending(h, cfg, l, a),
+        !only_closes(ps),
         forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> !eliciting(p.frames)),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    if sent_allowed(h, cfg, l, a, at, ps, gens) {
+        lemma_only_news(h, cfg, l, a, at, ps, gens);
+        let (i, j) = choose|i: int, j: int| #[trigger] news_at(a, ps, i, j);
+        assert(a[i] is Opened);
+    }
 }
 
 /// MM-38 (fixed): a padded packet, in flight though it elicits nothing (RFC 9002 §2), goes past the window (§7).
@@ -281,13 +286,13 @@ proof fn lemma_news_after(a: Seq<Act>, ps: Seq<SpecOutPacket>, n: int, m: int)
     assert(!(i < n));
 }
 
-/// What a datagram that elicits nothing, of a connection not ending, needs to be sent.
+/// What a datagram that elicits nothing needs to be sent.
 proof fn lemma_only_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         elicits_none(ps),
         sent_allowed(h, cfg, l, a, at, ps, gens),
     ensures
-        ending(h, cfg, l, a) || acks_news(a, ps),
+        only_closes(ps) || acks_news(a, ps),
 {
 }
 
@@ -301,7 +306,7 @@ pub proof fn lemma_acks_without_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     n: int, m: int)
     requires
         ps.len() == 1 && elicits_none(ps),
-        !ending(h, cfg, l, a),
+        !only_closes(ps),
         0 <= n < a.len() && a[n] is Sent && 0 <= m < a[n]->Sent_ps.len(),
         a[n]->Sent_ps[m].kind == ps[0].kind && holds_ack(a[n]->Sent_ps[m]),
         forall|i: int| n < i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { p, .. } ==> !eliciting(p.frames)),
@@ -323,7 +328,7 @@ pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)) < bytes_to(h, a, current_path(h, cfg, l, a)) + ack_datagram(1),
         due_at(h, cfg, l, a, t),
     ensures
-        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && may_answer(
+        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || lapse_by(h, cfg, l, a, t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && may_answer(
             h,
             cfg,
             l,
@@ -358,7 +363,7 @@ pub proof fn lemma_ack_overslept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// many left by the limit, a server that sleeps past the delay is refused, though a longer ACK would not go.
 pub proof fn lemma_ack_short_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, i: int)
     requires
-        !ending(h, cfg, l, a) && !mute(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        !ending(h, cfg, l, a) && !mute(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)),
         bytes_to(h, a, current_path(h, cfg, l, a)) + 87 <= 3 * bytes_from(h, cfg, l, h.len(), current_path(h, cfg, l, a)),
         forall|s: Seq<u64>| #[trigger] run_starts(a, PacketKind::OneRtt, s) ==> s.len() <= 1,
         0 <= i < a.len(),

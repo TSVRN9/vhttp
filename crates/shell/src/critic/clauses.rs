@@ -16,6 +16,8 @@ use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::*;
@@ -60,6 +62,33 @@ pub proof fn lemma_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
     ensures
         !act_ok(h, cfg, l, a, x),
 {
+}
+
+/// A second packet of a life is refused, though the first ended the connection.
+pub proof fn lemma_second_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, x: Act)
+    requires
+        0 <= i < a.len(),
+        a[i] is Refused,
+        x is Refused,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
+/// A packet is refused after the client's close, or after what had to end the connection, that came in a datagram before (`k` acts, then the
+/// clock was read): the connection was over.
+pub proof fn lemma_over_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: int, x: Act)
+    requires
+        0 <= k < a.len(),
+        a[k] is Tick,
+        x is Refused,
+        forall|n: int| k < n <= a.len() ==> closed_by_them(h, #[trigger] a.take(n)) || must_close(h, cfg, l, a.take(n)),
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+    hide(must_close);
+    let b = a.push(x);
+    assert(b[k] is Tick && takes_in(b[a.len() as int]));
 }
 
 /// A turn begins where no clock was read.
@@ -154,7 +183,7 @@ pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         ),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
 }
 
@@ -163,7 +192,7 @@ pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         is_acked(a, k, pn),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
     lemma_find_names(pkts(h, a), k, pn);
 }
@@ -226,6 +255,19 @@ proof fn lemma_addrs_finite(h: Seq<Ev>, a: Seq<Act>)
 pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         forall|i: int, j: int| !#[trigger] persistent_loss(h, cfg, l, a, to, i, j),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Persist { to }),
+{
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    lemma_persist_must(h, cfg, l, a, to);
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_persist_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        !lasts_anew(h, cfg, l, a, to),
     ensures
         !act_ok(h, cfg, l, a, Act::Persist { to }),
 {
@@ -312,11 +354,13 @@ pub proof fn lemma_to_a_stranger_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
-/// More than probes goes to an address that is not the path in use (RFC 9000 §9.3).
+/// More than probes goes to an address that is not the path in use (RFC 9000 §9.3), and it is no close of a connection that may have ended
+/// before it followed its client there.
 pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
         0 <= i < ps.len() && !probing(ps[i].frames),
+        !only_closes(ps) || !shut_since(a) && !waited_out(h, a, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -602,13 +646,26 @@ pub proof fn lemma_retires_unknown_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 {
 }
 
-/// A challenge is sent again as it was (RFC 9000 §8.2.1).
-pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, x: Seq<u8>)
+/// A challenge is sent again as it was (RFC 9000 §8.2.1, §13.3): its data was drawn for that address once.
+pub proof fn lemma_challenge_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int,
+    x: Seq<u8>, d: (int, int))
     requires
-        times_in(s, SpecFrame::PathChallenge(x)) > 0,
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len(),
+        ps[j].frames[i] == SpecFrame::PathChallenge(x),
+        times_at(sent_before(h, a, ev_now(h[at]), ev_peer(h[at]), ps, j, i), SpecFrame::PathChallenge(x), ev_peer(h[at])) > 0,
+        forall|e: (int, int)| #[trigger] l.chals.contains_pair(e, ev_peer(h[at])) && drawn_at(h, at, Use::Challenge, x, e.0, e.1) ==> e == d,
     ensures
-        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::PathChallenge(x)),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    let to = ev_peer(h[at]);
+    let n = times_at(sent_before(h, a, ev_now(h[at]), to, ps, j, i), SpecFrame::PathChallenge(x), to);
+    if sent_allowed(h, cfg, l, a, at, ps, gens) {
+        assert(asks_anew(h, l, a, at, ps));
+        assert(ps[j].frames[i] is PathChallenge);
+        assert(drawn_past(h, l, at, x, to, n));
+        let ds = choose|ds: Seq<(int, int)>| #[trigger] draws_for(h, l, at, x, to, ds) && ds.len() > n;
+        assert(ds[0] == d && ds[1] == d);
+    }
 }
 
 /// A response comes with no challenge left for it (RFC 9000 §8.2.2).

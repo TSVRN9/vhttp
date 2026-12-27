@@ -82,6 +82,7 @@ pub proof fn lemma_good_pto(r: Run)
     lemma_complete(r, 16);
     lemma_path(r, 16);
     lemma_validated(r, 16);
+    crate::critic::get::state::lemma_none_stranded(r, 16);
     lemma_event(r);
     lemma_upto(r, 15);
     vstd::arithmetic::power2::lemma_pow2_pos(pto_count(h, r.cfg, l, a));

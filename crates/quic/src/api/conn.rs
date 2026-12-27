@@ -114,6 +114,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_updates_spec().len() <= crate::conn::CID_UPDATES_CAP
     // N9 (SCT-R10): the log's `Add`s are the unpolled original DCID's and the issued CIDs a poll has not taken.
     &&& crate::conn::v_cids_inv(v)
+    // RFC 9000 §5.1.1: the client holds no more of our connection IDs than it allows.
+    &&& crate::api_spec::ids_held::ids_allowed(v.cids.local_cids, v.hs.peer_tp)
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
     // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
@@ -173,6 +175,14 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::conn::conn_ld_ok(v)
     // RFC 9001 §6.1: every number an ACK frame named is by a packet processed (api_spec/ld_told.rs).
     &&& crate::api_spec::ld_told::named_told(v)
+    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
+    &&& crate::api_spec::numbered::numbered(v)
+    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
+    &&& crate::api_spec::held::hs_logged(v)
+    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
+
+    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
+    &&& crate::api_spec::ld_acked::acks_named(v)
     // RFC 9000 §13.3: a HANDSHAKE_DONE that counts as sent is in a packet in flight, or acknowledged (api_spec/conn_held.rs).
     &&& crate::api_spec::conn_held::held(v)
     // ... and so is every piece of CRYPTO or STREAM data that counts as in flight (api_spec/conn_flown.rs).
@@ -180,13 +190,6 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // ... and every byte of the handshake's CRYPTO data that counts as acknowledged was in a packet acknowledged (api_spec/conn_crypt.rs).
     &&& crate::api_spec::conn_crypt::conn_crypt(v)
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
-    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
-    &&& crate::api_spec::ld_acked::acks_named(v)
-    // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
-    &&& crate::api_spec::numbered::numbered(v)
-    // RFC 9000 §8.1: only the Handshake packet that closed a connection may have left the handshake's path not validated.
-    &&& crate::api_spec::held::hs_logged(v)
-    &&& v.paths.paths.wf() && v.paths.paths.has(v.hs.hs_path)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -199,6 +202,10 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::rfc_conn::conn_tied(v)
     // RFC 9000 §10.3.1: an ID of the client's counts as used only once a datagram went under it (rfc_resets.rs).
     &&& crate::rfc_resets::used_sent(v)
+    // RFC 9000 §5.1.2, §7.2: a path sends under an ID the client gave, and while the connection is open under one not retired.
+    &&& crate::rfc_dcids::dcids_theirs(v)
+    // RFC 9000 §9.3, §9.5: a path lacks an ID only as each is another path's, or is unused.
+    &&& crate::api_spec::cid_hist::ids_home(v)
 }
 
 /// A connection that sent a HANDSHAKE_DONE frame is past its handshake (RFC 9001 §4.1.2).

@@ -58,7 +58,7 @@ pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 
 /// Before the first act nothing must.
 #[verifier::spinoff_prover]
-proof fn lemma_empty_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_empty_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         no_end(h, cfg, l, Seq::empty()),
 {
@@ -75,7 +75,7 @@ proof fn lemma_empty_end(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 
 /// Every stream whose bytes must end the connection is a unidirectional one or a request's.
 #[verifier::spinoff_prover]
-proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>)
+pub proof fn lemma_must_split(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>)
     requires
         !must_end(h, cfg, m, a),
         forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(a, x) == (0nat, false),
@@ -193,10 +193,32 @@ proof fn lemma_view_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
     }
 }
 
-/// The lives that the open connections of a view lead have nothing that must end them.
+/// The client had not closed it.
+#[verifier::spinoff_prover]
+proof fn lemma_view_unclosed(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+    requires
+        open_view(h, cfg, l, q),
+    ensures
+        last_close(frames_in(h, l.acts)) is None,
+{
+    reveal(open_view);
+    let (a, v) = (l.acts, q.h3s.conn);
+    if last_close(frames_in(h, a)) is Some {
+        assert(crate::closing_frame::took(h, a, v.rx_log)) by {
+            reveal(pkts_told);
+            lemma_pkts_norm(raw(h, a));
+            lemma_pkts_norm(q.log);
+        }
+        crate::theirs::lemma_took_close(h, a, v.rx_log);
+        reveal(clean);
+    }
+}
+
+/// The lives that the open connections of a view lead have nothing that must end them, and the client had not closed them.
 #[verifier::opaque]
 pub open spec fn opens_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open ==> no_end(h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts)
+        && last_close(frames_in(h, w.ls[w.who[c]].acts)) is None
 }
 
 #[verifier::spinoff_prover]
@@ -252,9 +274,10 @@ proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
         opens_fine(h, cfg, s, w),
 {
     assert forall|c: ConnId| #[trigger] w.who.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Open implies no_end(
-        h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts) by {
+        h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts) && last_close(frames_in(h, w.ls[w.who[c]].acts)) is None by {
         lemma_slot_view(h, cfg, s, w, c);
         lemma_view_open(h, cfg, w.ls[w.who[c]], s.slots[c].q);
+        lemma_view_unclosed(h, cfg, w.ls[w.who[c]], s.slots[c].q);
     }
     reveal(opens_fine);
 }
@@ -280,7 +303,7 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// At every view of a run.
 #[verifier::spinoff_prover]
-proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -577,7 +600,7 @@ proof fn lemma_then_said(u: Unit, a: Seq<Act>, m: Seq<Act>, xs: Seq<Act>, ended:
 
 /// What a unit adds to the life that slot `c` leads after it.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_slot_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         crate::h3_run::stepped(old, u, new),
         crate::h3_run::worlds_on(old, u, new, w, w2),
@@ -642,7 +665,7 @@ proof fn lemma_due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
 
 /// It holds of a life that `l` grew to.
 #[verifier::spinoff_prover]
-proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+pub proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         no_end(h, cfg, l, a),
         life_grows(l, m),
@@ -786,7 +809,7 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 
 /// The lives one unit on have the acts that the unit gave them.
 #[verifier::spinoff_prover]
-proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
     ensures
@@ -800,7 +823,7 @@ proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 
 /// What a step of a run adds.
 #[verifier::spinoff_prover]
-proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -886,7 +909,7 @@ proof fn lemma_sender(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: W
 
 /// The acts before a unit begin those after it.
 #[verifier::spinoff_prover]
-proof fn lemma_kept_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
+pub proof fn lemma_kept_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int)
     requires
         world_ok(old, w),
         unit_ok(old, u, new),
@@ -976,14 +999,28 @@ proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         tp_known(h, cfg, l.tp),
     ensures
         closes_timely(h, cfg, l),
+        all_prompt(h, cfg, l),
 {
     hide(closed_promptly);
+    assert(all_prompt(h, cfg, l)) by {
+        reveal(all_prompt);
+        assert forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent implies closed_promptly(h, cfg, l, l.acts.take(n)) by {
+            assert(sent_due(h, cfg, l, n));
+            lemma_due_timely(h, cfg, l, l.acts.take(n));
+        }
+    }
     assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_timely(h, cfg, l, l.acts.take(n), ps)) by {
         if l.acts[n] is Sent {
             assert(sent_due(h, cfg, l, n));
             lemma_due_timely(h, cfg, l, l.acts.take(n));
         }
     }
+}
+
+/// Every datagram of the life went out at once with what it took in since a moment with nothing to end the connection.
+#[verifier::opaque]
+pub open spec fn all_prompt(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() && (#[trigger] l.acts[n]) is Sent ==> closed_promptly(h, cfg, l, l.acts.take(n))
 }
 
 /// `closes_timely` of every life of a run.
@@ -997,6 +1034,7 @@ pub proof fn lemma_lift_timely(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
         0 <= j < ls.len(),
     ensures
         closes_timely(h, cfg, ls[j]),
+        all_prompt(h, cfg, ls[j]),
 {
     hide(server_ok_run);
     lemma_due_upto(h, cfg, run, units, units.len() as int);

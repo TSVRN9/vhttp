@@ -133,7 +133,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -306,6 +306,40 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(stays_out);
     }
     lemma_told_kept(h, a, k, f[y].pn, g);
+}
+
+/// ... in a packet neither acknowledged nor lost.
+#[verifier::spinoff_prover]
+pub proof fn lemma_carry_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, g: RecFrame) -> (i: int)
+    requires
+        seen_all(h, cfg, l, a, r, m, x),
+        !given_up(r.now_state(), PacketKind::OneRtt),
+        !rec_has_backlog(r.now_state().v),
+        carry(r.now_state(), Claim::Is(g)),
+    ensures
+        0 <= i < frames_out(h, a).len(),
+        desc_spec(frames_out(h, a)[i].f) == Some(g),
+        !is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn) && !is_lost(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
+{
+    let (k, n) = (PacketKind::OneRtt, r.steps.len() as int);
+    let f = r.now_state().fl[2];
+    assert(quic::api_spec::ld_held::aloft(r.now_state(), Claim::Is(g))) by {
+        reveal(waits);
+    }
+    reveal(quic::api_spec::ld_held::aloft);
+    let y = choose|y: int| 0 <= y < f.len() && bears((#[trigger] f[y]).frames, Claim::Is(g));
+    assert(r.at(n) == r.now_state());
+    assert(stands(h, a, r, n, m, 0, x)) by {
+        reveal(seen_all);
+    }
+    lemma_record_told(h, a, r, m, x, k, n, y, g);
+    let j = lemma_held_out(h, cfg, l, a, r, m, x, k, y);
+    assert(!is_acked(a, k, f[y].pn) && !is_lost(a, k, f[y].pn)) by {
+        reveal(stays_out);
+    }
+    reveal(told_in);
+    let fs = frames_out(h, a);
+    choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == k && fs[i].pn == f[y].pn && desc_spec(fs[i].f) == Some(g)
 }
 
 /// What the client acknowledged once is not missing.

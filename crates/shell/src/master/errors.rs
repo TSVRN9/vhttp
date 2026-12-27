@@ -219,9 +219,9 @@ pub open spec fn may_pass(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64
         && end_on(x.f, id) <= max_stream_data(s, id, first_window(cfg, id))))
 }
 
-/// `id` is that of a unidirectional stream a server of ours may open; past `MAX_OWN_UNI` it opens none.
+/// `id` is that of a unidirectional stream a server of ours may open; past `OPEN_UNI` it opens none.
 pub open spec fn may_be_ours(id: u64) -> bool {
-    id % 4 == 3 && id / 4 < quic::stream_id::MAX_OWN_UNI
+    id % 4 == 3 && id / 4 < quic::stream_id::OPEN_UNI
 }
 
 /// No frame of `g` went against a final size.
@@ -773,16 +773,27 @@ pub open spec fn count_of(xs: Seq<Pkt>, k: PacketKind) -> nat
 /// Nothing more may be sent: the Initial or the Handshake key, which have no update, sealed all it may, or the 1-RTT
 /// packets are as many as there are packet numbers. Packets are counted, not numbers, so skipping numbers wins nothing.
 pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    ||| !discarded(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
-    ||| !discarded(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
+    ||| !space_done(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
+    ||| !space_done(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
     ||| count_of(pkts(h, a), PacketKind::OneRtt) >= PN_MAX
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
-    //# After an acknowledgment is received for a packet number space, the
-    //# sender MUST use a packet number size able to represent more than
-    //# twice as large a range as the difference between the largest
-    //# acknowledged packet number and the packet number being sent.
-    // no size (4 bytes at most) can: 2^31 packets went since the last one acknowledged
-    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+    ||| exists|k: PacketKind| !#[trigger] space_done(h, cfg, l, a, k) && untold(h, a, k)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# After an acknowledgment is received for a packet number space, the
+//# sender MUST use a packet number size able to represent more than
+//# twice as large a range as the difference between the largest
+//# acknowledged packet number and the packet number being sent.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#appendix-A.2
+//# if largest_acked is None:
+//# num_unacked = full_pn + 1
+//# else:
+//# num_unacked = full_pn - largest_acked
+/// Four bytes, the most there are, tell no number of space `k` any more, so that `packet_allowed` takes no packet of it (`pn_len_ok`): 2^31
+/// went, or are on their way with the next one, since the largest acknowledged.
+pub open spec fn untold(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool {
+    sent_since_ack(h, a, k) + (if top_named(frames_in(h, a), k) is Some { 1nat } else { 0 }) >= pow2(31)
 }
 
 /// The packets of `k` sent with a number past every acknowledged one.
@@ -887,6 +898,16 @@ pub open spec fn closed_promptly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && at_once(a, n)
 }
 
+/// Nothing had ended the connection when the server took up the datagram of `x`, a packet it refuses after `a`: neither side had closed it,
+/// and nothing received by then had to. (Whether what came in that datagram's earlier packets breaks a rule of HTTP/3's, a server sees when
+/// it has read them: no RFC has it stop between two packets.) Nor has it closed since, or refused a packet: one is enough, for it ends the
+/// connection.
+pub open spec fn still_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
+    &&& closed_by_us(h, a) is None
+    &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
+    &&& exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
+}
+
 /// A violation is not passed over for a milder code: the code `y` is that of a violation, or the connection closed as soon as there was one.
 /// Of what one datagram brings, no RFC says which error a server finds first, and it need not read on behind the one that it closes for:
 /// the violation may lie there. Once it sent a close, that is the one to repeat (RFC 9000 §10.2.1).
@@ -927,14 +948,14 @@ pub open spec fn close_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type.
+/// Each CONNECTION_CLOSE among `ps`, sent after the acts `a`, is `close_known`, and names no frame type and no reason phrase.
 pub open spec fn dgram_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i] matches SpecFrame::ConnectionClose {
         app,
         error_code,
         frame_type,
-        ..
-    } ==> frame_type == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
+        reason,
+    } ==> frame_type == 0 && reason.len() == 0 && close_known(h, cfg, l, a, ps[j].kind, app, error_code))
 }
 
 /// Of every datagram of the life.

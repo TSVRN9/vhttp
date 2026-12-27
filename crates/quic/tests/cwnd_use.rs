@@ -67,6 +67,20 @@ fn after_long_loss(between: bool) -> (Connection, usize) {
 
 /// `after_long_loss` before the lost packets are declared.
 fn long_loss(between: bool) -> Connection {
+    let (mut c, last) = long_silence(between);
+    acked(&mut c, 0, last, 1300);
+    c
+}
+
+/// Handshake packet `pn` of the client acknowledges ours, `largest`, at `at` ms.
+fn acked(c: &mut Connection, pn: u64, largest: u64, at: u64) {
+    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(pn, vec![ack(largest)]) };
+    c.on_datagram_b(0, 1200, vec![hs], None, at * MS, &rnd(2), Tracked::assume_new());
+    assert_eq!(c.phase(), Phase::Open);
+}
+
+/// `long_loss` before the ACK, and the last packet sent, which that one acknowledges.
+fn long_silence(between: bool) -> (Connection, u64) {
     let mut c = accepted();
     write(&mut c, PacketKind::Initial, 50);
     drain(&mut c, 0);
@@ -85,10 +99,7 @@ fn long_loss(between: bool) -> Connection {
         write(&mut c, PacketKind::Handshake, 50);
         last = drain(&mut c, at * MS).last().unwrap().1;
     }
-    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![ack(last)]) };
-    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), Tracked::assume_new());
-    assert_eq!(c.phase(), Phase::Open);
-    c
+    (c, last)
 }
 
 /// 9000 more bytes to send at `now`: how many bytes go out, and the last packet number.
@@ -110,6 +121,21 @@ fn an_acknowledged_packet_of_another_space_ends_the_run() {
     assert!(cut <= 2400, "{cut}");
     let halved = after_long_loss(true).1;
     assert!((4000..=6000).contains(&halved), "{halved}");
+}
+
+/// RFC 9002 §7.6.1, B.8: the losses are judged by the round trip held when they are declared. One more packet goes at 1201 ms and is
+/// acknowledged at 3000 ms, before the controller took the lost ones: by that sample they would lie too close together
+/// (docs/rca/2026-12-27-losses-judged-late.md).
+#[test]
+fn a_sample_after_the_loss_does_not_undo_it() {
+    let (mut c, last) = long_silence(false);
+    write(&mut c, PacketKind::Handshake, 50);
+    let next = drain(&mut c, 1201 * MS).last().unwrap().1;
+    acked(&mut c, 0, last, 1300);
+    acked(&mut c, 1, next, 3000);
+    pump(&mut c);
+    let cut = fill(&mut c, 3000 * MS).0;
+    assert!(cut <= 2400, "{cut}");
 }
 
 /// RFC 9002 §7.3.2, §7.6.2: a packet detected lost ends the window. Until it is declared nothing but an ACK goes out: the window it

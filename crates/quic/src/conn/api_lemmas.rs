@@ -77,11 +77,12 @@ pub proof fn lemma_conn_inv(c: Connection)
         c.burst_live(),
         crate::rfc_conn::conn_tied(c.view_spec()),
         crate::api_spec::ld_told::named_told(c.view_spec()),
-        crate::api_spec::conn_held::held(c.view_spec()),
-        conn_crypt(c.view_spec()),
-        crate::api_spec::ld_acked::acks_named(c.view_spec()),
         crate::api_spec::numbered::numbered(c.view_spec()),
         crate::api_spec::held::hs_logged(c.view_spec()),
+
+        crate::api_spec::ld_acked::acks_named(c.view_spec()),
+        crate::api_spec::conn_held::held(c.view_spec()),
+        conn_crypt(c.view_spec()),
     ensures
         conn_inv(c.view_spec()),
 {
@@ -104,6 +105,12 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(crate::rfc_resets::used_sent);
         reveal(super::parts::wf_went);
         assert(c.wf_went());
+    }
+    assert(crate::rfc_dcids::dcids_theirs(v)) by {
+        c.lemma_dcids_theirs();
+    }
+    assert(crate::api_spec::cid_hist::ids_home(v)) by {
+        c.lemma_ids_home();
     }
     assert(v.streams.streams matches Some(s) ==> crate::streams::ev_match(s, crate::recv_stream::event_views(v.streams.events))) by {
         reveal(super::parts::wf_ev);

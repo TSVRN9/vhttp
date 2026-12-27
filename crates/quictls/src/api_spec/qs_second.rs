@@ -184,9 +184,9 @@ proof fn lemma_other_dcid(v: SpecQuicServer, d: Seq<u8>, now: u64)
 
 /// The size of the datagram is asked of no 1-RTT packet (RFC 9000 §14.1).
 #[verifier::spinoff_prover]
-proof fn lemma_no_size(c: SpecConn, n: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>, len: usize)
+proof fn lemma_no_size(c: SpecConn, n: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>, m: usize, len: usize)
     requires
-        dropped_all(c, n, path, 0, now, ps, e, took),
+        dropped_all(c, n, path, m, now, ps, e, took),
         forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).kind is OneRtt,
         e matches Some((_, h)) ==> h.kind is OneRtt,
     ensures
@@ -195,13 +195,13 @@ proof fn lemma_no_size(c: SpecConn, n: SpecConn, path: PathId, now: u64, ps: Seq
     let t = rx_time(c, now);
     reveal(dropped_for);
     assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, t, ps, took, i) by {
-        assert(dropped_for(c, n, path, 0, t, ps, took, i));
+        assert(dropped_for(c, n, path, m, t, ps, took, i));
         assert(ps[i].kind is OneRtt);
     }
     if n.v_phase_spec() is Open {
         if let Some((_, h)) = e {
             assert(ps.push(h)[ps.len() as int] == h);
-            assert(dropped_for(c, n, path, 0, t, ps.push(h), took.push(false), ps.len() as int));
+            assert(dropped_for(c, n, path, m, t, ps.push(h), took.push(false), ps.len() as int));
         }
     }
 }
@@ -232,14 +232,15 @@ proof fn lemma_second_pass(v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     let o = rx_of_kp(c, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now);
     let h = rfc_header(d, LOCAL_CID_LEN as nat)->0;
     if all_to_spec(o.0, header_dcid(h)) {
-        assert(conn_step_on_datagram(c, m.h3s.conn, path, 0, o.0.packets, o.0.error, now, rand)) by {
+        let again = quic::api_spec::pipe_step::again_len(c, path, d);
+        assert(conn_step_on_datagram(c, m.h3s.conn, path, again, o.0.packets, o.0.error, now, rand)) by {
             reveal(h3s_step_refeed_kp);
         }
         lemma_walk_by(v, d, now);
-        let took = lemma_dgram_drops(c, m.h3s.conn, rx_keys(v.keys, opens_1rtt(c)), v.kp, d, path, 0, now, rand, opened_by(v, d, now), error_by(v, d, now));
+        let took = lemma_dgram_drops(c, m.h3s.conn, rx_keys(v.keys, opens_1rtt(c)), v.kp, d, path, again, now, rand, opened_by(v, d, now), error_by(v, d, now));
         let (offs, stop) = lemma_walked(v, d, now);
         lemma_all_app(v, d, now, offs, stop);
-        lemma_no_size(c, m.h3s.conn, path, now, opened_by(v, d, now), error_by(v, d, now), took, d.len() as usize);
+        lemma_no_size(c, m.h3s.conn, path, now, opened_by(v, d, now), error_by(v, d, now), took, again, d.len() as usize);
         took
     } else {
         lemma_other_dcid(v, d, now);
@@ -423,6 +424,7 @@ proof fn lemma_to_mid_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     let (a, b, c) = (old.h3s.conn, s1.h3s.conn, s2.h3s.conn);
     lemma_pass_fed(old, d, path, now, r.conn, s1);
     assert(conn_fed(b, c, None, 0));
+    crate::qsg::feds::lemma_unmoved(b, c);
     lemma_feds_then(a, b, c, Some(path), d.len());
 }
 

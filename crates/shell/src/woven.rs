@@ -13,7 +13,7 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::pathed::{lemma_pathed_strip, on_road, pathed, road};
+use crate::pathed::{is_silent, lapses, lemma_pathed_strip, on_road, pathed, road};
 use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -21,8 +21,8 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{pc_declared, pc_duration, pc_rtt};
-use quic::api_spec::conn_api::{SpecRecBatch, SpecRecord, SpecRecovery};
+use quic::api::recovery::{est_dur, pc_declared, pc_rtt};
+use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
 #[cfg(verus_keep_ghost)]
@@ -62,7 +62,7 @@ pub open spec fn slot_addr(addrs: Map<PathId, Addr>, s: PathId) -> Addr {
 
 /// The lost batch `rs` showed persistent congestion on slot `q` (RFC 9002 §7.6), as `pc_apply` judges it.
 pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId) -> bool {
-    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), pc_duration(v.rtt[q], mad))
+    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, mad))
 }
 
 /// One act for each path that the first `n` records of the batch are of, if it did.
@@ -102,9 +102,9 @@ pub open spec fn acked_acts(k: PacketKind, s: Seq<SpecRecord>, i: int, j: int) -
     Seq::new((j - i) as nat, |x: int| Act::Acked { k, pn: s[i + x].pn })
 }
 
-/// The first `n` packets of `s`, lost.
-pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int) -> Seq<Act> {
-    Seq::new(n as nat, |x: int| Act::Lost { k, pn: s[x].pn })
+/// The first `n` packets of `s`, lost by the round trips `est`.
+pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int, est: Map<PathId, SpecPathRtt>) -> Seq<Act> {
+    Seq::new(n as nat, |x: int| Act::Lost { k, pn: s[x].pn, est: est[s[x].path] })
 }
 
 /// What step `act` from `a` to `b` is to the master theorem. A path's start, a new burst, a packet number given, a timer set and an RTT
@@ -112,8 +112,8 @@ pub open spec fn lost_acts(k: PacketKind, s: Seq<SpecRecord>, n: int) -> Seq<Act
 pub open spec fn step_acts(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>) -> Seq<Act> {
     match act {
         LdAct::Acked { k, i, j, .. } => acked_acts(k, a.fl[sp(k)], i, j),
-        LdAct::Lost { k, n, .. } => lost_acts(k, a.fl[sp(k)], n),
-        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)], 1),
+        LdAct::Lost { k, n, .. } => lost_acts(k, a.fl[sp(k)], n, a.v.rtt),
+        LdAct::Evicted { k } => lost_acts(k, a.fl[sp(k)], 1, a.v.rtt),
         LdAct::Pto { e, .. } => match rfc_pto_time_and_space(a.v, e) {
             Some((_, k)) => seq![Act::Pto { k }],
             None => Seq::empty(),
@@ -284,7 +284,7 @@ pub open spec fn whole_one(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     } else {
         let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
         if on_road(old, new, c) {
-            pathed(new.hist, a, b.len() as int, road(old, c), road(new, c))
+            pathed(new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c))
         } else {
             a
         }
@@ -398,7 +398,7 @@ pub proof fn lemma_steps_rec(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
 
 pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     ensures
-        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !(step_acts(a, act, b, addrs)[x] is Path),
+        forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !is_silent(step_acts(a, act, b, addrs)[x]),
 {
     if let LdAct::Pump { mad, .. } = act {
         if a.v.backlog.len() > 0 {
@@ -410,13 +410,13 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 proof fn lemma_persist_rec(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
     ensures
         forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, mad, addrs, n)[x])
-            && !(persist_acts(v, b, mad, addrs, n)[x] is Path),
+            && !is_silent(persist_acts(v, b, mad, addrs, n)[x]),
     decreases n,
 {
     if n > 0 {
         lemma_persist_rec(v, b, mad, addrs, n - 1);
         let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
-        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !(ys[x] is Path) by {
+        assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !is_silent(ys[x]) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);
             }
@@ -528,7 +528,7 @@ proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b
     let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     lemma_woven_strip(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
     if on_road(old, new, c) {
-        lemma_pathed_strip(new.hist, a, b.len() as int, road(old, c), road(new, c));
+        lemma_pathed_strip(new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c));
         assert(a.take(b.len() as int) =~= b);
     }
 }
@@ -714,10 +714,10 @@ pub proof fn lemma_whole_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-/// No act is recovery's.
+/// No act is recovery's, nor does one forget a path (`kept_paths`).
 #[verifier::opaque]
 pub open spec fn plain_acts(a: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i])
+    forall|i: int| 0 <= i < a.len() ==> !is_rec(#[trigger] a[i]) && !(a[i] is Dropped)
 }
 
 proof fn lemma_gone_too(a: Seq<Act>, b: Seq<Act>)

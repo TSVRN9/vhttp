@@ -17,9 +17,9 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_held::{held, lemma_held_dgram, lemma_held_pumped};
-#[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_acked::{acks_named, lemma_acked_dgram, lemma_acked_new};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_held::{held, lemma_held_dgram, lemma_held_pumped};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::ld_told::{lemma_told_dgram, lemma_told_kept, named_told};
 #[cfg(verus_keep_ghost)]
@@ -74,7 +74,7 @@ impl ConnApi for Connection {
     }
 
     closed spec fn wf(&self) -> bool {
-        Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec()) && named_told(self.view_spec()) && acks_named(self.view_spec()) && numbered(self.view_spec())
+        Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec()) && named_told(self.view_spec()) && numbered(self.view_spec()) && acks_named(self.view_spec())
             && hs_logged(self.view_spec()) && held(self.view_spec()) && crate::api_spec::conn_crypt::conn_crypt(self.view_spec())
     }
 
@@ -109,9 +109,9 @@ impl ConnApi for Connection {
             lemma_step_accept(first, datagram_len, path, now, rand, local_tp, r);
             if let Some(c) = &r {
                 crate::api_spec::ld_told::lemma_told_new(c.view_spec());
+                lemma_acked_new(c.view_spec());
                 lemma_conn_ld_ok(*c);
                 crate::api_spec::conn_held::lemma_held_new(c.view_spec());
-                lemma_acked_new(c.view_spec());
             }
         }
         r
@@ -163,13 +163,13 @@ impl ConnApi for Connection {
                 && crate::rfc_conn::conn_took_logged(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
             lemma_bridge_dgram_in();
             lemma_told_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_conn_ld_ok(o);
-            lemma_conn_ld_ok(*self);
-            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
             lemma_numbered_kept(o.view_spec(), self.view_spec());
             assert(!(o.view_spec().v_phase_spec() is Open) ==> self.view_spec().rx_log == o.view_spec().rx_log) by { reveal(crate::rfc_conn::conn_rx_logged); }
             lemma_hs_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_conn_ld_ok(o);
+            lemma_conn_ld_ok(*self);
+            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
         }
     }
 
@@ -183,6 +183,8 @@ impl ConnApi for Connection {
             lemma_bridge_streams_view();
             super::api_lemmas::lemma_acks_polled(o, *self, now, r);
             lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
+            if r is Some { crate::api_spec::ids_held::lemma_ids_live(o.view_spec(), self.view_spec(), (r->0)@); }
+            Connection::lemma_conn_rx_ended(o, *self);
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();

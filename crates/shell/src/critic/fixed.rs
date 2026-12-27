@@ -70,7 +70,7 @@ pub proof fn lemma_no_probe_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         a.len() > 0,
         a.last() == (Act::Pto { k }),
         !discarded(h, cfg, l, a, k),
-        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        may_answer(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)),
         !spent(h, cfg, l, a),
         !ending(h, cfg, l, a),
         !no_path(h, cfg, l, a),
@@ -286,6 +286,10 @@ pub proof fn lemma_persist_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             lemma_counted_before(a, xs[j].k, xs[j].pn);
         }
     }
+    assert(!lasts_anew(h, cfg, l, a, to)) by {
+        reveal(lasts_anew);
+    }
+    crate::critic::clauses::lemma_persist_must(h, cfg, l, a, to);
 }
 
 /// MM-5: the server sleeps after the handshake with its SETTINGS neither sent nor in what it will send.
@@ -367,7 +371,7 @@ pub proof fn lemma_small_challenge_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         0 <= j < ps[i].frames.len(),
         ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse,
         ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM,
-        roomy(h, cfg, l, a, at as nat, ev_peer(h[at])),
+        validated(h, a, ev_peer(h[at])) || full_fits(h, a, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {

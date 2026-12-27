@@ -105,11 +105,6 @@ pub proof fn lemma_waited_uncounted_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     ensures
         !rests(h, cfg, l),
 {
-    let (g, a) = (h.take(at), l.acts.take(i));
-    assert(owes(g, cfg, l, a, until, Duty::Settle(m))) by {
-        crate::critic::held::lemma_settle_due(g, cfg, l, a, until, m);
-        crate::critic::held::lemma_settle_able(g, cfg, l, a, m);
-    }
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Settle(m));
 }
 
@@ -121,7 +116,7 @@ pub proof fn lemma_waited_unprobed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         ({
             let (g, a) = (h.take(at), l.acts.take(i));
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a)
-            &&& may_answer(g, cfg, l, a) && !too_small(g, cfg, l, a, current_path(g, cfg, l, a))
+            &&& may_answer(g, cfg, l, a) && !too_small(g, a, current_path(g, cfg, l, a))
             &&& owes_probe(a, PacketKind::OneRtt)
         }),
     ensures
@@ -139,12 +134,11 @@ proof fn lemma_owes_unretired(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         crate::critic::debt::free(g, cfg, l, a),
         unretired(g, a, seq, n, m),
-        !retires_said(g, cfg, a),
+        !retires_out(g, cfg, a),
     ensures
         crate::critic::debt::owing(g, cfg, l, a, until, Duty::Retire(seq)),
 {
     let (fi, fo) = (frames_in(g, a), frames_out(g, a));
-    crate::home_retires::lemma_out_said(g, cfg, a);
     assert(owes_retire(g, cfg, a, seq)) by {
         assert(fi[n].f is NewConnectionId && fi[m].f is NewConnectionId);
     }
@@ -164,7 +158,7 @@ pub open spec fn unretired(g: Seq<Ev>, a: Seq<Act>, seq: u64, n: int, m: int) ->
     )
 }
 
-/// And one that the client told to retire its ID `seq`, few others being said, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
+/// And one that the client told to retire its ID `seq`, and that sent no RETIRE_CONNECTION_ID for it or lost each packet that had one.
 pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, seq: u64, n: int, m: int)
     requires
         read_at(h, l, at, i, until),
@@ -174,7 +168,7 @@ pub proof fn lemma_waited_unretired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !spent(g, cfg, l, a) && may_go(g, cfg, l, a)
             &&& hs_complete(g, cfg, l, a)
             &&& unretired(g, a, seq, n, m)
-            &&& !retires_said(g, cfg, a)
+            &&& !retires_out(g, cfg, a)
         }),
     ensures
         !rests(h, cfg, l),

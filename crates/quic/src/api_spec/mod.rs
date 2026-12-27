@@ -14,6 +14,8 @@ pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
 #[cfg(verus_keep_ghost)]
+pub mod conn_counted;
+#[cfg(verus_keep_ghost)]
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
 pub mod echoes;
@@ -59,8 +61,11 @@ pub mod open_kinds;
 /// RFC 9002 over a connection's whole life: every step its loss recovery took.
 pub mod ld_run;
 pub mod ld_told;
+pub mod held;
+pub mod numbered;
 pub mod ld_held;
 pub mod ld_set;
+pub mod ld_rets;
 pub mod ld_caught;
 pub mod ld_sized;
 pub mod conn_held;
@@ -69,8 +74,6 @@ pub mod crypt_kept;
 pub mod conn_flown;
 pub mod conn_marks;
 pub mod marks_run;
-pub mod held;
-pub mod numbered;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
@@ -84,6 +87,14 @@ pub mod ld_last;
 /// The loss timer is never set later than it must run.
 #[cfg(verus_keep_ghost)]
 pub mod ld_due;
+#[cfg(verus_keep_ghost)]
+pub mod ld_burst;
+#[cfg(verus_keep_ghost)]
+pub mod ld_fits;
+#[cfg(verus_keep_ghost)]
+pub mod ld_out;
+#[cfg(verus_keep_ghost)]
+pub mod ld_owed;
 #[cfg(verus_keep_ghost)]
 pub mod ld_verdict;
 #[cfg(verus_keep_ghost)]
@@ -116,6 +127,9 @@ pub mod ld_floor;
 #[cfg(verus_keep_ghost)]
 pub mod ld_persist;
 #[cfg(verus_keep_ghost)]
+pub mod ld_anew;
+pub mod ld_reported;
+#[cfg(verus_keep_ghost)]
 pub mod ld_order;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sane;
@@ -126,15 +140,22 @@ pub mod ld_frames;
 #[cfg(verus_keep_ghost)]
 pub mod rec_at;
 #[cfg(verus_keep_ghost)]
+pub mod stamp;
+#[cfg(verus_keep_ghost)]
+pub mod ids_held;
+#[cfg(verus_keep_ghost)]
 pub mod ld_fate;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fold;
+pub mod path_left;
+pub mod path_out;
 pub mod path_run;
 #[cfg(verus_keep_ghost)]
 pub mod road;
 #[cfg(verus_keep_ghost)]
 pub mod ack_due;
 pub mod path_by;
+pub mod chals_by;
 pub mod path_heard;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;

@@ -61,7 +61,7 @@ proof fn lemma_one_a_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A life began with a datagram received.
-proof fn lemma_born_of(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_born_of(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_told(h, cfg, l),
     ensures
@@ -72,11 +72,15 @@ proof fn lemma_born_of(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
 }
 
-/// A unit that leaves the slots as they were begins no life.
+/// Unit `u` made no connection of a datagram.
+pub open spec fn makes_none(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    !(u is Datagram) || !(quic::api_spec::conn_api::route_spec(old.route, u->Datagram_d) is NewInitial) || new.slots == old.slots
+}
+
+/// Such a unit begins no life.
 proof fn lemma_none_born(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
-        u is Datagram,
-        new.slots == old.slots,
+        makes_none(old, u, new),
     ensures
         led_next(old, u, new, p, r).0.ls.len() == r.0.ls.len(),
 {
@@ -85,8 +89,7 @@ proof fn lemma_none_born(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     reveal(moved_next);
 }
 
-/// The datagram that unit `k` answered without a connection began none.
-#[verifier::spinoff_prover]
+/// Of a datagram.
 proof fn lemma_begins_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -94,6 +97,23 @@ proof fn lemma_begins_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         0 <= k < units.len(),
         units[k] is Datagram,
         run[k + 1].slots == run[k].slots,
+        run[k].hist.len() < run[k + 1].hist.len(),
+        0 <= j < ls.len(),
+    ensures
+        born(ls[j]) != run[k].hist.len(),
+{
+    hide(server_ok_run);
+    lemma_none_begins(h, cfg, run, units, ls, k, j);
+}
+
+/// No life began with what such a unit added.
+#[verifier::spinoff_prover]
+pub proof fn lemma_none_begins(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        makes_none(run[k], units[k], run[k + 1]),
         run[k].hist.len() < run[k + 1].hist.len(),
         0 <= j < ls.len(),
     ensures

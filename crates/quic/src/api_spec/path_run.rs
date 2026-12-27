@@ -66,7 +66,9 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         // A response echoes the oldest challenge not yet answered.
         AmpEv::Echoed(x) => v.responses.len() > 0 && v.responses[0] == x,
         // A challenge goes out once per start, with the data it was started with.
-        AmpEv::Asked { data, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data),
+        // On a path validated in a smaller one it asks for the size: in 1200 bytes, or not at all (§14.2).
+        AmpEv::Asked { data, padded, .. } => v.owed && (v.challenge matches Some(c) && c.0 == data) && (v.state is Validated && !v.mtu_ok
+            ==> padded),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
@@ -79,7 +81,7 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
 /// The path after event `e`.
 pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
     match e {
-        AmpEv::Recv(_) | AmpEv::Sent(_) => v,
+        AmpEv::Recv(_) | AmpEv::Sent(_) | AmpEv::Used(_) => v,
         // The handshake validated the address (§8.1); its Initial datagrams were 1200 bytes both ways (§14.1).
         AmpEv::Validated => PathVal { state: PathState::Validated, mtu_ok: true, mtu_failed: false, ..v },
         AmpEv::Challenged(x) => PathVal {
@@ -145,16 +147,79 @@ pub proof fn lemma_may_before(a: Seq<AmpEv>, b: Seq<AmpEv>)
     }
 }
 
+/// How many challenges with the data `y` the history `t` started.
+pub open spec fn started_n(t: Seq<AmpEv>, y: Seq<u8>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        started_n(t.drop_last(), y) + if t.last() matches AmpEv::Started { data, .. } && data@ == y { 1nat } else { 0 }
+    }
+}
+
+/// How many of the challenges started, `c` (`SpecPath::chals`), have the data `y`.
+pub open spec fn drew_n(c: Seq<(int, Seq<u8>)>, y: Seq<u8>) -> nat
+    decreases c.len(),
+{
+    if c.len() == 0 {
+        0
+    } else {
+        drew_n(c.drop_last(), y) + if c.last().1 == y { 1nat } else { 0 }
+    }
+}
+
+/// The challenges started are the history's.
+pub open spec fn starts_kept(t: Seq<AmpEv>, c: Seq<(int, Seq<u8>)>) -> bool {
+    forall|y: Seq<u8>| #[trigger] started_n(t, y) == drew_n(c, y)
+}
+
+/// The connection IDs of ours that the peer used on the path, a packet each.
+pub open spec fn used_ids(t: Seq<AmpEv>) -> Seq<Seq<u8>>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        Seq::empty()
+    } else if let AmpEv::Used(x) = t.last() {
+        used_ids(t.drop_last()).push(x)
+    } else {
+        used_ids(t.drop_last())
+    }
+}
+
+/// An ID used was used at an event.
+pub proof fn lemma_used_at(t: Seq<AmpEv>, x: Seq<u8>) -> (n: int)
+    requires
+        used_ids(t).contains(x),
+    ensures
+        0 <= n < t.len(),
+        t[n] == AmpEv::Used(x),
+    decreases t.len(),
+{
+    let d = t.drop_last();
+    if t.last() == AmpEv::Used(x) {
+        t.len() - 1
+    } else {
+        let k = choose|k: int| 0 <= k < used_ids(t).len() && used_ids(t)[k] == x;
+        assert(used_ids(d)[k] == x);
+        let n = lemma_used_at(d, x);
+        assert(d[n] == t[n]);
+        n
+    }
+}
+
 /// The path's state is its history's, and its history is allowed.
 #[verifier::opaque]
 pub open spec fn path_ran(p: SpecPath) -> bool {
-    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace)
+    val_of(p) == val_run(p.amp_trace) && run_may(p.amp_trace) && starts_kept(p.amp_trace, p.chals) && p.peer_dcids == used_ids(p.amp_trace)
 }
 
 pub proof fn lemma_ran_new(p: SpecPath)
     requires
         p.amp_trace == Seq::<AmpEv>::empty(),
         val_of(p) == val0(),
+        p.chals.len() == 0,
+        p.peer_dcids == Seq::<Seq<u8>>::empty(),
     ensures
         path_ran(p),
 {
@@ -168,11 +233,23 @@ pub proof fn lemma_ran_step(a: SpecPath, b: SpecPath, e: AmpEv)
         val_may(val_of(a), e),
         b.amp_trace == a.amp_trace.push(e),
         val_of(b) == val_step(val_of(a), e),
+        if let AmpEv::Started { data, .. } = e {
+            exists|i: int| b.chals == #[trigger] a.chals.push((i, data@))
+        } else {
+            b.chals == a.chals
+        },
+        b.peer_dcids == if let AmpEv::Used(x) = e { a.peer_dcids.push(x) } else { a.peer_dcids },
     ensures
         path_ran(b),
 {
     reveal(path_ran);
     assert(b.amp_trace.drop_last() =~= a.amp_trace);
+    assert forall|y: Seq<u8>| #[trigger] started_n(b.amp_trace, y) == drew_n(b.chals, y) by {
+        assert(started_n(a.amp_trace, y) == drew_n(a.chals, y));
+        if e is Started {
+            assert(b.chals.drop_last() =~= a.chals);
+        }
+    }
 }
 
 /// What is not an event of the path's leaves both alone.
@@ -181,6 +258,8 @@ pub proof fn lemma_ran_same(a: SpecPath, b: SpecPath)
         path_ran(a),
         b.amp_trace == a.amp_trace,
         val_of(b) == val_of(a),
+        b.chals == a.chals,
+        b.peer_dcids == a.peer_dcids,
     ensures
         path_ran(b),
 {

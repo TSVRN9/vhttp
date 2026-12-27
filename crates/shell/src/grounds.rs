@@ -74,7 +74,7 @@ pub open spec fn led_ok_by(a: Seq<Act>, q: SpecQuicServer) -> bool {
 #[verifier::opaque]
 pub open spec fn grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int) -> bool {
     l.acts[i] matches Act::Sent { ps, .. } ==> exists|q: SpecQuicServer| #[trigger] ground(h, cfg.chains, l.tp, l.acts.take(i), ps, q) && early_so(h, cfg, l, l.acts.take(i), q)
-        && aead_so(h, o, j, l.acts.take(i), ps, q) && out_in(q, l) && (!only_closes(ps) ==> heeds(h, l, l.acts.take(i)))
+        && aead_so(h, o, j, l.acts.take(i), ps, q) && out_in(q, l) && (!only_closes(ps) ==> heeds(h, l, l.acts.take(i))) && shut_by(sents(l.acts.take(i)), q.v_conn_spec())
 }
 
 /// If `q` refused a packet with KEY_UPDATE_ERROR, the packets that came by the acts `a` say why (RFC 9001 §6.2, §6.4).
@@ -251,6 +251,13 @@ proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
         }
         assert(ground(h, cfg.chains, l.tp, a.take(i), ps, q)) by {
             reveal(ground);
+        }
+        assert(shut_by(sents(a.take(i)), q.v_conn_spec())) by {
+            reveal(shut_by);
+            let s = sents(a.take(i));
+            assert forall|m: int| 0 <= m < s.len() implies recorded(#[trigger] s[m], q.v_conn_spec()) by {
+                assert(s[m] == sents(a)[m]);
+            }
         }
         assert(early_so(h, cfg, l, a.take(i), q));
         assert(aead_so(h, o, j, a.take(i), ps, q));

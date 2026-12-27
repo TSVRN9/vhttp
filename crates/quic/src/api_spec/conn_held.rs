@@ -13,6 +13,8 @@ use super::ld_held::*;
 #[cfg(verus_keep_ghost)]
 use super::ld_set::*;
 #[cfg(verus_keep_ghost)]
+use super::ld_rets::*;
+#[cfg(verus_keep_ghost)]
 use super::ld_caught::*;
 use super::ld_run::*;
 use crate::conn::HsDone;
@@ -35,6 +37,7 @@ pub open spec fn held(v: SpecConn) -> bool {
     v.v_phase_spec() is Open ==> {
         &&& told_held(v.ld, v.hs.hs_done) && (v.live.complete ==> begun(v.hs.hs_done))
         &&& set_held(v.ld, conn_out(v), conn_got(v))
+        &&& rets_flying(v.ld, v.cids.peer_cids)
         &&& caught(v.ld, v.streams.streams)
         // §4.6: a stream that is over has left, so its credit went back.
         &&& v.streams.streams matches Some(s) ==> crate::streams::tidy(s)
@@ -64,22 +67,6 @@ pub proof fn lemma_tidy_still(o: SpecConn, n: SpecConn)
     }
 }
 
-/// A mark on the client's ID that a datagram went under is none of these.
-pub proof fn lemma_held_went(o: SpecConn, n: SpecConn)
-    requires
-        held(o),
-        n.v_phase_spec() == o.v_phase_spec(),
-        n.ld == o.ld && n.hs.hs_done == o.hs.hs_done && n.live.complete == o.live.complete && n.streams.streams == o.streams.streams,
-        n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec(),
-        n.cids.peer_cids.retire_pending_spec() == o.cids.peer_cids.retire_pending_spec(),
-        n.cids.peer_cids.acked() == o.cids.peer_cids.acked(),
-    ensures
-        held(n),
-{
-    assert(conn_out(n) =~= conn_out(o));
-    assert(conn_got(n) =~= conn_got(o));
-}
-
 /// No step yet.
 pub proof fn lemma_held_new(v: SpecConn)
     requires
@@ -95,6 +82,7 @@ pub proof fn lemma_held_new(v: SpecConn)
     lemma_told_none(v.ld, v.hs.hs_done);
     reveal(unmarked);
     lemma_set_none(v.ld, conn_out(v), conn_got(v));
+    lemma_rets_none(v.ld, v.cids.peer_cids);
     lemma_caught_none(v.ld, v.streams.streams);
 }
 
@@ -114,6 +102,7 @@ pub proof fn lemma_sat_held(v: SpecConn)
     if v.v_phase_spec() is Open {
         reveal(unmarked);
         lemma_set_none(v.ld, conn_out(v), conn_got(v));
+        lemma_rets_none(v.ld, v.cids.peer_cids);
         lemma_caught_none(v.ld, v.streams.streams);
     }
 }
@@ -215,6 +204,7 @@ pub proof fn lemma_held_kept(o: SpecConn, n: SpecConn)
             lemma_peer_marks(o.cids.peer_cids, n.cids.peer_cids);
         }
         lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        lemma_rets_on(o.ld, n.ld, o.cids.peer_cids, n.cids.peer_cids);
         lemma_caught_on(o.ld, n.ld, o.streams.streams, n.streams.streams);
     }
 }
@@ -261,11 +251,13 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
                 reveal(told_held);
             }
             lemma_set_pump(o.ld, n.ld, act, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+            lemma_rets_pump(o.ld, n.ld, act, o.cids.peer_cids, o.cids.local_cids, n.cids.peer_cids, n.cids.local_cids);
             lemma_caught_pump(o.ld, n.ld, act, o.streams.streams, n.streams.streams);
         } else {
             assert(p is None);
             lemma_grew_refl(o.ld);
             lemma_set_idle(o.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+            lemma_rets_idle(o.ld, o.cids.peer_cids, o.cids.local_cids, n.cids.peer_cids, n.cids.local_cids);
             assert(got_on(o.streams.streams, n.streams.streams)) by {
                 reveal(crate::conn::told_to);
             }
@@ -305,6 +297,7 @@ pub proof fn lemma_held_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
             reveal(crate::conn::conn_frames_judged);
         }
         lemma_set_on(o.ld, n.ld, conn_out(o), conn_got(o), conn_out(n), conn_got(n));
+        lemma_rets_on(o.ld, n.ld, o.cids.peer_cids, n.cids.peer_cids);
         lemma_caught_on(o.ld, n.ld, o.streams.streams, n.streams.streams);
     }
 }

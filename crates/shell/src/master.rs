@@ -57,6 +57,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
@@ -64,8 +66,6 @@ use quic::api_spec::p4d::conf_limit;
 use quic::codes::*;
 #[allow(unused_imports)]
 use quic::datagram::{SpecOutPacket, SpecPlain};
-#[cfg(verus_keep_ghost)]
-use quic::datagram::packets_len;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -108,8 +108,9 @@ pub enum Act {
     Reply { id: u64 },
     /// Packet `pn` of `k` is found acknowledged by the packet just opened.
     Acked { k: PacketKind, pn: u64 },
-    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
-    Lost { k: PacketKind, pn: u64 },
+    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1), by the round trip `est` of its path. Persistent congestion is judged by it, however
+    /// late the controller takes the packet (RFC 9002 B.8).
+    Lost { k: PacketKind, pn: u64, est: SpecPathRtt },
     /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
     /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
     Counted { k: PacketKind, pn: u64, grow: bool },
@@ -119,8 +120,10 @@ pub enum Act {
     Persist { to: Addr },
     /// The path to `to`, never validated, is forgotten to make room for another.
     Dropped { to: Addr },
+    /// The PATH_CHALLENGEs out to the addresses `of` had no answer in time, and it is waited for no longer (RFC 9000 §8.2.4).
+    Lapsed { of: ISet<Addr> },
     /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
-    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
+    /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2); or not on the one whose validation has just failed (§9.3.2).
     Path { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
@@ -162,22 +165,29 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
     &&& a.len() > 0 ==> !(a.last() is Gone)
     // what a packet's ACK frames decide is decided before anything else happens
     &&& x is Tick || x is Opened || x is Sent ==> settled(h, cfg, l, a) || ending(h, cfg, l, a)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+    //# To protect the connection from failing due to such a spurious
+    //# migration, an endpoint MUST revert to using the last validated peer
+    //# address when validation of a new peer address fails.
+    // at once: nothing is sent to it first
+    &&& !(x is Path || x is Gone) ==> !left_stranded(h, a)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
         Act::Opened { at, off, gen, seen, p } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
             && !keys_gone(h, cfg, l, a, p.kind),
         // one is enough: it ends the connection
-        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && !ending(h, cfg, l, a)
+        Act::Refused { at, off, gen, seen, p, code } => (this_turns(h, a, at) || held_back(h, cfg, l, a, at, p)) && still_up(h, cfg, l, a, x)
             && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code) && !keys_gone(h, cfg, l, a, p.kind),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
+        Act::Lapsed { of } => all_lapse(h, cfg, l, a, of),
         Act::Path { to } => path_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
@@ -525,13 +535,13 @@ pub open spec fn owes_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, d: Duty)
     until_tick(l, at) matches Some(a) && !(a.last() is Gone) && owes(h.take(at), cfg, l, a, Some(ev_now(h[at])), d)
 }
 
-/// The history has one clock: each read is the larger of the time read and the last one, and what a turn receives and
-/// sends has its turn's time. No read is the last value of `u64`: no deadline could be set past it.
+/// The history has one clock: each read is the larger of the time read, before `CLOCK_END`, and the last one, and what a turn receives and
+/// sends has its turn's time.
 pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
     match h[at] {
         Ev::Clock { read, now, .. } => {
             let last = ev_now(h[tick_of(h, at - 1)]);
-            read < u64::MAX && now == if read > last { read } else { last }
+            read < crate::io::CLOCK_END && now == if read > last { read } else { last }
         },
         Ev::Recv { now, .. } | Ev::Sent { now, .. } => h[tick_of(h, at)] is Clock && now == ev_now(h[tick_of(h, at)]),
         Ev::Start { .. } => at == 0,
@@ -1060,39 +1070,18 @@ pub open spec fn dgrams_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
 //# a Stateless Reset (Section 10.3) in response to further packets that
 //# it receives.
-/// D4, in part: when datagram `at`, of the packets `ps`, goes out, an Initial or Handshake key it uses, which has no update, may seal one
-/// packet more, and a 1-RTT packet in it has a packet number left; and so may the 1-RTT key, by the datagrams that are as long as their
-/// packets (`wired`), as every one is (`wired_ok`). Packets are counted, not numbers.
+/// D4, in part: when a datagram of the packets `ps` goes out, each key it uses may seal one packet more, and a 1-RTT packet in it has a
+/// packet number left. Packets are counted, not numbers.
 /// `sent_allowed` asks it of every datagram (`critic::room`).
-pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    forall|j: int| 0 <= j < ps.len() ==> if (#[trigger] ps[j]).kind is OneRtt {
-        &&& count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
-        &&& ev_data(h[at]).len() == packets_len(ps) ==> wired(h, a, gens[j]) < conf_limit()
-    } else {
-        sealed(a, ps[j].kind, gens[j]) < conf_limit()
+pub open spec fn room_for(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+    forall|j: int| 0 <= j < ps.len() ==> {
+        &&& sealed(a, (#[trigger] ps[j]).kind, gens[j]) < conf_limit()
+        &&& ps[j].kind is OneRtt ==> count_of(pkts(h, a), PacketKind::OneRtt) < PN_MAX
     }
-}
-
-/// The datagrams sent, as long as their packets, that hold a 1-RTT packet under the key of generation `g`.
-pub open spec fn wired(h: Seq<Ev>, a: Seq<Act>, g: nat) -> nat
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        0
-    } else {
-        wired(h, a.drop_last(), g) + match a.last() {
-            Act::Sent { at, ps, gens } if wires(h, at, ps, gens, g) => 1nat,
-            _ => 0,
-        }
-    }
-}
-
-pub open spec fn wires(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, g: nat) -> bool {
-    ev_data(h[at]).len() == packets_len(ps) && exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).kind is OneRtt && gens[j] == g
 }
 
 pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens))
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, gens, .. } ==> room_for(h, l.acts.take(i), ps, gens))
 }
 
 /// Act `x` after `a` decides what became of a packet in flight that was sent and not decided yet, acknowledged only if an ACK frame that
@@ -1100,7 +1089,7 @@ pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
 pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
     match x {
         Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
-        Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Lost { k, pn, .. } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
         Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
         _ => true,
     }
@@ -1147,32 +1136,25 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //# The PTO period is the amount of time that a sender ought to wait for
 //# an acknowledgment of a sent packet.
 /// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
-/// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
-/// bits reckon (row mm-loss-sat): then only the time is not judged, and a 1-RTT timeout still waits for the handshake.
+/// (`probes_let`).
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    ||| pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
-    ||| time_of(h, a) >= 0x4000_0000_0000_0000 && (k is OneRtt ==> hs_complete(h, cfg, l, a))
+    pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
 }
 
-/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it, or a probe timeout
-/// expired before and the last packet opened did not acknowledge it; if a probe timeout expires, it was due (`pto_due`); if it counts
-/// persistent congestion, two packets show it (`lasts`); and before a clock is read, a packet opened or a datagram sent all that the last
+/// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it; if a probe timeout expires, it was due (`pto_due`); if it counts
+/// persistent congestion, two packets show it that none before had counted (`lasts_anew`); and before a clock is read, a packet opened or a datagram sent all that the last
 /// packet decided is done, unless the connection ends or has ended. `act_ok` asks this and more: rows
-/// mm-evict-owed and mm-rec-acts say what is between.
+/// mm-rec-paths and mm-rec-acts say what is between.
 pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
     let b = a.take(i);
     match a[i] {
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn) || (exists|m: int| 0 <= m < b.len() && (#[trigger] b[m]) is Pto) && (find_pkt(
-            pkts(h, b),
-            k,
-            pn,
-        ) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y) != Some(false)),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, b, k, pn, est),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
-        Act::Persist { to } => lasts(h, cfg, l, b, to),
+        Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),
         _ => true,
     }
@@ -1191,8 +1173,11 @@ pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> probes_let(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> grows_met(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> woken_by(h, cfg, ls[j])
-    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> rests(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> crate::fits_run::all_fits(h, cfg, ls[j], x, ls[j].acts)
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_waited(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> rests(h, cfg, ls[j])
+    // ... and of one that moved, up to the last datagram sent before
+    &&& forall|j: int| 0 <= j < ls.len() ==> crate::until_moved::before_moved(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_kept(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_took(h, cfg, ls[j])
 }
@@ -1229,7 +1214,7 @@ pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
         && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]))
     &&& forall|j: int| 0 <= j < ls.len() ==> dgrams_wired(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> room_kept(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> amp_kept(h, cfg, #[trigger] ls[j]) && echoes_kept(h, ls[j]) && closes_kept(h, ls[j])
     &&& owned_once(ls)
     &&& one_clock(h)
     &&& draws_apart(ls)

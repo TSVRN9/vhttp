@@ -132,7 +132,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -252,7 +252,7 @@ proof fn lemma_frames_from(now: u64, to: Addr, ps: Seq<SpecOutPacket>, z: int) -
 
 /// A STREAM or RESET_STREAM frame sent left in a packet in flight.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
+pub proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
     requires
         0 <= i < frames_out(h, a).len(),
         frames_out(h, a)[i].f is Stream || frames_out(h, a)[i].f is ResetStream,
@@ -288,7 +288,7 @@ proof fn lemma_frame_flown(h: Seq<Ev>, a: Seq<Act>, i: int) -> (o: (int, int))
 
 /// Two packets that left with one number are one.
 #[verifier::spinoff_prover]
-proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
+pub proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
     requires
         apart_all(pkts(h, a)),
         0 <= m < flights(h, a).len(),
@@ -313,7 +313,7 @@ proof fn lemma_flown_one(h: Seq<Ev>, a: Seq<Act>, m: int, n: int)
 
 /// Recovery's record of the packet that left `n`th has its frames' descriptors; each fits.
 #[verifier::spinoff_prover]
-proof fn lemma_record_of(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int)
+pub proof fn lemma_record_of(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, n: int)
     requires
         ld_ok(r),
         all_low(r),
@@ -367,6 +367,7 @@ proof fn lemma_reached_is(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr
     }
     assert(quic::api_spec::ld_fence::acked(r, len, f.k).contains(f.pn)) by {
         reveal(crate::home_lasting::linked);
+        reveal(crate::home_lasting::known);
     }
     let (t, y) = choose|t: int, y: int| 0 <= t < len && #[trigger] quic::api_spec::ld_fence::acks_at(r, t, f.k, y) && r.at(t).fl[sp(f.k)][y].pn == f.pn;
     let q = r.at(t).fl[sp(f.k)][y];
@@ -529,23 +530,6 @@ proof fn lemma_unreached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     lemma_reached_got(h, a, v.ld, run[k].slots[c].addrs, x, id, o, i);
 }
 
-/// An acknowledged frame whose descriptor has the byte.
-#[verifier::spinoff_prover]
-proof fn lemma_reached_by(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, i: int, id: u64, o: nat)
-    requires
-        0 <= i < frames_out(h, a).len(),
-        desc_spec(frames_out(h, a)[i].f) == Some(g),
-        is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn),
-        has_byte(g, id, o),
-    ensures
-        byte_reached(h, a, id, o),
-{
-    hide(frames_out);
-    hide(is_acked);
-    let p = |y: Fr| covers(y, id, o);
-    assert(p(frames_out(h, a)[i]));
-}
-
 /// ... and by the acts where it is by the history.
 #[verifier::spinoff_prover]
 proof fn lemma_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
@@ -560,7 +544,7 @@ proof fn lemma_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let v = run[k].slots[c].q.h3s.conn;
     let g = lemma_heard_frame(v, id, o);
     let i = crate::home_reset::lemma_acked_told(h, cfg, ls, run, units, k, c, x, g);
-    lemma_reached_by(h, a, g, i, id, o);
+    crate::home_reset::lemma_covers_reached(h, a, i, id, o);
 }
 
 proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
@@ -579,6 +563,43 @@ proof fn lemma_heard_frame(v: SpecConn, id: u64, o: nat) -> (g: RecFrame)
     fs[i]
 }
 
+/// A frame kept whose descriptor has the byte carries it.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_carries(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, id: u64, o: nat)
+    requires
+        crate::home_held::kept_in(h, a, g),
+        has_byte(g, id, o),
+    ensures
+        carried_by(h, a, |y: Fr| covers(y, id, o)),
+{
+    hide(frames_out);
+    hide(missing);
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
+    let p = |y: Fr| covers(y, id, o);
+    assert(p(fo[i]));
+}
+
+/// The frame that flies is one that the acts keep.
+#[verifier::spinoff_prover]
+proof fn lemma_flies_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat) -> (g: RecFrame)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        flies(run[k].slots[c].q.h3s.conn, id, o),
+    ensures
+        has_byte(g, id, o),
+        crate::home_held::kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    let g = choose|g: RecFrame| #[trigger] has_byte(g, id, o) && carry(r.now_state(), Claim::Is(g));
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    lemma_carry_kept(h, cfg, ls[j], whole_of(run, units, k)[j], r, run[k].slots[c].addrs, x, g);
+    g
+}
+
 /// What flies is on its way.
 #[verifier::spinoff_prover]
 pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
@@ -591,17 +612,9 @@ pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         on_way(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
 {
     hide(server_ok_run);
-    let j = led_of(run, units, k).0.who[c];
-    let a = whole_of(run, units, k)[j];
-    let r = run[k].slots[c].q.h3s.conn.ld;
-    let g = choose|g: RecFrame| #[trigger] has_byte(g, id, o) && carry(r.now_state(), Claim::Is(g));
-    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    lemma_carry_kept(h, cfg, ls[j], a, r, run[k].slots[c].addrs, x, g);
-    let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
-    let p = |y: Fr| covers(y, id, o);
-    assert(p(fo[i]));
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let g = lemma_flies_kept(h, cfg, ls, run, units, k, c, x, id, o);
+    lemma_kept_carries(h, a, g, id, o);
     if byte_reached(h, a, id, o) {
         lemma_unreached(h, cfg, ls, run, units, k, c, x, id, o);
     }

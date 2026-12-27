@@ -173,7 +173,7 @@ proof fn lemma_stood_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pa
     let (o, n) = (a.h3s.conn, b.h3s.conn);
     let rx = rx_of_kp(o, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
     if n != o {
-        lemma_stood_pass(o, n, path, 0, rx.packets, rx.error, now, rand);
+        lemma_stood_pass(o, n, path, quic::api_spec::pipe_step::again_len(o, path, d), rx.packets, rx.error, now, rand);
     }
 }
 

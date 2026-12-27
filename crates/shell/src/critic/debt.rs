@@ -229,7 +229,7 @@ proof fn lemma_due_probe(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
 #[verifier::spinoff_prover]
 proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, n: nat)
     requires
-        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)) && !spent(h, cfg, l, a),
+        may_answer(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)) && !spent(h, cfg, l, a),
     ensures
         able(h, cfg, l, a, Duty::Probe(k, n)),
 {
@@ -242,7 +242,7 @@ proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
-        may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)) && !spent(h, cfg, l, a),
+        may_answer(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)) && !spent(h, cfg, l, a),
         !discarded(h, cfg, l, a, k),
         owes_probe(a, k),
     ensures
@@ -271,11 +271,11 @@ pub proof fn lemma_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 
 /// What `d` asks beside `free`, for each debt the lemmas below name.
 pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    match d {
+    reached_by(h, cfg, l, a, d) && match d {
         Duty::Reset(id) => owes_reset(h, cfg, l, a, id),
         Duty::Stop(id) => owes_stop(h, a, id),
         Duty::NewId(n) => owes_id(h, cfg, l, a) && n == seqs_issued(kept_out(h, a)).len(),
-        Duty::Echo(n, x) => owes_echo(h, a, n, x) && may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        Duty::Echo(n, x) => owes_echo(h, a, n, x),
         Duty::Challenge(y) => (owes_left(h, cfg, l, a, y) || y == current_path(h, cfg, l, a) && owes_wide(h, cfg, l, a, y)) && may_reach(h, cfg, l, a, y),
         Duty::StreamData(id, n) => owes_stream_data(h, cfg, a, id, n),
         Duty::Streams(n) => owes_streams(h, cfg, l, a, n),
@@ -477,10 +477,57 @@ proof fn lemma_free_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     ensures
         able(h, cfg, l, a, d),
 {
+    lemma_free_unspent(h, cfg, l, a);
     lemma_free_go(h, cfg, l, a);
-    assert(!spent(h, cfg, l, a)) by {
-        reveal(free);
+    lemma_go_flies(h, cfg, l, a);
+    lemma_let_able(h, cfg, l, a, d);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_free_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        free(h, cfg, l, a),
+    ensures
+        !spent(h, cfg, l, a),
+{
+    hide(spent);
+    hide(may_go);
+    reveal(free);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_go_flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        may_go(h, cfg, l, a),
+    ensures
+        may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA,
+{
+    hide(may_fly);
+}
+
+/// What `able` asks of a duty that goes to a path of its own.
+pub open spec fn reached_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    match d {
+        Duty::Echo(n, _) => may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+        Duty::Challenge(y) => may_reach(h, cfg, l, a, y),
+        Duty::Reset(_) | Duty::Stop(_) | Duty::NewId(_) | Duty::StreamData(..) | Duty::Streams(_) | Duty::Retire(_) | Duty::Data(_) | Duty::Done => true,
+        _ => false,
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_let_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty)
+    requires
+        !spent(h, cfg, l, a) && may_go(h, cfg, l, a) && may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA,
+        reached_by(h, cfg, l, a, d),
+    ensures
+        able(h, cfg, l, a, d),
+{
+    hide(spent);
+    hide(may_go);
+    hide(may_fly);
+    hide(may_reach);
+    hide(may_answer);
 }
 
 pub proof fn lemma_free_owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)

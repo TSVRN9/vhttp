@@ -45,21 +45,23 @@ pub open spec fn rx_ends(o: SpecConn, n: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn passed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     &&& rx_followed(o, n, path)
+    &&& rx_still(o, n)
     &&& rx_ends(o, n)
     &&& o.rx_log.is_prefix_of(n.rx_log)
     &&& forall|i: int| o.rx_log.len() <= i < n.rx_log.len() ==> o.v_live((#[trigger] n.rx_log[i]).p.kind)
 }
 
-/// A step that processes no packet and moves no path.
+/// A step that processes no packet, moves no path and uses no connection ID.
 pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
     &&& n.rx_log == o.rx_log
     &&& n.paths.paths == o.paths.paths
+    &&& n.cids.peer_cids.entries() == o.cids.peer_cids.entries()
 }
 
 /// What a call says of the packets it processed on `path`.
 pub open spec fn came_along(o: SpecConn, n: SpecConn, path: PathId) -> bool {
-    rx_followed(o, n, path) && rx_ends(o, n)
+    rx_followed(o, n, path) && rx_still(o, n) && rx_ends(o, n)
 }
 
 proof fn lemma_told_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
@@ -70,6 +72,7 @@ proof fn lemma_told_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
         came_along(a, c, path),
         passed(a, b, path) ==> passed(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     lemma_followed_quiet(a, b, c, path);
@@ -83,6 +86,7 @@ proof fn lemma_told_none(a: SpecConn, b: SpecConn, path: PathId)
         came_along(a, b, path),
         passed(a, b, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     reveal(rx_followed);
@@ -97,6 +101,7 @@ proof fn lemma_told_next(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     ensures
         came_along(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(passed);
     let (x, y) = (b.rx_log, c.rx_log);
@@ -167,6 +172,7 @@ proof fn lemma_passed_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, 
     let took = crate::qsg::logrx::lemma_rx_took(o, n, path, len, ps, e, now, rand);
     let (t, sent) = (quic::rfc_conn::rx_time(o, now), o.out_log.len());
     lemma_dgram_followed(o, n, path, len, t, sent, ps, e, took);
+    quic::api_spec::followed::lemma_dgram_still(o, n, path, len, t, sent, ps, e, took);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_dgram_in(n, o, ps, took, e);
     lemma_marked_live(o, path, t, sent, ps, took);
     let a = marked_pkts(path, t, sent, ps, took);
@@ -243,8 +249,8 @@ proof fn lemma_passed_refeed(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         let ks = seq![None, None, o.keys[2]];
         lemma_rx_ends_at(c, ks, o.kp, o.failed_lh, qs_nn(o), d, now);
         let rx = rx_of_kp(c, ks, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-        lemma_opens_only(c, c2, path, 0, rx.packets, rx.error, now, rand);
-        lemma_passed_dgram(c, c2, path, 0, rx.packets, rx.error, now, rand);
+        lemma_opens_only(c, c2, path, quic::api_spec::pipe_step::again_len(c, path, d), rx.packets, rx.error, now, rand);
+        lemma_passed_dgram(c, c2, path, quic::api_spec::pipe_step::again_len(c, path, d), rx.packets, rx.error, now, rand);
         lemma_passed_told(c, c2, path);
     }
 }
@@ -260,7 +266,7 @@ proof fn lemma_stood_aead(o: SpecQuicServer, n: SpecQuicServer, now: u64)
 }
 
 /// `settle`.
-proof fn lemma_stood_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+pub proof fn lemma_stood_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, a0, a1),
     ensures
@@ -354,44 +360,9 @@ proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
     ensures
         came_along(a, c, path),
 {
+    reveal(rx_still);
     reveal(rx_ends);
     reveal(rx_followed);
-}
-
-/// `pump_mid`'s steps before the refeed.
-#[verifier::spinoff_prover]
-proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
-    v3: SpecQuicServer)
-    requires
-        pump_mid(old, now, r, new, ev, v1, v2, v3),
-    ensures
-        stood(old.h3s.conn, v2.h3s.conn),
-{
-    hide(qs_ensures_settle);
-    if v2 != v1 {
-        reveal(pump_feed);
-    }
-}
-
-/// `pump_backlog`'s steps on an open connection.
-#[verifier::spinoff_prover]
-proof fn lemma_followed_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, v1: SpecQuicServer, v2: SpecQuicServer,
-    v3: SpecQuicServer, path: PathId)
-    requires
-        pump_mid(old, now, r, new, ev, v1, v2, v3),
-        stash_path(old) matches Some(p) ==> p == path,
-    ensures
-        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
-{
-    hide(qs_ensures_settle);
-    hide(conn_step_backlog_step);
-    hide(qs_kp_glue);
-    let (a, b) = (old.h3s.conn, v2.h3s.conn);
-    lemma_stood_early(old, now, r, new, ev, v1, v2, v3);
-    lemma_told_stash(v2, v3, now, r, path);
-    lemma_told_after(a, b, v3.h3s.conn, path);
-    lemma_stood_settle(v3, new, Seq::empty(), ev);
-    lemma_told_quiet(a, v3.h3s.conn, new.h3s.conn, path);
 }
 
 /// `pump_backlog`: only the stash's refeed processes packets.
@@ -401,15 +372,15 @@ pub proof fn lemma_followed_pump(old: SpecQuicServer, now: u64, r: SpecRand, new
         pump_step(old, now, r, new, ev, prog),
         stash_path(old) matches Some(p) ==> p == path,
     ensures
-        new.h3s.conn.v_phase_spec() is Open ==> came_along(old.h3s.conn, new.h3s.conn, path),
+        came_along(old.h3s.conn, new.h3s.conn, path),
 {
-    hide(pump_mid);
     reveal(pump_step);
-    if new.v_conn_spec().v_phase_spec() is Open {
-        let (v1, v2, v3) = choose|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer| #[trigger]
-            pump_mid(old, now, r, new, ev, v1, v2, v3);
-        lemma_followed_mid(old, now, r, new, ev, v1, v2, v3, path);
-    }
+    let (v2, v3) = choose|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3);
+    let (a, b) = (old.h3s.conn, v2.h3s.conn);
+    assert(v2.stash == old.stash);
+    lemma_told_stash(v2, v3, now, r, path);
+    lemma_told_after(a, b, v3.h3s.conn, path);
+    lemma_told_quiet(a, v3.h3s.conn, new.h3s.conn, path);
 }
 
 } // verus!

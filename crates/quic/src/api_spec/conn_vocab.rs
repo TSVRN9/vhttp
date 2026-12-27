@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_a_level, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
 #[allow(unused_imports)]
 use crate::mem::exact_copy;
 #[allow(unused_imports)]
@@ -159,14 +159,16 @@ impl SpecConn {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
-    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff the loss detection timer
+    /// declared a loss or a PTO by it (`ran_out`), else as it was.
     pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
-        let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-            o.rs->0.burst_sent
-        } else {
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if crate::api_spec::ld_out::ran_out(
+            self.ld,
+            o.ld.steps.len() as int,
+        ) {
             0
+        } else {
+            o.rs->0.burst_sent
         })
     }
 
@@ -203,6 +205,7 @@ impl SpecConn {
     pub closed spec fn v_close_sent(&self, o: SpecConn, n: nat) -> bool {
         &&& n <= u64::MAX
         &&& o.lc.lc.may_send_spec(n as u64)
+        &&& self.lc.lc.phase_spec() == o.lc.lc.phase_spec()
         &&& self.v_closes() == o.v_closes() + 1
         &&& !self.lc.lc.owed_spec()
         &&& o.lc.lc.first_sent_spec() ==> self.lc.lc.budget_trace() == o.lc.lc.budget_trace().push(AmpEv::Sent(n))
@@ -477,10 +480,11 @@ impl SpecConn {
         2 * self.crypto.ctx_i.ranges_held() + self.crypto.ctx_i.td_nodes() + 2 * self.crypto.ctx_h.ranges_held() + self.crypto.ctx_h.td_nodes()
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.
+    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is the zero-length one, which goes
+    /// to every address of the peer that chose it (RFC 9000 §5.1.1).
     pub closed spec fn v_dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
-        &&& self.paths.paths.path(q).dcid == Some(c)
-        &&& forall|r: PathId|
+        &&& self.paths.paths.has(q) && self.paths.paths.path(q).dcid == Some(c)
+        &&& c.len() > 0 ==> forall|r: PathId|
             #[trigger] self.paths.paths.has(r) && r != q && self.paths.paths.path(r).dcid == Some(c)
                 ==> self.paths.paths.path(r).peer_used == self.paths.paths.path(q).peer_used
     }
@@ -896,7 +900,7 @@ impl SpecConn {
                 &&& if self.paths.paths.budget_spec(q) >= 1200 {
                     room >= 1200
                 } else {
-                    &&& !self.paths.paths.mtu_failed_spec(q)
+                    &&& !self.paths.paths.mtu_failed_spec(q) && !self.paths.paths.sizing(q)
                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
                     &&& self.v_path_packet_len(q, 4) <= room
                 }
@@ -1095,7 +1099,8 @@ impl SpecConn {
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
     /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
     /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
-    /// allowance (`rec_timed`).
+    /// allowance (`rec_timed`). While any space owes a probe only one that owes one sends more than an ACK: a PTO lets two datagrams
+    /// past the window (§6.2.4), and a packet of another space sent first would take one of them from a probe still owed.
     pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
         match self.rs {
             Some(v) => {
@@ -1103,9 +1108,9 @@ impl SpecConn {
                 // N8: a discarded space records nothing (the 1-RTT one at Closed).
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& if k is OneRtt && !self.live.complete {
-                    crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
+                    !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                 } else {
-                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || !crate::api_spec::ld_run::probe_owed(v) && crate::api::recovery::send_room_spec(
                         v,
                         crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
                     ) >= MAX_DATAGRAM
@@ -1316,6 +1321,7 @@ impl SpecConn {
         // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
         &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
             && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
+            && !timed(self.paths.paths.path(o.paths.paths.active_spec())) && !usable(self.paths.paths.path(o.paths.paths.active_spec()))
         // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
         // revert to; and silently, with no CONNECTION_CLOSE.
         &&& self.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && self.v_closes() == o.v_closes()
@@ -1552,6 +1558,7 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& 1 <= d.packets.len() <= 3
     // RFC 9000 §12.2: nothing can follow a short header.
     &&& one_rtt_last(d.packets)
+    &&& one_a_level(d.packets)
     // P7.
     &&& forall|i: int|
         0 <= i < d.packets.len() ==> out_packet_wf(

@@ -741,6 +741,8 @@ impl Connection {
     pub(super) open(super) spec fn n9_tx(o: Connection, c: Connection) -> bool {
         &&& Connection::n9_marks(o, c)
         &&& peer_ids_same(o.peer_cids, c.peer_cids)
+        // Of an ID in use.
+        &&& crate::cid::ids_stale(c.local_cids.sent_spec(), c.local_cids.active_spec()) == crate::cid::ids_stale(o.local_cids.sent_spec(), o.local_cids.active_spec())
     }
 
     /// N9's ghost fields alone.

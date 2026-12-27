@@ -192,6 +192,18 @@ fn rpt_switches_current() {
 }
 
 #[test]
+fn rpt_spends_no_unused_one() {
+    // docs/rca/2026-12-27-spare-id-marked-used.md: B is on a path when seq 0 is retired, so A, which came late, stays unused.
+    let mut p = peer();
+    assert_eq!(p.on_new_cid(2, 0, &B, T(2), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
+    assert_eq!(p.on_new_cid(1, 0, &A, T(1), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.on_new_cid(3, 1, &[3; 8], T(3), 8, Tracked::assume_new()), Ok(()));
+    assert_eq!(p.current(Tracked::assume_new()), &B);
+    assert_eq!(p.use_next(Tracked::assume_new()), Some(A.to_vec()));
+}
+
+#[test]
 fn retire_of_used_non_current() {
     // current stays put while a CID another destination uses is retired (the 3d2 I2 hook).
     let mut p = peer();

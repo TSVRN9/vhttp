@@ -591,7 +591,6 @@ proof fn lemma_transmit_is(old: SpecServer, u: Unit, new: SpecServer, w: World)
     reveal(moved_next);
 }
 
-/// The packets a life opened are those its connection logged, and nothing broke an open one.
 /// The acts of a slot that the datagram made: they read no clock after the first, all of one time; the packets it processed came then.
 #[verifier::spinoff_prover]
 pub proof fn lemma_born_unmoved(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (r: (u64, Seq<Act>))

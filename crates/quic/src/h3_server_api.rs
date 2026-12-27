@@ -491,8 +491,9 @@ pub closed spec fn c_h3s_level() -> nat {
 /// `conn_mem_cap` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 /// Raised by REQ2 (ruling REQ2-R2, C34) by the held request heads' cap (`h3s_held::held_max`, 3_904_700 bytes):
 /// 0x104_0000 + 0x60_0000. Lowered with the peer's unidirectional streams (100 to 8, `MAX_LOCAL_UNI`) and the parts' headroom.
+/// Raised by 88 KiB (2026-12-27) for the RTT bases that each loss batch keeps of sixteen paths (`recovery::state::Batch`).
 pub closed spec fn mem_h3s() -> nat {
-    0xce_0000
+    0xcf_6000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -501,7 +502,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_byte() == 0x10_0000,
         c_h3s_unit() == 0x80_0000,
         c_h3s_level() == 0x1000,
-        mem_h3s() == 0xce_0000,
+        mem_h3s() == 0xcf_6000,
 {
 }
 

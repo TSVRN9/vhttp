@@ -679,7 +679,7 @@ proof fn lemma_stretch_carries(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Pa
 pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_mute(o, n),
         sent_more(sents(o.steps), sents(n.steps), ps, q, t),
         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
     ensures
@@ -687,8 +687,9 @@ pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>
 {
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act)) by {
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted) by {
         reveal(ld_dry);
+        reveal(ld_unloaded);
     }
     assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
         reveal(LdRun::grew);
@@ -715,7 +716,7 @@ pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>
 pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64, done: HsDone, done2: HsDone)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_mute(o, n),
         sent_more(sents(o.steps), sents(n.steps), ps, q, t),
         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
         told_held(o, done),
@@ -726,8 +727,9 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
     let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act)) by {
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> dry_act((#[trigger] n.steps[i]).act) || n.steps[i].act is Evicted) by {
         reveal(ld_dry);
+        reveal(ld_unloaded);
     }
     assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
         reveal(LdRun::grew);
@@ -766,7 +768,7 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
 pub proof fn lemma_told_unsent(o: LdRun, n: LdRun, done: HsDone)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_mute(o, n),
         sents(n.steps) == sents(o.steps),
         told_held(o, done),
     ensures

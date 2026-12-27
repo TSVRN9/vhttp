@@ -447,6 +447,31 @@ pub open spec fn pc_duration(r: SpecPathRtt, mad: u64) -> u64 {
     sat_add(sat_add(b, b), b)
 }
 
+/// `rtt_base` of path `q` without `max_ack_delay`, by the estimates `est`; the most, if they have none of it.
+pub open spec fn est_base(est: Map<PathId, SpecPathRtt>, q: PathId) -> u64 {
+    if est.contains_key(q) { rtt_base(est[q], 0, PacketKind::OneRtt) } else { u64::MAX }
+}
+
+/// `pc_duration` from `est_base`.
+pub open spec fn base_dur(base: u64, mad: u64) -> u64 {
+    let b = sat_add(base, mad);
+    sat_add(sat_add(b, b), b)
+}
+
+/// The persistent congestion duration of path `q` by the estimates `est` (`lemma_est_dur`). A path that joined after them has no packet that
+/// was lost by then.
+pub open spec fn est_dur(est: Map<PathId, SpecPathRtt>, q: PathId, mad: u64) -> u64 {
+    base_dur(est_base(est, q), mad)
+}
+
+pub proof fn lemma_est_dur(est: Map<PathId, SpecPathRtt>, q: PathId, mad: u64)
+    requires
+        est.contains_key(q),
+    ensures
+        est_dur(est, q, mad) == pc_duration(est[q], mad),
+{
+}
+
 // =====================================================================================================================
 // NewReno (RFC 9002 §7; D8, D9)
 // =====================================================================================================================
@@ -737,9 +762,10 @@ pub open spec fn pc_declared(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt
 //# (kMinimumWindow), similar to a TCP sender's response on an RTO
 //# [RFC5681].
 /// D8: a lost batch's persistent congestion, per path once the batch is processed: `cwnd = kMinimumWindow`, no
-/// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample.
-pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64) -> SpecRecovery {
-    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), pc_duration(v.rtt[q], mad));
+/// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample. The duration is by the estimates `est` held when the
+/// batch was declared lost, as in RFC 9002 B.8: a sample taken while the batch waits does not move it.
+pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, est: Map<PathId, SpecPathRtt>, mad: u64) -> SpecRecovery {
+    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), est_dur(est, q, mad));
     SpecRecovery {
         cc: Map::new(
             v.cc.dom(),
@@ -946,7 +972,7 @@ pub open spec fn rec_step_push(
 ) -> bool {
     new == SpecRecovery {
         backlog: old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k) },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k), est: old.rtt },
         ),
         ..old
     }
@@ -1016,7 +1042,7 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
             new == if live && b.lost {
-                pc_apply(done, b.records, b.floor, mad)
+                pc_apply(done, b.records, b.floor, b.est, mad)
             } else {
                 done
             }
@@ -1597,7 +1623,7 @@ pub open spec fn sat_v1r() -> SpecRecovery {
 }
 
 pub open spec fn sat_batch() -> SpecRecBatch {
-    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0 }
+    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0, est: rec_init(0).rtt }
 }
 
 pub open spec fn sat_v2() -> SpecRecovery {

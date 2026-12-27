@@ -4,7 +4,7 @@
 //! - at most `RETRY_THRESHOLD` (64) of the `MAX_CONNS` (102) slots are in their handshake, so 38 are out of reach of any
 //!   client that does not finish one;
 //! - at most `retry_hs_at()` (8) of those were created for an Initial without a valid Retry token (`unproven`): a sender of
-//!   forged source addresses, which never sees a token, holds at most 8 slots, 110,198,784 bytes of the slots' memory.
+//!   forged source addresses, which never sees a token, holds at most 8 slots, 110,919,680 bytes of the slots' memory.
 //!
 //! Not limited here: how many slots one validated address holds, in a handshake or past it (row `mem-per-address`).
 use vstd::prelude::*;
@@ -57,14 +57,14 @@ pub open spec fn slots_held(s: SpecServer, cs: Set<ConnId>) -> nat {
 }
 
 /// View `i`'s shares: slots in a handshake, and those of them created without a token; with their memory where every
-/// slot is within its cap (`mem_ok`, an invariant of the units), in bytes: 64 and 8 times 13,774,848.
+/// slot is within its cap (`mem_ok`, an invariant of the units), in bytes: 64 and 8 times 13,864,960.
 pub open spec fn share_at(run: Seq<SpecServer>, units: Seq<Unit>, i: int) -> bool {
     &&& run[i].slots.dom().finite()
     &&& handshakes(run[i]).len() <= RETRY_THRESHOLD
     &&& unproven(run, units, i).len() <= retry_hs_at()
     &&& unproven(run, units, i).subset_of(handshakes(run[i]))
-    &&& mem_ok(run[i]) ==> slots_held(run[i], handshakes(run[i])) <= 881_590_272 && slots_held(run[i], unproven(run, units, i))
-        <= 110_198_784
+    &&& mem_ok(run[i]) ==> slots_held(run[i], handshakes(run[i])) <= 887_357_440 && slots_held(run[i], unproven(run, units, i))
+        <= 110_919_680
 }
 
 /// `share_at` at every view.
@@ -80,16 +80,16 @@ proof fn lemma_held(s: SpecServer, cs: Set<ConnId>, k: nat)
         cs.subset_of(s.slots.dom()),
         cs.len() <= k,
     ensures
-        slots_held(s, cs) <= k * 13_774_848,
+        slots_held(s, cs) <= k * 13_864_960,
 {
     let m = s.slots.restrict(cs);
     assert(m.dom() =~= cs);
     lemma_mem_values();
     quictls::api::lemma_qs_cost_values();
-    assert forall|c: ConnId| #[trigger] m.contains_key(c) implies m[c].mem <= 13_774_848 by {
+    assert forall|c: ConnId| #[trigger] m.contains_key(c) implies m[c].mem <= 13_864_960 by {
         assert(s.slots.contains_key(c));
     }
-    lemma_slots_mem_bound(m, k, 13_774_848);
+    lemma_slots_mem_bound(m, k, 13_864_960);
 }
 
 /// A slot that is new after a unit is `slot`, and was admitted: its Initial's token is valid, or fewer than

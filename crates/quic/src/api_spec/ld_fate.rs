@@ -95,7 +95,7 @@ proof fn lemma_live_kept(a: LdState, act: LdAct, b: LdState)
 }
 
 /// A batch of `b`'s backlog is of `a`'s generation if it is of `b`'s: a space's keys are discarded once.
-proof fn lemma_gens(a: LdState, act: LdAct, b: LdState, i: int)
+pub proof fn lemma_gens(a: LdState, act: LdAct, b: LdState, i: int)
     requires
         ld_step(a, act, b),
         rec_inv(a.v),

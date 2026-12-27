@@ -153,6 +153,8 @@ pub open spec fn receive_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& road_kept(new.v_conn_spec())
     &&& h3s_held_ok(new.h3s)
     // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
@@ -162,6 +164,24 @@ pub open spec fn receive_step(
     &&& super::qs_keyed::keyed(new)
     // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
     &&& new.h3s.conn.v_phase_spec() is Open && new.tls.hs.phase is Complete ==> new.h3s.conn.v_live(PacketKind::OneRtt)
+}
+
+/// The connection holds the path it sends on, and each of its paths stands where a lawful history left it (RFC 9000 §8.1, §8.2, §9.3); and it
+/// is one as quic keeps them.
+pub open spec fn road_kept(v: SpecConn) -> bool {
+    quic::api_spec::road::on_held(v) && quic::api_spec::conn_fed::trs_lawful(v) && inv_kept(v)
+}
+
+/// Every invariant of quic's connections may be read off the step.
+#[verifier::opaque]
+pub open spec fn inv_kept(v: SpecConn) -> bool {
+    quic::api::conn::conn_inv(v)
+}
+
+/// `a` and `b` are connections as `quic::api::conn::conn_inv` keeps them: every invariant of theirs may be read off the step.
+#[verifier::opaque]
+pub open spec fn both_kept(a: SpecConn, b: SpecConn) -> bool {
+    quic::api::conn::conn_inv(a) && quic::api::conn::conn_inv(b)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
@@ -201,6 +221,8 @@ pub open spec fn transmit_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
+    // What each connection keeps, `new`'s `out_log` with the datagram in it among it.
+    &&& both_kept(old.v_conn_spec(), new.v_conn_spec())
     // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
@@ -388,6 +410,8 @@ pub open spec fn accepted_ok(
     &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& res matches Some(q) ==> road_kept(q.v_conn_spec())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.2
@@ -444,6 +468,7 @@ pub open spec fn timeout_step(
     &&& few_told(new)
     // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
     &&& timer_told(old)
+    &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
     // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
     &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
@@ -532,8 +557,13 @@ pub open spec fn pump_step(
     // Nothing sent: only `transmit` adds to what the connection has sent.
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& quic::api_spec::conn_on::conn_on(old.v_conn_spec(), new.v_conn_spec())
-    // RFC 9000 §8.1: no byte is counted as received, and a path is validated only by a packet of the stash's datagram, on its path.
-    &&& quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
+    // RFC 9000 §8.1: no byte is counted as received, the connection having the stash's path, and a path is validated only by a packet of
+    // the stash's datagram, on its path.
+    &&& stash_on_path(old) ==> quic::api_spec::conn_fed::conn_fed(old.v_conn_spec(), new.v_conn_spec(), stash_path(old), 0)
+    // RFC 9000 §8.2.4: only the timer gives up a validation for want of an answer.
+    &&& stash_on_path(old) ==> quic::api_spec::path_left::unexpired(old.v_conn_spec().paths.paths, new.v_conn_spec().paths.paths)
+    // RFC 9000 §13.2.5: each packet it processed is logged at `now`, from where an ACK's delay counts.
+    &&& quic::api_spec::stamp::stamped(old.v_conn_spec(), new.v_conn_spec(), now)
     &&& quic::api_spec::conn_on::ran_to(old.v_conn_spec(), new.v_conn_spec(), now)
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
@@ -559,6 +589,8 @@ pub open spec fn pump_step(
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9001 §4.9: which packet number spaces it gave up is told by its log too.
     &&& gone_told(new)
+    // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
+    &&& road_kept(new.v_conn_spec())
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
     &&& timer_told(old)
     // They are 1-RTT packets, taken as the handshake completed in this call (RFC 9001 §5.7).
@@ -588,11 +620,15 @@ pub open spec fn stash_path(q: SpecQuicServer) -> Option<PathId> {
     }
 }
 
-/// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started.
+/// `pump_step`'s path challenges: from `old` to `v2`, before the refeed, and from `v3`, after it, none is started; and there no packet is
+/// processed, so the connection stays on its path (RFC 9000 §9.3), open or not.
 pub open spec fn pump_chals(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_paths_kept(old.h3s.conn, v2.h3s.conn)
     &&& pump_refeed(v2, v3, now, r)
     &&& conn_paths_kept(v3.h3s.conn, new.h3s.conn)
+    &&& v2.stash == old.stash
+    &&& crate::followed::stood(old.h3s.conn, v2.h3s.conn)
+    &&& crate::followed::stood(v3.h3s.conn, new.h3s.conn)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.

@@ -84,7 +84,7 @@ proof fn lemma_opened_in_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     requires
         a.len() > 0 && !(a.last() is Gone),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
+        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }) == (!left_stranded(h, a) && may_go_on(h, cfg, l, a) && in_time(h, cfg, l, a, at, p) && opened_ok(h, cfg, l, a, at, off, gen, seen, p)
             && !keys_gone(h, cfg, l, a, p.kind)),
 {
     hide(opened_ok);
@@ -136,6 +136,7 @@ pub proof fn lemma_kept_packet_lost_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         a.len() > 0 && !(a.last() is Gone),
         p.kind is OneRtt,
         !hs_complete(h, cfg, l, before_tick(a)),
+        !left_stranded(h, a),
         may_go_on(h, cfg, l, a),
         opened_ok(h, cfg, l, a, at, off, gen, seen, p),
     ensures
@@ -388,18 +389,21 @@ pub proof fn lemma_end_with_backoff_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 //# affects an entire connection, MUST be signaled using a
 //# CONNECTION_CLOSE frame (Section 19.19).
 /// MM-65 (fixed): a life that a refused packet begins had no address (`current_path` was `arbitrary()`), so its close could go
-/// there and to no client. Now it goes to where that packet came from.
+/// there and to no client. Now it goes to where that packet came from, or at least to where a datagram of the connection's came from.
+#[verifier::spinoff_prover]
 pub proof fn lemma_refused_birth_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         a.len() == 1,
         a[0] is Refused,
         ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose,
         ev_peer(h[at]) != ev_peer(h[a[0]->Refused_at]),
+        ev_data(h[at]).len() > 0,
+        !validated(h, a, ev_peer(h[at])) && !token_from(h, cfg, l, ev_peer(h[at])),
+        bytes_for(h, l, at as nat, ev_peer(h[at])) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
-    assert(current_path(h, cfg, l, a) == ev_peer(h[a[0]->Refused_at]));
-    assert(!probing(ps[0].frames));
+    crate::critic::master_rejects::lemma_amplification_rejects(h, cfg, l, a, at, ps, gens);
 }
 
 /// Packet `j` of the datagram that act `i` of an allowed life sends is allowed. Every critic that needs it takes it here: `act_ok` is dear to unfold.

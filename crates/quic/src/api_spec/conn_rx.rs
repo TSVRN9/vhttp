@@ -24,7 +24,7 @@ use crate::reassembly::{lemma_contiguous_le, rfc_received};
 use super::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 use crate::recv_stream::{SpecRecv, SpecStreamEvent};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{chunks_in, codes_kept, end_took, ev_pushed, hist_by, hist_quiet, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec, hist_core, part_up, to_read, turn_by, turn_down, turn_one, turn_served, was_read,
+use crate::streams::{chunks_in, codes_kept, end_took, ev_pushed, hist_by, hist_core, hist_quiet, part_up, to_read, turn_by, turn_down, turn_one, turn_served, was_read, hist_step, lemma_chunks_none, lemma_part_trans, lemma_reset_trans, no_chunk, part_took, reset_took, stop_rec,
     peer_rx, peer_step, peer_step_by, poll_steps, release_step, rx_of, rx_took, stops_from, streams_took};
 
 verus! {

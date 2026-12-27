@@ -173,6 +173,8 @@ pub open spec fn h3s_step_send_response(
         ==> h3s_cancel_conn(old.conn, new.conn, id)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // RFC 9000 §9.3: nor is another taken for the one sent on.
+    &&& new.conn.paths == old.conn.paths
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
     // Every event of the streams was fed to h3 before, and still is.
@@ -290,6 +292,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // RFC 9000 §9.3: nor is another taken for the one sent on.
+    &&& new.conn.paths == old.conn.paths
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
     // A GOAWAY sent stays sent.
@@ -368,6 +372,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     // E6: what waits to be read is no further from it (api_spec/conn_rx.rs).
     &&& conn_turned(old.conn, new.conn)
     &&& conn_paths_kept(old.conn, new.conn)
+    // RFC 9000 §9.3: nor is another taken for the one sent on.
+    &&& new.conn.paths == old.conn.paths
     // The call closes nothing and ends no close.
     &&& new.conn.lc == old.conn.lc
 }

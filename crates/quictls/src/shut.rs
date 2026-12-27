@@ -189,7 +189,7 @@ pub proof fn lemma_refeed_clock(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>,
     reveal(h3s_step_refeed_kp);
     let rx = rx_of_kp(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now).0;
     if n.conn != o.conn {
-        lemma_shut_heard(o.conn, n.conn, path, 0, rx.packets, rx.error, now, rand);
+        lemma_shut_heard(o.conn, n.conn, path, quic::api_spec::pipe_step::again_len(o.conn, path, d), rx.packets, rx.error, now, rand);
     }
 }
 

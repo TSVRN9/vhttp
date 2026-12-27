@@ -84,7 +84,8 @@ fn local_uni_open_frames() -> Vec<Frame> {
     assert_eq!(out, vec![S(3, 0, &[0, 4, 0], false)]);
     assert_eq!(feed(&mut s, Frame::MaxStreams { bidi: false, max: 3 }).0, Ok(()));
     assert_eq!(s.write_b(11, b"x", false, Tracked::assume_new()), Err(()));
-    assert_eq!(s.write_b(7, b"x", false, Tracked::assume_new()), Ok(()));
+    // The control stream is the only one of ours, whatever the client allows (`OPEN_UNI`).
+    assert_eq!(s.write_b(7, b"x", false, Tracked::assume_new()), Err(()));
     out
 }
 

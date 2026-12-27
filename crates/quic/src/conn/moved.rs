@@ -116,14 +116,12 @@ impl Connection {
         &&& Connection::done_tx(o, c)
         &&& c.tls_out == o.tls_out
         // RFC 9002: loss recovery's history only goes on.
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
-        // A report comes before it (`free_room_b`).
         &&& crate::api_spec::ld_run::ld_dry(o.rs.ld(), c.rs.ld())
         // A send processes no packet; of the Handshake space, `initial_done` reads it (RFC 9001 §4.9.1).
         &&& c.recv_i.received_pns() == o.recv_i.received_pns()
         &&& c.recv_h.received_pns() == o.recv_h.received_pns()
         &&& c.recv_1.received_pns() == o.recv_1.received_pns()
-        &&& o.paths.state_spec(o.hs_path) is Validated ==> c.paths.state_spec(o.hs_path) is Validated
+        &&& o.paths.full_at(o.hs_path) ==> c.paths.full_at(o.hs_path)
         // Nor does it bring back a connection that ended.
         &&& c.lc.phase_spec() is Open || c.lc.phase_spec() is Closing ==> o.lc.phase_spec() is Open || o.lc.phase_spec() is Closing
     }

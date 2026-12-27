@@ -535,6 +535,29 @@ pub proof fn lemma_may_take(r: Run, i: nat)
     lemma_taken_is(hist(r), r.cfg, life(r), a, place(r, i), gen_for(r, i), key_for(r, i), from_client(r, i));
 }
 
+/// It opens with the keys that the acts have.
+#[verifier::spinoff_prover]
+proof fn lemma_open_fine(r: Run, i: nat)
+    requires
+        opening(i),
+        i == 16 ==> closes(r),
+        good_run(r),
+        bytes_good(r),
+    ensures
+        crate::critic::alert::opened_fine(hist(r), r.cfg, life(r), upto(r, i), place(r, i), 0, gen_for(r, i), i, from_client(r, i)),
+{
+    let a = upto(r, i);
+    let p = from_client(r, i);
+    lemma_opening(r, i);
+    lemma_when(r, i);
+    lemma_may_take(r, i);
+    lemma_largest(r, i);
+    assert(a.take(i as int) =~= a);
+    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
+    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_open_act(r: Run, i: nat)
     requires
         opening(i),
@@ -545,20 +568,19 @@ pub proof fn lemma_open_act(r: Run, i: nat)
         act_fine(hist(r), r.cfg, life(r), upto(r, i), act(r, i as int)),
 {
     let a = upto(r, i);
-    let p = from_client(r, i);
     lemma_opening(r, i);
-    lemma_opened(r, i);
     lemma_when(r, i);
-    lemma_may_take(r, i);
-    lemma_largest(r, i);
-    assert(a.take(i as int) =~= a);
-    lemma_opens_or_not(hist(r), r.cfg, life(r), a, ev_data(hist(r)[place(r, i)]), p.kind, gen_for(r, i), largest_opened(a, p.kind), key_for(r, i), gen_for(r, i) % 2 == 1, p);
-    assert(!(a.last() is Gone)) by {
+    assert(!(a.last() is Gone) && !(a.last() is Lapsed)) by {
         assert(a[i - 1] == act(r, i - 1));
     }
-    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p, ev_data(hist(r)[place(r, i)]).len());
+    lemma_open_fine(r, i);
+    assert(!discarded(hist(r), r.cfg, life(r), a, from_client(r, i).kind)) by {
+        lemma_opened(r, i);
+        lemma_may_take(r, i);
+        assert(a.take(i as int) =~= a);
+    }
     crate::critic::get::settles::lemma_settled(r, i);
-    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, p);
+    lemma_opened_act(hist(r), r.cfg, life(r), a, place(r, i), 0, gen_for(r, i), i, from_client(r, i));
 }
 
 pub proof fn lemma_first_open(r: Run)
@@ -682,6 +704,22 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
+    lemma_tls_given(r, n);
+    assert(upto(r, n).last() == act(r, n - 1));
+    crate::critic::get::state::lemma_none_stranded(r, n);
+    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
+}
+
+/// What TLS is given is the bytes that came next, and its level is not over.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_given(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        good_run(r),
+    ensures
+        act(r, n as int) matches Act::Tls { level, data, rand } && tls_ok(hist(r), upto(r, n), level, data, rand) && !level_over(
+            hist(r), r.cfg, life(r), upto(r, n), level),
+{
     lemma_fed(r, n);
     lemma_event(r);
     lemma_turns(r);
@@ -689,14 +727,12 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     lemma_tls(r, n);
     assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
     assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
-    assert(upto(r, n).last() == act(r, n - 1));
-    lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
 }
 
 /// The rest of `act_ok` for what TLS is given and a request answered.
 proof fn lemma_let_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         x is Tls || x is Reply,
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
         x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
@@ -715,6 +751,7 @@ pub proof fn lemma_read_act(r: Run)
     lemma_req_bytes(r, 9);
     lemma_read(r, 9);
     assert(upto(r, 9).last() == act(r, 8));
+    crate::critic::get::state::lemma_none_stranded(r, 9);
     reveal(act_fine);
 }
 
@@ -736,6 +773,7 @@ pub proof fn lemma_read_ctrl_act(r: Run)
 {
     lemma_read_ctrl_ok(r);
     assert(upto(r, 10).last() == act(r, 9));
+    crate::critic::get::state::lemma_none_stranded(r, 10);
     reveal(act_fine);
 }
 
@@ -753,6 +791,7 @@ pub proof fn lemma_reply_act(r: Run)
     assert forall|i: int| 0 <= i < 11 implies #[trigger] upto(r, 11)[i] != (Act::Reply { id: 0 }) by {
         lemma_each(i);
     }
+    crate::critic::get::state::lemma_none_stranded(r, 11);
     lemma_no_error_known(r);
     lemma_let_act(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11));
 }
@@ -794,6 +833,7 @@ pub proof fn lemma_tick_act(r: Run, n: nat)
     lemma_event(r);
     crate::critic::get::settles::lemma_settled(r, n);
     assert(upto(r, n).last() == act(r, n - 1));
+    crate::critic::get::state::lemma_none_stranded(r, n);
     reveal(act_fine);
 }
 

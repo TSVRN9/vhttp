@@ -179,6 +179,7 @@ proof fn lemma_last_flight(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_last_of(xs: Seq<Pkt>, ps: Seq<SpecOutPacket>, t: u64, to: Addr)
     requires
         forall|m: int| 0 <= m < flying(ps).len() ==> elic(#[trigger] flying(ps)[m]),
@@ -345,7 +346,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
         queue_told(a, r.at(i)),
         detects(r.at(i), r.steps[i].act).len() > 0,
         pumps(r.at(i), r.steps[i].act).len() == 0,
-        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m])),
+        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m], r.at(i).v.rtt)),
     ensures
         queue_told(a + ys, r.at(i + 1)),
 {
@@ -375,7 +376,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
             assert(told_as(a, w[n]));
         } else {
             let e = n - w.len();
-            assert(d[e] == f && ys[e] == verdict(f));
+            assert(d[e] == f && ys[e] == verdict(f, s.v.rtt));
             assert(!decided(a, k, pn));
             if f.lost && is_acked(ys, k, pn) {
                 let g = choose|g: int| 0 <= g < ys.len() && ((#[trigger] ys[g]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
@@ -770,7 +771,7 @@ proof fn lemma_window_unsent(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, 
 // =====================================================================================================================
 
 /// Before the `c`th packet in flight after step `i` is sent, just `c` are.
-proof fn lemma_nth_exact(s: Seq<LdStep>, i: int, c: nat)
+pub proof fn lemma_nth_exact(s: Seq<LdStep>, i: int, c: nat)
     requires
         0 <= i <= s.len(),
         nth_mark(s, true, i, c) < s.len(),
@@ -1044,7 +1045,7 @@ proof fn lemma_window_join(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, fs
 
 /// What a unit's steps and acts bring.
 #[verifier::spinoff_prover]
-proof fn lemma_window_weave(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr)
+pub proof fn lemma_window_weave(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr)
     requires
         starts_at(h, r, tx, o, b, xs, m),
         even(h, r, o, b),

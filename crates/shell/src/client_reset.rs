@@ -89,7 +89,7 @@ proof fn lemma_sent_act(a: Seq<Act>, x: int) -> (n: int)
     }
 }
 
-proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
+pub proof fn lemma_times_in(fs: Seq<Fr>, f: SpecFrame) -> (i: int)
     requires
         times_in(fs, f) > 0,
     ensures

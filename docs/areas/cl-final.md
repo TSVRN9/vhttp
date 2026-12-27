@@ -19,7 +19,8 @@ The premises and their rows: docs/master-theorem.md, "What is left".
 
 What the branches under way will change:
 
-- phase-cl-actok has `act_ok::lemma_lives_ok`: `life_ok` from `act_left` and `slept_well`. Put `act_left` of every act in the place of `acts_allowed` and derive that from it; `slept_well` is what `lemma_waits_fine` proves.
+- Done, phase-cl-actok: `acts_left` (each act is allowed, or has what its arm names as open) stands where `acts_allowed` did, and `act_ok::lemma_lives_ok` gives `life_ok` from it and from
+  `slept_well`, which `lemma_waits_fine` proves. Each row closed in `act_ok.rs` makes the premise smaller; nothing here changes.
 - phase-cl-recvfix has `all_heard_out`, `all_first_heard` and `all_second_heard` in `accounted_by`: `packets_opened`, `errors_answered` and `given_answered` go; `resets_answered` stays.
 - phase-cl-redteam corrected `master::able` and `due_at` (MM-101, MM-102, MM-170) and made `held_for` a conjunct of `master`; `assembly::theorem_master_led` proves that one, so `unproved` has no part of it. Row mm-held-records keeps the failed 1200-byte check.
 

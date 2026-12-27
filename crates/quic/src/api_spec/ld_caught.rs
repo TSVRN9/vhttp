@@ -1,6 +1,6 @@
 //! RFC 9000 §13.3, the other half of `ld_set`: no acknowledgement is lost on the way. Each frame of the streams that an acknowledged 1-RTT
-//! packet carried counts as acknowledged (`Streams::marks_spec`), or the report of a packet that did waits (`due`). Before the
-//! streams are there (the client's parameters bring them) no 1-RTT packet was sent.
+//! packet carried counts as acknowledged (`Streams::marks_spec`), or the report of a packet that did waits (`due`); once one was reported
+//! it counts (`ld_reported::told_once`). Before the streams are there (the client's parameters bring them) no 1-RTT packet was sent.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -8,6 +8,8 @@ use super::conn_marks::{st_all, st_got, st_took};
 use super::ld_held::*;
 #[cfg(verus_keep_ghost)]
 use super::ld_heard::did_one;
+#[cfg(verus_keep_ghost)]
+use super::ld_reported::{lemma_told_acked, lemma_told_more, lemma_told_still, told_once};
 use super::ld_run::*;
 #[cfg(verus_keep_ghost)]
 use super::ld_sent::{carries, flying, sent_more};
@@ -126,6 +128,100 @@ pub open spec fn caught(r: LdRun, st: Option<Streams>) -> bool {
     &&& all_low(r)
     &&& st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] acked_once(r, r.steps.len() as int, q) ==> due(r.now_state().v, q)
         || st_took(st, q)
+    &&& reported(r, st)
+}
+
+/// What was reported to the streams counts.
+#[verifier::opaque]
+pub open spec fn reported(r: LdRun, st: Option<Streams>) -> bool {
+    st is Some && r.now_state().v.space_gen[2] == 0 ==> forall|q: Claim| strm(q) && #[trigger] told_once(r, r.steps.len() as int, q) ==> st_took(st, q)
+}
+
+/// So it stays while nothing is reported.
+proof fn lemma_reported_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(n),
+        n.grew(o),
+        reported(o, st),
+        st is None ==> unspoken(n),
+        st is Some ==> st2 is Some && got_on(st, st2),
+        o.steps.len() <= n.steps.len(),
+        forall|t: int| o.steps.len() <= t < n.steps.len() ==> !((#[trigger] n.steps[t]).act is Pump),
+    ensures
+        reported(n, st2),
+{
+    reveal(reported);
+    let (i, m) = (o.steps.len() as int, n.steps.len() as int);
+    if st2 is Some && n.now_state().v.space_gen[2] == 0 {
+        lemma_gen_back(n, i, m);
+        lemma_run_at(o, n, i);
+        assert forall|q: Claim| strm(q) && #[trigger] told_once(n, m, q) implies st_took(st2, q) by {
+            if st is None {
+                lemma_told_acked(n, m, q);
+                lemma_unspoken_acks(n, m, q);
+            } else {
+                lemma_told_still(o, n, q);
+                assert(st_took(st, q));
+            }
+        }
+    }
+}
+
+/// The report `act` to the streams.
+#[verifier::spinoff_prover]
+proof fn lemma_reported_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Streams>, st2: Option<Streams>)
+    requires
+        ld_ok(o),
+        ld_ok(n),
+        n.grew(o),
+        did_one(o, n, act),
+        act is Pump,
+        reported(o, st),
+        all_voiced(o, st),
+        st is None ==> unspoken(n),
+        st is Some ==> st2 is Some && told_report(st, pump_report(o.now_state().v), st2),
+    ensures
+        reported(n, st2),
+{
+    reveal(reported);
+    let m = o.steps.len() as int;
+    if st2 is Some && n.now_state().v.space_gen[2] == 0 {
+        lemma_gen_back(n, m, m + 1);
+        lemma_run_at(o, n, m);
+        lemma_at(n, m);
+        lemma_at_shape(n, m);
+        assert forall|q: Claim| strm(q) && #[trigger] told_once(n, m + 1, q) implies st_took(st2, q) by {
+            if st is None {
+                lemma_told_acked(n, m + 1, q);
+                lemma_unspoken_acks(n, m + 1, q);
+            } else {
+                lemma_told_more(o, n, q);
+                if told_once(o, m, q) {
+                    assert(st_took(st, q));
+                    lemma_got_kept(o.now_state().v, st, st2, q);
+                } else {
+                    let v = o.at(m).v;
+                    let b = v.backlog[0];
+                    assert(b.gen <= v.space_gen[2]) by { reveal(rec_inv); }
+                    if tx_id(q) is Some {
+                        assert(acked_once(o, m, q)) by {
+                            lemma_told_acked(n, m + 1, q);
+                            assert(acked_once(n, m, q)) by {
+                                reveal(acked_once);
+                                let (t, x) = choose|t: int, x: int| 0 <= t < m + 1 && #[trigger] acks_rec(n, t, x) && bears(n.at(t).fl[2][x].frames, q);
+                                assert(acks_rec(n, t, x) && t < m);
+                            }
+                            lemma_acked_back(o, n, q);
+                        }
+                        lemma_acked_voiced(o, m, st, q);
+                    }
+                    reveal(told_to);
+                    let fs = b.records[b.next as int].frames;
+                    assert(fs.take(fs.len() as int) =~= fs);
+                }
+            }
+        }
+    }
 }
 
 /// The streams count as acknowledged what they did.
@@ -237,6 +333,12 @@ pub proof fn lemma_caught_none(r: LdRun, st: Option<Streams>)
     lemma_unspoken_voiced(r, st);
     assert forall|q: Claim| !#[trigger] acked_once(r, r.steps.len() as int, q) by {
         lemma_unspoken_acks(r, r.steps.len() as int, q);
+    }
+    reveal(reported);
+    assert forall|q: Claim| !#[trigger] told_once(r, r.steps.len() as int, q) by {
+        if told_once(r, r.steps.len() as int, q) {
+            lemma_told_acked(r, r.steps.len() as int, q);
+        }
     }
 }
 
@@ -358,6 +460,7 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
     } else {
         lemma_voiced_on(o, n, st, st2);
     }
+    lemma_reported_on(o, n, st, st2);
     if st is Some && n.now_state().v.space_gen[2] == 0 {
         lemma_gen_back(n, i, m);
         assert forall|q: Claim| strm(q) && #[trigger] acked_once(n, m, q) implies due(n.now_state().v, q) || st_took(st2, q) by {
@@ -406,7 +509,7 @@ proof fn lemma_packed_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId
 pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_mute(o, n),
         caught(o, st),
         sent_more(sents(o.steps), sents(n.steps), ps, d, t),
         forall|i: int| 0 <= i < ps.len() ==> st is Some || !((#[trigger] ps[i]).kind is OneRtt),
@@ -419,6 +522,7 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
 {
     lemma_stretch_low(o, n, ps, d, t);
     reveal(ld_dry);
+    reveal(ld_unloaded);
     assert forall|q: Claim| #[trigger] st_all(st2, q) implies st_all(st, q) || exists|t0: int| o.steps.len() <= t0 < n.steps.len() && #[trigger] sent_it(n, t0, q) by {
         if !st_all(st, q) {
             let t0 = lemma_packed_sent(o, n, ps, d, t, q);
@@ -458,7 +562,7 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
 pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_mute(o, n),
         caught(o, st),
         sents(n.steps) == sents(o.steps),
         st is Some ==> st2 is Some && got_on(st, st2),
@@ -523,6 +627,7 @@ pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Stream
         }
         lemma_voiced_on(o, n, st, st2);
     }
+    lemma_reported_pump(o, n, act, st, st2);
     if st is Some && n.now_state().v.space_gen[2] == 0 {
         lemma_run_at(o, n, m);
         lemma_at(n, m);
@@ -609,6 +714,21 @@ pub proof fn lemma_caught_all(r: LdRun, st: Option<Streams>, q: Claim)
 {
     reveal(caught);
     reveal(due);
+}
+
+/// Each frame of the streams whose acknowledgment was reported counts so, though others wait.
+pub proof fn lemma_caught_told(r: LdRun, st: Option<Streams>, q: Claim)
+    requires
+        caught(r, st),
+        st is Some,
+        r.now_state().v.space_gen[2] == 0,
+        strm(q),
+        told_once(r, r.steps.len() as int, q),
+    ensures
+        st_took(st, q),
+{
+    reveal(caught);
+    reveal(reported);
 }
 
 /// What it refuses: an acknowledged packet's STREAM bytes that do not count as acknowledged, and no report on its way.

@@ -40,14 +40,20 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
-//# To protect the connection from failing due to such a spurious
-//# migration, an endpoint MUST revert to using the last validated peer
-//# address when validation of a new peer address fails.
-/// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
-/// once validating that one failed, the last validated. Where it cannot go there, `Act::Path` says where it is.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// The path the connection is on: the address the newest 1-RTT packet that is no probe came from, else the first's. Where it cannot go
+/// there, or has to leave because the client did not show that it is there (§9.3.2), `Act::Path` says where it is.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
     decreases a.len(), 1nat, 0nat, 0nat,
+{
+    on_path(h, a)
+}
+
+/// `current_path`, of the acts alone.
+pub open spec fn on_path(h: Seq<Ev>, a: Seq<Act>) -> Addr
+    decreases a.len(),
 {
     if a.len() == 0 {
         arbitrary()
@@ -58,25 +64,21 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             ) => ev_peer(h[at]),
             Act::Refused { at, .. } if a.len() == 1 => ev_peer(h[at]),
             Act::Path { to } => to,
-            _ => {
-                let x = current_path(h, cfg, l, a.drop_last());
-                if given_up(h, cfg, l, a, x) {
-                    match last_valid(h, cfg, l, a, a.len()) {
-                        Some(y) => y,
-                        None => x,
-                    }
-                } else {
-                    x
-                }
-            },
+            _ => on_path(h, a.drop_last()),
         }
     }
 }
 
-/// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
-/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+/// `Act::Path`: the last packet opened would have the connection on a path that it cannot use (`path_kept`), or the validation of the
+/// path it is on has just failed (`path_back`).
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    path_kept(h, cfg, l, a, to) || path_back(h, a, to)
+}
+
+/// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+pub open spec fn path_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && a.last() is Opened && to != x
@@ -84,30 +86,194 @@ pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: 
     &&& to == was || validated(h, a, to) && unusable(h, cfg, l, a, was)
 }
 
+/// The validation of the path the connection is on has just failed: it goes back to the address validated last, of those that carry a
+/// QUIC packet.
+pub open spec fn path_back(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    may_leave(h, a) && to != on_path(h, a) && back_to(h, a, to)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint that is closing is not required to process any received
+//# frame.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# While in the closing state, an endpoint could receive packets from a
+//# new source address, possibly indicating a connection migration; see
+//# Section 9.  An endpoint in the closing state MUST either discard
+//# packets received from an unvalidated address or limit the cumulative
+//# size of packets it sends to an unvalidated address to three times the
+//# size of packets it receives from that address.
+/// Since some datagram came, the connection only closes: that one, or one after it, may have ended it, and the server need not follow the
+/// client from then on. (Where else the close may go is as ever an address the client used, within `amp_ok`.)
+#[verifier::opaque]
+pub open spec fn shut_since(a: Seq<Act>) -> bool {
+    exists|n: int| 0 <= n < a.len() && quits(a, n) && ((#[trigger] a[n]) is Opened || a[n] is Refused)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// The server waits for an answer from where the connection is, and the client showed that it is at `to`: a connection that ended itself, whose
+/// close waits still (for `amp_ok`, say), may give that validation up and go back to `to`. No act tells of it, since `Act::Lapsed` and `Act::Path`
+/// are of a connection that goes on; and no time is asked, since the timer of a validation is a SHOULD (§8.2.4, quoted at `lapse_ok`).
+#[verifier::opaque]
+pub open spec fn waited_out(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    proven(h, a, to) && exists|i: int, d: Seq<u8>| #[trigger] out_at(h, a, i, d, on_path(h, a))
+}
+
+/// The last act gave up the validation of the address the connection is on, and it has to leave: the address was not validated before, or
+/// was found to carry no QUIC packet (`small_sure`).
+#[verifier::opaque]
+pub open spec fn left_stranded(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    a.len() > 0 && (a.last() matches Act::Lapsed { of } && of.contains(on_path(h, a))) && !usable_at(h, a, on_path(h, a))
+}
+
+/// ... and it may leave: the server need not have taken the address for validated, or found that it carries no QUIC packet (`too_small`).
+#[verifier::opaque]
+pub open spec fn may_leave(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    a.len() > 0 && (a.last() matches Act::Lapsed { of } && of.contains(on_path(h, a))) && !usable_sure(h, a, on_path(h, a))
+}
+
+/// The server may take it that the client is at `x` (`proven`), and that the path there carries a QUIC packet.
+pub open spec fn usable_at(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    proven(h, a, x) && !small_sure(h, a, x)
+}
+
+/// It has to take it so.
+pub open spec fn usable_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    proven_sure(h, a, x) && !too_small(h, a, x)
+}
+
+/// Act `n` validated `to`, and none since another that carries a QUIC packet.
+pub open spec fn back_to(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    exists|n: int| #[trigger] proves_at(h, a, n, to) && usable_at(h, a, to) && forall|m: int, y: Addr|
+        n < m && #[trigger] proves_sure(h, a, m, y) && y != to ==> !usable_sure(h, a, y)
+}
+
+/// The client showed that it is at `x`, and the server took note (`validated` holds of an answer that came too late as well).
+pub open spec fn proven(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] proves_at(h, a, n, x)
+}
+
+/// Act `n` opened a Handshake packet from `x` (RFC 9000 §8.1), or the answer to a challenge that was still out there (§8.2.3).
+pub open spec fn proves_at(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    0 <= n < a.len() && (a[n] matches Act::Opened { at, p, .. } && (p.kind is Handshake && ev_peer(h[at]) == x || exists|i: int, d: Seq<u8>|
+        #[trigger] out_at(h, a.take(n), i, d, x) && p.frames.contains(SpecFrame::PathResponse(d))))
+}
+
+/// The client showed that it is at `x`, and the server had to take note.
+pub open spec fn proven_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] proves_sure(h, a, n, x)
+}
+
+/// Act `n` opened a Handshake packet from `x`, or the answer to a challenge that the server still had to wait for (`sure_answer`), and the
+/// address was not forgotten since.
+pub open spec fn proves_sure(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len()
+    &&& (a[n] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == x) || exists|i: int, d: Seq<u8>| #[trigger] sure_answer(h, a, n, i, d, x)
+    &&& forall|m: int| n < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x })
+}
+
+/// Act `n` opened the answer to the challenge with the data `d` that act `i` sent to `x`, and the server had to wait for it still. (The packet
+/// that brings it may itself take the connection away from `x`: RFC 9000 does not say which of the two is handled first.)
+pub open spec fn sure_answer(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, d: Seq<u8>, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && answered_by(a[n], d) && sure_out(h, a.take(n), i, d, x)
+    &&& !moves_off(h, a, n, x)
+    &&& n + 1 < a.len() && a[n + 1] is Path ==> !moves_off(h, a, n + 1, x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A path validation might be abandoned for other reasons besides
+//# failure.  Primarily, this happens if a connection migration to a new
+//# path is initiated while a path validation on the old path is in
+//# progress.
+/// The challenge that act `i` sent to `x` is out (`out_at`), its data went to no other address, and the connection did not move away from `x`
+/// since: the validation goes on.
+pub open spec fn sure_out(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    out_at(h, a, i, d, x) && !asks_else(h, a, d, x) && forall|m: int| i < m < a.len() ==> !#[trigger] moves_off(h, a, m, x)
+}
+
+/// Act `m` takes the connection from `x` to another address.
+pub open spec fn moves_off(h: Seq<Ev>, a: Seq<Act>, m: int, x: Addr) -> bool {
+    on_path(h, a.take(m)) == x && on_path(h, a.take(m + 1)) != x
+}
+
+/// The challenge with the data `d` that act `i` sent to `x` is out: no answer came, and the server waits for one.
+pub open spec fn out_at(h: Seq<Ev>, a: Seq<Act>, i: int, d: Seq<u8>, x: Addr) -> bool {
+    asks_open(h, a, i, d, x) && forall|m: int| i < m < a.len() ==> !ends_wait(#[trigger] a[m], x)
+}
+
+/// Act `y` ends the wait for what `x` was asked.
+pub open spec fn ends_wait(y: Act, x: Addr) -> bool {
+    y == (Act::Dropped { to: x }) || (y matches Act::Lapsed { of } && of.contains(x))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.  When
+//# setting this timer, implementations are cautioned that the new path
+//# could have a longer round-trip time than the original.  A value of
+//# three times the larger of the current PTO or the PTO for the new path
+//# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+/// A challenge is out to `x`, and three PTOs have gone by since, of the path the connection is on or of the one to `x`, whichever is longer.
+pub open spec fn lapse_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|i: int, d: Seq<u8>| #[trigger] out_at(h, a, i, d, x) && waits_until(h, cfg, l, a, ev_now(h[a[i]->Sent_at]), x) <= time_of(h, a)
+}
+
+/// So of each address of `of`.
+#[verifier::opaque]
+pub open spec fn all_lapse(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, of: ISet<Addr>) -> bool {
+    forall|y: Addr| #[trigger] of.contains(y) ==> lapse_ok(h, cfg, l, a, y)
+}
+
 /// The connection can send nothing of use to `x`.
 pub open spec fn unusable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    no_id_for(h, a, x) || too_small(h, cfg, l, a, x)
+    no_id_for(h, a, x) || too_small(h, a, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
 //# An endpoint that exhausts available connection IDs cannot probe new
 //# paths or initiate migration, nor can it respond to probes or attempts
 //# by its peer to migrate.
-/// No connection ID of the client's is left to send to `x` with: those that could still go there are set aside for other addresses.
+/// No connection ID of the client's is left to send to `x` with: those that the server has for it are set aside for other addresses.
 pub open spec fn no_id_for(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     exists|m: Map<Seq<u8>, Addr>| #[trigger] set_aside(h, a, x, m)
 }
 
-/// Each ID that may be used to send to `x` is kept by `m` for another address the client came from, that has none: no two for one address.
+/// Each ID that the server has for `x` is kept by `m` for another address the client came from, that has none: no two for one address.
 pub open spec fn set_aside(h: Seq<Ev>, a: Seq<Act>, x: Addr, m: Map<Seq<u8>, Addr>) -> bool {
     &&& m.is_injective()
-    &&& forall|c: Seq<u8>| #[trigger] cid_for(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
+    &&& forall|c: Seq<u8>| #[trigger] own_id(h, a, c, x) ==> c.len() > 0 && m.contains_key(c) && m[c] != x && addrs(h, a).contains(m[c])
         && without_id(h, a, m[c])
 }
 
-/// No ID that was used to send to `y` may be used there any more.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// The server has the client's ID `c` for `x`, whatever it made of that MAY: given under one number, which is that of no other ID (§19.15), not
+/// retired, and gone to no other address. Another one that `cid_for` lets go to `x` it need not use there.
+pub open spec fn own_id(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
+    &&& !twice_given(h, a, c) && exists|s: u64| #[trigger] is_num(h, a, s, c) && !we_retired(h, a, s)
+    &&& forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0
+}
+
+/// The client gave `c`, and no other ID, as its number `s`.
+pub open spec fn is_num(h: Seq<Ev>, a: Seq<Act>, s: u64, c: Seq<u8>) -> bool {
+    is_seq(frames_in(h, a), a, s, c) && forall|d: Seq<u8>| #[trigger] is_seq(frames_in(h, a), a, s, d) ==> d == c
+}
+
+/// No ID that was used to send to `y` is one the server has for it still; or `y` shared an ID with another address by that MAY, and may have
+/// had to give it up when the client used IDs of ours that tell the two apart.
 pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
-    forall|n: int, d: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], d, y) ==> !cid_for(h, a, d, y)
+    forall|n: int, d: Seq<u8>| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], d, y) ==> !own_id(h, a, d, y) || shares_id(h, a, y)
+}
+
+/// The client used one ID of ours from `y` and from another address.
+pub open spec fn shares_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
+    exists|z: Addr| z != y && #[trigger] one_id(h, a, y, z)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
@@ -117,9 +283,35 @@ pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
 /// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out.
-/// Not one that carried as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of its size.
-pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    validated(h, a, x) && !carried_full(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
+/// Not one that the server saw carry as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of
+/// its size.
+pub open spec fn too_small(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    validated(h, a, x) && !carried_sure(h, a, x) && exists|n: int| #[trigger] small_at(h, a, n, x)
+}
+
+/// The path to `x` was found to carry no 1200 bytes, and the server had to see it.
+pub open spec fn small_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] small_sure_at(h, a, n, x)
+}
+
+/// Act `n` gave up the wait for the answer to a challenge in 1200 bytes, `x` validated before; none such was answered, and the client did not
+/// show itself at `x` since.
+pub open spec fn small_sure_at(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && (a[n] matches Act::Lapsed { of } && of.contains(x)) && proven_sure(h, a.take(n), x)
+    &&& exists|i: int, d: Seq<u8>| #[trigger] sure_out(h, a.take(n), i, d, x) && full_dgram(h, a[i])
+    &&& !carried_full(h, a, x) && forall|m: int| n < m ==> !#[trigger] proves_at(h, a, m, x)
+}
+
+/// Act `y` sent a datagram of 1200 bytes or more.
+pub open spec fn full_dgram(h: Seq<Ev>, y: Act) -> bool {
+    y matches Act::Sent { at, .. } && ev_data(h[at]).len() >= 1200
+}
+
+/// Datagrams of 1200 bytes went to `x`, and the server had to see it: the handshake was there, or a challenge in one was answered while the
+/// server had to wait for that, and the path was not forgotten since.
+pub open spec fn carried_sure(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] proves_sure(h, a, n, x) && (a[n]->Opened_p.kind is Handshake && ev_peer(h[a[n]->Opened_at]) == x || exists|i: int, d: Seq<u8>| #[trigger]
+        sure_answer(h, a, n, i, d, x) && full_dgram(h, a[i]))
 }
 
 /// Datagrams of 1200 bytes went to `x`: the handshake was there (RFC 9000 §14.1), or a challenge in one was answered, and the path was not
@@ -130,27 +322,10 @@ pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
         && forall|m: int| i < m < a.len() ==> #[trigger] a[m] != (Act::Dropped { to: x })
 }
 
-pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
-    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-}
-
-/// The address validated last by the first `n` acts, of those not given up by the end of `a`.
-pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
-    decreases a.len(), 0nat, n, 1nat,
-{
-    if n == 0 || n > a.len() {
-        None
-    } else if exists|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x) {
-        Some(choose|x: Addr| #[trigger] newly_valid(h, a, n, x) && !given_up(h, cfg, l, a, x))
-    } else {
-        last_valid(h, cfg, l, a, (n - 1) as nat)
-    }
-}
-
-/// Act `n - 1` validated `x`.
-pub open spec fn newly_valid(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
-    validated(h, a.take(n as int), x) && !validated(h, a.take(n - 1), x)
+/// Act `n` gave up the wait for the answer to a challenge in 1200 bytes, `x` validated before.
+pub open spec fn small_at(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && (a[n] matches Act::Lapsed { of } && of.contains(x)) && proven(h, a.take(n), x)
+    &&& exists|i: int, d: Seq<u8>| #[trigger] out_at(h, a.take(n), i, d, x) && ev_data(h[a[i]->Sent_at]).len() >= 1200
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
@@ -174,7 +349,7 @@ pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
 /// with, and the path carries 1200 bytes (RFC 9000 §14.2, quoted at `too_small`).
 pub open spec fn may_fly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
-    room_on(h, cfg, l, a, to) && !mute(h, cfg, l, a) && !too_small(h, cfg, l, a, to)
+    room_on(h, cfg, l, a, to) && !mute(h, cfg, l, a) && !too_small(h, a, to)
 }
 
 /// The window of the path to `to`, the burst limit and the amplification limit all have room for a full datagram.
@@ -356,12 +531,16 @@ pub open spec fn owes_retire(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
 //# An endpoint SHOULD allow for sending and tracking a number of
 //# RETIRE_CONNECTION_ID frames of at least twice the value of the
 //# active_connection_id_limit transport parameter.
-/// That many are on their way, neither acknowledged nor lost: the next may wait, as we SHOULD limit those not acknowledged (§5.1.2).
+/// That many are on their way: the next may wait, as we SHOULD limit those not acknowledged (§5.1.2).
 #[verifier::opaque]
 pub open spec fn retires_out(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
-    told_seqs(frames_in(h, a)).filter(
-        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
-    ).len() >= 2 * cfg.params@.active_connection_id_limit
+    told_seqs(frames_in(h, a)).filter(|q: int| in_air(h, a, SpecFrame::RetireConnectionId(q as u64))).len() >= 2 * cfg.params@.active_connection_id_limit
+}
+
+/// Frame `f` is in a packet of ours neither acknowledged nor lost.
+pub open spec fn in_air(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f == f && !is_acked(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+        && !is_lost(a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -562,7 +741,7 @@ pub open spec fn run_starts(a: Seq<Act>, k: PacketKind, s: Seq<u64>) -> bool {
 #[verifier::opaque]
 pub open spec fn ack_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
     let to = current_path(h, cfg, l, a);
-    &&& !too_small(h, cfg, l, a, to)
+    &&& !too_small(h, a, to)
     &&& validated(h, a, to) || forall|s: Seq<u64>| #[trigger] run_starts(a, k, s) && s.len() <= quic::ack_track::MAX_ACK_RANGES ==> bytes_to(h, a, to)
         + ack_datagram(s.len()) <= 3 * bytes_from(h, cfg, l, h.len(), to)
 }
@@ -582,7 +761,14 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)
+        // the end of the wait for the answer to a challenge (RFC 9000 §8.2.4): the connection may have to leave that path (§9.3.2)
+        ||| lapse_by(h, cfg, l, a, t)
     }
+}
+
+/// A challenge is out, and three times the longest PTO of the connection's paths after it is `t`.
+pub open spec fn lapse_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    exists|i: int, d: Seq<u8>, x: Addr| #[trigger] out_at(h, a, i, d, x) && t == ev_now(h[a[i]->Sent_at]) + longest_ptos(h, cfg, l, a, a.len())
 }
 
 /// Three times the current PTO, the closing and draining periods (RFC 9000 §10.2).
@@ -778,16 +964,26 @@ pub open spec fn cid_for(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
     &&& id_goes(h, a, c, x)
 }
 
-/// Nothing was sent with `c` yet, or something to `x` or to an address the client's own packets join to `x` (§9.5): they came from there and from `x`
-/// with one ID. An empty ID joins nothing (§5.1). Each packet is judged so, thus all addresses that `c` went to are joined, some through others.
+/// Unless `c` is empty (§5.1), it was used to another address only if the client's own packets lead from there to `x` (`same_id`), or if the
+/// client gave the ID twice, so that one use is of the one number and one of the other (`twice_given`).
 pub open spec fn id_goes(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, x: Addr) -> bool {
-    ||| c.len() == 0
-    ||| forall|n: int, y: Addr| 0 <= n < a.len() ==> !#[trigger] sent_with(h, a[n], c, y)
-    ||| exists|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) && (y == x || same_id(h, a, x, y))
+    forall|n: int, y: Addr| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, y) ==> y == x || c.len() == 0 || same_id(h, a, x, y) || twice_given(h, a, c)
+}
+
+/// The client moved from the one address to the other, or back, under one ID of ours at each step: a server that kept its ID at the first step
+/// uses it at the second too, for that is the current one then.
+pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+    exists|s: Seq<Addr>| #[trigger] id_chain(h, a, s) && s[0] == x && s.last() == y
+}
+
+/// Each address of `s` and the next one are `one_id`.
+pub open spec fn id_chain(h: Seq<Ev>, a: Seq<Act>, s: Seq<Addr>) -> bool {
+    &&& s.len() > 0
+    &&& forall|i: int, j: int| 0 <= i && j == i + 1 && j < s.len() ==> one_id(h, a, #[trigger] s[i], #[trigger] s[j])
 }
 
 /// Packets came from `x` and from `y` with the same Destination Connection ID.
-pub open spec fn same_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
+pub open spec fn one_id(h: Seq<Ev>, a: Seq<Act>, x: Addr, y: Addr) -> bool {
     exists|i: int, j: int| #![trigger a[i]->Opened_p, a[j]->Opened_p]
         0 <= i < a.len() && 0 <= j < a.len() && a[i] is Opened && a[j] is Opened && ev_peer(h[a[i]->Opened_at]) == x && ev_peer(
             h[a[j]->Opened_at],
@@ -1240,7 +1436,7 @@ pub open spec fn able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty
         Duty::Reply(_) => !clogged(h, l, a),
         // the window does not hold these back, nor a path too small a close (RFC 9000 §14.2)
         Duty::Close(_) => may_answer(h, cfg, l, a),
-        Duty::Probe(..) => may_answer(h, cfg, l, a) && !too_small(h, cfg, l, a, current_path(h, cfg, l, a)),
+        Duty::Probe(..) => may_answer(h, cfg, l, a) && !too_small(h, a, current_path(h, cfg, l, a)),
         Duty::Stream(id, o) => may_go(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) && !(is_new(h, l, a, id, o) && kept_back(h, cfg, l, a, id)),
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT delay transmission of a

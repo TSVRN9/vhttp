@@ -20,7 +20,6 @@ use crate::home_unit::*;
 use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
-use crate::pathed::*;
 use crate::recs::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -98,6 +97,8 @@ use crate::probed::*;
 use quic::api_spec::ld_late::unfired;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{ld_by, LdCause};
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{lapses, on_road, pathed, road};
 
 verus! {
 
@@ -136,57 +137,6 @@ proof fn lemma_sends_unfired(old: SpecServer, u: Unit, new: SpecServer, c: ConnI
     }
 }
 
-/// The act that says where the connection is neither runs a timeout nor sends.
-proof fn lemma_turned_owed(a: Seq<Act>, i: int, to: Addr, k: PacketKind)
-    requires
-        0 <= i <= a.len(),
-    ensures
-        owes_probe(turned(a, i, to), k) == owes_probe(a, k),
-    decreases a.len(),
-{
-    lemma_turned_last(a, i, to);
-    if i == a.len() {
-        assert(a.push(Act::Path { to }).drop_last() =~= a);
-    } else {
-        let c = turned(a.drop_last(), i, to);
-        lemma_turned_owed(a.drop_last(), i, to, k);
-        assert(c.push(a.last()).drop_last() =~= c);
-    }
-}
-
-/// So the life of an open slot owes the probes that it does without that act, wherever its client is.
-#[verifier::spinoff_prover]
-proof fn lemma_next_owed(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
-    requires
-        unit_at(h, old, u, new, w, w2),
-        w2.who.contains_key(c),
-        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
-    ensures
-        ({
-            let j = w2.who[c];
-            let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
-            let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-            same_owed(
-                woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n)),
-                whole_next(old, u, new, w, w2, fs)[j],
-            )
-        }),
-{
-    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
-    let j = w2.who[c];
-    let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
-    let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
-    let a = woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, o, b, w2.ls[j].acts.skip(n));
-    let i = last_opened(a, b.len() as int);
-    lemma_last_opened(a, b.len() as int);
-    reveal(pathed);
-    assert forall|k: PacketKind| #[trigger] owes_probe(whole_next(old, u, new, w, w2, fs)[j], k) == owes_probe(a, k) by {
-        if i > 0 {
-            lemma_turned_owed(a, i, road(new, c), k);
-        }
-    }
-}
-
 /// A slot that was there.
 #[verifier::spinoff_prover]
 proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -205,7 +155,7 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
     lemma_same_who(h, old, u, new, w, w2, c);
     lemma_unit_before(h, old, u, new, w, w2, c);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_owed(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     lemma_whole_flights(h, w.ls, fs, j);
     let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
     assert(n.steps.take(z) =~= o.steps && n.at(z) == o.now_state()) by {
@@ -221,6 +171,9 @@ proof fn lemma_probe_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
         lemma_no_sends(h, n, z, fs[j], xs, m);
     }
     lemma_probe_woven(h, n, u is Transmit, z, fs[j], xs, m);
+    if on_road(old, new, c) {
+        crate::pathed_probe::lemma_pathed_probes(new.hist, woven(n, m, u is Transmit, z, fs[j], xs), fs[j].len() as int, lapses(old, u, new, c), road(old, c), road(new, c), n.now_state());
+    }
 }
 
 /// A slot that the datagram made.
@@ -242,7 +195,7 @@ proof fn lemma_probe_born(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         assert(!old.slots.dom().contains(c));
     }
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_owed(h, old, u, new, w, w2, fs, c);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(ld_ok(n)) by {
         reveal(starts_at);
     }

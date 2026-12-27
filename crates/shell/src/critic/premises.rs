@@ -4,7 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::assembly::{acts_allowed, errors_answered, given_answered, packets_opened, resets_answered};
+use crate::act_ok::acts_left;
+#[cfg(verus_keep_ghost)]
+use crate::assembly::{errors_answered, given_answered, packets_opened, resets_answered};
 #[cfg(verus_keep_ghost)]
 use crate::critic::alert::act_fine;
 #[cfg(verus_keep_ghost)]
@@ -24,7 +26,7 @@ verus! {
 
 /// The premises of `unproved` that are said of the history and the lives alone.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& acts_allowed(h, cfg, ls)
+    &&& acts_left(h, cfg, ls)
     &&& packets_opened(h, cfg, ls)
     &&& errors_answered(h, cfg, ls)
     &&& resets_answered(h, cfg, ls)
@@ -50,18 +52,19 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+proof fn lemma_acts_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
     ensures
-        acts_allowed(h, cfg, ls),
+        acts_left(h, cfg, ls),
 {
-    reveal(acts_allowed);
-    assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies act_ok(
-        h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]) by {
+    reveal(acts_left);
+    assert forall|j: int, i: int| 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies crate::act_ok::act_fine(h, cfg, ls[j], i) || #[trigger]
+        crate::act_ok::act_left(h, cfg, ls[j], i) by {
         assert(life_fine(h, cfg, ls[j]));
         lemma_act_allowed(h, cfg, ls[j], i);
         reveal(act_fine);
+        reveal(crate::act_ok::act_fine);
     }
 }
 
@@ -99,7 +102,7 @@ pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
         of_history(h, cfg, ls),
 {
     lemma_lives_fine(h, cfg, ls);
-    lemma_acts_allowed(h, cfg, ls);
+    lemma_acts_left(h, cfg, ls);
     lemma_received_met(h, cfg, ls);
 }
 

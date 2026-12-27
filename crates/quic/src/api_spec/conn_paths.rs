@@ -55,10 +55,20 @@ pub open spec fn conn_paths_within(old: SpecConn, new: SpecConn, p: PathId) -> b
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// The connection could go on at path `q` of the table `c`: it has a connection ID of the peer's to send there with, and the path was
-/// not found too small.
+/// The connection could go on at path `q` of the table `c`: it has a connection ID of the peer's to send there with, or the peer chose the
+/// zero-length one, which does for any path; and the path was not found too small.
 pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
-    c.path(q).dcid is Some && !c.path(q).mtu_failed
+    (c.path(q).dcid is Some || sends_empty(c)) && !c.path(q).mtu_failed
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint that selects a zero-length connection ID during the
+//# handshake cannot issue a new connection ID.  A zero-length
+//# Destination Connection ID field is used in all packets sent toward
+//# such an endpoint over any network path.
+/// The peer chose the zero-length connection ID: the active path sends with it.
+pub open spec fn sends_empty(c: crate::path::Paths) -> bool {
+    c.path(c.active_spec()).dcid matches Some(d) && d.len() == 0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
@@ -78,16 +88,27 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# If the recipient has no unused
+//# connection IDs from the peer, it will not be able to send anything on
+//# the new path until the peer provides one; see Section 9.5.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
-/// connection is on `path` now, or could not go there.
-pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>) -> bool {
-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path)
+/// connection is on `path` now, or could not go there: the path was found too small, or has no connection ID, and of the peer's active ones `e`
+/// none is left unused.
+pub open spec fn path_followed(c: crate::path::Paths, e: Seq<crate::cid::PeerEntry>, path: PathId, fs: Seq<SpecFrame>) -> bool {
+    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (c.path(path).mtu_failed || ids_spent(e))
 }
 
-/// The connection is on the same path, and could go to the same ones.
+/// Each of the peer's active connection IDs `e` was given to a path.
+pub open spec fn ids_spent(e: Seq<crate::cid::PeerEntry>) -> bool {
+    forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
+}
+
+/// The connection is on the same path, and could go to the same ones; the others are too small, or not, as they were.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
-    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q) && a.path(q).mtu_failed == b.path(q).mtu_failed
 }
 
 pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
@@ -97,7 +118,8 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
     ensures
         paths_stand(a, z),
 {
-    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
+    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) && a.path(q).mtu_failed == z.path(q).mtu_failed by {
+        assert(reaches(a, q) == reaches(b, q));
         assert(reaches(b, q) == reaches(z, q));
     }
 }
@@ -116,15 +138,29 @@ pub open spec fn conn_paths_fresh(old: SpecConn, new: SpecConn) -> bool {
 //# packets to the new peer address and MUST initiate path validation
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
+/// The handshake's path (RFC 9000 §8.1, §9): the only one until the handshake is complete, then without Handshake keys; and once a Handshake
+/// packet was processed it is validated, and carried 1200 bytes.
+pub open spec fn hs_alone(v: SpecConn) -> bool {
+    &&& !v.live.complete ==> forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> q == v.hs.hs_path
+    &&& v.live.complete ==> !v.live.live_h
+    &&& v.spaces.recv_h.received_pns() == Set::<u64>::empty() || super::path_out::full_tr(super::path_heard::tr(v.paths.paths, v.hs.hs_path))
+}
+
 /// The table after a move from `before`: a challenge to it is owed, and the active path's validation is underway or done.
 pub open spec fn paths_asked(c: crate::path::Paths, before: PathId) -> bool {
     &&& c.has(before) && c.path(before).owed && c.path(before).challenge is Some
     &&& !(c.path(c.active_spec()).state is Unvalidated)
 }
 
-/// A datagram that moved the connection to another path, and left it open, left both paths asked.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9
+//# An endpoint MUST NOT initiate connection migration before
+//# the handshake is confirmed, as defined in Section 4.1.2 of [QUIC-TLS].
+/// A datagram that moved the connection to another path, and left it open, left both paths asked; and none moves it before the handshake is
+/// complete.
 pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
-    old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
+    &&& hs_alone(old) && hs_alone(new)
+    &&& !new.live.complete ==> new.paths.paths.active_spec() == old.paths.paths.active_spec()
+    &&& old.lc.lc.phase_spec() is Open && new.lc.lc.phase_spec() is Open && new.paths.paths.active_spec() != old.paths.paths.active_spec()
         ==> paths_asked(new.paths.paths, old.paths.paths.active_spec())
 }
 
@@ -235,6 +271,8 @@ pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
         &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
         &&& forall|q: PathId| #[trigger] c.paths.paths.ever(q) == (q == p)
         &&& c.paths.paths.amp_trace(p).len() == 0
+        // and it is on it
+        &&& c.paths.paths.active_spec() == p && c.paths.paths.wf()
         // no PATH_CHALLENGE waits
         &&& c.paths.paths.path(p).challenge is None
     }

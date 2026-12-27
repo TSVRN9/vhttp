@@ -629,7 +629,7 @@ pub struct RxPaths {
 
 /// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
 pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
-    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
+    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true, crate::api_spec::path_heard::asked_of(w.a, w.b))
 }
 
 /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.

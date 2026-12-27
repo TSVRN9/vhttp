@@ -705,7 +705,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     } else {
         0
     }) + v_count_ch(p.frames)
-    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames)
+    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, v2.cids.peer_cids.entries(), path, p.frames)
 }
 
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
@@ -811,6 +811,8 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
     &&& packets_from(v0, path, len, ps, n, v, new, err)
     &&& marks_run(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v)
     &&& forall|i: int| n <= i < took.len() ==> #[trigger] took[i] == (i == n && !(new.v_phase_spec() is Open))
+    // RFC 9000 §9.3: only a packet moves the connection to another path, so not the close for one in error
+    &&& n == ps.len() ==> new.paths.paths.active_spec() == v.paths.paths.active_spec()
 }
 
 /// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
@@ -828,7 +830,9 @@ pub open spec fn conn_marked(old: SpecConn, new: SpecConn, path: PathId, len: us
         exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took)
             && err_new(old, new, len, ps, n, err, took)
     } else {
-        forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
+        &&& forall|i: int| 0 <= i < took.len() ==> !#[trigger] took[i]
+        // RFC 9000 §9.3: with no packet, the connection stays on its path
+        &&& new.paths.paths.active_spec() == old.paths.paths.active_spec()
     }
     &&& conn_firsts(old, new, len, ps, err, took)
 }
@@ -967,7 +971,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
         ps.last().kind is OneRtt,
         new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
     ensures
-        path_followed(new.paths.paths, path, ps.last().frames),
+        path_followed(new.paths.paths, new.cids.peer_cids.entries(), path, ps.last().frames),
 {
     reveal(conn_marked);
     let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
@@ -983,6 +987,9 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
     reveal(gate_moves);
     assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
     assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+    assert(rxq_of(new).peer_cids == rxq_of(v).peer_cids) by {
+        reveal(packet_stops);
+    }
 }
 
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
@@ -1079,6 +1086,7 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& gate_kept(old, v0, path, len)
     &&& no_room(v0, path) == no_room(old, path)
     &&& gate_reads(old, v0, path)
+    &&& v0.paths.paths.active_spec() == old.paths.paths.active_spec()
 }
 
 /// What the gate reads beside the records of packet numbers and our connection IDs is as in `v`.
@@ -1165,6 +1173,8 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
         old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+    // §10.2.1: a closing connection owes its close again to the bytes of a datagram on a path it has, and to nothing else.
+    &&& len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new)
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -1205,6 +1215,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
     requires
         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids(),
+        len == 0 || !old.v_has_path(path) ==> conn_owed_kept(old, new),
         if new.v_phase_spec() is Open {
             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
         } else {
@@ -1769,6 +1780,7 @@ impl Connection {
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
         requires
             ps.len() == 0,
+            o.phase_spec() is Open,
             if c.phase_spec() is Open { c == o } else { Connection::err_ended(o, c, path, len, (err->0).1.dcid, err) },
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
@@ -1859,6 +1871,7 @@ impl Connection {
             s.phase_spec() == o.phase_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),
@@ -1896,8 +1909,10 @@ impl Connection {
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
+            s.lc.owed_spec() == o.lc.owed_spec(),
             s.pns_keyed(o),
             s.paths.has(path) == o.paths.has(path),
+            s.paths.active_spec() == o.paths.active_spec(),
             gate_kept(o.view_spec(), s.view_spec(), path, len),
             gate_reads(o.view_spec(), s.view_spec(), path),
             no_room(s.view_spec(), path) == no_room(o.view_spec(), path),

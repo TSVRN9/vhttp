@@ -47,56 +47,54 @@ pub proof fn lemma_may_close_before_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
     assert(!settled(h, cfg, l, a));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
-//# If the recipient permits the migration, it MUST send subsequent
-//# packets to the new peer address and MUST initiate path validation
-//# (Section 8.2) to verify the peer's ownership of the address if
-//# validation is not already underway.
-/// Row mm-close-from-new-path. The packet `p` is the first from the client's new address, no probe, and breaks a rule. The server permits
-/// no migration for it: it closes, and the close goes to `to`, the address it was at. Refused: the acts have the connection at the new address.
-pub proof fn lemma_close_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, n: int, f: int)
-    requires
-        a.len() > 1,
-        a.last() matches Act::Opened { at: b, p, .. } && p.kind is OneRtt && !probing(p.frames) && largest_opened(a, p.kind) == Some(p.pn) && ev_peer(
-            h[b],
-        ) != ev_peer(h[at]),
-        0 <= n < ps.len(),
-        0 <= f < ps[n].frames.len(),
-        ps[n].frames[f] is ConnectionClose,
-    ensures
-        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-{
-    assert(!probing(ps[n].frames));
+/// No beginning of `a` ends the connection.
+#[verifier::opaque]
+spec fn none_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n))
 }
 
-/// The same with an `Act::Path` that says where the connection stayed: it is refused itself, if the server could send to the new address.
-pub proof fn lemma_close_stays_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+proof fn lemma_none_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        a.len() > 1,
-        !unusable(h, cfg, l, a, current_path(h, cfg, l, a)),
+        none_ends(h, cfg, l, a),
+        a.len() > 0,
     ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
+        none_ends(h, cfg, l, a.drop_last()),
+        !ending(h, cfg, l, a),
 {
-    reveal(path_ok);
+    hide(ending);
+    reveal(none_ends);
+    let b = a.drop_last();
+    assert forall|n: int| 0 < n <= b.len() implies !ending(h, cfg, l, #[trigger] b.take(n)) by {
+        assert(b.take(n) =~= a.take(n));
+    }
+    assert(a.take(a.len() as int) =~= a);
 }
 
-/// No beginning of `a` ends the connection: its end has no time.
+/// So its end has no time.
 proof fn lemma_no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        forall|n: int| 0 < n <= a.len() ==> !ending(h, cfg, l, #[trigger] a.take(n)),
+        none_ends(h, cfg, l, a),
     ensures
         end_at(h, cfg, l, a, false) is None,
     decreases a.len(),
 {
-    if a.len() > 0 {
-        let b = a.drop_last();
-        assert forall|n: int| 0 < n <= b.len() implies !ending(h, cfg, l, #[trigger] b.take(n)) by {
-            assert(b.take(n) =~= a.take(n));
-        }
-        lemma_no_end(h, cfg, l, b);
-        assert(a.take(a.len() as int) =~= a);
+    hide(ending);
+    hide(end_at);
+    if a.len() == 0 {
+        lemma_no_end_yet(h, cfg, l, a);
+    } else {
+        lemma_none_ends(h, cfg, l, a);
+        lemma_no_end(h, cfg, l, a.drop_last());
         lemma_no_end_here(h, cfg, l, a);
     }
+}
+
+proof fn lemma_no_end_yet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() == 0,
+    ensures
+        end_at(h, cfg, l, a, false) is None,
+{
 }
 
 proof fn lemma_no_end_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -147,6 +145,9 @@ pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     ensures
         !act_ok(h, cfg, l, a, Act::Gone { at }),
 {
+    assert(none_ends(h, cfg, l, a)) by {
+        reveal(none_ends);
+    }
     lemma_no_end(h, cfg, l, a);
     assert(a.take(a.len() as int) =~= a);
     lemma_not_spent(h, cfg, l, a);
@@ -157,135 +158,38 @@ pub proof fn lemma_silent_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
-/// Row mm-return-given-up. The client left the validated address `x` for `y`, so the server sent `x` a challenge (act `n`, §9.3.3), which nobody was
-/// there to answer; the client came back to `x` (act `m`) and was heard no more once that challenge's time was over. The server stays at `x`.
-/// Refused: the acts have it at `y`, which the client left.
-pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
-    requires
-        0 <= n < m < a.len() - 1,
-        a.last() is Tick,
-        x != y && validated(h, a.take(n), x),
-        // the challenge, and its time
-        challenged(h, a, n, x, false),
-        waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a),
-        // the client came back, and spoke no more after that time
-        a[m] matches Act::Opened { at: b, p, .. } && ev_peer(h[b]) == x && p.kind is OneRtt && !probing(p.frames),
-        current_path(h, cfg, l, a.drop_last()) == x,
-        forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)),
-        last_valid(h, cfg, l, a, a.len()) == Some(y),
-        // what the server sends the client
-        ev_peer(h[at]) == x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
-    ensures
-        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-        !act_ok(h, cfg, l, a, Act::Path { to: x }),
-{
-    lemma_out_of_time(h, cfg, l, a, n, x);
-    lemma_leaves(h, cfg, l, a, x);
-    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
-}
-
-/// A validation that is `out_of_time` failed.
-proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
-    requires
-        out_of_time(h, cfg, l, a, n, x),
-    ensures
-        given_up(h, cfg, l, a, x),
-{
-    assert(challenged(h, a, n, x, false));
-}
-
-/// Where the acts have the connection once validating the address `x` it was at failed.
-proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+/// (Fixed by MM-210; the statement refused this.) The client left the validated address `x` for another, came back, and is silent; the challenge that `x` got meanwhile had
+/// no answer in time. The clock moves nobody: the acts have the connection at `x`, where the server stays.
+pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         a.len() > 0,
-        a.last() is Tick,
+        a.last() is Tick || a.last() is Lapsed,
         current_path(h, cfg, l, a.drop_last()) == x,
-        given_up(h, cfg, l, a, x),
     ensures
-        current_path(h, cfg, l, a) == (match last_valid(h, cfg, l, a, a.len()) {
-            Some(y) => y,
-            None => x,
-        }),
+        current_path(h, cfg, l, a) == x,
 {
-}
-
-/// What is sent to an address that the acts do not have the connection at.
-proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
-    requires
-        ev_peer(h[at]) != current_path(h, cfg, l, a),
-        0 <= k < ps.len() && !probing(ps[k].frames),
-    ensures
-        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-{
-    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
-}
-
-/// An `Act::Path` comes only right after a packet.
-proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    requires
-        a.len() > 0,
-        a.last() is Tick,
-    ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
-{
-    reveal(path_ok);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// Row mm-both-given-up. The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
-/// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`. Refused: `last_valid` passes over every address given
-/// up, there is none, and the acts have the connection at `y`, whose validation failed.
-pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+/// (Fixed by MM-210; the statement refused this.) The client left `x`, the last address validated (act `n`), for `y`, which it never showed that it is at, and is silent: the
+/// validations of both have just failed (`of`). The server goes back to `x`, given up or not, and the statement lets it.
+pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, of: ISet<Addr>)
     requires
-        0 < a.len(),
-        a.last() is Tick,
-        x != y,
-        current_path(h, cfg, l, a.drop_last()) == y,
-        // the one address validated
-        validated(h, a, x),
-        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
-        out_of_time(h, cfg, l, a, n, y),
-        out_of_time(h, cfg, l, a, m, x),
-        // what the server sends the client
-        ev_peer(h[at]) == x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        a.len() > 0,
+        a.last() == (Act::Lapsed { of }),
+        of.contains(x) && of.contains(y),
+        x != y && on_path(h, a) == y,
+        !proven_sure(h, a, y),
+        proves_at(h, a, n, x) && usable_at(h, a, x),
+        forall|m: int, z: Addr| n < m && #[trigger] proves_sure(h, a, m, z) ==> z == x,
     ensures
-        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
-        !act_ok(h, cfg, l, a, Act::Path { to: x }),
+        path_ok(h, cfg, l, a, x),
 {
-    lemma_out_of_time(h, cfg, l, a, m, x);
-    lemma_out_of_time(h, cfg, l, a, n, y);
-    lemma_none_valid(h, cfg, l, a, x, a.len());
-    lemma_leaves(h, cfg, l, a, y);
-    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-    lemma_path_at_tick_rejects(h, cfg, l, a, x);
-}
-
-/// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
-pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
-    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
-}
-
-/// No address was validated but one that is given up.
-proof fn lemma_none_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, n: nat)
-    requires
-        n <= a.len(),
-        given_up(h, cfg, l, a, x),
-        forall|i: nat, z: Addr| i <= a.len() && #[trigger] newly_valid(h, a, i, z) ==> z == x,
-    ensures
-        last_valid(h, cfg, l, a, n) is None,
-    decreases n,
-{
-    if n > 0 {
-        lemma_none_valid(h, cfg, l, a, x, (n - 1) as nat);
-    }
+    reveal(path_ok);
+    reveal(may_leave);
 }
 
 } // verus!

@@ -8,15 +8,76 @@
 // enables it here.
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod act_ok;
 pub mod amps;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod placed;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod whole_heard;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod stand;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_ids;
+pub mod went;
+pub mod one_road;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_known;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_shut;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_from;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod news;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod born_on;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod kept_paths;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod echoes;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod asks;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod goaway_sent;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod aborted;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod one_id;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod credit_open;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod ids_count;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod sent_order;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_first;
 #[cfg(verus_keep_ghost)]
 pub mod blind_gone;
 pub mod blind_recv;
 pub mod blind_early;
-pub mod blind_first;
 pub mod blind_rest;
 pub mod came;
 pub mod challenged;
@@ -71,13 +132,27 @@ pub mod home_cc;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
+pub mod home_fits;
+#[cfg(verus_keep_ghost)]
+pub mod fits_run;
+#[cfg(verus_keep_ghost)]
+pub mod hushed;
+#[cfg(verus_keep_ghost)]
+pub mod stay_sent;
+#[cfg(verus_keep_ghost)]
 pub mod home_fired;
+#[cfg(verus_keep_ghost)]
+pub mod probe_owed;
+#[cfg(verus_keep_ghost)]
+pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
 pub mod home_full;
+#[cfg(verus_keep_ghost)]
+pub mod burst_run;
 #[cfg(verus_keep_ghost)]
 pub mod home_used;
 #[cfg(verus_keep_ghost)]
@@ -91,6 +166,8 @@ pub mod home_unit;
 #[cfg(verus_keep_ghost)]
 pub mod home_rtt;
 #[cfg(verus_keep_ghost)]
+pub mod when_came;
+#[cfg(verus_keep_ghost)]
 pub mod tally;
 #[cfg(verus_keep_ghost)]
 pub mod home_tally;
@@ -101,7 +178,7 @@ pub mod home_probe;
 #[cfg(verus_keep_ghost)]
 pub mod home_road;
 #[cfg(verus_keep_ghost)]
-pub mod home_fits;
+pub mod home_owed;
 #[cfg(verus_keep_ghost)]
 pub mod home_held;
 #[cfg(verus_keep_ghost)]
@@ -160,6 +237,8 @@ pub mod gone_waited;
 pub mod open_until;
 #[cfg(verus_keep_ghost)]
 pub mod slept;
+#[cfg(verus_keep_ghost)]
+pub mod live_run;
 #[cfg(verus_keep_ghost)]
 pub mod live_rx;
 #[cfg(verus_keep_ghost)]
@@ -283,24 +362,12 @@ pub mod parted;
 pub mod early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
-pub mod heeds;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod blind_reads;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod first_read;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod timely;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
-pub mod blind_timely;
-/// Proof only.
-#[cfg(verus_keep_ghost)]
 pub mod asked_from;
 #[cfg(verus_keep_ghost)]
 pub mod echo_from;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod heard_again;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod echo_told;
@@ -326,12 +393,44 @@ pub mod over_why;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod opened_from;
+#[cfg(verus_keep_ghost)]
+pub mod no_id;
+#[cfg(verus_keep_ghost)]
+pub mod stayed;
+#[cfg(verus_keep_ghost)]
+pub mod stayed_run;
+#[cfg(verus_keep_ghost)]
+pub mod until_moved;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod room_told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod excused;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod excused_run;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod heeds;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_reads;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod first_read;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod timely;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod refused_when;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod blind_timely;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod close_said;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
 /// Proof only.
@@ -381,7 +480,46 @@ pub mod draws;
 pub mod recovered;
 pub mod ran;
 pub mod recs;
+#[cfg(verus_keep_ghost)]
+pub mod answered;
+#[cfg(verus_keep_ghost)]
+pub mod lawful;
+#[cfg(verus_keep_ghost)]
+pub mod waited;
+#[cfg(verus_keep_ghost)]
+pub mod waited_run;
+#[cfg(verus_keep_ghost)]
+pub mod lapsed_run;
+#[cfg(verus_keep_ghost)]
+pub mod proved;
+#[cfg(verus_keep_ghost)]
+pub mod proved_fed;
+#[cfg(verus_keep_ghost)]
+pub mod proved_step;
+#[cfg(verus_keep_ghost)]
+pub mod proved_run;
+#[cfg(verus_keep_ghost)]
+pub mod proved_sent;
+#[cfg(verus_keep_ghost)]
+pub mod proved_unit;
+#[cfg(verus_keep_ghost)]
+pub mod went_back;
+#[cfg(verus_keep_ghost)]
+pub mod went_back_run;
+#[cfg(verus_keep_ghost)]
+pub mod path_told;
 pub mod pathed;
+#[cfg(verus_keep_ghost)]
+pub mod pathed_probe;
+#[cfg(verus_keep_ghost)]
+pub mod sent_on;
+#[cfg(verus_keep_ghost)]
+pub mod shut_on;
+#[cfg(verus_keep_ghost)]
+pub mod pathed_burst;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod linked_run;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod roads;

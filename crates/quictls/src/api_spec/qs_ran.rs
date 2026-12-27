@@ -83,7 +83,7 @@ pub open spec fn conn_ran(o: LdRun, c: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall
     c.v_phase_spec() is Open ==> log_ran(o, c.ld, b, a.len(), c.v_now_spec()) && (c.rs is Some && got_new(a, b) ==> renewed(
         c.ld,
         o.steps.len() as int,
-    ))
+    )) && (c.rs is Some && !got_new(a, b) ==> !renewed(c.ld, o.steps.len() as int))
 }
 
 /// Entry `e`, after the log `b`, was the last packet taken: it did the steps of its frames, or of the first few of them, as it may have ended the

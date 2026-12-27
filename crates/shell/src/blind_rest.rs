@@ -481,7 +481,7 @@ proof fn lemma_rest_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
             assert(l.acts[n] == m.acts[i]);
             assert(dgram_closes(h, cfg, l, a, ps));
             assert forall|j: int, x: int| 0 <= j < ps.len() && 0 <= x < ps[j].frames.len() implies (#[trigger] ps[j].frames[x] matches
-                SpecFrame::ConnectionClose { app, error_code, frame_type, .. } ==> frame_type == 0 && close_known(
+                SpecFrame::ConnectionClose { app, error_code, frame_type, reason } ==> frame_type == 0 && reason.len() == 0 && close_known(
                 h, cfg, m, b, ps[j].kind, app, error_code)) by {
                 if let SpecFrame::ConnectionClose { app, error_code, frame_type, .. } = ps[j].frames[x] {
                     lemma_known(h, cfg, l, m, a, b, ps[j].kind, app, error_code);
@@ -874,12 +874,17 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         reveal(same_lives);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_known(h, cfg, #[trigger] ms[j]) && errors_end(h, cfg, ms[j]) && dgrams_sealed(
-        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(h, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
+        h, cfg, ms[j]) && tokens_ok(h, cfg, ms[j]) && ids_drawn_for(h, ms[j]) && goaways_ok(h, ms[j]) && acts_rested(
+        h, ms[j]) && crate::client_reset::acts_reset(h, ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && closes_first(h, cfg, ms[j]) && theirs_last(h, cfg, ms[j]) && resets_last(ms[j]) && gone_known(h, cfg, ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
         assert(closes_known(h, cfg, l) && tokens_ok(h, cfg, l) && goaways_ok(h, l) && acts_rested(h, l) && theirs_last(h, cfg, l) && resets_last(l) && gone_known(h, cfg, l));
         lemma_rest_theirs(h, cfg, l, m);
         lemma_rest_resets(l, m);
         crate::blind_gone::lemma_rest_gone(h, cfg, l, m);
+        assert(life_timed(h, l) && life_timed(h, m));
+        crate::blind_early::lemma_rest_reset(h, cfg, l, m);
+        crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
+        crate::blind_first::lemma_rest_first(h, cfg, l, m);
         lemma_rest_closes(h, cfg, l, m);
         lemma_rest_errors(h, cfg, l, m);
         assert(dgrams_wired(h, cfg, m));

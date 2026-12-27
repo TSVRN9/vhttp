@@ -16,6 +16,7 @@ use crate::gone_told::*;
 use crate::grounds::*;
 use crate::heard::*;
 use crate::heard_step::*;
+use crate::heeds::{lemma_opens_heed, opens_heed};
 use crate::judged::opened_none;
 use crate::key_early::*;
 use crate::lives::*;
@@ -101,7 +102,7 @@ proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int
     lemma_early_life(h, cfg, l, ls[j], a);
 }
 
-/// A closing connection has a reason that `worn_so` tells the AEAD's limits by, and by the acts the RFC lets it close for them.
+/// A closing connection has a reason that `worn_so` tells the AEAD's limits by.
 #[verifier::spinoff_prover]
 proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
@@ -110,10 +111,13 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
     ensures
         ({
             let w = worn_so(h, o, j, turn_end(h, l.acts) as int, l.acts, q.log, q.tls.hs.phase is Complete);
-            &&& reasoned_by(w, q)
-            &&& w ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED)
+            reasoned_by(w, q) && (w ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED))
         }),
 {
+    lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+        reveal(ground);
+    }
     reveal(slot_said);
     let n = turn_end(h, l.acts) as int;
     lemma_pkts_more(h1, h, o, o, j, h1.len() as int, n);
@@ -122,10 +126,6 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
         reveal(why_so);
     }
     if worn_so(h, o, j, n, l.acts, q.log, q.tls.hs.phase is Complete) {
-        lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
-        assert(norm(raw(h, l.acts)) == norm(q.log)) by {
-            reveal(ground);
-        }
         lemma_worn_for(h, cfg, ls, o, j, l.acts, q);
         lemma_spent_may(h, cfg, ls[j], l.acts);
     }
@@ -279,6 +279,47 @@ pub proof fn lemma_none_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// What the run says of a view that a datagram is sent at.
+#[verifier::spinoff_prover]
+proof fn lemma_before_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+    ensures
+        all_led(run[i], led_of(run, units, i).0),
+        logs_ok(run[i], led_of(run, units, i).0),
+        opens_quiet(run[i], led_of(run, units, i).0),
+        opens_heed(h, run[i], led_of(run, units, i).0),
+{
+    hide(server_ok_run);
+    lemma_led_known(h, cfg, run, units, i);
+    lemma_run_led(h, cfg, run, units, i);
+    lemma_opens_quiet(h, cfg, run, units, i);
+    lemma_opens_heed(h, cfg, run, units, i);
+}
+
+/// And of the one after it.
+#[verifier::spinoff_prover]
+proof fn lemma_after_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+    ensures
+        all_led(run[k], led_of(run, units, k).0),
+        crate::shut::lives_shut(run[k], led_of(run, units, k).0),
+        apps_told(run[k], led_of(run, units, k).0),
+        lives_out(run[k], led_of(run, units, k).0),
+{
+    hide(server_ok_run);
+    lemma_led_known(h, cfg, run, units, k);
+    crate::shut::lemma_shut_upto(h, cfg, run, units, k);
+    lemma_apps_upto(h, cfg, run, units, k);
+    lemma_lives_out(h, cfg, run, units, k);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
@@ -292,14 +333,8 @@ proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         none_opened(h, led_of(run, units, i + 1).0.ls),
 {
     hide(server_ok_run);
-    lemma_led_known(h, cfg, run, units, i);
-    lemma_run_led(h, cfg, run, units, i);
-    lemma_led_known(h, cfg, run, units, i + 1);
-    crate::shut::lemma_shut_upto(h, cfg, run, units, i + 1);
-    lemma_apps_upto(h, cfg, run, units, i + 1);
-    lemma_lives_out(h, cfg, run, units, i + 1);
-    lemma_opens_quiet(h, cfg, run, units, i);
-    crate::heeds::lemma_opens_heed(h, cfg, run, units, i);
+    lemma_before_transmit(h, cfg, run, units, i);
+    lemma_after_transmit(h, cfg, run, units, i + 1);
     lemma_none_sent_by(h, cfg, run[i], units[i], run[i + 1], place_of(run, units, i), led_of(run, units, i));
 }
 
@@ -315,7 +350,7 @@ proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
         apps_told(new, led_next(old, u, new, p, r).0),
         lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
-        crate::heeds::opens_heed(h, old, r.0),
+        opens_heed(h, old, r.0),
         none_opened(h, r.0.ls),
     ensures
         none_opened(h, led_next(old, u, new, p, r).0.ls),
@@ -374,13 +409,13 @@ proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(slots_led);
     }
     lemma_life_later(h, cfg, run, units, k, units.len() as int, j);
-    assert(j < ls.len() && ls[j].tp == l.tp && ls[j].odcid == l.odcid) by {
+    assert(j < ls.len() && ls[j].tp == l.tp && ls[j].odcid == l.odcid && life_grows(l, ls[j])) by {
         reveal(lives_are);
     }
     lemma_lives_out(h, cfg, run, units, k);
     assert(out_in(q, ls[j])) by {
         reveal(lives_out);
-        reveal(lives_are);
+        assert(out_in(q, l));
     }
     lemma_began(h, cfg, ls, j);
     crate::attributed::lemma_for_upto(h, cfg, run, units, k, ls);

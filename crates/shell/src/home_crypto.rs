@@ -135,7 +135,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -408,6 +408,43 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_unheld(h, cfg, l, a, r, s.addrs, x);
 }
 
+/// Its Handshake space has keys and a packet number left, and the client was heard on it, so its road is open.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_ready(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        crypto_rests(h, cfg, ls, run, units, k, c, x),
+        under_way(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            Duty::Probe(PacketKind::Handshake, 0),
+        ),
+    ensures
+        road_ok(run[k].slots[c].q.h3s.conn) && on_open_road(run[k].slots[c].q.h3s.conn),
+        run[k].slots[c].q.h3s.conn.paths.paths.active_spec() == 0,
+        quic::api_spec::crypto_log::initial_ended(run[k].slots[c].q.h3s.conn),
+        quic::api_spec::crypto_log::spaces_kept(run[k].slots[c].q.h3s.conn),
+        run[k].slots[c].q.h3s.conn.spaces.recv_h.received_pns() != Set::<u64>::empty(),
+        run[k].slots[c].q.h3s.conn.v_client_scid_spec().len() <= quic::codes::MAX_CID_LEN,
+        run[k].slots[c].q.h3s.conn.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
+        !run[k].slots[c].q.h3s.conn.v_live(PacketKind::OneRtt),
+        run[k].slots[c].q.h3s.conn.v_live(PacketKind::Handshake),
+        !given_up(run[k].slots[c].q.h3s.conn.ld.now_state(), PacketKind::Handshake),
+{
+    hide(server_ok_run);
+    let (w, s) = (led_of(run, units, k).0, run[k].slots[c]);
+    let j = w.who[c];
+    let (l, a, q, r) = (ls[j], whole_of(run, units, k)[j], s.q, s.q.h3s.conn.ld);
+    assert(quic::api_spec::p4d::conf_limit() == AEAD_CONF_LIMIT);
+    lemma_view_early(h, cfg, ls, run, units, k, c, x);
+    lemma_slot_hs(q);
+    lemma_got_road(h, cfg, ls, run, units, k, c, x);
+    lemma_sent_count(h, cfg, run, units, k, c);
+    lemma_hs_number_left(h, w.ls[j].acts, q);
+    lemma_slot_inv(q);
+}
+
 /// Its Handshake space has no CRYPTO data to send.
 #[verifier::spinoff_prover]
 proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
@@ -428,18 +465,29 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 {
     hide(server_ok_run);
     lemma_view_unheld(h, cfg, ls, run, units, k, c, x);
-    let (w, s) = (led_of(run, units, k).0, run[k].slots[c]);
-    let j = w.who[c];
-    let (l, a, q, r) = (ls[j], whole_of(run, units, k)[j], s.q, s.q.h3s.conn.ld);
-    assert(quic::api_spec::p4d::conf_limit() == AEAD_CONF_LIMIT);
-    lemma_view_early(h, cfg, ls, run, units, k, c, x);
-    lemma_slot_hs(q);
-    lemma_got_road(h, cfg, ls, run, units, k, c, x);
-    lemma_sent_count(h, cfg, run, units, k, c);
-    lemma_hs_number_left(h, w.ls[j].acts, q);
-    lemma_slot_inv(q);
+    lemma_hs_ready(h, cfg, ls, run, units, k, c, x);
+    let v = run[k].slots[c].q.h3s.conn;
+    assert(quic::api::conn::conn_inv(v)) by {
+        reveal(crate::dropped::slot_sound);
+    }
     lemma_slot_zero();
-    lemma_hs_crypto_gone(q.h3s.conn);
+    lemma_hs_kept_of(v);
+    lemma_hs_crypto_gone(v);
+}
+
+/// Its loss recovery is the one its logs tell, and has not given the Handshake space up.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_kept_of(v: SpecConn)
+    requires
+        quic::api::conn::conn_inv(v),
+        v.v_phase_spec() is Open,
+        !given_up(v.ld.now_state(), PacketKind::Handshake),
+    ensures
+        quic::conn::conn_ld_ok(v),
+        v.rs == Some(v.ld.now_state().v),
+        v.rs->0.space_gen[1] == 0,
+{
+    reveal(quic::conn::conn_ld_ok);
 }
 
 pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)

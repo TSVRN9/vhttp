@@ -132,7 +132,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -715,6 +715,7 @@ pub proof fn lemma_new_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     reveal(owes_stream);
     reveal(news_quiet);
     reveal(new_fits);
+    reveal(owes_stream);
     assert(new_held(h, cfg, l, a, id));
 }
 

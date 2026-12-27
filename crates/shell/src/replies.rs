@@ -17,7 +17,6 @@ use crate::fair::*;
 use crate::flushed::*;
 use crate::lives::*;
 use crate::master::*;
-use crate::moves::held_up;
 use crate::moves::*;
 use crate::no_reply_lost::{cut_off, lemma_reply_or_ask};
 use crate::owed::*;
@@ -499,8 +498,8 @@ proof fn lemma_tries_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Con
         lemma_ahead_step(a, b, id, m);
         let d = Duty::Reply(id);
         let o = owed_at(t.r, h, cfg, l, d, x);
-        let u = v || held_up(t.r, h, cfg, l, c, id, x);
-        assert(held_up(t.r, h, cfg, l, c, id, x) == (o && blocked(a))) by { reveal(held_up) }
+        let u = v || out_waits(t.r, h, cfg, l, c, id, x);
+        assert(out_waits(t.r, h, cfg, l, c, id, x) == (o && blocked(a))) by { reveal(out_waits) }
         if t.r.ts[x].pumped == Some(c) {
             lemma_step_pumps(t, x, c);
         }
@@ -568,8 +567,6 @@ proof fn lemma_held_on(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
             forall|x: u64| x % 4 == 0 && #[trigger] l.out.contains_key(x) ==> ms[j].out.contains_key(x) && ms[j].out[x] == l.out[x]
         }),
 {
-    hide(server_ok_run);
-    hide(led_of);
     let i = t.at[k];
     assert(server_ok_run(h, cfg, t.run, t.units) && woven_at_ok(t) && over_all(t.r, h)) by { reveal(told_ok) }
     lemma_run_len(h, cfg, t.run, t.units);

@@ -2,7 +2,9 @@
 //! so before it, or is in a frame built since; and a RETIRE_CONNECTION_ID owed is owed still or in a frame.
 use vstd::prelude::*;
 
-use crate::api_spec::conn_marks::{marks_got, marks_out, st_all};
+use crate::api_spec::conn_marks::{marks_got, marks_out, retire_out, st_all};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_rets::ret_claim;
 use crate::streams::tx_id;
 use crate::api_spec::ld_held::{bears, Claim};
 use crate::api_spec::ld_set::packs;
@@ -60,6 +62,7 @@ pub open spec fn framed(fs: Seq<SpecFrame>, q: Claim) -> bool {
 #[verifier::opaque]
 pub open spec fn dues_out(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>) -> bool {
     &&& rets_out(w0.rets(), f0, w1.rets(), f1)
+    &&& w1.p.acked() == w0.p.acked()
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q)
     &&& forall|q: Claim| #[trigger] framed(f0, q) ==> framed(f1, q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
@@ -92,6 +95,7 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
 /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
 pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
+    &&& w1.p.acked() == w0.p.acked()
     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
     &&& got_still(w0, w1)
@@ -159,6 +163,7 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: 
 proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
     requires
         forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
+        w1.p.acked() == w0.p.acked(),
         forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
         forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q),
         got_still(w0, w1),
@@ -515,6 +520,23 @@ pub proof fn lemma_dues_marks(m: Dues, n: Dues, ps: Seq<SpecOutPacket>, o1: spec
     }
     assert forall|q: Claim| #[trigger] g2(q) implies g1(q) by {
         assert(n.got(q));
+    }
+}
+
+/// ... and to the retirements: one that went is in a packet, and none was acknowledged by it.
+pub proof fn lemma_dues_rets(m: Dues, n: Dues, ps: Seq<SpecOutPacket>)
+    requires
+        dues_out(m, Seq::empty(), n, sent_frames(ps)),
+    ensures
+        n.p.acked() == m.p.acked(),
+        forall|s: u64| #[trigger] retire_out(n.p, s) ==> retire_out(m.p, s) || packs(ps, ret_claim(s)),
+        ps.len() == 0 ==> crate::api_spec::conn_marks::peer_marks(m.p, n.p),
+{
+    lemma_dues_marks(m, n, ps, marks_out(m.st, m.l, m.p), marks_got(m.st, m.l, m.p), marks_out(n.st, n.l, n.p), marks_got(n.st, n.l, n.p));
+    reveal(dues_out);
+    assert forall|s: u64| #[trigger] retire_out(n.p, s) implies retire_out(m.p, s) || packs(ps, ret_claim(s)) by {
+        assert(marks_out(n.st, n.l, n.p)(ret_claim(s)));
+        assert(marks_out(m.st, m.l, m.p)(ret_claim(s)) == retire_out(m.p, s));
     }
 }
 

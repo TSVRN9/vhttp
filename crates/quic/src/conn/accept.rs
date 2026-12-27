@@ -88,7 +88,7 @@ impl Connection {
             r matches Some(c) ==> crate::api_spec::conn_held::none_marked(c.view_spec()),
             r matches Some(c) ==> conn_crypt(c.view_spec()),
             r matches Some(c) ==> c.phase_spec() is Open,
-            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.amp_trace(path).len() == 0 && c.paths.path(path).challenge is None && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
+            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.active_spec() == path && c.paths.amp_trace(path).len() == 0 && c.paths.path(path).challenge is None && c.paths.retired_spec() == Map::<PathId, crate::path::SpecPath>::empty(),
             r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.chals(q) == Seq::<(int, Seq<u8>)>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
@@ -252,6 +252,7 @@ impl Connection {
                 c.crx_h.lemma_reads_none();
                 c.crx_1.lemma_reads_none();
                 lemma_ctx_both(c);
+                crate::api_spec::ids_held::lemma_allowed_new(c.local_cids, c.peer_tp);
             }
             lemma_cidq_first(c.cid_updates@, c.local_cids, c.ids, l0@);
             assert(c.wf_cidq());
@@ -360,6 +361,9 @@ impl Connection {
                     crate::api_spec::numbered::lemma_numbered_new(r.view_spec());
                     assert(crate::api_spec::held::hs_logged(r.view_spec())) by { reveal(crate::api_spec::held::hs_logged); }
                     crate::api::recovery::lemma_burst_open(r.rs.view());
+                    assert(r.paths.wf()) by {
+                        reveal(parts::wf_parts);
+                    }
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);
                         if q == path {

@@ -65,6 +65,8 @@ pub(crate) open spec fn wf_parts(
     // N9: the ghost mirror of the CIDs issued; the first is the one our long headers carry.
     &&& local_cids.issued() == issued_g
     &&& ids@.local_scid == issued_g[0]
+    // RFC 9000 §5.1.1: the client holds no more of them than it allows.
+    &&& crate::api_spec::ids_held::ids_allowed(local_cids, peer_tp)
 }
 
 /// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
@@ -210,7 +212,7 @@ pub(crate) open spec fn sizes_ok(out_log: Seq<SpecOutDatagram>, r: RecSpaces) ->
 /// `Validated` is absorbing. RFC 9000 §8.1: a Handshake packet processed (`seen`) validated the address of the handshake's path.
 #[verifier::opaque]
 pub(crate) open spec fn wf_epoch(r: RecSpaces, paths: Paths, seen: bool, hs_path: PathId) -> bool {
-    &&& seen ==> paths.state_spec(hs_path) is Validated
+    &&& seen ==> paths.full_at(hs_path)
     &&& forall|q: PathId| #[trigger] paths.has(q) && r.view().cc.contains_key(path_slot(q))
         ==> r.view().cc[path_slot(q)].epoch <= epoch_cap(q, paths.state_spec(q) is Validated)
 }
@@ -224,9 +226,10 @@ pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths
     &&& forall|i: int| 0 <= i < out_log.len() ==> super::hist::dgram_held(paths, #[trigger] out_log[i])
 }
 
-/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
+/// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer and not the zero-length one, are joined
 /// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
-/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
+/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`), and every one marked used but `but`, which
+/// is about to go to a path, was given to one (`used_held`).
 #[verifier::opaque]
 pub(crate) open spec fn wf_hist(
     paths: Paths,
@@ -235,10 +238,11 @@ pub(crate) open spec fn wf_hist(
     closed: bool,
     hs_path: PathId,
     client_scid: Seq<u8>,
+    but: Option<Seq<u8>>,
 ) -> bool {
     &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
-    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
-    &&& !closed ==> super::hist::hist_open(paths, entries, received)
+    &&& forall|c: Seq<u8>| crate::api_spec::cid_hist::cid_tied(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
+    &&& !closed ==> super::hist::hist_open(paths, entries, received) && super::hist::used_held(paths, entries, but)
 }
 
 /// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).
@@ -258,7 +262,7 @@ pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathI
 //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
 //# more than one destination address.
 /// The active path has a DCID, every DCID is active (§5.1.2 "MUST stop using") and used, and
-/// §9.5: two paths share a DCID only if the peer used the same CID on both (its MAY: the
+/// §9.5: two paths share a DCID that is not the zero-length one (§5.1.1) only if the peer used the same CID on both (its MAY: the
 /// peer used the same CID from a new address, NAT rebinding).
 #[verifier::opaque]
 pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
@@ -266,7 +270,7 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q: PathId| #[trigger]
         paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
     &&& forall|q1: PathId, q2: PathId|
-        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
+        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some && paths.path(q1).dcid->0.len() > 0
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 

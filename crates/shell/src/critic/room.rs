@@ -35,16 +35,6 @@ proof fn lemma_act_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     assert(!spent(h, cfg, l, a));
 }
 
-proof fn lemma_wired_sealed(h: Seq<Ev>, a: Seq<Act>, g: nat)
-    ensures
-        wired(h, a, g) <= sealed(a, PacketKind::OneRtt, g),
-    decreases a.len(),
-{
-    if a.len() > 0 {
-        lemma_wired_sealed(h, a.drop_last(), g);
-    }
-}
-
 pub proof fn lemma_life_room(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
@@ -52,48 +42,30 @@ pub proof fn lemma_life_room(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         room_kept(h, l),
 {
     hide(act_ok);
-    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), at, ps, gens)) by {
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { at, ps, gens } ==> room_for(h, l.acts.take(i), ps, gens)) by {
         if let Act::Sent { at, ps, gens } = l.acts[i] {
             let a = l.acts.take(i);
             assert(act_ok(h, cfg, l, a, l.acts[i]));
             lemma_act_unspent(h, cfg, l, a, at, ps, gens);
-            assert forall|j: int| 0 <= j < ps.len() implies sealed(a, (#[trigger] ps[j]).kind, gens[j]) < conf_limit() && wired(h, a, gens[j]) <= sealed(a, PacketKind::OneRtt, gens[j]) by {
+            assert forall|j: int| 0 <= j < ps.len() implies sealed(a, (#[trigger] ps[j]).kind, gens[j]) < conf_limit() by {
                 lemma_packet_room(h, cfg, l, a, at, ps, gens, j);
-                lemma_wired_sealed(h, a, gens[j]);
             }
         }
     }
 }
 
-/// An Initial or Handshake packet more than its key may seal.
+/// A packet more than its key may seal.
 pub proof fn lemma_worn_key_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { ps, gens, .. } && 0 <= m < ps.len() && !(ps[m].kind is OneRtt) && sealed(ls[j].acts.take(i), ps[m].kind, gens[m]) >= conf_limit(),
+        ls[j].acts[i] matches Act::Sent { ps, gens, .. } && 0 <= m < ps.len() && sealed(ls[j].acts.take(i), ps[m].kind, gens[m]) >= conf_limit(),
     ensures
         !accounts_proved(h, cfg, ls),
 {
     let (at, ps, gens) = (ls[j].acts[i]->Sent_at, ls[j].acts[i]->Sent_ps, ls[j].acts[i]->Sent_gens);
-    assert(!room_for(h, ls[j].acts.take(i), at, ps, gens)) by {
-        assert(!(ps[m].kind is OneRtt));
-    }
-    assert(!room_kept(h, ls[j]));
-}
-
-/// A 1-RTT packet more than its key may seal, all sent.
-pub proof fn lemma_worn_phase_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
-    requires
-        0 <= j < ls.len(),
-        0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Sent { at, ps, gens } && 0 <= m < ps.len() && ps[m].kind is OneRtt && ev_data(h[at]).len() == quic::datagram::packets_len(ps)
-            && wired(h, ls[j].acts.take(i), gens[m]) >= conf_limit(),
-    ensures
-        !accounts_proved(h, cfg, ls),
-{
-    let (at, ps, gens) = (ls[j].acts[i]->Sent_at, ls[j].acts[i]->Sent_ps, ls[j].acts[i]->Sent_gens);
-    assert(!room_for(h, ls[j].acts.take(i), at, ps, gens)) by {
-        assert(ps[m].kind is OneRtt);
+    assert(!room_for(h, ls[j].acts.take(i), ps, gens)) by {
+        assert(sealed(ls[j].acts.take(i), ps[m].kind, gens[m]) >= conf_limit());
     }
     assert(!room_kept(h, ls[j]));
 }
@@ -109,7 +81,7 @@ pub proof fn lemma_no_number_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         !accounts_proved(h, cfg, ls),
 {
     let (at, ps, gens) = (ls[j].acts[i]->Sent_at, ls[j].acts[i]->Sent_ps, ls[j].acts[i]->Sent_gens);
-    assert(!room_for(h, ls[j].acts.take(i), at, ps, gens)) by {
+    assert(!room_for(h, ls[j].acts.take(i), ps, gens)) by {
         assert(ps[m].kind is OneRtt);
     }
     assert(!room_kept(h, ls[j]));

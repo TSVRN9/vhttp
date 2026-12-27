@@ -471,50 +471,75 @@ pub proof fn lemma_hasty_kept_rejects(r: Run)
     lemma_hasty_rejects(r);
     assert(a.last() == act(r, 13) && a[13] == a.last() && a.len() == 14);
     assert(spoke_last(a, 13));
-    assert(a.take(14) =~= a);
-    assert forall|n: int| !#[trigger] lasted_at(h, r.cfg, l, a, n) by {
-        lemma_last_lasts(h, r.cfg, l, a, n);
-    }
-    assert forall|n: int| !#[trigger] waited_at(h, r.cfg, l, a, n) by {
-        lemma_last_waits(h, r.cfg, l, a, n);
-    }
+    lemma_kept_some(h, r.cfg, l, a);
+    lemma_no_wait_done(h, r.cfg, l, a);
 }
 
-/// The wait from act `n` is over neither before a connection's last act, a live one, nor right after it.
-#[verifier::spinoff_prover]
-proof fn lemma_last_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+/// Nothing is left to do only at the end, if the last act is live.
+proof fn lemma_rests_last(a: Seq<Act>, n: int)
     requires
-        a.len() > 0 && live_act(a.last()),
+        a.len() > 0,
+        live_act(a[a.len() - 1]),
+        n <= a.len(),
+        !works_on(a, n),
+    ensures
+        n == a.len(),
+        a.take(n) == a,
+{
+    assert(live_act(a[a.len() - 1]));
+    assert(a.take(a.len() as int) =~= a);
+}
+
+proof fn lemma_none_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+    requires
+        a.len() > 0,
+        live_act(a[a.len() - 1]),
+        kept_for(h, cfg, l, a, false) > 0,
     ensures
         !lasted_at(h, cfg, l, a, n),
 {
     hide(kept_for);
-    assert(a.take(a.len() as int) =~= a);
-    lemma_kept_some(h, cfg, l, a);
-    if 0 <= n < a.len() {
-        assert(live_act(a[a.len() - 1]));
-        assert(works_on(a, n));
+    if lasted_at(h, cfg, l, a, n) {
+        lemma_rests_last(a, n);
     }
 }
 
-/// Nor is its idle or handshake time, when it is not up.
-#[verifier::spinoff_prover]
-proof fn lemma_last_waits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
+proof fn lemma_none_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
     requires
-        a.len() > 0 && live_act(a.last()),
+        a.len() > 0,
+        live_act(a[a.len() - 1]),
         !times_up(h, cfg, l, a),
     ensures
         !waited_at(h, cfg, l, a, n),
 {
     hide(times_up);
-    hide(idle_end);
-    hide(hs_complete);
     if waited_at(h, cfg, l, a, n) {
-        if n < a.len() {
-            assert(live_act(a[a.len() - 1]));
-            assert(works_on(a, n));
-        }
+        lemma_rests_last(a, n);
         lemma_waited_up(h, cfg, l, a);
+    }
+}
+
+/// Acts whose last one is live waited nothing out after it, unless their time is up.
+#[verifier::spinoff_prover]
+proof fn lemma_no_wait_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        live_act(a[a.len() - 1]),
+        !times_up(h, cfg, l, a),
+        kept_for(h, cfg, l, a, false) > 0,
+    ensures
+        forall|n: int| !#[trigger] lasted_at(h, cfg, l, a, n),
+        forall|n: int| !#[trigger] waited_at(h, cfg, l, a, n),
+{
+    hide(kept_for);
+    hide(times_up);
+    hide(lasted_at);
+    hide(waited_at);
+    assert forall|n: int| !#[trigger] lasted_at(h, cfg, l, a, n) by {
+        lemma_none_lasted(h, cfg, l, a, n);
+    }
+    assert forall|n: int| !#[trigger] waited_at(h, cfg, l, a, n) by {
+        lemma_none_waited(h, cfg, l, a, n);
     }
 }
 

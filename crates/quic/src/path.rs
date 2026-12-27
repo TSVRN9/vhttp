@@ -619,6 +619,11 @@ impl Paths {
         self.path(id).state
     }
 
+    /// Path `id` is validated, and carried 1200 bytes (RFC 9000 §8.1, §14.1: the handshake does both).
+    pub open spec fn full_at(&self, id: PathId) -> bool {
+        self.path(id).state is Validated && self.path(id).mtu_ok
+    }
+
     pub closed spec fn active_spec(&self) -> PathId {
         self.active
     }
@@ -1515,6 +1520,21 @@ impl Paths {
         }
     }
 
+    /// A path whose budget is under `n` has no room for `n` by its history (§8.1).
+    pub proof fn lemma_lacks_room(&self, id: PathId, n: nat)
+        requires
+            self.wf(),
+            self.has(id),
+            self.path(id).budget < n <= u64::MAX,
+        ensures
+            crate::amp::lacks_room(self.path(id).amp_trace, n),
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        AmpBudget::lemma_budget_lacks(&self.paths@[i].amp, n);
+    }
+
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
     pub fn on_recv(&mut self, id: PathId, n: u64)
         requires
@@ -1789,6 +1809,7 @@ impl Paths {
         }
         self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now }));
         proof {
+            assert(self.paths@[i as int]@.chals == a.paths@[i as int]@.chals.push((slice, data@)));
             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
             Paths::lemma_set(a, *self, i as int);
             assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
@@ -1813,6 +1834,7 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            old(self).sizing(id) ==> padded,
         ensures
             final(self).wf(),
             r is Some <==> old(self).path(id).owed,
@@ -2410,6 +2432,7 @@ impl Paths {
             final(self).path(id) == (SpecPath {
                 peer_used: Some(d@),
                 peer_dcids: old(self).path(id).peer_dcids.push(d@),
+                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Used(d@)),
                 ..old(self).path(id)
             }),
     {
@@ -2420,9 +2443,10 @@ impl Paths {
         }
         self.paths.at_mut(i).peer_used = Some(exact_copy(d));
         self.paths.at_mut(i).peer_dcids = Ghost(a.path(id).peer_dcids.push(d@));
+        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Used(d@)));
         proof {
             assert(a.path(id).peer_dcids.push(d@).last() == d@);
-            lemma_ran_same(a.paths@[i as int]@, self.paths@[i as int]@);
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Used(d@));
             Paths::lemma_set(a, *self, i as int);
         }
     }
@@ -2446,6 +2470,22 @@ impl Paths {
 
     pub open spec fn mtu_failed_spec(&self, id: PathId) -> bool {
         self.path(id).mtu_failed
+    }
+
+    /// Path `id` is validated, and nothing says yet that it carries 1200 bytes: a challenge there asks for that.
+    pub open spec fn sizing(&self, id: PathId) -> bool {
+        self.path(id).state is Validated && !self.path(id).mtu_ok
+    }
+
+    pub fn is_sizing(&self, id: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == self.sizing(id),
+    {
+        let i = self.find(id);
+        matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_ok
     }
 
     /// Path `id`'s MTU probe expired: it cannot carry 1200 bytes. 3d2's send gate sends only

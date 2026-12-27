@@ -9,7 +9,7 @@
 | owes-lift | `Settle`, `Tls`, `Read`, `Fin` over the lives, at every wait of an open connection whose acts give no reason why it should be over, or that went on or timed out later (`master::rests`, `open_then`; `open_until.rs`) | done, for a client at one address |
 | (none) | MM-178, nothing that sends is owed with no packet number left; MM-179, a 1-RTT timeout waits for the handshake at any clock | done |
 | owes-lift | `Probe` of 1-RTT over the lives (`home_probe.rs`, `home_road.rs`; quic's api_spec/road.rs) | done, for a client at one address |
-| owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok`; `Retire` until `retires_said` |
+| owes-lift | `Done`, `Retire`, `Stop`, `Data`, `StreamData`: sent until acknowledged (`home_retires.rs`, `home_streams.rs`; quic's h3s_credit.rs, streams/told.rs) | done, for a client at one address; the credit duties under `params_ok` |
 | (none) | MM-187, no credit owed for bytes past a stream's end; MM-188, none past 2^62-1 | done, docs/rca/2026-12-25-credit-past-the-end.md |
 | owes-lift | `Control`, `Challenge`, and past the handshake `Crypto` and its `Probe`s (`home_begun.rs`) | done, for a client at one address; left: the second challenge, of 1200 bytes (`owes_wide`, which cl-audit added to the duty; row dq-second-probe) |
 | owes-lift | `Stream`: bytes and ends sent before (`home_sent.rs`; quic's h3s_sent.rs), new bytes (`home_new.rs`, `home_short.rs`; h3s_new.rs) | done, but for the four reasons of row mm-held-up |
@@ -57,6 +57,6 @@ connection whose idle timeout or handshake deadline passed is Closed in its slot
 3. **Of the streams** (`Streams::wf`): what is not pending was told (`told.rs`), and what the client acknowledged the sending part knows.
 4. **Of the glue** (`h3s_held_ok`): what HTTP/3 wrote is in the stream, in the queue, or the stream was reset; what it read and did not
    answer it can still answer, or it asks for nothing, or was reset (`h3s_quits`, `open_fits` in `rx_h3`).
-5. **At rest**: a poll that returned no datagram, with room for a full one by the acts (`home_fits.rs`), leaves nothing pending (`tx_clear`).
+5. **At rest**: a poll that returned no datagram, with room for a full one by the acts (`home_owed.rs`), leaves nothing pending (`tx_clear`).
 
 A new duty needs its line in 1 and one of 2 to 4; 5 is there for all.

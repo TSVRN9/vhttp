@@ -75,6 +75,58 @@ proof fn lemma_tls_takes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, pool
     crate::critic::hello::lemma_two_pools(pool);
 }
 
+/// The first act that hands TLS a message ...
+#[verifier::spinoff_prover]
+proof fn lemma_tls_first(r: Run)
+    requires
+        within(r, 2),
+        tls_good(r),
+        tls(hist(r), r.cfg, life(r), upto(r, 1)) == tls_at(r, 1),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, 2)) == tls_at(r, 2),
+{
+    hide(tls);
+    lemma_upto(r, 1);
+    lemma_draws(r);
+    reveal(tls_good);
+    assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+    lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, 2), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+}
+
+/// ... and the second.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_second(r: Run)
+    requires
+        within(r, 6),
+        tls_good(r),
+        tls(hist(r), r.cfg, life(r), upto(r, 5)) == tls_at(r, 5),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, 6)) == tls_at(r, 6),
+{
+    hide(tls);
+    lemma_upto(r, 5);
+    lemma_draws(r);
+    reveal(tls_good);
+    lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, 6), r.pool2, r.s1, r.e1, r.s2, r.e2);
+}
+
+proof fn lemma_tls_step(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        tls_good(r),
+        m == 1 || m == 5,
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    if m == 1 {
+        lemma_tls_first(r);
+    } else {
+        lemma_tls_second(r);
+    }
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
         within(r, n),
@@ -90,14 +142,7 @@ pub proof fn lemma_tls(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_tls(r, m);
         if m == 1 || m == 5 {
-            lemma_draws(r);
-            reveal(tls_good);
-            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
-            if m == 1 {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
-            } else {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
-            }
+            lemma_tls_step(r, m);
         } else {
             lemma_each(m as int);
             lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
@@ -271,6 +316,35 @@ pub proof fn lemma_unchallenged(r: Run, n: nat)
     }
 }
 
+/// No validation failed, so there is no path to leave.
+pub proof fn lemma_none_stranded(r: Run, n: nat)
+    requires
+        within(r, n),
+    ensures
+        !left_stranded(hist(r), upto(r, n)),
+{
+    if n > 0 {
+        lemma_each(n - 1);
+    }
+    crate::critic::lawful::lemma_not_stranded(hist(r), upto(r, n));
+}
+
+/// So no answer is waited for.
+pub proof fn lemma_none_out(r: Run, n: nat)
+    requires
+        within(r, n),
+    ensures
+        forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] out_at(hist(r), upto(r, n), i, d, x),
+        forall|t: int| !#[trigger] lapse_by(hist(r), r.cfg, life(r), upto(r, n), t),
+{
+    lemma_unchallenged(r, n);
+    assert forall|i: int, d: Seq<u8>, x: Addr| !#[trigger] out_at(hist(r), upto(r, n), i, d, x) by {
+        if out_at(hist(r), upto(r, n), i, d, x) {
+            crate::asked_from::lemma_asks_challenged(hist(r), upto(r, n), i, d, x);
+        }
+    }
+}
+
 pub proof fn lemma_path(r: Run, n: nat)
     requires
         1 <= n,
@@ -284,10 +358,8 @@ pub proof fn lemma_path(r: Run, n: nat)
     lemma_upto(r, m);
     lemma_event(r);
     lemma_each(m as int);
-    lemma_unchallenged(r, n);
     if n > 1 {
         lemma_path(r, m);
-        assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
     }
 }
 

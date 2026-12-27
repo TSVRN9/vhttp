@@ -788,6 +788,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crate::api_spec::qs_credit::few_told(v4),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
         crate::api_spec::qs_gone::gone_told(v4),
+        crate::api_spec::qs_step::road_kept(v4.v_conn_spec()),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
     ensures
@@ -824,7 +825,10 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     super::sends::lemma_pump_sent(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     super::recs::lemma_pump_recs(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     crate::shut::lemma_pump_rest(v1, v2, v3, v4, now, r, ev);
-    super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    if stash_on_path(v0) {
+        super::feds::lemma_pump_feds(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    }
+    super::stamps::lemma_pump_stamps(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     reveal(pump_step);
 }
 
@@ -875,6 +879,7 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         crate::api_spec::tls_broke::unbroken(v4),
         crate::api_spec::qs_credit::few_told(v4),
         crate::api_spec::qs_gone::gone_told(v4),
+        crate::api_spec::qs_step::road_kept(v4.v_conn_spec()),
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v4.v_conn_spec()),
         crate::api_spec::qs_gone::timer_told(v0),
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
@@ -1615,6 +1620,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             crate::api_spec::tls_broke::unbroken(self.view()),
             crate::api_spec::qs_credit::few_told(self.view()),
             crate::api_spec::qs_gone::gone_told(self.view()),
+            crate::api_spec::qs_step::road_kept(self.view().v_conn_spec()),
             quic::conn::conn_ld_ok(self.view().v_conn_spec()),
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
     {

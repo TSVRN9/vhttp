@@ -1560,6 +1560,7 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
         forall|j: u64| #[trigger] s2.is_removed(j) ==> s1.is_removed(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
+        told_same(s0, s1),
         turn_served(s0, s1),
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         peer_limits_kept(s0, s1),

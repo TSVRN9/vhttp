@@ -322,7 +322,9 @@ proof fn lemma_done_found(r: Run, n: nat)
         pkt_of(r.t2, r.from, o_done(r)).counts,
 {
     let xs = packets(r, 12);
-    assert(xs.last() == pkt_of(r.t2, r.from, o_done(r)));
+    let x = pkt_of(r.t2, r.from, o_done(r));
+    assert(xs.last() == x && x.k is OneRtt && x.pn == 0);
+    assert(find_pkt(xs, PacketKind::OneRtt, 0) == Some(x));
     if n == 14 {
         let y = pkt_of(r.t3, r.from, o_resp(r));
         assert(packets(r, 14) == xs.push(y));
@@ -362,12 +364,13 @@ pub proof fn lemma_acked_act(r: Run)
     lemma_done_fate(r);
     lemma_fated_run(r, 12, x);
     assert(a.last() == act(r, 11));
+    crate::critic::get::state::lemma_none_stranded(r, 12);
     lemma_acked_step(hist(r), r.cfg, life(r), a, PacketKind::OneRtt, 0, x);
 }
 
 proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) == Some(y),
         y.counts && outstanding(h, cfg, l, a, y),
         fated(h, cfg, l, a, y) == Some(false),
@@ -379,7 +382,7 @@ proof fn lemma_acked_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 
 pub proof fn lemma_counted_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, y: Pkt)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0 && !(a.last() is Gone) && !left_stranded(h, a),
         find_pkt(pkts(h, a), k, pn) == Some(y),
         uncounted(h, cfg, l, a, y),
     ensures
@@ -405,6 +408,7 @@ pub proof fn lemma_counted_act(r: Run)
     assert(a[12] == act(r, 12));
     assert(is_acked(a, PacketKind::OneRtt, 0));
     assert(a.last() == act(r, 13));
+    crate::critic::get::state::lemma_none_stranded(r, 14);
     lemma_counted_step(hist(r), r.cfg, life(r), a, PacketKind::OneRtt, 0, x);
 }
 

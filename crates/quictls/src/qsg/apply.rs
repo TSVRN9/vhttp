@@ -100,8 +100,11 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.cids.peer_cids == o.cids.peer_cids,
+        c.out_log == o.out_log,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -127,8 +130,11 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.cids.peer_cids == o.cids.peer_cids,
+        c.out_log == o.out_log,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {
@@ -153,8 +159,11 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
         conn_rx_run(o, c, Seq::empty()),
         c.paths.paths == o.paths.paths,
+        c.cids.peer_cids == o.cids.peer_cids,
+        c.out_log == o.out_log,
         v_done_step(c, o),
         c.v_phase_spec() is Open ==> c.now == o.now,
+        quic::conn::conn_owed_kept(o, c),
     ensures
         v_fed_kept(c, o),
 {

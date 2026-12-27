@@ -619,6 +619,7 @@ proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let q = new.slots[c].q.h3s.conn;
     lemma_woven_tick(q.ld, new.slots[c].addrs, b, at);
     crate::pathed::lemma_pathed_still(new.hist, b.push(Act::Tick { at }), b.len() as int, crate::pathed::road(old, c), crate::pathed::road(new, c));
+    crate::pathed::lemma_lapses_none(old, u, new, c);
     reveal(whole_next);
     if !(q.v_phase_spec() is Open) {
         reveal_with_fuel(put_all, 2);
@@ -1154,8 +1155,6 @@ proof fn lemma_view_tps(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs
     ensures
         tps_seen(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q),
 {
-    hide(their_tp);
-    hide(their_mad);
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);
@@ -1185,8 +1184,6 @@ pub proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
     ensures
         s.slots[c].q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
 {
-    hide(their_tp);
-    hide(their_mad);
     let j = w.who[c];
     let (q, l) = (s.slots[c].q, ls[j]);
     assert(0 <= j < w.ls.len() && l.tp == w.ls[j].tp);

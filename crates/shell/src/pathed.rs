@@ -23,6 +23,8 @@ use crate::tally::{picked, tallied};
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]
+use quic::path::timed;
 use quic::api_spec::ld_run::LdRun;
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
@@ -77,16 +79,65 @@ pub open spec fn last_opened(a: Seq<Act>, n: int) -> int
 }
 
 /// `a`, the connection on the path to `to` after its first `i` acts.
-pub open spec fn turned(a: Seq<Act>, i: int, to: Addr) -> Seq<Act> {
-    a.take(i).push(Act::Path { to }) + a.skip(i)
+pub open spec fn turned(a: Seq<Act>, i: int, y: Act) -> Seq<Act> {
+    a.take(i).push(y) + a.skip(i)
+}
+
+/// Acts that say of a path what the connection made of it, and that recovery and the streams know nothing of.
+pub open spec fn is_silent(y: Act) -> bool {
+    y is Path || y is Lapsed
+}
+
+/// The PATH_CHALLENGE sent on path `q` of slot `c` waited for its answer before the unit, and not after it.
+pub open spec fn unwaited(old: SpecServer, new: SpecServer, c: ConnId, q: PathId) -> bool {
+    let (p, r) = (old.slots[c].q.h3s.conn.paths.paths, new.slots[c].q.h3s.conn.paths.paths);
+    old.slots[c].addrs.contains_key(q) && p.has(q) && timed(p.path(q)) && !timed(r.path(q))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// The addresses whose challenge a timer's unit gave up: no packet comes in one, so no answer did. (Of a slot that knows two addresses:
+/// one that knows its first alone asks nothing there, and has no other to go to.)
+pub open spec fn lapses(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> ISet<Addr> {
+    ISet::new(
+        |x: Addr|
+            {
+                &&& u is Timer && old.slots.contains_key(c)
+                &&& exists|p: PathId, q: PathId| #[trigger] old.slots[c].addrs.contains_key(p) && #[trigger] old.slots[c].addrs.contains_key(q)
+                    && old.slots[c].addrs[p] != old.slots[c].addrs[q]
+                &&& exists|q: PathId| #[trigger] unwaited(old, new, c, q) && old.slots[c].addrs[q] == x
+            },
+    )
 }
 
 /// The acts `a` of a connection that was on the path to `from` after the first `n`, and is on that to `to` now: with the act that says so,
-/// if the packets opened since do not.
+/// if the packets opened since do not. The unit gave up the challenges to `of` before it did anything else.
 #[verifier::opaque]
-pub open spec fn pathed(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr) -> Seq<Act> {
+pub open spec fn pathed(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr) -> Seq<Act> {
+    if of != ISet::<Addr>::empty() {
+        lapsed(a, n, of, from, to)
+    } else {
+        followed(h, a, n, from, to)
+    }
+}
+
+/// The wait for the answers from `of` ended after the first `n` acts, and the connection went from `from` to `to`.
+pub open spec fn lapsed(a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr) -> Seq<Act> {
+    let b = turned(a, n, Act::Lapsed { of });
+    if n <= 0 || n > a.len() {
+        a
+    } else if from != to {
+        turned(b, n + 1, Act::Path { to })
+    } else {
+        b
+    }
+}
+
+/// `pathed` of a unit that gave up no challenge.
+#[verifier::opaque]
+pub open spec fn followed(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr) -> Seq<Act> {
     if last_opened(a, n) > 0 && went(h, a, n, from) != to {
-        turned(a, last_opened(a, n), to)
+        turned(a, last_opened(a, n), Act::Path { to })
     } else {
         a
     }
@@ -97,18 +148,19 @@ pub open spec fn pathed(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr) -
 // =====================================================================================================================
 
 /// The last act of `a` is that of `turned`, and the rest is `turned` of the rest.
-pub proof fn lemma_turned_last(a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_last(a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         0 <= i <= a.len(),
     ensures
-        turned(a, i, to).len() == a.len() + 1,
-        i == a.len() ==> turned(a, i, to) == a.push(Act::Path { to }),
-        i < a.len() ==> turned(a, i, to) == turned(a.drop_last(), i, to).push(a.last()),
+        turned(a, i, y).len() == a.len() + 1,
+        i == a.len() ==> turned(a, i, y) == a.push(y),
+        i < a.len() ==> turned(a, i, y) == turned(a.drop_last(), i, y).push(a.last()),
 {
     if i == a.len() {
-        assert(turned(a, i, to) =~= a.push(Act::Path { to }));
+        assert(turned(a, i, y) =~= a.push(y));
     } else {
-        assert(turned(a, i, to) =~= turned(a.drop_last(), i, to).push(a.last()));
+        assert(turned(a, i, y) =~= turned(a.drop_last(), i, y).push(a.last()));
     }
 }
 
@@ -130,51 +182,52 @@ pub proof fn lemma_last_opened(a: Seq<Act>, n: int)
     }
 }
 
-proof fn lemma_turned_strip(a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_strip(a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         0 <= i <= a.len(),
     ensures
-        strip(turned(a, i, to)) == strip(a),
+        strip(turned(a, i, y)) == strip(a),
     decreases a.len(),
 {
-    lemma_turned_last(a, i, to);
+    lemma_turned_last(a, i, y);
     if i == a.len() {
-        assert(a.push(Act::Path { to }).drop_last() =~= a);
+        assert(a.push(y).drop_last() =~= a);
     } else {
-        let b = turned(a.drop_last(), i, to);
-        lemma_turned_strip(a.drop_last(), i, to);
+        let b = turned(a.drop_last(), i, y);
+        lemma_turned_strip(a.drop_last(), i, y);
         assert(b.push(a.last()).drop_last() =~= b);
     }
 }
 
 /// Stripped of what `woven.rs` put in, the life is what it was; and what it did before stays.
-pub proof fn lemma_pathed_strip(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+pub proof fn lemma_followed_strip(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         0 <= n <= a.len(),
     ensures
-        strip(pathed(h, a, n, from, to)) == strip(a),
-        starts(a) ==> starts(pathed(h, a, n, from, to)),
-        a.take(n).is_prefix_of(pathed(h, a, n, from, to)),
+        strip(followed(h, a, n, from, to)) == strip(a),
+        starts(a) ==> starts(followed(h, a, n, from, to)),
+        a.take(n).is_prefix_of(followed(h, a, n, from, to)),
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_last_opened(a, n);
     let i = last_opened(a, n);
     if i > 0 {
-        lemma_turned_strip(a, i, to);
-        assert(turned(a, i, to).take(n) =~= a.take(n));
-        assert(turned(a, i, to)[0] == a[0]);
+        lemma_turned_strip(a, i, Act::Path { to });
+        assert(turned(a, i, Act::Path { to }).take(n) =~= a.take(n));
+        assert(turned(a, i, Act::Path { to })[0] == a[0]);
     }
     assert(a.take(n).take(n) =~= a.take(n));
 }
 
 /// The packets came from `x`, and there the connection stayed.
-pub proof fn lemma_pathed_home(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
+pub proof fn lemma_followed_home(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
     requires
         forall|i: int| 0 <= i < a.len() && n <= i && (#[trigger] a[i]) is Opened ==> ev_peer(h[a[i]->Opened_at]) == x,
     ensures
-        pathed(h, a, n, x, x) == a,
+        followed(h, a, n, x, x) == a,
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_went_home(h, a, n, x);
 }
 
@@ -196,36 +249,37 @@ proof fn lemma_went_home(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
 }
 
 /// Nothing was opened, so nothing moved it.
-pub proof fn lemma_pathed_still(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+pub proof fn lemma_followed_still(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         0 <= n,
         forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
     ensures
-        pathed(h, a, n, from, to) == a,
+        followed(h, a, n, from, to) == a,
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_last_opened(a, n);
 }
 
 /// What recovery decided and counted, and what left in flight.
-proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         0 <= i <= a.len(),
     ensures
-        flights(h, turned(a, i, to)) == flights(h, a),
-        forall|k: PacketKind, pn: u64| #[trigger] decided(turned(a, i, to), k, pn) == decided(a, k, pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_counted(turned(a, i, to), k, pn) == is_counted(a, k, pn),
-        forall|k: PacketKind, pn: u64| #[trigger] is_acked(turned(a, i, to), k, pn) == is_acked(a, k, pn),
+        flights(h, turned(a, i, y)) == flights(h, a),
+        forall|k: PacketKind, pn: u64| #[trigger] decided(turned(a, i, y), k, pn) == decided(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_counted(turned(a, i, y), k, pn) == is_counted(a, k, pn),
+        forall|k: PacketKind, pn: u64| #[trigger] is_acked(turned(a, i, y), k, pn) == is_acked(a, k, pn),
     decreases a.len(),
 {
-    lemma_turned_last(a, i, to);
+    lemma_turned_last(a, i, y);
     if i == a.len() {
-        lemma_one_more(a, Act::Path { to });
-        assert(a.push(Act::Path { to }).drop_last() =~= a);
-        assert(flights(h, a.push(Act::Path { to })) =~= flights(h, a));
+        lemma_one_more(a, y);
+        assert(a.push(y).drop_last() =~= a);
+        assert(flights(h, a.push(y)) =~= flights(h, a));
     } else {
-        let (b, c) = (a.drop_last(), turned(a.drop_last(), i, to));
-        lemma_turned_decided(h, b, i, to);
+        let (b, c) = (a.drop_last(), turned(a.drop_last(), i, y));
+        lemma_turned_decided(h, b, i, y);
         assert(b.push(a.last()) =~= a);
         lemma_one_more(b, a.last());
         lemma_one_more(c, a.last());
@@ -234,19 +288,20 @@ proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_turned_judged(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+pub proof fn lemma_turned_judged(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         0 <= i <= a.len(),
         all_judged(h, a),
     ensures
-        all_judged(h, turned(a, i, to)),
+        all_judged(h, turned(a, i, y)),
     decreases a.len(),
 {
-    lemma_turned_last(a, i, to);
+    lemma_turned_last(a, i, y);
     if i == a.len() {
-        lemma_judged_push(h, a, Act::Path { to });
+        lemma_judged_push(h, a, y);
     } else {
-        let (b, c, x) = (a.drop_last(), turned(a.drop_last(), i, to), a.last());
+        let (b, c, x) = (a.drop_last(), turned(a.drop_last(), i, y), a.last());
         assert(all_judged(h, b) && judged(h, b, x)) by {
             reveal(all_judged);
             assert(a.take(a.len() - 1) =~= b);
@@ -255,114 +310,274 @@ pub proof fn lemma_turned_judged(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
                 assert(b.take(m) =~= a.take(m) && b[m] == a[m]);
             }
         }
-        lemma_turned_judged(h, b, i, to);
-        lemma_turned_decided(h, b, i, to);
+        lemma_turned_judged(h, b, i, y);
+        lemma_turned_decided(h, b, i, y);
         assert(judged(h, c, x));
         lemma_judged_push(h, c, x);
     }
 }
 
 /// The acts agree with loss recovery as they did.
-pub proof fn lemma_pathed_judged(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+pub proof fn lemma_followed_judged(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         all_judged(h, a),
         0 <= n,
     ensures
-        all_judged(h, pathed(g, a, n, from, to)),
-        forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) ==> agrees(pathed(g, a, n, from, to), r, m),
+        all_judged(h, followed(g, a, n, from, to)),
+        forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) ==> agrees(followed(g, a, n, from, to), r, m),
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_last_opened(a, n);
     let i = last_opened(a, n);
     if i > 0 {
-        lemma_turned_judged(h, a, i, to);
-        lemma_turned_decided(h, a, i, to);
-        assert forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) implies agrees(turned(a, i, to), r, m) by {
-            lemma_agrees_as(a, turned(a, i, to), r, m);
+        lemma_turned_judged(h, a, i, Act::Path { to });
+        lemma_turned_decided(h, a, i, Act::Path { to });
+        assert forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) implies agrees(turned(a, i, Act::Path { to }), r, m) by {
+            lemma_agrees_as(a, turned(a, i, Act::Path { to }), r, m);
         }
     }
 }
 
-proof fn lemma_turned_frames(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+proof fn lemma_turned_frames(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         0 < i <= a.len(),
     ensures
-        frames_in(h, turned(a, i, to)) == frames_in(h, a),
-        time_of(h, turned(a, i, to)) == time_of(h, a),
+        frames_in(h, turned(a, i, y)) == frames_in(h, a),
+        time_of(h, turned(a, i, y)) == time_of(h, a),
     decreases a.len(),
 {
-    lemma_turned_last(a, i, to);
+    lemma_turned_last(a, i, y);
     if i == a.len() {
-        assert(a.push(Act::Path { to }).drop_last() =~= a);
-        assert(frames_in(h, a.push(Act::Path { to })) =~= frames_in(h, a));
+        assert(a.push(y).drop_last() =~= a);
+        assert(frames_in(h, a.push(y)) =~= frames_in(h, a));
     } else {
-        let c = turned(a.drop_last(), i, to);
-        lemma_turned_frames(h, a.drop_last(), i, to);
+        let c = turned(a.drop_last(), i, y);
+        lemma_turned_frames(h, a.drop_last(), i, y);
         assert(c.push(a.last()).drop_last() =~= c);
     }
 }
 
 /// Every packet acknowledged was named by an ACK frame that came before.
 #[verifier::spinoff_prover]
-pub proof fn lemma_pathed_named(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+proof fn lemma_turned_named(h: Seq<Ev>, a: Seq<Act>, i: int, y: Act)
     requires
+        is_silent(y),
         all_named(h, a),
-        0 <= n,
+        0 < i <= a.len(),
     ensures
-        all_named(h, pathed(g, a, n, from, to)),
+        all_named(h, turned(a, i, y)),
 {
-    reveal(pathed);
     reveal(all_named);
-    lemma_last_opened(a, n);
-    let i = last_opened(a, n);
-    let b = turned(a, i, to);
-    if i > 0 {
-        assert forall|m: int| 0 <= m < b.len() implies named(h, b.take(m), #[trigger] b[m]) by {
-            if m < i {
-                assert(b.take(m) =~= a.take(m) && b[m] == a[m]);
-            } else if m > i {
-                let c = a.take(m - 1);
-                assert(b[m] == a[m - 1]);
-                assert(b.take(m) =~= turned(c, i, to));
-                lemma_turned_frames(h, c, i, to);
-                assert(named(h, a.take(m - 1), a[m - 1]));
-            }
+    let b = turned(a, i, y);
+    assert forall|m: int| 0 <= m < b.len() implies named(h, b.take(m), #[trigger] b[m]) by {
+        if m < i {
+            assert(b.take(m) =~= a.take(m) && b[m] == a[m]);
+        } else if m > i {
+            let c = a.take(m - 1);
+            assert(b[m] == a[m - 1]);
+            assert(b.take(m) =~= turned(c, i, y));
+            lemma_turned_frames(h, c, i, y);
+            assert(named(h, a.take(m - 1), a[m - 1]));
         }
     }
 }
 
-/// As many PTOs, and as many packets acknowledged.
-pub proof fn lemma_pathed_tallied(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, pto: bool)
+pub proof fn lemma_followed_named(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
+        all_named(h, a),
         0 <= n,
     ensures
-        tallied(pathed(h, a, n, from, to), pto) == tallied(a, pto),
-        pathed(h, a, n, from, to).len() >= a.len(),
+        all_named(h, followed(g, a, n, from, to)),
 {
-    reveal(pathed);
+    reveal(followed);
     lemma_last_opened(a, n);
-    let i = last_opened(a, n);
-    if i > 0 {
-        lemma_turned_tallied(a, i, to, pto);
-        lemma_turned_last(a, i, to);
+    if last_opened(a, n) > 0 {
+        lemma_turned_named(h, a, last_opened(a, n), Act::Path { to });
     }
 }
 
-proof fn lemma_turned_tallied(a: Seq<Act>, i: int, to: Addr, pto: bool)
+/// As many PTOs, and as many packets acknowledged.
+pub proof fn lemma_followed_tallied(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr, pto: bool)
     requires
+        0 <= n,
+    ensures
+        tallied(followed(h, a, n, from, to), pto) == tallied(a, pto),
+        followed(h, a, n, from, to).len() >= a.len(),
+{
+    reveal(followed);
+    lemma_last_opened(a, n);
+    let i = last_opened(a, n);
+    if i > 0 {
+        lemma_turned_tallied(a, i, Act::Path { to }, pto);
+        lemma_turned_last(a, i, Act::Path { to });
+    }
+}
+
+proof fn lemma_turned_tallied(a: Seq<Act>, i: int, y: Act, pto: bool)
+    requires
+        is_silent(y),
         0 <= i <= a.len(),
     ensures
-        tallied(turned(a, i, to), pto) == tallied(a, pto),
+        tallied(turned(a, i, y), pto) == tallied(a, pto),
     decreases a.len(),
 {
-    lemma_turned_last(a, i, to);
+    lemma_turned_last(a, i, y);
     if i == a.len() {
-        assert(a.push(Act::Path { to }).drop_last() =~= a);
+        assert(a.push(y).drop_last() =~= a);
     } else {
-        let c = turned(a.drop_last(), i, to);
-        lemma_turned_tallied(a.drop_last(), i, to, pto);
+        let c = turned(a.drop_last(), i, y);
+        lemma_turned_tallied(a.drop_last(), i, y, pto);
         assert(c.push(a.last()).drop_last() =~= c);
     }
+}
+
+// =====================================================================================================================
+// ... with what a timer gave up
+// =====================================================================================================================
+
+pub proof fn lemma_lapsed_len(a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+    ensures
+        a.len() <= lapsed(a, n, of, from, to).len() <= a.len() + 2,
+        0 <= n <= a.len() ==> lapsed(a, n, of, from, to).take(n) == a.take(n),
+{
+    let (y, z) = (Act::Lapsed { of }, Act::Path { to });
+    if 0 < n <= a.len() {
+        let b = turned(a, n, y);
+        assert(b.take(n) =~= a.take(n));
+        assert(turned(b, n + 1, z).take(n) =~= a.take(n));
+    }
+}
+
+/// Stripped of what `woven.rs` put in, the life is what it was; and what it did before stays.
+pub proof fn lemma_pathed_strip(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+    requires
+        0 <= n <= a.len(),
+    ensures
+        strip(pathed(h, a, n, of, from, to)) == strip(a),
+        starts(a) ==> starts(pathed(h, a, n, of, from, to)),
+        a.take(n).is_prefix_of(pathed(h, a, n, of, from, to)),
+{
+    reveal(pathed);
+    if of == ISet::<Addr>::empty() {
+        lemma_followed_strip(h, a, n, from, to);
+    } else {
+        let g = lapsed(a, n, of, from, to);
+        lemma_lapsed_len(a, n, of, from, to);
+        assert(a.take(n).take(n) =~= a.take(n));
+        if n > 0 {
+            let b = turned(a, n, Act::Lapsed { of });
+            lemma_turned_strip(a, n, Act::Lapsed { of });
+            lemma_turned_strip(b, n + 1, Act::Path { to });
+            assert(g[0] == g.take(n)[0] && a[0] == a.take(n)[0]);
+        }
+    }
+}
+
+/// The acts agree with loss recovery as they did.
+pub proof fn lemma_pathed_judged(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+    requires
+        all_judged(h, a),
+        0 <= n,
+    ensures
+        all_judged(h, pathed(g, a, n, of, from, to)),
+        forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) ==> agrees(pathed(g, a, n, of, from, to), r, m),
+{
+    reveal(pathed);
+    if of == ISet::<Addr>::empty() {
+        lemma_followed_judged(h, g, a, n, from, to);
+    } else if 0 < n <= a.len() {
+        let (y, z) = (Act::Lapsed { of }, Act::Path { to });
+        let b = turned(a, n, y);
+        let c = turned(b, n + 1, z);
+        lemma_turned_judged(h, a, n, y);
+        lemma_turned_decided(h, a, n, y);
+        lemma_turned_judged(h, b, n + 1, z);
+        lemma_turned_decided(h, b, n + 1, z);
+        assert forall|r: LdRun, m: int| #[trigger] agrees(a, r, m) implies agrees(lapsed(a, n, of, from, to), r, m) by {
+            lemma_agrees_as(a, b, r, m);
+            lemma_agrees_as(b, c, r, m);
+        }
+    }
+}
+
+/// Every packet acknowledged was named by an ACK frame that came before.
+pub proof fn lemma_pathed_named(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr)
+    requires
+        all_named(h, a),
+        0 <= n,
+    ensures
+        all_named(h, pathed(g, a, n, of, from, to)),
+{
+    reveal(pathed);
+    if of == ISet::<Addr>::empty() {
+        lemma_followed_named(h, g, a, n, from, to);
+    } else if 0 < n <= a.len() {
+        lemma_turned_named(h, a, n, Act::Lapsed { of });
+        lemma_turned_named(h, turned(a, n, Act::Lapsed { of }), n + 1, Act::Path { to });
+    }
+}
+
+/// As many PTOs, and as many packets acknowledged.
+pub proof fn lemma_pathed_tallied(h: Seq<Ev>, a: Seq<Act>, n: int, of: ISet<Addr>, from: Addr, to: Addr, pto: bool)
+    requires
+        0 <= n,
+    ensures
+        tallied(pathed(h, a, n, of, from, to), pto) == tallied(a, pto),
+        pathed(h, a, n, of, from, to).len() >= a.len(),
+{
+    reveal(pathed);
+    if of == ISet::<Addr>::empty() {
+        lemma_followed_tallied(h, a, n, from, to, pto);
+    } else {
+        lemma_lapsed_len(a, n, of, from, to);
+        if 0 < n <= a.len() {
+            lemma_turned_tallied(a, n, Act::Lapsed { of }, pto);
+            lemma_turned_tallied(turned(a, n, Act::Lapsed { of }), n + 1, Act::Path { to }, pto);
+        }
+    }
+}
+
+/// The packets came from `x`, and there the connection stayed.
+pub proof fn lemma_pathed_home(h: Seq<Ev>, a: Seq<Act>, n: int, x: Addr)
+    requires
+        forall|i: int| 0 <= i < a.len() && n <= i && (#[trigger] a[i]) is Opened ==> ev_peer(h[a[i]->Opened_at]) == x,
+    ensures
+        pathed(h, a, n, ISet::empty(), x, x) == a,
+{
+    reveal(pathed);
+    lemma_followed_home(h, a, n, x);
+}
+
+/// Nothing was opened, so nothing moved it.
+pub proof fn lemma_pathed_still(h: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
+    requires
+        0 <= n,
+        forall|i: int| n <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
+    ensures
+        pathed(h, a, n, ISet::empty(), from, to) == a,
+{
+    reveal(pathed);
+    lemma_followed_still(h, a, n, from, to);
+}
+
+/// A slot whose addresses are all `x` gives up nothing.
+pub proof fn lemma_lapses_home(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Addr)
+    requires
+        forall|q: PathId| #[trigger] old.slots[c].addrs.contains_key(q) ==> old.slots[c].addrs[q] == x,
+    ensures
+        lapses(old, u, new, c) == ISet::<Addr>::empty(),
+{
+    assert(lapses(old, u, new, c) =~= ISet::<Addr>::empty());
+}
+
+pub proof fn lemma_lapses_none(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        !(u is Timer),
+    ensures
+        lapses(old, u, new, c) == ISet::<Addr>::empty(),
+{
+    assert(lapses(old, u, new, c) =~= ISet::<Addr>::empty());
 }
 
 // =====================================================================================================================

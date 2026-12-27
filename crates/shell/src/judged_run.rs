@@ -436,6 +436,7 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     &&& who_kept(w, w2)
     &&& w.owner.submap_of(w2.owner)
     &&& roads_known(old, w) && roads_known(new, w2)
+    &&& crate::slot_paths::slots_on_paths(old)
 }
 
 /// A history that has grown starts where it was.
@@ -737,7 +738,7 @@ proof fn lemma_life_judged(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
             lemma_open_starts(h, old, u, new, w, w2, fs, c);
             lemma_judged_woven(h, q.ld, new.slots[c].addrs, u is Transmit, o, b, xs, new.slots[c].addrs);
             let a = woven(q.ld, new.slots[c].addrs, u is Transmit, o, b, xs);
-            lemma_pathed_judged(h, new.hist, a, b.len() as int, road(old, c), road(new, c));
+            lemma_pathed_judged(h, new.hist, a, b.len() as int, lapses(old, u, new, c), road(old, c), road(new, c));
         }
     }
 }
@@ -764,43 +765,18 @@ pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
-/// Loss recovery's ack-eliciting packet is the statement's.
-proof fn lemma_elic_counts(p: SpecOutPacket)
+/// A packet of one datagram that left in flight is among those it was sent with (split from `lemma_flew_pkt`: 8.6M on one of five seeds).
+#[verifier::spinoff_prover]
+proof fn lemma_flew_in(e: Ev, ps: Seq<SpecOutPacket>, j: int) -> (i: int)
     requires
-        elic(p),
+        0 <= j < flown(e, ps).len(),
+        elic(flown(e, ps)[j].p),
     ensures
-        eliciting(p.frames),
+        0 <= i < ps.len(),
+        ps[i] == flown(e, ps)[j].p,
+        pkt_of(ev_now(e), ev_peer(e), ps[i]).counts,
 {
-}
-
-/// What one more act adds to the packets sent.
-proof fn lemma_pkts_last(h: Seq<Ev>, a: Seq<Act>, i: int)
-    requires
-        a.len() > 0,
-        0 <= i,
-    ensures
-        i < pkts(h, a.drop_last()).len() ==> i < pkts(h, a).len() && pkts(h, a)[i] == pkts(h, a.drop_last())[i],
-        a.last() matches Act::Sent { at, ps, .. } ==> (i < ps.len() ==> {
-            let n = pkts(h, a.drop_last()).len() + i;
-            n < pkts(h, a).len() && pkts(h, a)[n] == pkt_of(ev_now(h[at]), ev_peer(h[at]), ps[i])
-        }),
-{
-    hide(pkt_of);
-}
-
-/// What one more act adds to the packets in flight.
-proof fn lemma_flights_last(h: Seq<Ev>, a: Seq<Act>, m: int)
-    requires
-        a.len() > 0,
-        0 <= m < flights(h, a).len(),
-    ensures
-        m < flights(h, a.drop_last()).len() ==> flights(h, a)[m] == flights(h, a.drop_last())[m],
-        m >= flights(h, a.drop_last()).len() ==> (a.last() matches Act::Sent { ps, .. } && {
-            let k = m - flights(h, a.drop_last()).len();
-            k < flying(ps).len() && flights(h, a)[m].p == flying(ps)[k]
-        }),
-{
-    hide(flying);
+    lemma_flying_in(ps, j)
 }
 
 /// A packet that left in flight is among the packets sent, and with rising numbers it is the one that `find_pkt` finds.
@@ -816,27 +792,22 @@ proof fn lemma_flew_pkt(h: Seq<Ev>, a: Seq<Act>, m: int) -> (n: int)
         pkts(h, a)[n].counts,
     decreases a.len(),
 {
-    // the lists are read by the two lemmas above
-    hide(pkts);
-    hide(flights);
-    hide(flying);
-    hide(elic);
-    hide(eliciting);
     let b = a.drop_last();
-    assert(a.len() > 0) by {
-        reveal_with_fuel(flights, 1);
-    }
-    lemma_flights_last(h, a, m);
-    if m < flights(h, b).len() {
+    let (f, x) = (flights(h, b), pkts(h, b));
+    if m < f.len() {
+        assert(flights(h, a)[m] == f[m]);
         let n = lemma_flew_pkt(h, b, m);
-        lemma_pkts_last(h, a, n);
+        assert(pkts(h, a)[n] == x[n]);
         n
     } else {
-        let ps = a.last()->Sent_ps;
-        let i = lemma_flying_in(ps, m - flights(h, b).len());
-        lemma_pkts_last(h, a, i);
-        lemma_elic_counts(ps[i]);
-        pkts(h, b).len() + i
+        let (e, ps) = (h[a.last()->Sent_at], a.last()->Sent_ps);
+        assert(flights(h, a) == f + flown(e, ps));
+        let i = lemma_flew_in(e, ps, m - f.len());
+        let y = ps.map_values(|p: SpecOutPacket| pkt_of(ev_now(e), ev_peer(e), p));
+        assert(pkts(h, a) == x + y);
+        assert(y[i] == pkt_of(ev_now(e), ev_peer(e), ps[i]));
+        assert((x + y)[x.len() + i] == y[i]);
+        x.len() + i
     }
 }
 
@@ -932,7 +903,7 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
         }
         match l.acts[i] {
             Act::Acked { k, pn } => lemma_flew_found(h, l, i, k, pn),
-            Act::Lost { k, pn } => lemma_flew_found(h, l, i, k, pn),
+            Act::Lost { k, pn, .. } => lemma_flew_found(h, l, i, k, pn),
             _ => {},
         }
     }
@@ -987,6 +958,7 @@ pub proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     crate::taken::lemma_prefix(h, cfg, run, units, i + 1);
     lemma_roads_upto(h, cfg, run, units, i);
     lemma_roads_upto(h, cfg, run, units, i + 1);
+    crate::slot_paths::lemma_slots_on_paths(h, cfg, run, units, i);
     reveal(unit_at);
 }
 

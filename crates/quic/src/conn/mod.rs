@@ -1258,6 +1258,11 @@ impl Connection {
         self.lc.closes_spec()
     }
 
+    /// The next poll owes a CONNECTION_CLOSE (RFC 9000 §10.2.1).
+    pub closed spec fn owes_close(&self) -> bool {
+        self.lc.owed_spec()
+    }
+
     /// A Handshake packet may be sealed: the space is live, and TLS has given its keys. That it has is seen from here by
     /// either thing that needs them: TLS wrote bytes at the level (RFC 9001 §4.1.4), or a Handshake packet was opened, which
     /// alone discards the Initial space (§4.9.1).
@@ -1422,6 +1427,11 @@ impl Connection {
     }
 
     closed spec fn wf_hist(&self) -> bool {
+        self.wf_hist_but(None)
+    }
+
+    /// `wf_hist` as one of the peer's IDs, `but`, is marked used and no path has it yet.
+    closed spec fn wf_hist_but(&self, but: Option<Seq<u8>>) -> bool {
         parts::wf_hist(
             self.paths,
             self.peer_cids.entries(),
@@ -1429,6 +1439,7 @@ impl Connection {
             self.lc.phase_spec() is Closed,
             self.hs_path,
             self.ids@.client_scid,
+            but,
         )
     }
 
@@ -1483,6 +1494,7 @@ impl Connection {
             o.wf_epoch(),
             forall|q: PathId| #[trigger] c.paths.has(q) ==> o.paths.has(q),
             forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
+            o.paths.full_at(o.hs_path) ==> c.paths.full_at(o.hs_path),
             c.rs == o.rs || crate::recovery::spaces::epochs_kept(o.rs.view(), c.rs.view()),
             c.hs_path == o.hs_path,
             c.recv_h.received_pns() == o.recv_h.received_pns(),
@@ -2219,7 +2231,7 @@ impl Connection {
 
     /// RFC 9000 §8.1: once a Handshake packet is processed the handshake's path is validated, and it stays so.
     closed spec fn hs_proved(&self) -> bool {
-        self.recv_h.received_pns() == Set::<u64>::empty() || self.paths.state_spec(self.hs_path) is Validated
+        self.recv_h.received_pns() == Set::<u64>::empty() || self.paths.full_at(self.hs_path)
     }
 
     /// An open or closing connection whose handshake is not complete has its Handshake space, and, open, its Initial space until a
@@ -2484,6 +2496,8 @@ impl Connection {
         &&& r is None ==> new.close_out()
         // §10.2.1: a close counts as sent only in the datagram.
         &&& r is None && old.phase_spec() is Closing ==> new.closes() == old.closes()
+        // ... and a call that sends none owes none anew.
+        &&& r is None ==> new.owed_kept(old)
         // RFC 9000 §13.3: an owed HANDSHAKE_DONE counts as sent only in the datagram.
         &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
         &&& r is None ==> done_kept(old.done_state(), new.done_state())

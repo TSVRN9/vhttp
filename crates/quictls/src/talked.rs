@@ -280,21 +280,30 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
         reveal(pump_feed);
     }
     lemma_quiet_conn(v0.h3s, v2.h3s);
-    assert(h3s_quiet(v2.h3s, v3.h3s)) by {
-        reveal(pump_refeed);
-        lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
-        if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
-            let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-                pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
-            lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
-                s2b.failed_lh);
-            lemma_quiet_conn(s2b.h3s, v3.h3s);
-            lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
-        }
-    }
+    lemma_quiet_refeed(v2, v3, now, r);
     lemma_quiet_settle(v3, v4, Seq::empty(), ev);
     lemma_quiet_trans(v0.h3s, v2.h3s, v3.h3s);
     lemma_quiet_trans(v0.h3s, v3.h3s, v4.h3s);
+}
+
+/// The stash's refeed (split from `lemma_quiet_backlog` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand)
+    requires
+        pump_refeed(v2, v3, now, r),
+    ensures
+        h3s_quiet(v2.h3s, v3.h3s),
+{
+    reveal(pump_refeed);
+    lemma_talked_refl(v2.h3s.emitted, v2.h3s.heard);
+    if !(v3 == (SpecQuicServer { stash: v3.stash, ..v2 })) {
+        let (d, p, s2b, s3) = choose|d: Seq<u8>, p: PathId, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refed(v2, s3, now, r, d, p, s2b) && qs_aead_close(s3, v3, now);
+        lemma_quiet_pipe(v2.h3s, v2.keys, v2.kp, v2.failed_lh, qs_nn(v2), d, p, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh);
+        lemma_quiet_conn(s2b.h3s, v3.h3s);
+        lemma_quiet_trans(v2.h3s, s2b.h3s, v3.h3s);
+    }
 }
 
 /// `said` of one request stream over calls in which the application answered nothing.

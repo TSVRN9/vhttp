@@ -135,7 +135,7 @@ use quic::api_spec::ld_thm::{in_order, lemma_flight};
 use quic::rec_link::store_link;
 
 use crate::acked_run::lemma_step_got;
-use crate::home_fits::*;
+use crate::home_owed::*;
 use quic::sent::RecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_held::*;
@@ -302,16 +302,49 @@ pub proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         crate::home_tally::lemma_hs_told(s.hist, s.cfg.chains, w.ls[j], q.log, a);
         crate::home::lemma_home_valid(h, a, x, x);
         lemma_stays_put(h, cfg, l, a, x);
+        assert(unanswered(h, a)) by {
+            crate::home::lemma_home_since(h, a, x, x);
+            reveal(unanswered);
+        }
         reveal(settled_in);
     }
 }
 
-/// The control stream is written, and the client's one address, validated, is where the connection was all along.
+/// The client answered no challenge.
+#[verifier::opaque]
+pub open spec fn unanswered(h: Seq<Ev>, a: Seq<Act>) -> bool {
+    forall|i: int| 0 <= i < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[i]).f is PathResponse)
+}
+
+/// So there is no second validation to make.
+#[verifier::spinoff_prover]
+proof fn lemma_none_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        unanswered(h, a),
+    ensures
+        !owes_wide(h, cfg, l, a, x),
+{
+    hide(challenge_out);
+    hide(frames_in);
+    reveal(owes_wide);
+    if owes_wide(h, cfg, l, a, x) {
+        let n = choose|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, true);
+        let fs = frames_of(0, x, a[n]->Sent_ps);
+        let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]).f matches SpecFrame::PathChallenge(d) && (times_in(frames_in(h, a), SpecFrame::PathResponse(
+            d,
+        )) > 0));
+        let j = crate::client_reset::lemma_times_in(frames_in(h, a), SpecFrame::PathResponse(fs[i].f->PathChallenge_0));
+        reveal(unanswered);
+        assert(frames_in(h, a)[j].f is PathResponse);
+    }
+}
+
+/// The control stream is written, and the client's one address, validated, is where the connection was all along; it answered no challenge.
 #[verifier::opaque]
 pub open spec fn settled_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& control_begun(l)
     &&& forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] discarded(h, cfg, l, a, k)
-    &&& validated(h, a, current_path(h, cfg, l, a))
+    &&& validated(h, a, current_path(h, cfg, l, a)) && unanswered(h, a)
     &&& forall|m: int, y: Addr| !#[trigger] left_by(h, cfg, l, a, m, y)
 }
 
@@ -342,7 +375,7 @@ proof fn lemma_stays_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 pub proof fn lemma_begun_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a),
-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d),
+        d is Control || d is Challenge || past_handshake(h, cfg, l, a, d),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -492,6 +525,7 @@ proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
     ensures
         !owes_challenge(h, cfg, l, a),
         !owes_left(h, cfg, l, a, x),
+        unanswered(h, a),
 {
     reveal(settled_in);
 }
@@ -500,12 +534,12 @@ proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 proof fn lemma_challenge_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, x: Addr)
     requires
         hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a),
-        !owes_wide(h, cfg, l, a, x),
     ensures
         !debt(h, cfg, l, a, until, Duty::Challenge(x)),
 {
     if hs_complete(h, cfg, l, a) {
         lemma_none_left(h, cfg, l, a, x);
+        lemma_none_wide(h, cfg, l, a, x);
     }
 }
 

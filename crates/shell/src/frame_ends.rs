@@ -218,7 +218,7 @@ pub proof fn lemma_frame_must(cfg: SpecConfig, p: Ends, l: Seq<RxFr>, log: Seq<S
 // ---- over the acts ----
 
 /// The packet of act `n` in the record.
-proof fn lemma_took_at(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int) -> (m: int)
+pub proof fn lemma_took_at(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, n: int) -> (m: int)
     requires
         took(h, a, rx),
         0 <= n < a.len(),
