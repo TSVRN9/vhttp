@@ -126,7 +126,7 @@ pub proof fn lemma_new_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 pub open spec fn rest_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     &&& forall|o: nat| !#[trigger] queue_out(h, a, id, o)
     &&& may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= FLOOR || forall|j: u64| !#[trigger] stuck(h, l, a, j)
-    &&& forall|js: Seq<u64>| !#[trigger] ten_busy(h, l, a, js, id)
+    &&& forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id)
 }
 
 pub proof fn lemma_not_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
@@ -147,13 +147,33 @@ pub proof fn lemma_none_in_flight_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
         new_due(h, cfg, l, a, id, n),
         forall|o: nat| !#[trigger] on_way(h, a, id, o),
         may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) >= FLOOR || forall|j: u64| !#[trigger] stuck(h, l, a, j),
-        forall|js: Seq<u64>| !#[trigger] ten_busy(h, l, a, js, id),
+        forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {
     reveal(kept_back);
     lemma_not_held(h, cfg, l, a, id);
     lemma_new_owed(h, cfg, l, a, id, n, until);
+}
+
+/// Nothing is in flight and no stream is out of the client's credit: however many streams have bytes written, eleven or a thousand, none of them
+/// is a reason for another to wait, and a server that sleeps on one is refused.
+pub proof fn lemma_unsent_answers_excuse_none_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+    requires
+        new_due(h, cfg, l, a, id, n),
+        forall|j: u64| !#[trigger] airborne(h, a, j),
+        forall|j: u64| !#[trigger] unfunded(h, cfg, l, a, j),
+        forall|o: nat| !#[trigger] on_way(h, a, id, o),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert forall|js: Seq<u64>| !#[trigger] ten_busy(h, cfg, l, a, js, id) by {
+        if ten_busy(h, cfg, l, a, js, id) {
+            assert(busy(h, cfg, l, a, js[0]));
+        }
+    }
+    assert(!unfunded(h, cfg, l, a, id));
+    lemma_none_in_flight_rejects(h, cfg, l, a, id, n, until);
 }
 
 /// 2: `FLOOR` new bytes may go, which make no short piece, and the client left no gap in what it acknowledged.
