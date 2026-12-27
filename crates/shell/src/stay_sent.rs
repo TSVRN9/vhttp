@@ -3,7 +3,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::act_ok::stays;
+use crate::until_moved::*;
 use crate::fits_run::all_fits;
 use crate::home::*;
 use crate::home_fits::*;
@@ -21,12 +21,12 @@ pub open spec fn windows_fit(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|x: Addr| #[trigger] one_address(h, l, x) ==> all_fits(h, cfg, l, x, l.acts)
 }
 
-/// Of the datagram `h[at]`, after the acts `a` of a life that stayed: where it goes, and that it may go now, but for a persistent congestion
+/// Of the datagram `h[at]`, after the acts `a` of a life whose client had stayed until then: where it goes, and that it may go now, but for a persistent congestion
 /// not counted.
 #[verifier::opaque]
 pub open spec fn window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
-    stays(h, l) ==> {
+    stays_to(h, l, a.len() as int) ==> {
         &&& to == current_path(h, cfg, l, a)
         &&& weighs_any(h, at, ps) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd && burst(
             h,
@@ -57,7 +57,7 @@ pub proof fn lemma_first_same(l: Life, m: Life)
 #[verifier::spinoff_prover]
 proof fn lemma_goes_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, x: Addr)
     requires
-        one_address(h, l, x),
+        homebody(h, l.acts.take(n), x),
         dgrams_from(h, cfg, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
@@ -71,25 +71,23 @@ proof fn lemma_goes_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, x: Addr)
     }
     reveal(dgram_from);
     let i = choose|i: int| 0 <= i < a.len() && crate::when_came::from_there(h, #[trigger] a[i], ev_peer(h[at]));
-    assert(a[i] == l.acts[i]);
+    assert(home_act(h, a[i], x)) by {
+        reveal(homebody);
+    }
 }
 
 /// ... and says no stream data again whose acknowledgment recovery took in.
 #[verifier::spinoff_prover]
 pub proof fn lemma_stay_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        windows_fit(h, cfg, l),
-        stays(h, l),
+        young_all(h, cfg, l),
+        stays_to(h, l, n),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
     ensures
         crate::hushed::hushed(h, l.acts.take(n), l.acts[n]->Sent_ps),
 {
-    let x = choose|x: Addr| #[trigger] one_address(h, l, x);
-    assert(act_fits(h, cfg, l, x, l.acts.take(n), l.acts[n])) by {
-        reveal(windows_fit);
-        reveal(all_fits);
-    }
+    let x = lemma_young_act(h, cfg, l, n);
     reveal(act_fits);
 }
 
@@ -97,7 +95,7 @@ pub proof fn lemma_stay_hushed(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 pub proof fn lemma_window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_from(h, cfg, l),
-        windows_fit(h, cfg, l),
+        young_all(h, cfg, l),
         l.acts[0] is Opened || l.acts[0] is Refused,
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
@@ -106,21 +104,11 @@ pub proof fn lemma_window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 {
     let a = l.acts.take(n);
     reveal(window_had);
-    if stays(h, l) {
-        let x = choose|x: Addr| #[trigger] one_address(h, l, x);
+    if stays_to(h, l, n) {
+        let x = lemma_young_act(h, cfg, l, n);
         lemma_goes_to(h, cfg, l, n, x);
-        assert(homebody(h, a, x)) by {
-            reveal(homebody);
-            assert forall|i: int| 0 <= i < a.len() implies home_act(h, #[trigger] a[i], x) by {
-                assert(a[i] == l.acts[i]);
-            }
-        }
         assert(a[0] == l.acts[0]);
         lemma_home_path(h, cfg, l, a, x);
-        assert(act_fits(h, cfg, l, x, a, l.acts[n])) by {
-            reveal(windows_fit);
-            reveal(all_fits);
-        }
         reveal(act_fits);
     }
 }

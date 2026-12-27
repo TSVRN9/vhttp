@@ -49,6 +49,7 @@ use crate::lapsed_run::{all_lapsed, lemma_all_lapse, lemma_whole_lapsed, waited_
 use crate::pathed_burst::{act_bursts, all_bursts, bursts_at};
 use crate::sent_on::{all_on, goes_right, probes_only, sent_on, went_on};
 use crate::stay_sent::{window_had, windows_fit};
+use crate::until_moved::{goes_past, lemma_young_act, lemma_young_all, lemma_young_turn, met_now, stays_to, young_all, young_at};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[allow(unused_imports)]
@@ -82,11 +83,6 @@ verus! {
 // What is left
 // =====================================================================================================================
 
-/// The client stays at one address: loss recovery's clauses are proved of such a life (row mm-rec-paths).
-pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
-    exists|x: Addr| #[trigger] one_address(h, l, x)
-}
-
 /// Why stream `id` was reset with `code`.
 pub open spec fn reset_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, code: u64) -> bool {
     let g = frames_in(h, a);
@@ -102,8 +98,8 @@ pub open spec fn reset_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Padding | SpecFrame::Ping | SpecFrame::Crypto { .. } | SpecFrame::Ack(_) | SpecFrame::RetireConnectionId(_) | SpecFrame::HandshakeDone => true,
-        // `hushed`, of a life whose client stays at one address (row mm-rec-paths)
-        SpecFrame::Stream { .. } => stays(h, l) || !told_first(h, a, f),
+        // `hushed`, while the client is at one address (`until_moved`; row mm-rec-paths)
+        SpecFrame::Stream { .. } => stays_to(h, l, a.len() as int) || !told_first(h, a, f),
         // `close_said`
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
@@ -149,7 +145,7 @@ pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
-    if stays(h, l) {
+    if stays_to(h, l, a.len() as int) {
         // mm-persist-all
         weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
     } else {
@@ -188,8 +184,9 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n))
+    // mm-rec-paths: after the client moved, or before it but with no datagram sent in between; mm-quits-settled: a connection that does nothing more
+    // but close
+    is_turning(l.acts[n]) && !goes_past(h, l, n) ==> may_go_on(h, cfg, l, l.acts.take(n))
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -202,7 +199,7 @@ pub open spec fn is_turning(x: Act) -> bool {
 pub open spec fn verdict_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
     let a = l.acts.take(n);
     match l.acts[n] {
-        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => stays(h, l),
+        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => stays_to(h, l, n),
         _ => true,
     }
 }
@@ -218,7 +215,7 @@ pub open spec fn act_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
     &&& order_left(h, cfg, l, n)
     &&& match l.acts[n] {
         Act::Tick { .. } | Act::Opened { .. } | Act::Refused { .. } | Act::Tls { .. } | Act::Read { .. } | Act::Reply { .. } | Act::Reset { .. } => true,
-        // mm-rec-paths: all of it, of a client that does not stay at one address
+        // mm-rec-paths: all of it, after the client left its first address
         Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => verdict_left(h, cfg, l, n) || act_fine(
             h,
             cfg,
@@ -252,7 +249,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& life_timed(h, l) && numbers_rise(h, l) && credit_kept(h, cfg, l) && causes_kept(h, l) && ids_numbered(h, l) && close_last(l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && echoes_kept(h, l) && closes_kept(h, l)
-    &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
+    &&& young_all(h, cfg, l)
     &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l)
@@ -353,7 +350,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     requires
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
-        stays(h, l) && f is Stream ==> !told_first(h, a, f),
+        stays_to(h, l, a.len() as int) && f is Stream ==> !told_first(h, a, f),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -548,7 +545,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         0 <= j < ps.len(),
         packet_had(h, cfg, l, a, now, to, ps, gens, j),
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
-        stays(h, l) ==> crate::hushed::hushed(h, a, ps),
+        stays_to(h, l, a.len() as int) ==> crate::hushed::hushed(h, a, ps),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -557,7 +554,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
     reveal(frames_fine);
     assert forall|i: int| 0 <= i < ps[j].frames.len() implies frame_fine(
         h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, #[trigger] ps[j].frames[i]) by {
-        assert(stays(h, l) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
+        assert(stays_to(h, l, a.len() as int) && ps[j].frames[i] is Stream ==> !told_first(h, a, ps[j].frames[i])) by {
             reveal(crate::hushed::hushed);
         }
         lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
@@ -819,10 +816,10 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     reveal(packets_fine);
     let a = l.acts.take(n);
     let (at, ps, gens) = (l.acts[n]->Sent_at, l.acts[n]->Sent_ps, l.acts[n]->Sent_gens);
-    assert(windows_fit(h, cfg, l)) by {
+    assert(young_all(h, cfg, l)) by {
         reveal(life_had);
     }
-    if stays(h, l) {
+    if stays_to(h, l, n) {
         crate::stay_sent::lemma_stay_hushed(h, cfg, l, n);
     }
     assert forall|j: int| 0 <= j < ps.len() implies packet_fine(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j) by {
@@ -921,7 +918,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         window_fine(h, cfg, l, a, at, ps),
 {
-    hide(stays);
+    hide(stays_to);
     hide(none_kept);
     hide(losses_counted);
     hide(persists_counted);
@@ -1235,21 +1232,22 @@ spec fn ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
 #[verifier::spinoff_prover]
 proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        rulings_kept(h, cfg, l),
-        stays(h, l),
+        young_all(h, cfg, l),
+        stays_to(h, l, n),
         0 <= n < l.acts.len(),
     ensures
-        ruled(h, cfg, l, n),
+        met_now(h, cfg, l, n),
+        !is_turning(l.acts[n]) ==> ruled(h, cfg, l, n),
 {
+    let x = lemma_young_act(h, cfg, l, n);
     reveal(ruled);
-    reveal(rulings_kept);
 }
 
 /// A `Tick`, an `Opened` or a `Sent` finds all that the last packet decided done.
 #[verifier::spinoff_prover]
 proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
-        rulings_kept(h, cfg, l),
+        young_all(h, cfg, l),
         all_back(h, l.acts),
         order_left(h, cfg, l, n),
         0 < n < l.acts.len(),
@@ -1261,9 +1259,8 @@ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     if !(l.acts[n] is Path || l.acts[n] is Gone) {
         lemma_not_stranded(h, l.acts, n);
     }
-    if stays(h, l) && !quits(l.acts, n) {
-        lemma_ruled(h, cfg, l, n);
-        reveal(ruled);
+    if is_turning(l.acts[n]) && goes_past(h, l, n) {
+        lemma_young_turn(h, cfg, l, n);
         reveal(may_go_on);
     }
 }
@@ -1317,7 +1314,7 @@ proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
         verdict_left(h, cfg, l, n),
-        stays(h, l) ==> ruled(h, cfg, l, n),
+        stays_to(h, l, n) ==> ruled(h, cfg, l, n),
         l.acts[n] is Lost,
     ensures
         lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
@@ -1337,7 +1334,7 @@ spec fn count_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketK
 proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        ruled(h, cfg, l, n) && grows_met(h, cfg, l),
+        ruled(h, cfg, l, n) && met_now(h, cfg, l, n),
         l.acts[n] is Counted,
     ensures
         count_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn, l.acts[n]->grow),
@@ -1347,7 +1344,7 @@ proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(ruled);
     }
     assert(l.acts[n]->grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)) by {
-        reveal(grows_met);
+        reveal(met_now);
     }
     lemma_count_let(h, cfg, l, a, k, pn, l.acts[n]->grow);
 }
@@ -1385,7 +1382,7 @@ spec fn probe_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketK
 proof fn lemma_was_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
-        ruled(h, cfg, l, n) && probes_let(h, cfg, l),
+        ruled(h, cfg, l, n) && met_now(h, cfg, l, n),
         l.acts[n] is Pto,
     ensures
         probe_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k),
@@ -1394,7 +1391,7 @@ proof fn lemma_was_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(ruled);
     }
     assert(probe_let(h, cfg, l, l.acts.take(n))) by {
-        reveal(probes_let);
+        reveal(met_now);
     }
     lemma_due_let(h, cfg, l, l.acts.take(n), l.acts[n]->Pto_k);
 }
@@ -1452,7 +1449,7 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone) && !left_stranded(h, l.acts.take(n)),
         verdict_left(h, cfg, l, n),
-        stays(h, l) ==> ruled(h, cfg, l, n) && probes_let(h, cfg, l) && grows_met(h, cfg, l),
+        stays_to(h, l, n) ==> ruled(h, cfg, l, n) && met_now(h, cfg, l, n),
         l.acts[n] is Acked || l.acts[n] is Lost || l.acts[n] is Counted || l.acts[n] is Pto || l.acts[n] is Persist,
     ensures
         act_fine(h, cfg, l, n),
@@ -1515,7 +1512,7 @@ proof fn lemma_window_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         window_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at as int, l.acts[n]->Sent_ps),
 {
-    assert(dgrams_from(h, cfg, l) && windows_fit(h, cfg, l) && (l.acts[0] is Opened || l.acts[0] is Refused)) by {
+    assert(dgrams_from(h, cfg, l) && young_all(h, cfg, l) && (l.acts[0] is Opened || l.acts[0] is Refused)) by {
         reveal(life_had);
     }
     crate::stay_sent::lemma_window_had(h, cfg, l, n);
@@ -1593,7 +1590,7 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
+    assert(young_all(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1628,7 +1625,7 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
+    assert(young_all(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1637,7 +1634,7 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         reveal(ends_there);
     }
     if !act_fine(h, cfg, l, n) {
-        if stays(h, l) {
+        if stays_to(h, l, n) {
             lemma_ruled(h, cfg, l, n);
         }
         reveal(life_had);
@@ -1656,7 +1653,7 @@ proof fn lemma_lapsed_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
+    assert(young_all(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1705,7 +1702,7 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
+    assert(young_all(h, cfg, l) && all_lapsed(h, l.acts) && all_back(h, l.acts)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1951,6 +1948,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_whole_lapsed(h, cfg, y.run, y.units, y.ls, j);
     lemma_whole_back(h, cfg, y.run, y.units, y.ls, j);
     lemma_whole_stayed(h, cfg, y.run, y.units, y.ls, j);
+    lemma_young_all(h, cfg, m);
     reveal(life_had);
 }
 

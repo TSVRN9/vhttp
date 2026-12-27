@@ -1152,6 +1152,9 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies rests(h, cfg, ms[j]) by {
         lemma_rests_end(h, cfg, run, units, ls, j, x);
     }
+    assert forall|j: int| 0 <= j < ms.len() implies crate::until_moved::before_moved(h, cfg, #[trigger] ms[j]) by {
+        crate::until_moved::lemma_before_moved(h, cfg, run, units, ls, j);
+    }
 }
 
 } // verus!

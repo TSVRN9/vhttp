@@ -53,6 +53,173 @@ pub open spec fn before_moved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|x: Addr, m: int| #[trigger] home_until(h, l, x, m) ==> young_had(h, cfg, l, x, l.acts.take(m))
 }
 
+/// The client was at `x` alone until the first `m` acts were done: it stayed there (`one_address`), or it moved later (`home_until`).
+#[verifier::opaque]
+pub open spec fn young_at(h: Seq<Ev>, l: Life, x: Addr, m: int) -> bool {
+    home_until(h, l, x, m) || m == l.acts.len() && one_address(h, l, x)
+}
+
+/// Act `n` of `l` was done while the client was at one address: loss recovery's clauses are proved of it (of the others: carryover mm-rec-paths).
+pub open spec fn stays_to(h: Seq<Ev>, l: Life, n: int) -> bool {
+    exists|x: Addr, m: int| n < m && #[trigger] young_at(h, l, x, m)
+}
+
+/// ... and after it the connection did more than close.
+pub open spec fn goes_past(h: Seq<Ev>, l: Life, n: int) -> bool {
+    exists|x: Addr, m: int| n < m && #[trigger] young_at(h, l, x, m) && !quits(l.acts.take(m), n)
+}
+
+/// What is proved, of every act done while the client was at one address.
+#[verifier::opaque]
+pub open spec fn young_all(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|x: Addr, m: int| #[trigger] young_at(h, l, x, m) ==> young_had(h, cfg, l, x, l.acts.take(m))
+}
+
+/// What `probes_let` and `grows_met` say of act `n`.
+#[verifier::opaque]
+pub open spec fn met_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    &&& l.acts[n] is Pto ==> probe_let(h, cfg, l, l.acts.take(n))
+    &&& l.acts[n] matches Act::Counted { k, pn, grow } ==> grow ==> is_acked(l.acts.take(n), k, pn) && window_met(h, cfg, l, l.acts.take(n), k, pn)
+}
+
+/// The clauses of a client that stayed at one address, in one.
+#[verifier::spinoff_prover]
+pub proof fn lemma_young_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
+    requires
+        one_address(h, l, x),
+        rulings_kept(h, cfg, l),
+        probes_let(h, cfg, l),
+        grows_met(h, cfg, l),
+        all_fits(h, cfg, l, x, l.acts),
+    ensures
+        young_had(h, cfg, l, x, l.acts),
+{
+    reveal(young_had);
+    assert(all_right(h, cfg, l, l.acts)) by {
+        reveal(rulings_kept);
+        reveal(all_right);
+    }
+    assert(probes_upto(h, cfg, l, l.acts)) by {
+        reveal(probes_let);
+        reveal(probes_upto);
+    }
+    assert(grows_upto(h, cfg, l, l.acts)) by {
+        reveal(grows_met);
+        reveal(grows_upto);
+    }
+}
+
+/// A client that stayed did so until it moved.
+#[verifier::spinoff_prover]
+pub proof fn lemma_moved_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
+    requires
+        young_had(h, cfg, l, x, l.acts),
+        one_address(h, l, x),
+        l.acts[0] is Opened || l.acts[0] is Refused,
+    ensures
+        before_moved(h, cfg, l),
+{
+    reveal(before_moved);
+    assert forall|y: Addr, m: int| #[trigger] home_until(h, l, y, m) implies young_had(h, cfg, l, y, l.acts.take(m)) by {
+        assert(home_act(h, l.acts.take(m)[0], y)) by {
+            reveal(homebody);
+        }
+        assert(l.acts.take(m)[0] == l.acts[0]);
+        lemma_young_cut(h, cfg, l, x, l.acts, m);
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_young_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        before_moved(h, cfg, l),
+        rulings_kept(h, cfg, l),
+        forall|x: Addr| #[trigger] one_address(h, l, x) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l) && all_fits(h, cfg, l, x, l.acts),
+    ensures
+        young_all(h, cfg, l),
+{
+    reveal(young_all);
+    assert forall|x: Addr, m: int| #[trigger] young_at(h, l, x, m) implies young_had(h, cfg, l, x, l.acts.take(m)) by {
+        reveal(young_at);
+        if home_until(h, l, x, m) {
+            reveal(before_moved);
+        } else {
+            lemma_young_one(h, cfg, l, x);
+            assert(l.acts.take(m) =~= l.acts);
+        }
+    }
+}
+
+/// Act `n`: where the client was, and what is proved of the act.
+#[verifier::spinoff_prover]
+pub proof fn lemma_young_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> (x: Addr)
+    requires
+        young_all(h, cfg, l),
+        stays_to(h, l, n),
+        0 <= n < l.acts.len(),
+    ensures
+        homebody(h, l.acts.take(n), x),
+        act_fits(h, cfg, l, x, l.acts.take(n), l.acts[n]),
+        met_now(h, cfg, l, n),
+        !(l.acts[n] is Tick || l.acts[n] is Opened || l.acts[n] is Sent) ==> ruled_right(h, cfg, l, l.acts, n),
+{
+    let (x, m) = choose|x: Addr, m: int| n < m && #[trigger] young_at(h, l, x, m);
+    let f = l.acts.take(m);
+    assert(m <= l.acts.len() && homebody(h, f, x)) by {
+        reveal(young_at);
+        reveal(homebody);
+        if !home_until(h, l, x, m) {
+            assert(f =~= l.acts);
+        }
+    }
+    assert(young_had(h, cfg, l, x, f)) by {
+        reveal(young_all);
+    }
+    assert(f.take(n) =~= l.acts.take(n));
+    assert(f[n] == l.acts[n]);
+    assert(l.acts.take(n).is_prefix_of(f));
+    lemma_home_take(h, l.acts.take(n), f, x);
+    reveal(young_had);
+    reveal(all_fits);
+    assert(act_fits(h, cfg, l, x, f.take(n), f[n]));
+    assert(met_now(h, cfg, l, n)) by {
+        reveal(met_now);
+        reveal(probes_upto);
+        reveal(grows_upto);
+    }
+    assert(ruled_right(h, cfg, l, f, n)) by {
+        reveal(all_right);
+    }
+    x
+}
+
+/// Before act `n` all that the last packet decided is done, unless the connection ends.
+#[verifier::spinoff_prover]
+pub proof fn lemma_young_turn(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        young_all(h, cfg, l),
+        goes_past(h, l, n),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Tick || l.acts[n] is Opened || l.acts[n] is Sent,
+    ensures
+        settled(h, cfg, l, l.acts.take(n)) || ending(h, cfg, l, l.acts.take(n)),
+{
+    let (x, m) = choose|x: Addr, m: int| n < m && #[trigger] young_at(h, l, x, m) && !quits(l.acts.take(m), n);
+    let f = l.acts.take(m);
+    assert(m <= l.acts.len()) by {
+        reveal(young_at);
+    }
+    assert(young_had(h, cfg, l, x, f)) by {
+        reveal(young_all);
+    }
+    assert(f.take(n) =~= l.acts.take(n));
+    assert(f[n] == l.acts[n]);
+    assert(ruled_right(h, cfg, l, f, n)) by {
+        reveal(young_had);
+        reveal(all_right);
+    }
+}
+
 /// The clauses of the first `f` acts are those of fewer.
 #[verifier::spinoff_prover]
 pub proof fn lemma_young_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, f: Seq<Act>, m: int)
