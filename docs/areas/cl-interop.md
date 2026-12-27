@@ -34,4 +34,23 @@ to read. A GOAWAY of a declared length 2^30: it expects H3_EXCESSIVE_LOAD, we cl
 
 ## Measured
 
-@@TABLE@@
+Before: main at 2149674ea. After: b9b99dc3f. The same runs one after the other on the same machine, which the client shares; the server has one thread. Throughput is limited by the server's CPU in every row but the bursts.
+
+| Run | Before | After |
+|---|---|---|
+| quic-go, one connection, 100 requests at a time | 1,740 requests/s, median 57 ms | 7,825 requests/s, median 13 ms |
+| h2load, one connection, 50 at a time | 641 requests/s | 4,109 requests/s |
+| h2load, 50 connections, 10 at a time each | 525 requests/s, 395 datagrams dropped by the kernel | 3,262 requests/s, none dropped |
+| h2load, 100 connections at once, one request each | 5.5 s, 3,360 ms of CPU, 411 dropped | 1.2 s, 290 ms of CPU, none dropped |
+| h2load, 100 connections, 30 requests each | 381 requests/s, 378 dropped | 2,144 requests/s, none dropped |
+| ngtcp2, an upload of 10 MB (answered 405, read to its end) | 11.6 s | 1.75 s (5.7 MB/s) |
+
+CPU for one handshake with a P-256 certificate and one request: 34 ms before, 2.9 ms after.
+The second left in the burst is the clients above 64 handshakes in progress, who are refused in silence and send their Initial again after a second (row bind-maxconns).
+
+Memory (resident): 3.3 MB idle; 4 to 5 MB with one busy connection, an upload of 10 MB included; at most 29 MB with 50 connections and 41 MB with 100 (24 and 31 before: sixteen paths, and more requests in flight at a time). It levels off: ten rounds of 100
+connections with 3,000 requests each, then 100,000 requests on one connection, stay at that peak of 41 MB, 33 MB resident at the end.
+
+A client behind a NAT that takes a new port every 100 ms, 100 requests: before, 22 answered and the connection dead; after, 100 answered over 12 changes.
+
+Where the time goes now (perf, a mixed load): GHASH 19%, `mont_mul` 15%, the AES S-box 9%, the rest of AES 7%, SHA-256 6%: row clio-crypto-speed.
