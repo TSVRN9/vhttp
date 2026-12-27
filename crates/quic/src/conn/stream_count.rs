@@ -1489,7 +1489,31 @@ impl Connection {
         }
     }
 
-    /// `streams_rx` composes.
+    /// The events of two appends are one append, the first's then the second's.
+    pub(super) proof fn lemma_appended_cat(a: Connection, b: Connection, c: Connection)
+        requires
+            ev_appended(a.events@, b.events@),
+            ev_appended(b.events@, c.events@),
+        ensures
+            ev_appended(a.events@, c.events@),
+            ev_pushed(a.events@, c.events@) == ev_pushed(a.events@, b.events@) + ev_pushed(b.events@, c.events@),
+            Connection::ev_load(a, c) == Connection::ev_load(a, b) + Connection::ev_load(b, c),
+    {
+        let ea = a.events@;
+        let eb = b.events@;
+        let ec = c.events@;
+        let n1 = ev_pushed(ea, eb);
+        let n2 = ev_pushed(eb, ec);
+        assert(event_views(ea).len() == ea.len());
+        assert(event_views(eb).len() == eb.len());
+        assert(event_views(ec) =~= event_views(ea) + (n1 + n2));
+        assert(ev_pushed(ea, ec) =~= n1 + n2);
+        lemma_events_load_cat(n1, n2);
+    }
+
+    /// `streams_rx` composes. Alone in its query, the events' sequences in `lemma_appended_cat`: beside the module's other
+    /// facts it took 640k on four seeds and 12M on the fifth.
+    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             b.wf(),
@@ -1501,16 +1525,9 @@ impl Connection {
     {
         reveal(parts::wf_streams);
         assert(b.wf_streams());
-        let ea = a.events@;
-        let eb = b.events@;
-        let ec = c.events@;
-        let n1 = ev_pushed(ea, eb);
-        let n2 = ev_pushed(eb, ec);
-        assert(event_views(ea).len() == ea.len());
-        assert(event_views(eb).len() == eb.len());
-        assert(event_views(ec) =~= event_views(ea) + (n1 + n2));
-        assert(ev_pushed(ea, ec) =~= n1 + n2);
-        lemma_events_load_cat(n1, n2);
+        let n1 = ev_pushed(a.events@, b.events@);
+        let n2 = ev_pushed(b.events@, c.events@);
+        Connection::lemma_appended_cat(a, b, c);
         if let Some(s0) = a.streams {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
