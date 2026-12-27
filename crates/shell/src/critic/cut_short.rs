@@ -34,8 +34,37 @@ pub proof fn lemma_may_close_before_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         forall|t: int| 0 <= t < h.len() && h[t] is Clock ==> #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }),
 {
     hide(sent_allowed);
+    lemma_shuts(h, cfg, l, a, i, j, Act::Sent { at, ps, gens });
+    assert forall|t: int| 0 <= t < h.len() && h[t] is Clock implies #[trigger] act_ok(h, cfg, l, a, Act::Tick { at: t }) by {
+        lemma_shuts(h, cfg, l, a, i, j, Act::Tick { at: t });
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, x: Act)
+    requires
+        0 <= i < j < frames_in(h, a).len(),
+        ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+        x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps)),
+        quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int),
+    ensures
+        shuts(h, cfg, l, a, x),
+{
+    hide(quits);
+    hide(works_on);
+    hide(only_closes);
+    hide(may_close);
     reveal(shuts);
-    assert(may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION));
+    lemma_clash_may_close(h, cfg, l, a, i, j);
+}
+
+proof fn lemma_clash_may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int)
+    requires
+        0 <= i < j < frames_in(h, a).len(),
+        ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f),
+    ensures
+        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+{
 }
 
 /// The near cases, whatever error the server may close for. Packet `n` is acknowledged and not `Acked`, and nothing ended the connection. Then no
@@ -55,37 +84,46 @@ pub proof fn lemma_may_close_goes_on_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     assert(!settled(h, cfg, l, a));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
-//# If the recipient permits the migration, it MUST send subsequent
-//# packets to the new peer address and MUST initiate path validation
-//# (Section 8.2) to verify the peer's ownership of the address if
-//# validation is not already underway.
-/// Row mm-close-from-new-path. The packet `p` is the first from the client's new address, no probe, and breaks a rule. The server permits
-/// no migration for it: it closes, and the close goes to `to`, the address it was at. Refused: the acts have the connection at the new address.
-pub proof fn lemma_close_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, n: int, f: int)
+/// The packet of act `n` is the first from the client's new address, no probe, and its frame `i` breaks a rule. The server permits no migration for it
+/// (RFC 9000 §9.3): it closes, and the close may go to `to`, the address it was at.
+pub proof fn lemma_close_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, ps: Seq<SpecOutPacket>, n: int, i: int, c: u64)
     requires
-        a.len() > 1,
-        a.last() matches Act::Opened { at: b, p, .. } && p.kind is OneRtt && !probing(p.frames) && largest_opened(a, p.kind) == Some(p.pn) && ev_peer(
-            h[b],
-        ) != ev_peer(h[at]),
-        0 <= n < ps.len(),
-        0 <= f < ps[n].frames.len(),
-        ps[n].frames[f] is ConnectionClose,
+        0 < n,
+        frame_closed(h, cfg, l, a, n, i, c),
+        !works_on(a, n + 1),
+        to == current_path(h, cfg, l, a.take(n)),
+        only_closes(ps) && closes_with(ps, c),
+    ensures
+        stays_to_close(h, cfg, l, a, to, ps),
+{
+    reveal(stays_to_close);
+}
+
+/// The near cases, each a datagram that is no probe and goes elsewhere than where the client is. It holds more than closes; or the packet that moved the
+/// connection, act `n`, the last to be opened, broke no rule that the server closes for, so the close is for something else; or it goes to an address
+/// that the connection was not at when that packet came.
+pub proof fn lemma_close_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int, n: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= n < a.len() && a[n] is Opened && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened),
+        !only_closes(ps) || (forall|i: int, c: u64| !#[trigger] frame_closed(h, cfg, l, a, n, i, c)) || ev_peer(h[at]) != current_path(h, cfg, l, a.take(n)),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    assert(!probing(ps[n].frames));
-}
-
-/// The same with an `Act::Path` that says where the connection stayed: it is refused itself, if the server could send to the new address.
-pub proof fn lemma_close_stays_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
-    requires
-        a.len() > 1,
-        !unusable(h, cfg, l, a, current_path(h, cfg, l, a)),
-    ensures
-        !act_ok(h, cfg, l, a, Act::Path { to }),
-{
-    reveal(path_ok);
+    let to = ev_peer(h[at]);
+    assert(!stays_to_close(h, cfg, l, a, to, ps)) by {
+        reveal(stays_to_close);
+        if stays_to_close(h, cfg, l, a, to, ps) {
+            let (m, i, c) = choose|m: int, i: int, c: u64| #[trigger] frame_closed(h, cfg, l, a, m, i, c) && 0 < m && !works_on(a, m + 1) && to == current_path(h, cfg, l, a.take(m))
+                && closes_with(ps, c);
+            if m < n {
+                assert(live_act(a[n]));
+            }
+            assert(m == n);
+        }
+    }
+    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
 /// No beginning of `a` ends the connection: its end has no time.
@@ -176,7 +214,7 @@ pub proof fn lemma_come_back_leaves_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         out_of_time(h, cfg, l, a, n, x),
         validated(h, a, x) && carried_full(h, a, x),
         ev_peer(h[at]) != x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -215,7 +253,7 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200,
         last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
         ev_peer(h[at]) == x,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
@@ -256,10 +294,11 @@ proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr
 proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
+    reveal(stays_to_close);
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
@@ -296,7 +335,7 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         out_of_time(h, cfg, l, a, m, x),
         // what the server sends the client
         ev_peer(h[at]) == y,
-        0 <= k < ps.len() && !probing(ps[k].frames),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         given_up(h, cfg, l, a, x),
         current_path(h, cfg, l, a) == x,

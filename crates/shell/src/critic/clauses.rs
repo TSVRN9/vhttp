@@ -316,6 +316,7 @@ pub proof fn lemma_to_a_stranger_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
         ev_peer(h[at]) != current_path(h, cfg, l, a),
+        !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
         0 <= i < ps.len() && !probing(ps[i].frames),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),

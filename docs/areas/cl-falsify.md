@@ -8,7 +8,7 @@ Runs of our own server for which a conjunct of `assembly::unproved` is false, fo
 | mm-validation-endless | **server**, mended | a client moves and is silent: the validation never failed, the server never went back (RFC 9000 §9.3.2) |
 | mm-earlier-answer | **server** | the answer to an earlier PATH_CHALLENGE is passed over (§8.2.3) |
 | mm-may-close-settled | statement, mended | a close that a server MAY make, with an ACK behind the reason |
-| mm-close-from-new-path | statement | a close for the very packet that would have moved the connection |
+| mm-close-from-new-path | statement, mended | a close for the very packet that would have moved the connection |
 | mm-stop-no-budget | statement | a stop closes a handshake whose client may be sent nothing more |
 | mm-return-given-up | statement, mended | a client comes back to an address before the challenge sent there meanwhile is too old |
 | mm-both-given-up | statement, mended | a client's PATH_RESPONSE is lost, and the last validated address was challenged too |
