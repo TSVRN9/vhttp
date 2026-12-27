@@ -281,6 +281,10 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **A clause that asks "did it answer in time" needs the client that was not there to answer**: gone to another address, back again, or silent.
 - **Search the rows and RCAs of the sibling branches first** (`git show origin/BRANCH:docs/carryovers.tsv`): seven of fourteen candidates were known or settled there.
 
+## From cl-asleep
+- **A `choose` in the statement needs its witness.** `goaways_in` had none before SETTINGS went out, so the excuse that read it held of anything. Write `if <witness exists> { choose } else { .. }` and prove the lemma that unfolds it.
+- **A predicate under `forall` in a lemma's `ensures` whose body unfolds a `choose` or a recursive spec loops.** `lemma_turned_quiet` went to 150% with every fact hidden; `#[verifier::opaque]` on the predicate made it under 10%.
+
 ## From cl-debt
 - **A row that says "the code lets it go" may be wrong about where.** Read the gate before the queue: quic drops a whole packet that would overflow a path's answers, unacknowledged, and
   `passed_over` already accepts it, so row mm-echo-cap needed no exception.
