@@ -7,7 +7,7 @@
   another step than quic does, and there was no estimate that both could mean.
 - **Class**: C12, a clause that takes the state of the step it is said at for the state of the event it is about. The queue between the two is the implementation's own, and the RFC's pseudocode has none.
 - **Fix**: a batch of losses keeps the RTT estimates of the step that declared it (`SpecRecBatch.est`, in the code four base durations a batch), and `pc_apply` judges by those. `Act::Lost` carries the estimate, `lost_ok` checks that it is the one after the frame that decided the loss
-  (`est_lost`), and `persistent_loss` takes the duration by it (MM-188).
+  (`est_lost`), and `persistent_loss` takes the duration by it (MM-195).
 - **Cost**: each connection keeps 32 KB more in its recovery queues; its cap `conn_mem_cap` rose by 8 KiB to 0x42_2000, and the server's share `mem_h3s` is as it was.
 - **Catch**: `ld_verdict::ruled` ties the batch's estimate to the `Lost` step's, `ruling::lemma_verdict_right` ties that to the clause's fold, so neither can be read at another time again. The other marks that a batch's judgment reads were looked at: `floor` and `acked_before` are of the
   `Lost` step already, `first_sample_time` does not change while the path stays.

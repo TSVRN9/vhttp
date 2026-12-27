@@ -1177,6 +1177,8 @@ pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> rests(h, cfg, ls[j])
     // ... and of one that moved, up to the last datagram sent before
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::until_moved::before_moved(h, cfg, #[trigger] ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_kept(h, cfg, ls[j])
+    &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_took(h, cfg, ls[j])
 }
 
 /// Every datagram sent has its cause.

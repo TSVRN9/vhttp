@@ -353,6 +353,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.now == old(self).view().h3s.conn.now,
             final(self).view().h3s.conn.v_live(PacketKind::OneRtt) == old(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            crate::api_spec::tls_broke::uncalled(old(self).view(), final(self).view()),
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing

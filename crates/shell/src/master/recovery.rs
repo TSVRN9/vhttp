@@ -764,7 +764,7 @@ pub open spec fn completes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 /// Bytes in flight sent since the last packet was received, a loss detection timer expired (RFC 9002 §7.7's bursts), or the handshake was
 /// complete (`completes`), the probes of a PTO apart. A loss may have been declared by that timer or by an acknowledgement: `most` counts on.
 /// At `completes` the Handshake packets are in flight no more and no acknowledgment of them can come, so an allowance they had spent would never
-/// come back (MM-184).
+/// come back (MM-191).
 pub open spec fn burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, most: bool) -> nat
     decreases a.len(),
 {

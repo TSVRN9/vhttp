@@ -336,15 +336,61 @@ impl Connection {
         exists|took: Seq<bool>| #[trigger] self.took_by(o, path, ps, e, took) && conn_marked(o.view_spec(), self.view_spec(), path, len, ps, e, took)
     }
 
+    /// RFC 9002 A.7: loss recovery took the packets' frames in order, up to the one that ended the connection.
+    pub(super) open(super) spec fn cut_took(&self, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+        crate::api_spec::ld_frames::kinds_upto(o.ld_run(), self.ld_run(), ps, took, self.now, self.peer_ack_tp_spec())
+    }
+
+    /// The same of one packet `p`, processed (`t`) or not.
+    pub(super) open(super) spec fn cut_one(o: Connection, c: Connection, p: SpecPlain, t: bool) -> bool {
+        &&& c.now == o.now
+        &&& c.peer_tp == o.peer_tp
+        &&& crate::api_spec::ld_frames::ld_upto(o.ld_run(), c.ld_run(), if t { crate::api_spec::ld_frames::of_kind(p.kind, p.frames) } else { Seq::empty() }, c.now, c.peer_ack_tp_spec())
+    }
+
+    pub(super) proof fn lemma_cut_nil(o: Connection, p: SpecPlain)
+        ensures
+            Connection::cut_one(o, o, p, false),
+    {
+        crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
+        crate::api_spec::ld_frames::lemma_upto_none(o.ld_run(), o.ld_run(), Seq::empty(), o.now, o.peer_ack_tp_spec());
+    }
+
+    /// Packet `took.len()`, after those that left the connection open.
+    proof fn lemma_cut_push(o: Connection, b: Connection, c: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>, t: bool)
+        requires
+            took.len() < ps.len(),
+            b.dgram_took(o, path, ps, took),
+            Connection::cut_one(b, c, ps[took.len() as int], t),
+        ensures
+            c.cut_took(o, ps, took.push(t)),
+    {
+        reveal(Connection::dgram_took);
+        crate::api_spec::ld_frames::lemma_kinds_next(o.ld_run(), b.ld_run(), c.ld_run(), ps, took, t, c.now, c.peer_ack_tp_spec());
+    }
+
+    /// Steps of no frame after the packets.
+    proof fn lemma_cut_idle(o: Connection, b: Connection, c: Connection, ps: Seq<SpecPlain>, took: Seq<bool>)
+        requires
+            b.cut_took(o, ps, took),
+            crate::api_spec::ld_frames::ld_idle(b.ld_run(), c.ld_run()),
+            c.now == b.now,
+            c.peer_tp == b.peer_tp,
+        ensures
+            c.cut_took(o, ps, took),
+    {
+        crate::api_spec::ld_frames::lemma_kinds_idle(o.ld_run(), b.ld_run(), c.ld_run(), ps, took, c.now, c.peer_ack_tp_spec());
+    }
+
     /// `dgram_in` and, while open, `dgram_took`.
     pub(super) open(super) spec fn took_by(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
-        self.dgram_in(o, ps, took, e) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, ps, took) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
+        self.dgram_in(o, ps, took, e) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)) && self.cut_took(o, ps, took) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, ps, took) && (self.phase_spec() is Open ==> self.dgram_took(o, path, ps, took))
     }
 
     /// One packet: processed exactly if the gate passed it and its path is held or was added.
     #[verifier::opaque]
     pub(super) open(super) spec fn took_one(&self, o: Connection, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain) -> bool {
-        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, seq![p], seq![t]) && (self.phase_spec() is Open ==> Connection::packet_took(
+        exists|t: bool| #[trigger] Connection::packet_in(o, *self, p, t) && crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && Connection::cut_one(o, *self, p, t) && crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(o.paths, self.paths, path, t) && crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, seq![p], seq![t]) && (self.phase_spec() is Open ==> Connection::packet_took(
             o,
             *self,
             path,
@@ -361,6 +407,7 @@ impl Connection {
         requires
             Connection::packet_in(o, c, p, t),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)),
+            Connection::cut_one(o, c, p, t),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p, t)),
             crate::api_spec::path_by::path_held(o.paths, c.paths, path, t),
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p], seq![t]),
@@ -396,6 +443,7 @@ impl Connection {
             crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_if(p, false));
             crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(p, false));
             crate::api_spec::chals_by::lemma_chals_self(o.paths, path, seq![p], seq![false]);
+            Connection::lemma_cut_nil(o, p);
             Connection::lemma_one(o, o, path, len, first, p, false);
         }
     }
@@ -407,6 +455,7 @@ impl Connection {
             took.len() == ps.len(),
             self.dgram_in(o, ps, took, e),
             crate::api_spec::ld_from::ld_from(o.ld_run(), self.ld_run(), crate::api_spec::ld_from::took_set(ps, took)),
+            self.cut_took(o, ps, took),
             crate::api_spec::path_by::paths_by(o.paths, self.paths, path, crate::api_spec::path_by::taken_set(ps, took)),
             crate::api_spec::path_by::path_held(o.paths, self.paths, path, took.contains(true)),
             crate::api_spec::chals_by::chals_by(o.paths, self.paths, path, ps, took),
@@ -507,6 +556,10 @@ impl Connection {
             assert forall|k: PacketKind| #[trigger] c.recv(k) == b.recv(k) by {}
         }
         Connection::lemma_marked_asked(o, b, c, path, len, ps, e, took);
+        assert(c.cut_took(o, ps, took)) by {
+            reveal(Connection::dgram_took);
+            crate::api_spec::ld_frames::lemma_kinds_all(o.ld_run(), c.ld_run(), ps, took, c.now, c.peer_ack_tp_spec());
+        }
         let src = crate::api_spec::path_by::taken_set(ps, took);
         crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, src, ISet::empty(), src);
         crate::api_spec::chals_by::lemma_chals_cat(o.paths, b.paths, c.paths, path, ps, took);
@@ -528,6 +581,8 @@ impl Connection {
         let took = Seq::<bool>::empty();
         assert(took.len() == 0);
         crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_set(ps, took));
+        crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
+        crate::api_spec::ld_frames::lemma_kinds_none(o.ld_run(), o.ld_run(), ps, took, o.now, o.peer_ack_tp_spec());
         crate::api_spec::path_by::lemma_by_self(o.paths, path, crate::api_spec::path_by::taken_set(ps, took));
         crate::api_spec::chals_by::lemma_chals_self(o.paths, path, ps, took);
         assert(o.took_by(o, path, ps, e, took));
@@ -570,7 +625,7 @@ impl Connection {
         let took = choose|took: Seq<bool>| #[trigger] b.took_by(o, path, ps, None, took) && took.len() == n
             && marks_run(o.view_spec(), path, len, first, ps.take(n as int), took, b.view_spec());
         let p = ps[n as int];
-        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && crate::api_spec::path_by::paths_by(b.paths, c.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(b.paths, c.paths, path, t) && crate::api_spec::chals_by::chals_by(b.paths, c.paths, path, seq![p], seq![t]) && (c.phase_spec() is Open
+        let t = choose|t: bool| #[trigger] Connection::packet_in(b, c, p, t) && crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p, t)) && Connection::cut_one(b, c, p, t) && crate::api_spec::path_by::paths_by(b.paths, c.paths, path, crate::api_spec::path_by::one_if(p, t)) && crate::api_spec::path_by::path_held(b.paths, c.paths, path, t) && crate::api_spec::chals_by::chals_by(b.paths, c.paths, path, seq![p], seq![t]) && (c.phase_spec() is Open
             ==> Connection::packet_took(b, c, path, p, t)) && t == Connection::marks_one(b, c, path, len, first, p);
         Connection::lemma_live_back(o, b, g);
         Connection::lemma_in_step(o, b, c, path, ps, took, None, t, rand_cids(rand));
@@ -578,6 +633,7 @@ impl Connection {
             Connection::lemma_took_step(o, b, c, path, ps, took, t);
         }
         crate::api_spec::ld_from::lemma_from_push(o.ld_run(), b.ld_run(), c.ld_run(), ps, took, t);
+        Connection::lemma_cut_push(o, b, c, path, ps, took, t);
         crate::api_spec::path_by::lemma_taken_push(ps, took, t);
         crate::api_spec::chals_by::lemma_chals_push(o.paths, b.paths, c.paths, path, ps, took, t);
         crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, crate::api_spec::path_by::taken_set(ps, took), crate::api_spec::path_by::one_if(p, t), crate::api_spec::path_by::taken_set(ps, took.push(t)));
@@ -682,6 +738,7 @@ impl Connection {
         }
         assert(conn_marked(v0, z, path, len, ps, None, w)) by { reveal(conn_marked); }
         crate::api_spec::ld_from::lemma_from_pad(o.ld_run(), c.ld_run(), ps, tk, more);
+        crate::api_spec::ld_frames::lemma_kinds_more(o.ld_run(), c.ld_run(), ps, tk, more, c.now, c.peer_ack_tp_spec());
         crate::api_spec::path_by::lemma_taken_cat(ps, tk, more);
         crate::api_spec::chals_by::lemma_chals_pad(o.paths, c.paths, path, ps, tk, more);
         assert(w.contains(true) ==> tk.contains(true)) by {
@@ -721,6 +778,8 @@ impl Connection {
         super::bridge::lemma_bridge_phase_spec();
         assert(conn_marked(o.view_spec(), c.view_spec(), path, len, ps, e, took)) by { reveal(conn_marked); }
         crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_set(ps, took));
+        crate::api_spec::ld_frames::lemma_idle_refl(o.ld_run());
+        crate::api_spec::ld_frames::lemma_kinds_none(o.ld_run(), o.ld_run(), ps, took, c.now, c.peer_ack_tp_spec());
         crate::api_spec::path_by::lemma_by_self(o.paths, path, crate::api_spec::path_by::taken_set(ps, took));
         crate::api_spec::chals_by::lemma_chals_self(o.paths, path, ps, took);
         assert(c.took_by(o, path, ps, e, took));
@@ -743,6 +802,9 @@ impl Connection {
             c.paths.active_spec() == b.paths.active_spec(),
             c.live_i == b.live_i,
             crate::api_spec::ld_from::ld_from(b.ld_run(), c.ld_run(), ISet::empty()),
+            crate::api_spec::ld_frames::ld_idle(b.ld_run(), c.ld_run()),
+            c.now == b.now,
+            c.peer_tp == b.peer_tp,
             crate::api_spec::path_by::paths_by(b.paths, c.paths, path, ISet::empty()),
             crate::api_spec::path_by::path_held(b.paths, c.paths, path, false),
             forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == b.recv(k).received_pns(),
@@ -768,6 +830,7 @@ impl Connection {
         }
         let src = crate::api_spec::ld_from::took_set(ps, took);
         crate::api_spec::ld_from::lemma_from_cat(o.ld_run(), b.ld_run(), c.ld_run(), src, ISet::empty(), src);
+        Connection::lemma_cut_idle(o, b, c, ps, took);
         let src = crate::api_spec::path_by::taken_set(ps, took);
         crate::api_spec::path_by::lemma_by_cat(o.paths, b.paths, c.paths, path, src, ISet::empty(), src);
         crate::api_spec::chals_by::lemma_chals_cat(o.paths, b.paths, c.paths, path, ps, took);

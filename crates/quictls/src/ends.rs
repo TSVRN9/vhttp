@@ -45,6 +45,8 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) || spent_all(b.out_log) || timed
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
     &&& log_grown(a.out_log, b.out_log)
+    // RFC 9000 §10.2.2: a connection that drains, or is over, sends nothing
+    &&& !(a.v_phase_spec() is Open) && !(a.v_phase_spec() is Closing) ==> b.out_log == a.out_log
 }
 
 /// A timer closed `a` at `now`: a deadline of its own had passed, or the validation of the path it sends on had failed.
@@ -84,6 +86,7 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         transmit_step(old, now, new, p, o),
     ensures
         call_over(old.h3s.conn, new.h3s.conn, None, false),
+        new.h3s.conn.rx_log == old.h3s.conn.rx_log,
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -214,6 +217,68 @@ pub proof fn lemma_over_rejects(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
         !call_over(a, b, t, false),
 {
     reveal(call_over);
+}
+
+// =====================================================================================================================
+// How long the end that began in a turn lasts
+// =====================================================================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// `b` came of the open connection `a` by calls at `now`. If it is not open, it is kept for three times its PTO from `now` on, or it was
+/// forgotten at once: no packet number was left, a timer closed it (`timed`), or the client had us retire the last connection ID it had given.
+#[verifier::opaque]
+pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bool {
+    let ph = b.v_phase_spec();
+    &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
+    &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
+        clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
+    &&& ph is Closed ==> last_retires(a, b) || spent_all(b.out_log) || timed
+}
+
+/// One call.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ended_call(a: SpecConn, b: SpecConn, now: u64, t: Option<Seq<u8>>, timed: bool)
+    requires
+        a.v_phase_spec() is Open,
+        call_over(a, b, t, timed),
+        crate::shut::conn_shut(a, b, now),
+    ensures
+        ended_in(a, b, now, timed),
+{
+    reveal(ended_in);
+    reveal(call_over);
+    reveal(crate::shut::conn_shut);
+}
+
+/// One more, that sends.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ended_next(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
+    requires
+        a.v_phase_spec() is Open,
+        ended_in(a, b, now, false),
+        call_over(b, c, None, false),
+        crate::shut::conn_shut(b, c, now),
+        c.rx_log == b.rx_log,
+    ensures
+        ended_in(a, c, now, false),
+{
+    reveal(ended_in);
+    reveal(call_over);
+    reveal(crate::shut::conn_shut);
+    if spent_all(b.out_log) {
+        quic::api_spec::numbered::lemma_spent_grown(b.out_log, c.out_log);
+    }
+}
+
+pub proof fn lemma_ended_refl(a: SpecConn, now: u64)
+    requires
+        a.v_phase_spec() is Open,
+    ensures
+        ended_in(a, a, now, false),
+{
+    reveal(ended_in);
 }
 
 } // verus!

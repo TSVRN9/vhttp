@@ -722,6 +722,40 @@ pub proof fn lemma_accept_ids(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     (s1, s2)
 }
 
+/// The connection `c0` that the pipeline made, and all that came between it and the end of `accept`.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_from(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>) -> (c0: SpecConn)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        initial_od(d) is Some,
+        c0.cids.issued_g == seq![r.conn.subrange(0, 8)],
+        c0.cids.add_mark == 0,
+        c0.cids.od_add == seq![initial_od(d)->Some_0],
+        c0.cids.routed_g == Set::<Seq<u8>>::empty(),
+        c0.cids.dirty_g == 0,
+        c0.hs.hs_dl == hs_deadline(now),
+        c0.hs.hs_path == path,
+        c0.lc.idle == (quic::lifecycle::IdleTimer { last: now, eliciting_since_rx: false }),
+        c0.cids.local_cids.reset_key_spec() == r.conn.subrange(8, 24),
+        tp_token(c0.hs.local_tp@, r.conn.subrange(8, 24)),
+        c0.out_log.len() == 0,
+        c0.rx_log.len() == 0,
+        c0.v_phase_spec() is Open,
+        initial_od(d) == Some(c0.v_odcid_spec()),
+        quic::conn::crypto_carried(c0),
+        conn_cids_by(c0, new.h3s.conn, qs_rand_cids(r)),
+        v_cids_inv(new.h3s.conn),
+        qs_resets_with(new, r.conn.subrange(8, 24)),
+{
+    let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
+    let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
+    lemma_rand_cids_in(r);
+    lemma_cids_by_mono(c0, c, rand_cids(r.conn), qs_rand_cids(r));
+    lemma_cids_by_trans(c0, c, new.h3s.conn, qs_rand_cids(r));
+    c0
+}
+
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
@@ -758,14 +792,8 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         forall|j: int| 0 <= j < new.h3s.conn.rx_log.len() ==> (#[trigger] new.h3s.conn.rx_log[j]).sent <= new.h3s.conn.out_log.len(),
 {
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(new.h3s.conn);
-    let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
-    let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
-    assert(quic::conn::crypto_carried(c0));
+    let c0 = lemma_accept_from(d, path, now, r, tp, new, ev);
     let ks = qs_rand_cids(r);
-    lemma_rand_cids_in(r);
-    lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
-    lemma_cids_by_trans(c0, c, new.h3s.conn, ks);
-    quic::conn::lemma_idle_trans(c0, c, new.h3s.conn);
     let cn = new.h3s.conn;
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_odcid_spec(c0);
     lemma_unfold_v_updates_spec(cn);

@@ -627,4 +627,50 @@ pub proof fn lemma_calm_count(o: LdRun, n: LdRun)
     }
 }
 
+proof fn lemma_backoff_up(r: LdRun, i: int, j: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Newly),
+        r.at(i).v.pto_count <= MAX_PTO_SHIFT,
+        forall|k: PacketKind| #[trigger] given_up(r.at(j), k) ==> given_up(r.at(i), k),
+    ensures
+        r.at(i).v.pto_count <= r.at(j).v.pto_count <= MAX_PTO_SHIFT,
+    decreases j - i,
+{
+    if i < j {
+        let m = j - 1;
+        assert forall|k: PacketKind| #[trigger] given_up(r.at(m), k) implies given_up(r.at(i), k) by {
+            lemma_gone_step(r, m, k);
+            assert(given_up(r.at(j), k));
+        }
+        lemma_backoff_up(r, i, m);
+        lemma_at(r, m);
+        lemma_backoff_step(r.at(m), r.steps[m].act, r.at(j));
+        if let LdAct::Discard { k } = r.steps[m].act {
+            lemma_gone_step(r, m, k);
+            lemma_gone_range(r, i, m, k);
+            assert(given_up(r.at(j), k));
+        }
+    }
+}
+
+/// Over steps that no ACK makes, none of which gives up a space: the backoff gets no lower.
+pub proof fn lemma_kept_backoff(o: LdRun, n: LdRun)
+    requires
+        ld_ok(n),
+        n.grew(o),
+        o.now_state().v.pto_count <= MAX_PTO_SHIFT,
+        forall|v: int| o.steps.len() <= v < n.steps.len() ==> !super::ld_named::by_ack((#[trigger] n.steps[v]).act) && n.steps[v].act != (
+            LdAct::Discard { k: PacketKind::OneRtt }),
+        !some_early(o.now_state(), n.now_state()),
+    ensures
+        o.now_state().v.pto_count <= n.now_state().v.pto_count,
+{
+    lemma_grew_refl(o);
+    lemma_before(o, o, n);
+    lemma_kept_range(n, o.steps.len() as int, n.steps.len() as int, PacketKind::OneRtt);
+    lemma_backoff_up(n, o.steps.len() as int, n.steps.len() as int);
+}
+
 } // verus!

@@ -1025,6 +1025,32 @@ pub open spec fn new_lawful(h: Seq<Ev>, o: Map<int, int>, ls: Seq<Life>, ls2: Se
         ==> sent_lawful(h, o, j, ls2[j].acts.take(i), #[trigger] ls2[j].acts[i])
 }
 
+/// The lives after a transmit that gave life `j` the acts `xs`, each lawful after those before it.
+#[verifier::spinoff_prover]
+proof fn lemma_lawful_sent(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, ls: Seq<Life>, ls2: Seq<Life>, j: int, xs: Seq<Act>)
+    requires
+        o.submap_of(o2),
+        0 <= j < ls.len(),
+        ls2.len() == ls.len(),
+        ls2[j].acts == ls[j].acts + xs,
+        forall|x: int| 0 <= x < ls.len() && x != j ==> (#[trigger] ls2[x]).acts == ls[x].acts,
+        forall|z: int| 0 <= z < xs.len() ==> sent_lawful(h, o, j, ls[j].acts + xs.take(z), #[trigger] xs[z]),
+    ensures
+        new_lawful(h, o2, ls, ls2),
+{
+    hide(sent_lawful);
+    let a = ls[j].acts;
+    assert forall|x: int, i: int| 0 <= x < ls2.len() && (if x < ls.len() { ls[x].acts.len() as int } else { 0 }) <= i < ls2[x].acts.len()
+        implies sent_lawful(h, o2, x, ls2[x].acts.take(i), #[trigger] ls2[x].acts[i]) by {
+        if x == j {
+            let z = i - a.len();
+            assert(ls2[x].acts[i] == xs[z]);
+            assert(ls2[x].acts.take(i) =~= a + xs.take(z));
+            lemma_lawful_more(h, o, o2, j, a + xs.take(z), xs[z]);
+        }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
@@ -1072,19 +1098,7 @@ proof fn lemma_transmit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
     lemma_quiet_on(h, w.owner, w2.owner, j, n, new.hist.len() as int, b, b, p, q, m);
     assert(slot_amp(h, new, w2, c));
     lemma_rest(h, old, new, w, w2, Some(c));
-    assert forall|x: int, i: int| 0 <= x < w2.ls.len() && (if x < w.ls.len() { w.ls[x].acts.len() as int } else { 0 }) <= i < w2.ls[x].acts.len()
-        implies sent_lawful(h, w2.owner, x, w2.ls[x].acts.take(i), #[trigger] w2.ls[x].acts[i]) by {
-        assert(w2.ls.len() == w.ls.len());
-        if x == j {
-            let z = i - a.len();
-            assert(w2.ls[x].acts[i] == xs[z]);
-            assert(w2.ls[x].acts.take(i) =~= a + xs.take(z));
-            assert(sent_lawful(h, w.owner, j, a + xs.take(z), xs[z]));
-            lemma_lawful_more(h, w.owner, w2.owner, j, a + xs.take(z), xs[z]);
-        } else {
-            assert(w2.ls[x].acts == w.ls[x].acts);
-        }
-    }
+    lemma_lawful_sent(h, w.owner, w2.owner, w.ls, w2.ls, j, xs);
 }
 
 proof fn lemma_recv_grow(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, from: Addr)

@@ -39,7 +39,7 @@ proof fn lemma_opened_judges_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<A
 
 //= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
 //# This is invoked when DetectAndRemoveLostPackets deems packets lost.
-/// MM-188 (fixed): a loss is judged by another round trip than the one held when it was declared.
+/// MM-195 (fixed): a loss is judged by another round trip than the one held when it was declared.
 pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt)
     requires
         find_pkt(pkts(h, a), k, pn) matches Some(x) && est != est_lost(h, cfg, l, a, x, x.to),
@@ -48,7 +48,7 @@ pub proof fn lemma_loss_by_another_estimate_rejects(h: Seq<Ev>, cfg: SpecConfig,
 {
 }
 
-/// MM-188 (fixed): a sample that comes after the loss judges it.
+/// MM-195 (fixed): a sample that comes after the loss judges it.
 pub proof fn lemma_later_sample_judges_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, k: PacketKind, pn: u64)
     requires
         x is Opened,

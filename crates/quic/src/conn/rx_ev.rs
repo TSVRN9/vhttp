@@ -638,6 +638,11 @@ impl Connection {
         &&& crate::api_spec::ld_frames::ld_frames(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames.take(n)), cx.now, cx.tp)
     }
 
+    /// Packet `i`'s first frames, however many, are what recovery did.
+    pub(super) open(super) spec fn ld_cut(a: Connection, b: Connection, cx: RxCx, i: int) -> bool {
+        crate::api_spec::ld_frames::ld_upto(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp)
+    }
+
     /// Packet `i`'s frames' work: every event at one of its frames; when they all ran (`ok` and still open), each ACK
     /// has its event.
     #[verifier::opaque]
@@ -646,6 +651,7 @@ impl Connection {
         &&& Connection::rx_work(a, b, evs, cx, None)
         &&& forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]).0 == i
             && rx_ev_pos(cx.packets, evs[x]).1 < cx.packets[i].frames.len()
+        &&& Connection::ld_cut(a, b, cx, i)
         &&& ok && b.phase_spec() is Open ==> rx_acks_in(evs, cx.packets, i) && b.got(a, cx.packets[i].kind, cx.packets[i].frames)
             && crate::api_spec::ld_frames::ld_frames(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp)
     }
@@ -684,6 +690,7 @@ impl Connection {
         Connection::lemma_work_cat(a, b, c, e1, e2, cx);
         crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], iset![cx.packets[i]], iset![cx.packets[i]]);
         lemma_contains_cat(e1, e2);
+        Connection::lemma_cut_step(a, b, c, e2, cx, i, j, ok);
         assert forall|x: int| 0 <= x < e.len() implies rx_ev_pos(cx.packets, #[trigger] e[x]).0 == i
             && rx_ev_pos(cx.packets, e[x]).1 < j + 1 by {
             if x < e1.len() {
@@ -702,6 +709,32 @@ impl Connection {
                     assert(rx_frame_has(e1, cx.packets[i].frames[j2], i as nat, j2 as nat));
                 }
             }
+        }
+    }
+
+    /// Frame `j`, which may have failed: the first `j` frames did what recovery did, or the first `j + 1`.
+    proof fn lemma_cut_step(a: Connection, b: Connection, c: Connection, e2: Seq<RxRecEv>, cx: RxCx, i: int, j: int, ok: bool)
+        requires
+            Connection::rx_frame_work(b, c, e2, cx, i, j, ok),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            crate::api_spec::ld_frames::ld_frames(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames.take(j)), cx.now, cx.tp),
+        ensures
+            Connection::ld_cut(a, c, cx, i),
+    {
+        reveal(Connection::rx_frame_work);
+        reveal(Connection::rx_work);
+        let (k, fs) = (cx.packets[i].kind, cx.packets[i].frames);
+        let (x, y, all) = (crate::api_spec::ld_frames::of_kind(k, fs.take(j)), seq![(k, fs[j])], crate::api_spec::ld_frames::of_kind(k, fs));
+        crate::api_spec::ld_frames::lemma_frame_cut(b.rec_st(), c.rec_st(), e2, cx, i, j);
+        assert(x =~= all.take(j));
+        if c.ld_run() == b.ld_run() {
+            crate::api_spec::ld_frames::lemma_upto_first(a.ld_run(), c.ld_run(), all, j, cx.now, cx.tp);
+        } else {
+            crate::api_spec::ld_frames::lemma_frames_one(b.ld_run(), c.ld_run(), (k, fs[j]), cx.now, cx.tp);
+            crate::api_spec::ld_frames::lemma_frames_cat(a.ld_run(), b.ld_run(), c.ld_run(), x, y, cx.now, cx.tp);
+            assert(x + y =~= all.take(j + 1));
+            crate::api_spec::ld_frames::lemma_upto_first(a.ld_run(), c.ld_run(), all, j + 1, cx.now, cx.tp);
         }
     }
 
@@ -734,6 +767,7 @@ impl Connection {
         reveal(Connection::rx_frames_upto);
         reveal(Connection::rx_frames_work);
         assert(cx.packets[i].frames.take(cx.packets[i].frames.len() as int) =~= cx.packets[i].frames);
+        crate::api_spec::ld_frames::lemma_upto_all(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp);
     }
 
     /// The frames that ran, when they did not all.
@@ -957,6 +991,7 @@ impl Connection {
         &&& crate::api_spec::path_by::paths_by(a.paths, b.paths, a.hs_path, iset![cx.packets[i]])
         &&& Connection::rx_work(a, b, evs, cx, None)
         &&& forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]).0 == i
+        &&& Connection::ld_cut(a, b, cx, i)
     }
 
     pub(super) proof fn lemma_packet_frames(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int, done: bool)
@@ -1007,6 +1042,7 @@ impl Connection {
         Connection::lemma_got_cat(a, b, c, cx.packets[i].kind, cx.packets[i].frames, none);
         assert(cx.packets[i].frames + none =~= cx.packets[i].frames);
         Connection::lemma_after_ran(a, b, c, e2, cx, i);
+        crate::api_spec::ld_frames::lemma_upto_all(a.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp);
         reveal(Connection::rx_after_work);
         reveal(Connection::rx_packet_work);
         reveal(Connection::rx_work);
@@ -1097,6 +1133,7 @@ impl Connection {
         &&& evs.len() <= 1
         &&& forall|x: int| 0 <= x < evs.len() ==> #[trigger] evs[x] == RxRecEv::AddPath(cx.path) && !a.paths.has(cx.path)
         &&& !b.paths.has(cx.path) ==> evs.len() == 0
+        &&& crate::api_spec::ld_frames::ld_idle(a.ld_run(), b.ld_run())
     }
 
     pub(super) proof fn lemma_add_still(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
@@ -1136,6 +1173,7 @@ impl Connection {
             Connection::rx_add_work(a, a, Seq::<RxRecEv>::empty(), cx),
     {
         reveal(Connection::rx_add_work);
+        crate::api_spec::ld_frames::lemma_idle_refl(a.ld_run());
         crate::api_spec::path_by::lemma_by_same(a.paths, a.paths, a.hs_path, ISet::empty());
         Connection::lemma_still_struct(a, a, cx.path);
         Connection::lemma_work_still(a, a, cx);
@@ -1163,6 +1201,7 @@ impl Connection {
             Connection::rx_add_work(a, c, seq![RxRecEv::AddPath(cx.path)], cx),
     {
         reveal(Connection::rx_add_work);
+        crate::api_spec::ld_frames::lemma_idle_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(cx.path) });
         let e = RxRecEv::AddPath(cx.path);
         assert(seq![e][0] == e);
         assert(c.paths.has(cx.path));
@@ -1196,6 +1235,7 @@ impl Connection {
         &&& forall|x: int| 0 <= x < evs.len() ==> rx_ev_pos(cx.packets, #[trigger] evs[x]).0 == i
             || (evs[x] == RxRecEv::AddPath(cx.path) && !a.paths.has(cx.path))
         &&& !b.paths.has(cx.path) ==> evs.len() == 0
+        &&& Connection::ld_cut(a, b, cx, i)
     }
 
     pub(super) proof fn lemma_one_still(a: Connection, b: Connection, cx: RxCx, i: int)
@@ -1210,6 +1250,8 @@ impl Connection {
         reveal(Connection::rx_one_work);
         crate::api_spec::path_by::lemma_by_same(a.paths, b.paths, a.hs_path, iset![cx.packets[i]]);
         Connection::lemma_work_still(a, b, cx);
+        crate::api_spec::ld_frames::lemma_idle_refl(a.ld_run());
+        crate::api_spec::ld_frames::lemma_upto_none(a.ld_run(), b.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp);
     }
 
     /// The validations of a packet processed are its own.
@@ -1241,6 +1283,8 @@ impl Connection {
         reveal(Connection::rx_packet_work);
         reveal(Connection::rx_one_work);
         let e = e1 + e2;
+        crate::api_spec::ld_frames::lemma_idle_refl(c.ld_run());
+        crate::api_spec::ld_frames::lemma_upto_idle(a.ld_run(), b.ld_run(), c.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(cx.packets[i].kind, cx.packets[i].frames), cx.now, cx.tp);
         crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, ISet::empty(), iset![cx.packets[i]], iset![cx.packets[i]]);
         assert(rx_evs_before(cx.packets, e1, e2));
         Connection::lemma_work_cat(a, b, c, e1, e2, cx);
@@ -1281,6 +1325,7 @@ impl Connection {
             Connection::rx_one_work(a, b, e, cx, i),
         ensures
             crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], true)),
+            Connection::ld_cut(a, b, cx, i),
     {
         reveal(Connection::rx_one_work);
         reveal(Connection::rx_work);
@@ -1296,6 +1341,7 @@ impl Connection {
             Connection::rx_add_work(a, b, e, cx),
         ensures
             crate::api_spec::ld_from::ld_from(a.ld_run(), b.ld_run(), ISet::empty()),
+            crate::api_spec::ld_frames::ld_idle(a.ld_run(), b.ld_run()),
     {
         reveal(Connection::rx_add_work);
         reveal(Connection::rx_work);

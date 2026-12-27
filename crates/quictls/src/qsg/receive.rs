@@ -307,6 +307,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         crate::api_spec::qs_link::rx_pkts(v.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v.log),
         crate::api_spec::qs_gone::gone_told(v),
         crate::api_spec::qs_step::road_kept(v.v_conn_spec()),
+        crate::api_spec::qs_gone::timer_told(v0),
+        quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
@@ -1447,6 +1449,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.lemma_timer();
             lemma_receive_asks(d@.len() as nat);
             lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());
         }

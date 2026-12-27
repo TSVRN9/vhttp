@@ -513,6 +513,8 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& kp_low(o.kp) ==> kp_low(n.kp)
     // RFC 9002 A.7: loss recovery took the ACK frames of the packets entered, and no other.
     &&& conn_ran(o.h3s.conn.ld, n.h3s.conn, o.log, n.log)
+    // ... and of the packet that ended the connection the first few, or all.
+    &&& conn_cut(o.h3s.conn, n.h3s.conn, o.log, n.log)
     // the streams took the frames of the packets entered, and no other
     &&& conn_rx_run(o.h3s.conn, n.h3s.conn, got_frames(n.log, o.log.len() as int))
     &&& n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec()
@@ -566,6 +568,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& rest_logged(None, None, c, a, n.log)
     // Loss recovery took the ACK frames of those packets, from its start on some path.
     &&& c.v_phase_spec() is Open ==> exists|q: u64| #[trigger] conn_ran(LdRun { first: q, steps: Seq::empty() }, c, a, n.log)
+    &&& !(c.v_phase_spec() is Open) ==> exists|o: LdRun| o.steps.len() == 0 && #[trigger] log_cut(o, c.ld, n.log, 1, c.v_now_spec())
     &&& first_entry(n.log, crate::cids::initial_od(d)->Some_0)
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)

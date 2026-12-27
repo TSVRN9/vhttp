@@ -1,9 +1,9 @@
-# Three more clauses refused a lawful server: an ID given twice, a client that moves twice, a handshake refused late (MM-185, MM-186, MM-187, cl-actok, 2026-12-27)
+# Three more clauses refused a lawful server: an ID given twice, a client that moves twice, a handshake refused late (MM-192, MM-193, MM-194, cl-actok, 2026-12-27)
 
 - **Defect**:
-  1. MM-185: a client gave one connection ID under two sequence numbers. `packet_allowed` refused the server's packets under that ID while the first number was being retired, and `cid_for` refused them at a second address. RFC 9000 §19.15 says that a server MAY treat it as an error, so it need not notice.
-  2. MM-186: a client moved from address A to B under one ID of ours, then to C under another, and gave no new ID of its own. A server that kept using the client's ID at B (§9.5 lets it) was refused at C, though the ID was the current one at B.
-  3. MM-187: TLS said that the handshake was complete and refused a later message. If the Handshake key had sealed all it may, `spent` let nothing go any more, not even the close for that message, because `discarded` reads TLS's state after the refusal. Also, before any acknowledgment `spent` stopped one packet earlier than `packet_allowed` does.
+  1. MM-192: a client gave one connection ID under two sequence numbers. `packet_allowed` refused the server's packets under that ID while the first number was being retired, and `cid_for` refused them at a second address. RFC 9000 §19.15 says that a server MAY treat it as an error, so it need not notice.
+  2. MM-193: a client moved from address A to B under one ID of ours, then to C under another, and gave no new ID of its own. A server that kept using the client's ID at B (§9.5 lets it) was refused at C, though the ID was the current one at B.
+  3. MM-194: TLS said that the handshake was complete and refused a later message. If the Handshake key had sealed all it may, `spent` let nothing go any more, not even the close for that message, because `discarded` reads TLS's state after the refusal. Also, before any acknowledgment `spent` stopped one packet earlier than `packet_allowed` does.
 - **Escape**: each clause was written from the sentence of the RFC that forbids, and tried on the histories of a client that keeps the rules or breaks one once. None was derived for the server's own lives before.
 - **Class**: C12: a clause that refuses a lawful server.
 - **Fix**: `twice_given` excuses such an ID and no other; `same_id` is a chain of addresses (`id_chain`), two neighbours each with packets under one ID of ours; `spent` asks `space_done` of a space, and its last arm (`untold`) stops where four bytes tell no next number.

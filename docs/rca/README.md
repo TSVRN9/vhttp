@@ -185,6 +185,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-second-packet-refused.md`: a packet refused behind one of the same datagram that HTTP/3 objects to counted as refused after the connection had to end, so a lawful server was refused (C12).
 - `2026-12-26-path-left-by-the-clock.md`: the master statement moved a connection back to its last validated address by the clock alone, so a server whose timer was served a moment later was refused; giving up a challenge is an act now, `Lapsed` (C12).
 - `2026-12-26-equal-draws-refused.md`: a PATH_CHALLENGE whose random data happened to equal an earlier one's was refused, so no lawful server could be shown to keep the clause (C12).
+- `2026-12-26-end-of-a-life-unbounded.md`: the clauses proved of the lives let a server sleep past the end of a silent connection, and forget one right after its close; both are bounded now (C6).
+- `2026-12-26-closing-packet-cut.md`: the closing period was reckoned as if the packet that ended the connection were taken whole, and its ACK frame not yet, so a lawful server was refused (C6).
+- `2026-12-26-current-pto-without-backoff.md`: the statement's idle and closing deadlines took the PTO without its backoff, so they refused our server after a PTO and let one go early (C6).
 - `2026-12-26-close-behind-an-error.md`: the statement forbade our close to go out again when the packet in error had the client's close behind the error; the clause is now proved of the lives (C6).
 
 - `2026-12-25-violation-behind-the-close.md`: the statement refused a close for one frame when a later one of the same datagram broke a rule, though the server had not read it; a violation counts against the code now once something later was taken in (C6).

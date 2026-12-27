@@ -746,6 +746,7 @@ impl Connection {
         proof {
             lemma_rs_kept_view(o_rk, *self);
             super::rec_view::lemma_ld_pumped(o_rk, *self);
+            self.lemma_pumped_pto_spec(o_rk);
             Connection::lemma_retired_same(o_rk, *self);
             Connection::lemma_rx_ended_kept(o_rk, *self);
             self.lemma_rx_ok();

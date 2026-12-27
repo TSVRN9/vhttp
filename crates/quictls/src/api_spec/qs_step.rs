@@ -156,6 +156,10 @@ pub open spec fn receive_step(
     // RFC 9000 §9.3: it holds the path it sends on; §8.1, §8.2: every path's history is one that the rules allow.
     &&& road_kept(new.v_conn_spec())
     &&& h3s_held_ok(new.h3s)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& timer_told(old)
     // While it is open and TLS gave the 1-RTT keys, it holds them (so the integrity limit is counted: `qsg/limit.rs`).
     &&& super::qs_keyed::keyed(new)
     // Once TLS's handshake is complete, it reads 1-RTT packets (RFC 9001 §5.7).
@@ -219,6 +223,8 @@ pub open spec fn transmit_step(
     &&& timer_told(old)
     // What each connection keeps, `new`'s `out_log` with the datagram in it among it.
     &&& both_kept(old.v_conn_spec(), new.v_conn_spec())
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// What a transmit says of its seal (stated here for the rlimit of those who need only this).
@@ -463,6 +469,8 @@ pub open spec fn timeout_step(
     // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
     &&& timer_told(old)
     &&& quic::api_spec::conn_fed::trs_lawful(new.v_conn_spec())
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// `pump_backlog`'s CRYPTO feed: nothing when nothing waits to be fed, else one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
@@ -496,6 +504,7 @@ pub open spec fn pump_refed(v2: SpecQuicServer, s3: SpecQuicServer, now: u64, r:
     &&& crate::api_spec::qs_taken::rx_logged(v2, s2b, d)
     // under the 1-RTT keys alone
     &&& only_app(v2.log, s2b.log)
+    &&& super::tls_broke::tls_told(s2b, s3)
     // A refeed that leaves the connection alone took no packet.
     &&& s2b.h3s.conn == v2.h3s.conn ==> s2b.log == v2.log
     &&& qs_kp_glue(s2b, s3)
@@ -524,6 +533,7 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
+    &&& super::tls_broke::tls_told(v1, v2)
     &&& qs_kp_glue(v1, v2)
     // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
     &&& v2.stash == v1.stash
@@ -598,6 +608,8 @@ pub open spec fn pump_step(
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
     // RFC 9000 §8.2.1: only the stash's refeed starts path challenges (crate::chals).
     &&& exists|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3)
+    // RFC 9002 §6: its recovery is where its history led, open or not (so what a closing period's probe timeout is made of is told).
+    &&& quic::conn::conn_ld_ok(old.v_conn_spec()) && quic::conn::conn_ld_ok(new.v_conn_spec())
 }
 
 /// The path of the datagram kept.

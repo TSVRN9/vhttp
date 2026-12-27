@@ -7,4 +7,4 @@
 - **Class**: C6: a rule stated by what the code tests (a timer due) and not by what happened (a loss, a PTO).
 - **Fix**: a new allowance iff the call declared a loss or a PTO (`rs_timeout_new` in quic conn/timers.rs; `ld_out::ran_out`). A stale loss time is only armed again.
 - **Catch**: a proof. `v_burst_timed` is an equality over recovery's own history: 0 iff `ran_out`, else unchanged. quictls hands it on (`went::timed_by`).
-- **Evidence**: at a stale loss time `ran_out` is false and the old code stored 0, which the equality refuses (by argument; the old code was not run against the proof). Left open: a key discard opens an allowance too, and one that no packet brought has no act (row mm-burst-pump, closed since: MM-184).
+- **Evidence**: at a stale loss time `ran_out` is false and the old code stored 0, which the equality refuses (by argument; the old code was not run against the proof). Left open: a key discard opens an allowance too, and one that no packet brought has no act (row mm-burst-pump, closed since: MM-191).
