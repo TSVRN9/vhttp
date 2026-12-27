@@ -2090,6 +2090,8 @@ impl Connection {
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // A connection that has ended processes no frame.
+            old(self).phase_spec() is Open,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
             final(bud).asked() <= old(bud).asked(),
@@ -2644,36 +2646,119 @@ impl Connection {
         hide(crate::api_spec::conn_paths::paths_stand);
         let ghost s0 = *self;
         proof {
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
             self.paths.lemma_wf();
         }
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
-        if matches!(self.paths.state(path), PathState::Unvalidated) {
-            self.challenge_path(path, now, rand);
-        } else {
-            proof { self.lemma_calm_same(now, rand@); }
-        }
+        let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {
             assert(s1.paths.has(before));
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
         }
-        if !self.paths.challenge_owed(before) {
-            self.challenge_path(before, now, rand);
+        let owed = self.paths.challenge_owed(before);
+        self.ask_if(!owed, before, now, rand);
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+            assert(self.paths.has(before));
+            assert(crate::path::path_ok(self.paths.path(before)));
+            Connection::lemma_asks_trans(s0, s1, *self, now, rand@);
+            Connection::lemma_asks_open(s0, *self, now, rand@);
+        }
+    }
+
+    /// What asking a path leaves alone, and what it draws (`challenge_path`'s relations). Transitive.
+    #[verifier::opaque]
+    pub(super) closed spec fn asks(o: Connection, c: Connection, now: u64, rand: Seq<u8>) -> bool {
+        &&& crate::api_spec::conn_paths::paths_stand(c.paths, o.paths)
+        &&& Connection::n9_from(o, c, rand)
+        &&& c.amp_grew(o)
+        &&& c.frames_kept(o)
+        &&& c.paths.active_spec() == o.paths.active_spec()
+        &&& c.paths.ids() == o.paths.ids()
+        &&& forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r)
+        &&& c.rs == o.rs
+        &&& c.lc == o.lc
+        &&& c.issued_g == o.issued_g
+        &&& Connection::rs_kept(o, c)
+        &&& c.streams == o.streams
+        &&& c.events == o.events
+        &&& c.peer_cids == o.peer_cids
+        &&& Connection::crx_kept(o, c)
+        &&& Connection::rx_calm(o, c)
+        &&& crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand)
+    }
+
+    /// `asks`, opened.
+    #[verifier::spinoff_prover]
+    proof fn lemma_asks_open(o: Connection, c: Connection, now: u64, rand: Seq<u8>)
+        requires
+            Connection::asks(o, c, now, rand),
+        ensures
+            crate::api_spec::conn_paths::paths_stand(c.paths, o.paths),
+            Connection::n9_from(o, c, rand),
+            c.amp_grew(o),
+            c.frames_kept(o),
+            c.paths.active_spec() == o.paths.active_spec(),
+            c.paths.ids() == o.paths.ids(),
+            forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r),
+            c.rs == o.rs,
+            c.lc == o.lc,
+            c.issued_g == o.issued_g,
+            Connection::rs_kept(o, c),
+            c.streams == o.streams,
+            c.events == o.events,
+            c.peer_cids == o.peer_cids,
+            Connection::crx_kept(o, c),
+            Connection::rx_calm(o, c),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand),
+    {
+        reveal(Connection::asks);
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_asks_trans(a: Connection, b: Connection, c: Connection, now: u64, rand: Seq<u8>)
+        requires
+            Connection::asks(a, b, now, rand),
+            Connection::asks(b, c, now, rand),
+        ensures
+            Connection::asks(a, c, now, rand),
+    {
+        hide(crate::api_spec::conn_paths::paths_stand);
+        reveal(Connection::asks);
+        crate::api_spec::conn_paths::lemma_stand(b.paths, c.paths, a.paths);
+        Connection::lemma_n9_trans(a, b, c, rand);
+        Connection::lemma_calm_trans(a, b, c);
+        c.lemma_grew_trans(b, a);
+        crate::api_spec::path_heard::lemma_step_trans(a.paths, b.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
+    }
+
+    /// Asks path `q` (`challenge_path`) if `go`.
+    #[verifier::spinoff_prover]
+    fn ask_if(&mut self, go: bool, q: PathId, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            old(self).wf(),
+            old(self).paths.has(q),
+            old(self).chal_used <= 3,
+        ensures
+            Connection::asks(*old(self), *final(self), now, rand@),
+            final(self).wf(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).chal_used <= old(self).chal_used + 1,
+            forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
+            !go ==> *final(self) == *old(self),
+            go ==> final(self).paths.path(q).owed && !(final(self).paths.path(q).state is Unvalidated),
+    {
+        if go {
+            self.challenge_path(q, now, rand);
         } else {
             proof { self.lemma_calm_same(now, rand@); }
         }
-        proof {
-            assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
-            self.paths.lemma_wf();
-            assert(crate::path::path_ok(self.paths.path(before)));
-            crate::api_spec::conn_paths::lemma_stand(s1.paths, self.paths, s0.paths);
-            Connection::lemma_n9_trans(s0, s1, *self, rand@);
-            Connection::lemma_calm_trans(s0, s1, *self);
-            self.lemma_grew_trans(s1, s0);
-            crate::api_spec::path_heard::lemma_step_trans(s0.paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
-        }
+        proof { reveal(Connection::asks); }
     }
 
     /// `challenge_path`'s relations where nothing is asked.

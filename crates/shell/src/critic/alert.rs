@@ -1183,7 +1183,8 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
-
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
@@ -1211,7 +1212,8 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
-
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
@@ -1313,7 +1315,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
         assert(l.acts[0] is Opened && l.acts[1] is Tls && l.acts[2] is Sent);
     }
     crate::critic::slept::lemma_no_wait(h, cfg, l);
-    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
     lemma_alert_accounts(h, cfg, l, ls);
 }
 

@@ -29,7 +29,7 @@
 | room_told.rs (quic conn_counted.rs, quictls polled.rs) | a small datagram with a path frame goes only where quic's own count of the path has no room for 1200 bytes, and that count is no less than what came from the address in datagrams that opened (RFC 9000 §8.2.1) |
 | hushed.rs (quic ld_reported.rs) | of such a client: no STREAM frame begins with what an acknowledgment taken in had |
 
-Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-184 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
+Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-191 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
 
 Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all, done but for its converse; mm-path-room, done where the acts have not validated the address (`full_fits`, docs/rca/2026-12-27-path-size-refused.md).
 

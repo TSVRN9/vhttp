@@ -485,7 +485,8 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         closes_first(h, cfg, l),
         gone_known(h, cfg, l),
         gone_waited(h, cfg, l),
-
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
         crate::critic::first::none_piled(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
@@ -630,7 +631,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         assert(i == 0);
     }
     crate::critic::slept::lemma_no_wait(h, cfg, l);
-    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l));
+    assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
     lemma_hello_accounts(h, cfg, l, ls);
 }
 

@@ -67,6 +67,8 @@ pub mod gen_why;
 pub mod worn;
 pub mod rans;
 #[cfg(verus_keep_ghost)]
+pub mod cuts;
+#[cfg(verus_keep_ghost)]
 pub mod idled;
 #[cfg(verus_keep_ghost)]
 pub mod went;
@@ -85,6 +87,10 @@ pub mod steps;
 pub mod tls_step;
 #[cfg(verus_keep_ghost)]
 pub mod turned;
+#[cfg(verus_keep_ghost)]
+pub mod heard_one;
+#[cfg(verus_keep_ghost)]
+pub mod unheard;
 pub mod tls_tp;
 
 use inv::*;
@@ -190,6 +196,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.wf(),
         ensures
             crate::api_spec::qs_credit::few_told(self.view()),
+            quic::conn::conn_ld_ok(self.view().h3s.conn),
     {
         let v = self.view();
         self.lemma_wf();

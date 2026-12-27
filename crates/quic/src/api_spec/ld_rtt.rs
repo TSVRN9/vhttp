@@ -88,6 +88,44 @@ proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
     }
 }
 
+/// Slot `z`'s estimate, but for the least and the latest round trip: what a probe timeout is made of (RFC 9002 §6.2.1).
+pub open spec fn rtt_like(v: SpecRecovery, w: SpecRecovery, z: PathId) -> bool {
+    &&& w.cc.contains_key(z) && w.rtt.contains_key(z)
+    &&& w.rtt[z].smoothed == v.rtt[z].smoothed && w.rtt[z].var == v.rtt[z].var
+}
+
+/// A step that takes no sample and starts no estimator, whatever other slots there are.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rtt_like_step(a: LdState, act: LdAct, b: LdState, z: PathId)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        a.v.cc.contains_key(z) && a.v.rtt.contains_key(z),
+        !(act is Sample) && !(act is Reset),
+    ensures
+        rtt_like(a.v, b.v, z),
+{
+}
+
+/// The steps `i` to `j` of `r`.
+pub proof fn lemma_rtt_like(r: LdRun, i: int, j: int, z: PathId)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        r.at(i).v.cc.contains_key(z) && r.at(i).v.rtt.contains_key(z),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset),
+    ensures
+        rtt_like(r.at(i).v, r.at(j).v, z),
+    decreases j - i,
+{
+    if i < j {
+        lemma_rtt_like(r, i, j - 1, z);
+        super::ld_thm::lemma_at(r, j - 1);
+        super::ld_fate::lemma_fit(r, j - 1);
+        lemma_rtt_like_step(r.at(j - 1), r.steps[j - 1].act, r.at(j), z);
+    }
+}
+
 /// Only a packet sent moves the clock, only an ACK frame's first step the largest acknowledged, and a space given up stays so.
 pub proof fn lemma_rest_step(r: LdRun, i: int, k: PacketKind)
     requires

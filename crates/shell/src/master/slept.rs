@@ -1,6 +1,7 @@
-//! E. Progress, of a wait that the connection outlived: the server read its clock again no later than the connection's idle timeout and,
+//! E. Progress, of a wait of an open connection: the server read its clock again no later than the connection's idle timeout and,
 //! before the handshake is complete, its deadline (`woken_by`). That the connection was still open when the wait began is told by what it
-//! did afterwards (`works_on`): a connection that ended opens no packet and sends nothing but its close (RFC 9000 §10.2).
+//! did afterwards (`works_on`): a connection that ended opens no packet and sends nothing but its close (RFC 9000 §10.2). Or by what it did
+//! before: nothing that could have ended it (`gone_else`), and a connection whose time was up is gone before the server waits.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -62,12 +63,18 @@ pub open spec fn wakes_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     )
 }
 
-/// ... of the wait before the clock read `h[at]`, if the open connection outlived it.
-pub open spec fn woke_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
-    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) ==> wakes_for(h, cfg, l, a, until)
+/// The connection that had done `a`, the first of its acts, was open when the wait before the clock read `h[at]` began: it worked on after
+/// it, or there was no ground to end it.
+pub open spec fn waits_open(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int) -> bool {
+    works_on(l.acts, a.len() as int) || !gone_else(h, a, at)
 }
 
-/// No wait that the open connection outlived was set to end later than the connection's own deadlines.
+/// ... of the wait before the clock read `h[at]`, if the connection was open.
+pub open spec fn woke_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
+    until_tick(l, at) matches Some(a) ==> waits_open(h, l, a, at) ==> wakes_for(h, cfg, l, a, until)
+}
+
+/// No wait of an open connection, its last one neither, was set to end later than the connection's own deadlines.
 #[verifier::opaque]
 pub open spec fn woken_by(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> woke_by(h, cfg, l, at, until))

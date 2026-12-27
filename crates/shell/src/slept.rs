@@ -1422,14 +1422,51 @@ pub proof fn lemma_open_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// Nothing to end the life by view `k`, where the server waited: its connection was open there.
+#[verifier::spinoff_prover]
+proof fn lemma_open_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, j: int)
+    requires
+        crate::gone_told::run_told(h, cfg, run, units, ts),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && e is Clock && e->slept is Some,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        led(led_of(run, units, k).0, j),
+        !moved_about(h, ts[j]),
+        !gone_else(h, whole_of(run, units, k)[j], run[k].hist.len() as int),
+    ensures
+        !shut_at(run[k], led_of(run, units, k).0, j),
+{
+    hide(server_ok_run);
+    assert(server_ok_run(h, cfg, run, units)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    let w = led_of(run, units, k).0;
+    let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j;
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(run[k].slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+    }
+    if !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open) {
+        crate::gone_told::lemma_shut_why(h, cfg, run, units, ts, k, c);
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        let (a, f) = (w.ls[j].acts, whole_of(run, units, k)[j]);
+        assert(strip(f) == strip(a) && starts(f) && starts(a)) by {
+            reveal(wholes);
+        }
+        crate::blind_gone::lemma_rest_else(h, a, f, run[k].hist.len() as int);
+    }
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_woken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),
+        crate::gone_told::run_told(h, cfg, run, units, ts),
         0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
         tps_as(led_of(run, units, units.len() as int).0, ts),
         tps_as(led_of(run, units, units.len() as int).0, ls),
+        !moved_about(h, ts[j]),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
     ensures
@@ -1440,13 +1477,17 @@ pub proof fn lemma_woken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let l = ls[j];
     assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> woke_by(h, cfg, l, at, until)) by {
         if let Ev::Clock { slept: Some(until), .. } = h[at] {
-            if until_tick(l, at) is Some && works_on(l.acts, until_tick(l, at)->0.len() as int) {
+            if until_tick(l, at) is Some && waits_open(h, l, until_tick(l, at)->0, at) {
                 let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
                 let a = l.acts.take(i);
                 assert(until_tick(l, at) == Some(a));
                 let k = lemma_read_unit(h, cfg, run, units, n, j, i, at);
                 let w = led_of(run, units, k).0;
-                lemma_open_then(h, cfg, run, units, k, j);
+                if works_on(l.acts, i) {
+                    lemma_open_then(h, cfg, run, units, k, j);
+                } else {
+                    lemma_open_there(h, cfg, run, units, ts, k, j);
+                }
                 let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open;
                 lemma_stayed_at(h, cfg, run, units, ts, k, n, j, x);
                 lemma_stayed_at(h, cfg, run, units, ls, k, n, j, x);

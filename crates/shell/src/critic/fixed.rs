@@ -210,17 +210,15 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     lemma_debt(h, cfg, l, a, until, Duty::Reset(id));
 }
 
-/// The other way round from `clauses::lemma_gone_must`.
+/// Of an act that drops the state, `gone_ok` is what is left to say.
 #[verifier::spinoff_prover]
-proof fn lemma_gone_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,
         !(a.last() is Gone),
-        x is Gone,
-        gone_in(h, a, x->Gone_at),
-        gone_ok(h, cfg, l, a),
+        gone_in(h, a, at),
     ensures
-        act_ok(h, cfg, l, a, x),
+        act_ok(h, cfg, l, a, Act::Gone { at }) == gone_ok(h, cfg, l, a),
 {
     hide(gone_ok);
 }
@@ -253,11 +251,7 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         act_ok(h, cfg, l, a, Act::Gone { at }) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {
     lemma_early_ground(h, cfg, l, a);
-    if gone_ok(h, cfg, l, a) {
-        lemma_gone_let(h, cfg, l, a, Act::Gone { at });
-    } else {
-        crate::critic::clauses::lemma_gone_must(h, cfg, l, a, at);
-    }
+    lemma_gone_act(h, cfg, l, a, at);
 }
 
 /// The last act counted no packet.

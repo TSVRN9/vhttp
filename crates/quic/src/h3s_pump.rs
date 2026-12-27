@@ -128,6 +128,8 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
 #[verifier::opaque]
 pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.hs.peer_tp == c0.hs.peer_tp
+    // RFC 9001 §4.9: no packet number space is given up.
+    &&& c1.live == c0.live
     &&& crate::api_spec::crypto_log::hs_same(c0, c1)
     &&& conn_no_revival(c0, c1)
     &&& conn_rx_ended(c0, c1)
@@ -194,6 +196,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.cids == c0.cids,
         c1.hs.hs_dl == c0.hs.hs_dl,
         c1.hs.peer_tp == c0.hs.peer_tp,
+        c1.live == c0.live,
         crate::api_spec::crypto_log::hs_same(c0, c1),
         conn_no_revival(c0, c1),
         conn_rx_ended(c0, c1),

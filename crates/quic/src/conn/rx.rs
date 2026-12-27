@@ -73,6 +73,7 @@ impl Connection {
     pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
         &&& Connection::shut_rx(o, c)
         &&& c.ids == o.ids
+        &&& c.live_h == o.live_h
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.idle == o.idle
@@ -334,6 +335,7 @@ impl Connection {
             cx.len == n,
             old(self).wf(),
             old(self).settled(),
+            old(self).phase_spec() is Open,
             !old(self).paths.has(path),
             old(self).complete,
             cx.path == path,
@@ -466,6 +468,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
+            // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
+            old(self).phase_spec() is Open,
         ensures
             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
             paths_idle(old(self).paths, final(self).paths),
@@ -1186,7 +1190,6 @@ impl Connection {
                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
                 Connection::lemma_dgram_ensures(o_rk, m, *self, path, datagram_len, packets, error, now, rand);
                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
-                Connection::lemma_shut_view(o_rk, *self);
                 Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
             }
         };
@@ -1268,7 +1271,9 @@ impl Connection {
             Connection::moved_asked(o, m) ==> Connection::moved_asked(o, c),
             Connection::paths_within(o, m, path) ==> Connection::paths_within(o, c, path),
             m.error_ends(path, len, ps, e) ==> c.error_ends(path, len, ps, e),
+            Connection::shut_after(o, m) ==> conn_shut_now(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_shut_view(o, c);
         assert(forall|k: PacketKind| #[trigger] c.sent(k) == m.sent(k));
     }
 
@@ -1339,6 +1344,7 @@ impl Connection {
         let took = m.lemma_n_open(o, path, len, ps, e);
         assert(o.view_spec().ld == o.ld_run() && m.view_spec().ld == m.ld_run());
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_peer_ack_tp_spec();
         let l = crate::rfc_conn::lemma_rx_logged(o.view_spec(), m.view_spec(), path, len, now, ps, e, took);
         let c = Connection { rx_log: Ghost(l), ..m };
         Connection::lemma_relogged(o, m, c, path);
@@ -2177,6 +2183,7 @@ impl Connection {
             Connection::lemma_dupto_work(s1, *self, evs, cx, dn);
             if error is None {
                 crate::api_spec::ld_from::lemma_from_refl(self.ld_run(), ISet::empty());
+                crate::api_spec::ld_frames::lemma_idle_refl(self.ld_run());
                 crate::api_spec::path_by::lemma_by_self(self.paths, path, ISet::empty());
                 Connection::lemma_n_after(s1, *self, *self, path, datagram_len, first@, cx.packets, None, g);
             }
@@ -2563,6 +2570,7 @@ impl Connection {
         crate::api_spec::ld_from::lemma_from_refl(o.ld_run(), crate::api_spec::ld_from::took_if(cx.packets[i], false));
         crate::api_spec::path_by::lemma_by_self(o.paths, o.hs_path, crate::api_spec::path_by::one_if(cx.packets[i], false));
         crate::api_spec::chals_by::lemma_chals_self(o.paths, path, seq![cx.packets[i]], seq![false]);
+        Connection::lemma_cut_nil(o, cx.packets[i]);
         Connection::lemma_one(o, o, path, len, first, cx.packets[i], false);
     }
 
@@ -2635,6 +2643,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] b.recv(j) == o.recv(j),
             b.now == o.now,
             c.now == o.now,
+            cx.now == o.now && cx.tp == o.peer_ack_tp_spec(),
             Connection::dgram_frame(o, c),
             c.paths.has(path),
             r is Ok,
@@ -2665,6 +2674,7 @@ impl Connection {
         Connection::lemma_gate_moved(o, b, c, path, len, p);
         assert(o.paths.wf()) by { reveal(parts::wf_parts); }
         Connection::lemma_gate_follows(o, b, c, path, p@, r);
+        assert(Connection::cut_one(o, c, p@, true)) by { Connection::lemma_dgram_frame_keys(o, c); }
         Connection::lemma_one_taken(o, b, c, c, path, len, first, p, r, Some(true));
         Connection::lemma_one(o, c, path, len, first, p@, true);
     }
@@ -2745,6 +2755,7 @@ impl Connection {
             b.rxq() == o.rxq(),
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
+            Connection::cut_one(o, c, p@, true),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
@@ -2780,6 +2791,7 @@ impl Connection {
             b.rxq() == o.rxq(),
             Connection::packet_judged(b, m, p@, r),
             crate::api_spec::ld_from::ld_from(o.ld_run(), c.ld_run(), crate::api_spec::ld_from::took_if(p@, true)),
+            Connection::cut_one(o, c, p@, true),
             crate::api_spec::path_by::paths_by(o.paths, c.paths, o.hs_path, crate::api_spec::path_by::one_if(p@, true)),
             crate::api_spec::chals_by::chals_by(o.paths, c.paths, path, seq![p@], seq![true]),
             c.paths.has(path),
@@ -3103,6 +3115,8 @@ impl Connection {
             reveal(Connection::moved_discard);
             reveal(Connection::dgram_frame);
             assert(self.paths == s1.paths);
+            // The discard ends the backoff (RFC 9002 §6.2.2), so the PTO does not grow.
+            s0.lemma_pto_spec_grows(*self);
             crate::cid::lemma_stay_same(s0.local_cids, self.local_cids);
             assert forall|p: PathId| #[trigger] paths_took(s0.paths, self.paths, s0.hs_path, p, Seq::empty()) by {
                 lemma_took_idle(s0.paths, self.paths, s0.hs_path, p);
