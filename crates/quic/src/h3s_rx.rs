@@ -250,6 +250,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             conn_step_on_datagram(old(self).view().conn, final(self).view().conn, path, len, plains_view(packets@), error_view(error), now, rand@),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
