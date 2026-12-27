@@ -477,11 +477,12 @@ impl SpecConn {
         2 * self.crypto.ctx_i.ranges_held() + self.crypto.ctx_i.td_nodes() + 2 * self.crypto.ctx_h.ranges_held() + self.crypto.ctx_h.td_nodes()
     }
 
-    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has.
+    /// Path `q` holds DCID `c`, and any other path holding `c` has the `peer_used` `q` has, unless `c` is empty
+    /// (§9.5's linking rule is of IDs with octets, `wf_dcids`).
     pub closed spec fn v_dcid_held(&self, q: PathId, c: Seq<u8>) -> bool {
         &&& self.paths.paths.path(q).dcid == Some(c)
         &&& forall|r: PathId|
-            #[trigger] self.paths.paths.has(r) && r != q && self.paths.paths.path(r).dcid == Some(c)
+            #[trigger] self.paths.paths.has(r) && c.len() > 0 && r != q && self.paths.paths.path(r).dcid == Some(c)
                 ==> self.paths.paths.path(r).peer_used == self.paths.paths.path(q).peer_used
     }
 

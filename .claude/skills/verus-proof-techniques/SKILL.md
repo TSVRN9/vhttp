@@ -676,3 +676,7 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
 the client's one path, and what room the acts leave. One body that called for all three ran out three times over as splits moved the cost;
 it passed with one lemma for each source and the premises handed between them under one opaque name (`may_answer`: handshake, table, window).
 `reveal` it only where a fact is made and where the last step reads it. Verus refuses a `hide` inside a `match` arm.
+## From cl-bugs
+- **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
+  (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
+- **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
