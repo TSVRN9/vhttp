@@ -514,4 +514,27 @@ pub proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     hide(tls);
 }
 
+/// HOLE (today): ten streams with bytes never sent, and the connection's credit a little short of a full piece, excuse an eleventh; the premises
+/// ask nothing to be in flight.
+pub proof fn lemma_starved_excuse_each_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, js: Seq<u64>, id: u64, n: nat)
+    requires
+        js.len() >= quic::streams::BUFFERS && js.no_duplicates() && !js.contains(id),
+        forall|i: int| 0 <= i < js.len() ==> l.out.contains_key(#[trigger] js[i]) && high(frames_out(h, a), js[i]) < l.out[js[i]].len(),
+        may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) - high_all(frames_out(h, a)) < FLOOR,
+        is_new(h, l, a, id, n),
+    ensures
+        held_up(h, cfg, l, a, id),
+        !able(h, cfg, l, a, Duty::Stream(id, n)),
+{
+    hide(tls);
+    hide(may_go);
+    hide(has_credit);
+    assert(ten_busy(h, cfg, l, a, js, id)) by {
+        assert forall|i: int| 0 <= i < js.len() implies busy(h, cfg, l, a, #[trigger] js[i]) by {
+            assert(unfunded(h, cfg, l, a, js[i]));
+        }
+    }
+    reveal(held_up);
+}
+
 } // verus!
