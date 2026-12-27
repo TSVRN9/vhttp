@@ -510,4 +510,80 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(rests);
 }
 
+
+// =====================================================================================================================
+// A client that moved
+// =====================================================================================================================
+
+/// At the wait of unit `k`, by the acts the life of slot `c` had then: the input is used.
+#[verifier::spinoff_prover]
+proof fn lemma_used_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, k: int, c: ConnId, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        used_ok(run[k].hist, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
+{
+    hide(server_ok_run);
+    let (g, a) = (run[k].hist, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+    assert(slept_at(units, k) is Some);
+    lemma_taken_at(h, cfg, run, units, k, c);
+    lemma_taken_unused(g, cfg, l, a, until);
+    reveal(none_unused);
+    reveal(used_ok);
+    assert forall|d: Duty| uses_input(d) implies !#[trigger] owes(g, cfg, l, a, until, d) by {
+        match d {
+            Duty::Tls(lv, n) => assert(!owes(g, cfg, l, a, until, Duty::Tls(lv, n))),
+            Duty::Read(id, n) => assert(!owes(g, cfg, l, a, until, Duty::Read(id, n))),
+            Duty::Fin(id) => assert(!owes(g, cfg, l, a, until, Duty::Fin(id))),
+            _ => {},
+        }
+    }
+}
+
+/// Of every life of the server, wherever its client was.
+#[verifier::spinoff_prover]
+pub proof fn lemma_used_always(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        crate::gone_told::run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+    ensures
+        used_always(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    let n = units.len() as int;
+    let l = ls[j];
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> used_by(h, cfg, l, at, until)) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            if until_tick(l, at) is Some && (works_on(l.acts, until_tick(l, at)->0.len() as int) || !end_known(h, cfg, l, until_tick(l, at)->0, at)) {
+                let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
+                let a = l.acts.take(i);
+                assert(until_tick(l, at) == Some(a));
+                let k = lemma_read_unit(h, cfg, run, units, n, j, i, at);
+                let w = led_of(run, units, k).0;
+                if works_on(l.acts, a.len() as int) {
+                    lemma_open_then(h, cfg, run, units, k, j);
+                } else {
+                    crate::open_until::lemma_open_unended(h, cfg, run, units, ts, ls, k, j);
+                }
+                let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open;
+                lemma_used_then(h, cfg, run, units, l, k, c, until);
+                crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
+                assert(h.take(at) =~= run[k].hist);
+            }
+        }
+    }
+    reveal(used_always);
+}
+
 } // verus!

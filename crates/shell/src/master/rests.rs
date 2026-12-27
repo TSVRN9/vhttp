@@ -222,4 +222,55 @@ pub open spec fn rests(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> rested_by(h, cfg, l, at, until))
 }
 
+
+/// What was received is used (`lifted`'s `Tls`, `Read`, `Fin`), of any client, one that moved too (row mm-left-path): these read no
+/// address.
+pub open spec fn uses_input(d: Duty) -> bool {
+    d is Tls || d is Read || d is Fin
+}
+
+#[verifier::opaque]
+pub open spec fn used_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| uses_input(d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
+}
+
+/// ... of the wait before the clock read `h[at]`, if the connection was open then: it went on, or nothing gives a reason why it should be
+/// over. Not said, unlike `rested_by`: of one that had such a reason, did no more and timed out later (`timed_later`).
+pub open spec fn used_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
+    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) ==> used_ok(h.take(at), cfg, l, a, until)
+}
+
+/// The server never waited with input of an open connection unused.
+#[verifier::opaque]
+pub open spec fn used_always(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> used_by(h, cfg, l, at, until))
+}
+
+/// `rests` says it of the lives it is said of: the critics' lawful history needs no more.
+pub proof fn lemma_rests_used(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        rests(h, cfg, l),
+    ensures
+        used_always(h, cfg, l),
+{
+    reveal(rests);
+    reveal(used_always);
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> used_by(h, cfg, l, at, until)) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            assert(rested_by(h, cfg, l, at, until));
+            if until_tick(l, at) is Some {
+                let a = until_tick(l, at)->0;
+                if works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) {
+                    assert(open_then(h, cfg, l, a, at));
+                    reveal(rested_ok);
+                    reveal(used_ok);
+                    assert forall|d: Duty| uses_input(d) implies !#[trigger] owes(h.take(at), cfg, l, a, until, d) by {
+                        assert(lifted(h.take(at), cfg, l, a, d));
+                    }
+                }
+            }
+        }
+    }
+}
+
 } // verus!

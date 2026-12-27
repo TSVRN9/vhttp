@@ -1,0 +1,22 @@
+# cl-moved: the lift to a client that moved (row mm-left-path)
+
+`master::rests` is said of a life whose client stayed at one address (`one_address`), and its proof reads the address at almost every
+step (`home_rtt::stayed`). This area takes the duties one at a time to every life.
+
+## Stands
+- `used_always` (master/rests.rs), in `recovery_proved`: Tls, Read, Fin of every life. Proof: `resting::lemma_used_always`, from
+  `lemma_taken_at`, which reads no address. Critic: `critic::rests::lemma_left_unused_rejects`.
+
+## Its premise, narrower than `rests`
+The connection went on (`works_on`), or nothing before the wait gave a reason to end it (`!end_known`). Not: it only timed out
+later (`timed_later`). `end_known` counts every challenge sent (`asked_path`), so for a moved client that case matters: a wait after
+the challenge, with nothing but the time-out after it. `open_until::lemma_open_later` needs `stayed` for `lemma_timed_waited`.
+
+## The other duties, and what reads the address
+| duties | proof | reads the address in |
+| --- | --- | --- |
+| Settle | `lemma_settled_at` | `lemma_seen_all` (recovery's state per path) |
+| Probe | `lemma_probed_at` | `home_road::lemma_probe_spent`, `home_early` |
+| Wake | `home_wake::lemma_woken_at` | the round trip and the timers |
+| Control, Challenge, Crypto, Done | `lemma_begun`, `home_crypto` | `lemma_begun_paid` |
+| Retire, Stop, Reset, Stream, Data, StreamData, Streams, Reply | `rest_held::lemma_held_at` | `home_fits::lemma_home_owed` (what is in flight) |

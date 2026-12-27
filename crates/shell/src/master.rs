@@ -1192,6 +1192,7 @@ pub open spec fn recovery_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> grows_met(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> woken_by(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> rests(h, cfg, ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> used_always(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_waited(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_kept(h, cfg, ls[j])
     &&& forall|j: int, x: Addr| 0 <= j < ls.len() && #[trigger] one_address(h, ls[j], x) ==> gone_took(h, cfg, ls[j])
