@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_count.rs b/crates/quic/src/crypto_count.rs
-index 652487290..4a7f50784 100644
+index 9c7613f5e..a5760043c 100644
 --- a/crates/quic/src/crypto_count.rs
 +++ b/crates/quic/src/crypto_count.rs
-@@ -314,7 +314,8 @@ pub open spec fn frame_ranges(f: SpecFrame) -> nat {
+@@ -315,7 +315,8 @@ pub open spec fn frame_ranges(f: SpecFrame) -> nat {
  
  /// One frame's load: its type byte, its data and its ACK Ranges.
  pub open spec fn frame_load(f: SpecFrame) -> nat {
