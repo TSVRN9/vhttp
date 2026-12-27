@@ -353,6 +353,9 @@ pub proof fn lemma_by_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2:
         assert(echoes_named(h, a, c, m)) by {
             reveal(echoes_by);
         }
+        assert(holds_fed(c, c2)) by {
+            reveal(echoes_fed);
+        }
         lemma_named_fed(h, a, b, c, c2, path, m, m2);
     }
     reveal(echoes_by);
@@ -624,6 +627,10 @@ pub proof fn lemma_by_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: Spe
     reveal(echoes_out);
     if c2.v_phase_spec() is Open {
         assert(c.v_phase_spec() is Open);
+        assert forall|p: PathId| #[trigger] owed_ch(c2, p) <= owed_ch(c, p) by {
+            assert(owed_ch(c2, p) + resp_on(Some(d), p) <= owed_ch(c, p));
+            assert(resp_on(Some(d), p) >= 0);
+        }
         lemma_named_sent(h, a, x, c, c2, d, m);
         assert forall|p: PathId| #[trigger] owed_ch(c2, p) <= if m.contains_key(p) { echoes_due(h, b, m[p]) } else { 0 } by {
             assert(owed_ch(c2, p) + resp_on(Some(d), p) <= owed_ch(c, p));
