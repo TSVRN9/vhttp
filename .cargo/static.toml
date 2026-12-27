@@ -11,6 +11,9 @@
 # `-unroll-runtime=false`: a loop whose count is not constant keeps one lap of the machine for one lap of MIR. Unrolled, it has a second loop for the rest, and no place in the machine's code
 # corresponds to the head of MIR's. A loop of a constant count may still be unrolled away.
 # `-disable-loop-idiom-all`: a loop of single stores stays one. LLVM makes one call of memcpy or memset of it otherwise, and no lap of MIR's has a counterpart in the machine's code.
+# `-opt-disable`: three passes of LLVM that change what a function does with its stack and its calls, not how one computes. `tailcallelim` makes a loop of a function that calls itself last, so the
+# machine has one activation where MIR has as many as there are laps, each with places of its own. `function-attrs` and `rpo-function-attrs` find out that a function only reads or has no effect;
+# LLVM then drops a call of it or makes one of two, and MIR's call has no counterpart in the machine's code. The text is no larger. Survey: 306 functions lost, 330 before (docs/x86/calls.md).
 [unstable]
 build-std = ["core", "alloc"]
 
@@ -24,5 +27,6 @@ rustflags = [
     "-Clink-arg=-Wl,-z,norelro", "-Clink-arg=-Wl,-T,crates/rt/static.ld", "-Clink-arg=-Wl,--orphan-handling=error",
     "-Zmerge-functions=disabled", "-Zmutable-noalias=no", "-Zbox-noalias=no", "--cfg", "ct_refs_may_alias",
     "-Cllvm-args=-unroll-runtime=false", "-Cllvm-args=-disable-loop-idiom-all",
+    "-Cllvm-args=-opt-disable=tailcallelim,function-attrs,rpo-function-attrs",
     "-Zalways-encode-mir",
 ]
