@@ -95,7 +95,18 @@ proof fn lemma_no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         }
         lemma_no_end(h, cfg, l, b);
         assert(a.take(a.len() as int) =~= a);
+        lemma_no_end_here(h, cfg, l, a);
     }
+}
+
+proof fn lemma_no_end_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        a.len() > 0,
+        end_at(h, cfg, l, a.drop_last(), false) is None,
+        !ending(h, cfg, l, a),
+    ensures
+        end_at(h, cfg, l, a, false) is None,
+{
 }
 
 proof fn lemma_not_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -169,8 +180,56 @@ pub proof fn lemma_come_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
-    assert(given_up(h, cfg, l, a, x));
-    assert(current_path(h, cfg, l, a) == y);
+    lemma_out_of_time(h, cfg, l, a, n, x);
+    lemma_leaves(h, cfg, l, a, x);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+    lemma_path_at_tick_rejects(h, cfg, l, a, x);
+}
+
+/// A validation that is `out_of_time` failed.
+proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        out_of_time(h, cfg, l, a, n, x),
+    ensures
+        given_up(h, cfg, l, a, x),
+{
+    assert(challenged(h, a, n, x, false));
+}
+
+/// Where the acts have the connection once validating the address `x` it was at failed.
+proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        given_up(h, cfg, l, a, x),
+    ensures
+        current_path(h, cfg, l, a) == (match last_valid(h, cfg, l, a, a.len()) {
+            Some(y) => y,
+            None => x,
+        }),
+{
+}
+
+/// What is sent to an address that the acts do not have the connection at.
+proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        ev_peer(h[at]) != current_path(h, cfg, l, a),
+        0 <= k < ps.len() && !probing(ps[k].frames),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// An `Act::Path` comes only right after a packet.
+proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
     reveal(path_ok);
 }
 
@@ -199,15 +258,12 @@ pub proof fn lemma_back_to_the_last_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
-    assert(given_up(h, cfg, l, a, x)) by {
-        assert(challenged(h, a, m, x, false));
-    }
-    assert(given_up(h, cfg, l, a, y)) by {
-        assert(challenged(h, a, n, y, false));
-    }
+    lemma_out_of_time(h, cfg, l, a, m, x);
+    lemma_out_of_time(h, cfg, l, a, n, y);
     lemma_none_valid(h, cfg, l, a, x, a.len());
-    assert(current_path(h, cfg, l, a) == y);
-    reveal(path_ok);
+    lemma_leaves(h, cfg, l, a, y);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+    lemma_path_at_tick_rejects(h, cfg, l, a, x);
 }
 
 /// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.

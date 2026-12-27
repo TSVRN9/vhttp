@@ -515,3 +515,7 @@ proof fn fails in the plain `cargo check` too (it is erased): glob the module.
 - **Hides again (move 14), measured on glue lemmas.** `quictls::followed::lemma_told_passes`, `lemma_told_stash`, `lemma_followed_receive`: over 150% of the cap with two or three `hide`s, 13% and less without. `shell::roads::lemma_road_at`: 72% to 97%
   with four to six, under 10% without, after five splits that gained nothing. Take the hides out first.
 - **Two whole-crate runs at once do not fit in 15 GB** (6 to 7 GB each): one was killed, and `cmd > log; tail log` reported exit 0 for it. Keep `$?` of the check itself.
+- **Seeds of one module in three minutes.** One whole-crate Verus run of the module (`--verify-only-module M --log smt --log-dir D`), then `z3` on `D/*.smt2` once per seed with `random_seed 0` replaced: 15 lemmas on seeds 1 to 4
+  in seconds. `dev.sh` passed `shell::critic::cut_short`, whose lemmas `lemma_come_back_rejects` and `lemma_back_to_the_last_rejects` ran out at 12M in the whole crate. Splitting them with hides made four more run out; the same split with none, and the one
+  `reveal` in a lemma of its own, gave 0.7M (moves 10, 14). Do this before the crate's seed run, which takes an hour and more.
+- **A match over the acts of a run is dear for the one act that cuts a sequence.** `quic::api_spec::ld_thm::lemma_came`: 8.4M to 10.9M by seed. One lemma per kind of act, and the cut stated over plain sequences (`lemma_cut_kept`), gave 1.3M at most.
