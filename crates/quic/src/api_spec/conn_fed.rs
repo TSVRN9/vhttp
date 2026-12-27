@@ -69,6 +69,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
             tr(b.paths.paths, i)[m],
         )
     &&& forall|i: PathId| recv_sum(#[trigger] tr(b.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if path == Some(i) { n } else { 0 }
+    // and no less, of a path it held or could take (RFC 9000 §8.1)
+    &&& super::conn_counted::counted_fed(a, b, path, n)
     &&& forall|i: PathId| #[trigger] a.paths.paths.has(i) ==> b.paths.paths.has(i)
     &&& path matches Some(p) ==> path_held(a.paths.paths, b.paths.paths, p, b.rx_log.len() > a.rx_log.len())
     // RFC 9000 §8.2.2: the challenges that arrived are of the packets logged, each once
@@ -144,23 +146,28 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
         b.paths.paths == a.paths.paths,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
         crate::conn::conn_owed_kept(a, b),
+        path is None || n == 0,
     ensures
         conn_fed(a, b, path, n),
 {
     super::echoes::lemma_echoes_kept(a, b);
+    assert(super::conn_counted::counted_fed(a, b, path, n)) by {
+        reveal(super::conn_counted::counted_fed);
+    }
     reveal(conn_fed);
     lemma_chals_still(a, b);
     assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
 }
 
-/// What was so of no path is so of any, and of more bytes.
-pub proof fn lemma_fed_any(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+/// What was so of no path is so of any, none of whose bytes came.
+pub proof fn lemma_fed_any(a: SpecConn, b: SpecConn, path: Option<PathId>)
     requires
         conn_fed(a, b, None, 0),
     ensures
-        conn_fed(a, b, path, n),
+        conn_fed(a, b, path, 0),
 {
     reveal(conn_fed);
+    super::conn_counted::lemma_counted_none(a, b, path);
     if b.rx_log.len() > a.rx_log.len() {
         assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
     }
@@ -177,6 +184,7 @@ pub proof fn lemma_fed_off(a: SpecConn, b: SpecConn, p: PathId, n: nat)
         b.rx_log.len() == a.rx_log.len(),
 {
     reveal(conn_fed);
+    super::conn_counted::lemma_counted_none(a, b, None);
 }
 
 #[verifier::spinoff_prover]
@@ -184,6 +192,8 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     requires
         conn_fed(a, b, path, n),
         conn_fed(b, c, path, m),
+        // the path was there for the first, or neither had bytes to count
+        n == 0 && m == 0 || (path matches Some(p) ==> c.paths.paths.has(p) && super::conn_counted::takes_on(a, p) ==> b.paths.paths.has(p)),
     ensures
         conn_fed(a, c, path, n + m),
 {
@@ -216,6 +226,13 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
         assert(tr_grew(tr(q, i), tr(r, i)));
         assert forall|m: int| 0 <= m < tr(p, i).len() implies #[trigger] tr(r, i)[m] == tr(p, i)[m] by {
             assert(tr(q, i)[m] == tr(p, i)[m]);
+        }
+    }
+    assert(super::conn_counted::counted_fed(a, c, path, n + m)) by {
+        if n == 0 && m == 0 {
+            super::conn_counted::lemma_counted_none(a, c, path);
+        } else {
+            super::conn_counted::lemma_counted_trans(a, b, c, path, n, m);
         }
     }
     let (sb, sc) = (lb.skip(la.len() as int), lc.skip(la.len() as int));
@@ -275,6 +292,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
         assert(tr_grew(tr(p, i), tr(q, i)));
         lemma_grew_quiet(tr(p, i), tr(q, i));
     }
+    super::conn_counted::lemma_counted_none(a, b, None);
 }
 
 /// Packets none of which was processed leave the connection as it was.
@@ -387,6 +405,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         super::echoes::echoes_fed(a, b),
         len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
+        a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
     ensures
         conn_fed(a, b, Some(cx.path), len as nat),
 {
@@ -429,6 +448,11 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took);
     }
     super::conn_vocab::unfold::lemma_unfold_v_has_path(a, cx.path);
+    assert(super::conn_counted::counted_fed(a, b, Some(cx.path), len as nat)) by {
+        reveal(crate::rfc_conn::conn_took_logged);
+        reveal(super::echoes::echoes_fed);
+        super::conn_counted::lemma_counted_heard(a, b, evs, hs, cx.path, cx, super::path_by::taken_set(cx.packets, took));
+    }
     reveal(paths_heard);
     reveal(conn_fed);
 }

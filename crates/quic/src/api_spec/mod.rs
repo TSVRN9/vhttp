@@ -14,6 +14,8 @@ pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
 #[cfg(verus_keep_ghost)]
+pub mod conn_counted;
+#[cfg(verus_keep_ghost)]
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
 pub mod echoes;

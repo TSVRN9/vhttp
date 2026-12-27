@@ -133,12 +133,13 @@ pub(super) proof fn lemma_feds_fed(o: SpecQuicServer, n: SpecQuicServer, l: Leve
 pub proof fn lemma_feds_then(a: SpecConn, b: SpecConn, c: SpecConn, path: Option<PathId>, n: nat)
     requires
         conn_fed(a, b, path, n),
-        conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0),
+        conn_fed(b, c, None, 0) || conn_fed(b, c, path, 0) && (n == 0 || !a.v_live(PacketKind::OneRtt)),
     ensures
         conn_fed(a, c, path, n),
 {
+    reveal(conn_fed);
     if conn_fed(b, c, None, 0) {
-        lemma_fed_any(b, c, path, 0);
+        lemma_fed_any(b, c, path);
     }
     lemma_fed_trans(a, b, c, path, n, 0);
 }
@@ -287,7 +288,7 @@ pub proof fn lemma_pump_feds(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
             lemma_feds_fed(v1, v2, l, v1.v_conn_spec().v_live(PacketKind::OneRtt), now, r, quic::conn::B_PUMP as nat, ok, w, wb);
         }
     }
-    lemma_fed_any(c0, c1, p, 0);
+    lemma_fed_any(c0, c1, p);
     lemma_feds_then(c0, c1, c2, p, 0);
     lemma_fed_some(c0, c2, p, 0);
     lemma_feds_stash(v2, v3, now, r);

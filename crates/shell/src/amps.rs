@@ -959,6 +959,7 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
         reveal(quic::api_spec::path_heard::tr_same);
         reveal(trs_lawful);
         reveal(conn_fed);
+        quic::api_spec::conn_counted::lemma_counted_none(x, y, None);
         quic::api_spec::chals_by::lemma_chals_still(x, y);
         assert(x.rx_log.take(x.rx_log.len() as int) =~= x.rx_log);
     }
