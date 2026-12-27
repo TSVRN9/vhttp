@@ -647,6 +647,7 @@ fn all() {
     let mut hauls: Vec<x86::ef_haul_x::Hc> = vec![];
     let mut unfit = BTreeMap::<usize, usize>::new();
     let mut missed = BTreeMap::<usize, String>::new();
+    let mut renewed = std::collections::BTreeSet::<usize>::new();
     let mut round = 0;
     // how often in a row a join has taken one place from a cut
     let mut thin = BTreeMap::<(usize, u64, Vec<(usize, usize)>), usize>::new();
@@ -1144,7 +1145,10 @@ fn all() {
         // a function with many calls has joins at each of them, in rounds of their own; and one that lacks nothing that could be named is on its way
         let mut calls_in: std::collections::HashMap<usize, usize> = Default::default();
         for s in &sites { *calls_in.entry(s.f).or_default() += 1; }
-        for &f in &anew { tries[f] += 1; if tries[f] > 40 + calls_in.get(&f).copied().unwrap_or(0) / 4 + if missed.contains_key(&f) { 0 } else { 40 } && !lost[f] { lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
+        for &f in &anew { tries[f] += 1; if tries[f] > 40 + calls_in.get(&f).copied().unwrap_or(0) / 4 + if missed.contains_key(&f) { 0 } else { 40 } && !lost[f] {
+            // its first cuts may be of a time when less was known of what its callees give: once more from its entry
+            if renewed.insert(f) { if std::env::var("SHOW").is_ok() { eprintln!("RENEWED {}", ss[at[f]].name); } fresh.insert(f); continue; }
+            lost[f] = true; why.entry("joins without end".into()).or_default().push(format!("{} {}", ss[at[f]].name, missed.get(&f).map_or("", |e| e))); } }
         stale.extend(anew);
         drops.retain(|d| !refit.contains(&d.0));
         for (k, gone) in &drops { if std::env::var("SHOW").is_ok() { eprintln!("drop {} {gone:?} of {:?}", ss[at[*k]].name, cuts[*k].cans.len()); } }

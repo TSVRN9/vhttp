@@ -102,12 +102,19 @@ pub fn set_st(a: &mut Arena, c: &Dump, st: SSt, d: &SPl, cs: &Vec<Ck>) -> (r: Op
     if k != n || d.meta.is_some() { return None; }
     match d.p {
         PK::Word(x) if n > 0 => {
-            let r = write_seen(a, c, st, x, cs, d.ty)?;
+            let ds = crate::ef_whole::whole(a, cs);
+            let ghost a1 = *a;
+            proof { crate::ef_seg::lemma_st_ext(a0, a1, arbitrary(), arbitrary(), st, arbitrary()); lemma_ext(a0, a1); }
+            let r = write_seen(a, c, st, x, &ds, d.ty)?;
             proof {
                 reveal(writes);
+                lemma_ext_trans(a0, a1, *a);
                 assert forall|b: Bk, v: Vw, p: Pt, pl: Pl, bs: Seq<AB>, e: EEnv| #![trigger mir_ok(a0.ns@, s0, b, v, p), pl_ok(v, a0.ns@, b.q, *d, pl), cks_ok(v, a0.ns@, b.q, cs@, bs), set(*c.m, e, v.mem, pl, bs)]
                     mir_ok(a0.ns@, s0, b, v, p) && pl_ok(v, a0.ns@, b.q, *d, pl) && cks_ok(v, a0.ns@, b.q, cs@, bs) && !e.strict implies write_at(*c.m, e, a.ns@, r, b, v, p, pl, bs) by {
                     lemma_set_to(*c.m, e, v.mem, pl, bs);
+                    crate::ef_seg::lemma_mir_ext(a0, a1, s0, b, v, p);
+                    crate::ef_seg::lemma_pk_ext(a0, a1, v, b.q, d.p, pl.p);
+                    assert(cks_ok(v, a1.ns@, b.q, ds@, bs));
                     if let Ok(m2) = set(*c.m, e, v.mem, pl, bs) { lemma_amid(a0.ns@, s0, b, v, p, m2); }
                 }
             }

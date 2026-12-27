@@ -643,10 +643,12 @@ fn off_one<R: Reads>(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, rd: &R, u: &Fun
     proof {
         assert(bare_ok(a2.ns@, *u, y, *st)) by { assert forall|q: Rho| q.vars.len() > V_RSP implies #[trigger] val(a2.ns@, q, y.x) == wrap(q.vars[V_RSP as int] - y.pos) by { lemma_ext_val(ax, a2, q, x); } }
     }
+    // (without what the machine has put there early, through which the block may not read)
+    let s0 = crate::ef_unput::unput(Ghost(t), Ghost(f), a, st, &y);
     let d = marks_x(a);
-    if !st_by_x(&d, st) { return None; }
+    if !st_by_x(&d, &s0) { return None; }
     let g0 = still_facts(&d, fs, Ghost(a.ns@));
-    let g1 = ahead_x(rd, a, c, &g0, st);
+    let g1 = ahead_x(rd, a, c, &g0, &s0);
     let ghost a3 = *a;
     proof { lemma_ext_trans(a0, a2, a3); }
     let g1 = match g1 { Some(g) => g, None => return None };
@@ -661,8 +663,8 @@ fn off_one<R: Reads>(Ghost(t): Ghost<Tab>, Ghost(f): Ghost<nat>, rd: &R, u: &Fun
     let o = crate::ef_lent::told(Ghost(a.ns@), crate::ef_path::facts_copy(fs), gs);
     proof {
         assert forall|w: Side| w.m == *c.m && rd.sees(*c, w) implies #[trigger] off_now(w, t, f, a0.ns@, fs@, *st, a4.ns@, o@) by {
-            assert(ahead(w, a2.ns@, g0@, *st, a3.ns@, g1@));
-            lemma_off_now(w, t, f, a0, a2, a3, a4, d@, d1@, y, *st, fs@, g0@, g1@, es@, k, gs@, o@);
+            assert(ahead(w, a2.ns@, g0@, s0, a3.ns@, g1@));
+            lemma_off_now(w, t, f, a0, a2, a3, a4, d@, d1@, y, *st, s0, fs@, g0@, g1@, es@, k, gs@, o@);
         }
     }
     Some(o)
@@ -675,11 +677,11 @@ proof fn lemma_facts_as(a: Arena, b: Arena, fs: Seq<Fact>)
     crate::tv_cut::lemma_facts_ext(a, b, fs);
 }
 
-proof fn lemma_off_now(w: Side, t: Tab, f: nat, a0: Arena, a2: Arena, a3: Arena, a4: Arena, d: Seq<bool>, d1: Seq<bool>, y: Sp, st: SSt, fs: Seq<Fact>, g0: Seq<Fact>, g1: Seq<Fact>, es: Seq<Rd>, k: usize, gs: Seq<Fact>, o: Seq<Fact>)
+proof fn lemma_off_now(w: Side, t: Tab, f: nat, a0: Arena, a2: Arena, a3: Arena, a4: Arena, d: Seq<bool>, d1: Seq<bool>, y: Sp, st: SSt, s0: SSt, fs: Seq<Fact>, g0: Seq<Fact>, g1: Seq<Fact>, es: Seq<Rd>, k: usize, gs: Seq<Fact>, o: Seq<Fact>)
     requires
-        ext(a0, a2), ext(a2, a3), ext(a3, a4), facts_in(a0.ns@, fs), st_in(a0.ns@, st), y.fs@ == fs, f < t.funs.len(), bare_ok(a2.ns@, t.funs[f as int], y, st), a2.has(y.x), a2.has(k), forall|q: Rho| #[trigger] val(a2.ns@, q, k) == y.n, y.n <= u64::MAX,
-        marks(a2.ns@, d), st_by(d, st), forall|i: int| 0 <= i < g0.len() ==> marked(d, (#[trigger] g0[i]).t), forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, fs) ==> facts_ok(a2.ns@, q, g0),
-        ahead(w, a2.ns@, g0, st, a3.ns@, g1), marks(a3.ns@, d1), alive_by(a3.ns@, d1, g1, es), crate::ef_apart::es_in(a3.ns@, es), told_off(a4.ns@, fs, es, y.x, y.n, gs),
+        ext(a0, a2), ext(a2, a3), ext(a3, a4), facts_in(a0.ns@, fs), st_in(a0.ns@, st), y.fs@ == fs, f < t.funs.len(), bare_ok(a2.ns@, t.funs[f as int], y, s0), crate::ef_unput::as_well(t, f, a2.ns@, fs, st, s0), a2.has(y.x), a2.has(k), forall|q: Rho| #[trigger] val(a2.ns@, q, k) == y.n, y.n <= u64::MAX,
+        marks(a2.ns@, d), st_by(d, s0), forall|i: int| 0 <= i < g0.len() ==> marked(d, (#[trigger] g0[i]).t), forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, fs) ==> facts_ok(a2.ns@, q, g0),
+        ahead(w, a2.ns@, g0, s0, a3.ns@, g1), marks(a3.ns@, d1), alive_by(a3.ns@, d1, g1, es), crate::ef_apart::es_in(a3.ns@, es), told_off(a4.ns@, fs, es, y.x, y.n, gs),
         forall|q: Rho| #[trigger] facts_ok(a4.ns@, q, fs) && facts_ok(a4.ns@, q, gs) ==> facts_ok(a4.ns@, q, o),
     ensures off_now(w, t, f, a0.ns@, fs, st, a4.ns@, o),
 {
@@ -693,7 +695,8 @@ proof fn lemma_off_now(w: Side, t: Tab, f: nat, a0: Arena, a2: Arena, a3: Arena,
         mir_ok(a0.ns@, st, b, v, p) && begun(t, we, f, b) && ample(we) && knows(w, b) && facts_ok(a0.ns@, b.q, fs) implies facts_ok(a4.ns@, b.q, o) || breaks(w, p) by {
         lemma_mir_ext(a0, a2, st, b, v, p);
         assert(facts_ok(a2.ns@, b.q, fs));
-        lemma_off(w, t, we, f, a2, a3, d, d1, y, st, g0, g1, es, b, v, p);
+        assert(mir_ok(a2.ns@, s0, b, v, p)) by { reveal(crate::ef_unput::as_well); }
+        lemma_off(w, t, we, f, a2, a3, d, d1, y, s0, g0, g1, es, b, v, p);
         if !breaks(w, p) {
             assert(off_them(a4.ns@, b.q, es, y.x, y.n)) by {
                 lemma_ext_val(a3, a4, b.q, y.x);

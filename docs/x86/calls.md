@@ -385,6 +385,8 @@ named by its halves in the join.
 - A chunk of 1, 2 or 4 bytes in a cut says only the low bytes of its term (`ef_cut::low_as`): the machine often has a flag in the low byte of a word whose other bytes MIR does not know. The producer writes such a chunk as `Low(n, word)`.
 - A truth value that MIR gets by two tests, the second only if the first does not settle it, the machine has as an `or` or an `and` of both. The producer proposes the operation (`J::either`); `same_val` decides.
 - `cmov` from memory (`tv_step_cmov`): the place is read whether or not the condition holds. There are eight in the file.
+- A number of 3, 5, 6 or 7 bytes, which is left where one byte was laid over a word, is written in pieces of 1, 2 and 4 (`ef_whole`).
+- What a block of MIR reads is asked for (`ef_hole`) without the writes that the machine has put early where no object lies (`ef_unput`): a read through them is refused as long as nobody knows that it is off them, and the block is what says so.
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
 one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.
