@@ -1864,11 +1864,11 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
     lemma_bridge_crypto_received();
     lemma_bridge_live();
     lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_peer_ids();
     lemma_bridge_rx_measure();
     lemma_bridge_stream_backlog();
     lemma_bridge_td_pending();
     lemma_bridge_done_state();
-    lemma_bridge_peer_ids();
     lemma_bridge_local_ids();
 }
 

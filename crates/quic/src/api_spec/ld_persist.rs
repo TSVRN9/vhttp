@@ -150,6 +150,13 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         ordered(r.at(v)),
     ensures
         persists(r, v, q, w.rtt[q], pc_duration(w.rtt[q], r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+        // ... and they are records of the batch judged
+        ({
+            let b = r.at(v).v.backlog[0];
+            &&& sp(o.1) == b.space
+            &&& 0 <= o.2 < b.records.len() && 0 <= o.3 < b.records.len()
+            &&& b.records[o.2] == r.at(o.0).fl[sp(o.1)][o.2] && b.records[o.3] == r.at(o.0).fl[sp(o.1)][o.3]
+        }),
 {
     let s = r.at(v);
     let b = s.v.backlog[0];

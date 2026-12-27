@@ -152,6 +152,35 @@ pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
+/// The token a connection that had ended still had (`held_to`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>)
+    requires
+        alike(l, m, a, b),
+        held_to(h, a, d),
+    ensures
+        held_to(h, b, d),
+{
+    lemma_folds(h, cfg, l, m, a, b);
+    let to = choose|to: Addr| #[trigger] is_held_to(h, a, d, to);
+    let g = frames_in(h, a);
+    let i = choose|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
+        SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !retired_by_end(h, a, seq)
+        && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to));
+    let (seq, cid) = (g[i].f->NewConnectionId_seq, g[i].f->NewConnectionId_cid);
+    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
+    let k = lemma_act_in(a, b, n);
+    assert(sent_with(h, b[k], cid, to));
+    assert(!retired_by_end(h, b, seq)) by {
+        if exists|x: int| 0 <= x < b.len() && (#[trigger] b[x]) is Opened && told_below(h, b.take(x), seq) {
+            let x = choose|x: int| 0 <= x < b.len() && (#[trigger] b[x]) is Opened && told_below(h, b.take(x), seq);
+            let y = crate::blind_rest::lemma_act(h, cfg, b, a, x);
+            assert(a[y] is Opened && told_below(h, a.take(y), seq));
+        }
+    }
+    assert(is_held_to(h, b, d, to));
+}
+
 /// What a Stateless Reset needs of the acts before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)

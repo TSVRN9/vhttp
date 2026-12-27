@@ -21,7 +21,7 @@ has random data for (`chal_used`). So the duty waits for a packet after the answ
 
 ## Can the premises of `assembly::unproved` hold past boot?
 
-Five of seven: yes. `acts_allowed`, `packets_opened`, `errors_answered`, `resets_answered` and `given_answered` are parts of `accounts`, so each history that the statement takes meets them
+Four of six: yes. `acts_allowed`, `packets_opened`, `errors_answered` and `resets_answered` are parts of `accounts`, so each history that the statement takes meets them
 (`premises::lemma_no_more_than_accounts`); for a served GET, with datagrams for a life that was there and one that began it, `premises::lemma_vacuous_past_boot_rejects`. A premise stronger than the statement would break that lemma.
 `lives_asleep` and `replies_due` read the server's views: open (row audit-schedule-met). The first is known to be false of some lawful runs (docs/master-theorem.md, "What is left").
 

@@ -534,7 +534,7 @@ pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
         this.v_dcid_held(q, c) == ({
             &&& this.paths.paths.path(q).dcid == Some(c)
             &&& forall|r: PathId|
-                #[trigger] this.paths.paths.has(r) && r != q && this.paths.paths.path(r).dcid == Some(c)
+                #[trigger] this.paths.paths.has(r) && c.len() > 0 && r != q && this.paths.paths.path(r).dcid == Some(c)
                     ==> this.paths.paths.path(r).peer_used == this.paths.paths.path(q).peer_used
         }),
 {
@@ -1375,6 +1375,7 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
             &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
             &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
+            &&& h.kind is Initial ==> this.v_live(h.kind)
         }),
 {
 }

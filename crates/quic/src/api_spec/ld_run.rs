@@ -186,6 +186,8 @@ pub open spec fn sent_step(a: LdState, b: LdState, k: PacketKind, r: SpecRecord,
     &&& r.acked_before == a.mark[i]
     &&& r.ack_eliciting
     &&& may_send(a.v, k, r, probe)
+    // A packet sent while its space owes a probe is that probe, unless it only validates a path (RFC 9002 §6.2.4).
+    &&& probe == (!r.path_datagram && a.v.probes_owed[i] > 0)
     &&& rec_step_sent(a.v, b.v, k, r.pn, r.time, r.path, r.size, true, probe)
     &&& b == (LdState { v: b.v, fl: a.fl.update(i, a.fl[i].push(r)), mark: a.mark.update(i, false), clock: r.time, ..a })
 }

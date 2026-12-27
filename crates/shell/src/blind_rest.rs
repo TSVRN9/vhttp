@@ -173,7 +173,7 @@ pub proof fn lemma_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 // =====================================================================================================================
 
 /// A packet opened in `a`, in `b`: what had come and gone before it, and with it.
-proof fn lemma_act(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int) -> (k: int)
+pub proof fn lemma_act(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int) -> (k: int)
     requires
         strip(a) == strip(b),
         starts(a) && starts(b),

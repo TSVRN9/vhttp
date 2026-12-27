@@ -4,7 +4,6 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::answers::{lemma_frame_there, lemma_token_act};
 use crate::blind_rest::{alike, lemma_folds, lemma_cut};
 use crate::dropped::slot_sound;
 use crate::exact::*;
@@ -20,7 +19,6 @@ use crate::theorem::*;
 use crate::token_table::held_token;
 use quictls::api_spec::qs_link::pkts_told;
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::drawn::{lemma_token_given, token_given};
 
 verus! {
 
@@ -75,23 +73,35 @@ pub proof fn lemma_held_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
         slot_sound(s.q),
         d.len() >= 21,
         held_token(s.q, d.skip(d.len() - 16)),
+        s.q.v_conn_spec().v_tokens_in_sync(),
     ensures
-        token_given_by(h, l.acts, d),
+        !(s.q.h3s.conn.v_phase_spec() is Open) ==> held_to(h, l.acts, d),
         s.q.h3s.conn.v_phase_spec() is Open ==> exists|to: Addr| #[trigger] is_reset_to(h, l.acts, d, to),
 {
     let (q, t) = (s.q, d.skip(d.len() - 16));
     reveal(view_known);
     reveal(slot_sound);
     let k = choose|k: [u8; 16]| #[trigger] q.v_conn_spec().cids.tokens_registered.contains(k) && k@ == t;
-    lemma_token_given(q, k);
-    let (i, f) = lemma_token_act(h, cfg.chains, l, q.log, t);
-    let g = lemma_frame_there(h, l.acts, i, f);
-    assert(frames_in(h, l.acts)[g].f == l.acts[i]->Opened_p.frames[f]);
     if q.h3s.conn.v_phase_spec() is Open {
         assert(quic::rfc_resets::reset_told(q.h3s.conn, t)) by {
             reveal(quic::rfc_resets::tokens_held);
         }
         lemma_open_token(h, cfg, l, s, d);
+    } else {
+        let v = q.v_conn_spec();
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(v);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(v, t);
+        assert(quic::cid::reset_match(v.cids.peer_cids.entries(), k@));
+        assert(v.v_reset_matches(t));
+        assert(pkts_told(q)) by {
+            reveal(crate::why_run::led_ok);
+        }
+        crate::credit::lemma_in_log(h, cfg.chains, l, q.log);
+        reveal(pkts_told);
+        reveal(told_by);
+        crate::credit::lemma_pkts_norm(raw(h, l.acts));
+        crate::credit::lemma_pkts_norm(q.log);
+        crate::client_reset::lemma_held_acts(h, l.acts, q, d);
     }
 }
 
@@ -191,7 +201,7 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
     ensures
         had_by(m, at, n),
         reset_ok(h, l.acts.take(e), at) ==> reset_ok(h, m.acts.take(n), at),
-        token_given_by(h, l.acts.take(e), ev_data(h[at])) ==> token_given_by(h, m.acts.take(n), ev_data(h[at])),
+        held_to(h, l.acts.take(e), ev_data(h[at])) ==> held_to(h, m.acts.take(n), ev_data(h[at])),
         life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) ==> was_over(h, cfg, m, n, at),
 {
     let n = lemma_blind_had(l, m, at, e);
@@ -199,6 +209,9 @@ pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
         crate::blind_early::lemma_reset(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);
     }
     lemma_folds(h, cfg, l, m, l.acts.take(e), m.acts.take(n));
+    if held_to(h, l.acts.take(e), ev_data(h[at])) {
+        crate::blind_early::lemma_held(h, cfg, l, m, l.acts.take(e), m.acts.take(n), ev_data(h[at]));
+    }
     reveal(was_over);
     if life_timed(h, l) && life_timed(h, m) && was_over(h, cfg, l, e, at) {
         crate::blind_gone::lemma_rest_end(h, cfg, l, m, l.acts.take(e), m.acts.take(n), at);

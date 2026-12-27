@@ -32,7 +32,7 @@ pub open spec fn highest(l: Seq<RxPkt>, pn: u64) -> bool {
 #[verifier::opaque]
 pub open spec fn rx_followed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
     n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() && n.rx_log.last().p.kind is OneRtt && highest(n.rx_log, n.rx_log.last().p.pn)
-        ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames)
+        ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids.zero_len_spec())
 }
 
 /// The 1-RTT record of `v` holds packets of `l` alone, and its largest number is one of them.
@@ -66,7 +66,7 @@ proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, p
             let a = marked_pkts(path, now, sent, ps, took);
             let x = (l + a).last();
             &&& top_in(v2, l + a)
-            &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames)
+            &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames, v2.cids.peer_cids.zero_len_spec())
         }),
     decreases ps.len(),
 {
@@ -109,7 +109,7 @@ proof fn lemma_one_followed(l: Seq<RxPkt>, x: RxPkt, m: SpecConn, v2: SpecConn)
         gate_moves(m, x.path, x.p, v2),
     ensures
         top_in(v2, l.push(x)),
-        x.p.kind is OneRtt && highest(l.push(x), x.p.pn) ==> path_followed(v2.paths.paths, x.path, x.p.frames),
+        x.p.kind is OneRtt && highest(l.push(x), x.p.pn) ==> path_followed(v2.paths.paths, x.path, x.p.frames, v2.cids.peer_cids.zero_len_spec()),
 {
     reveal(gate_moves);
     let k = PacketKind::OneRtt;
@@ -160,6 +160,7 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
         lemma_marks_followed(o.rx_log, now, sent, v0, path, len, ps[0].dcid, ps.take(i), took.take(i), v);
         lemma_marked_prefix(path, now, sent, ps, took, i);
         assert(reaches(n.paths.paths, path) == reaches(v.paths.paths, path));
+        assert(has_dcid(n.paths.paths, path) == has_dcid(v.paths.paths, path));
     }
 }
 
@@ -207,6 +208,7 @@ pub proof fn lemma_followed_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: P
         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
         c.rx_log == b.rx_log,
         c.paths.paths == b.paths.paths,
+        c.cids.peer_cids.zero_len_spec() == b.cids.peer_cids.zero_len_spec(),
     ensures
         rx_followed(a, c, path),
 {

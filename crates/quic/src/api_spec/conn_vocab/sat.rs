@@ -1822,6 +1822,7 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
         lemma_sat_recs(z);
     }
     lemma_sat_open_limits(w, p);
+    crate::rfc_conn::lemma_rets_below(w.zu);
     crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
     crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
     lemma_lawful_same(w.zu, w.zc);
@@ -1833,6 +1834,7 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
 
 /// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
 /// by the op that made it.
+#[verifier::spinoff_prover]
 proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),

@@ -770,6 +770,27 @@ proof fn lemma_act_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
     }
 }
 
+/// From the log: an Initial packet's entry says it of itself (`bad_ok`), a Handshake one's datagram moved no TLS.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, i: int)
+    requires
+        told_by(h, cfg.chains, l, log),
+        0 <= i < l.acts.len() && l.acts[i] is Refused,
+    ensures
+        !keys_gone(h, cfg, l, l.acts.take(i), l.acts[i]->Refused_p.kind),
+{
+    reveal(told_by);
+    reveal(keys_gone);
+    // no key update's entry is an act's
+    reveal(acts_in);
+    let x = raw(h, l.acts);
+    assert(x[i] == raw1(h, l.acts[i]));
+    let m = lemma_twin(x, log, i);
+    lemma_raw_take(h, l.acts, i);
+    quictls::api_spec::qs_early::lemma_got_live(cfg.chains, l.tp, log, m);
+    lemma_in_use(h, cfg, l, l.acts.take(i), log.take(m), l.acts[i]->Refused_p.kind);
+}
+
 pub proof fn lemma_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>)
     requires
         told_by(h, cfg.chains, l, log),
@@ -784,11 +805,15 @@ pub proof fn lemma_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<Tls
     lemma_came_ticks(h, cfg, l);
     assert forall|i: int| 0 <= i < l.acts.len() implies match #[trigger] l.acts[i] {
         Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p),
-        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code),
+        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, l, l.acts.take(i), at, off, gen, seen, p, code) && !keys_gone(
+            h, cfg, l, l.acts.take(i), p.kind),
         Act::Tls { level, data, rand } => tls_heard(h, cfg, l, l.acts.take(i), level, data, rand),
         _ => true,
     } by {
         lemma_act_heard(h, cfg, l, log, i);
+        if l.acts[i] is Refused {
+            lemma_refused_live(h, cfg, l, log, i);
+        }
     }
 }
 

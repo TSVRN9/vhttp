@@ -89,11 +89,16 @@ pub proof fn lemma_every_retirement_at_once_rejects(h: Seq<Ev>, cfg: SpecConfig,
     hide(able);
 }
 
-/// And one is owed while the client has been told of fewer: nothing of ours is on its way.
+/// And one not sent is owed while none of ours is on its way: however many went before, each packet with one acknowledged or lost.
 pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
     requires
         cfg.params@.active_connection_id_limit >= 1,
-        frames_out(h, a).len() == 0,
+        forall|e: int| 0 <= e < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[e]).f is RetireConnectionId ==> is_acked(
+            a,
+            frames_out(h, a)[e].k,
+            frames_out(h, a)[e].pn,
+        ) || is_lost(a, frames_out(h, a)[e].k, frames_out(h, a)[e].pn),
+        forall|e: int| 0 <= e < frames_out(h, a).len() ==> (#[trigger] frames_out(h, a)[e]).f != SpecFrame::RetireConnectionId(seq),
         seq == 0,
         exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId {
             retire_prior_to,
@@ -104,8 +109,12 @@ pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq
 {
     reveal(retires_out);
     let x = told_seqs(frames_in(h, a)).filter(
-        |q: int| carried_by(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)) && !retire_acked(h, a, q as u64),
+        |q: int| flies_with(h, a, |x: Fr| x.f == SpecFrame::RetireConnectionId(q as u64)),
     );
+    assert forall|q: int| !x.contains(q) by {
+        let p = |y: Fr| y.f == SpecFrame::RetireConnectionId(q as u64);
+        assert(!flies_with(h, a, p));
+    }
     assert(x =~= Set::empty());
 }
 

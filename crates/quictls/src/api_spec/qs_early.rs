@@ -65,27 +65,44 @@ proof fn lemma_got_place(a: Seq<TlsCall>, i: int) -> (n: int)
     }
 }
 
-/// The packet of entry `m` is of a space not discarded by the entries before it.
+/// The packet of entry `m`, taken or refused, is of a space not discarded by the entries before it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_got_live(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, m: int)
     requires
         acts_ok(cfg, tp, log),
-        initials_early(got_pkts(log)),
+        log[m] is Got ==> initials_early(got_pkts(log)),
         0 <= m < log.len(),
-        log[m] is Got,
+        log[m] is Got || log[m] is Bad,
     ensures
-        !gone(cfg, tp, log.take(m), log[m]->Got_p.kind),
+        log[m] matches TlsCall::Got { p, .. } ==> !gone(cfg, tp, log.take(m), p.kind),
+        log[m] matches TlsCall::Bad { p, .. } ==> !gone(cfg, tp, log.take(m), p.kind),
 {
     hide(spec_on_crypto);
     let a = log.take(m);
-    let (d, off, gen, seen, p) = (log[m]->Got_d, log[m]->Got_off, log[m]->Got_gen, log[m]->Got_seen, log[m]->Got_p);
+    let (d, seen, p) = match log[m] {
+        TlsCall::Bad { d, seen, p, .. } => (d, seen, p),
+        _ => (log[m]->Got_d, log[m]->Got_seen, log[m]->Got_p),
+    };
     assert(may_follow(cfg, tp, a, log[m])) by {
         reveal(acts_ok);
     }
-    reveal(got_ok);
-    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && (removed(a, d, off, seen, p.kind, key) matches Ok(
-        (Some(q), _),
-    ) && q == p);
+    // a refused Initial packet says it of itself (`bad_ok`)
+    if log[m] is Bad && p.kind is Initial {
+        reveal(bad_ok);
+        return;
+    }
+    let (off, gen) = match log[m] {
+        TlsCall::Bad { off, gen, .. } => (off, gen),
+        _ => (log[m]->Got_off, log[m]->Got_gen),
+    };
+    let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key);
+    assert(may_take(cfg, tp, a, d, off, gen, seen, p, key)) by {
+        if log[m] is Bad {
+            reveal(bad_ok);
+        } else {
+            reveal(got_ok);
+        }
+    }
     reveal(may_take);
     match p.kind {
         PacketKind::Initial => {

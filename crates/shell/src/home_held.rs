@@ -286,6 +286,7 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         carry(r.now_state(), Claim::Is(g)),
     ensures
         kept_in(h, a, g),
+        flies_with(h, a, |x: Fr| desc_spec(x.f) == Some(g)),
 {
     let (k, n) = (PacketKind::OneRtt, r.steps.len() as int);
     let f = r.now_state().fl[2];
@@ -304,6 +305,14 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(stays_out);
     }
     lemma_told_kept(h, a, k, f[y].pn, g);
+    assert(!is_acked(a, k, f[y].pn) && !is_lost(a, k, f[y].pn)) by {
+        reveal(stays_out);
+    }
+    reveal(told_in);
+    let fs = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == k && fs[i].pn == f[y].pn && desc_spec(fs[i].f) == Some(g);
+    let p = |x: Fr| desc_spec(x.f) == Some(g);
+    assert(p(fs[i]));
 }
 
 /// What the client acknowledged once is not missing.

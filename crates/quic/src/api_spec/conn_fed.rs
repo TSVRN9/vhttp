@@ -323,11 +323,11 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
 {
     let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] b.v_dgram_in(a, packets, took, error)
         && (b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, packets, took)) && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
+    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
     assert(super::echoes::echoes_fed(a, b)) by {
         reveal(crate::rfc_conn::conn_took_logged);
-        super::echoes::lemma_echoes_took(a, b, path, crate::rfc_conn::rx_time(a, now), a.out_log.len(), packets, took);
+        super::echoes::lemma_echoes_took(a, b, path, len, now, packets, error, took);
     }
-    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
     if b.v_phase_spec() is Open && b.paths.paths.has(path) && !a.paths.paths.has(path) {
         lemma_new_path_logged(a, b, path, len, packets, error, now, took);
     }

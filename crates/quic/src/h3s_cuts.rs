@@ -92,6 +92,33 @@ pub proof fn lemma_left_cut(v: View, x: u64)
     assert(open_fits(v.h3, f, x));
 }
 
+/// So too one our GOAWAY turned away (RFC 9114 §5.2): h3 accepted none so high, so it is not one it still holds to answer.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_rejected(v: View, x: u64)
+    requires
+        h3s_quits_ok(v),
+        h3s_rx_ok(v),
+        h3::api::h3_ctrl_ok(v.h3),
+        !v.h3.v_closed(),
+        v.conn.streams.streams is Some,
+        x % 4 == 0,
+        v.v_heard(x).len() > 0,
+        v.v_emitted(x).len() == 0,
+        v_rejected_id(v.h3, x),
+    ensures
+        v.conn.streams.streams->0.send_reset(x),
+{
+    let s = v.conn.streams.streams->0;
+    assert(not_left(v, s, x)) by {
+        reveal(h3s_quits_ok);
+    }
+    assert(h3s_read_on(v, s, x)) by {
+        reveal(h3s_rx_ok);
+    }
+    assert(open_fits(v.h3, fed_of(v, x), x));
+    reveal(h3::api::h3_ctrl_ok);
+}
+
 /// The client reset stream `x`: at rest HTTP/3 was fed that, or had all its bytes and their end.
 pub proof fn lemma_reset_fed(v: View, x: u64)
     requires
