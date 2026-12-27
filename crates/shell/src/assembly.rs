@@ -46,8 +46,6 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     &&& acts_allowed(h, cfg, ls)
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`
     &&& lives_asleep(t, h, cfg, ls)
-    // E6: `moves` of a response
-    &&& replies_due(t, h, cfg, ls)
     // E4: `received_ok`, in four parts
     &&& packets_opened(h, cfg, ls)
     &&& errors_answered(h, cfg, ls)
@@ -575,7 +573,6 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     assert(ls.len() == 0);
     reveal(acts_allowed);
     reveal(lives_asleep);
-    reveal(replies_due);
     reveal(packets_opened);
     reveal(errors_answered);
     reveal(resets_answered);

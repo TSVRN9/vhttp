@@ -91,6 +91,8 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
         reveal(h3s_own_all);
         crate::h3s_rxall::lemma_rx_closed(c, h, es, Seq::empty(), None);
     }
+    g0.conn.lemma_wf();
+    crate::h3s_why::lemma_why_untold(c, g0.h3.view(), h, g1.refused@);
     crate::h3s_tx::lemma_tx_closed(c, g0.h3.view(), h, es, p, g1.emitted@);
     // C34: h3 closed, so `h3s_held_at` asks nothing.
     assert(h3s_held_at(h, held_view(g1.held), None)) by {
@@ -120,6 +122,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             sized() ==> final(b).asked() <= old(b).asked() + m_h3s_small(),
             final(self).wf(),
+            old(self).live() ==> final(self).live(),
             h3_step_drain(old(self).view().h3, final(self).view().h3),
             final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),

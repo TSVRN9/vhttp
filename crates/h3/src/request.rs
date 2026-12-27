@@ -608,6 +608,25 @@ proof fn lemma_views_push(s: Seq<ReqEvent>, k: int, x: ReqEvent)
     assert(s.push(x).take(k) =~= s.take(k));
 }
 
+/// The event that ends a request, pushed: what `on_data_b` counts of its events, and what it told so far.
+proof fn lemma_end_pushed(em0: Seq<SpecReqEvent>, em: Seq<SpecReqEvent>, s: Seq<ReqEvent>, k: int)
+    requires
+        0 <= k <= s.len(),
+        em == em0 + views(s.skip(k)),
+    ensures
+        views(s.push(ReqEvent::End).skip(k)) == views(s.skip(k)).push(SpecReqEvent::End),
+        s.push(ReqEvent::End).take(k) == s.take(k),
+        ev_lines(views(s.skip(k)).push(SpecReqEvent::End)) == ev_lines(views(s.skip(k))) + ev_line(SpecReqEvent::End),
+        nbody(views(s.skip(k)).push(SpecReqEvent::End)) == nbody(views(s.skip(k))),
+        concat_bodies(em.push(SpecReqEvent::End)) == add_event(concat_bodies(em), SpecReqEvent::End),
+        em0 + views(s.push(ReqEvent::End).skip(k)) == em.push(SpecReqEvent::End),
+{
+    lemma_views_push(s, k, ReqEvent::End);
+    lemma_tally_push(views(s.skip(k)), SpecReqEvent::End);
+    lemma_push_all_push(Seq::empty(), em, SpecReqEvent::End);
+    assert(em0 + views(s.skip(k)).push(SpecReqEvent::End) =~= em.push(SpecReqEvent::End));
+}
+
 proof fn lemma_bodies_trans(a: int, e1: Seq<ReqEvent>, e2: Seq<ReqEvent>)
     requires
         0 <= a <= e1.len() <= e2.len(),
@@ -3024,7 +3043,6 @@ impl RequestStream {
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
-        hide(rfc_skip);
         hide(rfc_data);
         hide(rfc_headers);
         hide(ready);
@@ -3184,11 +3202,7 @@ impl RequestStream {
         let ghost e3 = events@;
         events.push(ReqEvent::End);
         proof {
-            lemma_views_push(e3, ev0.len() as int, ReqEvent::End);
-            lemma_tally_push(views(e3.skip(ev0.len() as int)), SpecReqEvent::End);
-            lemma_push_all_push(Seq::empty(), self.emitted@, SpecReqEvent::End);
-            assert(old(self).emitted@ + views(e3.skip(ev0.len() as int)).push(SpecReqEvent::End)
-                =~= self.emitted@.push(SpecReqEvent::End));
+            lemma_end_pushed(old(self).emitted@, self.emitted@, e3, ev0.len() as int);
         }
         self.emitted = Ghost(self.emitted@.push(SpecReqEvent::End));
         tick(Tracked(bud), 2);

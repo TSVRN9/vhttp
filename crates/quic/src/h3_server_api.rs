@@ -113,8 +113,7 @@ pub open spec fn h3s_pump_ev_cap() -> nat {
 /// 9b4 D12 / 9b3 N3: the response queue's capacity, a `wf` clause. One entry per stream (ruling H34-R3, keyed by id on
 /// `byteq::avl`, served round-robin from a cursor, O(log n) per step): at most one per bidirectional stream the peer
 /// may open (`MAX_LOCAL_STREAMS`, entries within the streams the transport still holds, H34-R1) plus our control
-/// stream's (`MAX_LOCAL_STREAMS + 1`), with headroom. Removal is by stream id (H34-R2: the reset-id set stays empty,
-/// `reset_ids` is a dead view field). Our control stream's entry holds its preamble and at most two GOAWAY frames
+/// stream's (`MAX_LOCAL_STREAMS + 1`), with headroom. Removal is by stream id (H34-R2). Our control stream's entry holds its preamble and at most two GOAWAY frames
 /// (H34-R4: at most two `shutdown` calls reach h3, RFC 9114 §5.2's two-phase GOAWAY; later calls are no-ops on h3).
 pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 
@@ -133,6 +132,13 @@ pub const H3S_BODY_CHUNK: u64 = 0x1_0000;
 
 /// What callers may use of `wf`: the pending queue within its capacity, in entries and in bytes.
 pub open spec fn h3s_inv(v: SpecH3Server) -> bool {
+    &&& h3s_core(v)
+    // What a call left queued waits for a reason: the client's credit, or an event not yet fed.
+    &&& crate::api_spec::h3s_view::pend_live(v.conn, v.pending)
+}
+
+/// The part of `h3s_inv` that holds inside a call too.
+pub open spec fn h3s_core(v: SpecH3Server) -> bool {
     &&& v.pending.len() <= H3S_PENDING_CAP
     &&& h3s_pending_bytes(v.pending) <= H3S_PENDING_BYTES
     &&& h3s_held_ok(v)
@@ -201,11 +207,13 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_over::h3s_left_ok(v)
     // RFC 9114 §6.2, RFC 9204 §4.2: no unidirectional stream it heard is in error, or h3 is closed.
     &&& h3::api_spec::h3_refused::h3_seen_ok(v.h3)
+    // RFC 9114 §7.2.4.1: the limit kept of the client is what its SETTINGS say.
+    &&& h3::api_spec::h3_limit::h3_lim_ok(v.h3)
     &&& crate::h3s_fed::uni_said(v.h3, v.heard)
     &&& !v.started ==> h3_fresh(v.h3)
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
-    &&& crate::h3s_why::h3s_why(v.conn, v.h3.v_goaways())
+    &&& crate::h3s_why::h3s_why(v.conn, crate::h3s_why::grounds(v.h3, v.refused))
     // RFC 9114 §6.2.1: a STOP_SENDING for our control stream closed h3, or its event is held for it.
     &&& crate::h3s_relall::stop_waits(v.conn, v.h3, Seq::empty())
 }
@@ -230,7 +238,9 @@ pub open spec fn h3s_bytes_ok(v: SpecH3Server) -> bool {
 
 /// `h3s_bytes_ok` of stream `x`. An open connection without streams has nothing emitted.
 pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
-    match v.conn.streams.streams {
+    // Once h3 runs, output waits only for a request's stream and our control stream.
+    &&& v.started && pq_has(v.pending, x) ==> x == 3 || x % 4 == 0
+    &&& match v.conn.streams.streams {
         Some(s) => {
             &&& tx_match(s, v.pending, v.v_emitted(x), x)
             &&& s.fin_sent(x) ==> x % 4 == 0 && !pq_has(v.pending, x) && v.v_emitted(x).len() > 0
@@ -241,11 +251,11 @@ pub open spec fn h3s_bytes_on(v: SpecH3Server, x: u64) -> bool {
 }
 
 /// C34: a held request the application can answer now (`next_request` returns one): the connection open, h3 not
-/// closed, and no earlier output waiting (else `send_response` refuses `Busy`).
+/// closed, and no earlier request's output waiting (else `send_response` refuses `Busy`).
 pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
     &&& v.conn.v_phase_spec() is Open
     &&& !v.h3.v_closed()
-    &&& v.pending.len() == 0
+    &&& v.v_idle_spec()
     &&& v.held.dom().len() > 0
 }
 
@@ -278,6 +288,22 @@ pub open spec fn h3s_resp_over(r: SpecResponse) -> bool {
     fields_size(resp_fields(r)) + 2 + r.body.len() + 32 > H3S_PIECE_CAP
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An implementation that
+//# has received this parameter SHOULD NOT send an HTTP message header
+//# that exceeds the indicated size, as the peer will likely refuse to
+//# process it.
+/// Why a response is refused, whatever the state of its stream: it is over what we hold, it is no response to such a request
+/// (`valid_response_f`), or its header section is over the client's limit.
+#[verifier::opaque]
+pub open spec fn refusal_ok(limit: Option<u64>, f: crate::api_spec::h3s_view::SpecRefusal) -> bool {
+    ||| h3s_resp_over(f.resp)
+    ||| h3::api::h3_resp_too_long(f.resp)
+    ||| !h3::message::valid_response_f(f.resp, false, f.fin)
+    ||| f.req.method == h3::conn::lit_head_method() && !h3::message::valid_response_f(f.resp, true, f.fin)
+    ||| !h3::conn::fits_peer(limit, fields_size(resp_fields(f.resp)))
+}
+
 /// The bytes `send_body` takes of a `d`-byte piece: all of it, up to `H3S_BODY_CHUNK`.
 pub open spec fn h3s_body_taken(d: nat) -> nat {
     if d <= H3S_BODY_CHUNK {
@@ -293,7 +319,7 @@ pub open spec fn h3s_fresh(v: SpecH3Server) -> bool {
     &&& h3_fresh(v.h3)
     &&& !v.started
     &&& v.pending.len() == 0
-    &&& v.reset_ids == Set::<u64>::empty()
+    &&& v.refused == Map::<u64, crate::api_spec::h3s_view::SpecRefusal>::empty()
     &&& forall|j: u64| #[trigger] v.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] v.v_emitted(j) == Seq::<u8>::empty() && v.v_written(j) == Seq::<u8>::empty()
     &&& v.parts == Set::<u64>::empty()
@@ -411,7 +437,7 @@ pub open spec fn allowed_h3s_send_err(v: SpecH3Server, id: u64, r: SpecResponse,
 /// and it fits, `Rejected` is.
 proof fn lemma_allowed_h3s_send_err_rejects(v: SpecH3Server, id: u64, r: SpecResponse, fin: bool)
     requires
-        v.pending.len() == 0,
+        v.v_idle_spec(),
     ensures
         !allowed_h3s_send_err(v, id, r, fin, SendError::Busy),
 {
@@ -459,7 +485,7 @@ pub open spec fn allowed_h3s_body_err(v: SpecH3Server, id: u64, d: Seq<u8>, e: S
 /// on an open connection an empty piece is not `Rejected`.
 pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
     requires
-        v.pending.len() == 0,
+        v.v_idle_spec(),
         !v.h3.v_closed(),
         v.h3.v_req_body_open(id),
     ensures
@@ -1250,7 +1276,7 @@ pub open spec fn h3s_base() -> SpecH3Server {
         },
         started: false,
         pending: Seq::empty(),
-        reset_ids: Set::empty(),
+        refused: Map::empty(),
         heard: |j: u64| Seq::<u8>::empty(),
         emitted: |j: u64| Seq::<u8>::empty(),
         written: |j: u64| Seq::<u8>::empty(),
@@ -1268,7 +1294,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
         &&& !s.send_reset(3)
     }
     &&& crate::h3s_resets::resets_ok(c)
-    &&& crate::h3s_why::h3s_why(c, Seq::empty())
+    &&& crate::h3s_why::h3s_why(c, crate::h3s_why::Grounds { gs: Seq::empty(), tight: false, refused: Set::empty() })
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
@@ -1294,8 +1320,12 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     crate::h3s_tops::lemma_tops_init(v.h3, v.emitted, v.heard);
     crate::h3s_fed::lemma_uni_init(v.h3, v.heard);
     h3::api_spec::h3_refused::lemma_seen_fresh(v.h3);
+    h3::api_spec::h3_limit::lemma_lim_fresh(v.h3);
+    assert(crate::h3s_why::grounds(v.h3, v.refused).refused =~= Set::<u64>::empty());
+    assert(!h3::api_spec::h3_refused::tight(None));
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));
+    crate::h3s_live::lemma_live_ctrl(c, h3s_around(c).pending);
     crate::h3s_rxall::lemma_rx_unread(h3s_around(c));
     crate::h3s_over::lemma_left_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
@@ -1304,13 +1334,14 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     h3s_around(c)
 }
 
-/// The witnesses' views, with nothing emitted and at most an empty entry on our control stream queued, meet
+/// The witnesses' views, with nothing emitted and at most empty entries on no request stream queued, meet
 /// `h3s_bytes_ok`.
 proof fn lemma_sat_bytes(v: SpecH3Server)
     requires
         h3s_silent(v.conn),
+        !v.started,
         forall|x: u64| (#[trigger] v.v_emitted(x)).len() == 0,
-        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id == 3 && v.pending[i].data.len() == 0
+        forall|i: int| 0 <= i < v.pending.len() ==> (#[trigger] v.pending[i]).id % 4 != 0 && v.pending[i].data.len() == 0
             && v.pending[i].off == 0,
     ensures
         h3s_bytes_ok(v),
@@ -1519,7 +1550,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_response);
-    let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
+    let p = SpecPending { id: 1, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
     reveal(h3s_asked);
@@ -1528,6 +1559,10 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     reveal_with_fuel(h3s_pending_bytes, 2);
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     lemma_sat_bytes(r);
+    assert(r.pending[0].id != 3);
+    assert(crate::api_spec::h3s_view::pend_live(r.conn, r.pending)) by {
+        reveal(crate::api_spec::h3s_view::pend_live);
+    }
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
@@ -1554,7 +1589,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     crate::api_spec::conn_on::lemma_on_refl(c);
     crate::api_spec::conn_fed::lemma_fed_kept(c, c, None, 0);
     reveal(h3s_step_send_body);
-    let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
+    let p = SpecPending { id: 1, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
     reveal(h3s_held_at);
     reveal(h3s_asked);
@@ -1564,6 +1599,10 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     crate::h3s_once::lemma_once_same(r, r);
     lemma_sat_bytes(r);
+    assert(r.pending[0].id != 3);
+    assert(crate::api_spec::h3s_view::pend_live(r.conn, r.pending)) by {
+        reveal(crate::api_spec::h3s_view::pend_live);
+    }
     crate::h3s_rxall::lemma_rx_unread(r);
     crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);

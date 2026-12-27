@@ -6,6 +6,8 @@
 use crate::api_spec::mem_ask::*;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::aead::SpecKeyPair;
 use crate::aead::{KeyPair, PacketKeys};
 use crate::api::conn::ConnApi;
 use crate::api::cost::*;
@@ -13,8 +15,12 @@ use crate::api::p4d::*;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_vocab::*;
 use crate::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_view::SpecH3Server;
 use crate::api_spec::p4d::*;
 use crate::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]
+use crate::cid::LOCAL_CID_LEN;
 use crate::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]
 use crate::crypto_count::{plains_crypto, plains_load};
@@ -101,6 +107,37 @@ fn open_gen_kp<C: ConnKpApi>(
         lemma_open_datagram_kp_crypto(d@, gk.deep_view(), kp0, f0, largest@, nn@, now, pto);
     }
     rx
+}
+
+/// `refeed_kp`'s step, from the gate, the opening and `refeed_rx`.
+#[verifier::spinoff_prover]
+proof fn lemma_refed(
+    v0: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    v1: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
+    rx: SpecRx,
+    h: SpecHeader,
+)
+    requires
+        rfc_header(d, LOCAL_CID_LEN as nat) == Some(h),
+        v0.conn.v_live(PacketKind::OneRtt) && v0.conn.v_phase_spec() is Open,
+        (rx, kp1, f1) == rx_of_kp(v0.conn, seq![None, None, keys[2]], kp, f, nn, d, now),
+        all_to_spec(rx, header_dcid(h)) ==> conn_step_on_datagram(v0.conn, v1.conn, path, 0, rx.packets, rx.error, now, rand),
+        !all_to_spec(rx, header_dcid(h)) ==> v1.conn == v0.conn,
+        h3s_conn_only(v0, v1),
+    ensures
+        h3s_step_refeed_kp(v0, keys, kp, f, nn, d, path, now, rand, v1, kp1, f1),
+{
+    reveal(h3s_step_refeed_kp);
 }
 
 /// The accepting datagram opened once (Initial keys only, nothing received before) with its authentication failures
@@ -200,6 +237,8 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             ;
         }
         let ghost c0 = self.conn.view();
+        let ghost v0 = self.view();
+        let ghost (kp0, f0) = (opt_kp_view(*kp), *f as nat);
         let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
         // the header's parse, `c_header(d)`
         tick(Tracked(b), 24);
@@ -228,8 +267,12 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
             lemma_load_le(plains_load(rx@.packets), d@.len());
             lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
+        let ghost rxv = rx@;
         self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
-        proof { reveal(h3s_step_refeed_kp); }
+        proof {
+            assert(k1.deep_view() == seq![None, None, keys.deep_view()[2]]);
+            lemma_refed(v0, keys.deep_view(), kp0, f0, nn@, d@, path, now, rand@, self.view(), opt_kp_view(*kp), *f as nat, rxv, hdr@);
+        }
     }
 
     fn protect_kp(

@@ -190,6 +190,23 @@ impl Connection {
         }
     }
 
+    /// Our sending part of stream `id` is there and was reset.
+    pub fn stream_was_reset_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            r == (self.view_spec().streams.streams matches Some(s) && s.part_reset(id)),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+    {
+        proof { reveal(parts::wf_streams); }
+        match &self.streams {
+            Some(s) => s.part_reset_b(id, Tracked(bud)),
+            None => false,
+        }
+    }
+
     pub fn now(&self) -> (r: u64)
         ensures
             r == self.now_spec(),
