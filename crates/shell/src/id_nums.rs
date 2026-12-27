@@ -104,7 +104,6 @@ proof fn lemma_out_prefix(h: Seq<Ev>, a: Seq<Act>, m: int)
 }
 
 /// A frame of a life comes right after those `sent_before` it, among all.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_place(h: Seq<Ev>, acts: Seq<Act>, n: int, j: int, i: int)
     requires
         0 <= n < acts.len(),
@@ -253,7 +252,6 @@ proof fn lemma_id_numbered(s: Seq<Fr>, f: SpecFrame)
 }
 
 /// Of a life whose datagrams are in step.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_numbered(h: Seq<Ev>, l: Life)
     requires
         in_step(sents(l.acts)),

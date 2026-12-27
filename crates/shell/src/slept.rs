@@ -97,7 +97,6 @@ pub open spec fn went_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     &&& slots_moved(cert_names(old.cfg), old, new)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_went_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -181,7 +180,6 @@ proof fn lemma_shut_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     lemma_rx_len(new.hist, new.cfg, w2.ls[j], q);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_shut_step(names: Seq<Seq<u8>>, p: SpecQuicServer, q: SpecQuicServer)
     requires
         conn_moved(names, p, q),
@@ -303,7 +301,6 @@ proof fn lemma_unled_said(old: SpecServer, u: Unit, new: SpecServer, w: World, j
 }
 
 /// Only the unit that drops a slot takes it from its life.
-#[verifier::spinoff_prover]
 proof fn lemma_moved_dropped(old: SpecServer, u: Unit, new: SpecServer, w: World, j: int, c: ConnId)
     requires
         0 <= j < w.ls.len(),
@@ -742,7 +739,6 @@ proof fn lemma_started_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_started(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -840,7 +836,6 @@ proof fn lemma_pto_one(v: quic::api_spec::conn_api::SpecRecovery, ids: Seq<PathI
 }
 
 /// What an open connection's own invariants say of its transport parameters and of its handshake.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sound_told(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
@@ -858,7 +853,6 @@ pub proof fn lemma_sound_told(q: SpecQuicServer)
 }
 
 /// The client's parameters go on TLS's record with the handshake secrets.
-#[verifier::spinoff_prover]
 proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, w: tls::rfc8446::SpecHsWire)
     requires
         tls::rfc8446::rfc8446_server(cfg, tp, w),
@@ -871,7 +865,6 @@ proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>,
 }
 
 /// Our own transport parameters are the configuration's, but for the IDs.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
@@ -884,7 +877,6 @@ pub proof fn lemma_ours(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer)
 }
 
 /// The client's idle timeout and max_ack_delay that the connection goes by are those TLS was told.
-#[verifier::spinoff_prover]
 pub proof fn lemma_theirs(q: SpecQuicServer)
     requires
         quictls::api_spec::qs_view::tp_told(q.h3s.conn, q.tls),
@@ -908,7 +900,6 @@ pub proof fn lemma_theirs(q: SpecQuicServer)
 }
 
 /// All of it, by the acts `a` of its life.
-#[verifier::spinoff_prover]
 proof fn lemma_tps(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, s: Seq<Ev>, scfg: SpecConfig, m: Life)
     requires
         crate::dropped::slot_sound(q),
@@ -954,7 +945,6 @@ pub open spec fn counts_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// The probe timeout of such a slot: the acts' for the one path it holds.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_pto(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr)
     requires
         crate::settled::owes_none(s.q),
@@ -1001,7 +991,6 @@ pub open spec fn wait_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, 
 }
 
 /// No timer of the slot was due when the wait began.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c: ConnId, a: Seq<Act>, until: Option<u64>, x: Addr)
     requires
         wait_seen(h, cfg, l, s, c, a, until, x),
@@ -1104,7 +1093,6 @@ pub proof fn lemma_read_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// What the acts of the life tell of the slot's timers, at the view the wait began in.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_times(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1205,7 +1193,6 @@ pub proof fn lemma_view_mad(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
 }
 
 /// Where a view stands in its run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1224,7 +1211,6 @@ pub proof fn lemma_read_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// ... and of the transport parameters.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1256,7 +1242,6 @@ pub proof fn lemma_read_tps(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// ... and of its loss recovery.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1280,7 +1265,6 @@ pub proof fn lemma_read_counts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 }
 
 /// The life at the wait: the slot it had then.
-#[verifier::spinoff_prover]
 proof fn lemma_read_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),

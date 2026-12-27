@@ -38,7 +38,6 @@ verus! {
 // =====================================================================================================================
 
 /// The life of the slot a transmit unit served, after it: its datagrams are its next acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         u is Transmit,
@@ -93,7 +92,6 @@ proof fn lemma_lift_life(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// A life at view `k` is the beginning of the one it is in the end.
-#[verifier::spinoff_prover]
 proof fn lemma_grown_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -128,7 +126,6 @@ proof fn lemma_act_there(ls: Seq<Life>, j: int, a: Seq<Act>, xs: Seq<Act>, i: in
 }
 
 /// The new connection ID of a Retry is of its turn's draw.
-#[verifier::spinoff_prover]
 proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, h: Seq<Ev>, at: int)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -205,7 +202,6 @@ pub open spec fn retry_unheld(h: Seq<Ev>, old: SpecServer, at: int) -> bool {
 }
 
 /// Bytes `p`, then `c` with its length byte, then `r`: where `c` is.
-#[verifier::spinoff_prover]
 proof fn lemma_id_at(p: Seq<u8>, c: Seq<u8>, r: Seq<u8>)
     ensures
         ({
@@ -286,7 +282,6 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
 }
 
 /// A Stateless Reset.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_reset(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, at: int)
     requires
         old.cfg == cfg,
@@ -327,7 +322,6 @@ pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// A Version Negotiation packet.
-#[verifier::spinoff_prover]
 proof fn lemma_lift_version(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, at: int)
     requires
         answered(h, old, d, from, now, at),
@@ -608,7 +602,6 @@ proof fn lemma_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// `h[at]` is no connection's: the unit that sent it, `k`, answered the datagram before it, and made no connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_answerer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int) -> (k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -665,7 +658,6 @@ proof fn lemma_lift_reset_draw(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 }
 
 /// `dgrams_sealed`.
-#[verifier::spinoff_prover]
 proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -685,7 +677,6 @@ proof fn lemma_lift_sealed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// What `accounts_proved` says of each life, but for its datagrams.
-#[verifier::spinoff_prover]
 proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

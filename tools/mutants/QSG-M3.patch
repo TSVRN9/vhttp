@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/tls_step.rs b/crates/quictls/src/qsg/tls_step.rs
-index 3106e5975..16eab41d3 100644
+index 017c0b5a9..48e3d6bfd 100644
 --- a/crates/quictls/src/qsg/tls_step.rs
 +++ b/crates/quictls/src/qsg/tls_step.rs
-@@ -862,7 +862,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -859,7 +859,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                  reveal(qsg_known_ok);
                  reveal(qsg_done_ok);
              }

@@ -59,7 +59,6 @@ pub open spec fn slot_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<in
 }
 
 /// It is behind an empty datagram, as `reasons.rs` has it of one with a close.
-#[verifier::spinoff_prover]
 proof fn lemma_view_ground(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
@@ -79,7 +78,6 @@ proof fn lemma_view_ground(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<in
 }
 
 /// If it refused a packet for a key update that came too early, the acts have why.
-#[verifier::spinoff_prover]
 proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
@@ -102,7 +100,6 @@ proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int
 }
 
 /// A closing connection has a reason that `worn_so` tells the AEAD's limits by, and by the acts the RFC lets it close for them.
-#[verifier::spinoff_prover]
 proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
@@ -132,7 +129,6 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
 }
 
 /// A closing connection's close has a reason in the acts, sent or not.
-#[verifier::spinoff_prover]
 proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
@@ -169,7 +165,6 @@ proof fn lemma_so_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 }
 
 /// HTTP/3's close.
-#[verifier::spinoff_prover]
 proof fn lemma_view_app(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer, c: u64)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
@@ -254,7 +249,6 @@ proof fn lemma_none_quiet(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
 }
 
 /// At every view.
-#[verifier::spinoff_prover]
 pub proof fn lemma_none_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -279,7 +273,6 @@ pub proof fn lemma_none_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -303,7 +296,6 @@ proof fn lemma_none_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     lemma_none_sent_by(h, cfg, run[i], units[i], run[i + 1], place_of(run, units, i), led_of(run, units, i));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         u is Transmit,
@@ -403,7 +395,6 @@ proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
 }
 
 /// A closing connection.
-#[verifier::spinoff_prover]
 proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -423,7 +414,6 @@ proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// One whose close was held back until its time was over.
-#[verifier::spinoff_prover]
 proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -452,7 +442,6 @@ proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_shown_now(h, cfg, ls[j], a, b, at);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, b: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ls),
@@ -532,7 +521,6 @@ pub proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// One whose timer ran out.
-#[verifier::spinoff_prover]
 proof fn lemma_timed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, at: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -591,7 +579,6 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// The clock is not at its last value.
-#[verifier::spinoff_prover]
 proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -604,7 +591,6 @@ proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The state it is in.
-#[verifier::spinoff_prover]
 proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -664,7 +650,6 @@ pub proof fn lemma_end_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// So its life was over (`master::was_over`).
-#[verifier::spinoff_prover]
 pub proof fn lemma_was_over(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ls),

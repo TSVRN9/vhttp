@@ -273,7 +273,6 @@ pub proof fn lemma_closed_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
 }
 
 /// So is the packet that gave the token.
-#[verifier::spinoff_prover]
 pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
@@ -292,7 +291,6 @@ pub proof fn lemma_token_told(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
 }
 
 /// The reasons that a connection's logs give are the acts'.
-#[verifier::spinoff_prover]
 pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
@@ -348,7 +346,6 @@ proof fn lemma_in_quiet(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// A connection that drains was closed by its client, or reset; and that is known ever after.
-#[verifier::spinoff_prover]
 pub proof fn lemma_drain_gone(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int, at2: int, c: SpecConn)
     requires
         logs_as(h, a, c),
@@ -449,7 +446,6 @@ proof fn lemma_gone_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     c
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_gone_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int) -> (r: (int, ConnId))
     requires
         server_ok_run(h, cfg, run, units),
@@ -487,7 +483,6 @@ pub proof fn lemma_gone_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 // =====================================================================================================================
 
 /// The life as it was at a view.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -537,7 +532,6 @@ proof fn lemma_grows_twice(a: Life, b: Life, c: Life)
 }
 
 /// Slot `c`, there from view `m` to view `k`, is one life's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_who_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -644,7 +638,6 @@ proof fn lemma_slot_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, s: SpecSe
 }
 
 /// The path in use had a challenge out, whose time passed.
-#[verifier::spinoff_prover]
 proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: u64)
     requires
         amp_told(h, o, j, n, a, q, m),
@@ -668,7 +661,6 @@ proof fn lemma_path_asked(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     assert(asks_open(h, a, i, d@, m[x]));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_path_ever(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: u64)
     requires
         amp_told(h, o, j, n, a, q, m),
@@ -730,7 +722,6 @@ proof fn lemma_asked_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     crate::asked_from::lemma_open_more(h, a, b, i, d, x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_ever_later(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
@@ -794,7 +785,6 @@ pub proof fn lemma_shut_alone(s: SpecServer, w: World, c: ConnId)
 }
 
 /// The timer that closed slot `c`'s connection at unit `m`, by the acts at view `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timed_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -834,7 +824,6 @@ pub open spec fn path_out(s: SpecServer, u: Unit, c: ConnId) -> bool {
 }
 
 /// ... if a path in use had not answered in time.
-#[verifier::spinoff_prover]
 pub proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -857,7 +846,6 @@ pub proof fn lemma_asked_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     lemma_asked_later(h, led_of(run, units, m).0.ls[j].acts, led_of(run, units, k).0.ls[j].acts);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_ever_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
@@ -880,7 +868,6 @@ pub proof fn lemma_ever_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// A life with no open connection at view `m` does nothing of one up to view `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_quiet_since(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1232,7 +1219,6 @@ proof fn lemma_addrs_step(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     reveal(addrs_came);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1333,7 +1319,6 @@ proof fn lemma_unproved_later(a: Seq<Act>, b: Seq<Act>)
 }
 
 /// From the clock read that found the close held back, the connection does nothing that an open one does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1363,7 +1348,6 @@ proof fn lemma_held_by(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>)
     reveal(held_told);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),

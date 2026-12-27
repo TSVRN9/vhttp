@@ -1042,7 +1042,6 @@ impl Connection {
             && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn idle_deadline(&self) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1151,7 +1150,6 @@ impl Connection {
     }
 
     /// The loss detection timer (`ld_timer`), on no budget. O(1).
-    #[verifier::spinoff_prover]
     pub(super) fn ld_deadline(&self) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1288,7 +1286,6 @@ impl Connection {
 
     /// A timer `on_timeout(t, ..)` acts on is due (every one but the ACKs', which `poll_transmit` serves). O(1): the
     /// deadlines `open_timeout` reads.
-    #[verifier::spinoff_prover]
     fn timers_due(&self, t: u64) -> (r: bool)
         requires
             self.wf(),
@@ -1331,7 +1328,6 @@ impl Connection {
     //# Handshake packet number spaces.
     /// When to call `on_timeout` next. None once Closed, or if no timer runs. The minimum over the loss detection
     /// timer (`ld_timer`: no space's PTO runs beside a loss time) and the others.
-    #[verifier::spinoff_prover]
     pub fn next_timeout(&self) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1353,7 +1349,6 @@ impl Connection {
 
     /// The earliest deadline of a Closing or Draining connection: its own, or a validation's, which
     /// `on_timeout` acts on until Closed (§9.3.2).
-    #[verifier::spinoff_prover]
     pub(super) fn close_timeout(&self) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1964,7 +1959,6 @@ proof fn lemma_sp_inj(a: PacketKind, b: PacketKind)
 }
 
 /// Storing space `k`'s loss time leaves the others', and `lt_ok`.
-#[verifier::spinoff_prover]
 proof fn lemma_loss_timed(a: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKind, delay: u64)
     requires
         r1.wf(),
@@ -2060,7 +2054,6 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
 
 /// `lemma_sent_timers` on the recovery alone: a send recorded at `t >= now` leaves every space's part of the timer as it was,
 /// none, or later than `now`.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_ld(v0: crate::api_spec::conn_api::SpecRecovery, v1: crate::api_spec::conn_api::SpecRecovery, e: LdEnv, k: PacketKind, now: u64, pn: u64, t: u64, q: PathId, size: u64, probe: bool)
     requires
         crate::api::recovery::rec_inv(v0),
@@ -2119,7 +2112,6 @@ fn earlier_in(a: Option<(u64, PacketKind)>, t: Option<u64>, k: PacketKind) -> (r
 }
 
 /// `SetLossDetectionTimer` (A.8) on no budget: every space's loss time first, a PTO only when none is set. O(1).
-#[verifier::spinoff_prover]
 fn ld_next(r: &RecSpaces, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: PathId, mad: u64) -> (x: LdNext)
     requires
         r.wf(),
@@ -2179,7 +2171,6 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
 
 /// Every space's loss pass at `t` (RFC 9002 A.10), on the active path's `delay`: each loss time left is after `t` (or
 /// saturated).
-#[verifier::spinoff_prover]
 fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
@@ -2294,7 +2285,6 @@ proof fn lemma_pto_pass(a: RecSpaces, b: RecSpaces, e: LdEnv, t: u64)
 
 /// The work of `rs_timeout_b` on the recovery itself, with the spaces' liveness `li`, `lh`, `lo`, those §8.1 holds back, the
 /// active path `a` and the peer's `mad`.
-#[verifier::spinoff_prover]
 fn rs_timeout_r(
     r: &mut RecSpaces,
     t: u64,
@@ -2411,7 +2401,6 @@ impl Connection {
 
 impl Connection {
     /// The active path has an estimator.
-    #[verifier::spinoff_prover]
     proof fn lemma_active_rtt(&self)
         requires
             self.wf(),
@@ -2441,7 +2430,6 @@ impl Connection {
     }
 
     /// Where a probe is let out the active path has room.
-    #[verifier::spinoff_prover]
     proof fn lemma_active_room(&self)
         requires
             self.wf(),
@@ -2497,7 +2485,6 @@ impl Connection {
     }
 
     /// Step 3 of `on_timeout_body_b`: the timers on `rs` (`rs_timeout_b`). Split from `on_timeout_body_b` for the rlimit.
-    #[verifier::spinoff_prover]
     fn ptos_rs_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2865,7 +2852,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

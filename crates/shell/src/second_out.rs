@@ -133,7 +133,6 @@ proof fn lemma_take_same(a: Seq<TlsCall>, b: Seq<TlsCall>, s: int)
 }
 
 /// The entries up to `k`, which `a` has already.
-#[verifier::spinoff_prover]
 proof fn lemma_acts_same(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     requires
         acts_ok(cfg, tp, b),
@@ -171,7 +170,6 @@ proof fn lemma_acts_count(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m:
 }
 
 /// The entries from `y` on, counted from there.
-#[verifier::spinoff_prover]
 proof fn lemma_acts_on(log: Seq<TlsCall>, n: int, y: int, k: int, at: int, r: int, m: nat, m1: nat)
     requires
         0 <= n <= y <= k <= log.len(),
@@ -200,7 +198,6 @@ pub open spec fn mid_life(l: Life, a: Seq<TlsCall>, v: Seq<TlsCall>, at: int, r:
     more(l, heard_more(l, a, v, at, r))
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_split_acts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, l: Life, a: Seq<TlsCall>, v: Seq<TlsCall>, b: Seq<TlsCall>, at: int, r: int)
     requires
         acts_ok(cfg, tp, b),
@@ -236,7 +233,6 @@ proof fn lemma_ext_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>)
 // ---- the connection between the passes -----------------------------------------------------------------------------------
 
 /// Its life is the mid one.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>, at: int, r: int)
     requires
         slot_told(h, cfg, l, q),
@@ -306,7 +302,6 @@ proof fn lemma_gen_kept(a: Seq<Act>, xs: Seq<Act>)
 }
 
 /// The path table between the passes has room for the datagram's path, if it had before.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_room(s: SpecSlot, v: SpecQuicServer, path: PathId, n: nat)
     requires
         slot_on_paths(s) && addrs_apart(s.addrs),
@@ -421,7 +416,6 @@ proof fn lemma_first_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
 // ---- its keys ------------------------------------------------------------------------------------------------------------
 
 /// A log without a 1-RTT packet is that of acts without one.
-#[verifier::spinoff_prover]
 proof fn lemma_none_acts(h: Seq<Ev>, chains: Seq<SpecCertChain>, l: Life, log: Seq<TlsCall>)
     requires
         told_by(h, chains, l, log),
@@ -461,7 +455,6 @@ proof fn lemma_gen_none(a: Seq<Act>)
 }
 
 /// `second_had`, without its keys.
-#[verifier::spinoff_prover]
 proof fn lemma_had_gen(q: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         second_had(q, v, d, now),
@@ -474,7 +467,6 @@ proof fn lemma_had_gen(q: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, now: u6
 }
 
 /// The client showed the generation `g` before the datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_shown(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l1: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, g: nat)
     requires
         begun_in(h0, a, g),
@@ -495,7 +487,6 @@ proof fn lemma_mid_shown(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l1: Life, a: 
 }
 
 /// The key phase it has is the last generation used, or the next, begun by the client before.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_gen(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, l1: Life, q: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         gens_told(h0, l.acts, q),
@@ -534,7 +525,6 @@ proof fn lemma_mid_gen(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l: Life, l1: Li
 // ---- one packet ----------------------------------------------------------------------------------------------------------
 
 /// A packet that the second pass had the keys for.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_packet(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, from: Addr, at: int, r: int,
     off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
@@ -639,7 +629,6 @@ proof fn lemma_head_short(b: Seq<u8>, ks: Seq<Option<quic::aead::SpecKeyPair>>, 
 }
 
 /// So if the connection found it to be to another connection ID than the datagram's first, it is.
-#[verifier::spinoff_prover]
 proof fn lemma_other(h: Seq<Ev>, cfg: SpecConfig, l1: Life, v: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         stands(h, cfg, l1, v),
@@ -662,7 +651,6 @@ proof fn lemma_other(h: Seq<Ev>, cfg: SpecConfig, l1: Life, v: SpecQuicServer, d
 // ---- the second pass -----------------------------------------------------------------------------------------------------
 
 /// The handshake was complete by the acts when TLS says so.
-#[verifier::spinoff_prover]
 proof fn lemma_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
@@ -678,7 +666,6 @@ proof fn lemma_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
 }
 
 /// An open connection reads 1-RTT packets once TLS is done, and not before.
-#[verifier::spinoff_prover]
 proof fn lemma_live(q: SpecQuicServer)
     requires
         opens_ready(q),
@@ -690,7 +677,6 @@ proof fn lemma_live(q: SpecQuicServer)
 }
 
 /// Each 1-RTT packet to be tried is answered, or is to another ID than the datagram's first.
-#[verifier::spinoff_prover]
 proof fn lemma_each_mid(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
     from: Addr, at: int, r: int)
     requires
@@ -785,7 +771,6 @@ proof fn lemma_mid_there(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 }
 
 /// What a step that took a datagram says of where it ends.
-#[verifier::spinoff_prover]
 proof fn lemma_received_live(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: quictls::api_spec::qs_view::SpecRand, n: SpecQuicServer, ev: Seq<quic::h3s_event::AppEvent>)
     requires
         receive_step(q, d, path, now, r, n, ev),
@@ -798,7 +783,6 @@ proof fn lemma_received_live(q: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
 }
 
 /// An open slot's connection.
-#[verifier::spinoff_prover]
 proof fn lemma_view_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
     requires
         view_known(h, cfg, l, s),
@@ -842,7 +826,6 @@ pub open spec fn mid_ready(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Li
 }
 
 /// Where the acts are cut.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, at: int, r: int)
     requires
         acts_ok(cfg.chains, l.tp, n.log),
@@ -866,7 +849,6 @@ proof fn lemma_mid_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life, q
     lemma_first_acts(l1.acts, heard_more(l1, v.log, n.log, at, r), m.acts, z.acts);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_mid_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life, s: SpecSlot, t: SpecSlot, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>, at: int,
     r: int, from: Addr)
     requires
@@ -899,7 +881,6 @@ proof fn lemma_mid_ready(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, z: Life,
 }
 
 /// What is known of the life there.
-#[verifier::spinoff_prover]
 proof fn lemma_mid_done(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
     from: Addr, at: int, r: int)
     requires
@@ -942,7 +923,6 @@ proof fn lemma_pass_there(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     l1.acts.len() as int
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_mid_pass(h: Seq<Ev>, cfg: SpecConfig, l1: Life, m: Life, z: Life, q: SpecQuicServer, v: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rt: Seq<u8>,
     from: Addr, at: int, r: int)
     requires
@@ -1037,7 +1017,6 @@ proof fn lemma_done_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The draw of its turn is where TLS's random bytes came from.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_drew(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1176,7 +1155,6 @@ proof fn lemma_one_second(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// Every one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_second_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         run_told(h, cfg, run, units, ls),

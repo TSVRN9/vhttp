@@ -87,7 +87,6 @@ pub proof fn lemma_acked_kept(o: SpecConn, n: SpecConn)
 }
 
 /// Each ACK frame of `xs` is taken.
-#[verifier::spinoff_prover]
 proof fn lemma_frames_named(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp, i: int, k: PacketKind, f: SpecAck)
     requires
         ld_frames(o, n, xs, now, tp),
@@ -114,7 +113,6 @@ proof fn lemma_frames_named(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>
 }
 
 /// The frames of a packet marked are among those taken.
-#[verifier::spinoff_prover]
 proof fn lemma_marked_kind(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, j: int, f: SpecFrame) -> (i: int)
     requires
         0 <= j < marked_pkts(path, now, sent, ps, took).len(),
@@ -137,7 +135,6 @@ proof fn lemma_marked_kind(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>
 }
 
 /// `on_datagram`: loss recovery took the ACK frames of the packets it processed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_acked_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         acks_named(o),
@@ -169,7 +166,6 @@ pub proof fn lemma_acked_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usiz
 }
 
 /// One step.
-#[verifier::spinoff_prover]
 proof fn lemma_la_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     requires
         ld_step(a, act, b),
@@ -208,7 +204,6 @@ proof fn lemma_la_least(r: LdRun, k: PacketKind, i: int, n: int, x: u64)
 //# packet that was sent protected with keys from the current key phase.
 /// While the connection is open the largest 1-RTT number acknowledged is no less than any that an ACK frame processed names: where it is
 /// below the first of the key phase, no packet of the phase has been acknowledged.
-#[verifier::spinoff_prover]
 pub proof fn theorem_acked_all_rfc9001_6_1(v: SpecConn, j: int, a: SpecAck)
     requires
         acks_named(v),

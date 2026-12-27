@@ -163,7 +163,6 @@ pub proof fn lemma_end_trans(e0: bool, e1: bool, e2: bool, a: Seq<SpecFrame>, b:
 }
 
 /// Cut off by the second of two lists: so it is by that list alone, seen from the part between, unless that one was over.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_cat(r0: SpecRecv, r1: SpecRecv, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
     requires
         cut_off(r0, a + b, id),
@@ -203,7 +202,6 @@ proof fn lemma_cut_cat(r0: SpecRecv, r1: SpecRecv, a: Seq<SpecFrame>, b: Seq<Spe
 }
 
 /// Cut off by either of two lists: so it is by one after the other.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_on(r0: SpecRecv, r1: SpecRecv, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
     requires
         part_took(r0, r1, a, id),
@@ -491,7 +489,6 @@ proof fn lemma_input_took(id: u64, w: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn, f:
 }
 
 /// An accepted STOP_SENDING for a stream of ours ends its sending part, unless it had ended: a stream of ours has an entry until then.
-#[verifier::spinoff_prover]
 proof fn lemma_stop_ends(s0: Streams, s1: Streams, f: SpecFrame, x: u64)
     requires
         s0.wf(),

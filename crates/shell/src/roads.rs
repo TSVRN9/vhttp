@@ -599,7 +599,6 @@ spec fn road_facts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: Wor
 }
 
 /// ... of all its packets.
-#[verifier::spinoff_prover]
 proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         road_facts(h, old, u, new, w, w2, fs),
@@ -625,7 +624,6 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // =====================================================================================================================
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
-#[verifier::spinoff_prover]
 proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -651,7 +649,6 @@ proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// One more unit, of the lives and of the whole ones.
-#[verifier::spinoff_prover]
 proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
@@ -705,7 +702,6 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connections of a run follow their clients.
-#[verifier::spinoff_prover]
 pub proof fn lemma_roads_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),

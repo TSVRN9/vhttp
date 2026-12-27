@@ -67,7 +67,6 @@ pub open spec fn cut_due(v: View, x: u64) -> bool {
 }
 
 /// Then we reset it, unless there was an answer.
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_cut(v: View, x: u64)
     requires
         h3s_quits_ok(v),
@@ -94,7 +93,6 @@ pub proof fn lemma_left_cut(v: View, x: u64)
 }
 
 /// The client reset stream `x`: at rest HTTP/3 was fed that, or had all its bytes and their end.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_fed(v: View, x: u64)
     requires
         clear(v.conn),

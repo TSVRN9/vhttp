@@ -380,7 +380,6 @@ impl Connection {
 
     /// §9.5: `q` takes `d`, which is no unused CID, and which any other path holds only if the peer
     /// used one CID on both (its MAY: the peer used the same CID from a new address).
-    #[verifier::spinoff_prover]
     pub(super) fn hold_dcid(&mut self, q: PathId, d: Option<&[u8]>)
         requires
             old(self).wf_rest(),
@@ -686,7 +685,6 @@ impl Connection {
     /// A CID just arrived: a path with none that owes a PATH_RESPONSE or PATH_CHALLENGE takes one
     /// now. Its full response queue would otherwise drop the peer's retransmitted probes at the
     /// gate, so no later packet on it could reach `after_one_rtt`.
-    #[verifier::spinoff_prover]
     pub(super) fn assign_owed(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_owed(),
@@ -746,7 +744,6 @@ impl Connection {
 
     /// A copy of the DCID of the active path `a`, to hand to another path: no unused CID, and
     /// §9.5's pair rule makes every holder agree with `a`.
-    #[verifier::spinoff_prover]
     pub(super) fn active_dcid(&self, a: PathId) -> (d: Vec<u8>)
         requires
             self.wf_rest(),
@@ -888,7 +885,6 @@ impl Connection {
 
     /// One step of `repair_pairs`: the conflict between `q` and `path` goes, by clearing the
     /// non-active member.
-    #[verifier::spinoff_prover]
     pub(super) fn split_pair(&mut self, q: PathId, path: PathId, Ghost(i): Ghost<int>)
         requires
             old(self).wf_rest(),
@@ -964,7 +960,6 @@ impl Connection {
     }
 
     /// `q1` and `q2` share a DCID though the peer used different CIDs on them.
-    #[verifier::spinoff_prover]
     pub(super) fn pair_conflict(&self, q1: PathId, q2: PathId) -> (r: bool)
         requires
             self.paths.wf(),
@@ -980,7 +975,6 @@ impl Connection {
     }
 
     /// Whether `q` holds a retired CID.
-    #[verifier::spinoff_prover]
     pub(super) fn is_stale(&self, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(bud).n() >= crate::cid::c_pc_walk(),
@@ -1072,7 +1066,6 @@ impl Connection {
     }
 
     /// Some path other than `a` holds `cur` under another peer CID than `a` does.
-    #[verifier::spinoff_prover]
     pub(super) fn cur_taken(&self, a: PathId, cur: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(bud).n() >= c_path_walk(),
@@ -1264,7 +1257,6 @@ impl Connection {
     }
 
     /// A path other than `a` that may be sent on, if there is one.
-    #[verifier::spinoff_prover]
     pub(super) fn other_home(&self, a: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
             old(bud).n() >= c_home(),
@@ -1451,7 +1443,6 @@ impl Connection {
     }
 
     /// The active path may take `current()`'s CID when every other path that holds it has the active path's peer CID (§9.5).
-    #[verifier::spinoff_prover]
     proof fn lemma_cur_may(&self, a: PathId, cur: Seq<u8>)
         requires
             self.wf_rest(),
@@ -1631,7 +1622,6 @@ impl Connection {
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
     /// `rewrite_stale`'s step on its path `i` (split for the rlimit).
-    #[verifier::spinoff_prover]
     fn rewrite_nth(&mut self, i: usize, a: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= 1 + c_rw_path(),
@@ -1801,7 +1791,6 @@ impl Connection {
     }
 
     /// `rewrite_stale`'s walk: path `ids[i]`, `q`, got a fresh CID, and the others kept theirs.
-    #[verifier::spinoff_prover]
     proof fn lemma_fresh_step(s1: Connection, c: Connection, ids: Seq<PathId>, i: int, q: PathId, a: PathId)
         requires
             0 <= i < ids.len(),
@@ -1826,7 +1815,6 @@ impl Connection {
     }
 
     /// No path of `ids`, all there are, holds a retired CID.
-    #[verifier::spinoff_prover]
     proof fn lemma_all_fresh(&self, ids: Seq<PathId>)
         requires
             self.paths.ids() == ids,
@@ -1843,7 +1831,6 @@ impl Connection {
     }
 
     /// The end of `rewrite_stale`: the connection its walk left (`m`), the spin bit drawn afresh or not (split from it for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_respun(o: Connection, m: Connection, c: Connection, ids: Seq<PathId>, rand: Seq<u8>)
         requires
             c == (Connection { spin: c.spin, ..m }),
@@ -1883,7 +1870,6 @@ impl Connection {
     }
 
     /// PATH_CHALLENGE with `data`, arriving on `path`: a response is owed there (RFC 9000 §8.2.2).
-    #[verifier::spinoff_prover]
     pub(super) fn on_path_challenge(&mut self, path: PathId, data: [u8; 8])
         requires
             old(self).wf(),
@@ -2096,7 +2082,6 @@ impl Connection {
     /// QC6-CUT6 O4 (QC6CUT6-R7): PATH_RESPONSE on the budgeted chain: `on_path_response`, then the newly validated
     /// path's slot on `rs` reset (`RecSpaces::on_path_validated_b`), beside the pre-cutover recovery's. `wf_epoch` gives
     /// the slot's first epoch, so the reset's epoch + 1 does not wrap.
-    #[verifier::spinoff_prover]
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -2186,7 +2171,6 @@ impl Connection {
     }
 
     /// Which paths are Validated, by entry (at most `MAX_PATHS`).
-    #[verifier::spinoff_prover]
     pub(super) fn validated_paths(&self) -> (r: Vec<bool>)
         requires
             self.wf(),
@@ -2397,7 +2381,6 @@ impl Connection {
 
     /// `migrate` to a failed-MTU path: it stays inactive, and is probed again when due (split
     /// from `migrate` for the rlimit).
-    #[verifier::spinoff_prover]
     pub(super) fn reprobe_failed(&mut self, path: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
@@ -2490,7 +2473,6 @@ impl Connection {
     //# more than one destination address.
     /// The peer moved to `path`. Changes no DCID and no `peer_used`, so §9.5 at the new address
     /// follows from `wf_dcids`' pair conjunct.
-    #[verifier::spinoff_prover]
     pub(super) fn migrate(&mut self, path: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
@@ -2546,7 +2528,6 @@ impl Connection {
     }
 
     /// The connection's paths that carry one CID agree on whether the peer has used it (`wf_dcids`).
-    #[verifier::spinoff_prover]
     proof fn lemma_dcid_used(&self, path: PathId)
         requires
             self.wf(),
@@ -2560,7 +2541,6 @@ impl Connection {
     }
 
     /// `migrate_to`'s move: `path` active, nothing else changed.
-    #[verifier::spinoff_prover]
     fn go_active(&mut self, path: PathId)
         requires
             old(self).wf(),
@@ -2611,7 +2591,6 @@ impl Connection {
     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
     /// validation of it is underway or done; the old one always, but for a challenge drawn and not sent yet, which goes in
     /// place of a new one.
-    #[verifier::spinoff_prover]
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
@@ -2690,7 +2669,6 @@ impl Connection {
     }
 
     /// `asks`, opened.
-    #[verifier::spinoff_prover]
     proof fn lemma_asks_open(o: Connection, c: Connection, now: u64, rand: Seq<u8>)
         requires
             Connection::asks(o, c, now, rand),
@@ -2716,7 +2694,6 @@ impl Connection {
         reveal(Connection::asks);
     }
 
-    #[verifier::spinoff_prover]
     proof fn lemma_asks_trans(a: Connection, b: Connection, c: Connection, now: u64, rand: Seq<u8>)
         requires
             Connection::asks(a, b, now, rand),
@@ -2734,7 +2711,6 @@ impl Connection {
     }
 
     /// Asks path `q` (`challenge_path`) if `go`.
-    #[verifier::spinoff_prover]
     fn ask_if(&mut self, go: bool, q: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
@@ -2759,7 +2735,6 @@ impl Connection {
     }
 
     /// `challenge_path`'s relations where nothing is asked.
-    #[verifier::spinoff_prover]
     proof fn lemma_calm_same(&self, now: u64, rand: Seq<u8>)
         ensures
             crate::api_spec::conn_paths::paths_stand(self.paths, self.paths),
@@ -2906,7 +2881,6 @@ impl Connection {
 
     /// A non-stream, non-CRYPTO frame's ack (`on_acked_other_b`, `on_acked_other_rec_b`): `hs_done`, `peer_cids` (its
     /// entries kept) and `pend` moved, every other field kept: `wf` (split for the rlimit, as `lemma_acked_stream_wf`).
-    #[verifier::spinoff_prover]
     proof fn lemma_acked_other_wf(o: Connection, c: Connection, k: PacketKind, f: SpecFrame)
         requires
             o.wf(),
@@ -2936,7 +2910,6 @@ impl Connection {
     /// A non-stream, non-CRYPTO frame's loss (`lost_other_b`, `lost_other_rec_b`): `hs_done`, `peer_cids` (its entries
     /// kept), `local_cids` (its CIDs kept) and `pend` moved, every other field kept: `wf` (split for the rlimit, as
     /// `lemma_acked_other_wf`).
-    #[verifier::spinoff_prover]
     proof fn lemma_lost_other_wf(o: Connection, c: Connection, k: PacketKind, f: SpecFrame)
         requires
             o.wf(),
@@ -3252,7 +3225,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     pub(super) fn on_acked_frame_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

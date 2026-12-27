@@ -164,7 +164,6 @@ pub proof fn lemma_good_woken(r: Run)
 }
 
 /// It waits before its idle timeout is over, and to no later.
-#[verifier::spinoff_prover]
 proof fn lemma_good_wakes(r: Run)
     requires
         good_run(r),

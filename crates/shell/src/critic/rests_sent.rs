@@ -25,7 +25,6 @@ pub open spec fn grounded(h: Seq<Ev>, l: Life, a: Seq<Act>, u: Set<u64>) -> bool
 }
 
 /// Then nothing is `held_up`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_grounded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Set<u64>, id: u64)
     requires
         grounded(h, l, a, u),
@@ -59,7 +58,6 @@ proof fn lemma_unkept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64
 }
 
 /// A byte `n` of stream `id` never sent, which the client's credit lets go, with nothing in flight: a server that waits then is refused.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: nat, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),
@@ -78,7 +76,6 @@ pub proof fn lemma_waited_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 }
 
 /// Nor may one wait with byte `n` of a stream, or its end, sent and lost (`owes_stream`), whatever else is in flight.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unresent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, n: nat)
     requires
         read_at(h, l, at, i, until),
@@ -108,7 +105,6 @@ proof fn lemma_byte_goes_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 /// Nor with a RESET_STREAM it sent for a request whose every packet was lost, or one never sent that the client asked for,
 /// or a `cut_ground` calls for.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64)
     requires
         read_at(h, l, at, i, until),
@@ -124,7 +120,6 @@ pub proof fn lemma_waited_uncut_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Reset(id));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         free(h, cfg, l, a),
@@ -137,7 +132,6 @@ proof fn lemma_cut_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
 }
 
 /// Few streams have bytes to send, or data in flight: not `all_busy`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_few_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: Set<u64>)
     requires
         grounded(h, l, a, u),
@@ -154,7 +148,6 @@ pub proof fn lemma_few_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
 }
 
 /// Nor with a request read and no response written, when nothing the server sent before waits for the client.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, id: u64, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),
@@ -174,7 +167,6 @@ pub proof fn lemma_waited_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 }
 
 /// The client's `n` request streams are used up and all but one of them, `x`, are over: more are owed.
-#[verifier::spinoff_prover]
 proof fn lemma_all_but_one(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64, x: int)
     requires
         params_ok(cfg),
@@ -192,7 +184,6 @@ proof fn lemma_all_but_one(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     assert(streams_open(g, l, a, n) == open.len());
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_more_due(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64, u: Set<u64>)
     requires
         crate::critic::rests::may_do(g, cfg, l, a),
@@ -210,7 +201,6 @@ proof fn lemma_more_due(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     lemma_more_lifted(g, cfg, l, a, n);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_more_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: u64)
     requires
         params_ok(cfg),
@@ -221,7 +211,6 @@ proof fn lemma_more_lifted(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 }
 
 /// `lemma_waited_owing_rejects`, of a duty the critics have as `owing`.
-#[verifier::spinoff_prover]
 proof fn lemma_waited_due_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
@@ -236,7 +225,6 @@ proof fn lemma_waited_due_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int,
 }
 
 /// Nor with the client's `n` request streams used up and all but one of them, `x`, over.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_streamless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, n: u64, x: int, u: Set<u64>)
     requires
         read_at(h, l, at, i, until),

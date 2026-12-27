@@ -19,7 +19,6 @@ use tls::flight::Level;
 verus! {
 
 /// Act `i` of `m` in `l`, and what came before it.
-#[verifier::spinoff_prover]
 proof fn lemma_same_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int) -> (n: int)
     requires
         same_life(l, m),
@@ -54,7 +53,6 @@ pub proof fn lemma_flip(l: Life, m: Life)
 }
 
 /// `until_tick`, of a tick that both have: what came before it is the same once stripped.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_until(l: Life, m: Life, at: int)
     requires
         same_life(l, m),
@@ -105,7 +103,6 @@ pub proof fn lemma_blind_ends(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -131,7 +128,6 @@ proof fn lemma_blind_timed(h: Seq<Ev>, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_rise(h: Seq<Ev>, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -144,7 +140,6 @@ proof fn lemma_blind_rise(h: Seq<Ev>, l: Life, m: Life)
     lemma_blind(h, m.acts);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -219,7 +214,6 @@ proof fn lemma_blind_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -260,7 +254,6 @@ pub proof fn lemma_blind_opened(a: Seq<Act>, b: Seq<Act>, k: PacketKind, pn: u64
     assert(b[n] is Opened);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -315,7 +308,6 @@ proof fn lemma_blind_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -362,7 +354,6 @@ proof fn lemma_blind_takes(l: Life, m: Life, i: int, at: int) -> (n: int)
     lemma_place(l.acts, m.acts, i)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_owned(ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
@@ -419,7 +410,6 @@ proof fn lemma_blind_draw(l: Life, m: Life, i: int) -> (n: int)
     lemma_place(l.acts, m.acts, i)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_draws(ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
@@ -447,7 +437,6 @@ proof fn lemma_blind_draws(ls: Seq<Life>, ms: Seq<Life>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_resets(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
@@ -469,7 +458,6 @@ proof fn lemma_blind_resets(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<
 }
 
 /// The acts before `h[at]`, stripped.
-#[verifier::spinoff_prover]
 pub proof fn lemma_strip_before(a: Seq<Act>, at: int)
     ensures
         strip(a.filter(|x: Act| before(x, at))) == strip(a).filter(|x: Act| before(x, at)),
@@ -494,7 +482,6 @@ pub proof fn lemma_strip_before(a: Seq<Act>, at: int)
 }
 
 /// `issued_to`, by what is left of the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_blind_issued(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
     requires
         strip(a) == strip(b),
@@ -571,7 +558,6 @@ proof fn lemma_blind_given_use(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: Seq<u8>)
 }
 
 /// `until_tick` by value, for a life whose clock reads rise.
-#[verifier::spinoff_prover]
 pub proof fn lemma_until_value(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
@@ -617,7 +603,6 @@ proof fn lemma_blind_names(h: Seq<Ev>, l: Life, m: Life, at: int, c: Seq<u8>)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -642,7 +627,6 @@ pub proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -679,7 +663,6 @@ proof fn lemma_blind_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a:
     assert(b[n] is Opened);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_close(l: Life, m: Life)
     requires
         same_life(l, m),
@@ -716,7 +699,6 @@ proof fn lemma_blind_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, c: Se
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_apart(h: Seq<Ev>, cfg: SpecConfig, l: Life, l2: Life, m: Life, m2: Life)
     requires
         same_life(l, m),
@@ -763,7 +745,6 @@ proof fn lemma_blind_names_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -840,7 +821,6 @@ pub proof fn lemma_blind_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_retry_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -919,7 +899,6 @@ pub proof fn lemma_came_strip(a: Seq<Act>)
 }
 
 /// An address validated by `a` is by `b`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_valid(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
     requires
         strip(a) == strip(b),
@@ -968,7 +947,6 @@ proof fn lemma_blind_hs_ends(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_came(h: Seq<Ev>, l: Life, m: Life, at: int)
     requires
         same_life(l, m),
@@ -1014,7 +992,6 @@ pub proof fn lemma_blind_came_same(h: Seq<Ev>, l: Life, m: Life, at: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_for(h: Seq<Ev>, l: Life, m: Life, n: nat, from: Addr)
     requires
         same_life(l, m),
@@ -1032,7 +1009,6 @@ proof fn lemma_blind_for(h: Seq<Ev>, l: Life, m: Life, n: nat, from: Addr)
 }
 
 /// So the packets that came for the connection are as many.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_packets(h: Seq<Ev>, l: Life, m: Life, n: nat)
     requires
         same_life(l, m),
@@ -1127,7 +1103,6 @@ pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -1179,7 +1154,6 @@ proof fn lemma_blind_replies(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_params(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -1218,7 +1192,6 @@ proof fn lemma_blind_gives(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -1234,7 +1207,6 @@ proof fn lemma_blind_speaks(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -1253,7 +1225,6 @@ pub proof fn lemma_blind_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// `accounts_woven` holds of the lives with loss recovery's acts if it does without them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),

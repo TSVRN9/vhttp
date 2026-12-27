@@ -16,7 +16,6 @@ use crate::theorem::*;
 verus! {
 
 /// HTTP/3 wrote nothing on stream 3.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>)
     requires
         read_at(h, l, at, i, until),
@@ -31,7 +30,6 @@ pub proof fn lemma_waited_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Control);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         free(h, cfg, l, a),
@@ -46,7 +44,6 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 
 /// A challenge the server owes; past the handshake, CRYPTO data or a probe of the handshake's packets; or such a probe before that, the
 /// client's address validated.
-#[verifier::spinoff_prover]
 pub proof fn lemma_waited_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),

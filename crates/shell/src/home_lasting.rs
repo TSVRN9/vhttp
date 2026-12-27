@@ -365,7 +365,6 @@ pub open spec fn found_at(h: Seq<Ev>, a: Seq<Act>, r: LdRun, x: Addr, k: PacketK
     &&& y.k == k && y.pn == q.pn && y.time == q.time && y.to == x && y.probe == q.path_datagram && y.eliciting
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_found_at(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, v: int, u: int, k: PacketKind, y: int) -> (o: (int, int))
     requires
         beside(h, a, r, fs, m, x),
@@ -405,7 +404,6 @@ pub open spec fn level(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
 }
 
 /// None of the packets from the one to the other was acknowledged.
-#[verifier::spinoff_prover]
 proof fn lemma_none_acked(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, v: int, k: PacketKind, p: SpecRecord, q: SpecRecord, o: (int, int), w: (int, int), n: int)
     requires
         beside(h, a, r, fs, m, x),
@@ -568,7 +566,6 @@ proof fn lemma_level_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: 
 }
 
 /// A step that declares none gives no `Persist`.
-#[verifier::spinoff_prover]
 proof fn lemma_undeclared(r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
@@ -692,7 +689,6 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// Step `i`.
-#[verifier::spinoff_prover]
 proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, e: SpecPathRtt,
     mad: u64)
     requires
@@ -734,7 +730,6 @@ proof fn lemma_rec_even(ys: Seq<Act>)
 }
 
 /// The steps from `i` to `j`; from `p` on none is the controller's.
-#[verifier::spinoff_prover]
 proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
     e: SpecPathRtt, mad: u64)
     requires
@@ -780,7 +775,6 @@ proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// ... joined to the acts `a`.
-#[verifier::spinoff_prover]
 proof fn lemma_lasting_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
     e: SpecPathRtt, mad: u64)
     requires
@@ -930,7 +924,6 @@ proof fn lemma_lasting_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx:
 }
 
 /// After a unit, too, every persistent congestion among the acts was shown, and they and the steps decided alike.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lasting_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, p: int,
     e: SpecPathRtt, mad: u64)
     requires
@@ -992,7 +985,6 @@ proof fn lemma_rtt_calm(r: LdRun, i: int, j: int)
 }
 
 /// The steps that `r` went on by from the history `e` of a view, up to `p`, and no packet for the controller after.
-#[verifier::spinoff_prover]
 proof fn lemma_ripe_in(e: LdRun, r: LdRun, p: int, mad: u64)
     requires
         ld_ok(r),
@@ -1068,7 +1060,6 @@ pub open spec fn went_on(s: SpecSlot, n: SpecSlot, p: int) -> bool {
     &&& named_got(r.now_state(), n.q.log)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_went(s: SpecSlot, n: SpecSlot)
     requires
         quiet_on(s, n),
@@ -1124,7 +1115,6 @@ proof fn lemma_no_named(s: Seq<LdStep>, i: int, p: int)
 }
 
 /// The steps before the first packet: as in the calm history `m`.
-#[verifier::spinoff_prover]
 proof fn lemma_calm_ripe(e: LdRun, m: LdRun, r: LdRun, mad: u64)
     requires
         ld_ok(r),
@@ -1164,7 +1154,6 @@ proof fn lemma_calm_ripe(e: LdRun, m: LdRun, r: LdRun, mad: u64)
 }
 
 /// The packets that the call heard.
-#[verifier::spinoff_prover]
 proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
     requires
         log_good(q),
@@ -1193,7 +1182,6 @@ proof fn lemma_heard_floors(q: SpecQuicServer, m: LdRun, i: nat, now: u64)
     lemma_ran_floors(q.tls.cfg, q.tls.tp, b, m, q.h3s.conn.ld, b, i, now);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
     requires
         heard_on(s.q, n.q, t),
@@ -1222,7 +1210,6 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
 }
 
 /// The floors where the packets begin.
-#[verifier::spinoff_prover]
 proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat, now: u64, log: Seq<TlsCall>)
     requires
         ld_ok(r),
@@ -1256,7 +1243,6 @@ proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat
 // =====================================================================================================================
 
 /// What a connection open at view `k` has taken, in order.
-#[verifier::spinoff_prover]
 proof fn lemma_log_good(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1274,7 +1260,6 @@ proof fn lemma_log_good(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
     lemma_told_log(s.hist, s.cfg, w.ls[w.who[c]], s.slots[c].q);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_slot_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1294,7 +1279,6 @@ proof fn lemma_slot_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     reveal(tally_slot);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_slot_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1322,7 +1306,6 @@ proof fn lemma_good_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
 }
 
 /// ... from what the acts of its life say.
-#[verifier::spinoff_prover]
 proof fn lemma_told_log(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, m, q),
@@ -1621,7 +1604,6 @@ proof fn lemma_born_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// The first datagram's packets.
-#[verifier::spinoff_prover]
 proof fn lemma_born_given(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -1667,7 +1649,6 @@ proof fn lemma_born_plain(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
     lemma_plain_log(h, q.log, w2.ls[j].acts, old.hist.len() as int, draw_ix(old.hist), x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_plain_log(h: Seq<Ev>, log: Seq<TlsCall>, a: Seq<Act>, at: int, rd: int, x: Addr)
     requires
         homebody(h, a, x),

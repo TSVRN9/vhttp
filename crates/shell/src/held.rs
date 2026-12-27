@@ -19,7 +19,6 @@ use quic::route::ConnId;
 verus! {
 
 /// Each slot leads a life of its own that is not over.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_led(s: SpecServer, w: World)
     requires
         world_ok(s, w),
@@ -34,7 +33,6 @@ proof fn lemma_slots_led(s: SpecServer, w: World)
 }
 
 /// Lives that differ in loss recovery's acts alone are over together.
-#[verifier::spinoff_prover]
 proof fn lemma_over_same(ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
@@ -55,7 +53,6 @@ proof fn lemma_over_same(ls: Seq<Life>, ms: Seq<Life>)
 }
 
 /// The world behind the lives the server keeps.
-#[verifier::spinoff_prover]
 proof fn lemma_led_world(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: Led)
     requires
         crate::compose::explained(v, run, units),
@@ -72,7 +69,6 @@ proof fn lemma_led_world(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, 
 }
 
 /// `held_for` of the server's own lives, and of the same with loss recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_for(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, r: Led, res: Res)
     requires
         crate::compose::explained(v, run, units),

@@ -43,7 +43,6 @@ verus! {
 // The client stayed, by the history a view has
 // =====================================================================================================================
 
-#[verifier::spinoff_prover]
 proof fn lemma_stayed_then(h: Seq<Ev>, g: Seq<Ev>, s: SpecServer, w: World, j: int, x: Addr)
     requires
         world_ok(s, w),
@@ -74,7 +73,6 @@ proof fn lemma_stayed_then(h: Seq<Ev>, g: Seq<Ev>, s: SpecServer, w: World, j: i
 // =====================================================================================================================
 
 /// What a life left nothing of, it left nothing of with recovery's acts among its own.
-#[verifier::spinoff_prover]
 proof fn lemma_blind_taken(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         all_taken(h, a),
@@ -102,7 +100,6 @@ proof fn lemma_blind_taken(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// With nothing in recovery's queue, the controller has taken every packet the acts decide.
-#[verifier::spinoff_prover]
 proof fn lemma_none_uncounted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -191,7 +188,6 @@ pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The controller has taken all, by the history as it was at the wait.
-#[verifier::spinoff_prover]
 proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -404,7 +400,6 @@ proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 /// At the wait of unit `k`, by the acts the life of slot `c` had then.
-#[verifier::spinoff_prover]
 proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -432,7 +427,6 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// ... `ts` are lives whose beginnings the history tells.
-#[verifier::spinoff_prover]
 proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),

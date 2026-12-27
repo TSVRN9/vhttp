@@ -211,7 +211,6 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 }
 
 /// Of an act that drops the state, `gone_ok` is what is left to say.
-#[verifier::spinoff_prover]
 proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,
@@ -224,7 +223,6 @@ proof fn lemma_gone_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 }
 
 /// Of a handshake not complete the deadline is the only ground left.
-#[verifier::spinoff_prover]
 proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !hs_complete(h, cfg, l, a),
@@ -237,7 +235,6 @@ proof fn lemma_early_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// MM-11, which was too strict: the server may drop a handshake not complete by its deadline.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         a.len() > 0,

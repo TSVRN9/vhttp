@@ -44,7 +44,6 @@ pub proof fn lemma_tick_run(h: Seq<Ev>, r: int, i: int)
 }
 
 /// An ID made in `s` before rank `(r, 1)` was drawn before the turn of the draw `h[r]`, or is a candidate of its first pool.
-#[verifier::spinoff_prover]
 proof fn lemma_made_early(s: Seq<Ev>, h: Seq<Ev>, r: int, x: Seq<u8>, y: (int, int))
     requires
         s.is_prefix_of(h),
@@ -176,7 +175,6 @@ proof fn lemma_born_heard(s: SpecServer, w: World, c: ConnId)
 }
 
 /// One there now was there when the turn began.
-#[verifier::spinoff_prover]
 proof fn lemma_there_at(h: Seq<Ev>, s: Seq<Ev>, l: Life, m: Life, r: int)
     requires
         s.is_prefix_of(h),
@@ -264,7 +262,6 @@ pub proof fn lemma_dropped_unlucky(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
 }
 
 /// Too few candidates fresh to the table are too few fresh to the history.
-#[verifier::spinoff_prover]
 proof fn lemma_few(h: Seq<Ev>, ls: Seq<Life>, r: int, at: int, p: Seq<u8>, t: quic::route::SpecTable)
     requires
         forall|a: int| 0 <= a < n_cands() && find_key(t.cids, cand(p, a)) is Some ==> id_known(h, ls, r, #[trigger] cand(p, a)),

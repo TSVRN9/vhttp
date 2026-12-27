@@ -243,7 +243,6 @@ proof fn lemma_stop_from(r: LdRun, tx: bool, o: int, xs: Seq<Act>, n: int)
     lemma_nth_mono(r.steps, tx, o, marks_in(xs, tx, n), marks_in(xs, tx, n));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_on_weave(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, q: spec_fn(Act) -> bool)
     requires
         0 <= o <= r.steps.len(),
@@ -437,7 +436,6 @@ pub open spec fn met_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g
 }
 
 /// ... so what it acknowledged, by any moment of it, left before that.
-#[verifier::spinoff_prover]
 proof fn lemma_met_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, g: Seq<Act>, x: Addr, calm: bool) -> (n: int)
     requires
         met_before(h, cfg, l, b, g, x, calm),
@@ -570,7 +568,6 @@ proof fn lemma_grow_step(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, 
 }
 
 /// The steps from the `o`th on, of which the last alone may mark the window.
-#[verifier::spinoff_prover]
 pub proof fn lemma_steps_may(r: LdRun, addrs: Map<PathId, Addr>, o: int, down: bool, calm: bool)
     requires
         ld_ok(r),
@@ -739,7 +736,6 @@ proof fn lemma_tied_len(xs: Seq<(PacketKind, SpecRecord)>, fs: Seq<Flown>, m: Ma
 }
 
 /// The steps of a unit sent what its acts did.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unit_sent(r: LdRun, o: int, fs: Seq<Flown>, gs: Seq<Flown>, m: Map<PathId, Addr>)
     requires
         0 <= o <= r.steps.len(),
@@ -874,7 +870,6 @@ pub open spec fn stands_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     &&& lets(r.now_state()) && spent ==> just_met(h, cfg, l, a, x)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_unit_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, calm: bool, spent: bool)
     requires
         starts_at(h, r, tx, o, b, xs, addrs),
@@ -963,7 +958,6 @@ pub proof fn lemma_put_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs
 // =====================================================================================================================
 
 /// `grows_met` of a life whose acts are these.
-#[verifier::spinoff_prover]
 pub proof fn lemma_grows_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr)
     requires
         all_met(h, cfg, l, l.acts, x),

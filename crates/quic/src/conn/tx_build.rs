@@ -57,7 +57,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     proof fn lemma_streams_first(m: Connection, n: Connection, r: Option<OutDatagram>)
         requires
             m.wf(),
@@ -130,7 +129,6 @@ impl Connection {
     }
 
     /// RFC 9000 §13.3: what a datagram carries has its record.
-    #[verifier::spinoff_prover]
     proof fn lemma_poll_held(m: Connection, n: Connection, r: Option<OutDatagram>)
         requires
             m.rs.wf(),
@@ -631,7 +629,6 @@ impl Connection {
     }
 
     /// The 1-RTT packet of `fs` on `q`, under `q`'s DCID. Its packet number is not taken yet.
-    #[verifier::spinoff_prover]
     pub(super) fn path_packet(&self, q: PathId, fs: Vec<Frame>, pn_len: u8, Tracked(bud): Tracked<&mut Budget>) -> (p: OutPacket)
         requires
             self.wf(),
@@ -918,7 +915,6 @@ impl Connection {
     }
 
     /// A path that owed a response may still send it once its frames are taken.
-    #[verifier::spinoff_prover]
     proof fn lemma_owed_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64)
         requires
             s0.wf(),
@@ -935,7 +931,6 @@ impl Connection {
     }
 
     /// ... said of the datagram `d` that holds what `q` owed: its one packet is `w`.
-    #[verifier::spinoff_prover]
     proof fn lemma_response_slack(&self, s0: Connection, q: PathId, padded: bool, now: u64, d: SpecOutDatagram, w: SpecOutPacket)
         requires
             s0.wf(),
@@ -959,7 +954,6 @@ impl Connection {
     }
 
     /// `send_path_datagram`'s events on its path (`path_heard::paths_sent`), split for the rlimit.
-    #[verifier::spinoff_prover]
     proof fn lemma_path_heard(&self, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket, padded: bool, now: u64)
         requires
             s0.paths.has(d.path),
@@ -1317,7 +1311,6 @@ impl Connection {
     /// Test support (3d2 preflight M9): `sent(k)` jumps to packet number `next`, as if the numbers
     /// below it were used. `wf_pn` holds because `next` only grows.
     #[doc(hidden)]
-    #[verifier::spinoff_prover]
     pub fn skip_pns_for_test(&mut self, k: PacketKind, next: u64)
         requires
             old(self).wf(),
@@ -1345,7 +1338,6 @@ impl Connection {
     }
 
     /// `skip_pns_for_test`'s parts: `rs`'s store `k` moved to `next`, nothing else changed.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_skip_conn(o: Connection, c: Connection, k: PacketKind, next: u64)
         requires
             o.wf(),
@@ -1484,7 +1476,6 @@ impl Connection {
     }
 
     /// `lemma_polled`'s frame half: what a poll leaves of the view, and the window's mark.
-    #[verifier::spinoff_prover]
     proof fn lemma_polled_frame(o: Connection, m: Connection, n: Connection, c: Connection, r: Option<OutDatagram>)
         requires
             Connection::freed_frame(o, m),
@@ -1642,7 +1633,6 @@ impl Connection {
     }
 
     /// `poll_transmit_b` up to its datagram: the send-only level opened once our flight is out, and record slots freed.
-    #[verifier::spinoff_prover]
     fn poll_ready(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1679,7 +1669,6 @@ impl Connection {
     }
 
     /// What a poll says of the levels and of HANDSHAKE_DONE, read off its frame.
-    #[verifier::spinoff_prover]
     proof fn lemma_run_levels(o: Connection, c: Connection, r: Option<OutDatagram>)
         requires
             Connection::tx_frame(Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }, c),
@@ -2179,7 +2168,6 @@ impl Connection {
     }
 
     /// What `build_space_packet_b` requires of a datagram so far, in `add_built_b` (split from it: 8.3M on one of five seeds).
-    #[verifier::spinoff_prover]
     proof fn lemma_build_pre(&self, d: SpecOutDatagram, k: PacketKind, budget: usize, left: usize, room: usize, can_pad: bool, n: u64)
         requires
             self.wf(),
@@ -2492,7 +2480,6 @@ impl Connection {
     }
 
     /// `add_spaces_b`'s end when no space (Initial to `s01`, Handshake to `s02`, 1-RTT to `self`) added a packet: nothing was ready.
-    #[verifier::spinoff_prover]
     proof fn lemma_nothing_added(&self, s00: Connection, s01: Connection, s02: Connection, budget: usize, can_pad: bool, now: u64)
         requires
             budget == s00.left_for_ack(),
@@ -3326,7 +3313,6 @@ impl Connection {
 
     /// `poll_transmit_body_b` from Closing (split for the rlimit): the CONNECTION_CLOSE datagram, when one is due
     /// (RFC 9000 §10.2.1), and nothing else.
-    #[verifier::spinoff_prover]
     fn poll_closing_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
@@ -3350,7 +3336,6 @@ impl Connection {
     }
 
     /// The clock moved and nothing polled yet (split from `poll_closing_b` for the rlimit).
-    #[verifier::spinoff_prover]
     fn closing_clock(&mut self, now: u64)
         requires
             old(self).wf(),
@@ -3376,7 +3361,6 @@ impl Connection {
     }
 
     /// A close moves no timer to `n` or before (split from `poll_closing_b` for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_closing_later(o: Connection, c: Connection, n: u64)
         requires
             o.phase_spec() is Closing,
@@ -3443,7 +3427,6 @@ impl Connection {
 
     /// Every space a packet may go in can number one more: its numbers are not used up (RFC 9000 §12.3; below 1-RTT the key's
     /// limit, RFC 9001 §6.6), and four bytes tell the next one (RFC 9000 §17.1).
-    #[verifier::spinoff_prover]
     pub(super) fn pns_left(&self) -> (r: bool)
         requires
             self.wf(),
@@ -3534,7 +3517,6 @@ impl Connection {
 
     /// `poll_transmit_body_b` on a connection draining or closed: nothing moves but the clock. `o` is the connection as
     /// the poll found it.
-    #[verifier::spinoff_prover]
     proof fn lemma_poll_ended(o: Connection, c: Connection)
         requires
             o.wf(),
@@ -3572,7 +3554,6 @@ impl Connection {
     }
 
     /// `poll_transmit_body_b`'s start on an open connection: the clock and `polled` alone moved.
-    #[verifier::spinoff_prover]
     proof fn lemma_poll_start(o: Connection, c: Connection)
         requires
             o.wf(),
@@ -3598,7 +3579,6 @@ impl Connection {
     }
 
     /// What `poll_open_b` did from `c`, read from the connection `o` as the poll found it.
-    #[verifier::spinoff_prover]
     proof fn lemma_poll_from(o: Connection, c: Connection, n: Connection)
         requires
             c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),

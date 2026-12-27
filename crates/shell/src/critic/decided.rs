@@ -65,7 +65,6 @@ proof fn lemma_fated_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_decides(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         act_ok(h, cfg, l, a, x),

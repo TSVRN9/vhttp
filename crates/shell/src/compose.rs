@@ -238,7 +238,6 @@ pub proof fn lemma_ran_refl(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
 }
 
 /// One more step, `u` to `new`: turn `t`'s work, or no work.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer, t: Option<Turn>)
     requires
         explained(v, run, units),
@@ -258,7 +257,6 @@ pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
 }
 
 /// The unit `u`, its main step the run's step after `run`, and then the shell's calls on `c`, to run `run2`: they served `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_polls_unit(
     v: SpecServer,
     run: Seq<SpecServer>,
@@ -300,7 +298,6 @@ proof fn lemma_polls_unit(
 }
 
 /// The unit `u`, no backlog step, and its unit's views `vs`, to run `run2`: turn `t`'s work, or no work.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_unit(
     v: SpecServer,
     run: Seq<SpecServer>,
@@ -336,7 +333,6 @@ pub proof fn lemma_ran_unit(
 }
 
 /// A backlog step `u` and its unit's views `vs`, to run `run2`: turn `t`'s work.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_pump(
     v: SpecServer,
     run: Seq<SpecServer>,
@@ -394,7 +390,6 @@ pub open spec fn either(a: Option<Turn>, b: Option<Turn>) -> Option<Turn> {
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_trans(
     run0: Seq<SpecServer>,
     units0: Seq<Unit>,
@@ -478,7 +473,6 @@ pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 }
 
 /// The run's draws stay apart (split from `lemma_run_push_run` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_run_push_draws(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
     requires
         run_ok(run.last().hist, cfg, run, units),
@@ -984,7 +978,6 @@ pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Se
 }
 
 /// A server is stopping because it was asked to.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_asked(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         explained(v, run, units),

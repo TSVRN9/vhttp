@@ -233,7 +233,6 @@ pub open spec fn moved_by(y: Story, k: int) -> World {
 }
 
 /// The account up to unit `k`: well formed, and the lives after it go on.
-#[verifier::spinoff_prover]
 proof fn lemma_upto_unit(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
     requires
         accounted_by(h, cfg, y),
@@ -254,7 +253,6 @@ proof fn lemma_upto_unit(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
 }
 
 /// Unit `k` of an account: its lives after it are the step fn's, and the account's lives go on from them.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_of(h: Seq<Ev>, cfg: SpecConfig, y: Story, k: int)
     requires
         accounted_by(h, cfg, y),

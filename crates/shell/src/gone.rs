@@ -119,7 +119,6 @@ pub open spec fn timer_alone(a: SpecConn, now: u64) -> bool {
 }
 
 /// Over one call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_state_call(h: Seq<Ev>, now: u64, x: Else, a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, at: int, timer: bool)
     requires
         state_told(h, now, x, a),
@@ -239,7 +238,6 @@ pub proof fn lemma_clock_holds(old: SpecServer, u: Unit, new: SpecServer, c: Con
 }
 
 /// The slot's chain of transmits, `i` of them done.
-#[verifier::spinoff_prover]
 proof fn lemma_state_chain(h: Seq<Ev>, x: Else, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
@@ -345,7 +343,6 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
 }
 
 /// A slot that this unit made.
-#[verifier::spinoff_prover]
 proof fn lemma_state_born(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Else)
     requires
         unit_ok(old, u, new),

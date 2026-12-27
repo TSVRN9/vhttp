@@ -637,7 +637,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// The server of these parts: the type invariant, proved apart from what a turn says of them.
-    #[verifier::spinoff_prover]
     fn seated(
         u: U,
         cfg: core::marker::PhantomData<&'a ServerConfig>,
@@ -966,7 +965,6 @@ proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
 }
 
 /// `part_work`'s clock and draw (split off for the rlimit). No unit of this step draws, so both pools are wiped here.
-#[verifier::spinoff_prover]
 fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
     -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
     requires
@@ -1110,7 +1108,6 @@ fn part_work<'a, U: Units<'a>, I: Io>(
 }
 
 /// What is told of the connections over `Server::part`'s step.
-#[verifier::spinoff_prover]
 proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, t: Option<ConnId>, c: ConnId)
     requires
         v2.slots == v0.slots,
@@ -1139,7 +1136,6 @@ proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: Spe
 }
 
 /// The run over `Server::part`'s step: after the clock and the draw, after its unit and after its transmit.
-#[verifier::spinoff_prover]
 proof fn lemma_part_runs(
     v: (SpecServer, SpecServer, SpecServer, SpecServer),
     run: Seq<SpecServer>,
@@ -1248,7 +1244,6 @@ proof fn lemma_part_done(
 }
 
 /// `Server::part`'s two steps, its unit on slot `t` (`v.0` to `v.1`) and `t`'s transmit (to `v.2`), leave no output behind.
-#[verifier::spinoff_prover]
 proof fn lemma_part_flushed(
     v: (SpecServer, SpecServer, SpecServer),
     run0: Seq<SpecServer>,
@@ -1430,7 +1425,6 @@ proof fn lemma_turn_books(
 }
 
 /// `Server::part` with nothing to do: the server as it was, one aside later.
-#[verifier::spinoff_prover]
 proof fn lemma_part_none(
     v0: SpecServer,
     run: Seq<SpecServer>,
@@ -2252,7 +2246,6 @@ proof fn lemma_work_drew(
 }
 
 /// The same for a stopping server's step on `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, end: bool, now: u64, tc: ConnId, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
         now == v.last_now,
@@ -3182,7 +3175,6 @@ fn first_half<'a, U: Units<'a>, I: Io>(
 }
 
 /// The first half of a turn with no timer due: nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         !timer_due(v, now),
@@ -3207,7 +3199,6 @@ proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: 
 }
 
 /// What the first half's two steps keep, its unit on slot `t` (`v.0` to `v.1`) and `t`'s transmit (to `v.2`).
-#[verifier::spinoff_prover]
 proof fn lemma_first_kept(
     v: (SpecServer, SpecServer, SpecServer),
     now: u64,
@@ -3413,7 +3404,6 @@ proof fn lemma_clash_drawn(p2: Seq<u8>, p: Seq<u8>, q: Seq<u8>)
 }
 
 /// The spare part is fresh after a unit on pool `q0`: the table has gained only the first part's IDs and `q0`'s.
-#[verifier::spinoff_prover]
 proof fn lemma_again_after(p: Seq<u8>, q0: Seq<u8>, t0: SpecTable, t1: SpecTable, t2: SpecTable)
     requires
         p.len() == RAND_POOL,
@@ -3623,7 +3613,6 @@ spec fn rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>,
 
 /// `rest_two` from what the timer's second turn (`again`) and the transmit cost: `sizes` before each, `n` the bytes taken in, those the
 /// transmit sent, and its datagrams.
-#[verifier::spinoff_prover]
 proof fn lemma_rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>, due: bool, again: bool, sizes: (nat, nat), n: (nat, nat, nat), left: (nat, nat), asked: (nat, nat), capped: bool)
     requires
         again ==> due,
@@ -3855,7 +3844,6 @@ proof fn lemma_half_two(a: SpecServer, m: SpecServer, b: SpecServer, now: u64, s
 }
 
 /// The run over `second_half`, its unit and then the rest (split from it for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_half_runs(
     vt: SpecServer,
     v4: SpecServer,
@@ -4155,7 +4143,6 @@ proof fn lemma_late_work(vt: SpecServer, v4: SpecServer, now: u64, q: Seq<u8>, a
 }
 
 /// The label of a turn's work, with whether its timer was put off (`lemma_late`, `lemma_late_work`).
-#[verifier::spinoff_prover]
 proof fn lemma_late_both(
     vt: SpecServer, v4: SpecServer, now: u64, q: Seq<u8>, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, a: Turn, late: bool,
     due: bool, an: bool, zn: bool,

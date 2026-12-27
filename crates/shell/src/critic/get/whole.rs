@@ -804,7 +804,6 @@ proof fn lemma_one_of_each(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// The proved clauses.
-#[verifier::spinoff_prover]
 pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -861,7 +860,6 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
 }
 
 /// The proved clauses on loss recovery.
-#[verifier::spinoff_prover]
 pub proof fn lemma_recovery_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -915,7 +913,6 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
@@ -927,7 +924,6 @@ proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     hide(act_ok);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

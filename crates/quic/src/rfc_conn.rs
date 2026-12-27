@@ -1703,7 +1703,6 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
 }
 
 /// `on_datagram`: the frames taken are judged as the RFCs say, and the next frame after them will be.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> (j: Option<int>)
     requires
         new.cids.tokens_registered == old.cids.tokens_registered,
@@ -1738,7 +1737,6 @@ pub proof fn lemma_dgram_tied(old: SpecConn, new: SpecConn, path: PathId, len: u
 }
 
 /// `lemma_dgram_tied` of a datagram with no packet opened.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_tied_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         tokens_given(new),
@@ -1813,7 +1811,6 @@ pub open spec fn conn_closed_why(old: SpecConn, new: SpecConn, path: PathId, len
             && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
     requires
         new.v_now_spec() == rx_time(old, now),
@@ -1838,7 +1835,6 @@ pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: u
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         new.v_now_spec() == rx_time(old, now),
@@ -1945,7 +1941,6 @@ proof fn lemma_dgram_tied_ended(old: SpecConn, new: SpecConn, path: PathId, len:
 }
 
 /// `lemma_dgram_tied` where every packet was gone through.
-#[verifier::spinoff_prover]
 proof fn lemma_dgram_tied_all(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
     v0: SpecConn, n: int, v: SpecConn, a: Seq<RxPkt>)
     requires

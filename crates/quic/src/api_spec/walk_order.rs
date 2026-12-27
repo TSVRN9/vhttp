@@ -269,7 +269,6 @@ proof fn lemma_has_too(offs: Seq<nat>, os: Seq<nat>, off: nat, at: nat)
 }
 
 /// Of a packet behind the one at `off`: the list from `next` on has it.
-#[verifier::spinoff_prover]
 proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
     stop: nat, at: nat, k: PacketKind)
     requires
@@ -288,7 +287,6 @@ proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<S
 }
 
 /// Nothing lies between a packet and the next.
-#[verifier::spinoff_prover]
 proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
     os: Seq<nat>, stop: nat)
     requires

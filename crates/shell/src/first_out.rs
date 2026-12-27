@@ -98,7 +98,6 @@ proof fn lemma_log_kind(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 }
 
 /// So the acts of the unit are the datagram's.
-#[verifier::spinoff_prover]
 proof fn lemma_birth(m: Life, z: Life, log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>)
     requires
         m.acts == log_acts(log, 1, log.len() as int, at, r, 0) + ss,
@@ -139,7 +138,6 @@ proof fn lemma_no_sents(a: Seq<Act>)
 }
 
 /// A packet that the log took is an act.
-#[verifier::spinoff_prover]
 proof fn lemma_first_act(m: Life, z: Life, log: Seq<TlsCall>, at: int, r: int, ss: Seq<Act>, p: SpecPlain)
     requires
         m.acts == log_acts(log, 1, log.len() as int, at, r, 0) + ss,
@@ -162,7 +160,6 @@ proof fn lemma_first_act(m: Life, z: Life, log: Seq<TlsCall>, at: int, r: int, s
 }
 
 /// The acts done when the turn of a packet came whose number was refused.
-#[verifier::spinoff_prover]
 proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, pn: u64, rx: Seq<RxPkt>) -> (x: int)
     requires
         took(h, m.acts, q.h3s.conn.rx_log),
@@ -211,7 +208,6 @@ proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq
 }
 
 /// The connection's reason is the life's.
-#[verifier::spinoff_prover]
 proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPlain)
     requires
         took(h, m.acts, q.h3s.conn.rx_log),
@@ -244,7 +240,6 @@ spec fn begun_here(h: Seq<Ev>, q: SpecQuicServer, m: Life, z: Life, d: Seq<u8>, 
 }
 
 /// The packets of the datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_first_packets(h: Seq<Ev>, cfg: SpecConfig, s: SpecSlot, m: Life, z: Life, d: Seq<u8>, at: int, r: int, ss: Seq<Act>)
     requires
         begun_here(h, s.q, m, z, d, at, r, ss),
@@ -283,7 +278,6 @@ proof fn lemma_first_packets(h: Seq<Ev>, cfg: SpecConfig, s: SpecSlot, m: Life, 
 }
 
 /// The client's connection ID that the acts say is the log's.
-#[verifier::spinoff_prover]
 proof fn lemma_first_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         slot_told(h, cfg, l, q),
@@ -477,7 +471,6 @@ proof fn lemma_one_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// Every one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_first_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         run_told(h, cfg, run, units, ls),

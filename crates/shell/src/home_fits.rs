@@ -174,7 +174,6 @@ pub open spec fn stays_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
 }
 
 /// The `y`th packet in flight of space `k` is one of them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, y: int) -> (j: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -242,7 +241,6 @@ proof fn lemma_held_places(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
 }
 
 /// The records of space `k`, once the queue is empty, by the places of their packets.
-#[verifier::spinoff_prover]
 proof fn lemma_space_places(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind) -> (t: Set<int>)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -280,7 +278,6 @@ proof fn lemma_space_places(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
 }
 
 /// The table holds no more than the acts have outstanding.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tracked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -319,7 +316,6 @@ pub open spec fn slot_done(q: SpecQuicServer) -> bool {
 }
 
 /// What the acts' room gives loss recovery.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         seen_all(h, cfg, l, a, r, m, x),

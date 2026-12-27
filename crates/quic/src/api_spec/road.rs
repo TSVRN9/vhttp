@@ -106,7 +106,6 @@ pub open spec fn on_open_road(v: SpecConn) -> bool {
 //# When a PTO timer expires, a sender MUST send at least one ack-
 //# eliciting packet in the packet number space as a probe.
 /// There a 1-RTT probe always fits, while a packet number is left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probe_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -133,7 +132,6 @@ pub proof fn lemma_probe_fits(v: SpecConn)
 
 /// Before the handshake is complete, once a Handshake packet came: a Handshake probe always fits, and a poll that left none it could send
 /// left none owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_probe_gone(v: SpecConn)
     requires
         road_ok(v),
@@ -172,7 +170,6 @@ pub proof fn lemma_hs_probe_gone(v: SpecConn)
 }
 
 /// Nor does anything keep that probe's timer from being set.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_pto_free(v: SpecConn)
     requires
         road_ok(v),
@@ -248,7 +245,6 @@ pub open spec fn unheld(r: SpecRecovery, q: PathId) -> bool {
 }
 
 /// On an open road a full 1-RTT datagram goes, unless loss recovery holds it back or no packet number is left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_full_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -281,7 +277,6 @@ pub proof fn lemma_full_fits(v: SpecConn)
 
 /// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
 /// space that could go.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     requires
         road_ok(v),

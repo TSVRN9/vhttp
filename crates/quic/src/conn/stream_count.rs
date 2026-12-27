@@ -966,7 +966,6 @@ proof fn lemma_v_peer_open_at(v: SpecConn, b: bool)
 
 /// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
 /// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
-#[verifier::spinoff_prover]
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
     requires
         conn_peer_inv(v),
@@ -1514,7 +1513,6 @@ impl Connection {
     }
 
     /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             c.wf(),
@@ -1699,7 +1697,6 @@ impl Connection {
     }
 
     /// `streams_tx` from nothing polled is `conn_peer_step` and `conn_credits_sent` over the view.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
         requires
             c.wf(),

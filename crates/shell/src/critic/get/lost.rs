@@ -214,7 +214,6 @@ proof fn lemma_quiet_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
 }
 
 /// Nor what HTTP/3 had read of a request when it needed no more of it.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         quieted(a, b),
@@ -230,7 +229,6 @@ proof fn lemma_quiet_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: u
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_critical(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -285,7 +283,6 @@ proof fn lemma_quiet_request(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, id: 
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         quieted(a, b),
@@ -301,7 +298,6 @@ proof fn lemma_quiet_act_ends(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, b: Seq<A
 }
 
 /// Nor does it change what HTTP/3 has read of the client's unidirectional streams.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_uni_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -323,7 +319,6 @@ proof fn lemma_quiet_uni_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// Nor of a request stream.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_req_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -374,7 +369,6 @@ proof fn lemma_quiet_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -390,7 +384,6 @@ proof fn lemma_quiet_must_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -418,7 +411,6 @@ proof fn lemma_quiet_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
     lemma_quiet_kept(h, cfg, l, a, b);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -436,7 +428,6 @@ proof fn lemma_quiet_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
 }
 
 /// A connection that was not ending is not.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         quieted(a, b),
@@ -692,7 +683,6 @@ pub proof fn lemma_first_pto(r: Run)
     assert(pto_count(h, r.cfg, life(r), upto(r, 15)) == 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due(r: Run)
     requires
         good_run(r),
@@ -819,7 +809,6 @@ spec fn sent_is(x: Fr) -> bool {
 }
 
 /// None of the client's gives an ID.
-#[verifier::spinoff_prover]
 proof fn lemma_got_are(r: Run)
     requires
         roomy_run(r),
@@ -833,7 +822,6 @@ proof fn lemma_got_are(r: Run)
 }
 
 /// Where only packet 1 had anything of stream 0 and is not acknowledged, the stream is not through.
-#[verifier::spinoff_prover]
 proof fn lemma_none_reached(h: Seq<Ev>, a: Seq<Act>)
     requires
         forall|i: int| 0 <= i < frames_out(h, a).len() ==> sent_is(#[trigger] frames_out(h, a)[i]),
@@ -846,7 +834,6 @@ proof fn lemma_none_reached(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// The client acknowledged nothing of the response, so its stream is not through.
-#[verifier::spinoff_prover]
 proof fn lemma_not_there(r: Run)
     requires
         good_run(r),
@@ -929,7 +916,6 @@ proof fn lemma_again_frame(r: Run)
 }
 
 /// The client's empty connection ID is still the one to send to.
-#[verifier::spinoff_prover]
 proof fn lemma_tail_id(r: Run)
     requires
         good_run(r),
@@ -967,7 +953,6 @@ proof fn lemma_again_numbered(r: Run)
 }
 
 /// Its keys are the last used, and far from their limit.
-#[verifier::spinoff_prover]
 proof fn lemma_again_gen(r: Run)
     requires
         good_run(r),
@@ -1004,7 +989,6 @@ proof fn lemma_old_key(r: Run)
     lemma_keys(r, 16);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_again_key(r: Run)
     requires
         good_run(r),
@@ -1035,7 +1019,6 @@ proof fn lemma_again_packet(r: Run)
 }
 
 /// `lemma_packet_is` of a 1-RTT packet alone in its datagram, for a client that has no connection ID.
-#[verifier::spinoff_prover]
 proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, q: SpecOutPacket, g: nat)
     requires
         protect_ok(q),
@@ -1254,7 +1237,6 @@ proof fn lemma_again_event(r: Run)
     lemma_asks(o_again(r).frames, 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_again_may(r: Run)
     requires
         good_run(r),

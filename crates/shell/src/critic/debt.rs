@@ -68,7 +68,6 @@ proof fn lemma_reply_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     hide(ending);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_reply_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -81,7 +80,6 @@ proof fn lemma_reply_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id:
 }
 
 /// A response still to be written is a debt.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reply_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -138,7 +136,6 @@ pub proof fn lemma_fin_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     reveal(owing);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -149,7 +146,6 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_control_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         hs_complete(h, cfg, l, a),
@@ -161,7 +157,6 @@ proof fn lemma_control_able(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// So is our control stream, once the handshake is complete.
-#[verifier::spinoff_prover]
 pub proof fn lemma_control_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         hs_complete(h, cfg, l, a),
@@ -202,7 +197,6 @@ pub proof fn lemma_close_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// The two halves of `owing`, whatever they say.
-#[verifier::spinoff_prover]
 pub proof fn lemma_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         debt(h, cfg, l, a, until, d),
@@ -238,7 +232,6 @@ proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 }
 
 /// A probe.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
@@ -287,7 +280,6 @@ pub open spec fn frame_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
 }
 
 /// Of `free`, what `debt` asks. The lemmas for each duty take this in place of `free`: one `reveal` more in them cost 10M.
-#[verifier::spinoff_prover]
 pub proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         free(h, cfg, l, a),
@@ -298,7 +290,6 @@ pub proof fn lemma_free_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 // `free` and what is due make the debt: a lemma for each duty, as over any `d` the whole of `debt` unfolds.
-#[verifier::spinoff_prover]
 proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -309,7 +300,6 @@ proof fn lemma_due_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -320,7 +310,6 @@ proof fn lemma_due_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: nat)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -331,7 +320,6 @@ proof fn lemma_due_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -342,7 +330,6 @@ proof fn lemma_due_echo(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -353,7 +340,6 @@ proof fn lemma_due_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, y: Addr)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -364,7 +350,6 @@ proof fn lemma_due_wide(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -375,7 +360,6 @@ proof fn lemma_due_data(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -386,7 +370,6 @@ proof fn lemma_due_streams(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_retire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -397,7 +380,6 @@ proof fn lemma_due_retire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -408,7 +390,6 @@ proof fn lemma_due_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -419,7 +400,6 @@ proof fn lemma_due_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && hs_complete(h, cfg, l, a),
@@ -430,7 +410,6 @@ pub proof fn lemma_due_byte(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     hide(tls);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         free(h, cfg, l, a),
@@ -459,7 +438,6 @@ proof fn lemma_free_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unti
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_free_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         free(h, cfg, l, a),
@@ -558,7 +536,6 @@ pub proof fn lemma_done_owing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// The answer to a challenge is a debt, where it may go.
-#[verifier::spinoff_prover]
 pub proof fn lemma_echo_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
     requires
         free(h, cfg, l, a),
@@ -584,7 +561,6 @@ pub proof fn lemma_echo_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 //# An endpoint SHOULD ensure that its peer has a sufficient number of
 //# available and unused connection IDs.
 /// MM-79 (fixed): a server gives its client one connection ID and no more.
-#[verifier::spinoff_prover]
 pub proof fn lemma_no_spare_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         free(h, cfg, l, a),
@@ -619,7 +595,6 @@ pub proof fn lemma_same_id_again_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
 }
 
 /// Credit a stream of the client's waits for is a debt.
-#[verifier::spinoff_prover]
 proof fn lemma_credit_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64, n: u64)
     requires
         free(h, cfg, l, a),
@@ -636,7 +611,6 @@ proof fn lemma_credit_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 //# MAX_STREAM_DATA or MAX_DATA frame; doing so could result in the
 //# sender being blocked for the rest of the connection.
 /// MM-71 (fixed): the client's control stream or a QPACK stream `id` filled its window, and the server sleeps.
-#[verifier::spinoff_prover]
 pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         free(h, cfg, l, a),
@@ -657,7 +631,6 @@ pub proof fn lemma_uni_credit_never_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 
 /// MM-113 (fixed): the client used up its request streams and waits for more, all over but one, `x`, whose request takes long. A server
 /// that gives none before that one is over too could sleep.
-#[verifier::spinoff_prover]
 pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: u64, x: int)
     requires
         free(h, cfg, l, a),
@@ -787,7 +760,6 @@ pub proof fn lemma_left_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 //# frame in a datagram of at least 1200 bytes.
 /// MM-194 (fixed): the client's new address `y` was validated by a challenge in a short datagram, act `n`, for its first packets from there were small. More came
 /// from there, act `i`, and the server sleeps without the second validation, on a path that may not take 1200 bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_short_validation_enough_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, i: int, y: Addr)
     requires
         free(h, cfg, l, a),
@@ -822,7 +794,6 @@ pub proof fn lemma_wide_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 //# AEAD_LIMIT_REACHED and not process any more packets.
 /// OPEN (row audit-forgeries): more packets came for the connection than it opened, by more than the integrity limit, and nothing else is wrong. The statement
 /// lets the server close then (`may_close`), and asks for no close: it may go on for good.
-#[verifier::spinoff_prover]
 pub proof fn lemma_forgeries_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         packets_for(h, l, turn_end(h, a)) > quic::api_spec::p4d::integ_limit() + packets_opened(a),

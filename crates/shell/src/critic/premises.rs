@@ -37,7 +37,6 @@ spec fn life_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     life_ok(h, cfg, l)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         life_fine(h, cfg, l),
@@ -49,7 +48,6 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     reveal(act_fine);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
@@ -65,7 +63,6 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_lives_fine(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),

@@ -273,7 +273,6 @@ pub open spec fn replies_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// What the client was told of our reset, the acts have.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -289,7 +288,6 @@ proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// ... and the end of a stream it acknowledged.
-#[verifier::spinoff_prover]
 proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -307,7 +305,6 @@ proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// The connection's part: what it did where the client asked it to stop, or where we reset the stream.
-#[verifier::spinoff_prover]
 proof fn lemma_conn_stops(cfg: SpecConfig, q: SpecQuicServer, id: u64)
     requires
         fed(cfg, q),
@@ -332,7 +329,6 @@ proof fn lemma_conn_stops(cfg: SpecConfig, q: SpecQuicServer, id: u64)
 }
 
 /// The client asked us to stop on stream `id`, by the log.
-#[verifier::spinoff_prover]
 proof fn lemma_stop_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, id: u64)
     requires
         server_ok_run(h, cfg, run, units),
@@ -374,7 +370,6 @@ proof fn lemma_view_stops(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// The view is one of the run.
-#[verifier::spinoff_prover]
 proof fn lemma_at_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -387,7 +382,6 @@ proof fn lemma_at_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     hide(server_ok_run);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stop_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -410,7 +404,6 @@ proof fn lemma_stop_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// The acts `a` read and answered what `b` did, the same but for recovery's.
-#[verifier::spinoff_prover]
 proof fn lemma_same_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, id: u64)
     requires
         strip(a) == strip(m.acts),
@@ -427,7 +420,6 @@ proof fn lemma_same_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// A connection that wrote on request stream `i` answered it.
-#[verifier::spinoff_prover]
 proof fn lemma_wrote_replied(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, i: u64)
     requires
         known(h, cfg, m, q),
@@ -445,7 +437,6 @@ proof fn lemma_wrote_replied(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicSe
 }
 
 /// The connection's part of why an answer waits.
-#[verifier::spinoff_prover]
 proof fn lemma_queued(cfg: SpecConfig, q: SpecQuicServer, m: Life, l: Life, h: Seq<Ev>)
     requires
         fed(cfg, q),
@@ -559,7 +550,6 @@ pub proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
 }
 
 /// A stream the connection was to reset, with nothing written there: it did.
-#[verifier::spinoff_prover]
 proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -589,7 +579,6 @@ proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, 
 }
 
 /// The client reset a stream, all of which HTTP/3 has read with no error: a request, then, that is owed its response.
-#[verifier::spinoff_prover]
 proof fn lemma_whole_owed(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -607,7 +596,6 @@ proof fn lemma_whole_owed(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServe
 }
 
 /// So of the acts, once the connection did.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -626,7 +614,6 @@ proof fn lemma_cut_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 }
 
 /// What HTTP/3 had read there, the acts `a` say as those of `m` do.
-#[verifier::spinoff_prover]
 proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
@@ -645,7 +632,6 @@ proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 /// The client reset the stream: at rest HTTP/3 knows, or has read it to its end; so the connection reset it, or it is owed its response.
-#[verifier::spinoff_prover]
 proof fn lemma_gone_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -667,7 +653,6 @@ proof fn lemma_gone_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer,
     lemma_gone_read(h, cfg, m, q, id);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gone_read(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -715,7 +700,6 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_error(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -733,7 +717,6 @@ proof fn lemma_view_error(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_cut_seen(h, cfg, ls, run, units, k, c, x, id);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_errors_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -763,7 +746,6 @@ proof fn lemma_errors_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// We stopped a stream with nothing written: the acts have it; or the client had its end, so there was something.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -786,7 +768,6 @@ proof fn lemma_cut_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 }
 
 /// The client had the end of a stream: it was written.
-#[verifier::spinoff_prover]
 proof fn lemma_end_wrote(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -845,7 +826,6 @@ proof fn lemma_reply_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// `replies_at` of the run cut at unit `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_replies(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, r2: Seq<SpecServer>, u2: Seq<Unit>, k: int, c: ConnId)
     requires
         replies_at(cfg, run, units, k, c),
@@ -942,7 +922,6 @@ pub proof fn lemma_replies_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
 }
 
 /// A connection with HTTP/3 begun has its streams.
-#[verifier::spinoff_prover]
 pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act>)
     requires
         all_wrote(q, l, a),
@@ -957,7 +936,6 @@ pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act
 }
 
 /// So no response is owed, and no reset the client asked for that is not one we sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reply_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         replies_quiet(h, cfg, l, a),
@@ -969,7 +947,6 @@ pub proof fn lemma_reply_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(reply_there(h, cfg, l, a, id));
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         replies_quiet(h, cfg, l, a),

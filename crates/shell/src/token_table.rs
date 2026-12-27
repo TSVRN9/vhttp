@@ -380,7 +380,6 @@ proof fn lemma_kept_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_kept_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),

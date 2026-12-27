@@ -65,7 +65,6 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 }
 
 /// What the shell called on a connection it moved before unit `k`, itself no such call, ended before it.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_work(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
     requires
         run.len() == units.len() + 1,
@@ -88,7 +87,6 @@ proof fn lemma_cut_work(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
 }
 
 /// The polls before unit `k`, itself no transmit, ended before it.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
@@ -166,7 +164,6 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),

@@ -82,7 +82,6 @@ proof fn lemma_asks_none(cfg: SpecConfig, hd: Seq<u8>)
 
 /// Request `id` of an open connection: what is owed there is written, or the stream is cut off, or the application has
 /// the request still to answer.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, l, q),
@@ -103,7 +102,6 @@ pub proof fn lemma_reply_or_ask(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, l, q),
@@ -122,7 +120,6 @@ proof fn lemma_reply_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 }
 
 /// HTTP/3 heard a request (or what it answers itself) on stream `id` and wrote nothing there, and has no request there to answer.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_off(q: SpecQuicServer, id: u64)
     requires
         held(q),
@@ -152,7 +149,6 @@ proof fn lemma_none_left(s: SpecServer, c: ConnId)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_replies_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, l, q),
@@ -169,7 +165,6 @@ proof fn lemma_replies_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_replies_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

@@ -54,7 +54,6 @@ proof fn lemma_chain_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
 }
 
 /// A mute connection sends nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
@@ -74,7 +73,6 @@ proof fn lemma_transmit_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecS
 // ---- one life ----------------------------------------------------------------------------------------------------------------
 
 /// A life that sent no more has no act that did.
-#[verifier::spinoff_prover]
 proof fn lemma_none_new(a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         a.is_prefix_of(b),
@@ -92,7 +90,6 @@ proof fn lemma_none_new(a: Seq<Act>, b: Seq<Act>, n: int)
 }
 
 /// A life with nothing after its Resets that sent no more, or that has none.
-#[verifier::spinoff_prover]
 proof fn lemma_last_on(l: Life, m: Life)
     requires
         resets_last(l),
@@ -151,7 +148,6 @@ proof fn lemma_reset_mute(old: SpecServer, u: Unit, new: SpecServer, w: World, c
 // ---- the run -----------------------------------------------------------------------------------------------------------------
 
 /// The life of slot `c`, which the unit left there, after it.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_mute(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
         world_ok(old, w),
@@ -268,7 +264,6 @@ proof fn lemma_silent_last(old: SpecServer, u: Unit, new: SpecServer, w: World, 
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_drained_unit(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         world_ok(old, w),
@@ -378,7 +373,6 @@ proof fn lemma_drained_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// `resets_last` of every life of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_drained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

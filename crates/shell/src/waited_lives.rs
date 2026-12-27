@@ -76,7 +76,6 @@ pub open spec fn lives_rest(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// The acts and the responses a life had at view `k` are still there at view `n`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, n: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -154,7 +153,6 @@ proof fn lemma_until(h: Seq<Ev>, l: Life, at: int, i: int)
 }
 
 /// The acts `a` of `l` left nothing: the same is so of the life `m` that `l` became.
-#[verifier::spinoff_prover]
 proof fn lemma_rests_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, until: Option<u64>, q: SpecQuicServer)
     requires
         holds_on(l, m) && l.tp == m.tp,
@@ -183,7 +181,6 @@ spec fn rests_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer) -> b
     &&& q.h3s.conn.v_phase_spec() is Open
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rests_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -207,7 +204,6 @@ proof fn lemma_rests_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The wait `h[at]` in the life `m` that `l` became: the acts before it are those of `l`.
-#[verifier::spinoff_prover]
 proof fn lemma_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -238,7 +234,6 @@ proof fn lemma_found(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
     lemma_until(h, m, at, n);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rests_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j: int, at: int, q: SpecQuicServer)
     requires
         0 <= j < ls.len() && 0 <= at < h.len(),
@@ -254,7 +249,6 @@ proof fn lemma_rests_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, j:
     reveal(life_rests);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

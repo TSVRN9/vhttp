@@ -16,7 +16,6 @@ broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_cl
 
 /// Level `k`'s CRYPTO receive facts (`crypto_end`'s ensures): read <= in order <= end, nothing received at or past the
 /// end, the last byte before the end received.
-#[verifier::spinoff_prover]
 proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
     requires
         c.wf(),
@@ -36,7 +35,6 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
 }
 
 /// `held` after a call that neither reports nor sends.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_held_op(o: Connection, c: Connection)
     requires
         o.wf(),

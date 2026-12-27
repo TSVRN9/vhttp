@@ -56,7 +56,6 @@ proof fn lemma_opened_got(h: Seq<Ev>, a: Seq<Act>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_opened_log(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>)
     requires
         norm(raw(h, a)) == norm(log),
@@ -69,7 +68,6 @@ proof fn lemma_opened_log(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>)
 }
 
 /// The handshake is complete for TLS when it is by the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_done_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
     requires
         norm(raw(h, a)) == norm(q.log),
@@ -86,7 +84,6 @@ proof fn lemma_done_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: Spe
 }
 
 /// The acts opened no 1-RTT packet of the generation `g` if the log took none.
-#[verifier::spinoff_prover]
 proof fn lemma_got_before(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, g: nat)
     requires
         norm(raw(h, a)) == norm(log),
@@ -129,7 +126,6 @@ proof fn lemma_frame_of(h: Seq<Ev>, a: Seq<Act>, i: int) -> (m: int)
 }
 
 /// The acts opened no acknowledgment of the 1-RTT packet `pn` if the log's packets name none so high.
-#[verifier::spinoff_prover]
 proof fn lemma_unheard(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, n: u64, pn: u64)
     requires
         norm(raw(h, a)) == norm(log),
@@ -153,7 +149,6 @@ proof fn lemma_unheard(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, n: u64, pn: u
 }
 
 /// So none of a packet sent with the keys whose first packet was `n`.
-#[verifier::spinoff_prover]
 proof fn lemma_unacked(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, n: u64, g: nat)
     requires
         norm(raw(h, a)) == norm(log),
@@ -180,7 +175,6 @@ proof fn lemma_unacked(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, n: u64, g: na
 //# connection and only send stateless resets in response to receiving
 //# packets.
 /// A connection that closed for the limits of a life has the RFC's reason, where each datagram given to life `j` is attributed to it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, a: Seq<Act>, q: SpecQuicServer)
     requires
         all_for(h, ls, o),

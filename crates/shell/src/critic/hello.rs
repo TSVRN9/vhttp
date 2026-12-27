@@ -293,7 +293,6 @@ pub proof fn lemma_first_fresh(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 }
 
 /// Nothing came before it.
-#[verifier::spinoff_prover]
 proof fn lemma_first_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() == 0,
@@ -314,7 +313,6 @@ proof fn lemma_first_unstopped(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Add
 }
 
 /// The act is allowed.
-#[verifier::spinoff_prover]
 proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
     requires
         hello(h, cfg, read, from, d),
@@ -475,7 +473,6 @@ proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,

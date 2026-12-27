@@ -1174,7 +1174,6 @@ proof fn lemma_held_fresh(h: SpecH3)
 }
 
 /// What `accept_mid` says of the connection's streams and log, for the glue: a step from `c0`, which had none.
-#[verifier::spinoff_prover]
 proof fn lemma_around_conn(
     d: Seq<u8>,
     path: PathId,
@@ -1201,7 +1200,6 @@ proof fn lemma_around_conn(
 }
 
 /// A connection one step from `c0`, which had no streams, and a new h3 are tied as the glue's `wf` has it.
-#[verifier::spinoff_prover]
 proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPending>, em: Emitted, hd: spec_fn(u64) -> Seq<u8>)
     requires
         c0.streams.streams is None && c0.streams.events.len() == 0,
@@ -1287,7 +1285,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         s
     }
 
-    #[verifier::spinoff_prover]
     pub fn accept(
         d: &[u8],
         path: PathId,

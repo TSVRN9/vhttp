@@ -294,7 +294,6 @@ pub(crate) open spec fn once(s: SpecServerHs, evs: Seq<SpecTlsEvent>) -> bool {
             == #[trigger] spec_secrets_of(evs[j]) ==> i == j
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_once_step(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, evs: Seq<SpecTlsEvent>, level: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         once(s, evs),
@@ -497,7 +496,6 @@ proof fn lemma_nth_secret(s: Seq<u8>, g: nat)
 }
 
 /// The key the log says is the life's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
@@ -516,7 +514,6 @@ pub proof fn lemma_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: 
     lemma_keys_at(h, cfg, l, a, log, m, k, g, key);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, k: PacketKind, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
@@ -534,7 +531,6 @@ proof fn lemma_keys_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: S
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_at_initial(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
     requires
         l.odcid == odcid_of(log),
@@ -546,7 +542,6 @@ proof fn lemma_keys_at_initial(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     assert(log.take(m)[0] == log[0]);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_at_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
@@ -564,7 +559,6 @@ proof fn lemma_keys_at_hs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log
     lemma_keys_hs(h, cfg, l, a, log[i]);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_at_app(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, m: int, g: nat, key: SpecKeyPair)
     requires
         acts_ok(cfg.chains, l.tp, log),
@@ -616,7 +610,6 @@ pub proof fn lemma_count_mono(x: Seq<TlsCall>, i: int, j: int)
 }
 
 /// Keys the log says are in use are.
-#[verifier::spinoff_prover]
 pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
@@ -638,7 +631,6 @@ pub proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
 }
 
 /// The other way: keys the log says are discarded are so by the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_gone_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
@@ -858,7 +850,6 @@ pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log:
 }
 
 /// No 1-RTT packet opened has a newer generation than the log's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_gen_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, top: nat)
     requires
         told_by(h, cfg.chains, l, log),

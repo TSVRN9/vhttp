@@ -52,7 +52,6 @@ pub proof fn lemma_set_none(r: LdRun, out: spec_fn(Claim) -> bool, got: spec_fn(
 }
 
 /// The history went on with no report, and nothing more counts as sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_set_on(o: LdRun, n: LdRun, out: spec_fn(Claim) -> bool, got: spec_fn(Claim) -> bool, out2: spec_fn(Claim) -> bool, got2: spec_fn(Claim) -> bool)
     requires
         ld_ok(o),
@@ -130,7 +129,6 @@ proof fn lemma_low_has(r: SpecRecord, q: Claim)
 }
 
 /// A report.
-#[verifier::spinoff_prover]
 pub proof fn lemma_set_pump(o: LdRun, n: LdRun, act: LdAct, out: spec_fn(Claim) -> bool, got: spec_fn(Claim) -> bool, out2: spec_fn(Claim) -> bool, got2: spec_fn(Claim) -> bool)
     requires
         ld_ok(o),
@@ -233,7 +231,6 @@ pub(super) proof fn lemma_descs_eliciting(fs: Seq<SpecFrame>) -> (i: int)
 }
 
 /// The packets `ps` sent from `o` to `n`, by no report: what they carry may count as sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_set_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, out: spec_fn(Claim) -> bool, got: spec_fn(Claim) -> bool,
     out2: spec_fn(Claim) -> bool, got2: spec_fn(Claim) -> bool)
     requires
@@ -265,7 +262,6 @@ pub proof fn lemma_set_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathI
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_packed_carry(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, q: Claim)
     requires
         ld_ok(o),

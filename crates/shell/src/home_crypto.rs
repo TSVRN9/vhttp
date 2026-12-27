@@ -213,7 +213,6 @@ pub open spec fn hs_crypto_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 }
 
 /// A record in flight with CRYPTO data: the acts have its packet out.
-#[verifier::spinoff_prover]
 proof fn lemma_flies_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, y: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -277,7 +276,6 @@ proof fn lemma_low_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
 }
 
 /// What TLS wrote by the acts of `m` is what it wrote by `a` of `l`.
-#[verifier::spinoff_prover]
 proof fn lemma_written_life(s: SpecServer, l: Life, m: Life, a: Seq<Act>, q: SpecQuicServer)
     requires
         known(s.hist, s.cfg, m, q),
@@ -485,7 +483,6 @@ proof fn lemma_crypto_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 /// So the duty is not owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
     requires
         may_go(h, cfg, l, a) ==> hs_crypto_quiet(h, cfg, l, a),

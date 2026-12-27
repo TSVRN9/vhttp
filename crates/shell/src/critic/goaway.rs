@@ -143,7 +143,6 @@ pub proof fn lemma_goaway_not_past_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<
 }
 
 /// A life that is `life_ok` has `goaways_ok`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_goaways(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

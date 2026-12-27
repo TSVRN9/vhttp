@@ -243,7 +243,6 @@ pub proof fn lemma_asks_none(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId
 }
 
 /// A step that sends nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_asks_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
     requires
         asks_by(h, a, c, m),
@@ -291,7 +290,6 @@ pub proof fn lemma_asks_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2
 }
 
 /// One datagram sent, to the address of its path.
-#[verifier::spinoff_prover]
 pub proof fn lemma_asks_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, dg: SpecOutDatagram, m: Map<PathId, Addr>)
     requires
         asks_by(h, a, c, m),

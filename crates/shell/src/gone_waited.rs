@@ -39,7 +39,6 @@ verus! {
 // =====================================================================================================================
 
 /// The probe timeout of a connection to `x`: no less than the acts' for that path.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_pto_low(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr)
     requires
         quic::api::conn::conn_inv(s.q.h3s.conn),
@@ -93,7 +92,6 @@ pub open spec fn slot_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
 }
 
 /// Three times the probe timeout `p` waited, or the idle timeout `t` advertised: `idle_end`.
-#[verifier::spinoff_prover]
 proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, p: u64, t: u64, now: u64)
     requires
         current_path(h, cfg, l, a) == x,
@@ -120,7 +118,6 @@ pub proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 }
 
 /// What the connection's two deadlines are, in numbers.
-#[verifier::spinoff_prover]
 proof fn lemma_deadline_open(k: SpecConn, now: u64)
     requires
         k.v_phase_spec() is Open,
@@ -141,7 +138,6 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     lemma_unfold_v_hs_dl_spec(k);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
@@ -233,7 +229,6 @@ proof fn lemma_timer_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// At the unit whose timer closed slot `c`: `ts` are the lives, `ls` the same whole.
-#[verifier::spinoff_prover]
 proof fn lemma_timer_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, c: ConnId, x: Addr)
     requires
         run_told(h, cfg, run, units, ts),
@@ -260,7 +255,6 @@ proof fn lemma_timer_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The acts of the life at unit `m` are the first of its acts, and no later one is an open connection's.
-#[verifier::spinoff_prover]
 proof fn lemma_after_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -299,7 +293,6 @@ proof fn lemma_after_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 // =====================================================================================================================
 
 /// The acts `f` are the first of the whole acts `g`, and tell less than the acts `b` before the last of the life: they are before `Gone`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_before_gone(a0: Seq<Act>, b: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
     requires
         b.len() > 0 && b.last() is Gone,
@@ -343,7 +336,6 @@ proof fn lemma_timer_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The acts of the life at the timer unit `m`, whole: the first of `g`'s before the last, and no later one is an open connection's.
-#[verifier::spinoff_prover]
 proof fn lemma_timer_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, b: Seq<Act>, g: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),

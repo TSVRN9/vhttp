@@ -53,7 +53,6 @@ pub proof fn lemma_no_retirement_limit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
 
 /// MM-154 (fixed), which was too strict: it counted only the IDs whose own frame had come. The client's frames are lost but for one, which says
 /// that all before number 17 are to be retired: 17 IDs that it issued, and our limit is 8.
-#[verifier::spinoff_prover]
 pub proof fn lemma_retired_unseen_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f: Fr)
     requires
         cfg.params@.active_connection_id_limit == 8,
@@ -81,7 +80,6 @@ pub proof fn lemma_retired_unseen_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 
 /// MM-156 (fixed), which was too strict: with twice our limit of RETIRE_CONNECTION_IDs on their way, the next one to retire was owed at
 /// once, however many the client asked for in one frame. RFC 9000 §5.1.2 has us limit those not acknowledged.
-#[verifier::spinoff_prover]
 pub proof fn lemma_every_retirement_at_once_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, seq: u64)
     requires
         retires_out(h, cfg, a),
@@ -92,7 +90,6 @@ pub proof fn lemma_every_retirement_at_once_rejects(h: Seq<Ev>, cfg: SpecConfig,
 }
 
 /// And one is owed while the client has been told of fewer: nothing of ours is on its way.
-#[verifier::spinoff_prover]
 pub proof fn lemma_retirement_unsent_rejects(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, seq: u64)
     requires
         cfg.params@.active_connection_id_limit >= 1,
@@ -410,7 +407,6 @@ pub proof fn lemma_early_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 
 /// It is no wider than that: with no update early, no number crossed, and no ACK under old keys for a packet under newer ones, there is no
 /// ground for the close.
-#[verifier::spinoff_prover]
 pub proof fn lemma_updates_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !update_early(h, cfg, l, a),
@@ -422,7 +418,6 @@ pub proof fn lemma_updates_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 }
 
 /// Nor is a second update early, once the first was acknowledged under its own keys before the packet came.
-#[verifier::spinoff_prover]
 pub proof fn lemma_awaited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         forall|at: int, g: nat, pn: u64| #[trigger] came_under(h, cfg, l, a, at, g, pn) && g > 1 ==> acked_before(a, (g - 1) as nat, at),

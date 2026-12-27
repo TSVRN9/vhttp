@@ -11,7 +11,6 @@ use quic::payload::PacketKind;
 
 verus! {
 
-#[verifier::spinoff_prover]
 proof fn lemma_ok_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, f: SpecFrame)
     requires
         f is NewConnectionId,

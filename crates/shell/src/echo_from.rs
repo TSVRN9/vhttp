@@ -262,7 +262,6 @@ pub proof fn lemma_at_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2:
 }
 
 /// A step that sends nothing: `path`, if any, has the address that its packets came from.
-#[verifier::spinoff_prover]
 pub proof fn lemma_by_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
     requires
         echoes_by(h, a, c, m),
@@ -350,7 +349,6 @@ proof fn lemma_free_new(m: Map<PathId, Addr>, m2: Map<PathId, Addr>, p: PathId)
 }
 
 /// One datagram sent, to the address of its path.
-#[verifier::spinoff_prover]
 pub proof fn lemma_by_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, d: SpecOutDatagram, m: Map<PathId, Addr>)
     requires
         echoes_by(h, a, c, m),
@@ -415,7 +413,6 @@ pub proof fn lemma_by_at(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Ad
 
 /// In the midst of a datagram from `x`: `b` goes on from `a`, sent nothing, and opened the packets that `u` marks. What the connection owes on the path,
 /// and what those packets brought, is no more than `b` leaves open to `x`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_echo_at(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, path: PathId, x: Addr, t: u64, s: nat, ps: Seq<SpecPlain>, u: Seq<bool>)
     requires
         echoes_at(h, a, c, path, x),

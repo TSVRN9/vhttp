@@ -158,7 +158,6 @@ use quic::rfc_cids::*;
 verus! {
 
 /// A frame in a packet that recovery holds, or in one acknowledged: a packet not lost says it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stays_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
         server_ok_run(h, cfg, run, units),
@@ -241,7 +240,6 @@ pub proof fn lemma_out_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>)
 }
 
 /// The IDs `u`, each told to be retired and each with a RETIRE_CONNECTION_ID in a packet not lost, are enough.
-#[verifier::spinoff_prover]
 proof fn lemma_many_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, u: Seq<u64>)
     requires
         u.no_duplicates(),
@@ -267,7 +265,6 @@ proof fn lemma_many_said(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, u: Seq<u64>)
 }
 
 /// A connection with nothing it owes to send: each ID that the client asked for counts as retired, or as many as `u` wait for the client.
-#[verifier::spinoff_prover]
 proof fn lemma_retire_out(cfg: SpecConfig, q: SpecQuicServer, seq: u64) -> (u: Seq<u64>)
     requires
         crate::dropped::slot_sound(q),

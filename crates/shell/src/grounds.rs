@@ -104,7 +104,6 @@ pub open spec fn lives_grounded(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, l
 // ---- a transmit --------------------------------------------------------------------------------------------------------------
 
 /// Data within the client's credit is on no stream of the server's that goes both ways.
-#[verifier::spinoff_prover]
 proof fn lemma_within_none(ev: Seq<SpecTlsEvent>, g: Seq<SpecFrame>, s: Seq<Fr>)
     requires
         all_within(ev, g, bare(s)),
@@ -148,7 +147,6 @@ proof fn lemma_sents_grow(a: Seq<Act>, n: int)
 }
 
 /// Up to act `i` the life took in all it did, if it only sent since.
-#[verifier::spinoff_prover]
 proof fn lemma_placed_till(a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: int)
     requires
         placed(a, rx),
@@ -179,7 +177,6 @@ proof fn lemma_placed_till(a: Seq<Act>, rx: Seq<RxPkt>, n: int, i: int)
 }
 
 /// The acts up to `i` keep the log, if the life only sent since.
-#[verifier::spinoff_prover]
 proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
     requires
         0 <= n <= i <= a.len(),
@@ -196,7 +193,6 @@ proof fn lemma_norm_till(h: Seq<Ev>, a: Seq<Act>, n: int, i: int)
 }
 
 /// The connection `q` that leads `l` after a transmit is behind each close the transmit sent.
-#[verifier::spinoff_prover]
 proof fn lemma_ground_sent(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, q: SpecQuicServer, h1: Seq<Ev>, n: int, i: int)
     requires
         just_sent(h, cfg, l, q, h1, n),
@@ -348,7 +344,6 @@ pub proof fn lemma_opens_quiet(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 }
 
 /// The life of the slot before the transmit, `m` after it.
-#[verifier::spinoff_prover]
 proof fn lemma_life_clean(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, m: Life)
     requires
         sent_ok(old, c, now, new),
@@ -374,7 +369,6 @@ pub open spec fn lives_out(s: SpecServer, w: World) -> bool {
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lives_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -530,7 +524,6 @@ pub proof fn lemma_transmit_life(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u
 }
 
 /// What the life did not say of itself, but for its acts, is the transport parameters and the client's first ID.
-#[verifier::spinoff_prover]
 pub proof fn lemma_early_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         l.tp == m.tp && l.odcid == m.odcid,
@@ -542,7 +535,6 @@ pub proof fn lemma_early_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 }
 
 /// What was grounded stays so as the life grows.
-#[verifier::spinoff_prover]
 proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Map<int, int>, j: int, l: Life, m: Life, i: int)
     requires
         life_grounded(h, cfg, o, j, l),
@@ -567,7 +559,6 @@ proof fn lemma_ground_kept(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, o2: Ma
     assert(l.acts.take(i) =~= m.acts.take(i));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_ground(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         u is Transmit,
@@ -639,7 +630,6 @@ proof fn lemma_early_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// So too.
-#[verifier::spinoff_prover]
 proof fn lemma_aead_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),

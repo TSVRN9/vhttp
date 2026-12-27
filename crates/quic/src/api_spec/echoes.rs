@@ -450,7 +450,6 @@ proof fn lemma_asks_timed(a: SpecConn, b: SpecConn)
     reveal(asks_out);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_asks_sent(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64)
     requires
         trs_lawful(a),
@@ -544,7 +543,6 @@ proof fn lemma_echoed_frames(u: Seq<AmpEv>, n: int, fs: Seq<SpecFrame>, now: u64
 }
 
 /// A poll takes off what it answers.
-#[verifier::spinoff_prover]
 pub proof fn lemma_echoes_sent(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64)
     requires
         trs_lawful(a),

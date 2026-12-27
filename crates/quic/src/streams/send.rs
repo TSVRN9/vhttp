@@ -605,7 +605,6 @@ impl Streams {
     }
 
     /// `stop_sending` on stream `id`'s entry `i` (split out for the rlimit).
-    #[verifier::spinoff_prover]
     fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>)
         requires
             old(self).wf(),

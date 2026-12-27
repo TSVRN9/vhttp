@@ -247,7 +247,6 @@ proof fn lemma_pump_window(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64,
 }
 
 /// A pump step moves the windows and estimates by its events.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_evs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
     requires
         rec_inv(v),
@@ -516,7 +515,6 @@ pub open spec fn taken(r: LdRun, m: int) -> Seq<Fate>
 }
 
 /// The queue is its front batch's packets, then the rest's.
-#[verifier::spinoff_prover]
 proof fn lemma_waiting_split(b: Seq<SpecRecBatch>)
     requires
         b.len() > 0,
@@ -607,7 +605,6 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),

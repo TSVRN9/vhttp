@@ -26,7 +26,6 @@ proof fn lemma_late_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     assert(last_tick(b.take(k)) == last_tick(a.take(n)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unneeded_on(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
@@ -47,7 +46,6 @@ proof fn lemma_unneeded_on(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_heeded_same(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),

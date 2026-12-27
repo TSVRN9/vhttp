@@ -1255,7 +1255,6 @@ impl LocalCids {
     /// `packet_dcid`. A sequence number above every one sent, or one naming `packet_dcid`
     /// itself, is PROTOCOL_VIOLATION. Otherwise an active CID is retired and returned (the
     /// caller unroutes it and may issue a replacement); retiring twice is harmless.
-    #[verifier::spinoff_prover]
     pub fn on_retire(&mut self, seq: u64, packet_dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Option<[u8; 8]>, u64>)
         requires
             old(self).wf(),
@@ -1340,7 +1339,6 @@ impl LocalCids {
 
     /// `on_retire`'s end: `n` is `o` with entry `i` removed and its number owed no longer (its own lemma: inline it ran away
     /// under one seed).
-    #[verifier::spinoff_prover]
     proof fn lemma_retired(o: LocalCids, n: LocalCids, i: int)
         requires
             o.wf(),
@@ -2136,7 +2134,6 @@ impl PeerCids {
 
     /// Those sent and not yet acknowledged are as many IDs as they count, each told to be retired, and none of them is owed again: with
     /// `retired`, the three kinds are as many as the numbers below the largest Retire Prior To.
-    #[verifier::spinoff_prover]
     pub proof fn lemma_unacked_apart(&self)
         requires
             self.wf(),
@@ -2497,7 +2494,6 @@ impl PeerCids {
 
     /// `on_new_cid` past the scan: a frame whose sequence number, CID and token no active entry holds (split for the
     /// rlimit). Late (rule 4), a repeat of an evicted path's CID, or fresh (rule 5).
-    #[verifier::spinoff_prover]
     fn on_unseen_cid(
         &mut self,
         k: usize,
@@ -2890,7 +2886,6 @@ impl PeerCids {
 
     /// An exact repeat whose Retire Prior To increases the largest one: retire every active
     /// seq below `rpt` and fix `current`; the repeated entry (seq >= rpt) stays (§5.1.2).
-    #[verifier::spinoff_prover]
     fn repeat_raise(
         &mut self,
         k: usize,
@@ -2982,7 +2977,6 @@ impl PeerCids {
 
     /// A repeat of the evicted CID `seq` whose Retire Prior To increases the largest one: as `repeat_raise`, on the
     /// entries that are left.
-    #[verifier::spinoff_prover]
     fn gone_raise(&mut self, k: usize, rpt: u64, Ghost(seq): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_pc_prefix() + c_pc_walk() + 1,
@@ -3056,7 +3050,6 @@ impl PeerCids {
     /// Retires the CID `cid` with the path that used it, if it fits (`evict_fits`; else nothing changes): it leaves the
     /// active ones, a RETIRE_CONNECTION_ID is owed for it, and no late NEW_CONNECTION_ID brings it back.
     /// O(PEER_CID_CAP + EVICT_GONE_CAP).
-    #[verifier::spinoff_prover]
     pub fn evict_cid(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
@@ -3100,7 +3093,6 @@ impl PeerCids {
     }
 
     /// `evict_cid`'s entry `i` goes; the used entry `j` is current if it was.
-    #[verifier::spinoff_prover]
     fn evict_entry(&mut self, i: usize, j: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_evict_entry(),
@@ -4535,7 +4527,6 @@ proof fn lemma_evict_wf(o: PeerCids, n: PeerCids, i: int, j: int)
 }
 
 /// No entry is new and the CIDs received are the same: every entry left is as it was, used marks kept.
-#[verifier::spinoff_prover]
 proof fn lemma_entries_fewer(o: PeerCids, n: PeerCids)
     requires
         o.wf(),

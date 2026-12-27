@@ -109,7 +109,6 @@ pub open spec fn opened_none(s: Seq<Fr>) -> bool {
 }
 
 /// A frame of a stream.
-#[verifier::spinoff_prover]
 proof fn lemma_stream_judged(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr, no_id: bool, c: u64)
     requires
         tp_rest(us, cfg.params@),
@@ -239,7 +238,6 @@ proof fn lemma_retire_judged(cfg: SpecConfig, no_id: bool, tp: Seq<u8>, us: Spec
 }
 
 /// We retired no ID unasked, so the master theorem counts the active ones as quic does.
-#[verifier::spinoff_prover]
 proof fn lemma_active_same(g: Seq<Fr>, s: Seq<Fr>, x: Fr)
     requires
         rets_told(bare(s), bare(g)),
@@ -259,7 +257,6 @@ proof fn lemma_active_same(g: Seq<Fr>, s: Seq<Fr>, x: Fr)
     assert(their_seqs(all, s) =~= active_seqs(bare(all)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_new_judged(cfg: SpecConfig, cs: Seq<u8>, limit: u64, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64)
     requires
         x.f is NewConnectionId,
@@ -330,7 +327,6 @@ proof fn lemma_crypto_same(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind)
 }
 
 /// More than 4096 bytes out of order: a chunk ends more than 4096 past what came in order.
-#[verifier::spinoff_prover]
 proof fn lemma_crypto_judged(g: Seq<RxFr>, f: Seq<Fr>, k: PacketKind) -> (i: int)
     requires
         alike(g, f),
