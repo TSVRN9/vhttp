@@ -636,6 +636,18 @@ proof fn lemma_anywhere_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
+/// At each view, a client that had not moved by then had stayed as `lemma_rested_told` asks it.
+#[verifier::opaque]
+pub open spec fn stays_till_all(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, j: int) -> bool {
+    forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
+        h,
+        l,
+        whole_of(run, units, k)[j],
+        run[k].hist.len() as int,
+        x,
+    ) ==> stayed(h, led_of(run, units, k).0, j, x)
+}
+
 /// Of every life of the server, wherever its client was.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int)
@@ -651,6 +663,11 @@ pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
         crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls),
         crate::home_begun::begun_as(led_of(run, units, units.len() as int).0, ls),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        lives_told(h, cfg, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        crate::home_sent::outs_as(led_of(run, units, units.len() as int).0, ls),
+        stays_till_all(h, run, units, ls[j], j),
     ensures
         rests_anywhere(h, cfg, ls[j]),
 {
@@ -676,6 +693,14 @@ pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSe
                 lemma_anywhere_at(h, cfg, run, units, ls, k, c, until);
                 crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
                 assert(h.take(at) =~= run[k].hist);
+                assert forall|x: Addr| #[trigger] stayed_till(h, l, a, at, x) implies rested_ok(h.take(at), cfg, l, a, until) by {
+                    assert(stayed(h, w, j, x)) by {
+                        reveal(stays_till_all);
+                    }
+                    lemma_tps_back(h, cfg, run, units, ts, k, n);
+                    crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+                    lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
+                }
             }
         }
     }

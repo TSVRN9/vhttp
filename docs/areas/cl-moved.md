@@ -28,3 +28,9 @@ Checked at fccf51a3c (phase-srv-int c1de7fac8 merged): `shell` whole on seed 0 (
 proof change in `quic::conn::stream_count` and a skill), largest `home_fired::lemma_unit_due` 6.81M; the changed modules and their users
 on seeds 1 to 4, largest 5.01M; the cheap gates of prepush.sh; `cargo test --workspace`. Not run: ct-check (no exec line changed here),
 ct-binary, whole five seeds, mutants.
+
+## Before the client's first move
+A client's address matters only from when it moves. `rests_anywhere` now says too (`rested_till`): at a wait before which every datagram
+for the connection came from `x` and no packet answered a path challenge (`stayed_till`, `one_address` cut at the wait), every duty of
+`lifted` is paid, whatever the client did later. Proved at the view of the wait: the lives there have stayed (`home_end::lemma_stayed_till`,
+`resting::stays_till_all`), so `resting::lemma_rested_told` applies. Critic: `critic::rests::lemma_left_later_rejects`.

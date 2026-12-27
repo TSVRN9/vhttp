@@ -242,10 +242,34 @@ pub open spec fn anywhere_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     forall|d: Duty| anywhere(h, cfg, l, a, d) ==> !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
+/// Up to the clock read `h[at]`, by the acts `a`, the client of `l` had stayed at the address `x`: `one_address`, of what had come and been
+/// done by then.
+pub open spec fn stayed_till(h: Seq<Ev>, l: Life, a: Seq<Act>, at: int, x: Addr) -> bool {
+    &&& forall|e: int| 0 <= e < at && #[trigger] h[e] is Recv && came_for(h, l, e) ==> ev_peer(h[e]) == x
+    &&& forall|i: int| 0 <= i < a.len() ==> match #[trigger] a[i] {
+        Act::Opened { at, p, .. } => ev_peer(h[at]) == x && forall|n: int| 0 <= n < p.frames.len() ==> !((#[trigger] p.frames[n]) is PathResponse),
+        Act::Refused { at, .. } => ev_peer(h[at]) == x,
+        Act::Dropped { .. } | Act::Path { .. } => false,
+        _ => true,
+    }
+}
+
+/// Every duty of `lifted`, at a wait before which the client had not moved, whatever it did later.
+pub open spec fn rested_till(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, until: Option<u64>) -> bool {
+    forall|x: Addr| #[trigger] stayed_till(h, l, a, at, x) ==> rested_ok(h.take(at), cfg, l, a, until)
+}
+
 /// ... of the wait before the clock read `h[at]`, if the connection was open then: it went on, or nothing gives a reason why it should be
-/// over. Not said, unlike `rested_by`: of one that had such a reason, did no more and timed out later (`timed_later`).
+/// over. The duties of `anywhere`, and all of `lifted` while the client had not moved. Not said, unlike `rested_by`: of one that had such a reason, did no more and timed out later (`timed_later`).
 pub open spec fn anywhere_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, until: Option<u64>) -> bool {
-    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) ==> anywhere_ok(h.take(at), cfg, l, a, until)
+    until_tick(l, at) matches Some(a) ==> works_on(l.acts, a.len() as int) || !end_known(h, cfg, l, a, at) ==> anywhere_ok(h.take(at), cfg, l, a, until) && rested_till(
+        h,
+        cfg,
+        l,
+        a,
+        at,
+        until,
+    )
 }
 
 /// The server never waited with one of them to do, wherever its client was.
@@ -275,6 +299,7 @@ pub proof fn lemma_rests_anywhere_too(h: Seq<Ev>, cfg: SpecConfig, l: Life)
                     assert forall|d: Duty| anywhere(h.take(at), cfg, l, a, d) implies !#[trigger] owes(h.take(at), cfg, l, a, until, d) by {
                         assert(lifted(h.take(at), cfg, l, a, d));
                     }
+                    assert(rested_till(h, cfg, l, a, at, until));
                 }
             }
         }

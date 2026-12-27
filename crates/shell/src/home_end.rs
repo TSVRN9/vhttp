@@ -745,6 +745,94 @@ proof fn lemma_stayed_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(stayed);
 }
 
+/// The acts at view `k` without loss recovery's stayed at home if those with them did.
+#[verifier::spinoff_prover]
+proof fn lemma_body_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, j: int, k: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        homebody(h, whole_of(run, units, k)[j], x),
+    ensures
+        homebody(h, led_of(run, units, k).0.ls[j].acts, x),
+{
+    hide(server_ok_run);
+    let (b, a) = (led_of(run, units, k).0.ls[j].acts, whole_of(run, units, k)[j]);
+    crate::woven::lemma_wholes_upto(h, cfg, run, units, k, k);
+    assert(strip(a) == strip(b)) by {
+        reveal(wholes);
+    }
+    lemma_home_strip(h, b, x);
+    lemma_home_strip(h, a, x);
+    lemma_plain_upto(h, cfg, run, units, k);
+    assert(plain_acts(b)) by {
+        reveal(all_plain);
+    }
+    reveal(plain_acts);
+    assert forall|i: int| 0 <= i < b.len() implies !(#[trigger] b[i] is Path) by {
+        assert(!is_rec(b[i]));
+    }
+}
+
+/// The datagrams view `k` has given to life `j` came for it.
+#[verifier::spinoff_prover]
+proof fn lemma_owned_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, k: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|i: int| 0 <= i < ls.len() ==> ticks_ok(h, #[trigger] ls[i]),
+        0 <= k <= units.len(),
+        0 <= j < ls.len(),
+        same_life(ls[j], m),
+        life_timed(h, ls[j]),
+        life_timed(h, m),
+        forall|e: int| 0 <= e < run[k].hist.len() && #[trigger] h[e] is Recv && came_for(h, m, e) ==> ev_peer(h[e]) == x,
+    ensures
+        forall|at: int| #[trigger]
+            led_of(run, units, k).0.owner.contains_key(at) && led_of(run, units, k).0.owner[at] == j && h[at] is Recv ==> ev_peer(h[at]) == x,
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    crate::attributed::lemma_for_upto(h, cfg, run, units, k, ls);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, k);
+    assert forall|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && h[at] is Recv implies ev_peer(h[at]) == x by {
+        assert(0 <= at < run[k].hist.len());
+        assert(came_for(h, ls[j], at)) by {
+            reveal(crate::attributed::all_for);
+        }
+        crate::blind::lemma_blind_came_same(h, ls[j], m, at);
+    }
+}
+
+/// ... and at view `k`: a life whose client had not moved by then.
+#[verifier::spinoff_prover]
+proof fn lemma_stayed_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, k: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|i: int| 0 <= i < ls.len() ==> ticks_ok(h, #[trigger] ls[i]),
+        0 <= k <= units.len(),
+        0 <= j < ls.len(),
+        j < led_of(run, units, k).0.ls.len(),
+        same_life(ls[j], m),
+        life_timed(h, ls[j]),
+        life_timed(h, m),
+        stayed_till(h, m, whole_of(run, units, k)[j], run[k].hist.len() as int, x),
+    ensures
+        stayed(h, led_of(run, units, k).0, j, x),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    assert(homebody(h, whole_of(run, units, k)[j], x)) by {
+        reveal(homebody);
+    }
+    lemma_body_till(h, cfg, run, units, j, k, x);
+    lemma_owned_till(h, cfg, run, units, ls, m, j, k, x);
+    reveal(stayed);
+}
+
 proof fn lemma_owner_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, at: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1022,6 +1110,7 @@ proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         same_lives(ls, whole(run, units, ls)),
         accounts_woven(h, cfg, ls),
         accounts_woven(h, cfg, whole(run, units, ls)),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
         0 <= j < ls.len(),
     ensures
         rests_anywhere(h, cfg, whole(run, units, ls)[j]),
@@ -1042,6 +1131,22 @@ proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
     assert(tps_as(led_of(run, units, n).0, ms));
     assert(crate::home_begun::begun_as(led_of(run, units, n).0, ms));
+    assert(crate::home_sent::outs_as(led_of(run, units, n).0, ms));
+    assert forall|i: int| 0 <= i < ls.len() implies ticks_ok(h, #[trigger] ls[i]) by {
+        reveal(accounts_woven);
+    }
+    assert(crate::resting::stays_till_all(h, run, units, ms[j], j)) by {
+        assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
+            h,
+            ms[j],
+            whole_of(run, units, k)[j],
+            run[k].hist.len() as int,
+            x,
+        ) implies stayed(h, led_of(run, units, k).0, j, x) by {
+            lemma_stayed_till(h, cfg, run, units, ls, ms[j], j, k, x);
+        }
+        reveal(crate::resting::stays_till_all);
+    }
     crate::resting::lemma_rests_everywhere(h, cfg, run, units, ls, ms, j);
 }
 
