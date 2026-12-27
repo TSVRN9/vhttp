@@ -1,0 +1,95 @@
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
+index 5097127c8..0afe34944 100644
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
+@@ -251,9 +251,9 @@ pub open spec fn c_pdrop(ps: Seq<SpecPlain>) -> nat
+ 
+ /// `on_datagram`'s fixed drops and copy when it is handed a packet or an error header (with neither, it frees and
+ /// copies nothing): the `packets` vector, the error header's four buffers, and the first packet's DCID (`first`: at
+-/// most `MAX_CID_LEN` = 20 bytes copied into one buffer, allocated and freed).
++/// most `MAX_CID_LEN` = 20 bytes copied into one buffer, allocated and freed). And the CIDs issued at its end.
+ pub open spec fn c_dgfix() -> nat {
+-    1 + 4 + 22
++    1 + 4 + 22 + cids::c_issue_cids()
+ }
+ 
+ /// A packet drops at most four per unit of its load: it loads one, and each frame at least one.
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index 694852a7d..ae0bcc990 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -1499,10 +1499,55 @@ impl Connection {
+             tick_pdrop(&packets, Tracked(bud));
+             tick(Tracked(bud), 27);
+             proof {
+-                assert(c_dgfix() == 27);
++                assert(c_dgfix() == 27 + super::cids::c_issue_cids());
+             }
+         }
++        let handed = packets.len() > 0 || error.is_some();
++        let ghost e0 = error;
+         self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
++        // RFC 9000 §5.1.1: an ID whose draw was refused is drawn again when the client is next heard from.
++        if handed && matches!(self.lc.phase(), Phase::Open) {
++            let ghost m = *self;
++            self.issue_cids(rand, Tracked(bud));
++            proof {
++                Connection::lemma_issued_after(*old(self), m, *self, path, datagram_len, pv, e0, rand@);
++            }
++        }
++    }
++
++    /// What the datagram's processing left, `m`, and the CIDs issued after it (`c`): each of its clauses still.
++    #[verifier::spinoff_prover]
++    proof fn lemma_issued_after(o: Connection, m: Connection, c: Connection, path: PathId, len: usize, pv: Seq<SpecPlain>,
++        error: Option<(u64, PlainPacket)>, rand: Seq<u8>)
++        requires
++            o.wf(),
++            m.wf(),
++            c.wf(),
++            c == (Connection { local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, ..m }),
++            Connection::moved_cids(m, c),
++            Connection::n9_from(m, c, rand),
++            local_adds(m.local_cids, c.local_cids),
++        ensures
++            m.took_all(o, path, len, pv, crate::protect::error_view(error)) ==> c.took_all(o, path, len, pv, crate::protect::error_view(error)),
++            Connection::paths_within(o, m, path) ==> Connection::paths_within(o, c, path),
++            m.settled() ==> c.settled(),
++            Connection::shut_after(o, m) ==> Connection::shut_after(o, c),
++            Connection::rs_left(o, m) ==> Connection::rs_left(o, c),
++            Connection::streams_rx(o, m, packets_frames(pv)) ==> Connection::streams_rx(o, c, packets_frames(pv)),
++            Connection::ev_load(o, c) == Connection::ev_load(o, m),
++            Connection::dgram_out(o, m) ==> Connection::dgram_out(o, c),
++            Connection::moved_asked(o, m) ==> Connection::moved_asked(o, c),
++            Connection::rx_steps(o, m, RxCx { path, packets: pv, now: m.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand })
++                ==> Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand }),
++            m.crypto_came(o, pv) ==> c.crypto_came(o, pv),
++            m.error_ends(path, len, pv, error) ==> c.error_ends(path, len, pv, error),
++            Connection::n9_op(o, m, rand) ==> Connection::n9_op(o, c, rand),
++            conn_frames_judged(o.view_spec(), m.view_spec(), path, len, pv, crate::protect::error_view(error))
++                ==> conn_frames_judged(o.view_spec(), c.view_spec(), path, len, pv, crate::protect::error_view(error)),
++            m.crypto_kept_g(o, plains_crypto(pv)) ==> c.crypto_kept_g(o, plains_crypto(pv)),
++            m.crypto_kept(o) ==> c.crypto_kept(o),
++    {
++        reveal(Connection::moved_cids);
+     }
+ 
+     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
+diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+index a9eb4e842..5ca01880a 100644
+--- a/crates/quic/src/conn/tls.rs
++++ b/crates/quic/src/conn/tls.rs
+@@ -564,6 +564,13 @@ impl Connection {
+             Connection::n9_from(*old(self), *final(self), rand@),
+             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+             local_adds(old(self).local_cids, final(self).local_cids),
++            // Nothing else moves.
++            *final(self) == (Connection {
++                local_cids: final(self).local_cids,
++                cid_updates: final(self).cid_updates,
++                issued_g: final(self).issued_g,
++                ..*old(self)
++            }),
+     {
+         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+         if !self.complete {

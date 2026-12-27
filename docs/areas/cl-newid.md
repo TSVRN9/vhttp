@@ -14,5 +14,15 @@ Row owes-lift, items (3) NewId and (7) Retire.
 
 ## Open: NewId (3)
 
-Read off the code, not shown by a run: a draw that the server rejects as a repeat is tried again only at a timer or a retirement, not when the client is
-next heard from, so it can wait while it owes an ID. It needs `issue_cids` at the end of a datagram's processing.
+Read off the code, not shown by a run. `id_draw_repeated` excuses the server while a draw since the client was last heard from repeated an ID or a
+token. `issue_cids` runs when the handshake completes, on each RETIRE_CONNECTION_ID and on a timer, so a datagram after a refused draw draws nothing:
+the excuse ends and the ID is still owed.
+
+Tried: `issue_cids` at the end of `on_datagram_body_b` (`cl-newid-issue-on-datagram.patch`, not applied; it does not verify). The budget fits
+(`c_dgfix`), and 11 of the body's clauses hold of the state after it (`lemma_issued_after`). Seven do not as written: `conn_frames_judged` and `took_all`
+say the state after the datagram is the state after its packets (`rxq_of(new) == rxq_of(v)`, `rx_same`), which issuing an ID ends; `streams_rx`,
+`rs_left`, `rx_steps`, `crypto_came`, `error_ends` were not looked into. So the change rewords public ensures of `ConnApi::on_datagram` and what reads
+them in h3s, quictls and shell.
+
+Ways not tried: a timer call of the shell's after each datagram (`on_timeout` draws when nothing is due), at the price of the shell's unit proofs; or
+`timer_at` answering "now" while an ID is short, at the price of the timer clauses.
