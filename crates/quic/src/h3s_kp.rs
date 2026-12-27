@@ -249,7 +249,9 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         let hdr = match hdr {
             Some(h) => h,
             None => {
-                proof { reveal(h3s_step_refeed_kp); }
+                proof {
+                    reveal(h3s_step_refeed_kp);
+                }
                 return;
             },
         };

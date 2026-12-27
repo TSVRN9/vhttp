@@ -2,6 +2,8 @@
 //! validated, and the first Handshake packet processed validates the handshake's. So of a closing connection whose close is held back on
 //! that path (`lemma_held_back`), no packet it received but the last is a Handshake packet: the one that closed it, which is not
 //! recorded (`hs_logged`, in `conn_inv`).
+//!
+//! And §9: the handshake's path is the one path a connection has until the handshake is complete (`one_path`).
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::conn_vocab::unfold::{lemma_unfold_v_budget_at, lemma_unfold_v_dgram_in, lemma_unfold_v_phase_spec, lemma_unfold_v_recv};
@@ -22,6 +24,15 @@ verus! {
 pub open spec fn hs_logged(v: SpecConn) -> bool {
     v.v_phase_spec() is Closing ==> forall|j: int|
         0 <= j < v.rx_log.len() - 1 && (#[trigger] v.rx_log[j]).p.kind is Handshake ==> v.spaces.recv_h.received_pns() != Set::<u64>::empty()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9
+//# The design of QUIC relies on endpoints retaining a stable address for
+//# the duration of the handshake.
+/// Until the handshake is complete the connection's one path is the handshake's.
+#[verifier::opaque]
+pub open spec fn one_path(v: SpecConn) -> bool {
+    !v.live.complete ==> forall|q: PathId| #[trigger] v.paths.paths.has(q) ==> q == v.hs.hs_path
 }
 
 /// An open one records every packet (`rec_tied`).

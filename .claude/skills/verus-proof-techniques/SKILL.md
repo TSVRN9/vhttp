@@ -310,13 +310,29 @@ description: Use when a Verus fn is near or over the 8M rlimit, a proof passes o
 82. **One seed's dev run hides a dear lemma; the spec behind the fact decides which `hide` pays.** `shell::critic::master_rejects::lemma_keys_of_an_earlier_turn_rejects` 118% on seed 2: `hide(taken_ok)` left 86% to
     100%, `hide(discarded)` 4% on all five, both 17%.
 
+104. **One `forall`, one kind of fact.** When: a push lemma over "each offset is in bounds and a packet opens there" fails with "postcondition not satisfied" or runs out, though each half is plain. Move: two `forall`s, the bound
+    triggered on `offs[i]`, the opening on `ps[i]`, and `hide` of the opening's spec in the push lemma. `quic::api_spec::walk_order::lemma_placed_more` 127% to under 17% (dev, seed 0).
 83. **An exec fn that adds up what two callees cost: hand the callee's part over closed, and add in the lemma alone.** `shell::server::second_half` 150% after a merge. A lemma for the closing proof with the sums as its `requires` left
     98% to 107%, the budgets before and after each callee as plain arguments 100% to 107%; the five facts about the rest as one opaque spec that `work_rest` ensures (`rest_two`) 76% to 90%, and the idle arm's return in a lemma 45% to 47%.
 84. **A lemma that gathers facts of the run and then says one thing of each slot: the slots in a lemma of one view.** `shell::timely::lemma_opens_fine` 46% on seeds 0 to 2, 108% on 3 and 4 (dev), 4% on all five with `lemma_slots_fine`.
 85. **After a merge, "resource limit" on a tiny lemma: a side's clause got stronger (move 39 again).** `used::lemma_no_read_due` ran out because one branch excused "reset" and the other only "reset and cut off". The code did the stronger thing
     already; the exemption had to be sharpened at the bottom (`part_took`) and in each statement above it.
-104. **One `forall`, one kind of fact.** When: a push lemma over "each offset is in bounds and a packet opens there" fails with "postcondition not satisfied" or runs out, though each half is plain. Move: two `forall`s, the bound
-    triggered on `offs[i]`, the opening on `ps[i]`, and `hide` of the opening's spec in the push lemma. `quic::api_spec::walk_order::lemma_placed_more` 127% to under 17% (dev, seed 0).
+
+## From cl-recvfix
+- **Several exec calls in a row whose ensures only chain: a fn with the chained contract (move 33).** `quic::Connection::on_cid_frame` was 8.07M in the whole crate after a merge. A lemma for its closing verdict made it dearer (72% to 84%); its two path calls and
+  their transitivity lemma in `settle_stale` left 53% on five seeds (dev; the merge took the other cut of it, `on_new_cid_frame`). Find the place first (move 29): the cost rose after the second call, not at the verdict.
+- **A walk that must go on past an error: one total step fn.** `quic::protect::walk_step(b, r)` gives for Ok and for Err a packet or none, a length and an error or none. Every walk over the datagram then has one recursion, and the inductions kept their shape
+  (`open_from`, `walk_whole`, `got_run`), where a branch for the error arm had asked for a second case in each.
+- **A lemma over offsets of a walk: one lemma for each side.** `quictls::qs_where::lemma_in_front` 150% with `opened_at` and `placed` revealed; in `lemma_offs_before` and `lemma_short_behind` not among the dear ones (dev, seed 0).
+- **A `reveal` of the step relation at the top of an exec fn is paid by every call (moves 64, 66).** `quic::H3ServerG::refeed_kp` 101% to 121% over seeds 0 to 2 (dev; 8.36M in the whole crate): the `reveal` at the two exits only, 45% to 75%;
+  the long exit's in a lemma over the states before and after (`lemma_refeed_opened`), 15% to 19% on five seeds.
+- **After a merge, `cargo build` or `cargo check` is no check of ghost imports:** they go under `verus_keep_ghost`. ct-check's dump build does see them (`shell::over_why`, an import whose lemma had moved). Run it, or `dev.sh` on every file that names what moved.
+- **A critic lemma from `act_ok` to one arm, with an empty body (move 78).** `shell::critic::fixed::lemma_early_drop_rejects` 89% to 134% over seeds 0 to 2 (dev); "`act_ok` of the act is `gone_ok`" with `hide(gone_ok)`, "`gone_ok` is the clause", and a parent
+  with `hide(act_ok)`: each under 10%. A premise too many (`!no_path`) had changed nothing: the lemma was true, only dear.
+- **An invariant that gains a conjunct true only between calls:** name the rest (`quictls::qsg::inv::qsg_held`, `qsg_inv` without `h3_on`), and let the lemmas that do not read the new conjunct ask for that; the state in the middle of a call still has it.
+- **Five green seeds in dev are not five in the whole crate.** `shell::packets_left::lemma_packet_heard` 26% to 30% on five seeds in dev, over 12M on seed 1 in the whole crate (its opaque `heard_out` opened beside a `choose` and the lists of lives; cut in
+  four, none of them among the dear ones). In two minutes a seed: quick.sh's command line with `--smt-option smt.random_seed=N --verify-only-module MOD`, which has the whole crate's context. Do it for each new module before the seed run.
+- **A name through a glob: grep `fn NAME` in all crates before you name a spec.** `walked`, `packet_len`, `turn_end` each cost a run (E0659).
 
 105. **When every `hide` is chaos, make the arm's spec opaque.** `shell::critic::debt::lemma_due_stream` (one arm of `master::debt`) stood at 4.1M to 7.5M over the seeds; twenty-five sets of `hide`s gave 50% to 150%, and `hide(owes_stream)` with
     `hide(tls)` ran out though each alone passed. `#[verifier::opaque]` on `owes_stream`, revealed in the one lemma that reads it: 5% on all five seeds (dev). And a `forall` over keys (`sealed::lemma_keys_life`, 4.0M to 7.8M) needed
@@ -357,6 +373,9 @@ whole crate, and hides and splits made it 11M to 12M (each adds the fuel axiom, 
 - A lemma for one arm of a big `match` spec (`master::frame_ok`, STREAM): one lemma opens the spec and takes each conjunct of the arm as a
   `requires`, with no `hide` (25 hides: over 12M; none: under 0.4M), another proves the hard conjunct over plain variables, and the caller
   keeps the spec folded with one `hide`. `critic::get::sends::lemma_stream_arm`; `lemma_control_frame` over 12M on four seeds, 3.4M after.
+
+- **Quick.sh green, no line near the cap, and one seed runs out: a satisfiability lemma that joins open specs.** `quictls::api::sat_qs_rx_kp` 0.07M on seeds 0 and 1, 8.2M, 11.9M and over 12M on 2 to 4: three lemma calls and two `reveal`s
+  in one body, with `pipe_receive_rx` open. The bound in a lemma of its own, the step in another, and that one spec hidden in the parent: none reported on five seeds (dev). `quick.sh` said nothing of it; five seeds of `CRATE/api` in dev take three minutes.
 
 ## Adding to this file
 Found a move that worked and is not here, or a pitfall in one that is? Add it: when it applies, the move, one example with its fn, commit and
@@ -603,6 +622,16 @@ acts' folds in one query. Now one lemma reads the timers off the view, one each 
   2.1M on the others and 40% in dev on every seed, seed 3 too: dev does not show such a one, its cost for so little does. With the run's premises and the conclusion each under an opaque name, the base case in a lemma of its own and
   the public lemma a wrapper: under 7% on five seeds in dev. An induction that only hands facts on and costs over 1M is the next merge's failure.
 
+## From cl-recvfix
+- **New specs in a module near the cap disturb its lemmas, though none reads them.** Put them, with their lemmas, in a module of their own (`shell::early_home`, `shell::first_met`, `quic::walk_own`).
+- **A new clause in a quic spec: `quick.sh` of every crate above it, not of the ones that failed to compile.** `walk_ok` got "to the first packet's ID"; quic and the shell's modules passed, and `quictls::qsg::sends::lemma_first_of` ran out:
+  it recursed over the packets and had no case for one to another ID (moves 39, 60). dev.sh had named it under NOT RECHECKED.
+- **One seed of one fn, with the seed gate's own count.** `dev.sh` said 0.8% to 1.8% of the cap for `quictls::api::sat_qs_rx_kp` on all five seeds; the seed gate 8,420,552 on seed 3. In `crates/CRATE`, `cargo verus focus $(../../scripts/verus-features.sh CRATE)
+  -- --rlimit 4 --no-cheating --smt-option smt.random_seed=N --no-lifetime --verify-only-module MOD --verify-function FN --output-json --time-expanded` gave that very number, in 20 s a seed once the dependencies are built. The cure: the
+  `reveal(h3s_step_receive_kp)` in a lemma over any keys (`sat_qs_rx_joined`), and no `hide` left in the parent: 336,092 at most.
+- **A call dear for its one big premise: that premise in a lemma over the state before and after.** `UnitsG::finish` 6.98M (seed 0, whole crate), 80% to 82% in dev on five seeds; `assume(false)` put 66 points of it at the call of `finish_kept`,
+  which asks for `mid`. With `lemma_mid_made(z0, *self, ..)`, the fields that stayed said by one struct update, 59%; the lemma 8%.
+- **Hides, once more.** `shell::first_out::lemma_all_first_heard` 59% with two, 2.2% with none (dev, seed 0).
 ## A lemma about one arm of a big `match` (cl-audit)
 `master::act_ok` and `master::debt` are matches over every act and every duty, and a lemma that opens one pays for all arms. On the slice of dev.sh, seed 0:
 - State the arm: bind the value (`let x = Act::Pto { k };`) and assert the `match` with that arm alone and `_ => true`: 150% to 4% (`critic::timers::lemma_pto_timed`).
