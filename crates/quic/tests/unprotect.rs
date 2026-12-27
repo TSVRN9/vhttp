@@ -159,11 +159,12 @@ fn zero_rtt_skipped() {
     assert_eq!(rx.reset_tail, Some(A2[1184..].try_into().unwrap()));
 }
 
+/// RFC 9000 §12.2: the packets behind one in error are opened too.
 #[test]
-fn error_stops() {
+fn error_is_passed() {
     let d = cat(&[&initial(3), &reserved_set(), &initial(4)]);
     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
-    assert_eq!(rx.packets, vec![initial_plain(3)]);
+    assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
     assert!(matches!(rx.error, Some((0x0a, _))), "{:?}", rx.error);
     assert_eq!(rx.reset_tail, None);
 }

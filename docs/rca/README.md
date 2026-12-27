@@ -202,6 +202,9 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-cut-stream-counted-over.md`: the master statement counted a stream we reset as over while the reset was on its way, and refused a server that kept its credit one round trip more (C6).
 - `2026-12-26-broadcast-lemma-deleted.md`: a lemma without a caller was deleted, but two fns had it from a broadcast group; the whole crate had to run to say so.
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
+- `2026-12-26-twin-in-error-owed-a-close.md`: the statement owed a close for a packet in error whose number a good packet of the same datagram had; §12.3 has it discarded (C6).
+- `2026-12-27-first-that-opened.md`: a packet was held to the ID of the first packet that opened, not of the datagram's first (§12.2), and the statement had that as an excuse (C6).
+- `2026-12-26-walk-before-the-gate.md`: the walk over a datagram ended at a packet in error that the gate then dropped, and the good packets behind it were lost.
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
 - `2026-12-27-losses-judged-late.md`: whether lost packets show persistent congestion was decided when the controller took the last of them, by the round trip held then and not by the one held when they were declared lost (C12).
 - `2026-12-27-ids-and-numbers-refused.md`: three clauses refused a lawful server: an ID given under two numbers, a client that moves twice, a handshake message refused after the handshake was complete (C12).

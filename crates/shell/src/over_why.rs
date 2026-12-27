@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 use crate::aead_cause::{lemma_spent_may, lemma_worn_for};
-use crate::aead_worn::{lemma_pkts_more, worn_by, worn_so, worn_told};
+use crate::aead_worn::{lemma_pkts_more, worn_by, worn_told};
 use crate::closed_h3::*;
 use crate::closing_frame::acts_so;
 use crate::credit::*;
@@ -50,8 +50,8 @@ pub open spec fn slot_said(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<in
     &&& sents(l.acts) == sent_log(q)
     &&& opened_none(frames_out(h, l.acts))
     &&& ended_so(h, l.acts, q)
-    &&& out_in(q, z)
     &&& early_told(h1, l.acts, q)
+    &&& out_in(q, z)
     &&& worn_told(h1, o, j, l.acts, q)
     &&& h1.len() <= turn_end(h, l.acts) <= h.len()
     &&& crate::attributed::all_for(h, ls, o)
@@ -102,20 +102,18 @@ proof fn lemma_view_early(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int
     lemma_early_life(h, cfg, l, ls[j], a);
 }
 
-/// A closing connection has a reason that `worn_so` tells the AEAD's limits by.
+/// A closing connection has a reason that `worn_by` tells the AEAD's limits by.
 #[verifier::spinoff_prover]
 proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
     ensures
-        ({
-            let w = worn_so(h, o, j, turn_end(h, l.acts) as int, l.acts, q.log, q.tls.hs.phase is Complete);
-            reasoned_by(w, q) && (w ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED))
-        }),
+        reasoned_by(worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q), q),
+        worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q) ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED),
 {
     lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
-    assert(norm(raw(h, l.acts)) == norm(q.log)) by {
+    assert(norm(raw(h, l.acts)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == ls[j].tp) by {
         reveal(ground);
     }
     reveal(slot_said);
@@ -125,7 +123,7 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
         reveal(worn_told);
         reveal(why_so);
     }
-    if worn_so(h, o, j, n, l.acts, q.log, q.tls.hs.phase is Complete) {
+    if worn_by(h, o, j, n, l.acts, q) {
         lemma_worn_for(h, cfg, ls, o, j, l.acts, q);
         lemma_spent_may(h, cfg, ls[j], l.acts);
     }
@@ -348,9 +346,9 @@ proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
         all_led(new, led_next(old, u, new, p, r).0),
         crate::shut::lives_shut(new, led_next(old, u, new, p, r).0),
         apps_told(new, led_next(old, u, new, p, r).0),
-        lives_out(new, led_next(old, u, new, p, r).0),
         opens_quiet(old, r.0),
         opens_heed(h, old, r.0),
+        lives_out(new, led_next(old, u, new, p, r).0),
         none_opened(h, r.0.ls),
     ensures
         none_opened(h, led_next(old, u, new, p, r).0.ls),

@@ -341,7 +341,7 @@ proof fn lemma_one_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k
             &&& keys[2] is None ==> u.1 == kp
             &&& seals_none(kp, u.1)
             &&& u.1 is Some ==> kp is Some
-            &&& u.0 matches Ok((_, n)) ==> n > 0 ==> off + n == packet_after(d, off)
+            &&& off + walk_step(d.skip(off as int), u.0).1 == packet_after(d, off)
         }),
 {
     hide(rfc_open);
@@ -390,10 +390,9 @@ proof fn lemma_walk_fails(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, 
             lemma_shorts_few(d, packet_after(d, off));
         }
         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if n > 0 && off + n <= d.len() {
-                lemma_walk_fails(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-            }
+        let n = walk_step(d.skip(off as int), u.0).1;
+        if n > 0 && off + n <= d.len() {
+            lemma_walk_fails(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
         }
     }
 }

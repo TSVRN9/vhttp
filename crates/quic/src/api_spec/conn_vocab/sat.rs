@@ -75,9 +75,9 @@ pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
     &&& z.hs.local_tp@.retry_source_connection_id == Some(z.hs.ids@.odcid)
 }
 
-/// A lifecycle no close was sent from; a closing one owes its first.
+/// A lifecycle no close was sent from; a closing one owes its first, an open one records none.
 pub open spec fn sat_unsent(l: crate::lifecycle::Lifecycle) -> bool {
-    l.closes_spec() == 0 && (l.phase_spec() is Closing ==> l.owed_spec())
+    l.closes_spec() == 0 && (l.phase_spec() is Closing ==> l.owed_spec()) && (l.phase_spec() is Open ==> l.close_spec() is None)
 }
 
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and
@@ -275,9 +275,11 @@ proof fn lemma_sat_held(z: SpecConn)
         z.hs.hs_path == 0,
     ensures
         crate::api_spec::held::hs_logged(z),
+        crate::api_spec::held::one_path(z),
         z.paths.paths.has(z.hs.hs_path),
 {
     reveal(crate::api_spec::held::hs_logged);
+    reveal(crate::api_spec::held::one_path);
     assert(z.paths.paths.ids()[0] == 0u64);
 }
 
@@ -1529,6 +1531,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     lemma_sat_held(z);
     lemma_sat_quiet(z);
     super::unfold::lemma_unfold_v_closes(z);
+    super::unfold::lemma_unfold_v_close_spec(z);
     lemma_sat_trs(z);
     reveal(crate::conn::conn_left_ok);
     reveal(crate::api::recovery::burst_ok);

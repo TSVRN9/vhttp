@@ -211,7 +211,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(act_broken(h, cfg, b, k, c));
 }
 
-pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         act_ends(h, cfg, a, n),

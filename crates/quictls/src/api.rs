@@ -114,6 +114,8 @@ pub open spec fn qs_poll_cids_step(old: SpecQuicServer, new: SpecQuicServer, out
     &&& conn_step_poll_cid_updates(old.h3s.conn, new.h3s.conn, Seq::empty(), out)
     &&& h3s_conn_only(old.h3s, new.h3s)
     &&& h3s_held_ok(new.h3s)
+    // Each reset token it leaves registered came in a packet processed (RFC 9000 §10.3.1).
+    &&& quic::rfc_tokens::registered_told(new.h3s.conn)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
     &&& crate::api_spec::qs_view::h3_on(new)
 }
@@ -1060,6 +1062,46 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     q
 }
 
+/// The walk's failures are at most the datagram's bytes.
+#[verifier::spinoff_prover]
+proof fn sat_qs_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, d: Seq<u8>, now: u64) -> (f: nat)
+    ensures
+        f == rx_of_kp(c, keys, None, 0, nn, d, now).2,
+        f <= d.len(),
+{
+    crate::qsg::kp::lemma_rx_moved(d, quic::pipeline::rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c)), None, 0,
+        quic::api_spec::pipe_step::largest3(c), nn, now, c.v_pto_spec());
+    rx_of_kp(c, keys, None, 0, nn, d, now).2
+}
+
+/// The step, by what the walk gave.
+#[verifier::spinoff_prover]
+proof fn sat_qs_rx_step(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        h3s_step_receive(h0, keys, d, path, now, rand, h1),
+    ensures
+        quic::api_spec::p4d_pipe::pipe_receive_rx(h0.conn, quic::api_spec::pipe_step::rx_of(h0.conn, keys, d), d, path, now, rand, h1.conn),
+        h3s_conn_only(h0, h1),
+{
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    reveal(h3s_step_receive);
+    lemma_pipe_rx(h0.conn, keys, d, path, now, rand, h1.conn);
+}
+
+/// The key phase's step is the pipeline's on what the key phase's walk gave: said of any keys, so that no walk is in sight.
+#[verifier::spinoff_prover]
+proof fn sat_qs_rx_joined(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
+    rand: Seq<u8>)
+    requires
+        quic::api_spec::p4d_pipe::pipe_receive_rx(h0.conn, rx_of_kp(h0.conn, keys, None, f, nn, d, now).0, d, path, now, rand, h1.conn),
+        h3s_conn_only(h0, h1),
+    ensures
+        h3s_step_receive_kp(h0, keys, None, f, nn, d, path, now, rand, h1, rx_of_kp(h0.conn, keys, None, f, nn, d, now).1,
+            rx_of_kp(h0.conn, keys, None, f, nn, d, now).2),
+{
+    reveal(h3s_step_receive_kp);
+}
+
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
 #[verifier::spinoff_prover]
@@ -1072,17 +1114,12 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
-    // The lemmas state what this uses of the walks and the pipeline.
     let keys = seq![None::<SpecKeyPair>, None, None];
-    let c0 = h0.conn;
-    let o = rx_of_kp(c0, keys, None, 0, nn, d, now);
-    lemma_rx_kp_none(c0, keys, 0, nn, d, now);
-    crate::qsg::kp::lemma_rx_moved(d, quic::pipeline::rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c0)), None, 0,
-        quic::api_spec::pipe_step::largest3(c0), nn, now, c0.v_pto_spec());
-    reveal(h3s_step_receive);
-    lemma_pipe_rx(c0, keys, d, path, now, rand, h1.conn);
-    reveal(h3s_step_receive_kp);
-    o.2
+    lemma_rx_kp_none(h0.conn, keys, 0, nn, d, now);
+    let f = sat_qs_rx_fails(h0.conn, keys, nn, d, now);
+    sat_qs_rx_step(h0, h1, keys, d, path, now, rand);
+    sat_qs_rx_joined(h0, h1, keys, 0, nn, d, path, now, rand);
+    f
 }
 
 /// `sat_qs_feed_none`'s S4 clause: a feed of no bytes stops nothing (its own lemma: together they ranged from 0.8M to 9M over the
@@ -1378,6 +1415,7 @@ pub proof fn sat_qs_poll_cid_updates(c: SpecConn, c2: SpecConn, t: SpecTls, out:
         sat_tls_ok(c2, t),
         h3s_silent(c2),
         v_drained_kept(c2, c),
+        quic::rfc_tokens::registered_told(c2),
     ensures
         qs_inv(r.0) && qs_inv(r.1),
         qs_poll_cids_step(r.0, r.1, out),
@@ -1645,6 +1683,7 @@ pub proof fn sat_QuicServerApi(
         sat_tls_ok(cu, t),
         h3s_silent(cu),
         v_drained_kept(cu, c),
+        quic::rfc_tokens::registered_told(cu),
         conn_step_on_reset_candidate(c, cx, tail, now),
         h3s_conn_refl(cx),
         !h3s_can_start(cx),

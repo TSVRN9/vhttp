@@ -113,8 +113,7 @@ proof fn lemma_first_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
         }
     } else {
         let (n, i) = choose|n: int, i: int| #[trigger] frame_closed(h, cfg, l, a, n, i, c);
-        let k = lemma_closed_for(h, cfg, l, m, a, b, n, i, c);
-        assert(frame_closed(h, cfg, m, b, k, i, c));
+        let _ = lemma_closed_for(h, cfg, l, m, a, b, n, i, c);
     }
 }
 

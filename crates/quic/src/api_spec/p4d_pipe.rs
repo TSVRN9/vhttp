@@ -27,6 +27,8 @@ use crate::payload::PacketKind;
 use crate::pipeline::*;
 use crate::protect::*;
 #[cfg(verus_keep_ghost)]
+use crate::walk_own::*;
+#[cfg(verus_keep_ghost)]
 use crate::crypto_count::{
     frames_crypto, frames_load, plain_load, plains_crypto, plains_load, lemma_open_crypto, lemma_open_load,
     lemma_plains_crypto_prepend, lemma_plains_load_prepend,
@@ -254,7 +256,7 @@ pub open spec fn rfc_unprotect_kp(
 //# integrity limit for the selected AEAD, the endpoint MUST immediately
 //# close the connection with a connection error of type
 //# AEAD_LIMIT_REACHED and not process any more packets.
-/// `open_from` with the key phase: the packets of `d` from `off`, the first error, and the key phase and count after
+/// `open_from` with the key phase: the packets of `d` from `off`, the last error, and the key phase and count after
 /// the walk. Past the integrity limit the walk stops: no packet after the one that passed it is opened.
 pub open spec fn open_from_kp(
     d: Seq<u8>,
@@ -272,23 +274,22 @@ pub open spec fn open_from_kp(
     if off >= d.len() || rx_over(kp, f) {
         (Seq::empty(), None, kp, f)
     } else {
-        let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
-        match u.0 {
-            Err(e) => (Seq::empty(), Some(e), u.1, u.2),
-            Ok((p, n)) => if n == 0 || off + n > d.len() {
-                (Seq::empty(), None, u.1, u.2)
-            } else {
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                (
-                    match p {
-                        Some(q) => seq![q] + r.0,
-                        None => r.0,
-                    },
-                    r.1,
-                    r.2,
-                    r.3,
-                )
-            },
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        let (p, n, e) = walk_own(d, walk_step(b, u.0));
+        if n == 0 || off + n > d.len() {
+            (Seq::empty(), e, u.1, u.2)
+        } else {
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            (
+                match p {
+                    Some(q) => seq![q] + r.0,
+                    None => r.0,
+                },
+                last_error(e, r.1),
+                r.2,
+                r.3,
+            )
         }
     }
 }
@@ -834,15 +835,14 @@ proof fn lemma_open_from_kp_bounds(
     if off < d.len() && !rx_over(kp, f) {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-                if let Some(q) = p {
-                    lemma_unprotect_kp_bounds(b, keys, kp, f, largest, nn, now, pto);
-                    lemma_plains_crypto_prepend(q, r.0);
-                    lemma_plains_load_prepend(q, r.0);
-                }
+        let (p, n, _) = walk_own(d, walk_step(b, u.0));
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+            if let Some(q) = p {
+                lemma_unprotect_kp_bounds(b, keys, kp, f, largest, nn, now, pto);
+                lemma_plains_crypto_prepend(q, r.0);
+                lemma_plains_load_prepend(q, r.0);
             }
         }
     }
@@ -950,10 +950,9 @@ pub(super) proof fn lemma_open_from_kp_none(
         let b = d.skip(off as int);
         lemma_unprotect_kp_none(b, keys, f, largest, nn, now, pto, nn, now, pto);
         let u = rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_kp_none(d, off + n, keys, u.2, largest, nn, now, pto);
-            }
+        let (_, n, _) = walk_step(b, u.0);
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_kp_none(d, off + n, keys, u.2, largest, nn, now, pto);
         }
     }
 }
@@ -991,10 +990,9 @@ proof fn lemma_open_from_kp_none_eq(
         let b = d.skip(off as int);
         lemma_unprotect_kp_none(b, keys, f, largest, nn, now, pto, nn2, now2, pto2);
         let u = rfc_unprotect_kp(b, keys, None, f, largest, nn, now, pto);
-        if let Ok((p, n)) = u.0 {
-            if !(n == 0 || off + n > d.len()) {
-                lemma_open_from_kp_none_eq(d, off + n, keys, u.2, largest, nn, now, pto, nn2, now2, pto2);
-            }
+        let (_, n, _) = walk_step(b, u.0);
+        if !(n == 0 || off + n > d.len()) {
+            lemma_open_from_kp_none_eq(d, off + n, keys, u.2, largest, nn, now, pto, nn2, now2, pto2);
         }
     }
 }

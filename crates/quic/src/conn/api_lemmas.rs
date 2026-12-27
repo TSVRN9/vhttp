@@ -91,6 +91,12 @@ pub proof fn lemma_conn_inv(c: Connection)
         reveal(super::parts::wf_pn);
     }
     lemma_conn_ld_ok(c);
+    assert(crate::api_spec::held::one_path(c.view_spec())) by {
+        reveal(crate::api_spec::held::one_path);
+        reveal(super::parts::wf_parts);
+        reveal(super::parts::wf_solo);
+        assert(c.wf_solo());
+    }
     c.lemma_flown();
     lemma_bridge_burst_live();
     lemma_bridge_crypto_base_spec();
@@ -133,10 +139,12 @@ pub proof fn lemma_conn_inv(c: Connection)
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
     lemma_bridge_closes();
+    lemma_bridge_close_spec();
     assert(crate::api_spec::conn_crypt::ctx_sound(v)) by {
         super::helpers::lemma_ctx_both(c);
     }
     c.lc.lemma_close_owed();
+    c.lc.lemma_open_no_close();
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();
     c.lemma_ev_bytes();
