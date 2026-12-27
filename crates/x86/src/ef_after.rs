@@ -197,6 +197,158 @@ fn chunks(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, vs: &Vec<usize>) -> (r: Op
     Some(rs)
 }
 
+// ---- the bounds of the parts ----
+
+/// Term `y` is part `i`.
+pub open spec fn is_part(u: Fun, s: Site, u2: Fun, ns: Seq<Node>, i: int, y: usize) -> bool { forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) ==> val(ns, q_of(vs + ex), y) == ex[16 + i] }
+
+pub open spec fn facts_told(u: Fun, s: Site, u2: Fun, ns: Seq<Node>, fs: Seq<Fact>) -> bool { forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) ==> facts_ok(ns, q_of(vs + ex), fs) }
+
+fn part_term(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, vs: &Vec<usize>, i: usize) -> (r: Option<usize>)
+    requires old(a).wf(), i < u2.res@.len(), vs@.len() == 16 + u2.res@.len(), V_CUT + s.nv + 16 + u2.res@.len() <= usize::MAX, vars_at_z(old(a).ns@, vs@, V_CUT + s.nv),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y) && is_part(*u, *s, *u2, final(a).ns@, i as int, y),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_same(a0); }
+    let p = &u2.res[i];
+    if !(p.n == 1 || p.n == 2 || p.n == 4 || p.n == 8) { return None; }
+    let n = p.n as u8;
+    let ghost z = (V_CUT + s.nv) as int;
+    proof { lemma_bmod(n); }
+    match p.at {
+        Rl::Area(_) => {
+            let v = vs[16 + i];
+            proof { assert(vs@[16 + i] < a0.ns@.len()); }
+            let y = low(a, n, v);
+            proof {
+                assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, xs, ex) implies val(a.ns@, q_of(xs + ex), y) == ex[16 + i] by {
+                    assert((xs + ex)[z + 16 + i] == ex[16 + i]);
+                    assert(val(a0.ns@, q_of(xs + ex), v) == ex[16 + i]);
+                    assert(part_held(u2.res@[i as int], ex[16 + i], ex));
+                    vstd::arithmetic::div_mod::lemma_small_mod(ex[16 + i] as nat, pow2(8 * n as nat));
+                }
+            }
+            Some(y)
+        },
+        Rl::Reg { d, s: sh } => {
+            if sh >= 8 { return None; }
+            let g = if d { vs[2] } else { vs[0] };
+            let ghost gi = if d { 2int } else { 0int };
+            proof { assert(vs@[gi] < a0.ns@.len()); }
+            let k = konst(a, 8 * sh as u64);
+            let ghost a1 = *a;
+            let t = bin(a, Op::Shr, g, k, 8);
+            let ghost a2 = *a;
+            let y = low(a, n, t);
+            proof {
+                lemma_ext_trans(a0, a1, a2);
+                lemma_ext_trans(a0, a2, *a);
+                assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, xs, ex) implies val(a.ns@, q_of(xs + ex), y) == ex[16 + i] by {
+                    let q = q_of(xs + ex);
+                    assert((xs + ex)[z + gi] == ex[gi]);
+                    assert(val(a0.ns@, q, g) == ex[gi]);
+                    lemma_ext_val(a0, a1, q, g);
+                    assert(val(a1.ns@, q, k) == 8 * sh);
+                    assert(val(a2.ns@, q, t) == op_val(Op::Shr, ex[gi], (8 * sh) as u64));
+                    assert(part_held(u2.res@[i as int], ex[16 + i], ex));
+                    lemma_part_reg(ex[gi], sh, p.n as nat);
+                    crate::tv_step_rot::lemma_shr_val(ex[gi], (8 * sh) as u64);
+                }
+            }
+            Some(y)
+        },
+    }
+}
+
+/// `val(t) == v` is one more fact.
+proof fn lemma_told_push(u: Fun, s: Site, u2: Fun, ns: Seq<Node>, fs: Seq<Fact>, f: Fact)
+    requires facts_told(u, s, u2, ns, fs), forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) ==> val(ns, q_of(vs + ex), f.t) == f.v,
+    ensures facts_told(u, s, u2, ns, fs.push(f)),
+{
+    assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, vs, ex) implies facts_ok(ns, q_of(vs + ex), fs.push(f)) by {
+        assert(facts_ok(ns, q_of(vs + ex), fs));
+        assert forall|k: int| 0 <= k < fs.push(f).len() implies val(ns, q_of(vs + ex), (#[trigger] fs.push(f)[k]).t) == fs.push(f)[k].v by { if k < fs.len() { assert(fs[k] == fs.push(f)[k]); } }
+    }
+}
+
+/// One bound of part `i`, whose term is `y`, as a fact. `up`: the upper one.
+fn told_one(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, facts: &mut Vec<Fact>, i: usize, y: usize, up: bool)
+    requires old(a).wf(), i < u2.res@.len(), old(a).has(y), is_part(*u, *s, *u2, old(a).ns@, i as int, y), facts_in(old(a).ns@, old(facts)@), facts_told(*u, *s, *u2, old(a).ns@, old(facts)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(facts)@), facts_told(*u, *s, *u2, final(a).ns@, final(facts)@),
+{
+    let ghost a0 = *a;
+    let ghost f0 = facts@;
+    proof { lemma_ext_same(a0); }
+    let p = &u2.res[i];
+    if (up && p.hi == u64::MAX) || (!up && p.lo == 0) { return; }
+    // `y < hi + 1`; `y != 0`, or not `y < lo`
+    let c = if up { p.hi + 1 } else if p.lo == 1 { 0 } else { p.lo };
+    let op = if !up && p.lo == 1 { Op::Eq } else { Op::Lt };
+    let k = konst(a, c);
+    let ghost a1 = *a;
+    proof { lemma_ext_val(a0, a1, rho0(), y); }
+    let t = bin(a, op, y, k, 8);
+    let f = Fact { t, v: if up { 1 } else { 0 } };
+    facts.push(f);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        crate::tv_cut::lemma_facts_ext(a0, *a, f0);
+        assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, vs, ex) implies val(a.ns@, q_of(vs + ex), t) == f.v by {
+            let q = q_of(vs + ex);
+            assert(val(a0.ns@, q, y) == ex[16 + i]);
+            lemma_ext_val(a0, a1, q, y);
+            assert(part_held(u2.res@[i as int], ex[16 + i], ex));
+        }
+        assert forall|vs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, vs, ex) implies facts_ok(a.ns@, q_of(vs + ex), f0) by { assert(facts_ok(a0.ns@, q_of(vs + ex), f0)); }
+        lemma_told_push(*u, *s, *u2, a.ns@, f0, f);
+    }
+}
+
+/// The site's facts, and between which bounds each part of the result is.
+fn told(u: &Fun, s: &Site, u2: &Fun, a: &mut Arena, vs: &Vec<usize>, facts: &mut Vec<Fact>)
+    requires
+        old(a).wf(), vs@.len() == 16 + u2.res@.len(), V_CUT + s.nv + 16 + u2.res@.len() <= usize::MAX, vars_at_z(old(a).ns@, vs@, V_CUT + s.nv), facts_in(old(a).ns@, old(facts)@),
+        facts_told(*u, *s, *u2, old(a).ns@, old(facts)@),
+    ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, final(facts)@), facts_told(*u, *s, *u2, final(a).ns@, final(facts)@),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_same(a0); }
+    let mut i: usize = 0;
+    while i < u2.res.len()
+        invariant
+            i <= u2.res@.len(), a0 == *old(a), a.wf(), ext(a0, *a), vs@.len() == 16 + u2.res@.len(), V_CUT + s.nv + 16 + u2.res@.len() <= usize::MAX, vars_at_z(a0.ns@, vs@, V_CUT + s.nv),
+            facts_in(a.ns@, facts@), facts_told(*u, *s, *u2, a.ns@, facts@),
+        decreases u2.res@.len() - i,
+    {
+        if u2.res[i].lo != 0 || u2.res[i].hi != u64::MAX {
+            let ghost a1 = *a;
+            proof { lemma_vars_ext(a0, a1, vs@, V_CUT + s.nv); }
+            let y = part_term(u, s, u2, a, vs, i);
+            let ghost a2 = *a;
+            proof {
+                lemma_ext_trans(a0, a1, a2);
+                crate::tv_cut::lemma_facts_ext(a1, a2, facts@);
+                assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, xs, ex) implies facts_ok(a2.ns@, q_of(xs + ex), facts@) by { assert(facts_ok(a1.ns@, q_of(xs + ex), facts@)); }
+            }
+            if let Some(y) = y {
+                told_one(u, s, u2, a, facts, i, y, false);
+                let ghost a3 = *a;
+                proof {
+                    lemma_ext_trans(a0, a2, a3);
+                    lemma_ext_val(a2, a3, rho0(), y);
+                    assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(*u, *s, *u2, xs, ex) implies val(a3.ns@, q_of(xs + ex), y) == ex[16 + i] by {
+                        assert(val(a2.ns@, q_of(xs + ex), y) == ex[16 + i]);
+                        lemma_ext_val(a2, a3, q_of(xs + ex), y);
+                    }
+                }
+                told_one(u, s, u2, a, facts, i, y, true);
+                proof { lemma_ext_trans(a0, a3, *a); }
+            }
+        }
+        i += 1;
+    }
+}
+
 proof fn lemma_vars_ext(a: Arena, b: Arena, vs: Seq<usize>, z: int)
     requires ext(a, b), vars_at_z(a.ns@, vs, z),
     ensures vars_at_z(b.ns@, vs, z),
@@ -517,8 +669,16 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     let ghost a2 = a;
     proof { lemma_ext_trans(a3, a4, a2); lemma_ext_trans(a1, a3, a2); lemma_ext_trans(s.a, a1, a2); lemma_vars_ext(a1, a2, vs@, V_CUT + s.nv); }
     let rs = match chunks(u, s, u2, &mut a, &vs) { Some(r) => r, None => return None };
+    let ghost a5 = a;
+    let mut facts = facts_clone(&s.facts);
+    proof {
+        lemma_ext_trans(s.a, a2, a5);
+        crate::tv_cut::lemma_facts_ext(s.a, a5, s.facts@);
+        lemma_vars_ext(a2, a5, vs@, V_CUT + s.nv);
+        lemma_first_told(*u, *s, *u2, a5);
+    }
+    told(u, s, u2, &mut a, &vs, &mut facts);
     if !plain_x(&a) { return None; }
-    let facts = facts_clone(&s.facts);
     let mut st0 = st_copy(&s.st);
     let n = st0.frs.len();
     let fr = match st0.frs.pop() { Some(f) => f, None => return None };
@@ -538,10 +698,11 @@ pub fn after(u: &Fun, s: &Site, u2: &Fun) -> (r: Option<Aft>)
     let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc: s.m.pc, log, x: Vec::new(), hs };
     let f = Aft { a, facts, m, st0, rs, nv: s.nv + 16 + k, cans: crate::ef_cans::rds_clone(&s.cans) };
     proof {
+        lemma_ext_trans(a2, a5, a);
         lemma_ext_trans(s.a, a2, a);
         lemma_vars_ext(a2, a, vs@, V_CUT + s.nv);
         lemma_area_ext(*u, *s, *u2, a2, a, stk@, log@);
-        crate::tv_cut::lemma_facts_ext(s.a, a, s.facts@);
+        assert forall|j: int| 0 <= j < rs@.len() implies ck_in(a.ns@, #[trigger] rs@[j]) && chunk_ok(*u, *s, *u2, a.ns@, j, rs@[j]) by { lemma_chunk_ext(*u, *s, *u2, a5, a, j, rs@[j]); }
         lemma_st0(*s, f.st0, a);
         assert forall|st: SSt| takes(*u, *u2, *s, #[trigger] rets(*s, f, st)) by { lemma_takes_it(*u, *s, *u2, f, st, vs@); }
     }
@@ -562,19 +723,30 @@ proof fn lemma_st0(s: Site, st0: SSt, a: Arena)
     }
 }
 
+/// The site's own facts hold after the call.
+proof fn lemma_first_told(u: Fun, s: Site, u2: Fun, a: Arena)
+    requires site_ok(s), ext(s.a, a),
+    ensures facts_told(u, s, u2, a.ns@, s.facts@),
+{
+    assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, xs, ex) implies facts_ok(a.ns@, q_of(xs + ex), s.facts@) by {
+        let q = q_of(xs + ex);
+        assert forall|k: int| 0 <= k < s.facts@.len() implies val(a.ns@, q, (#[trigger] s.facts@[k]).t) == s.facts@[k].v by {
+            let t = s.facts@[k].t;
+            lemma_ext_val(s.a, a, q, t);
+            lemma_more_vars(s.a.ns@, xs, ex, q, t);
+        }
+    }
+}
+
 proof fn lemma_takes_it(u: Fun, s: Site, u2: Fun, f: Aft, st: SSt, vs: Seq<usize>)
     requires
-        site_ok(s), takes_at(u, u2, s, rets(s, f, st)), vars_at_z(f.a.ns@, vs, V_CUT + s.nv), f.facts@ == s.facts@, chunks_ok(u, s, u2, f.a.ns@, f.rs@), area_ok(u, s, u2, f.a.ns@, f.m.stk@, f.m.log@),
+        site_ok(s), takes_at(u, u2, s, rets(s, f, st)), vars_at_z(f.a.ns@, vs, V_CUT + s.nv), facts_told(u, s, u2, f.a.ns@, f.facts@), chunks_ok(u, s, u2, f.a.ns@, f.rs@), area_ok(u, s, u2, f.a.ns@, f.m.stk@, f.m.log@),
     ensures takes(u, u2, s, rets(s, f, st)),
 {
     let y = rets(s, f, st);
     assert forall|xs: Seq<u64>, ex: Seq<u64>| #[trigger] ex_ok(u, s, u2, xs, ex) implies takes_in(s, u2, y, ex, q_of(xs + ex)) by {
         let q = q_of(xs + ex);
-        assert forall|k: int| 0 <= k < s.facts@.len() implies val(f.a.ns@, q, (#[trigger] f.facts@[k]).t) == f.facts@[k].v by {
-            let t = s.facts@[k].t;
-            lemma_ext_val(s.a, f.a, q, t);
-            lemma_more_vars(s.a.ns@, xs, ex, q, t);
-        }
+        assert(facts_ok(f.a.ns@, q, f.facts@));
         assert forall|i: int| 0 <= i < u2.res@.len() implies part_to(u2.res@[i], ex[16 + i], #[trigger] y.rs@[i], f.a.ns@, q) by { assert(chunk_ok(u, s, u2, f.a.ns@, i, f.rs@[i])); }
     }
     reveal(takes);

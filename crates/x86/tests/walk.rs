@@ -522,7 +522,7 @@ fn ready<'a>(m: &'a ctmir::mir::MirCrate, img: &Image, ss: &[Sym]) -> Ready<'a> 
     Ready { z, r: Tables { rd, k, spots: vec![] }, ds: dies(img, ss) }
 }
 
-fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, soft: false, hits: vec![], pins: vec![] } }
+fn log() -> Lg { Lg { left: 0, why: vec![], keep: true, at: None, ask: false, soft: false, hits: vec![], pins: vec![], gave: vec![] } }
 
 /// Runs `f` on a thread with a deep stack.
 fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T { std::thread::scope(|s| std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, f).unwrap().join().unwrap()) }
@@ -625,6 +625,8 @@ fn all() {
     // functions with a cut or a site that changed since all of the function was looked at
     let mut stale = std::collections::BTreeSet::<usize>::new();
     let mut held = false;
+    // those that are not walked at all
+    let none = lost.clone();
     walks::join::ASKED.get_or_init(|| at.iter().map(|k| {
         use x86::isa::{Alu, Instr, Opnd};
         let is = dis(&bytes(&img, ss[*k].at, ss[*k].size), ss[*k].at);
@@ -657,6 +659,8 @@ fn all() {
     let (mut forgot, mut dead) = (vec![0; n], vec![false; n]);
     // lost because a routine is given another thing than MIR says, as where a constant that every call passes is in the function itself
     let mut poor = vec![false; n];
+    // how often a call of a routine with something else has been passed over
+    let mut astray = vec![0; n];
     // loop heads of the machine that MIR has no place for: LLVM's loop for one large assignment or swap. Its count is a constant, so the walk goes through it lap by lap
     let mut through = vec![Vec::<u64>::new(); n];
     let mut early = vec![Early::No; n];
@@ -670,6 +674,8 @@ fn all() {
         let t = match table(z, &r, &img, &us, &sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), !cold, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
+        // what each function gives, where all of the table is looked at
+        let gave = std::sync::Mutex::new(Vec::<(usize, Vec<Vec<(u64, u64)>>)>::new());
         let work = || deep(|| {
             let mut out = vec![];
             loop {
@@ -684,6 +690,7 @@ fn all() {
                 if let (true, Some((a, fs, st, m))) = (std::env::var("STARTS").is_ok(), lg.at.as_ref()) { eprintln!("end {k} arena {} facts {} log {} frames {} locals {} objects {} chunks {} mlog {} slots {}; hits {} pins {} why {}", a.ns.len(), fs.len(), st.log.len(), st.frs.len(), st.frs.iter().map(|f| f.locs.len()).sum::<usize>(), st.obs.len(), st.obs.iter().map(|o| o.cs.len()).sum::<usize>(), m.log.len(), m.stk.len(), lg.hits.len(), lg.pins.len(), lg.why.len()); }
                 if std::env::var("TIME").is_ok() || t1.elapsed().as_secs() > 1 { eprintln!("slow: {:?} {} nodes, {}", t1.elapsed(), nodes[c.f] - lg.left, ss[at[c.f]].name); }
                 let took = t1.elapsed();
+                if ok && held { gave.lock().unwrap().push((c.f, std::mem::take(&mut lg.gave))); }
                 if !ok { for h in lg.hits.iter_mut().chain(&mut lg.pins) { walks::slim::slim(h); } out.push((i, lg, took)); }
             }
         });
@@ -728,6 +735,12 @@ fn all() {
             }
             for h in hs.iter_mut().chain(&mut lg.pins) { walks::by_name(h); }
             if dim { for h in hs.iter_mut().chain(&mut lg.pins) { lives.dim(&mut h.st); } }
+            // MIR may be at another call of the routine than the machine, by a guess: a cut before it is tried first
+            let f = match i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.rets[k].as_ref().unwrap().r.f };
+            if !lg.pins.is_empty() && astray[f] < 8 {
+                let off = |h: &x86::ef_walk::Hit| h.leaf.is_some() && leaf_call(h, &t.t.funs[f], &rts).is_ok_and(|(l, _)| !join::given(&l, h));
+                if hs.iter().any(off) { astray[f] += 1; hs.retain(|h| !off(h)); }
+            }
             if hs.is_empty() { vec![(i, None, lg, took)] } else { hs.into_iter().map(|h| (i, Some(h), log(), took)).collect() }
         });
         let (mut t2, mut prev, mut on) = (std::time::Instant::now(), None, None::<(At, usize)>);
@@ -1148,6 +1161,25 @@ fn all() {
                 if let Some(x86::ef_state::LK::Priv(o)) = st.frs.last().and_then(|x| x.locs.get(p.loc)) { st.obs[*o].pos = p.pos; }
             } }
         }
+        // what a function always gives is said of it, if one that calls it has been lost: LLVM knows it there
+        if held && again.is_empty() && fresh.is_empty() && stale.is_empty() {
+            let mut of: Vec<Option<Vec<(u64, u64)>>> = vec![None; n];
+            for (f, vs) in gave.into_inner().unwrap() { for v in vs { match &mut of[f] { None => of[f] = Some(v), Some(w) => for (x, y) in w.iter_mut().zip(v) { *x = (x.0.min(y.0), x.1.max(y.1)); } } } }
+            let by: Vec<Vec<usize>> = (0..n).map(|f| (0..n).filter(|&g| lost[g] && !none[g] && again_of[g] < 12 && spent[g] < most && calls_of[g].contains(&f)).collect()).collect();
+            let mut anew = std::collections::BTreeSet::new();
+            for f in 0..n {
+                let Some(v) = of[f].take().filter(|_| !lost[f] && !by[f].is_empty()) else { continue };
+                let mut new = false;
+                for (r, (lo, hi)) in us[f].res.iter_mut().zip(v) {
+                    let all = if r.n < 8 { (1u64 << (8 * r.n)) - 1 } else { u64::MAX };
+                    if matches!(r.k, x86::ef_act::Rk::Un) || r.n > 8 || (r.lo, r.hi) != (0, u64::MAX) || (lo == 0 && hi >= all) || (r.n == 1 && (lo, hi) == (0, 1)) { continue; }
+                    (r.lo, r.hi, new) = (lo, if hi >= all { u64::MAX } else { hi }, true);
+                }
+                if new { if std::env::var("SHOW").is_ok() { eprintln!("GIVES {} {:x?}", ss[at[f]].name, us[f].res.iter().map(|r| (r.n, r.lo, r.hi)).collect::<Vec<_>>()); } anew.extend(by[f].iter().copied()); }
+            }
+            if std::env::var("SHOW").is_ok() { for &g in &anew { eprintln!("ONCE MORE {}", ss[at[g]].name); } }
+            fresh.extend(anew);
+        }
         // what is not still any more is that for its callers too, who said what is in memory after it
         let noisy = settle(&mut us, &calls_of);
         if !noisy.is_empty() { let by: Vec<usize> = (0..n).filter(|&f| calls_of[f].iter().any(|k| noisy.contains(k)) && !lost[f]).collect(); fresh.extend(by); }
@@ -1243,11 +1275,13 @@ fn all() {
         let mut k = k;
         if bad == "less" { let j = (0..sites.len()).rev().find(|j| Some(*j) != k).unwrap(); sites.remove(j); k = k.map(|k| k - (j < k) as usize); }
         if bad == "more" { for (f, c) in part.cuts.iter_mut().filter(|c| us[c.f].g.sym == c.m.pc && us[c.f].inst != us[g].inst).enumerate() { if f == 0 { let (d, z) = (c.m.g[7], x86::tv_term::konst(&mut c.a, 0)); let t = x86::tv_term::bin(&mut c.a, x86::tv_term::Op::Eq, d, z, 8); c.facts.push(x86::tv_term::Fact { t, v: 1 }); } } }
+        // and one that has a function give more than it does (`Rp::lo`)
+        if bad == "gives" { let f = (0..n).find(|&f| !lost[f] && !us[f].res.is_empty()).unwrap(); us[f].res[0].lo = u64::MAX; }
         show(why, 4);
         assert_eq!(lost.iter().filter(|x| !**x).count(), walked, "a function of the first table has no walk");
         let row = k.ok_or("the allocator's set-up is not called".to_string()).and_then(|k| cold::row(z, &r, &img, &nm, cold::Cold { funs: us, sites, part }, re, ds, g, e, k));
         match &row { Ok((i, b, _)) => eprintln!("THE FIRST TABLE HOLDS, {whole} functions; the second goes on at {i}:{b}"), Err(e) => eprintln!("the first table: {e}") }
-        assert_eq!(row.is_ok(), !matches!(&bad[..], "less" | "more"), "the first table");
+        assert_eq!(row.is_ok(), !matches!(&bad[..], "less" | "more" | "gives"), "the first table");
         return;
     }
     eprintln!("{walked} of {} walked, {} with all they call; {} sites", ss.len(), lost.iter().filter(|x| !**x).count(), sites.len());

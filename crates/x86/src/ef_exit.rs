@@ -192,6 +192,70 @@ fn part_join(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS, c: 
     ensures final(a).wf(), ext(*old(a), *final(a)), b ==> part_ok(*r, old(a).ns@, fs@, *m, *c),
 {
     let ghost a0 = *a;
+    proof { lemma_ext_same(a0); }
+    if !within(a, bs, r, fs, m) { return false; }
+    let ghost a1 = *a;
+    proof { lemma_in_ext(a0, a1, bs@, fs@, *m, seq![*c]); assert(ck_in(a1.ns@, seq![*c][0])); }
+    let b = part_like(a, bs, r, fs, m, c);
+    proof { lemma_ext_trans(a0, a1, *a); if b { lemma_part_both(a0, a1, *r, fs@, *m, *c); } }
+    b
+}
+
+/// The part's number is between its bounds.
+pub closed spec fn part_in(r: Rp, ns: Seq<Node>, fs: Seq<Fact>, m: MS) -> bool {
+    forall|q: Rho| lit(q, None) && #[trigger] facts_ok(ns, q, fs) ==> r.lo <= part_at(r, regs(ns, q, m), lmem(ns, q, m.log@), q.vars[V_GPR + 7]) <= r.hi
+}
+
+fn within(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS) -> (b: bool)
+    requires
+        old(a).wf(), entry_ids(old(a).ns@, bs@), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m.log@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < old(a).ns@.len(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), b ==> part_in(*r, old(a).ns@, fs@, *m),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext_same(a0); }
+    if r.lo == 0 && r.hi == u64::MAX { return true; }
+    if !(r.n == 1 || r.n == 2 || r.n == 4 || r.n == 8) { return false; }
+    let n = r.n as u8;
+    let x = match r.at { Rl::Reg { d, s } => reg_part(a, r, d, s, Ghost(fs@), m, n), Rl::Area(o) => area_part(a, bs, r, o, fs, m, n) };
+    let x = match x { Some(x) => x, None => return false };
+    proof { crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+    let (l, h) = range(a, fs, x);
+    if r.lo <= l && h <= r.hi {
+        proof {
+            assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs@) implies r.lo <= part_at(*r, regs(a0.ns@, q, *m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]) <= r.hi by {
+                assert(facts_ok(a.ns@, q, fs@));
+                assert(l <= val(a.ns@, q, x) <= h);
+            }
+        }
+        return true;
+    }
+    false
+}
+
+/// `part_ok` but for the bounds.
+pub closed spec fn part_alike(r: Rp, ns: Seq<Node>, fs: Seq<Fact>, m: MS, c: Ck) -> bool { part_ok(Rp { lo: 0, hi: u64::MAX, ..r }, ns, fs, m, c) }
+
+proof fn lemma_part_both(a0: Arena, a1: Arena, r: Rp, fs: Seq<Fact>, m: MS, c: Ck)
+    requires
+        ext(a0, a1), facts_in(a0.ns@, fs), log_in(a0.ns@, m.log@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a0.ns@.len(), ck_in(a0.ns@, c), part_in(r, a0.ns@, fs, m),
+        part_alike(r, a1.ns@, fs, m, c),
+    ensures part_ok(r, a0.ns@, fs, m, c),
+{
+    let r0 = Rp { lo: 0, hi: u64::MAX, ..r };
+    lemma_part_back(a0, a1, r0, fs, m, c);
+    reveal(part_ok);
+    assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a0.ns@, q, fs) implies part_is(r, part_at(r, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), c, a0.ns@, q) by {
+        assert(part_is(r0, part_at(r0, regs(a0.ns@, q, m), lmem(a0.ns@, q, m.log@), q.vars[V_GPR + 7]), c, a0.ns@, q));
+    }
+}
+
+fn part_like(a: &mut Arena, bs: &Vec<usize>, r: &Rp, fs: &Vec<Fact>, m: &MS, c: &Ck) -> (b: bool)
+    requires
+        old(a).wf(), ck_in(old(a).ns@, *c), entry_ids(old(a).ns@, bs@), facts_in(old(a).ns@, fs@), log_in(old(a).ns@, m.log@), m.g@.len() == 16,
+        forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < old(a).ns@.len(),
+    ensures final(a).wf(), ext(*old(a), *final(a)), b ==> part_alike(*r, old(a).ns@, fs@, *m, *c),
+{
+    let ghost a0 = *a;
     proof { reveal(part_ok); lemma_ext_same(a0); }
     if c.n != r.n { return false; }
     match (r.k, c.k) {
@@ -231,6 +295,35 @@ proof fn lemma_part_back(a: Arena, b: Arena, r: Rp, fs: Seq<Fact>, m: MS, c: Ck)
         assert(regs(a.ns@, q, m) =~= regs(b.ns@, q, m)) by { assert forall|i: int| 0 <= i < 16 implies val(a.ns@, q, #[trigger] m.g@[i]) == val(b.ns@, q, m.g@[i]) by { lemma_ext_val(a, b, q, m.g@[i]); } }
         match c.k { CK::Int(t) | CK::Word(t) | CK::Nil(t) => { lemma_ext_val(a, b, q, t); }, _ => {} }
     }
+}
+
+/// Between which bounds each part of the result is at a return, for the producer of the table: nothing is claimed of them here.
+pub fn between(a: &Arena, bs: &Vec<usize>, res: &Vec<Rp>, fs: &Vec<Fact>, m: &MS) -> (v: Vec<(u64, u64)>)
+    requires a.wf(), entry_ids(a.ns@, bs@), facts_in(a.ns@, fs@), log_in(a.ns@, m.log@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len(),
+{
+    let mut b = crate::tv_seg::arena_clone(a);
+    let ghost a0 = b;
+    proof { lemma_ext_same(a0); }
+    let mut v: Vec<(u64, u64)> = Vec::new();
+    let mut k: usize = 0;
+    while k < res.len()
+        invariant
+            k <= res@.len(), b.wf(), ext(a0, b), a0.ns@ == a.ns@, entry_ids(a0.ns@, bs@), facts_in(a0.ns@, fs@), log_in(a0.ns@, m.log@), m.g@.len() == 16, forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a0.ns@.len(),
+        decreases res@.len() - k,
+    {
+        let r = &res[k];
+        let mut z = (0u64, u64::MAX);
+        if r.n == 1 || r.n == 2 || r.n == 4 || r.n == 8 {
+            let ghost a1 = b;
+            proof { lemma_in_ext(a0, a1, bs@, fs@, *m, seq![]); }
+            let x = match r.at { Rl::Reg { d, s } => reg_part(&mut b, r, d, s, Ghost(fs@), m, r.n as u8), Rl::Area(o) => area_part(&mut b, bs, r, o, fs, m, r.n as u8) };
+            proof { lemma_ext_trans(a0, a1, b); crate::tv_cut::lemma_facts_ext(a0, b, fs@); }
+            if let Some(x) = x { z = range(&b, fs, x); }
+        }
+        v.push(z);
+        k += 1;
+    }
+    v
 }
 
 /// All parts.

@@ -1,4 +1,6 @@
 //! A node that waits for the end of the round keeps the terms that it says something of, not all that its way has made.
+use x86::ef_act::{Rd, Site};
+use x86::ef_cut::Stop;
 use x86::ef_state::*;
 use x86::ef_val::*;
 use x86::ef_walk::Hit;
@@ -44,4 +46,50 @@ pub fn slim(h: &mut Hit) {
     }
     all(&mut |t| *t = to[*t]);
     h.a.ns = ns;
+}
+
+/// The terms of a cut with its variables first and every sum in the order that the rules give it (`tv_term::r_chain`), which goes by the terms' places in the arena: put together
+/// from two others they have come in any order, and one sum would be two terms, the machine's and MIR's. (Products stay as they are: `ef_join::facts_join` goes by how they are written.)
+fn ranked(a: &mut Arena, all: &mut dyn FnMut(&mut dyn FnMut(&mut usize))) {
+    let ns = std::mem::take(&mut a.ns);
+    let mut has = vec![false; ns.len()];
+    all(&mut |t| has[*t] = true);
+    for i in (0..has.len()).rev() { if has[i] { below(&mut ns[i].clone(), &mut |t| has[*t] = true); } }
+    let key = |n: &Node| match *n { Node::Var(k) => (0u8, 0u8, k, 0), Node::Const(c) => (1, 0, c as usize, 0), Node::Bin(o, x, y) => (2, o as u8, x, y), Node::Low(n, x) => (3, n, x, 0), Node::Load(n, x) => (4, n, x, 0), Node::Can(w, x, y) => (5, w as u8, x, y), Node::Live(x, y) => (6, 0, x, y) };
+    let (mut out, mut at, mut to) = (Vec::<Node>::with_capacity(ns.len()), std::collections::HashMap::new(), vec![0; ns.len()]);
+    let mut put = |out: &mut Vec<Node>, n: Node| *at.entry(key(&n)).or_insert_with(|| { out.push(n); out.len() - 1 });
+    let mut vs: Vec<usize> = (0..ns.len()).filter(|&i| has[i] && matches!(ns[i], Node::Var(_))).collect();
+    vs.sort_by_key(|&i| if let Node::Var(k) = ns[i] { k } else { 0 });
+    for i in vs { to[i] = put(&mut out, ns[i]); }
+    for (i, n) in ns.iter().enumerate() {
+        if !has[i] || matches!(n, Node::Var(_)) { continue; }
+        let mut n = *n;
+        below(&mut n, &mut |t| *t = to[*t]);
+        if let Node::Bin(o @ Op::Add, x, y) = n { if !matches!(out[x], Node::Const(_)) && !matches!(out[y], Node::Const(_)) {
+            // (one that ends in a constant is a part of its own)
+            let mut v = vec![];
+            for mut t in [x, y] { while let Node::Bin(Op::Add, u, w) = out[t] { if matches!(out[w], Node::Const(_)) { break; } v.push(w); t = u; } v.push(t); }
+            v.sort();
+            let l = v.pop().unwrap();
+            let mut r = v[0];
+            for &t in &v[1..] { r = put(&mut out, Node::Bin(o, r, t)); }
+            n = Node::Bin(o, r, l);
+        } }
+        to[i] = put(&mut out, n);
+    }
+    all(&mut |t| *t = to[*t]);
+    a.ns = out;
+}
+fn rds(cans: &mut [Rd], f: &mut dyn FnMut(&mut usize)) { for e in cans { f(&mut e.t); if let Some(o) = &mut e.w { f(&mut o.t); } } }
+
+pub fn stop(mut c: Stop, mut d: Option<SPl>) -> (Stop, Option<SPl>) {
+    let (a, fs, m, st, cans) = (&mut c.a, &mut c.facts, &mut c.m, &mut c.st, &mut c.cans);
+    ranked(a, &mut |f| { each(fs, m, st, &mut |t| f(t)); rds(cans, f); if let Some(d) = &mut d { pl(d, &mut |t| f(t)); } });
+    (c, d)
+}
+
+pub fn site(mut c: Site) -> Site {
+    let (a, fs, m, st, cans, d, kept, bare, area) = (&mut c.a, &mut c.facts, &mut c.m, &mut c.st, &mut c.cans, &mut c.dest, &mut c.kept, &mut c.bare, &mut c.area);
+    ranked(a, &mut |f| { each(fs, m, st, &mut |t| f(t)); rds(cans, f); f(area); if let Some(d) = d { pl(d, &mut |t| f(t)); } for s in kept.iter_mut().chain(bare.iter_mut()) { f(&mut s.t); } });
+    c
 }

@@ -114,8 +114,9 @@ pub struct Why { pub pc: u64, pub inst: usize, pub bb: usize, pub sort: Sort }
 /// How many nodes may still be looked at, and where the walk refused. `at`, if `keep`: what was known at the last refused block.
 /// `ask`: keep the nodes at calls that no site takes in `hits`, for the producer of sites, and look at the other ways too before the walk is refused; `soft`: it was last refused for
 /// such a call only.
+/// `gave`, if `keep`: between which bounds the parts of the result were at each return.
 /// `pins`: the nodes with the machine at a stop in the function's own code at which no cut took them, on the way to where the walk refused.
-pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub soft: bool, pub hits: Vec<Hit>, pub pins: Vec<Hit> }
+pub struct Lg { pub left: u64, pub why: Vec<Why>, pub keep: bool, pub at: Option<(Arena, Vec<Fact>, SSt, MS)>, pub ask: bool, pub soft: bool, pub hits: Vec<Hit>, pub pins: Vec<Hit>, pub gave: Vec<Vec<(u64, u64)>> }
 
 /// A node at the entry of a function: the function whose code runs, the one called, and what is known. `leaf`: it is a routine of the runtime (`to` says nothing), and MIR is at the
 /// call. `haul`: it is `memcpy`, with a length that nothing decides, and MIR is before its copy.
@@ -542,6 +543,7 @@ fn ret_known(z: &Wk, f: usize, bs: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
     let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m1, &y.st, &cs);
     proof { lemma_ext_trans(a1, a2, *a); }
     if ok {
+        if lg.keep { lg.gave.push(crate::ef_exit::between(a, bs, &z.t.funs[f].res, &y.facts, m1)); }
         proof {
             thm_led_ret(*z, f as nat, a0, a1, a2, facts@, m0, gs, *m1, ls, y, cs@, ty, h);
             lemma_led_like(*z, f as nat, a0.ns@, facts@, m0, *st, m0, gs, h);
@@ -581,6 +583,7 @@ fn out_known(z: &Wk, f: usize, bs: &Vec<usize>, a: &mut Arena, facts: &Vec<Fact>
     let ok = gives_x(Ghost(tab(z.t)), Ghost(f as nat), &z.t.funs[f], bs, a, &y.facts, Ghost(z.t.funs@[f as int].g.stk), m, &y.st, &cs);
     proof { lemma_ext_trans(a1, a2, *a); }
     if ok {
+        if lg.keep { lg.gave.push(crate::ef_exit::between(a, bs, &z.t.funs[f].res, &y.facts, m)); }
         proof {
             thm_led_out(*z, f as nat, a1, a2, facts@, *m, gs, y, cs@, ty, h);
             lemma_led_like(*z, f as nat, a1.ns@, facts@, *m, *st, *m, gs, h);

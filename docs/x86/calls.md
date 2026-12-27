@@ -143,7 +143,8 @@ function never returns, so whoever returns has a caller; `Act::from`, the object
 
 **A return** (`ef_ret.rs`, `ef_back.rs`). `gives` is what the check of a node before RET says: every callee-saved register is as at the entry, `rsp` is one word up, the log is MIR's but for the
 area lent, and the result's bytes `cs` are where `Fun::res` says (a register, or an offset of the area), piece by piece. The caller's cut after the call (`Rets`) is checked once per site,
-over fresh variables for the registers that a callee may change and for the parts of the result: `takes`. MIR makes the whole return in one step, so it comes last:
+over fresh variables for the registers that a callee may change and for the parts of the result: `takes`. A part has bounds as well (`Rp::lo`, `hi`): each return of the callee is asked for them
+(`ef_ret::part_held`), and the caller's site gets them as facts (`ef_after::told`), for LLVM goes by them and leaves out the caller's test (`join_b` never gives `None`). MIR makes the whole return in one step, so it comes last:
 
 - `mir_rets(w, n0, f0, st, n1, y, cs, rt)`, owed by the step rules for the block that ends in `Return`: under some choices the step is undefined, or it is `ret_to`, MIR's return from the
   state `y` (after the block's statements, the activation still there) with the result `cs`. `lemma_ret_to` says that `ret_to` is what `sem_eff_run::ret` does.
@@ -374,6 +375,9 @@ named by its halves in the join.
 - Of two loops one after the other in a third, MIR is at the one where it has made what the machine has (`LOOPS` in `tests/walk.rs`): the compiler may have unrolled the first whole.
 - Before the rules are asked for a proof that two terms are the same, both are worked out in a few states that the facts allow (`tests/walks/trial.rs`). A difference ends it. This saves time only: the walk never sees it.
 - The bounds that a cut tries for a counter are those that a branch back is made by, and those that the counter itself is compared with; a number that a lap has gone past is not followed by the next (`BOUNDS`, `with` in `tests/walks/join.rs`).
+- What a function always gives is learnt from its returns once all of the table has been walked (`gave`, `GIVES` under `SHOW`), and its callers that were lost before are walked again.
+- A cut has its variables first and its sums in the order of the rules (`ranked` in `tests/walks/slim.rs`). The order goes by places in the arena, and terms put together from two others came in any order: one address was two terms.
+- MIR may be at another call of a routine than the machine by a guess. A node whose routine is handed something else asks for a cut before it is one of the lost (`astray`).
 - The producer asks whether a callee's entry fits a call with what the check of the call knows, the facts of `ef_beneath` too (`fits` in `tests/walks/args.rs`).
 - An index into a ring, `if i < n { i } else { i - n }`, is a difference with a choice in it whose two words are both still in memory, or counted on by a constant since. A cut keeps its form instead of a new variable, and two cuts are joined piece by piece (`ring` in `tests/walks/mod.rs`, `ringed` in `tests/walks/join.rs`): the bounds check after it needs both.
 - A value that the machine has put into a hole of its frame before a call of the allocator, while MIR has it in a private local, gives that local its place there (`spilled` in `tests/walks/mod.rs`). A value that nobody reads again is known by its size only.

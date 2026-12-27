@@ -167,11 +167,11 @@ runs: a function is lost where a cut that one more caller proposed says less tha
 entry points from being inlined there now (`alias.rs`).
 
 Survey of 5dac88eb2: 536 walked, 447 with all they call; `aes::expand_key` won, five lost to the time limit alone (single roots ran beside it). Since then 516 and 430 (f8b0f37f5), 517 and 432, 522 and 437, 524 and 441 (0946b251f), 530 and 445 (c6cc73127: `aes::encrypt_rk`, the terms that are equal bit by bit), 532 and 445 (beb6549f0, and 57f7f0209), 533 and 450 (e0d59304f: `gcm_tag_exec`, `ghash_padded`): facts a loop's count, a table's row and a flag that MIR has told two ways apart by (`docs/x86/calls.md` §2.4a; the flags are the producer's, `tests/walk.rs`:
-a function that is lost where such ways had one cut is tried again with a cut for each).
+a function that is lost where such ways had one cut is tried again with a cut for each). 552 and 461 (1a1c5fb14: numbers in kept registers, callers walked again, more fuel after a cut).
 
 Open: a floor on the number of functions that walk, as a gate. Nothing fails today when a change loses functions; the survey is compared by hand.
 
-The cold run (`COLD=1`, the first table by itself) had been broken since 65b509c88 and nobody saw it, for it is not part of the survey. `scripts/x86-cold.sh` runs it and its two refusals now; it is to run with every survey.
+The cold run (`COLD=1`, the first table by itself) had been broken since 65b509c88 and nobody saw it, for it is not part of the survey. `scripts/x86-cold.sh` runs it and its three refusals now; it is to run with every survey.
 
 Two builds with fewer changes of conventions were tried, and neither is taken: LLVM without `argpromotion` and `deadargelim`, and with `function-attrs`, `rpo-function-attrs` and `ipsccp` off too, each with arguments that are handed
 on made copies by `ct-driver`. They walk 554 of 894 (455 with all they call, 8% more text) and 534 of 870 (432), against 540 of 877 (448) of the build as it is (8ef588504, fb3e236d7): the same share. So the executable stays what LLVM makes

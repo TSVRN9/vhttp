@@ -47,12 +47,13 @@ verus! {
 #[derive(Clone, Copy)]
 pub enum Rl { Reg { d: bool, s: u8 }, Area(u64) }
 
-/// `n` bytes of the result: uninitialised, an integer's, or eight that may be a pointer (`ef_val::CK`).
+/// `n` bytes of the result: uninitialised, an integer's, or eight that may be a pointer (`ef_val::CK`). In the machine they are a number between `lo` and `hi`: LLVM knows that of a function's result where it is
+/// called (a pointer that is never null, a number that is always the same), and leaves out what the caller asks of it.
 #[derive(Clone, Copy)]
 pub enum Rk { Un, Int, Word }
 
 #[derive(Clone, Copy)]
-pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl }
+pub struct Rp { pub n: usize, pub k: Rk, pub at: Rl, pub lo: u64, pub hi: u64 }
 
 /// A function: an instance of MIR and its machine code. `hs`: where its frame has objects that others may see, the same at all its cuts. A call takes at most `need` bytes of
 /// stack below its return address, those of the calls it makes counted; those that it makes of itself take `rec` bytes each instead, and there are never more than `LEVELS` activations of it. `area`: it writes its result to that many bytes at the address in `rdi`, and if `sees`, it has objects

@@ -144,11 +144,11 @@ fn pieces(z: usize, v: &[Bit]) -> Vec<Bit> {
 fn parts(z: usize, bits: &[(Bit, Rl)]) -> Vec<Rp> {
     let (mut o, mut v) = (0, vec![]);
     for (b, at) in bits {
-        if b.off > o { v.push(Rp { n: b.off - o, k: Rk::Un, at: *at }); }
-        v.push(Rp { n: b.n, k: b.k, at: *at });
+        if b.off > o { v.push(Rp { n: b.off - o, k: Rk::Un, at: *at, lo: 0, hi: u64::MAX }); }
+        v.push(Rp { n: b.n, k: b.k, at: *at, lo: 0, hi: u64::MAX });
         o = b.off + b.n;
     }
-    if o < z { v.push(Rp { n: z - o, k: Rk::Un, at: Rl::Reg { d: false, s: 0 } }); }
+    if o < z { v.push(Rp { n: z - o, k: Rk::Un, at: Rl::Reg { d: false, s: 0 }, lo: 0, hi: u64::MAX }); }
     v
 }
 
@@ -1545,7 +1545,7 @@ pub fn site(h: &x86::ef_walk::Hit, u: &Fun, u2: &Fun) -> Option<Site> {
     if u2.still { news(h, &mut t, &mut cans); }
     // the callee may give any block back
     if !u2.keeps { for e in &mut cans { e.h = 0; } }
-    Some(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, bare, cans })
+    Some(slim::site(Site { f: h.f, to: h.to, a: t.b, facts, m, st: SSt { frs, obs, log: vec![], mark, hint: vec![] }, nv: t.nv, area, dest, next, kept, bare, cans }))
 }
 
 // ---- the runtime ----
@@ -1680,7 +1680,7 @@ pub fn cut_of(h: &x86::ef_walk::Hit, u: &Fun, k: u64, ret: Option<u64>, d: Optio
     if let Some(t) = ret { stk0.push(Slot { off: k, n: 8, t }); }
     if std::env::var("VARS").is_ok_and(|d| d == "all") || std::env::var("VARS").is_ok_and(|d| u64::from_str_radix(&d, 16).is_ok_and(|d| d == pc)) { for (x, y) in &t.to { if let Some(Node::Var(k)) = t.b.ns.get(*y) { eprintln!("  VAR {pc:x} v{k} = {}", if *x < h.a.ns.len() { show(&h.a, *x, 12) } else { "?".into() }); } } }
     let c0 = Stop { f: h.f, a: std::mem::replace(&mut t.b, Arena { ns: vec![] }), facts, m: MS { g, fl, stk: stk0, pc: m.pc, log, x: vec![], hs: m.hs.clone() }, st: s, nv, cans };
-    (c0, d1)
+    slim::stop(c0, d1)
 }
 
 /// The call of a routine at the node `h`, and the cut after it, which `Lc::to` is to number.

@@ -71,7 +71,7 @@ pub open spec fn low_same(x: u64, y: u64, n: nat) -> bool { forall|i: int| 0 <= 
 
 /// The value `x` of the part `r` says what the chunk `c` over `ns` says. No pointer to a private object leaves its function.
 pub open spec fn part_is(r: Rp, x: u64, c: Ck, ns: Seq<Node>, q: Rho) -> bool {
-    c.n == r.n && match (r.k, c.k) {
+    c.n == r.n && r.lo <= x <= r.hi && match (r.k, c.k) {
         (_, CK::Un) => r.k is Un || (r.k is Int && r.n <= 8) || (r.k is Word && r.n == 8),
         (Rk::Int, CK::Int(t)) => low_same(x, val(ns, q, t), r.n as nat),
         (Rk::Word, CK::Word(t)) => low_same(x, val(ns, q, t), 8),
@@ -274,7 +274,7 @@ pub open spec fn ex_ok(u: Fun, s: Site, u2: Fun, vs: Seq<u64>, ex: Seq<u64>) -> 
     &&& u.g.stk <= vs[V_RSP as int] && (u2.area matches Some(z) ==> val(s.a.ns@, q_of(vs), s.area) + z <= u64::MAX)
 }
 
-pub open spec fn part_held(r: Rp, x: u64, ex: Seq<u64>) -> bool { (r.n <= 8 ==> x < pow2(8 * r.n as nat)) && (r.at is Reg ==> x == part_at(r, ex, Map::empty(), 0)) }
+pub open spec fn part_held(r: Rp, x: u64, ex: Seq<u64>) -> bool { r.lo <= x <= r.hi && (r.n <= 8 ==> x < pow2(8 * r.n as nat)) && (r.at is Reg ==> x == part_at(r, ex, Map::empty(), 0)) }
 
 /// The variables are below `z`.
 pub open spec fn vars_under(ns: Seq<Node>, z: int) -> bool { forall|i: int| 0 <= i < ns.len() ==> ((#[trigger] ns[i]) matches Node::Var(j) ==> j < z) }
@@ -1275,12 +1275,12 @@ proof fn lemma_ex(t: Tab, we: We, w: Side, f: nat, ns: Seq<Node>, facts: Seq<Fac
             if let Rl::Area(o) = r.at { crate::ef_call::lemma_area_bytes(t, we, f, ns, b, m, p.s, o as int, r.n as nat); }
         }
     }
-    assert forall|i: int| 0 <= i < u2.res@.len() implies part_held(#[trigger] u2.res@[i], ex[16 + i], ex) by { lemma_part_held(u2.res@, p.s, ar, i); }
+    assert forall|i: int| 0 <= i < u2.res@.len() implies part_held(#[trigger] u2.res@[i], ex[16 + i], ex) by { assert(part_is(u2.res@[i], ex[16 + i], cs[i], ns, b.q)); lemma_part_held(u2.res@, p.s, ar, i); }
     assert(facts_ok(c.a.ns@, q_of(a.vs), c.facts@) && a.vs.len() == V_CUT + c.nv && fun(t, a).g.stk <= a.vs[V_RSP as int]) by { reveal(act_ok); }
 }
 
 proof fn lemma_part_held(res: Seq<Rp>, s: MState, ar: u64, i: int)
-    requires 0 <= i < res.len(),
+    requires 0 <= i < res.len(), res[i].lo <= ex_of(res, s, ar)[16 + i] <= res[i].hi,
     ensures part_held(res[i], ex_of(res, s, ar)[16 + i], ex_of(res, s, ar)),
 {
     let (r, ex) = (res[i], ex_of(res, s, ar));

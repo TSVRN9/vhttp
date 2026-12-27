@@ -1249,7 +1249,7 @@ pub fn sites(x: &Site, y: &Site) -> Result<Site, &'static str> {
     let cans = j.halved([&x.cans, &y.cans]);
     let cans = j.cans([&cans[0], &cans[1]]);
     if std::env::var("SHOW").is_ok() { eprintln!("  SITE {} {:x}: vars {} {} -> {}, facts {} {} -> {}, cans {} {} -> {}, slots {} {} -> {}, kept {}, log {}", x.f, x.m.pc, x.nv, y.nv, j.ps.len(), x.facts.len(), y.facts.len(), facts.len(), x.cans.len(), y.cans.len(), cans.len(), x.m.stk.len(), y.m.stk.len(), m.stk.len(), kept.len(), m.log.len()); }
-    Ok(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, bare, cans, a: j.out })
+    Ok(super::slim::site(Site { f: x.f, to: x.to, facts, m, st, nv: j.ps.len(), area, dest, next: x.next, kept, bare, cans, a: j.out }))
 }
 
 /// Two cuts at one place, with a place of MIR on the terms of each.
@@ -1293,6 +1293,7 @@ fn one_of(x: &Stop, y: &Stop, d: Option<[&SPl; 2]>) -> Result<(Stop, Option<SPl>
     let byte = |a: &Arena, t: usize| matches!(a.ns[t], Node::Low(..));
     // of the low bytes of something it counts more: a height that the machine computes later
     let lost: usize = j.ps.iter().map(|(o, n)| if byte(&j.a[0], *o) || byte(&j.a[1], *n) { 1000 } else if made(&j.a[0], *o) && made(&j.a[1], *n) { 1 } else { 0 }).sum();
+    let (c, d) = super::slim::stop(c, d);
     Ok((c, d, lost + FLAG * two))
 }
 
@@ -1326,6 +1327,10 @@ pub fn missed(c: &Stop, a: &Arena, fs: &Vec<Fact>, m: &MS, st: &SSt, cans: &Vec<
         if std::env::var("MERGE").is_ok() { for k in 0..16 { if !term_same(&c.a, c.m.g[k], &ids, Ghost::assume_new(), &mut a, &fs, m.g[k]) {
             let y = x86::ef_join::build(&c.a, c.m.g[k], &ids, &mut a, 40);
             eprintln!("  REG {k}: {} is not {}; it is {}", show(&c.a, c.m.g[k], 9), y.map_or("nothing".into(), |y| show(&a, y, 9)), show(&a, m.g[k], 9));
+        } }
+        for k in &c.m.stk { if slot_same_x(&c.a, &ids, Ghost::assume_new(), &mut a, &fs, k, &m.stk).is_none() {
+            let y = x86::ef_join::build(&c.a, k.t, &ids, &mut a, 40);
+            eprintln!("  SLOT {:x} {}: {} is {}, not {}", k.off, k.n, show(&c.a, k.t, 9), y.map_or("nothing".into(), |y| show(&a, y, 9)), m.stk.iter().filter(|s| s.off <= k.off && k.off < s.off + 8 || s.off == k.off).map(|s| format!("{:x} {} {}", s.off, s.n, show(&a, s.t, 9))).collect::<Vec<_>>().join(", "));
         } } }
         return Some("the machine");
     }

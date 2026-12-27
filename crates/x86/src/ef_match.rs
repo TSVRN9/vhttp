@@ -243,8 +243,10 @@ fn objs(cs: &Arena, c: &Vec<Ob>, a: &mut Arena, k: &Vec<Ob>, t: &mut Mt, turns: 
     }
 }
 
-/// The registers, all or those that a callee preserves, and the slots.
-fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
+fn is_var(a: &Arena, t: usize) -> bool { t < a.ns.len() && matches!(a.ns[t], Node::Var(_)) }
+
+/// The registers, all or those that a callee preserves, and the slots. `plain`: only what is a variable as it stands.
+fn mach_by(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, plain: bool, t: &mut Mt)
     requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
     ensures went_on(*old(a), *final(a), *final(t)),
 {
@@ -255,7 +257,7 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
         invariant went_on(a0, *a, *t),
         decreases 16 - r,
     {
-        if (all || r == 3 || r == 5 || r >= 12) && m.g[r] < a.ns.len() {
+        if (all || r == 3 || r == 5 || r >= 12) && m.g[r] < a.ns.len() && (!plain || is_var(cs, c.g[r])) {
             let ghost a1 = *a;
             term(cs, c.g[r], a, m.g[r], t, 16);
             proof { lemma_ext_trans(a0, a1, *a); }
@@ -272,7 +274,7 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
             invariant went_on(a0, *a, *t), i < c.stk@.len(),
             decreases m.stk.len() - j,
         {
-            if c.stk[i].off == m.stk[j].off && c.stk[i].n == m.stk[j].n && m.stk[j].t < a.ns.len() {
+            if c.stk[i].off == m.stk[j].off && c.stk[i].n == m.stk[j].n && m.stk[j].t < a.ns.len() && (!plain || is_var(cs, c.stk[i].t)) {
                 let ghost a1 = *a;
                 term(cs, c.stk[i].t, a, m.stk[j].t, t, 16);
                 proof { lemma_ext_trans(a0, a1, *a); }
@@ -281,6 +283,18 @@ fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
         }
         i += 1;
     }
+}
+
+/// What has a name of its own first: where a sum is met before, the variable would be solved for, and be a term that only the facts know to be the same.
+fn mach(cs: &Arena, c: &MS, a: &mut Arena, m: &MS, all: bool, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    mach_by(cs, c, a, m, all, true, t);
+    let ghost a1 = *a;
+    mach_by(cs, c, a, m, all, false, t);
+    proof { lemma_ext_trans(a0, a1, *a); }
 }
 
 /// The slots `ks`, which the machine has in its log: `down` below what variable `v` is, or up from it. Beside each is the last write of its bytes.
