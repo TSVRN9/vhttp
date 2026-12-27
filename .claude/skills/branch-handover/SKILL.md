@@ -70,3 +70,6 @@ half of its sentence, a secret copied by a move or a realloc, and a contract cha
 - A signature that one side changed and the other side calls merges clean and does not compile (`stash_ix` in shell's idled.rs). `quick.sh CRATE` says so within its first minutes: start it straight after the merge.
 - Run the cheap gates (textgate, proof-callers, rfc-quantity, connview) every day, not at the end: this branch carried four red ones for days, each from a small edit. A clause of `conn_step` or a bridge file goes in through
   tools/sc_conn_view.py, never by hand in the generated file. A spec fn that an `allowed_*` reads needs a name no other spec fn has, or rfc-quantity refuses the reading.
+- `scripts/gate-demos.sh` stops at its ct-binary section on a machine whose objdump prints another version line, and the ct-structure and taint demos after it never run. Cut that section from the script in a throwaway worktree
+  (a copy beside it turns the gates-wired demo red), and say that it did not run.
+- A line added above a closure in `crates/os/src/lib.rs` moves a pin of tools/ct-driver/expected-asks.txt, which names the closure by line.
