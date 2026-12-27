@@ -329,7 +329,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
         queue_told(a, r.at(i)),
         detects(r.at(i), r.steps[i].act).len() > 0,
         pumps(r.at(i), r.steps[i].act).len() == 0,
-        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m])),
+        ys == Seq::new(detects(r.at(i), r.steps[i].act).len(), |m: int| verdict(detects(r.at(i), r.steps[i].act)[m], r.at(i).v.rtt)),
     ensures
         queue_told(a + ys, r.at(i + 1)),
 {
@@ -359,7 +359,7 @@ proof fn lemma_told_detect(a: Seq<Act>, r: LdRun, i: int, ys: Seq<Act>)
             assert(told_as(a, w[n]));
         } else {
             let e = n - w.len();
-            assert(d[e] == f && ys[e] == verdict(f));
+            assert(d[e] == f && ys[e] == verdict(f, s.v.rtt));
             assert(!decided(a, k, pn));
             if f.lost && is_acked(ys, k, pn) {
                 let g = choose|g: int| 0 <= g < ys.len() && ((#[trigger] ys[g]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);

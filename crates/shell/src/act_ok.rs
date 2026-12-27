@@ -363,7 +363,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
 
 /// The numbers of the packets sent after the acts `a` lie past those of their space sent before.
 #[verifier::spinoff_prover]
-proof fn lemma_pkts_prefix(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_pkts_prefix(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
     ensures
@@ -1250,7 +1250,7 @@ proof fn lemma_is_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         0 < n < l.acts.len(),
         !(l.acts[n - 1] is Gone),
-        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
         l.acts[n] is Lost,
     ensures
         act_ok(h, cfg, l, l.acts.take(n), l.acts[n]),
@@ -1266,7 +1266,7 @@ proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         stays(h, l) ==> ruled(h, cfg, l, n),
         l.acts[n] is Lost,
     ensures
-        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn),
+        lost_ok(h, cfg, l, l.acts.take(n), l.acts[n]->Lost_k, l.acts[n]->Lost_pn, l.acts[n]->Lost_est),
 {
     reveal(ruled);
     reveal(verdict_left);

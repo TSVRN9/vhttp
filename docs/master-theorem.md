@@ -394,6 +394,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-176 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |
 | MM-177 a client that moved twice, under another ID of ours each time, left the server no ID at the third address | `same_id`: a chain of addresses (RFC 9000 §9.5) |
 | MM-178 nothing could go, a close neither, where the Handshake key had sealed all it may and TLS refused a message after the handshake was complete; and before an acknowledgment one packet fewer than `packet_allowed` lets go | `spent`: `space_done`, `untold` (RFC 9001 §4.9.2, RFC 9000 §17.1, A.2) |
+| MM-179 losses were judged for persistent congestion by the round trip held when the controller took them, not when they were declared lost | `Act::Lost` carries the round trip, `lost_ok` checks it (`est_lost`), `persistent_loss` goes by it (`est_of`; RFC 9002 B.8) |
 | MM-151 bytes past the end of a stream that HTTP/3 had read to its end were owed a reading for ever | `Duty::Read`: `!h3_read(a, id).1` (RFC 9000 §4.5) |
 | MM-164 a request stream we reset was over while the reset was on its way, or while its response waited behind others | `stream_over`: the reset is acknowledged, and nothing of ours waits to be sent (RFC 9000 §3.1) |
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |

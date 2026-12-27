@@ -120,10 +120,9 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
         assert(r.path == z);
         if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, s.clock) };
-            assert(t.v == pc_apply(done, x.records, x.floor, mad));
+            assert(t.v == pc_apply(done, x.records, x.floor, x.est, mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), pc_duration(done.rtt[z], mad));
-            assert(pc_duration(done.rtt[z], mad) == pc_duration(t.v.rtt[z], mad));
+            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, mad));
         }
     }
 }

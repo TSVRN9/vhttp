@@ -759,7 +759,7 @@ proof fn lemma_lost_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         fated(h, cfg, l, a, x) is None,
         unprobed(h, cfg, l, a, PacketKind::OneRtt) && !discarded(h, cfg, l, a, PacketKind::OneRtt),
     ensures
-        act_fine(h, cfg, l, a, Act::Lost { k, pn }),
+        act_fine(h, cfg, l, a, Act::Lost { k, pn, est: rtt(h, cfg, l, a, x.to) }),
 {
     reveal(act_fine);
 }

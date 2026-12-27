@@ -16,6 +16,8 @@ use quic::api::recovery::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::*;
@@ -181,7 +183,7 @@ pub proof fn lemma_loss_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
             loss_delay_spec(rtt(h, cfg, l, a, current_path(h, cfg, l, a))),
         ),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
 }
 
@@ -190,7 +192,7 @@ pub proof fn lemma_loss_of_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         is_acked(a, k, pn),
     ensures
-        !act_ok(h, cfg, l, a, Act::Lost { k, pn }),
+        forall|est: SpecPathRtt| !#[trigger] act_ok(h, cfg, l, a, Act::Lost { k, pn, est }),
 {
     lemma_find_names(pkts(h, a), k, pn);
 }

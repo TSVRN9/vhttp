@@ -86,6 +86,8 @@ pub struct SpecRecBatch {
     pub next: nat,
     /// When the batch was made, the latest receipt of an acknowledgment in another space (`pc_floor`).
     pub floor: u64,
+    /// The estimates when the batch was made: persistent congestion is judged by them (RFC 9002 B.8, `est_dur`).
+    pub est: Map<PathId, SpecPathRtt>,
 }
 
 /// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them, with the counters D9, D11 and D18 name

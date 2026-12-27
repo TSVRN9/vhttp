@@ -57,6 +57,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
+#[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
@@ -106,8 +108,9 @@ pub enum Act {
     Reply { id: u64 },
     /// Packet `pn` of `k` is found acknowledged by the packet just opened.
     Acked { k: PacketKind, pn: u64 },
-    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1).
-    Lost { k: PacketKind, pn: u64 },
+    /// Packet `pn` of `k` is declared lost (RFC 9002 §6.1), by the round trip `est` of its path. Persistent congestion is judged by it, however
+    /// late the controller takes the packet (RFC 9002 B.8).
+    Lost { k: PacketKind, pn: u64, est: SpecPathRtt },
     /// The congestion controller takes packet `pn` of `k`, acknowledged or lost: it is no longer in flight. `grow`: the
     /// window may grow by it (RFC 9002 §7.8 forbids it when the window was not in use).
     Counted { k: PacketKind, pn: u64, grow: bool },
@@ -171,7 +174,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Reply { id } => owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id),
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
         Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
@@ -1047,7 +1050,7 @@ pub open spec fn room_kept(h: Seq<Ev>, l: Life) -> bool {
 pub open spec fn decides_new(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
     match x {
         Act::Acked { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn) && ack_got(h, a, k, pn),
-        Act::Lost { k, pn } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
+        Act::Lost { k, pn, .. } => (find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts) && !is_acked(a, k, pn) && !is_lost(a, k, pn),
         Act::Counted { k, pn, .. } => (is_acked(a, k, pn) || is_lost(a, k, pn)) && !is_counted(a, k, pn),
         _ => true,
     }
@@ -1109,7 +1112,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     match a[i] {
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
-        Act::Lost { k, pn } => lost_ok(h, cfg, l, b, k, pn),
+        Act::Lost { k, pn, est } => lost_ok(h, cfg, l, b, k, pn, est),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
         Act::Persist { to } => lasts_anew(h, cfg, l, b, to),

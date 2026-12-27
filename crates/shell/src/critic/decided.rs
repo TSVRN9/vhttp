@@ -78,7 +78,7 @@ proof fn lemma_act_decides(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x:
             lemma_find_is(pkts(h, a), k, pn);
             lemma_fated_named(h, cfg, l, a, find_pkt(pkts(h, a), k, pn)->0);
         },
-        Act::Lost { k, pn } => lemma_find_is(pkts(h, a), k, pn),
+        Act::Lost { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         Act::Counted { k, pn, .. } => lemma_find_is(pkts(h, a), k, pn),
         _ => {},
     }
@@ -328,8 +328,8 @@ pub proof fn lemma_decided_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     requires
         0 <= j < ls.len(),
         0 <= i < m < ls[j].acts.len(),
-        ls[j].acts[i] == (Act::Acked { k, pn }) || ls[j].acts[i] == (Act::Lost { k, pn }),
-        ls[j].acts[m] == (Act::Acked { k, pn }) || ls[j].acts[m] == (Act::Lost { k, pn }),
+        crate::decided::decides(ls[j].acts[i], k, pn),
+        crate::decided::decides(ls[j].acts[m], k, pn),
     ensures
         !recovery_proved(h, cfg, ls),
 {

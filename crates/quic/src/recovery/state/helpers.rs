@@ -226,8 +226,45 @@ pub(in crate::recovery::state) fn fold_all(
     }
 }
 
-/// §7.6.2's response on every slot whose fold found persistent congestion over the batch.
-pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, mad: u64, Tracked(b): Tracked<&mut Budget>)
+/// Each slot's `est_base` now.
+pub(in crate::recovery::state) fn bases_of(slots: &[PathSlot; 4], n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: [u64; 4])
+    requires
+        n <= MAX_PATHS,
+        old(b).n() >= 4,
+    ensures
+        forall|m: int| 0 <= m < 4 ==> #[trigger] r@[m] == if m < n { rtt_base(slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+        old(b).n() - final(b).n() <= 4,
+        final(b).asked() <= old(b).asked(),
+{
+    let mut r = [u64::MAX; 4];
+    let mut m: usize = 0;
+    while m < n
+        invariant
+            b.asked() <= old(b).asked(),
+            m <= n <= MAX_PATHS,
+            forall|a: int| 0 <= a < 4 ==> #[trigger] r@[a] == if a < m { rtt_base(slots@[a].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+            old(b).n() >= 4,
+            old(b).n() - b.n() <= m,
+        decreases n - m,
+    {
+        tick(Tracked(b), 1);
+        r[m] = slots[m].rtt.base(0, PacketKind::OneRtt);
+        m = m + 1;
+    }
+    r
+}
+
+/// `base_dur`.
+pub(in crate::recovery::state) fn dur_of(base: u64, mad: u64) -> (r: u64)
+    ensures
+        r == base_dur(base, mad),
+{
+    let b = base.saturating_add(mad);
+    b.saturating_add(b).saturating_add(b)
+}
+
+/// §7.6.2's response on every slot whose fold found persistent congestion over the batch, by the batch's `bases`.
+pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, bases: &[u64; 4], mad: u64, Tracked(b): Tracked<&mut Budget>)
     requires
         n <= MAX_PATHS,
         old(b).n() >= 4,
@@ -235,7 +272,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ma
         forall|m: int| 0 <= m < 4 ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
-            let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
+            let hit = m < n && o.run@.best > base_dur(bases@[m], mad);
             &&& x.id == o.id
             &&& x.run == o.run
             &&& x.bytes@ == o.bytes@
@@ -262,7 +299,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ma
             forall|a: int| 0 <= a < 4 ==> {
                 let o = old(slots)@[a];
                 let x = #[trigger] slots@[a];
-                let hit = a < m && o.run@.best > pc_duration(o.rtt@, mad);
+                let hit = a < m && o.run@.best > base_dur(bases@[a], mad);
                 &&& x.id == o.id
                 &&& x.run == o.run
                 &&& x.bytes@ == o.bytes@
@@ -284,7 +321,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; 4], n: usize, ma
     {
         tick(Tracked(b), 1);
         let mut x = slots[m];
-        if x.run.best() > x.rtt.pc_dur(mad) {
+        if x.run.best() > dur_of(bases[m], mad) {
             x.cc.persistent();
             x.rtt.min_to_latest();
         }

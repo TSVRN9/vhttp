@@ -75,10 +75,10 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     assert forall|i: int| 0 <= i < a.len() implies #[trigger] ruled_right(h, cfg, l, a, i) by {
         match a[i] {
             Act::Acked { k, pn } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, true));
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, None));
             },
-            Act::Lost { k, pn } => {
-                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, false));
+            Act::Lost { k, pn, est } => {
+                assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)));
             },
             Act::Counted { k, pn, .. } => {
                 assert(to_count(h, cfg, l, a.take(i), k, pn));
@@ -241,8 +241,8 @@ proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     reveal(all_verdicts);
     let g = f.push(y);
     assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
-        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, true),
-        Act::Lost { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, false),
+        Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, None),
+        Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, g.take(m), k, pn, Some(est)),
         Act::Counted { k, pn, .. } => to_count(h, cfg, l, g.take(m), k, pn),
         _ => true,
     } by {

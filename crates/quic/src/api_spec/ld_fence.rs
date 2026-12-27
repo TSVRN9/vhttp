@@ -291,8 +291,8 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.gen == a.v.space_gen[sp(k)],
-        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1),
+        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1) && c.est == a.v.rtt,
         _ => false,
     }
 }
@@ -477,13 +477,13 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
                 assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                     lemma_shed(a, k, ac, n, c);
                 }
-                lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0 });
+                lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, est: Map::empty() });
             },
             LdAct::Evicted { k: k2 } if k2 == k => {
                 assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                     lemma_shed(a, k, ac, 1, c);
                 }
-                lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0 });
+                lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0, est: Map::empty() });
             },
             LdAct::Sent { k: k2, r: p, .. } if k2 == k => {
                 lemma_joined(g, ac, a.mark[sp(k)], p);

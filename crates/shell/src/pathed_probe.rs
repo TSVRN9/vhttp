@@ -31,7 +31,7 @@ pub open spec fn alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq
 proof fn lemma_known_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     ensures
         forall|k: PacketKind, pn: u64| #[trigger] is_acked(a.push(x), k, pn) == (is_acked(a, k, pn) || (x matches Act::Acked { k: j, pn: n, .. } && j == k && n == pn)),
-        forall|k: PacketKind, pn: u64| #[trigger] is_lost(a.push(x), k, pn) == (is_lost(a, k, pn) || x == (Act::Lost { k, pn })),
+        forall|k: PacketKind, pn: u64| #[trigger] is_lost(a.push(x), k, pn) == (is_lost(a, k, pn) || (x matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)),
         discarded(h, cfg, l, a.push(x), PacketKind::Initial) == (discarded(h, cfg, l, a, PacketKind::Initial) || (x matches Act::Opened { p, .. } && p.kind is Handshake)),
 {
     let b = a.push(x);
@@ -44,9 +44,9 @@ proof fn lemma_known_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
             assert(b[i] == a[i]);
         }
     }
-    assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) == (is_lost(a, k, pn) || x == (Act::Lost { k, pn })) by {
+    assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) == (is_lost(a, k, pn) || (x matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)) by {
         if is_lost(a, k, pn) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: m } && k2 == k && m == pn);
+            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: m, .. } && k2 == k && m == pn);
             assert(b[i] == a[i]);
         }
     }

@@ -187,4 +187,5 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-broadcast-lemma-deleted.md`: a lemma without a caller was deleted, but two fns had it from a broadcast group; the whole crate had to run to say so.
 - `2026-12-26-reason-after-the-close.md`: that clause then took any error for a reason to close again, one that came after the client's close too; the error must now lie in front of the client's close, in its packet (C6).
 - `2026-12-26-marker-counted-as-a-row.md`: the carryover walk took a conflict marker of an old commit for a row that may not go; marker lines are no ids now (C21).
+- `2026-12-27-losses-judged-late.md`: whether lost packets show persistent congestion was decided when the controller took the last of them, by the round trip held then and not by the one held when they were declared lost (C12).
 - `2026-12-27-ids-and-numbers-refused.md`: three clauses refused a lawful server: an ID given under two numbers, a client that moves twice, a handshake message refused after the handshake was complete (C12).

@@ -107,7 +107,7 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, recs, next: Ghost(0) })) by {
+            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, bases: arbitrary(), est: Ghost(o.rtt), recs, next: Ghost(0) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
@@ -119,7 +119,11 @@ impl Recovery {
             PacketKind::OneRtt => (self.acked_at[0], self.acked_at[1]),
         };
         let floor = if a > c { a } else { c };
-        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, recs, next: Ghost(0) };
+        let bases = bases_of(&self.slots, self.n, Tracked(b));
+        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, bases, est: Ghost(old(self).v().rtt), recs, next: Ghost(0) };
+        proof {
+            Self::lemma_est_push(old(self), x);
+        }
         let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
@@ -131,6 +135,23 @@ impl Recovery {
         }
         proof {
             Self::lemma_push_done(old(self), self, x, k, lost, recs@);
+        }
+    }
+
+    /// A batch made now has the slots' bases.
+    proof fn lemma_est_push(old: &Recovery, x: Batch)
+        requires
+            old.parts_ok(),
+            x.est@ == old.v().rtt,
+            forall|m: int| 0 <= m < 4 ==> #[trigger] x.bases@[m] == if m < old.n { rtt_base(old.slots@[m].rtt@, 0, PacketKind::OneRtt) } else { u64::MAX },
+        ensures
+            est_ok(x, old.slots@, old.n as nat),
+    {
+        reveal(est_ok);
+        assert forall|m: int| 0 <= m < 4 implies #[trigger] x.bases@[m] == if m < old.n { est_base(x.est@, old.slots@[m].id) } else { u64::MAX } by {
+            if m < old.n {
+                old.lemma_slot(m);
+            }
         }
     }
 
@@ -155,6 +176,8 @@ impl Recovery {
             x.gen == old.space_gen[sp(k)],
             x.floor == pc_floor(old.v(), k),
             x.lost == lost,
+            x.est@ == old.v().rtt,
+            est_ok(x, old.slots@, old.n as nat),
             x.recs@ == recs,
             x.next@ == 0,
             new.fifo.wf(),
@@ -189,7 +212,7 @@ impl Recovery {
             rec_step_push(old.v(), new.v(), k, lost, recs),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k) };
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k), est: o.rtt };
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
@@ -225,6 +248,11 @@ impl Recovery {
                 assert(new.lost_n@[j] == old.lost_n@[j] + 1);
             } else {
                 assert(new.lost_n@[j] == old.lost_n@[j]);
+            }
+        }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            if j < old.len {
+                assert(new.at(j) == old.at(j));
             }
         }
         if old.len > 0 {
@@ -566,6 +594,13 @@ impl Recovery {
             lemma_lost_discard(old.backlog_v(), old.space_gen@, i, j as nat);
             vstd::array::lemma_array_index(new.lost_n, j);
             vstd::array::lemma_array_index(old.lost_n, j);
+        }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            assert(new.at(j) == old.at(j));
+            assert forall|m: int| 0 <= m < old.n implies (#[trigger] new.slots@[m]).id == old.slots@[m].id by {
+                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+            }
+            lemma_est_kept(old.at(j), old.slots@, new.slots@, n);
         }
         assert(new.prefix() == old.prefix());
         assert(new.front_floor() == old.front_floor() || new.prefix().len() == 0);

@@ -43,7 +43,21 @@ pub open spec fn is_acked(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
 }
 
 pub open spec fn is_lost(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn)
+    exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn)
+}
+
+/// The round trip by which the acts declared packet `pn` of `k` lost, if they did.
+pub open spec fn est_of(a: Seq<Act>, k: PacketKind, pn: u64) -> SpecPathRtt
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        rtt_init()
+    } else {
+        match a.last() {
+            Act::Lost { k: k2, pn: n, est } if k2 == k && n == pn && !is_lost(a.drop_last(), k, pn) => est,
+            _ => est_of(a.drop_last(), k, pn),
+        }
+    }
 }
 
 /// The congestion controller took packet `pn` of `k`.
@@ -412,6 +426,42 @@ pub open spec fn fated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt
     }
 }
 
+/// The round trip to `to` as the frame left it that decided `x`, of the first `n` of the packet that `o` opened after `q`.
+pub open spec fn rtt_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, x: Pkt, to: Addr) -> SpecPathRtt
+    decreases n,
+{
+    if n <= 0 || fate(h, cfg, l, q, o, n - 1, x) is None {
+        rtt_acked(h, cfg, l, q, o, n, to)
+    } else {
+        rtt_upto(h, cfg, l, q, o, n - 1, x, to)
+    }
+}
+
+/// ... of the last packet opened.
+pub open spec fn rtt_fated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, to: Addr) -> SpecPathRtt
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        rtt_init()
+    } else {
+        match a.last() {
+            Act::Opened { p, .. } => rtt_upto(h, cfg, l, a.drop_last(), a.last(), p.frames.len() as int, x, to),
+            _ => rtt_fated(h, cfg, l, a.drop_last(), x, to),
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# This is invoked when DetectAndRemoveLostPackets deems packets lost.
+/// The round trip to `to` by which `x` is lost after `a`: that of the frame which left it behind, or today's if none did.
+pub open spec fn est_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, to: Addr) -> SpecPathRtt {
+    if fated(h, cfg, l, a, x) is Some {
+        rtt_fated(h, cfg, l, a, x, to)
+    } else {
+        rtt(h, cfg, l, a, to)
+    }
+}
+
 /// Everything the last packet opened decided is done: what it acknowledged is `Acked`, what it left behind `Lost`.
 pub open spec fn settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|i: int| 0 <= i < pkts(h, a).len() && #[trigger] pkts(h, a)[i].counts && outstanding(h, cfg, l, a, pkts(h, a)[i]) ==> fated(
@@ -544,8 +594,8 @@ pub open spec fn lost_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: i
 //# MAY mark any packets still in flight as lost.
 /// Packet `pn` of `k` may be declared lost: the packet just opened left it behind, the time threshold has passed, or a probe
 /// timeout expired and its probe is not sent.
-pub open spec fn lost_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && {
+pub open spec fn lost_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, est: SpecPathRtt) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && est == est_lost(h, cfg, l, a, x, x.to) && {
         ||| fated(h, cfg, l, a, x) == Some(true)
         ||| fated(h, cfg, l, a, x) is None && overtaken(
             x,
@@ -591,7 +641,8 @@ pub open spec fn can_probe(ps: Seq<SpecOutPacket>) -> bool {
 //# *  across all packet number spaces, none of the packets sent between
 //# the send times of these two packets are acknowledged;
 /// Packets `i` and `j`, ack-eliciting packets to `to` sent after the first RTT sample, are lost with none between them
-/// acknowledged, and lie further apart than the persistent congestion duration (RFC 9002 §7.6.1). Path probes do not count.
+/// acknowledged, and lie further apart than the persistent congestion duration (RFC 9002 §7.6.1), by the round trip held when they were
+/// declared lost (B.8). Path probes do not count.
 pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     let xs = pkts(h, a);
     let r = rtt(h, cfg, l, a, to);
@@ -601,7 +652,7 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& is_lost(a, xs[i].k, xs[i].pn) && is_lost(a, xs[j].k, xs[j].pn)
     &&& forall|m: int| i <= m <= j ==> !is_acked(a, (#[trigger] xs[m]).k, xs[m].pn)
     &&& r.first_sample_time matches Some(t) && t < xs[i].time
-    &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, a).1))
+    &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(est_of(a, xs[j].k, xs[j].pn), their_mad(tls(h, cfg, l, a).1))
 }
 
 /// Two packets show persistent congestion on the path to `to` after the acts `a`, and none was counted for the two yet.
@@ -647,8 +698,8 @@ pub open spec fn persistent_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<
 
 /// Packets `x` and `y` were declared lost with nothing between but other losses.
 pub open spec fn lost_together(a: Seq<Act>, x: Pkt, y: Pkt) -> bool {
-    exists|m: int, n: int| 0 <= m < a.len() && 0 <= n < a.len() && #[trigger] a[m] == (Act::Lost { k: x.k, pn: x.pn }) && #[trigger] a[n] == (
-    Act::Lost { k: y.k, pn: y.pn }) && forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
+    exists|m: int, n: int| 0 <= m < a.len() && 0 <= n < a.len() && (#[trigger] a[m] matches Act::Lost { k, pn, .. } && k == x.k && pn == x.pn) && (
+    #[trigger] a[n] matches Act::Lost { k, pn, .. } && k == y.k && pn == y.pn) && forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
 }
 
 /// Persistent congestion on the path to `to` was counted since packets `i` and `j` were both declared lost.

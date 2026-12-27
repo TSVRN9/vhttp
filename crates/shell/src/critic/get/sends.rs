@@ -113,7 +113,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         let b = a.take(n);
         let x = pkts(h, b)[i];
         assert(is_lost(b, x.k, x.pn));
-        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn } && k == x.k && pn == x.pn);
+        let m = choose|m: int| 0 <= m < b.len() && ((#[trigger] b[m]) matches Act::Lost { k, pn, .. } && k == x.k && pn == x.pn);
         assert(a[m] is Lost);
     }
 }

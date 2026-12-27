@@ -11,6 +11,8 @@ use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::ctrl_preamble;
+#[allow(unused_imports)]
+use quic::api_spec::conn_api::SpecPathRtt;
 #[cfg(verus_keep_ghost)]
 use quic::ack::SpecAck;
 #[allow(unused_imports)]
@@ -87,6 +89,8 @@ pub struct Run {
     /// The response is lost: its probe timeout expires, and it goes again in the datagram `w4` (RFC 9002 §6.2.4). `idle` goes before.
     pub lost: bool,
     pub w4: Seq<u8>,
+    /// The round trip by which it is declared lost: the one its first 17 acts leave, which any run can be given (`calm::good_run`).
+    pub est: SpecPathRtt,
 }
 
 /// The turn that ends with a Retry (RFC 9000 §8.1.2): its time and pool, the client's first Initial, and whether the socket took the Retry.
@@ -412,7 +416,7 @@ pub open spec fn act(r: Run, i: int) -> Act {
         if i == 16 {
             Act::Pto { k: PacketKind::OneRtt }
         } else if i == 17 {
-            Act::Lost { k: PacketKind::OneRtt, pn: 1 }
+            Act::Lost { k: PacketKind::OneRtt, pn: 1, est: r.est }
         } else if i == 18 {
             Act::Counted { k: PacketKind::OneRtt, pn: 1, grow: false }
         } else {

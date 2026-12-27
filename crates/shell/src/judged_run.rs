@@ -902,7 +902,7 @@ proof fn lemma_decided_is(h: Seq<Ev>, l: Life)
         }
         match l.acts[i] {
             Act::Acked { k, pn } => lemma_flew_found(h, l, i, k, pn),
-            Act::Lost { k, pn } => lemma_flew_found(h, l, i, k, pn),
+            Act::Lost { k, pn, .. } => lemma_flew_found(h, l, i, k, pn),
             _ => {},
         }
     }

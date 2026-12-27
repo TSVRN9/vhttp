@@ -28,6 +28,7 @@ pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> b
     &&& sp(k) == b.space
     &&& b.records.len() <= r.at(u).fl[sp(k)].len()
     &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
+    &&& b.est == r.at(u).v.rtt
     &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
 }
 
@@ -94,7 +95,7 @@ proof fn lemma_not_both(r: LdRun, n: int, k: PacketKind, u: int, y: int)
 }
 
 /// Two packets of the batch that step `u` lost, `y` and `z` of those in flight in `k`: persistent congestion on path `q`, as judged by step `v`
-/// with the estimate `rt` and the duration `dur`.
+/// with the first sample of `rt` and the duration `dur`.
 pub open spec fn persists(r: LdRun, v: int, q: PathId, rt: SpecPathRtt, dur: u64, u: int, k: PacketKind, y: int, z: int) -> bool {
     let (a, b) = (r.at(u).fl[sp(k)][y], r.at(u).fl[sp(k)][z]);
     &&& 0 <= u < v && y < z
@@ -151,7 +152,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         floored(r, v),
         ordered(r.at(v)),
     ensures
-        persists(r, v, q, w.rtt[q], pc_duration(w.rtt[q], r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+        persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
         // the two are of the batch whose last packet the step takes
         r.at(v).v.backlog[0].space == sp(o.1),
         o.3 < r.at(v).v.backlog[0].records.len(),
@@ -161,7 +162,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
     let s = r.at(v);
     let b = s.v.backlog[0];
     let mad = r.steps[v].act->Pump_mad;
-    let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), pc_duration(w.rtt[q], mad));
+    let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, mad));
     let c = w.cc[q];
     let (y, z) = choose|y: int, z: int|
         0 <= y < z < b.records.len() && pc_eligible(#[trigger] b.records[y], q, c, rt) && pc_eligible(#[trigger] b.records[z], q, c, rt)

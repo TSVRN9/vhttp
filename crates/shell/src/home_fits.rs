@@ -498,7 +498,7 @@ proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         let (k, pn) = (pkts(h, a)[j].k, pkts(h, a)[j].pn);
         if uncounted(h, cfg, l, a, pkts(h, a)[j]) {
             assert(discarded(h, cfg, l, a, k) == given_up(s, k));
-            let y = choose|y: int| 0 <= y < a.len() && ((#[trigger] a[y]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+            let y = choose|y: int| 0 <= y < a.len() && ((#[trigger] a[y]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn);
             assert(decided(a, k, pn));
             assert(in_queue(s, k, pn)) by {
                 reveal(agrees);
