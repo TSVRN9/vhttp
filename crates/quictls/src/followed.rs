@@ -369,6 +369,9 @@ proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: Spec
         stood(old.h3s.conn, v2.h3s.conn),
 {
     hide(qs_ensures_settle);
+    // `backlog_step` keeps whether the client uses a zero-length CID, said of the view's accessor.
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(old.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(v1.h3s.conn);
     if v2 != v1 {
         reveal(pump_feed);
     }
