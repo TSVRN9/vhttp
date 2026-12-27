@@ -232,4 +232,14 @@ pub proof fn lemma_silence_without_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     }
 }
 
+/// `critic::lemma_open_findings` for a client that is silent (row audit-silent-client).
+pub proof fn lemma_silent_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64) {
+    let b = three_ptos(h, cfg, l, a) / 3;
+    let q = pow2(pto_count(h, cfg, l, a));
+    if hs_complete(h, cfg, l, a) && three_ptos(h, cfg, l, a) == 3 * b && b >= 1000 && time_of(h, a) == last_active(h, a) + b * (q - 1) && u
+        == time_of(h, a) + b * q && time_of(h, a) < u64::MAX {
+        lemma_silence_without_end(h, cfg, l, a, b, u);
+    }
+}
+
 } // verus!

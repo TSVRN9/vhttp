@@ -162,7 +162,8 @@ pub proof fn lemma_kept_too_long_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
-//# a server MUST discard Initial keys when it first
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
 //# successfully processes a Handshake packet.
 /// MM-195 (fixed): an Initial packet processed behind a Handshake packet of the same datagram: the keys were asked for as of the datagram's start.
 /// So an attacker, who can make Initial packets, had a word still after the client's Handshake packet.

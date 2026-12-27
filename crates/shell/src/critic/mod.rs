@@ -165,7 +165,7 @@ pub proof fn lemma_open_findings(
     if packets_for(h, w.0, turn_end(h, w.1)) > quic::api_spec::p4d::integ_limit() + packets_opened(w.1) && !must_close(h, cfg, w.0, w.1) {
         debt::lemma_forgeries_without_end(h, cfg, w.0, w.1, Some(now), y.6);
     }
-    lemma_silent_finding(h, cfg, w.0, w.1, now);
+    slept::lemma_silent_finding(h, cfg, w.0, w.1, now);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
@@ -213,16 +213,6 @@ pub proof fn lemma_open_findings(
     cost::lemma_turn_bound_is_a_constant();
     if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
         cost::lemma_quadratic_turn_fits(d.len(), g.len(), v.size);
-    }
-}
-
-/// `lemma_open_findings` for a client that is silent (row audit-silent-client).
-proof fn lemma_silent_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u: u64) {
-    let b = three_ptos(h, cfg, l, a) / 3;
-    let q = vstd::arithmetic::power2::pow2(pto_count(h, cfg, l, a));
-    if hs_complete(h, cfg, l, a) && three_ptos(h, cfg, l, a) == 3 * b && b >= 1000 && time_of(h, a) == last_active(h, a) + b * (q - 1) && u
-        == time_of(h, a) + b * q && time_of(h, a) < u64::MAX {
-        slept::lemma_silence_without_end(h, cfg, l, a, b, u);
     }
 }
 
