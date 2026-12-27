@@ -164,6 +164,67 @@ proof fn lemma_queued_at_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     reveal(echoes_named);
 }
 
+/// What the waiting slot's poll left, of the server's run.
+#[verifier::spinoff_prover]
+proof fn lemma_echo_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        ({
+            let q = run[k].slots[c].q;
+            &&& q.h3s.conn.v_paths_out()
+            &&& q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v)
+            &&& !quic::api::recovery::rec_has_backlog(q.h3s.conn.ld.now_state().v)
+            &&& crate::dropped::slot_sound(q)
+            &&& crate::slot_paths::slot_on_paths(run[k].slots[c])
+        }),
+{
+    hide(server_ok_run);
+    let q = run[k].slots[c].q;
+    crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
+    crate::resting::lemma_queue_empty(h, cfg, run, units, k, c, until);
+    lemma_waited(h, cfg, run, units, k);
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    assert(q.h3s.conn.v_paths_out()) by {
+        reveal(crate::settled::clocked_ok);
+        reveal(crate::settled::owes_none);
+        assert(crate::settled::owes_none(q));
+    }
+}
+
+/// A client that stayed at one address: its challenges came from there, and it has no other path.
+#[verifier::spinoff_prover]
+proof fn lemma_echo_path(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, n: int, y: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        owes_echo(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], n, y),
+    ensures
+        ev_peer(h[whole_of(run, units, k)[led_of(run, units, k).0.who[c]][n]->Opened_at]) == x,
+        one_addr(run[k].slots[c].addrs, 0, x),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a, s) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c]);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    assert(one_addr(s.addrs, 0, x) && homebody(h, a, x)) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
+    assert(home_act(h, a[n], x)) by {
+        reveal(homebody);
+    }
+}
+
 /// Duty::Echo at a wait.
 #[verifier::spinoff_prover]
 pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
@@ -179,40 +240,92 @@ pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         echoes_quiet(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
     hide(server_ok_run);
-    let (w, g, s) = (led_of(run, units, k).0, run[k].hist, run[k].slots[c]);
-    let j = w.who[c];
-    let (l, a, q, r) = (ls[j], whole_of(run, units, k)[j], s.q, s.q.h3s.conn.ld);
+    let (g, j) = (run[k].hist, led_of(run, units, k).0.who[c]);
+    let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     reveal(echoes_quiet);
     if hs_complete(g, cfg, l, a) && !spent(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS {
         assert forall|n: int, y: Seq<u8>| #[trigger] owes_echo(g, a, n, y) implies !may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) by {
             if may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])) {
-                let (r2, u2) = cut(run, units, k);
-                crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
-                crate::resting::lemma_queue_empty(h, cfg, run, units, k, c, until);
-                lemma_waited(h, cfg, run, units, k);
-                lemma_read_state(h, cfg, run, units, k, c, until);
-                assert(q.h3s.conn.v_paths_out()) by {
-                    reveal(crate::settled::clocked_ok);
-                    reveal(crate::settled::owes_none);
-                    assert(crate::settled::owes_none(q));
-                }
-                lemma_seen_all(g, cfg, ls, r2, u2, k, c, x);
-                assert(current_path(g, cfg, l, a) == x && one_addr(s.addrs, 0, x) && homebody(g, a, x)) by {
-                    reveal(seen_all);
-                    reveal(stands);
-                }
-                assert(ev_peer(g[a[n]->Opened_at]) == x) by {
-                    reveal(homebody);
-                    assert(home_act(g, a[n], x));
-                }
-                lemma_queued_at_wait(h, cfg, run, units, k, c, x, n, y);
-                lemma_echoes_gone_at(g, cfg, ls, r2, u2, k, c, x);
-                let p = choose|p: quic::datagram::PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x && to_echo(q.h3s.conn, p, y);
-                assert(p == 0);
-                assert(false);
+                lemma_echo_owed_not(h, cfg, run, units, ls, k, c, x, until, n, y);
             }
         }
     }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>, n: int, y: Seq<u8>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (g, a) = (run[k].hist, whole_of(run, units, k)[j]);
+            &&& hs_complete(g, cfg, ls[j], a)
+            &&& tracked(g, cfg, ls[j], a) < MAX_RECORDS
+            &&& owes_echo(g, a, n, y)
+            &&& may_reach(g, cfg, ls[j], a, ev_peer(g[a[n]->Opened_at]))
+        }),
+    ensures
+        false,
+{
+    hide(server_ok_run);
+    let (g, s) = (run[k].hist, run[k].slots[c]);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a) = (ls[j], whole_of(run, units, k)[j]);
+    let (r2, u2) = cut(run, units, k);
+    crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
+    lemma_echo_path(g, cfg, ls, r2, u2, k, c, x, n, y);
+    assert(room_on(g, cfg, l, a, x));
+    lemma_echo_wait(h, cfg, run, units, k, c, x, until);
+    lemma_queued_at_wait(h, cfg, run, units, k, c, x, n, y);
+    lemma_echoes_gone_at(g, cfg, ls, r2, u2, k, c, x);
+    let p = choose|p: quic::datagram::PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x && to_echo(s.q.h3s.conn, p, y);
+    assert(p == 0);
+}
+
+/// What room the acts leave is room loss recovery has, and a record.
+#[verifier::spinoff_prover]
+proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        !quic::api::recovery::rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            &&& room_on(h, cfg, ls[j], a, x)
+            &&& tracked(h, cfg, ls[j], a) < MAX_RECORDS
+        }),
+    ensures
+        ({
+            let v = run[k].slots[c].q.h3s.conn.ld.now_state().v;
+            &&& v.space_count[0] + v.space_count[1] + v.space_count[2] < MAX_RECORDS
+            &&& v.cc[0].bytes_in_flight + quic::datagram::MAX_DATAGRAM <= v.cc[0].cwnd
+            &&& v.burst_sent + quic::datagram::MAX_DATAGRAM <= quic::api::recovery::BURST
+        }),
+{
+    hide(server_ok_run);
+    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
+    let j = w.who[c];
+    let (l, a, r) = (ls[j], fs[j], s.q.h3s.conn.ld);
+    lemma_view_weighs(h, cfg, ls, run, units, k, c, x);
+    lemma_met_upto(h, cfg, ls, run, units, k, j, x);
+    assert(r.now_state().v.burst_sent <= burst_most(h, a)) by {
+        reveal(view_met);
+        reveal(slot_met);
+        reveal(crate::home_full::stands_met);
+    }
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    crate::home_fits::lemma_tracked(h, cfg, l, a, r, s.addrs, x);
 }
 
 /// The queue of the client's one path is empty, where a full datagram may go there.
@@ -241,21 +354,11 @@ proof fn lemma_echoes_gone_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         run[k].slots[c].q.h3s.conn.paths.paths.path(0).responses.len() == 0,
 {
     hide(server_ok_run);
-    let (w, fs, s) = (led_of(run, units, k).0, whole_of(run, units, k), run[k].slots[c]);
-    let j = w.who[c];
-    let (l, a, q, r) = (ls[j], fs[j], s.q, s.q.h3s.conn.ld);
+    let q = run[k].slots[c].q;
     crate::home_road::lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     crate::home_road::lemma_view_road(h, cfg, ls, run, units, k, c, x);
     crate::home_road::lemma_slot_inv(q);
-    lemma_view_weighs(h, cfg, ls, run, units, k, c, x);
-    lemma_met_upto(h, cfg, ls, run, units, k, j, x);
-    assert(r.now_state().v.burst_sent <= burst_most(h, a)) by {
-        reveal(view_met);
-        reveal(slot_met);
-        reveal(crate::home_full::stands_met);
-    }
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    crate::home_fits::lemma_tracked(h, cfg, l, a, r, s.addrs, x);
+    lemma_echo_room(h, cfg, ls, run, units, k, c, x);
     lemma_slot_zero();
     quic::api_spec::road::lemma_echoes_gone(q.h3s.conn);
 }
