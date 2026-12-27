@@ -359,6 +359,7 @@ pub mod tv_step_opnd;
 pub mod tv_step_rg;
 pub mod tv_step_ro;
 pub mod tv_step_tab;
+pub mod tv_step_cmov;
 pub mod tv_step_rmw;
 pub mod tv_step_rot;
 pub mod tv_step_sh;

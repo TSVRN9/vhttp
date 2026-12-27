@@ -30,7 +30,7 @@ fn told(a: &Arena, fs: &Vec<Fact>) -> BTreeMap<usize, usize> {
     fs.iter().filter_map(of).filter(|(x, y)| x != y && matches!((a.ns[*x], a.ns[*y]), (Node::Var(_), Node::Var(_)))).map(|(x, y)| (x.max(y), x.min(y))).collect()
 }
 
-struct At<'a> { a: &'a Arena, fs: &'a Vec<Fact>, one: &'a BTreeMap<usize, usize>, seed: u64, v: BTreeMap<usize, u64> }
+struct At<'a> { a: &'a Arena, fs: &'a Vec<Fact>, one: &'a BTreeMap<usize, usize>, seed: u64, v: BTreeMap<usize, u64>, bound: bool }
 
 impl At<'_> {
     fn val(&mut self, t: usize) -> u64 {
@@ -41,17 +41,33 @@ impl At<'_> {
             Node::Bin(op, x, y) => { let (x, y) = (self.val(x), self.val(y)); op_x(op, x, y) }
             Node::Low(n, x) => cut(n, self.val(x)),
             // byte by byte: a word and its bytes are told apart by no other
-            Node::Load(n, x) => { let p = self.val(x); (0..n as u64).fold(0, |z, j| z | (spread(p.wrapping_add(j) ^ self.seed) & 0xff) << (8 * j)) }
+            Node::Load(n, x) => {
+                let p = self.val(x);
+                let z = (0..n as u64).fold(0, |z, j| z | (spread(p.wrapping_add(j) ^ self.seed) & 0xff) << (8 * j));
+                // (`bound`: within what the facts say of it, though its bytes read by themselves are not then)
+                let (lo, hi) = if self.bound { range(self.a, self.fs, t) } else { (0, u64::MAX) };
+                if lo <= z && z <= hi { z } else { lo + z % (hi - lo + 1) }
+            }
             _ => {
                 let (lo, hi) = range(self.a, self.fs, t);
                 let r = spread(t as u64 ^ self.seed);
-                let z = match self.seed % 4 { 0 => lo, 1 => hi, _ => if hi - lo == u64::MAX { r } else { lo + r % (hi - lo + 1) } };
-                // what is known of its low bytes alone: of a truth value, say, that a call has given in a wider register
-                let low = self.fs.iter().find_map(|f| if let Node::Bin(Op::Eq | Op::Lt, l, _) = self.a.ns[f.t] { if let Node::Low(n, x) = self.a.ns[l] { (x == t).then_some((n, l)) } else { None } } else { None });
-                match low {
-                    Some((n, l)) => { let ((p, q), y) = (range(self.a, self.fs, l), cut(n, z)); if p <= y && y <= q { z } else { z - y + if q == p { p } else { p + r % (q - p + 1) } } }
-                    None => z,
+                let mut z = match self.seed % 4 { 0 => lo, 1 => hi, _ => if hi - lo == u64::MAX { r } else { lo + r % (hi - lo + 1) } };
+                // what is known of some of its bytes alone: of a truth value, say, that a call has given in a wider register, or of several there, a byte each
+                let mut of: Vec<(u8, u64, usize)> = vec![];
+                for f in self.fs {
+                    let Node::Bin(Op::Eq | Op::Lt, l, _) = self.a.ns[f.t] else { continue };
+                    let Node::Low(n, x) = self.a.ns[l] else { continue };
+                    let (y, k) = match self.a.ns[x] { Node::Bin(Op::Shr, y, k) => match self.a.ns[k] { Node::Const(k) if k < 64 => (y, k), _ => continue }, _ => (x, 0) };
+                    let y = match self.a.ns[y] { Node::Low(m, w) if n as u64 * 8 + k <= m as u64 * 8 => w, _ => y };
+                    if y == t && !of.iter().any(|x| x.2 == l) { of.push((n, k, l)); }
                 }
+                for (n, k, l) in of {
+                    let ((p, q), y) = (range(self.a, self.fs, l), cut(n, z >> k));
+                    if p <= y && y <= q { continue; }
+                    let to = if q == p { p } else { p + spread(r ^ k) % (q - p + 1) };
+                    z = z - (y << k) + (to << k);
+                }
+                z
             }
         };
         self.v.insert(t, z);
@@ -66,7 +82,7 @@ fn first<R>(a: &Arena, fs: &Vec<Fact>, ts: &[usize], mut f: impl FnMut(&mut At) 
     let mut near: Option<Vec<&Fact>> = None;
     let one = told(a, fs);
     (0..12u64).find_map(|seed| {
-        let mut at = At { a, fs, one: &one, seed: seed + 2, v: BTreeMap::new() };
+        let mut at = At { a, fs, one: &one, seed: seed + 2, v: BTreeMap::new(), bound: false };
         let r = f(&mut at)?;
         let near = near.get_or_insert_with(|| fs.iter().filter(|f| !matches!(a.ns[f.t], Node::Can(..) | Node::Live(..))).filter(|f| { let (mut s, mut v) = (BTreeSet::new(), BTreeSet::new()); leaves(a, f.t, &mut s, &mut v); v.iter().any(|t| of.contains(t)) }).collect());
         near.iter().all(|f| at.val(f.t) == f.v).then_some(r)
@@ -98,7 +114,7 @@ pub fn prints(a: &Arena, fs: &Vec<Fact>, ts: impl Iterator<Item = usize> + Clone
     let mut r = vec![[0; 3]; ts.clone().count()];
     let one = told(a, fs);
     for (k, seed) in [2, 3, 6].into_iter().enumerate() {
-        let mut at = At { a, fs, one: &one, seed, v: BTreeMap::new() };
+        let mut at = At { a, fs, one: &one, seed, v: BTreeMap::new(), bound: true };
         for (i, t) in ts.clone().enumerate() { r[i][k] = at.val(t); }
     }
     r

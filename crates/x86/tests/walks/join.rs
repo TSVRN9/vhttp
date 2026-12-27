@@ -240,6 +240,7 @@ impl J<'_> {
         if let Some(r) = self.short(o, n) { self.to.insert((o, n), r); return r; }
         // it may have been named on the way
         if let Some(x) = self.to.get(&(o, n)) { return *x; }
+        if top <= 1 { if let Some(r) = self.either(o, n) { self.to.insert((o, n), r); return r; } }
         if top <= 0xff { if let Some(r) = self.larger(o, n).or_else(|| self.next(o, n)) { self.to.insert((o, n), r); return r; } }
         if !self.busy.contains(&(o, n)) {
             self.busy.push((o, n));
@@ -372,6 +373,44 @@ impl J<'_> {
             return Some(bin_c(&mut self.out, Op::Add, t, yes, 8));
             }
         } }
+        None
+    }
+    /// A truth value that MIR has where it went by a first one and came to the second only for want of it, and the machine as the two, each made whether or not it is needed.
+    fn either(&mut self, o: usize, n: usize) -> Option<usize> {
+        if self.busy.contains(&(o, n)) || matches!((self.a[0].ns[o], self.a[1].ns[n]), (Node::Const(_), Node::Const(_))) { return None; }
+        // the words whose low bytes are truth values
+        let mut of: Vec<((usize, usize), usize, usize)> = vec![];
+        for (p, q) in self.all.clone() {
+            if (p, q) == (o, n) || self.busy.contains(&(p, q)) || matches!((self.a[0].ns[p], self.a[1].ns[q]), (Node::Const(_), Node::Const(_))) { continue; }
+            let (x, y) = (low(&mut self.a[0], 1, p), low(&mut self.a[1], 1, q));
+            if (x, y) == (o, n) || of.iter().any(|w| (w.1, w.2) == (x, y)) { continue; }
+            // (or bytes that a side has it made of already)
+            let part = |a: &Arena, t: usize, x: usize| matches!(a.ns[t], Node::Bin(Op::Or | Op::And, u, w) if u == x || w == x);
+            let bound = |s: usize, x: usize| x86::tv_term::range(&self.a[s], self.f[s], x).1 <= 1;
+            if part(&self.a[0], o, x) || part(&self.a[1], n, y) || bound(0, x) && bound(1, y) { of.push(((p, q), x, y)); }
+        }
+        if of.len() > 12 { return None; }
+        for op in [Op::Or, Op::And] { for i in 0..of.len() { for j in 0..i {
+            let mut same = |s: usize, x: usize, y: usize, t: usize| {
+                // (the greater of two is what either holds, and an earlier join may have said no more than which is the greater)
+                for (x, y) in [(x, y), (y, x)] {
+                    if t != x { continue; }
+                    let (u, w) = if op == Op::Or { (x, y) } else { (y, x) };
+                    let l = x86::tv_term::bin(&mut self.a[s], Op::Lt, u, w, 8);
+                    if super::trial::is(&mut self.a[s], self.f[s], l, 0) { return true; }
+                }
+                if x86::tv_term::bin(&mut self.a[s], op, y, x, 8) == t { return true; }
+                let z = x86::tv_term::bin(&mut self.a[s], op, x, y, 8);
+                super::trial::same(&mut self.a[s], self.f[s], z, t, x86::ef_same::NEST)
+            };
+            if !same(0, of[i].1, of[j].1, o) || !same(1, of[i].2, of[j].2, n) { continue; }
+            self.busy.push((o, n));
+            let (x, y) = (self.term(of[i].0.0, of[i].0.1), self.term(of[j].0.0, of[j].0.1));
+            self.busy.pop();
+            if let Some(x) = self.to.get(&(o, n)) { return Some(*x); }
+            let (x, y) = (low(&mut self.out, 1, x), low(&mut self.out, 1, y));
+            return Some(x86::tv_term::bin(&mut self.out, op, x, y, 8));
+        } } }
         None
     }
     /// Whether the pair is a number on each side, not the same, and two other words are one the other less it.

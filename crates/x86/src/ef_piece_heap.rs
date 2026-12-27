@@ -240,12 +240,12 @@ proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid,
     -> (r: (Mid, Lie, PV, Seq<AB>, How))
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
-        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[7] >= 1, a.s.gpr[6] == pow2(j),
+        enters_ef(img, tab, w.z, lay, 16, a.s, sym, kn, a.mem, l, top), a.s.gpr[7] >= 1, a.s.gpr[6] == pow2(j),
         t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
     ensures ({
         let (b, l2, q, bs, h) = r;
         served(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
-        && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, if y is None { 0 } else { 16 }), b.s.gpr[0], a.s.gpr[7])
+        && stirs(kn.recs, true, frame(lay.rsp, 16), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, 16), b.s.gpr[0], a.s.gpr[7])
     }),
 {
     hide(al_row);
@@ -328,14 +328,14 @@ pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mi
     -> (r: Option<(Mid, Lie, PV, Seq<AB>, How)>)
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
-        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j),
+        enters_ef(img, tab, w.z, lay, 16, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j),
         t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
     ensures ({
         let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
         match r {
             None => undefined(w, a, t, lf, rt),
             Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu
-                && stirs(kn.recs, true, frame(lay.rsp, if y is None { 0 } else { 16 }), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, if y is None { 0 } else { 16 }), b.s.gpr[0], a.s.gpr[7]),
+                && stirs(kn.recs, true, frame(lay.rsp, 16), a.s, b.s) && stays(a.mem, l, b.mem, l2) && b.mem != a.mem && crate::ef_ours::grown(kn, a.s.mem, b.s.mem, frame(lay.rsp, 16), b.s.gpr[0], a.s.gpr[7]),
         }
     }),
 {
@@ -367,13 +367,13 @@ proof fn lemma_blocks(e: EEnv, mem: Mem, q: PV, n: nat, al: nat)
 #[verifier::spinoff_prover]
 pub proof fn thm_piece_dealloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, d: bool, kn: Known, l: Lie, top: int, q: PV, t: Tgt, rt: Ty) -> (r: Option<(Mid, How)>)
     requires
-        fr_row(img, tab, sym, d), d ==> a.s.gpr[7] == kn.recs, tally(a.ch, a.mem), enters_ef(img, tab, w.z, lay, 0, a.s, sym, kn, a.mem, l, top), ptr_rep(kn, a.mem, l, q, fr_p(d, a.s) as nat),
+        fr_row(img, tab, sym, d), d ==> a.s.gpr[7] == kn.recs, tally(a.ch, a.mem), enters_ef(img, tab, w.z, lay, 16, a.s, sym, kn, a.mem, l, top), ptr_rep(kn, a.mem, l, q, fr_p(d, a.s) as nat),
         t.vs.len() == 3, ptr_at(t.vs, 0, q), num_at(t.vs, 1, fr_n(d, a.s) as nat), num_at(t.vs, 2, fr_a(d, a.s) as nat),
     ensures
         match r {
             None => undefined(w, a, t, Leaf::Dealloc, rt),
             Some((b, h)) => served(w, a, t, Leaf::Dealloc, rt, b, seq![], h) && tied(kn, l, top, b) && ptrs_stay(kn, a.mem, l, b.mem, l) && restored(lay, a.s, b.s)
-                && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 0), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem && crate::ef_ours::lasting(kn, a.s.mem, b.s.mem),
+                && b.io == a.io && b.k == a.k && b.ch.nu == a.ch.nu && stirs(kn.recs, true, frame(lay.rsp, 16), a.s, b.s) && stays(a.mem, l, b.mem, l) && b.mem != a.mem && crate::ef_ours::lasting(kn, a.s.mem, b.s.mem, frame(lay.rsp, 16)),
         },
 {
     hide(fr_row);

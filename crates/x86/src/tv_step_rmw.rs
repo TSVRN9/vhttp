@@ -33,15 +33,15 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Whether the instruction writes, in one of the forms here, memory outside the stack frame.
+/// Whether the instruction writes, in one of the forms here, memory outside the stack frame, or is a conditional move from there.
 pub fn is_rmw(a: &Arena, stk: u64, m: &MS, i: &Instr) -> (r: bool)
     requires a.wf(), ms_in(a.ns@, stk, *m),
 {
-    match *i { Instr::Alu { dst, .. } | Instr::Un { dst, .. } | Instr::Setcc { dst, .. } => off_stack(a, stk, m, dst), _ => false }
+    match *i { Instr::Alu { dst, .. } | Instr::Un { dst, .. } | Instr::Setcc { dst, .. } => off_stack(a, stk, m, dst), Instr::Cmov { src, .. } => off_stack(a, stk, m, src), _ => false }
 }
 
 /// A read's events in a longer arena.
-proof fn lemma_rd_ext(a: Arena, b: Arena, q: Rho, rd: Option<usize>, n: u8)
+pub proof fn lemma_rd_ext(a: Arena, b: Arena, q: Rho, rd: Option<usize>, n: u8)
     requires ext(a, b), ad_in(a.ns@, rd),
     ensures rd_ev(b.ns@, q, rd, n) == rd_ev(a.ns@, q, rd, n), ad_in(b.ns@, rd),
 {

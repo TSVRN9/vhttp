@@ -80,6 +80,17 @@ pub fn ordered(a: &Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<u64>)
     {
         proof { assert(fs@[k as int].t < a.ns@.len()); }
         let t = fs[k].t;
+        // the same two, the other way round
+        if let (Op::Eq, Node::Bin(Op::Eq, u, w)) = (op, a.ns[t]) {
+            if u == y0 && w == x0 {
+                let r = fs[k].v;
+                proof {
+                    lemma_node_bin(*a, t, Op::Eq, u, w);
+                    assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, i) == r by { assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v); }
+                }
+                return Some(r);
+            }
+        }
         if let Node::Bin(Op::Lt, u0, w0) = a.ns[t] {
             proof { lemma_node_bin(*a, t, Op::Lt, u0, w0); }
             let (u, w) = (crate::tv_simp::narrow(a, fs, u0), crate::tv_simp::narrow(a, fs, w0));

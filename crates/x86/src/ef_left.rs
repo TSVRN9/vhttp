@@ -131,9 +131,9 @@ pub open spec fn turned(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
 /// The leaf must leave what is in memory if the function is still. The cut after it may say what is in places, and that they are held, as the leaf leaves them: nothing is held on over a block given
 /// back; over an allocation what was held stays, with what is in it.
 pub open spec fn kindly(t: Tab, we: We, c0: Stop, c1: Stop, need: u64, p: Pt, p1: Pt) -> bool {
-    &&& t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, p, p1)
+    &&& t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, need, p, p1)
     &&& t.funs[c0.f as int].keeps ==> we.heap && crate::ef_olds::gains(we.kn, need, p, p1)
-    &&& we.heap && crate::ef_olds::gentle(we.kn, p, p1) && !has_held(c1.cans@) || we.heap && crate::ef_olds::gains(we.kn, need, p, p1) && backed(c1.cans@) || !has_old(c1.cans@) && !has_held(c1.cans@)
+    &&& we.heap && crate::ef_olds::gentle(we.kn, need, p, p1) && !has_held(c1.cans@) || we.heap && crate::ef_olds::gains(we.kn, need, p, p1) && backed(c1.cans@) || !has_old(c1.cans@) && !has_held(c1.cans@)
 }
 
 /// Bytes `p..p + n` and `r..r + z` have none in common.
@@ -820,7 +820,7 @@ proof fn lemma_mir_left(t: Tab, we: We, w: Side, c0: Stop, c1: Stop, k: u64, nee
 
 /// What was alive before a gentle leaf has the same bytes after it.
 proof fn lemma_flows_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt)
-    requires we.heap, known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gentle(b.kn, p, p1),
+    requires we.heap, known(t, we, c0, c1, k, need, b, v, p, l1, p1), crate::ef_olds::gentle(b.kn, need, p, p1),
     ensures crate::ef_cans::flows(b.q, b_left(t, c0, b, v, l1, p1).q),
 {
     let b1 = b_left(t, c0, b, v, l1, p1);
@@ -831,13 +831,14 @@ proof fn lemma_flows_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
         let _ = b.lent.contains(x);
         assert(b.q.mem == p.s.mem && b1.q.mem == p1.s.mem);
         crate::ef_cut::lemma_reads(t, we, c0.f as nat, b, x);
+        assert(!crate::rt_re::frame(p.s.gpr[4], need)(x as int)) by { assert(crate::ef_seg::free(b, x) || in_hole(hs, b.lay, x)); }
         if crate::ef_ours::ours(b.kn, l1.heap, p1.s.mem, x) { assert(crate::ef_ours::ours(b.kn, b.l0.heap, b.s0.mem, x)); assert(b.q.lv.contains(x)); assert(p1.s.mem[x] == p.s.mem[x]); } else {
             assert(b.lent.contains(x) || in_hole(hs, b.lay, x));
             assert(on_stack(we, x));
             assert(b.s0.wr.contains(x));
             reveal(stirs);
             assert(p.s.mem.dom().contains(x));
-            assert(!crate::rt_re::frame(p.s.gpr[4], 0)(x as int));
+            assert(!crate::rt_re::frame(p.s.gpr[4], need)(x as int));
             assert(!crate::ef_stir::heaps(p.s, b.kn.recs, x as int)) by { lemma_no_heap(we, b, p, x); }
         }
     }
@@ -880,7 +881,7 @@ proof fn lemma_stock_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64,
 /// The sites of those that wait hold after the leaf.
 proof fn lemma_olds_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, b: Bk, v: Vw, p: Pt, l1: Lie, p1: Pt, acts: Seq<Act>, stk: Seq<EFr>)
     requires
-        known(t, we, c0, c1, k, need, b, v, p, l1, p1), t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, p, p1), t.funs[c0.f as int].keeps ==> we.heap && crate::ef_olds::gains(b.kn, need, p, p1), footing(t, we, c0.f as nat, b),
+        known(t, we, c0, c1, k, need, b, v, p, l1, p1), t.funs[c0.f as int].still ==> we.heap && crate::ef_olds::gentle(we.kn, need, p, p1), t.funs[c0.f as int].keeps ==> we.heap && crate::ef_olds::gains(b.kn, need, p, p1), footing(t, we, c0.f as nat, b),
         starts(t, acts, me(c0.f as nat, b), t.funs[c0.f as int].hs@, b, stk), all_stood(t, we, acts),
     ensures olds_wait(t, acts, b.kn, l1.heap, p1.s.mem),
 {
@@ -888,7 +889,7 @@ proof fn lemma_olds_left(t: Tab, we: We, c0: Stop, c1: Stop, k: u64, need: u64, 
     if t.funs[c0.f as int].still {
         assert(crate::alloc_rep::heap_ok(b.s0, b.kn.recs));
         assert forall|x: u64| #[trigger] on_stack(we, x) implies !crate::ef_stir::heaps(p.s, b.kn.recs, x as int) by { lemma_no_heap(we, b, p, x); }
-        crate::ef_olds::lemma_gentle_idle(t, we, c0.f as nat, b, p, p1);
+        crate::ef_olds::lemma_gentle_idle(t, we, c0.f as nat, b, k, need, p, p1);
     }
     if t.funs[c0.f as int].keeps { lemma_stock_left(t, we, c0, c1, k, need, b, v, p, l1, p1); }
     crate::ef_olds::thm_olds(t, we, acts, me(c0.f as nat, b), t.funs[c0.f as int].hs@, b, stk, p1.s.mem);

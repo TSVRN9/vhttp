@@ -136,7 +136,22 @@ pub proof fn thm_stir_one(hp: u64, d: spec_fn(int) -> bool, s: MState, t: MState
     lemma_stir_heap(hp, d, s, t, r);
 }
 
-/// **A request refused**, with the frame's bytes before and after it.
+/// The frame is none of the allocator's own after a request either.
+pub proof fn lemma_still_none(hp: u64, d: spec_fn(int) -> bool, s: MState, u: MState, t: MState, r: Req)
+    requires heap_ok(s, hp), no_own(s, hp, d), aside(s, u, d), heap_call(u, t, hp, r),
+    ensures no_own(t, hp, d), heap_ok(t, hp),
+{
+    hide(heap_ok);
+    hide(own);
+    hide(aside);
+    hide(heap_call);
+    lemma_stir_aside(hp, d, s, u);
+    lemma_no_own(hp, d, s, u);
+    lemma_stir_heap(hp, d, u, t, r);
+    lemma_no_own(hp, d, u, t);
+}
+
+/// **A request served or refused**, with the frame's bytes before and after it.
 pub proof fn thm_stir_down(hp: u64, d: spec_fn(int) -> bool, s: MState, u: MState, t: MState, g: MState, r: Req)
     requires heap_ok(s, hp), no_own(s, hp, d), aside(s, u, d), heap_call(u, t, hp, r), aside(t, g, d),
     ensures stirs(hp, true, d, s, g),

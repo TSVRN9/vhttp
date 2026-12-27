@@ -100,7 +100,7 @@ proof fn lemma_sits(img: Image, z: Fix, lay: Layout, stk: u64, u: MState, t: MSt
 }
 
 /// Back from a call at `pc`, with `rsp` `stk - 8` below the entry's: a walk can go on.
-proof fn lemma_starts(img: Image, z: Fix, lay: Layout, stk: u64, u: MState, t: MState, pc: u64, offs: Seq<u64>, vals: Seq<u64>)
+pub proof fn lemma_starts(img: Image, z: Fix, lay: Layout, stk: u64, u: MState, t: MState, pc: u64, offs: Seq<u64>, vals: Seq<u64>)
     requires
         sits(img, z, lay, stk, u), off_frame(u, t, lay.rsp, stk), sysv_ret(u, t), state_ok(t), u.gpr[4] == lay.rsp - stk, stk >= 8, le_bytes(u.mem, u.gpr[4], 8) == wrap(lay.base + pc),
         vals.len() == offs.len(), forall|j: int| 0 <= j < offs.len() ==> 8 <= #[trigger] offs[j] <= stk && le_bytes(u.mem, (lay.rsp - offs[j]) as u64, 8) == vals[j],
@@ -123,7 +123,7 @@ proof fn lemma_came(img: Image, z: Fix, lay: Layout, stk: u64, t: MState, vals: 
 }
 
 /// The heap stands, whatever is written to the frame or to a live block.
-proof fn lemma_calm(s: MState, t: MState, hp: u64, r: u64, stk: u64, b: int, a: u64)
+pub proof fn lemma_calm(s: MState, t: MState, hp: u64, r: u64, stk: u64, b: int, a: u64)
     requires
         calm(s, hp, r, stk), t.wr == s.wr, t.mem.dom() == s.mem.dom(), a != 0 ==> live(view(s, hp), b, a),
         forall|x: u64| s.mem.dom().contains(x) && #[trigger] t.mem[x] != s.mem[x] ==> r - stk <= x < r || (a != 0 && a <= x < a + blk(b)),
@@ -361,29 +361,36 @@ pub open spec fn ze_ask(t: ReTab, back: u64) -> WantV {
     }
 }
 
-pub open spec fn ze_ret() -> WantV {
+/// The return, with rax from register `k`.
+pub open spec fn ze_ret(k: usize) -> WantV {
     WantV {
         ret: true,
         pc: 0,
-        regs: seq![(0usize, Ex::V(4)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
+        regs: seq![(0usize, Ex::V(k)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
         words: seq![],
     }
 }
 
-pub open spec fn ze_fill(t: ReTab) -> WantV {
+pub open spec fn ze_fill(t: ReTab, back: u64) -> WantV {
     WantV {
         ret: false,
         pc: t.set,
-        regs: seq![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(28)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
-        words: seq![],
+        regs: seq![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(4)), (4, Ex::S(16)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))],
+        words: seq![(8u64, Ex::V(28)), (16, Ex::A(back))],
     }
 }
 
-/// **`__rust_alloc_zeroed`'s code at `sym`**, `b` where its call returns; it goes to `memset` in its own place.
+/// From where the allocator returns: back with null, or on to `memset`, which returns to `c`; and from there back with the block.
+pub open spec fn ze_fills(img: Image, t: ReTab, b: u64, c: u64) -> bool {
+    &&& leap(img, 16, b, 8, seq![8], seq![(Rax::Zero, ze_ret(4)), (Rax::Not, ze_fill(t, c))])
+    &&& leap(img, 16, c, 8, seq![8], seq![(Rax::Any, ze_ret(7))])
+}
+
+/// **`__rust_alloc_zeroed`'s code at `sym`**, `b` where its first call returns.
 pub open spec fn ze_row(img: Image, t: ReTab, sym: u64, b: u64) -> bool {
     &&& tab_ok(img, t)
     &&& leap(img, 16, sym, 0, seq![], seq![(Rax::Any, ze_ask(t, b))])
-    &&& leap(img, 16, b, 8, seq![8], seq![(Rax::Zero, ze_ret()), (Rax::Not, ze_fill(t))])
+    &&& exists|c: u64| #[trigger] ze_fills(img, t, b, c)
 }
 
 pub proof fn lemma_vars(lay: Layout, t: MState, vals: Seq<u64>)
@@ -545,15 +552,15 @@ proof fn v_zask(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, t
     assert(w.words[1].0 == 16);
 }
 
-proof fn v_zret(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, s: MState)
-    requires came_to(img, lay, 16, t, vals, u, ze_ret()), state_ok(t), vals.len() == 1, vals[0] == s.gpr[3], s.gpr[5] == t.gpr[5], forall|j: int| 12 <= j < 16 ==> #[trigger] t.gpr[j] == s.gpr[j], lay.rsp >= 16,
+proof fn v_zret(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, s: MState, k: usize)
+    requires came_to(img, lay, 16, t, vals, u, ze_ret(k)), 4 <= k < 20, state_ok(t), vals.len() == 1, vals[0] == s.gpr[3], s.gpr[5] == t.gpr[5], forall|j: int| 12 <= j < 16 ==> #[trigger] t.gpr[j] == s.gpr[j], lay.rsp >= 16,
     ensures
-        restored(lay, s, u), u.gpr[0] == t.gpr[0],
+        restored(lay, s, u), u.gpr[0] == t.gpr[k - 4],
 {
     hide(le_bytes);
     hide(loaded);
     lemma_vars(lay, t, vals);
-    let w = ze_ret();
+    let w = ze_ret(k);
     assert(w.regs[0].0 == 0);
     assert(w.regs[1].0 == 3);
     assert(w.regs[2].0 == 5);
@@ -563,16 +570,17 @@ proof fn v_zret(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, s
     assert(w.regs[6].0 == 15);
 }
 
-proof fn v_fill(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, tab: ReTab)
-    requires came_to(img, lay, 16, t, vals, u, ze_fill(tab)), state_ok(t), vals.len() == 1, lay.rsp >= 16,
+proof fn v_fill(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, tab: ReTab, back: u64)
+    requires came_to(img, lay, 16, t, vals, u, ze_fill(tab, back)), state_ok(t), vals.len() == 1, lay.rsp >= 16,
     ensures
-        u.gpr[7] == t.gpr[0], u.gpr[6] == 0, u.gpr[2] == t.gpr[3], u.gpr[3] == vals[0], u.gpr[4] == lay.rsp, u.gpr[5] == t.gpr[5],
+        u.gpr[7] == t.gpr[0], u.gpr[6] == 0, u.gpr[2] == t.gpr[3], u.gpr[3] == t.gpr[0], u.gpr[4] == lay.rsp - 16, u.gpr[5] == t.gpr[5],
+        le_bytes(u.mem, (lay.rsp - 8) as u64, 8) == vals[0], le_bytes(u.mem, u.gpr[4], 8) == wrap(lay.base + back),
         forall|j: int| 12 <= j < 16 ==> #[trigger] u.gpr[j] == t.gpr[j], u.rip == wrap(lay.base + tab.set),
 {
     hide(le_bytes);
     hide(loaded);
     lemma_vars(lay, t, vals);
-    let w = ze_fill(tab);
+    let w = ze_fill(tab, back);
     assert(w.regs[0].0 == 7);
     assert(w.regs[1].0 == 6);
     assert(w.regs[2].0 == 2);
@@ -583,6 +591,8 @@ proof fn v_fill(img: Image, lay: Layout, t: MState, vals: Seq<u64>, u: MState, t
     assert(w.regs[7].0 == 13);
     assert(w.regs[8].0 == 14);
     assert(w.regs[9].0 == 15);
+    assert(w.words[0].0 == 8);
+    assert(w.words[1].0 == 16);
 }
 
 // ---- the two functions ----
@@ -761,6 +771,36 @@ proof fn lemma_copied(v: MState, w: MState, p: u64, a: u64, n: u64, n2: u64, t: 
     }
 }
 
+/// The writes after `memset` are to the frame, so they could have come before it: the state `v2` that has them, and in which the block is as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_filled(t: MState, v: MState, w: MState, g: MState, a: u64, n: u64, r: u64, m: int) -> (v2: MState)
+    requires
+        mem_post(MemFn::Memset, v, w), v.gpr[7] == a, v.gpr[6] == 0, v.gpr[2] == n, off_frame(v, w, r, 16), aside(t, v, frame(r, 16)), aside(w, g, frame(r, 16)), n >= 1,
+        is_there(t, a, n), off_block(r, 16, a, m), n <= m,
+    ensures
+        aside(t, v2, frame(r, 16)), g.wr == v2.wr, g.mem.dom() == v2.mem.dom(), forall|x: u64| v2.mem.dom().contains(x) && #[trigger] g.mem[x] != v2.mem[x] ==> a <= x < a + n,
+        forall|x: u64| a <= x < a + n ==> #[trigger] g.mem[x] == 0,
+{
+    let d = frame(r, 16);
+    let v2 = MState { mem: Map::new(v.mem.dom(), |x: u64| if d(x as int) { g.mem[x] } else { v.mem[x] }), ..v };
+    assert(v2.mem.dom() =~= v.mem.dom());
+    assert forall|x: u64| a <= x < a + n implies #[trigger] g.mem[x] == 0 by {
+        assert(t.mem.dom().contains(x as int as u64));
+        assert(w.mem[x] == mem_byte(MemFn::Memset, v, x));
+        assert(!d(x as int));
+    }
+    assert forall|x: u64| v2.mem.dom().contains(x) && #[trigger] g.mem[x] != v2.mem[x] implies a <= x < a + n by {
+        assert(!d(x as int));
+        assert(g.mem[x] == w.mem[x]);
+        assert(w.mem[x] == mem_byte(MemFn::Memset, v, x));
+    }
+    assert forall|x: u64| t.mem.dom().contains(x) && #[trigger] v2.mem[x] != t.mem[x] implies d(x as int) && t.wr.contains(x) by {
+        if d(x as int) { assert(w.mem[x] == v.mem[x]); if g.mem[x] == w.mem[x] { assert(v.mem[x] != t.mem[x]); } }
+        else { assert(v.mem[x] != t.mem[x]); }
+    }
+    v2
+}
+
 /// `[a, a + n)` does not wrap and is mapped.
 pub open spec fn is_there(t: MState, a: u64, n: u64) -> bool { a + n <= u64::MAX && forall|x: int| a <= x < a + n ==> #[trigger] t.mem.dom().contains(x as u64) }
 
@@ -807,23 +847,32 @@ pub proof fn thm_ze(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym:
     let a = t.gpr[0];
     lemma_starts(img, z, lay, 16, u, t, b, seq![8], vals);
     lemma_reaches(z, s, u, t);
-    let ws = seq![(Rax::Zero, ze_ret()), (Rax::Not, ze_fill(tab))];
+    let c = choose|c: u64| #[trigger] ze_fills(img, tab, b, c);
+    let ws = seq![(Rax::Zero, ze_ret(4)), (Rax::Not, ze_fill(tab, c))];
     let (j, v) = lemma_take(img, z, lay, 16, t, b, 8, seq![8], vals, ws);
     lemma_reaches(z, s, t, v);
     assert(t.gpr[5] == s.gpr[5] && t.gpr[12] == s.gpr[12] && t.gpr[13] == s.gpr[13] && t.gpr[14] == s.gpr[14] && t.gpr[15] == s.gpr[15]);
     if a == 0 {
-        assert(ws[j].1 == ze_ret());
-        v_zret(img, lay, t, vals, v, s);
+        assert(ws[j].1 == ze_ret(4));
+        v_zret(img, lay, t, vals, v, s, 4);
         Went { u, t, v, w: v, y: v, f: v, g: v, a }
     } else {
-        assert(ws[j].1 == ze_fill(tab));
-        v_fill(img, lay, t, vals, v, tab);
+        assert(ws[j].1 == ze_fill(tab, c));
+        v_fill(img, lay, t, vals, v, tab, c);
         lemma_calm(t, v, hp, r, 16, 0, 0);
         let w = lemma_bytes(img, tab, z, lay, 16, v, hp, MemFn::Memset, cls_of(n, al), 0);
+        lemma_starts(img, z, lay, 16, v, w, c, seq![8], vals);
+        let wr = seq![(Rax::Any, ze_ret(7))];
+        let (i, g) = lemma_take(img, z, lay, 16, w, c, 8, seq![8], vals, wr);
+        assert(wr[i].1 == ze_ret(7));
+        assert(w.gpr[3] == v.gpr[3] && w.gpr[5] == v.gpr[5] && w.gpr[12] == v.gpr[12] && w.gpr[13] == v.gpr[13] && w.gpr[14] == v.gpr[14] && w.gpr[15] == v.gpr[15]);
+        v_zret(img, lay, w, vals, g, s, 7);
         lemma_reaches(z, s, v, w);
+        lemma_reaches(z, s, w, g);
         lemma_there(t, hp, cls_of(n, al), a, n);
-        assert forall|x: u64| a <= x < a + n implies #[trigger] w.mem[x] == 0 by { assert(t.mem.dom().contains(x as int as u64)); }
-        Went { u, t, v, w, y: w, f: w, g: w, a }
+        lemma_cls(n, al);
+        let v2 = lemma_filled(t, v, w, g, a, n, r, blk(cls_of(n, al)) as int);
+        Went { u, t, v: v2, w: g, y: g, f: g, g, a }
     }
 }
 
@@ -869,19 +918,19 @@ fn ze_ask_x(t: &ReTab, back: u64) -> (w: Want)
     w
 }
 
-fn ze_ret_x() -> (w: Want)
-    ensures w@ == ze_ret(),
+fn ze_ret_x(k: usize) -> (w: Want)
+    ensures w@ == ze_ret(k),
 {
-    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(4)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
-    proof { assert(w@ =~= ze_ret()); }
+    let w = Want { ret: true, pc: 0, regs: vec![(0usize, Ex::V(k)), (3, Ex::V(28)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
+    proof { assert(w@ =~= ze_ret(k)); }
     w
 }
 
-fn ze_fill_x(t: &ReTab) -> (w: Want)
-    ensures w@ == ze_fill(*t),
+fn ze_fill_x(t: &ReTab, back: u64) -> (w: Want)
+    ensures w@ == ze_fill(*t, back),
 {
-    let w = Want { ret: false, pc: t.set, regs: vec![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(28)), (4, Ex::S(0)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: Vec::new() };
-    proof { assert(w@ =~= ze_fill(*t)); }
+    let w = Want { ret: false, pc: t.set, regs: vec![(7usize, Ex::V(4)), (6, Ex::K(0)), (2, Ex::V(7)), (3, Ex::V(4)), (4, Ex::S(16)), (5, Ex::V(9)), (12, Ex::V(16)), (13, Ex::V(17)), (14, Ex::V(18)), (15, Ex::V(19))], words: vec![(8u64, Ex::V(28)), (16, Ex::A(back))] };
+    proof { assert(w@ =~= ze_fill(*t, back)); }
     w
 }
 
@@ -959,13 +1008,23 @@ fn ze_1(img: &Image, t: &ReTab, stops: &Vec<u64>, sym: u64, b: u64) -> (r: bool)
     check_leap(img, 16, sym, 0, &offs, stops, &w)
 }
 
-fn ze_2(img: &Image, t: &ReTab, stops: &Vec<u64>, at: u64) -> (r: bool)
+fn ze_2(img: &Image, t: &ReTab, stops: &Vec<u64>, at: u64, back: u64) -> (r: bool)
     requires segs_apart(*img),
-    ensures r ==> leap(*img, 16, at, 8, seq![8], seq![(Rax::Zero, ze_ret()), (Rax::Not, ze_fill(*t))]),
+    ensures r ==> leap(*img, 16, at, 8, seq![8], seq![(Rax::Zero, ze_ret(4)), (Rax::Not, ze_fill(*t, back))]),
 {
-    let w = vec![(Rax::Zero, ze_ret_x()), (Rax::Not, ze_fill_x(t))];
+    let w = vec![(Rax::Zero, ze_ret_x(4)), (Rax::Not, ze_fill_x(t, back))];
     let offs: Vec<u64> = vec![8];
-    proof { assert(wants_v(w@) =~= seq![(Rax::Zero, ze_ret()), (Rax::Not, ze_fill(*t))]); assert(offs@ =~= seq![8]); }
+    proof { assert(wants_v(w@) =~= seq![(Rax::Zero, ze_ret(4)), (Rax::Not, ze_fill(*t, back))]); assert(offs@ =~= seq![8]); }
+    check_leap(img, 16, at, 8, &offs, stops, &w)
+}
+
+fn ze_3(img: &Image, stops: &Vec<u64>, at: u64) -> (r: bool)
+    requires segs_apart(*img),
+    ensures r ==> leap(*img, 16, at, 8, seq![8], seq![(Rax::Any, ze_ret(7))]),
+{
+    let w = vec![(Rax::Any, ze_ret_x(7))];
+    let offs: Vec<u64> = vec![8];
+    proof { assert(wants_v(w@) =~= seq![(Rax::Any, ze_ret(7))]); assert(offs@ =~= seq![8]); }
     check_leap(img, 16, at, 8, &offs, stops, &w)
 }
 
@@ -978,9 +1037,11 @@ pub fn check_zeroed(img: &Image, t: &ReTab, sym: u64) -> (r: Option<u64>)
     if !img_ok_x(img) || !tab_ok_x(img, t) { return None; }
     proof { assert(segs_apart(*img)) by { reveal(img_ok); } }
     let stops: Vec<u64> = vec![t.alloc, t.free, t.cpy, t.set];
-    let none: Vec<u64> = Vec::new();
+    let (none, offs): (Vec<u64>, Vec<u64>) = (Vec::new(), vec![8]);
     let b = match back_of(img, 16, sym, 0, &none, &stops) { Some(b) => b, None => return None };
-    let ok = ze_1(img, t, &stops, sym, b) && ze_2(img, t, &stops, b);
+    let c = match back_of(img, 16, b, 8, &offs, &stops) { Some(c) => c, None => return None };
+    let ok = ze_1(img, t, &stops, sym, b) && ze_2(img, t, &stops, b, c) && ze_3(img, &stops, c);
+    proof { if ok { assert(ze_fills(*img, *t, b, c)); } }
     if ok { Some(b) } else { None }
 }
 

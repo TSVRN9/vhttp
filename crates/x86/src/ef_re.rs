@@ -68,7 +68,7 @@ pub open spec fn answered(g: MState, x: nat) -> Option<nat> { if g.gpr[0] == 0 {
 pub open spec fn result(g: MState, mem: Mem, x: nat) -> PV { if g.gpr[0] == 0 { word(0) } else { obj_pv(x, mem.objs.len()) } }
 
 /// The frame is none of the allocator's.
-proof fn lemma_calm_own(s: MState, hp: u64, r: u64, stk: u64)
+pub proof fn lemma_calm_own(s: MState, hp: u64, r: u64, stk: u64)
     requires calm(s, hp, r, stk),
     ensures crate::alloc_rep::heap_ok(s, hp), no_own(s, hp, frame(r, stk)),
 {

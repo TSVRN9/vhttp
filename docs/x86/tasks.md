@@ -173,9 +173,14 @@ Open: a floor on the number of functions that walk, as a gate. Nothing fails tod
 
 The cold run (`COLD=1`, the first table by itself) had been broken since 65b509c88 and nobody saw it, for it is not part of the survey. `scripts/x86-cold.sh` runs it and its three refusals now; it is to run with every survey.
 
-Two builds with fewer changes of conventions were tried, and neither is taken: LLVM without `argpromotion` and `deadargelim`, and with `function-attrs`, `rpo-function-attrs` and `ipsccp` off too, each with arguments that are handed
-on made copies by `ct-driver`. They walk 554 of 894 (455 with all they call, 8% more text) and 534 of 870 (432), against 540 of 877 (448) of the build as it is (8ef588504, fb3e236d7): the same share. So the executable stays what LLVM makes
-of it by itself.
+Of the builds with fewer changes by LLVM, two were tried on 26 December and not taken: without `argpromotion` and `deadargelim`, and without `ipsccp` and the function attributes too, each with arguments that are handed on made
+copies by `ct-driver`. They walk 554 of 894 (455 with all they call, 8% more text) and 534 of 870 (432), against 540 of 877 (448) of the build as it was: the same share.
+
+**Taken on 27 December: `-opt-disable=tailcallelim,function-attrs,rpo-function-attrs`** (`.cargo/static.toml`). A function that calls itself last was a loop in the machine, with one frame where MIR has one for each lap, and its private places
+piled up in no place of the machine's; and a call that only reads was dropped, or two made one. Surveys: 306 of 851 functions lost (545 walk, 455 with all they call), against 330 of 877 (547 and 453); five are lost anew, 31 won, among them all nine `get_le_b`,
+`size_b`, `walk_run_b`, `walk_b`, `use_next`, `is_local_tp_ok`. The text is 0.2% smaller. The other ways were loops in the source (no change to a crate that is not ours), or a rule by which one frame stands for many: more to trust or
+to prove for the same functions. The price: a call where there was a jump, so `__rust_alloc` and `__rust_dealloc` push a word, call and return (`rt_al`), and every leaf of the allocator but `realloc` may use 16 bytes of stack. The time that costs is not measured.
+Since then `em_swap` walks too, with the rules below.
 
 Open: an argument that a function hands on by its address. MIR's `Move` is a `Copy` in the model, so the callee's local is a new object, and the machine has one place for both.
 

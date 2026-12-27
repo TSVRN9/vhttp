@@ -93,7 +93,7 @@ pub open spec fn row(img: Image, tab: ReTab, r: Rou, pc: u64) -> bool {
 pub open spec fn cold_ok(r: Rou) -> bool { r is Sys || r is Exit }
 
 /// The bytes of stack below its return address that the routine uses.
-pub open spec fn need_of(r: Rou) -> u64 { match r { Rou::Zeroed { .. } => 16, Rou::Realloc { .. } => 48, _ => 0 } }
+pub open spec fn need_of(r: Rou) -> u64 { match r { Rou::Sys { .. } | Rou::Exit => 0, Rou::Realloc { .. } => 48, _ => 16 } }
 
 /// The result, from rax's term `a` after the return.
 pub open spec fn res_of(r: Rou, a: usize) -> Seq<Ck> {

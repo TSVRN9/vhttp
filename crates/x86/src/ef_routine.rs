@@ -238,7 +238,7 @@ pub proof fn thm_alloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Wen
     fr: EFr, tg: Tgt, d: Pl)
     requires
         there(w, t, we, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs),
-        match y { None => al_row(we.img, tab, x.c0.m.pc), Some(y) => ze_row(we.img, tab, x.c0.m.pc, y) }, x.need == if y is None { 0u64 } else { 16 },
+        match y { None => al_row(we.img, tab, x.c0.m.pc), Some(y) => ze_row(we.img, tab, x.c0.m.pc, y) }, x.need == 16,
         c.args@.len() == 2, passes(ns, fs, c.args@[0], false, m.g@[7]), passes(ns, fs, c.args@[1], false, m.g@[6]), aligned(ns, fs, m.g@[6]),
         x.y.n == 8, x.y.cs == seq![Ck { n: 8, k: CK::Word(x.c1.m.g@[0]) }],
     ensures goal(w, inv, p, g),
@@ -263,7 +263,7 @@ pub open spec fn gives(ns: Seq<Node>, fs: Seq<Fact>, a: Seq<SV>, m: MS, f: bool,
 
 /// In a file for fixed addresses the records are where it says.
 proof fn lemma_at_recs(w: Side, we: We, tab: ReTab, pc: u64, b: Bk, v: Vw, pm: Pt)
-    requires enters_leaf(we, w, 0, b, v, pm), fr_row(we.img, tab, pc, true),
+    requires enters_leaf(we, w, 16, b, v, pm), fr_row(we.img, tab, pc, true),
     ensures wrap(we.base + tab.recs) == tab.recs,
 {
     reveal(enters_leaf);
@@ -274,7 +274,7 @@ proof fn lemma_at_recs(w: Side, we: We, tab: ReTab, pc: u64, b: Bk, v: Vw, pm: P
 pub proof fn thm_dealloc(w: Side, t: Tab, we: We, inv: spec_fn(Pt) -> bool, g: Went, tab: ReTab, f: bool, ns: Seq<Node>, fs: Seq<Fact>, m: MS, st: SSt, c: LCall, x: Way, b: Bk, v: Vw, p: Pt, ch1: Ch, mem: Mem,
     fr: EFr, tg: Tgt, d: Pl)
     requires
-        there(w, t, we, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs), fr_row(we.img, tab, x.c0.m.pc, f), x.need == 0,
+        there(w, t, we, Leaf::Dealloc, ns, fs, m, st, c, x, b, v, p, ch1, mem, fr, tg, d), holds_at(t, we, w, x.c2, inv), we.heap, we.kn.recs == wrap(we.base + tab.recs), fr_row(we.img, tab, x.c0.m.pc, f), x.need == 16,
         gives(ns, fs, c.args@, m, f, tab.recs), x.y.n == 0, x.y.cs.len() == 0,
     ensures goal(w, inv, p, g),
 {

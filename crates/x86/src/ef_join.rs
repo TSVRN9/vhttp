@@ -247,6 +247,48 @@ pub fn term_by(cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, 
     r
 }
 
+/// `term_is` of the low `n` bytes: a chunk says no more of a number than what its bytes hold.
+pub open spec fn bits_is(n: usize, cs: Seq<Node>, i: usize, ids: Seq<usize>, ns: Seq<Node>, fs: Seq<Fact>, x: usize) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> low_as(n, val(cs, sq(ns, q, ids), i), val(ns, q, x))
+}
+
+fn bits_same(n: usize, cs: &Arena, i: usize, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>, x: usize) -> (r: bool)
+    requires jn_ok(*cs, ids@, a0, *old(a), fs@), a0.has(x),
+    ensures jn_ok(*cs, ids@, a0, *final(a), fs@), r ==> bits_is(n, cs.ns@, i, ids@, a0.ns@, fs@, x),
+{
+    proof { reveal(low_as); }
+    if n != 1 && n != 2 && n != 4 { return term_same(cs, i, ids, Ghost(a0), a, fs, x); }
+    if term_by(cs, i, ids, Ghost(a0), a, fs, x, true) { return true; }
+    let ghost a1 = *a;
+    proof { lemma_ids_ext(a0, a1, ids@); }
+    let y = match build(cs, i, ids, a, IDEPTH) { Some(y) => y, None => { proof { lemma_ext_trans(a0, a1, *a); } return false; } };
+    let ghost a2 = *a;
+    proof { lemma_ext_trans(a0, a1, a2); }
+    let u = low(a, n as u8, y);
+    let ghost a3 = *a;
+    proof { lemma_ext_trans(a0, a2, a3); }
+    let w = low(a, n as u8, x);
+    proof { lemma_ext_trans(a0, a3, *a); lemma_ext_trans(a2, a3, *a); crate::tv_cut::lemma_facts_ext(a0, *a, fs@); }
+    let ghost a4 = *a;
+    let r = crate::ef_same::same_val(a, fs, u, w, crate::ef_same::NEST);
+    proof {
+        lemma_ext_trans(a0, a4, *a);
+        if r {
+            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies low_as(n, val(cs.ns@, sq(a0.ns@, q, ids@), i), val(a0.ns@, q, x)) by {
+                assert(facts_ok(a4.ns@, q, fs@));
+                assert(valn(a1.ns@, q, ids@) == valn(a0.ns@, q, ids@));
+                assert(val(a2.ns@, q, y) == val(cs.ns@, sq(a1.ns@, q, ids@), i));
+                lemma_ext_val(a0, a3, q, x);
+                lemma_ext_val(a3, a4, q, u);
+                assert(val(a4.ns@, q, u) == val(a4.ns@, q, w));
+                assert(val(a3.ns@, q, u) == val(a2.ns@, q, y) as nat % bmod(n as u8));
+                assert(val(a4.ns@, q, w) == val(a3.ns@, q, x) as nat % bmod(n as u8));
+            }
+        }
+    }
+    r
+}
+
 /// The cut's facts `gs` hold over `ids`.
 pub fn facts_join(cs: &Arena, gs: &Vec<Fact>, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut Arena, fs: &Vec<Fact>) -> (r: bool)
     requires jn_ok(*cs, ids@, a0, *old(a), fs@),
@@ -491,7 +533,7 @@ pub open spec fn ck_is(cs: Seq<Node>, c: Ck, ids: Seq<usize>, ns: Seq<Node>, fs:
     c.n == k.n && match (c.k, k.k) {
         (CK::Any, _) => true,
         (_, CK::Un) => c.k is Un || (c.k is Int && c.n <= 8) || (c.k is Word && c.n == 8),
-        (CK::Int(x), CK::Int(y)) => term_is(cs, x, ids, ns, fs, y),
+        (CK::Int(x), CK::Int(y)) => bits_is(c.n, cs, x, ids, ns, fs, y),
         (CK::Word(x), CK::Word(y)) => term_is(cs, x, ids, ns, fs, y),
         (CK::Nil(x), CK::Nil(y)) => c.n == 8 && term_is(cs, x, ids, ns, fs, y),
         (CK::Word(x), CK::Int(y)) => c.n == 8 && term_is(cs, x, ids, ns, fs, y),
@@ -510,7 +552,7 @@ fn ck_join(cs: &Arena, c: Ck, ids: &Vec<usize>, Ghost(a0): Ghost<Arena>, a: &mut
         (CK::Un, CK::Un) => true,
         (CK::Int(_), CK::Un) => c.n <= 8,
         (CK::Word(_), CK::Un) => c.n == 8,
-        (CK::Int(x), CK::Int(y)) => term_same(cs, x, ids, Ghost(a0), a, fs, y),
+        (CK::Int(x), CK::Int(y)) => bits_same(c.n, cs, x, ids, Ghost(a0), a, fs, y),
         (CK::Word(x), CK::Word(y)) => term_same(cs, x, ids, Ghost(a0), a, fs, y),
         (CK::Nil(x), CK::Nil(y)) => c.n == 8 && term_same(cs, x, ids, Ghost(a0), a, fs, y),
         (CK::Word(x), CK::Int(y)) => c.n == 8 && term_same(cs, x, ids, Ghost(a0), a, fs, y),

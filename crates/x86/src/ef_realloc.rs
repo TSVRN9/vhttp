@@ -252,6 +252,32 @@ pub proof fn thm_zeroed(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MS
     (x, mem2, lie_with(l, mem.objs.len(), a))
 }
 
+/// **`__rust_alloc`, granted**: the same with bytes of which MIR says nothing.
+#[verifier::spinoff_prover]
+pub proof fn thm_plain(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, g: MState, top: int, n: u64, al: u64, k: nat, a: u64, d: spec_fn(int) -> bool) -> (r: (nat, Mem, Lie))
+    requires
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), clear(kn, mem, l, s, d), got_block(kn.recs, s, u, t, g, g, n, al, a, d),
+    ensures
+        given(kn, mem, l, r.1, r.2, g, top, r.0, mem.objs.len(), a), stays(mem, l, r.1, r.2), r.1 != mem,
+        forall|e: EEnv| (#[trigger] e.heap)(ctmir::sem_eff::mshape(mem), n as nat, al as nat) == Some(r.0) ==>
+            heap_alloc(e, mem, n as nat, al as nat, blank(n as nat)) == Ok::<(Mem, PV), Er>((r.1, obj_pv(r.0, mem.objs.len()))),
+{
+    hide(mem_rep);
+    hide(heap_alloc);
+    hide(room);
+    hide(low);
+    let bs = blank(n as nat);
+    vstd::arithmetic::power2::lemma_pow2_pos(k);
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, a as nat, i, mem_rd(g.mem, a as int)) by {}
+    let x = lemma_made(kn, mem, l, s, u, t, g, g, top, n, al, k, bs, a, d);
+    let mem2 = with_obj(mem, x, n as nat, al as nat, bs);
+    assert(x + n <= u64::MAX) by { reveal(room); }
+    lemma_stays_made(mem, l, x, n as nat, al as nat, bs, a);
+    assert forall|e: EEnv| (#[trigger] e.heap)(ctmir::sem_eff::mshape(mem), n as nat, al as nat) == Some(x) implies
+        heap_alloc(e, mem, n as nat, al as nat, bs) == Ok::<(Mem, PV), Er>((mem2, obj_pv(x, mem.objs.len()))) by { lemma_mir_alloc(e, mem, x, n as nat, al as nat, bs); }
+    (x, mem2, lie_with(l, mem.objs.len(), a))
+}
+
 /// A block that was given ends in the address space.
 proof fn lemma_given_end(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, n: u64, al: u64, a: u64, d: spec_fn(int) -> bool)
     requires mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), n >= 1, al >= 1, clear(kn, mem, l, s, d), got_block(kn.recs, s, u, t, v, w, n, al, a, d),
@@ -426,6 +452,27 @@ pub proof fn thm_down(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MSta
     thm_refused(kn, mem, l, u, t, top, n, al);
     lemma_clear_refused(kn, mem, l, u, t, n, al, d);
     thm_aside(kn, refused(mem), l, t, g, d);
+}
+
+/// **A block given back**, between writes to the frame.
+pub proof fn thm_gone(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, g: MState, top: int, id: nat, d: spec_fn(int) -> bool)
+    requires
+        mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), clear(kn, mem, l, s, d), is_block(mem, l, id), (l.at)(id) is Some, aside(s, u, d),
+        heap_call(u, t, kn.recs, Req::Free { ptr: (l.block)(id)->Some_0, size: mem.objs[id as int].size as u64, align: mem.objs[id as int].align as u64 }), aside(t, g, d),
+    ensures
+        mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
+        forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y),
+{
+    hide(mem_rep);
+    hide(clear);
+    hide(heap_call);
+    hide(view);
+    hide(low);
+    hide(ptr_rep);
+    thm_aside(kn, mem, l, s, u, d);
+    thm_free(kn, mem, l, u, t, top, id);
+    lemma_clear_freed(kn, mem, l, u, t, id, d);
+    thm_aside(kn, kill(mem, id), l, t, g, d);
 }
 
 /// The object is there, and so is the old one, until it is given back.

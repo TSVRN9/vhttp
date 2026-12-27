@@ -43,29 +43,41 @@ verus! {
 /// **`__rust_alloc`.**
 #[verifier::spinoff_prover]
 pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, kn: Known, mem: Mem, l: Lie, top: int, k: nat) -> (r: (MState, nat, Mem, Lie))
-    requires al_row(img, tab, sym), enters_ef(img, tab, z, lay, 0, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k),
+    requires al_row(img, tab, sym), enters_ef(img, tab, z, lay, 16, s, sym, kn, mem, l, top), s.gpr[7] >= 1, s.gpr[6] == pow2(k),
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al) = (s.gpr[7] as nat, s.gpr[6] as nat);
-        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 0), s, g) && stays(mem, l, mem2, l2) && mem2 != mem && crate::ef_ours::grown(kn, s.mem, g.mem, frame(lay.rsp, 0), g.gpr[0], s.gpr[7])
+        &&& back_ef(z, lay, s, g, kn, mem, l, mem2, l2, top, x) && stirs(kn.recs, true, frame(lay.rsp, 16), s, g) && stays(mem, l, mem2, l2) && mem2 != mem && crate::ef_ours::grown(kn, s.mem, g.mem, frame(lay.rsp, 16), g.gpr[0], s.gpr[7])
         &&& forall|e: EEnv| (#[trigger] e.heap)(mshape(mem), n, al) == answered(g, x) ==> heap_alloc(e, mem, n, al, blank(n)) == Ok::<(Mem, PV), Er>((mem2, result(g, mem, x)))
     }),
 {
-    let (n, al, hp) = (s.gpr[7], s.gpr[6], kn.recs);
+    hide(al_row);
+    hide(enters_at);
+    hide(mem_rep);
+    hide(low);
+    hide(clear);
+    hide(calm);
+    hide(heap_call);
+    hide(got_block);
+    hide(ptr_rep);
+    let (n, al, hp, d) = (s.gpr[7], s.gpr[6], kn.recs, frame(lay.rsp, 16));
     vstd::arithmetic::power2::lemma_pow2_pos(k);
-    lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
-    let t = thm_al(img, tab, z, lay, s, sym, hp);
-    thm_stir_one(hp, frame(lay.rsp, 0), s, t, Req::Alloc { size: n, align: al });
-    crate::ef_ours::lemma_grown_one(kn, s, t, frame(lay.rsp, 0), n, al);
-    if t.gpr[0] == 0 {
-        thm_refused(kn, mem, l, s, t, top, n, al);
+    lemma_enters(img, tab, z, lay, 16, s, sym, kn, mem, l, top);
+    let w = thm_al(img, tab, z, lay, s, sym, hp);
+    let a = w.g.gpr[0];
+    lemma_calm_own(s, hp, lay.rsp, 16);
+    if a == 0 {
+        thm_stir_down(hp, d, s, w.u, w.t, w.g, Req::Alloc { size: n, align: al });
+        crate::ef_ours::lemma_grown_down(kn, s, w.u, w.t, w.g, d, n, al);
+        thm_down(kn, mem, l, s, w.u, w.t, w.g, top, n, al, d);
         lemma_stays_refused(mem, l);
-        (t, 0, refused(mem), l)
+        (w.g, 0, refused(mem), l)
     } else {
-        thm_alloc(kn, mem, l, s, t, top, n, al, k, blank(n as nat));
-        let x = mir_at(view(t, hp), cls_of(n, al), t.gpr[0]) as nat;
-        lemma_stays_made(mem, l, x, n as nat, al as nat, blank(n as nat), t.gpr[0]);
-        (t, x, with_obj(mem, x, n as nat, al as nat, blank(n as nat)), lie_with(l, mem.objs.len(), t.gpr[0]))
+        assert(got_block(hp, s, w.u, w.t, w.g, w.g, n, al, a, d)) by { reveal(got_block); }
+        thm_stir_got(hp, d, s, w.u, w.t, w.g, w.g, n, al, a);
+        crate::ef_ours::lemma_grown_zero(kn, s, w.u, w.t, w.g, w.g, d, n, al, a);
+        let (x, mem2, l2) = thm_plain(kn, mem, l, s, w.u, w.t, w.g, top, n, al, k, a, d);
+        (w.g, x, mem2, l2)
     }
 }
 
@@ -73,21 +85,29 @@ pub proof fn thm_alloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MStat
 #[verifier::spinoff_prover]
 pub proof fn thm_dealloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MState, sym: u64, d: bool, kn: Known, mem: Mem, l: Lie, top: int, id: nat) -> (g: MState)
     requires
-        fr_row(img, tab, sym, d), enters_ef(img, tab, z, lay, 0, s, sym, kn, mem, l, top), d ==> s.gpr[7] == kn.recs, is_block(mem, l, id), (l.at)(id) == Some(fr_p(d, s) as nat), (l.block)(id) == Some(fr_p(d, s)),
+        fr_row(img, tab, sym, d), enters_ef(img, tab, z, lay, 16, s, sym, kn, mem, l, top), d ==> s.gpr[7] == kn.recs, is_block(mem, l, id), (l.at)(id) == Some(fr_p(d, s) as nat), (l.block)(id) == Some(fr_p(d, s)),
         mem.objs[id as int].size == fr_n(d, s), mem.objs[id as int].align == fr_a(d, s),
     ensures
-        restored(lay, s, g) && state_ok(g) && reaches(z, s, g), stirs(kn.recs, true, frame(lay.rsp, 0), s, g), stays(mem, l, kill(mem, id), l), kill(mem, id) != mem, mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
-        forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y), crate::ef_ours::lasting(kn, s.mem, g.mem),
+        restored(lay, s, g) && state_ok(g) && reaches(z, s, g), stirs(kn.recs, true, frame(lay.rsp, 16), s, g), stays(mem, l, kill(mem, id), l), kill(mem, id) != mem, mem_rep(kn, kill(mem, id), l, g), whole_objs(kill(mem, id)), low(kill(mem, id), l, top),
+        forall|p: PV, y: nat| #[trigger] ptr_rep(kn, mem, l, p, y) ==> ptr_rep(kn, kill(mem, id), l, p, y), crate::ef_ours::lasting(kn, s.mem, g.mem, frame(lay.rsp, 16)),
 {
-    lemma_enters(img, tab, z, lay, 0, s, sym, kn, mem, l, top);
-    assert(req_ok(view(s, kn.recs), Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) })) by { lemma_block_live(kn, mem, l, s, id); }
-    let t = thm_de(img, tab, z, lay, s, sym, kn.recs, d);
-    thm_stir_one(kn.recs, frame(lay.rsp, 0), s, t, Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) });
-    thm_free(kn, mem, l, s, t, top, id);
-    lemma_stays_killed(mem, l, id);
+    hide(fr_row);
+    hide(enters_at);
+    hide(calm);
+    hide(clear);
+    hide(heap_call);
+    let (hp, d2) = (kn.recs, frame(lay.rsp, 16));
+    let q = Req::Free { ptr: fr_p(d, s), size: fr_n(d, s), align: fr_a(d, s) };
+    lemma_enters(img, tab, z, lay, 16, s, sym, kn, mem, l, top);
     lemma_block_live(kn, mem, l, s, id);
-    crate::ef_ours::lemma_lasting_free(kn, s, t, fr_p(d, s), fr_n(d, s), fr_a(d, s));
-    t
+    let w = thm_de(img, tab, z, lay, s, sym, hp, d);
+    lemma_calm_own(s, hp, lay.rsp, 16);
+    thm_stir_down(hp, d2, s, w.u, w.t, w.g, q);
+    lemma_still_none(hp, d2, s, w.u, w.t, q);
+    thm_gone(kn, mem, l, s, w.u, w.t, w.g, top, id, d2);
+    lemma_stays_killed(mem, l, id);
+    crate::ef_ours::lemma_lasting_free(kn, s, w.u, w.t, w.g, fr_p(d, s), fr_n(d, s), fr_a(d, s), d2);
+    w.g
 }
 
 } // verus!

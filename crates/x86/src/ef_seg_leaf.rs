@@ -210,7 +210,7 @@ fn res_x(r: Rou, a: usize) -> (v: Vec<Ck>)
 pub fn need_x(r: Rou) -> (n: u64)
     ensures n == need_of(r),
 {
-    match r { Rou::Zeroed { .. } => 16, Rou::Realloc { .. } => 48, _ => 0 }
+    match r { Rou::Sys { .. } | Rou::Exit => 0, Rou::Realloc { .. } => 48, _ => 16 }
 }
 
 /// **The check of a call of a routine.** `a`, `fs`, `m`, `st`: the node where MIR makes the call and the machine is at the routine; `bs`: its nodes for the entry's variables; `c0`: the cut there, its

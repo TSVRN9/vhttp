@@ -652,7 +652,7 @@ fn all() {
     let mut thin = BTreeMap::<(usize, u64, Vec<(usize, usize)>), usize>::new();
     let (mut tries, mut again_of) = (vec![0; us.len()], vec![0; us.len()]);
     // the time that a function has taken, of the walk and of its cuts; past `most` it is given up. A function asked for by name has all there is
-    let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 40 }));
+    let (mut spent, most) = (vec![std::time::Duration::ZERO; us.len()], std::time::Duration::from_secs(if std::env::var("ROOT").is_ok() { 600 } else { 100 }));
     // the entries by rustc's convention, and what of the arguments fits all calls seen
     let (home, mut fit) = (args::copies(&cuts), vec![None::<args::Fits>; n]);
     // an entry that says nothing of an argument is an attempt: if the function is lost from it, the calls that asked for it are at fault, and it is not tried again
@@ -674,6 +674,8 @@ fn all() {
         let t = match table(z, &r, &img, &us, &sites, cuts, leafs, hauls, re, rts.clone(), ds.clone(), !cold, None, &vec![], 10_000) { Ok(t) => t, Err(e) => panic!("{}", bad(e)) };
         let t1 = std::time::Instant::now();
         let next = std::sync::atomic::AtomicUsize::new(0);
+        // the functions that took longest so far first, so that none of them is waited for alone at the end of the round
+        todo.sort_by_key(|i| std::cmp::Reverse(spent[match *i { At::Cut(i) => t.t.cuts[i].f, At::Ret(k) => t.t.sites[k].f }]));
         // what each function gives, where all of the table is looked at
         let gave = std::sync::Mutex::new(Vec::<(usize, Vec<Vec<(u64, u64)>>)>::new());
         let work = || deep(|| {
@@ -1234,7 +1236,7 @@ fn all() {
     let walked = lost.iter().filter(|x| !**x).count();
     // of a function that was refused more than once, or refused and then walked, what holds at the end
     let gone: std::collections::HashSet<&str> = at.iter().map(|k| ss[*k].name.as_str()).zip(&lost).filter(|(_, l)| !**l).map(|(n, _)| n).collect();
-    for v in why.values_mut() { v.retain(|x| !x.split_whitespace().any(|w| gone.contains(w))); v.sort(); v.dedup(); }
+    for v in why.values_mut() { v.retain(|x| !x.split(" of ").next().unwrap().split_whitespace().any(|w| gone.contains(w))); v.sort(); v.dedup(); }
     why.retain(|_, v| !v.is_empty());
     loop {
         let bad: Vec<usize> = (0..n).filter(|&f| !lost[f] && sites.iter().any(|s| s.f == f && lost[s.to])).collect();
@@ -1300,7 +1302,8 @@ fn node(a: &x86::tv_term::Arena, fs: &[x86::tv_term::Fact], st: &x86::ef_state::
     // OBS=k: all of that object
     if let Some(k) = std::env::var("OBS").ok().and_then(|k| k.parse::<usize>().ok()) { if let Some(o) = st.obs.get(k) { for c in &o.cs { eprintln!("  of {k}: {} {}", c.n, match c.k { x86::ef_val::CK::Int(t) => format!("int {}", term(a, t)), x86::ef_val::CK::Word(t) => format!("word {}", term(a, t)), x86::ef_val::CK::Un => "un".into(), x86::ef_val::CK::Any => "any".into(), x86::ef_val::CK::Own { ob, off } => format!("own {ob}+{off:x}"), x86::ef_val::CK::Nil(t) => format!("nil {}", term(a, t)) }); } } }
     eprintln!("  frames {:?}", st.frs.iter().map(|x| (x.inst, x.bb)).collect::<Vec<_>>());
-    if let Some(f) = st.frs.last() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {k} {}", chunks(a, &st.obs[*o].cs)); } } }
+    let from = if std::env::var("FRAMES").is_ok() { 0 } else { st.frs.len().saturating_sub(1) };
+    for (i, f) in st.frs.iter().enumerate().skip(from) { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Priv(o) = l { eprintln!("  local {}{k} {}", if i + 1 == st.frs.len() { String::new() } else { format!("{i}:") }, chunks(a, &st.obs[*o].cs)); } } }
     for (i, f) in st.frs.iter().enumerate() { for (k, l) in f.locs.iter().enumerate() { if let x86::ef_state::LK::Pub(t, n, h) = l { eprintln!("  seen {i}:{k} {n:#x} at {}{}", term(a, *t), if *h { ", alive" } else { "" }); } } }
 }
 

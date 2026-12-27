@@ -37,7 +37,8 @@ fn the_runtimes_calls_are_rows() {
     let Some((img, s)) = image() else { return };
     let tab = AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] };
     let (alloc, free) = (named(&s, &["___rustc12___rust_alloc"]), named(&s, &["___rust_dealloc"]));
-    assert!(check_tails(&img, &tab, s["rt_recs"], alloc, free), "__rust_alloc, __rust_dealloc");
+    // `tails_ok` is for a build in which the two jump to the assembly. In ours they call it, and their rows are `rt_al`'s
+    assert!(!check_tails(&img, &tab, s["rt_recs"], alloc, free));
     assert!(check_gone(&img, s["rt_exit"], named(&s, &["glue", "Asm", "4exit"])), "Asm::exit");
     assert!(check_start(&img, named(&s, &["2rt5start4main"]), s["rt_start"]), "rt_start");
     let sys6 = named(&s, &["glue", "Asm", "4sys6"]);
@@ -46,8 +47,6 @@ fn the_runtimes_calls_are_rows() {
     assert!(check_main(&img, &boot, main), "from _start to main");
     assert!(!check_main(&img, &boot, main + 1));
     // nothing else passes for them
-    assert!(!check_tails(&img, &tab, s["rt_recs"] + 8, alloc, free));
-    assert!(!check_tails(&img, &tab, s["rt_recs"], free, alloc));
     assert!(!check_gone(&img, s["rt_exit"], s["rt_start"]));
     assert!(!check_sys6(&img, s["rt_exit"], sys6));
     assert!(!check_sys6(&img, s["rt_sys6"], s["rt_start"]));
@@ -88,9 +87,9 @@ fn the_alloc_crates_calls_are_rows() {
     }
 }
 
-/// `__rust_alloc` and `__rust_dealloc` are jumps into our own routines: each is its row, not the other's, and a changed byte is refused.
+/// `__rust_alloc` and `__rust_dealloc` call our own routines and return: each is its row, not the other's, and a changed byte is refused.
 #[test]
-fn the_alloc_crates_jumps_are_rows() {
+fn alloc_and_dealloc_are_rows() {
     let Some((mut img, s)) = image() else { return };
     let (al, de) = (named(&s, &["___rustc12___rust_alloc"]), named(&s, &["14___rust_dealloc"]));
     let t = ReTab { alloc: s["rt_alloc"], free: s["rt_free"], cpy: s["memcpy"], set: s["memset"], recs: s["rt_recs"] };
@@ -104,7 +103,7 @@ fn the_alloc_crates_jumps_are_rows() {
     for (sym, dealloc) in [(al, false), (de, true)] {
         let k = img.segs.iter().position(|g| g.x && g.vaddr <= sym && sym - g.vaddr < g.data.len() as u64).unwrap();
         let at = (sym - img.segs[k].vaddr) as usize;
-        let n = (1..64).find(|&n| img.segs[k].data[at + n..at + n + 2] == [0xff, 0x25]).unwrap() + 6;
+        let n = (1..64).find(|&n| img.segs[k].data[at + n..at + n + 2] == [0xff, 0x15]).unwrap() + 8;
         let mut passed = Vec::new();
         for o in 0..n {
             for x in [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] {

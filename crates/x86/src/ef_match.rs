@@ -203,6 +203,17 @@ fn chunks(cs: &Arena, c: &Vec<Ck>, a: &mut Arena, k: &Vec<Ck>, t: &mut Mt)
     {
         let ghost a1 = *a;
         match (c[j].k, k[j].k) {
+            // of a term that is wider than the bytes, those bytes, unless the variable is found elsewhere
+            (CK::Int(u), CK::Int(v)) if (c[j].n == 1 || c[j].n == 2 || c[j].n == 4) && v < a.ns.len() && is_var(cs, u) && matches!(a.ns[v], Node::Bin(..)) => {
+                let was = t.part;
+                t.part = 1;
+                let l = low(a, c[j].n as u8, v);
+                proof { lemma_mt_ext(a1, *a, *t); }
+                let ghost a2 = *a;
+                term(cs, u, a, l, t, 16);
+                t.part = was;
+                proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); }
+            },
             (CK::Int(u), CK::Int(v)) | (CK::Word(u), CK::Word(v)) | (CK::Word(u), CK::Int(v)) | (CK::Nil(u), CK::Nil(v)) => if v < a.ns.len() { term(cs, u, a, v, t, 16); proof { lemma_ext_trans(a0, a1, *a); } },
             (CK::Own { ob: i, off: u }, CK::Own { ob: h, off: v }) => {
                 obj(i, h, t, Ghost(a.ns@));

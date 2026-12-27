@@ -138,7 +138,7 @@ pub fn fits(z: &Cx, h: &x86::ef_walk::Hit, u: &Fun, stk: u64, c: &Stop) -> Optio
                     };
                     if ok { w.push(e); }
                 }
-                if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r @ 0..16, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
+                if let (true, true, CK::Int(t) | CK::Word(t)) = (!w.contains(&home), std::env::var("SHOW").is_ok(), y.cs[i].k) { if true { eprintln!("  AWAY {} {} {:?}: {} in {:?}", c.st.frs[0].inst, h.st.frs[0].inst, h.m.stk.last().map(|s| show(&a, s.t, 9)), show(&a, t, 9), [home].into_iter().map(|e| if let In::Reg(r @ 0..16, _) = e { show(&a, h.m.g[r], 9) } else { String::new() }).collect::<Vec<_>>()); } }
                 if let CK::Int(t) | CK::Word(t) = y.cs[i].k { if let Some(k) = known(&a, fs, t) { w.push(In::Is(k)); } }
                 if let CK::Word(t) = y.cs[i].k { if let Some(k) = x86::ef_match::past(&a, t, V_BASE) { w.push(In::At(k)); } }
                 if let (CK::Word(_), CK::Word(p), false) = (x.cs[i].k, y.cs[i].k, w.contains(&home)) {

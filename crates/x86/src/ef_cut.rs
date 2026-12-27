@@ -326,12 +326,41 @@ pub open spec fn fr_same(cs: Seq<Node>, q2: Rho, c: SFr, ns: Seq<Node>, q: Rho, 
     &&& forall|i: int| 0 <= i < c.locs@.len() ==> lk_same(cs, q2, #[trigger] c.locs@[i], ns, q, k.locs@[i], ps)
 }
 
+/// The two are one number in `n` bytes.
+#[verifier::opaque]
+pub open spec fn low_as(n: usize, x: u64, y: u64) -> bool { x == y || ((n == 1 || n == 2 || n == 4) && x as nat % bmod(n as u8) == y as nat % bmod(n as u8)) }
+
+spec fn mod_of(n: int) -> int { if n <= 0 { 1 } else if n == 1 { 0x100 } else if n == 2 { 0x1_0000 } else if n == 3 { 0x100_0000 } else { 0x1_0000_0000 } }
+
+proof fn lemma_low_byte(n: int, x: u64, y: u64, i: int)
+    requires 0 <= i < n <= 4, x as int % mod_of(n) == y as int % mod_of(n),
+    ensures crate::abi_pass::byte_of(x, i) == crate::abi_pass::byte_of(y, i),
+    decreases i,
+{
+    reveal_with_fuel(crate::abi_pass::byte_of, 2);
+    if n == 2 { assert(x % 0x1_0000 == y % 0x1_0000 ==> x % 256 == y % 256 && (x / 256) % 0x100 == (y / 256) % 0x100) by (bit_vector); }
+    if n == 3 { assert(x % 0x100_0000 == y % 0x100_0000 ==> x % 256 == y % 256 && (x / 256) % 0x1_0000 == (y / 256) % 0x1_0000) by (bit_vector); }
+    if n == 4 { assert(x % 0x1_0000_0000 == y % 0x1_0000_0000 ==> x % 256 == y % 256 && (x / 256) % 0x100_0000 == (y / 256) % 0x100_0000) by (bit_vector); }
+    if i > 0 { lemma_low_byte(n - 1, x / 256, y / 256, i - 1); }
+}
+
+/// So they are the same bytes.
+pub proof fn lemma_low_ints(n: usize, x: u64, y: u64, bs: Seq<AB>)
+    requires low_as(n, x, y), bs.len() <= n, ints(bs, y),
+    ensures ints(bs, x),
+{
+    reveal(low_as);
+    if x != y {
+        assert forall|i: int| 0 <= i < bs.len() implies #[trigger] bs[i] is Un || bs[i] == AB::By(crate::abi_pass::byte_of(x, i), None) by { lemma_low_byte(n as int, x, y, i); }
+    }
+}
+
 /// What the chunk `k` says implies what `c` says. A word that is no pointer is a word.
 pub open spec fn ck_same(cs: Seq<Node>, q2: Rho, c: Ck, ns: Seq<Node>, q: Rho, k: Ck, ps: Seq<usize>) -> bool {
     c.n == k.n && match (c.k, k.k) {
         (CK::Any, _) => true,
         (_, CK::Un) => c.k is Un || (c.k is Int && c.n <= 8) || (c.k is Word && c.n == 8),
-        (CK::Int(x), CK::Int(y)) => val(cs, q2, x) == val(ns, q, y),
+        (CK::Int(x), CK::Int(y)) => low_as(c.n, val(cs, q2, x), val(ns, q, y)),
         (CK::Word(x), CK::Word(y)) => val(cs, q2, x) == val(ns, q, y),
         (CK::Nil(x), CK::Nil(y)) => c.n == 8 && val(cs, q2, x) == val(ns, q, y),
         (CK::Word(x), CK::Int(y)) => c.n == 8 && val(cs, q2, x) == val(ns, q, y),
@@ -714,6 +743,7 @@ proof fn lemma_each_next(v: Vw, ps: Seq<usize>, cs: Seq<Node>, q2: Rho, q3: Rho,
     if c.len() > 0 {
         assert(ck_same(cs, q3, c[0], ns, q, k[0], ps));
         assert forall|i: int| 0 <= i < c.drop_first().len() implies ck_same(cs, q3, #[trigger] c.drop_first()[i], ns, q, k.drop_first()[i], ps) by { assert(ck_same(cs, q3, c[i + 1], ns, q, k[i + 1], ps)); }
+        if let (CK::Int(x), CK::Int(y)) = (c[0].k, k[0].k) { lemma_low_ints(c[0].n, val(cs, q2, x), val(ns, q, y), bs.take(c[0].n as int)); }
         lemma_each_next(v, ps, cs, q2, q3, c.drop_first(), ns, q, k.drop_first(), bs.skip(c[0].n as int));
     }
 }

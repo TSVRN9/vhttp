@@ -51,7 +51,7 @@ pub ghost struct Got { pub m1: Mid, pub l1: Lie, pub bs: Seq<AB>, pub h: How }
 
 /// It is what the leaf rule asks for (`ef_leafcall::did`).
 pub open spec fn does(w: Side, we: We, need: u64, l: Leaf, v: Vw, pm: Pt, tg: Tgt, rt: Ty, g: Got) -> bool {
-    served(w, mid_of(pm), tg, l, rt, g.m1, g.bs, g.h) && g.h.b >= 1 && left(we, need, v.l, pm, g.l1, mid_pt(pm, g.m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, pm, mid_pt(pm, g.m1))) && (l is Alloc || l is AllocZ ==> crate::ef_olds::gains(we.kn, need, pm, mid_pt(pm, g.m1)))
+    served(w, mid_of(pm), tg, l, rt, g.m1, g.bs, g.h) && g.h.b >= 1 && left(we, need, v.l, pm, g.l1, mid_pt(pm, g.m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, need, pm, mid_pt(pm, g.m1))) && (l is Alloc || l is AllocZ ==> crate::ef_olds::gains(we.kn, need, pm, mid_pt(pm, g.m1)))
 }
 
 /// MIR leaves the call undefined, in every environment that goes on as the run did.
@@ -138,7 +138,7 @@ proof fn lemma_left(we: We, w: Side, need: u64, b: Bk, v: Vw, pm: Pt, m1: Mid, l
     requires
         enters_leaf(we, w, need, b, v, pm), we.heap, served(w, mid_of(pm), tg, l, rt, m1, bs, h), tied(we.kn, l1, heap_base() as int, m1), ptrs_stay(we.kn, pm.c.mem, v.l, m1.mem, l1),
         restored(lay_leaf(we, need, b, pm), pm.s, m1.s), stirs(we.kn.recs, true, frame(pm.s.gpr[4], need), pm.s, m1.s), stays(pm.c.mem, v.l, m1.mem, l1), m1.mem != pm.c.mem, m1.ch.nu == pm.ch.nu,
-        l is Dealloc ==> need == 0 && crate::ef_ours::lasting(we.kn, pm.s.mem, m1.s.mem),
+        l is Dealloc ==> crate::ef_ours::lasting(we.kn, pm.s.mem, m1.s.mem, frame(pm.s.gpr[4], need)),
         l is Alloc || l is AllocZ ==> crate::ef_ours::grown(we.kn, pm.s.mem, m1.s.mem, frame(pm.s.gpr[4], need), m1.s.gpr[0], pm.s.gpr[7]),
     ensures does(w, we, need, l, v, pm, tg, rt, Got { m1, l1, bs, h }),
 {
@@ -172,12 +172,12 @@ pub open spec fn ptr_got(we: We, g: Got) -> bool { exists|q: PV| g.bs == #[trigg
 #[verifier::spinoff_prover]
 pub proof fn thm_does_alloc(w: Side, we: We, tab: ReTab, sym: u64, y: Option<u64>, b: Bk, v: Vw, pm: Pt, j: nat, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        match y { None => al_row(we.img, tab, sym), Some(y) => ze_row(we.img, tab, sym, y) }, enters_leaf(we, w, if y is None { 0 } else { 16 }, b, v, pm), we.heap,
+        match y { None => al_row(we.img, tab, sym), Some(y) => ze_row(we.img, tab, sym, y) }, enters_leaf(we, w, 16, b, v, pm), we.heap,
         we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym), pm.s.gpr[6] == pow2(j),
         tg.vs.len() == 2, num_in(tg.vs, 0, pm.s.gpr[7]), num_in(tg.vs, 1, pm.s.gpr[6]),
     ensures ({
         let l = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
-        match r { Ok(g) => does(w, we, if y is None { 0 } else { 16 }, l, v, pm, tg, rt, g) && ptr_got(we, g), Err(u) => halts(w, l, pm, tg, rt, u) }
+        match r { Ok(g) => does(w, we, 16, l, v, pm, tg, rt, g) && ptr_got(we, g), Err(u) => halts(w, l, pm, tg, rt, u) }
     }),
 {
     hide(al_row);
@@ -189,7 +189,7 @@ pub proof fn thm_does_alloc(w: Side, we: We, tab: ReTab, sym: u64, y: Option<u64
     hide(stays);
     hide(low);
     let l = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
-    let need = if y is None { 0u64 } else { 16 };
+    let need = 16;
     let a = mid_of(pm);
     if num_arg(tg.vs[0]) is Err || num_arg(tg.vs[1]) is Err {
         assert forall|e: EEnv| #[trigger] follows(w.fx, e, pm.ch, pm.c.io) implies leaf(w.m, e, pm.c.mem, pm.c.io, l, tg.g, tg.vs, rt) == LRes::Err(Er::Ub(Uk::Invalid)) by {
@@ -246,9 +246,9 @@ proof fn lemma_to_none(w: Side, a: Mid, tg: Tgt, rt: Ty)
 #[verifier::spinoff_prover]
 pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, d: bool, b: Bk, v: Vw, pm: Pt, tg: Tgt, rt: Ty) -> (r: Result<Got, Uk>)
     requires
-        fr_row(we.img, tab, sym, d), d ==> pm.s.gpr[7] == we.kn.recs, enters_leaf(we, w, 0, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym),
+        fr_row(we.img, tab, sym, d), d ==> pm.s.gpr[7] == we.kn.recs, enters_leaf(we, w, 16, b, v, pm), we.heap, we.kn.recs == wrap(we.base + tab.recs), pm.s.rip == wrap(we.base + sym),
         tg.vs.len() == 3, ptr_in(we, v, tg.vs, 0, fr_p(d, pm.s)), num_in(tg.vs, 1, fr_n(d, pm.s)), num_in(tg.vs, 2, fr_a(d, pm.s)),
-    ensures match r { Ok(g) => does(w, we, 0, Leaf::Dealloc, v, pm, tg, rt, g) && g.bs.len() == 0, Err(u) => halts(w, Leaf::Dealloc, pm, tg, rt, u) },
+    ensures match r { Ok(g) => does(w, we, 16, Leaf::Dealloc, v, pm, tg, rt, g) && g.bs.len() == 0, Err(u) => halts(w, Leaf::Dealloc, pm, tg, rt, u) },
 {
     hide(fr_row);
     hide(enters_leaf);
@@ -270,11 +270,11 @@ pub proof fn thm_does_dealloc(w: Side, we: We, tab: ReTab, sym: u64, d: bool, b:
         return Err(Uk::Alloc);
     }
     assert(v.mem == pm.c.mem) by { reveal(enters_leaf); }
-    lemma_enters_heap(we, w, tab, 0, sym, b, v, pm);
-    match thm_piece_dealloc(w, we.img, tab, lay_leaf(we, 0, b, pm), a, sym, d, we.kn, v.l, heap_base() as int, q, tg, rt) {
+    lemma_enters_heap(we, w, tab, 16, sym, b, v, pm);
+    match thm_piece_dealloc(w, we.img, tab, lay_leaf(we, 16, b, pm), a, sym, d, we.kn, v.l, heap_base() as int, q, tg, rt) {
         None => Err(Uk::Alloc),
         Some((m1, h)) => {
-            lemma_left(we, w, 0, b, v, pm, m1, v.l, l, tg, rt, seq![], h);
+            lemma_left(we, w, 16, b, v, pm, m1, v.l, l, tg, rt, seq![], h);
             Ok(Got { m1, l1: v.l, bs: seq![], h })
         },
     }

@@ -239,7 +239,7 @@ proof fn lemma_fits_left(m: ctmir::mir::MirCrate, we: We, need: u64, ns: Seq<Nod
 /// What the leaf did: `m1` is where both sides are after it, `l1` where the machine has the objects then, `bs` the result.
 pub open spec fn did(w: Side, we: We, need: u64, l: Leaf, v: Vw, p: Pt, ch1: crate::ef_sim::Ch, mem: Mem, fr: EFr, tg: Tgt, d: Pl, m1: Mid, l1: crate::eff_abi::Lie, bs: Seq<AB>, h: How) -> bool {
     let pm = amid(p, ch1, mem, fr);
-    served(w, Mid { ch: ch1, mem, io: p.c.io, s: p.s, k: p.k }, tg, l, d.ty, m1, bs, h) && h.b >= 1 && (l is Syscall || we.heap) && left(we, need, v.l, pm, l1, mid_pt(pm, m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, pm, mid_pt(pm, m1))) && (l is Alloc || l is AllocZ ==> crate::ef_olds::gains(we.kn, need, pm, mid_pt(pm, m1)))
+    served(w, Mid { ch: ch1, mem, io: p.c.io, s: p.s, k: p.k }, tg, l, d.ty, m1, bs, h) && h.b >= 1 && (l is Syscall || we.heap) && left(we, need, v.l, pm, l1, mid_pt(pm, m1)) && (l is Dealloc ==> crate::ef_olds::gentle(we.kn, need, pm, mid_pt(pm, m1))) && (l is Alloc || l is AllocZ ==> crate::ef_olds::gains(we.kn, need, pm, mid_pt(pm, m1)))
 }
 
 /// The three cuts of a leaf's call, and what the checks show of the way between them.

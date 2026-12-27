@@ -382,6 +382,9 @@ named by its halves in the join.
 - An index into a ring, `if i < n { i } else { i - n }`, is a difference with a choice in it whose two words are both still in memory, or counted on by a constant since. A cut keeps its form instead of a new variable, and two cuts are joined piece by piece (`ring` in `tests/walks/mod.rs`, `ringed` in `tests/walks/join.rs`): the bounds check after it needs both.
 - A value that the machine has put into a hole of its frame before a call of the allocator, while MIR has it in a private local, gives that local its place there (`spilled` in `tests/walks/mod.rs`). A value that nobody reads again is known by its size only.
 - A register whose word MIR has too, put together in another way, takes MIR's term at a cut once `ef_same::same_val` has proved the two equal (`ALIKE` under `SHOW` names those it could not). Of the laps that ask for a cut, those where MIR has made much less of what the machine has are left out (`holds`).
+- A chunk of 1, 2 or 4 bytes in a cut says only the low bytes of its term (`ef_cut::low_as`): the machine often has a flag in the low byte of a word whose other bytes MIR does not know. The producer writes such a chunk as `Low(n, word)`.
+- A truth value that MIR gets by two tests, the second only if the first does not settle it, the machine has as an `or` or an `and` of both. The producer proposes the operation (`J::either`); `same_val` decides.
+- `cmov` from memory (`tv_step_cmov`): the place is read whether or not the condition holds. There are eight in the file.
 
 **The three states nothing is said of**: a run that has gone deeper than the stack is measured for (`ef_act::sunk`), one about to make a copy that may cut a pointer in two (`ef_haul::torn_at`), and
 one about to send the kernel a byte of a pointer (`ef_spill::spills_at`): MIR knows of such a byte only the address that it gave the object itself, and a function that is handed a buffer cannot tell.

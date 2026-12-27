@@ -286,16 +286,16 @@ pub fn olds_held_x(es: &Vec<Rd>) -> (r: bool)
 
 /// What the routine for that leaves, besides: `ef_left::left`.
 #[verifier::opaque]
-pub open spec fn gentle(kn: Known, p: Pt, p1: Pt) -> bool { lasting(kn, p.s.mem, p1.s.mem) && stirs(kn.recs, true, frame(p.s.gpr[4], 0), p.s, p1.s) }
+pub open spec fn gentle(kn: Known, need: u64, p: Pt, p1: Pt) -> bool { lasting(kn, p.s.mem, p1.s.mem, frame(p.s.gpr[4], need)) && stirs(kn.recs, true, frame(p.s.gpr[4], need), p.s, p1.s) }
 
 /// What `__rust_alloc` and `__rust_alloc_zeroed` leave, which use `need` bytes of stack.
 #[verifier::opaque]
 pub open spec fn gains(kn: Known, need: u64, p: Pt, p1: Pt) -> bool { crate::ef_ours::grown(kn, p.s.mem, p1.s.mem, frame(p.s.gpr[4], need), p1.s.gpr[0], p.s.gpr[7]) }
 
 /// It is idle.
-pub proof fn lemma_gentle_idle(t: Tab, we: We, f: nat, b: Bk, p: Pt, p1: Pt)
+pub proof fn lemma_gentle_idle(t: Tab, we: We, f: nat, b: Bk, k: u64, need: u64, p: Pt, p1: Pt)
     requires
-        footing(t, we, f, b), gentle(b.kn, p, p1), b.s0.mem == p.s.mem, b.l0.heap,
+        footing(t, we, f, b), gentle(b.kn, need, p, p1), b.s0.mem == p.s.mem, b.l0.heap, b.floor == we.floor, p.s.gpr[4] == b.lay.rsp - k, k + need <= t.funs[f as int].need,
         forall|x: u64| #[trigger] on_stack(we, x) ==> !crate::ef_stir::heaps(p.s, b.kn.recs, x as int),
     ensures idle(b, p1.s.mem),
 {
@@ -307,8 +307,9 @@ pub proof fn lemma_gentle_idle(t: Tab, we: We, f: nat, b: Bk, p: Pt, p1: Pt)
         assert(on_stack(we, x));
         assert(b.s0.wr.contains(x));
         assert(p.s.mem.dom().contains(x));
-        assert(!frame(p.s.gpr[4], 0)(x as int));
+        assert(!frame(p.s.gpr[4], need)(x as int));
     }
+    assert forall|x: u64| !(b.floor <= x < b.lay.rsp) implies !#[trigger] frame(p.s.gpr[4], need)(x as int) by {}
 }
 
 } // verus!

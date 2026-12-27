@@ -259,6 +259,26 @@ pub fn settled(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
         let x = facts[i];
         proof { assert(a.has(facts@[i as int].t)); }
         if cmp_node(a, x.t) { if x.t < low { low = x.t; } few.push(x); }
+        // with the one before it that makes its two sides one, which a term may have without any comparison
+        if x.v == 0 {
+            if let Some(g) = evens(a, &facts, x.t) {
+                low = 0;
+                let ghost f0 = few@;
+                let mut j: usize = 0;
+                while j < g.len()
+                    invariant f0.len() <= few@.len(), j <= g@.len(), few@.len() == f0.len() + j, forall|l: int| 0 <= l < f0.len() ==> few@[l] == f0[l], forall|l: int| 0 <= l < j ==> few@[f0.len() + l] == g@[l],
+                    decreases g.len() - j,
+                {
+                    few.push(g[j]);
+                    j += 1;
+                }
+                proof {
+                    assert forall|l: int| 0 <= l < few@.len() implies exists|n: int| 0 <= n < facts@.len() && facts@[n] == #[trigger] few@[l] by {
+                        if l < f0.len() { assert(few@[l] == f0[l]); } else { assert(few@[l] == g@[l - f0.len()]); }
+                    }
+                }
+            }
+        }
         i += 1;
     }
     proof { lemma_ext(*a, *a); }
@@ -467,7 +487,9 @@ fn restate(a: &mut Arena, facts: Vec<Fact>, k: usize, n: usize, low: usize, few:
 /// The two facts that make the sides of the comparison `c` the same, if `fs` has them: neither is less than the other.
 fn evens(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<Vec<Fact>>)
     requires a.wf(), a.has(c), facts_in(a.ns@, fs@),
-    ensures r matches Some(g) ==> facts_in(a.ns@, g@) && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> facts_ok(a.ns@, q, g@),
+    ensures
+        r matches Some(g) ==> facts_in(a.ns@, g@) && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> facts_ok(a.ns@, q, g@),
+        r matches Some(g) ==> forall|l: int| 0 <= l < g@.len() ==> exists|n: int| 0 <= n < fs@.len() && fs@[n] == #[trigger] g@[l],
 {
     let (x, y) = match a.ns[c] { Node::Bin(Op::Lt, x, y) => (x, y), _ => return None };
     let (mut i, mut j): (Option<usize>, Option<usize>) = (None, None);
@@ -489,6 +511,7 @@ fn evens(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<Vec<Fact>>)
     g.push(fs[i]);
     g.push(fs[j]);
     proof {
+        assert(fs@[i as int] == g@[0] && fs@[j as int] == g@[1]);
         assert(a.has(fs@[i as int].t) && a.has(fs@[j as int].t));
         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies facts_ok(a.ns@, q, g@) by { assert(val(a.ns@, q, fs@[i as int].t) == fs@[i as int].v); assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v); }
     }
@@ -1005,7 +1028,7 @@ fn more_of(a: &mut Arena, fs: &Vec<Fact>, i: usize) -> (r: Option<Fact>)
         assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, fs@) implies val(a1.ns@, q, x.t) == x.v by { assert(val(a1.ns@, q, fs@[i as int].t) == fs@[i as int].v); }
     }
     let c = match a.ns[x.t] { Node::Can(..) | Node::Live(..) => true, _ => false };
-    let y = if c { there(a, fs, &x) } else if let Node::Bin(Op::Sub, _, _) = a.ns[x.t] { crate::ef_scale::scaled(a, fs, &x) } else if let Node::Bin(Op::Eq, _, _) = a.ns[x.t] { crate::ef_scale::unlike(a, fs, &x) } else { low_fact(a, fs, &x) };
+    let y = if c { there(a, fs, &x) } else if let Node::Bin(Op::Sub, _, _) = a.ns[x.t] { crate::ef_scale::scaled(a, fs, &x) } else if let Node::Bin(Op::Eq, _, e) = a.ns[x.t] { if as_const(a, e).is_some() { crate::ef_scale::unlike(a, fs, &x) } else { crate::ef_scale::named(a, fs, &x) } } else { low_fact(a, fs, &x) };
     proof {
         lemma_ext_trans(a0, a1, *a);
         lemma_facts_ext(a1, *a, fs@);

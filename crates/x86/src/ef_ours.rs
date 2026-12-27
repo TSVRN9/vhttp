@@ -29,8 +29,8 @@ pub open spec fn ours(kn: Known, heap: bool, mm: Map<u64, u8>, x: u64) -> bool {
 /// The allocator has in `m2` what it has in `m1`.
 pub open spec fn ours_same(kn: Known, heap: bool, m1: Map<u64, u8>, m2: Map<u64, u8>) -> bool { forall|x: u64| #[trigger] ours(kn, heap, m2, x) == ours(kn, heap, m1, x) }
 
-/// What is ours after a step was before, with the same bytes.
-pub open spec fn lasting(kn: Known, m0: Map<u64, u8>, m1: Map<u64, u8>) -> bool { forall|x: u64| #[trigger] ours(kn, true, m1, x) && m0.dom().contains(x) ==> ours(kn, true, m0, x) && m1[x] == m0[x] }
+/// What is ours after a step was before, with the same bytes, off the bytes `d`.
+pub open spec fn lasting(kn: Known, m0: Map<u64, u8>, m1: Map<u64, u8>, d: spec_fn(int) -> bool) -> bool { forall|x: u64| #[trigger] ours(kn, true, m1, x) && m0.dom().contains(x) && !d(x as int) ==> ours(kn, true, m0, x) && m1[x] == m0[x] }
 
 pub proof fn lemma_ours_is(kn: Known, heap: bool, s: MState, x: u64)
     ensures ours(kn, heap, s.mem, x) == (heap ==> !loose(s, kn.recs, x as int)),
@@ -105,11 +105,11 @@ pub proof fn lemma_ours_off(kn: Known, heap: bool, s: MState, x: u64)
 
 // ---- a block given back ----
 
-pub proof fn lemma_lasting_free(kn: Known, s: MState, t: MState, ptr: u64, size: u64, align: u64)
+proof fn lemma_lasting_one(kn: Known, s: MState, t: MState, ptr: u64, size: u64, align: u64, d: spec_fn(int) -> bool)
     requires
         heap_ok(s, kn.recs), size >= 1, align >= 1, heap::model::live(crate::alloc_rep::view(s, kn.recs), heap::model::cls_of(size, align), ptr),
         heap_call(s, t, kn.recs, heap::model::Req::Free { ptr, size, align }),
-    ensures lasting(kn, s.mem, t.mem),
+    ensures lasting(kn, s.mem, t.mem, d),
 {
     use crate::alloc_rep::*;
     let hp = kn.recs;
@@ -129,6 +129,29 @@ pub proof fn lemma_lasting_free(kn: Known, s: MState, t: MState, ptr: u64, size:
         }
         assert(!own(t, hp, x as int));
         assert(!own(s, hp, x as int));
+    }
+}
+
+/// The same between writes to the frame `d`.
+pub proof fn lemma_lasting_free(kn: Known, s: MState, u: MState, t: MState, g: MState, ptr: u64, size: u64, align: u64, d: spec_fn(int) -> bool)
+    requires
+        heap_ok(s, kn.recs), size >= 1, align >= 1, heap::model::live(crate::alloc_rep::view(s, kn.recs), heap::model::cls_of(size, align), ptr), crate::ef_stir::no_own(s, kn.recs, d),
+        crate::ef_realloc::aside(s, u, d), heap_call(u, t, kn.recs, heap::model::Req::Free { ptr, size, align }), crate::ef_realloc::aside(t, g, d), crate::ef_stir::no_own(t, kn.recs, d), heap_ok(t, kn.recs),
+    ensures lasting(kn, s.mem, g.mem, d),
+{
+    hide(heap_ok);
+    hide(crate::alloc_rep::own);
+    hide(crate::alloc_rep::view);
+    hide(heap_call);
+    lemma_ours_past(kn, s, u, d);
+    lemma_lasting_one(kn, u, t, ptr, size, align, d);
+    assert(t.mem.dom() == u.mem.dom()) by { reveal(heap_call); }
+    lemma_ours_past(kn, t, g, d);
+    assert forall|x: u64| #[trigger] ours(kn, true, g.mem, x) && s.mem.dom().contains(x) && !d(x as int) implies ours(kn, true, s.mem, x) && g.mem[x] == s.mem[x] by {
+        assert(ours(kn, true, t.mem, x) && ours(kn, true, u.mem, x));
+        assert(t.mem.dom().contains(x));
+        assert(g.mem[x] == t.mem[x]);
+        assert(t.mem[x] == u.mem[x]);
     }
 }
 

@@ -542,3 +542,51 @@ fn a_length_no_more_than_an_address() {
         assert_eq!(x86::ef_iv::refute(&a, &fs, 40), known);
     }
 }
+
+/// `frags::runs::walk_b`: whether the last run ends where this one begins, as LLVM works it out without a branch; the key is the start by its order.
+#[test]
+fn two_that_differ_by_name() {
+    for apart in [true, false] {
+        let mut a = Arena { ns: vec![Node::Var(6), Node::Var(12), Node::Var(13), Node::Var(10), Node::Load(8, 3)] };
+        let (s, some, end, key) = (0, 1, 2, 4);
+        let (l, m) = (bin(&mut a, Op::Lt, key, s, 8), bin(&mut a, Op::Lt, s, key, 8));
+        let e = bin(&mut a, Op::Eq, s, end, 8);
+        let mut fs = vec![Fact { t: l, v: 0 }, Fact { t: m, v: 0 }, Fact { t: some, v: 1 }];
+        if apart { fs.push(Fact { t: e, v: 0 }); }
+        let q = bin(&mut a, Op::Eq, end, key, 8);
+        let d = bin_c(&mut a, Op::Eq, q, 0, 8);
+        assert_eq!(x86::tv_case::decide(&mut a, &fs, q), if apart { Some(0) } else { None }, "eq");
+        assert_eq!(x86::tv_case::decide(&mut a, &fs, d), if apart { Some(1) } else { None }, "not eq");
+        let b = x86::tv_term::low(&mut a, 1, some);
+        let b = intern(&mut a, Node::Low(1, some)).max(b);
+        let k = konst(&mut a, 0xff);
+        let n = bin(&mut a, Op::Sub, k, b, 8);
+        let n = x86::tv_term::low(&mut a, 1, n);
+        let o = bin(&mut a, Op::Or, d, n, 8);
+        let t = bin_c(&mut a, Op::And, o, 1, 8);
+        let w = x86::tv_mx::simp(&mut a, &fs, n, 32);
+        assert_eq!(as_const(&a, w), Some(0xfe));
+        assert_eq!(x86::ef_same::is_val(&mut a, &fs, t, 1), apart, "all");
+        let one = konst(&mut a, 1);
+        assert_eq!(x86::ef_same::same_val(&mut a, &fs, t, one, x86::ef_same::NEST), apart, "same");
+    }
+}
+
+/// `streams::ent_res`: at least a number, or nothing, as two choices, where the facts tell only that the count is below the number.
+#[test]
+fn a_choice_that_a_bound_decides() {
+    let mut a = Arena { ns: vec![Node::Var(28)] };
+    let m = bin_c(&mut a, Op::Mul, 0, 6, 8);
+    let (l, k) = (bin_c(&mut a, Op::Lt, m, 0x80, 8), bin_c(&mut a, Op::Lt, m, 0x81, 8));
+    let z = bin_c(&mut a, Op::Eq, 0, 0, 8);
+    let fs = vec![Fact { t: l, v: 1 }, Fact { t: z, v: 0 }];
+    assert_eq!(x86::tv_case::decide(&mut a, &fs, k), Some(1), "bound");
+    let fs = vec![Fact { t: l, v: 1 }, Fact { t: z, v: 0 }, Fact { t: k, v: 1 }];
+    let (o, n) = (konst(&mut a, 0), konst(&mut a, 0x80));
+    let w = bin(&mut a, Op::Sub, o, k, 8);
+    let x = bin(&mut a, Op::Xor, m, n, 8);
+    let y = bin(&mut a, Op::And, w, x, 8);
+    let c = bin(&mut a, Op::Xor, m, y, 8);
+    let r = x86::tv_case::settle(&mut a, &fs, c);
+    assert_eq!(as_const(&a, r), Some(0x80));
+}

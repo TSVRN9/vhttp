@@ -115,4 +115,27 @@ pub fn unlike(a: &mut Arena, fs: &Vec<Fact>, x: &Fact) -> (r: Option<Fact>)
     Some(Fact { t, v: 0 })
 }
 
+/// Of two terms that are not equal, neither a number, that what the facts say they are is not either: where `x` and `y` are one by their order, `z != x` says that `z != y`.
+pub fn named(a: &mut Arena, fs: &Vec<Fact>, x: &Fact) -> (r: Option<Fact>)
+    requires old(a).wf(), old(a).has(x.t), facts_in(old(a).ns@, fs@), forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(old(a).ns@, q, x.t) == x.v,
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(y) ==> final(a).has(y.t) && forall|q: Rho| #[trigger] facts_ok(old(a).ns@, q, fs@) ==> val(final(a).ns@, q, y.t) == y.v,
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[x.t as int], x.t as int)); }
+    if x.v != 0 { return None; }
+    let (d, e) = match a.ns[x.t] { Node::Bin(Op::Eq, d, e) => (d, e), _ => return None };
+    if matches!(a.ns[d], Node::Const(_)) || matches!(a.ns[e], Node::Const(_)) { return None; }
+    let (u, w) = (crate::tv_was::told(a, fs, d), crate::tv_was::told(a, fs, e));
+    if u == d && w == e { return None; }
+    let t = bin(a, Op::Eq, u, w, 8);
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, fs@) implies val(a.ns@, q, t) == 0 by {
+            lemma_node_bin(a0, x.t, Op::Eq, d, e);
+            assert(val(a0.ns@, q, u) == val(a0.ns@, q, d));
+            assert(val(a0.ns@, q, w) == val(a0.ns@, q, e));
+        }
+    }
+    Some(Fact { t, v: 0 })
+}
+
 } // verus!

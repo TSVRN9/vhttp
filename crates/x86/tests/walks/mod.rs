@@ -1414,6 +1414,34 @@ fn bare(h: &x86::ef_walk::Hit, u: &Fun, lent: Option<(u64, u64)>, d: u64) -> Vec
     v
 }
 
+/// `t` with the comparisons in it put in that the facts decide by the bounds they give, as `x < 0x81` where `x < 0x80`.
+fn settled(a: &mut Arena, fs: &Vec<x86::tv_term::Fact>, t: usize) -> usize {
+    let (mut todo, mut seen, mut gs) = (vec![t], std::collections::BTreeSet::new(), vec![]);
+    while let Some(x) = todo.pop() {
+        if seen.len() > 200 { return t; }
+        if !seen.insert(x) { continue; }
+        match a.ns[x] {
+            Node::Bin(o, y, z) => { if matches!(o, Op::Lt | Op::Slt | Op::Eq) { gs.push(x); } todo.extend([y, z]); }
+            Node::Low(_, y) => todo.push(y),
+            Node::Load(..) => gs.push(x),
+            _ => {}
+        }
+    }
+    let to: BTreeMap<usize, u64> = gs.into_iter().filter_map(|g| if let Node::Load(..) = a.ns[g] { x86::tv_term::known(a, fs, g) } else { x86::tv_case::decide(a, fs, g) }.map(|v| (g, v))).collect();
+    fn put(a: &mut Arena, to: &BTreeMap<usize, u64>, t: usize, has: &mut BTreeMap<usize, usize>) -> usize {
+        if let Some(v) = to.get(&t) { return konst(a, *v); }
+        if let Some(r) = has.get(&t) { return *r; }
+        let r = match a.ns[t] {
+            Node::Bin(o, x, y) => { let (u, w) = (put(a, to, x, has), put(a, to, y, has)); if (u, w) == (x, y) { t } else { x86::tv_term::bin(a, o, u, w, 8) } }
+            Node::Low(n, x) => { let u = put(a, to, x, has); if u == x { t } else { x86::tv_term::low(a, n, u) } }
+            _ => t,
+        };
+        has.insert(t, r);
+        r
+    }
+    if to.is_empty() { t } else { put(a, &to, t, &mut BTreeMap::new()) }
+}
+
 /// The node at a call with MIR's own terms in the slots and in the registers that the callee keeps, where those hold a value of MIR's that each side has put together in its own way: joined with
 /// another call, the two would have a name each, and nothing would tell that these are one.
 pub fn alike(h: &x86::ef_walk::Hit) -> x86::ef_walk::Hit {
@@ -1431,22 +1459,50 @@ pub fn alike(h: &x86::ef_walk::Hit) -> x86::ef_walk::Hit {
         if hi - lo > 0xff { continue; }
         for k in &nums { let Node::Const(c) = h.a.ns[*k] else { continue }; if lo <= c && c <= hi && trial::is(&mut h.a, &h.facts, t, c) { h.m.g[r] = *k; break; } }
     }
+    // (of a term that is wider than the bytes it is in, those bytes: what the machine makes of them in a register has no more)
+    for (t, n) in has.iter_mut() {
+        if ![1, 2, 4].contains(n) || !made(&h.a, *t) || matches!(h.a.ns[*t], Node::Low(..)) || x86::tv_term::range(&h.a, &h.facts, *t).1 >> (8 * *n) == 0 { continue; }
+        let l = x86::tv_term::low(&mut h.a, *n as u8, *t);
+        for o in h.st.obs.iter_mut().filter(|o| o.live) { for c in o.cs.iter_mut().filter(|c| c.n == *n) { if let CK::Int(u) = &mut c.k { if *u == *t { *u = l; } } } }
+        *t = l;
+    }
     has.retain(|(t, n)| *n >= 8 || x86::tv_term::range(&h.a, &h.facts, *t).1 >> (8 * n) == 0);
+    // (a number that no byte holds is as good as a term, however far the machine's choice could go without the facts)
+    has.extend(nums.iter().filter(|k| matches!(h.a.ns[**k], Node::Const(c) if c > 0xff)).map(|k| (*k, 8)));
     if has.is_empty() || has.len() > 200 { return h; }
     // which slot or register, its term and its size
     let mut of: Vec<(Result<usize, usize>, usize, usize)> = h.m.stk.iter().enumerate().map(|(k, s)| (Ok(k), s.t, s.n as usize)).chain([3, 5, 12, 13, 14, 15].map(|r| (Err(r), h.m.g[r], 8))).collect();
     of.retain(|x| made(&h.a, x.1) && !has.iter().any(|y| y.0 == x.1));
     if of.is_empty() { return h; }
-    let vs = trial::prints(&h.a, &h.facts, has.iter().map(|x| x.0));
-    let ws = trial::prints(&h.a, &h.facts, of.iter().map(|x| x.1).collect::<Vec<_>>().into_iter());
+    // (the states of `prints` meet no fact that bounds a term, so what such facts decide is put in first)
+    let vs: Vec<usize> = has.iter().map(|x| settled(&mut h.a, &h.facts, x.0)).collect();
+    let ws: Vec<usize> = of.iter().map(|x| settled(&mut h.a, &h.facts, x.1)).collect();
+    let (vs, ws) = (trial::prints(&h.a, &h.facts, vs.into_iter()), trial::prints(&h.a, &h.facts, ws.into_iter()));
     for (x, w) in of.iter().zip(ws) {
         // (a number below 256 is many things)
-        for k in (0..has.len()).filter(|k| vs[*k] == w && (x.0.is_err() || has[*k].1 == x.2)) {
+        for k in (0..has.len()).filter(|k| vs[*k] == w && (x.2 >= 8 || has[*k].1 == x.2)) {
             if !trial::same(&mut h.a, &h.facts, x.1, has[k].0, x86::ef_same::NEST) {
                 if std::env::var("SHOW").is_ok() { eprintln!("  ALIKE {:x} {:?}: {} and {}", h.m.pc, x.0, super::term(&h.a, x.1), super::term(&h.a, has[k].0)); }
                 continue;
             }
             match x.0 { Ok(i) => h.m.stk[i].t = has[k].0, Err(r) => h.m.g[r] = has[k].0 }
+            break;
+        }
+    }
+    // a few bytes of MIR's that are the low ones of a wider word, in which something else is left above them
+    let few: Vec<(usize, usize)> = has.iter().zip(&vs).filter(|(x, _)| x.1 < 8 && made(&h.a, x.0)).map(|(x, _)| *x).filter(|(t, _)| !h.m.stk.iter().any(|s| s.t == *t) && ![3, 5, 12, 13, 14, 15].iter().any(|r| h.m.g[*r] == *t)).collect();
+    if few.is_empty() { return h; }
+    let wide: Vec<(usize, usize)> = h.m.stk.iter().map(|s| (s.t, s.n as usize)).chain([3, 5, 12, 13, 14, 15].map(|r| (h.m.g[r], 8))).filter(|x| made(&h.a, x.0)).collect();
+    for (t, n) in few {
+        let s = settled(&mut h.a, &h.facts, t);
+        for &(w, k) in &wide {
+            if k <= n || ![1, 2, 4].contains(&n) { continue; }
+            let l = x86::tv_term::low(&mut h.a, n as u8, w);
+            if l == t || l == w { continue; }
+            let q = settled(&mut h.a, &h.facts, l);
+            let v = trial::prints(&h.a, &h.facts, [s, q].into_iter());
+            if v[0] != v[1] || !trial::same(&mut h.a, &h.facts, l, t, x86::ef_same::NEST) { continue; }
+            for o in h.st.obs.iter_mut().filter(|o| o.live) { for c in o.cs.iter_mut().filter(|c| c.n == n) { if let CK::Int(u) = &mut c.k { if *u == t { *u = l; } } } }
             break;
         }
     }
