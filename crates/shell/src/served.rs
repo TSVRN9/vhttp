@@ -165,30 +165,29 @@ pub proof fn lemma_aside_clock(h0: Seq<Ev>, h1: Seq<Ev>, t0: u64, t1: u64)
         clock_at_end(h0) == t0 as nat,
     ensures
         clock_at_end(h1) == t1 as nat,
-    decreases h1.len(),
+{
+    lemma_aside_clock_at(h0, h1, t0, t1, h1.len() as int);
+    assert(h1.take(h1.len() as int) =~= h1);
+}
+
+proof fn lemma_aside_clock_at(h0: Seq<Ev>, h1: Seq<Ev>, t0: u64, t1: u64, k: int)
+    requires
+        crate::fair::aside_events(h0, h1, t0, t1),
+        clock_at_end(h0) == t0 as nat,
+        h0.len() <= k <= h1.len(),
+    ensures
+        clock_at_end(h1.take(k)) == if k == h0.len() { t0 as nat } else { t1 as nat },
+    decreases k,
 {
     let n = h0.len() as int;
-    if h1.len() == n {
-        assert(h1 =~= h0);
+    if k == n {
+        assert(h1.take(k) =~= h0);
     } else {
-        let p = h1.drop_last();
-        assert(p.take(n) =~= h0);
-        if h1.len() > n + 2 {
-            assert(h1.last() is Sent || h1.last() is Stop);
-            assert(crate::fair::aside_events(h0, p, t0, t1));
-            lemma_aside_clock(h0, p, t0, t1);
-        } else if h1.len() == n + 2 && h1[n] is Clock {
-            assert(p.drop_last() =~= h0);
-            assert(h1.last() is Rand);
-        } else {
-            assert(p.take(n) =~= h0);
-            if h1.len() == n + 1 {
-                assert(p =~= h0);
-            } else {
-                assert(crate::fair::aside_events(h0, p, t0, t1));
-                lemma_aside_clock(h0, p, t0, t1);
-            }
-        }
+        lemma_aside_clock_at(h0, h1, t0, t1, k - 1);
+        let p = h1.take(k);
+        assert(p.drop_last() =~= h1.take(k - 1));
+        assert(p.last() == h1[k - 1]);
+        assert(h1[k - 1] is Sent || h1[k - 1] is Stop || k - 1 == n && h1[k - 1] is Clock || k - 1 == n + 1 && h1[k - 1] is Rand);
     }
 }
 
