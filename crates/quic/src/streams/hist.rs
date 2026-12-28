@@ -517,7 +517,8 @@ pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
 //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
 //# any terminal state -- that is, after sending a RESET_STREAM frame.
 /// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`), which
-/// is not reset; a RESET_STREAM frame carries the code its stream was reset with, a STOP_SENDING the code it was stopped
+/// is not reset; a RESET_STREAM frame carries the code its stream was reset with, and the client acknowledged neither one nor all the
+/// stream sent (`over_heard`); a STOP_SENDING the code it was stopped
 /// with. We send no STREAM_DATA_BLOCKED. Nor does a STREAM frame begin with what the client acknowledged (`unheard`).
 pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
@@ -525,8 +526,8 @@ pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
             Some(s0) => stream_from(s0, stream_id, offset, data, fin) && s0.reset_code(stream_id) is None && unheard(s0.marks_spec(), f),
             None => false,
         },
-        SpecFrame::ResetStream { stream_id, error_code, .. } => match s {
-            Some(s0) => s0.reset_code(stream_id) == Some(error_code),
+        SpecFrame::ResetStream { stream_id, error_code, final_size } => match s {
+            Some(s0) => s0.reset_code(stream_id) == Some(error_code) && !over_heard(stream_id, final_size as nat, s0.marks_spec()),
             None => false,
         },
         SpecFrame::StreamDataBlocked { .. } => false,

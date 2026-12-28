@@ -332,6 +332,16 @@ impl AmpBudget {
         }
     }
 
+    /// Nothing went to the address yet; asked while §8.1 limits what may.
+    pub fn unsent(&self) -> (b: bool)
+        requires
+            self.wf(),
+        ensures
+            self.budget_spec() < u64::MAX ==> b == (sent_sum(self.trace()) == 0),
+    {
+        self.sent == 0
+    }
+
     /// How many more bytes may be sent now.
     pub fn budget(&self) -> (b: u64)
         requires

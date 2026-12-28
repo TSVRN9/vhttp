@@ -228,13 +228,28 @@ pub proof fn lemma_loss_grows_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
-/// The server forgets an address that is validated, or the one in use, or one it has room for: what it sent there no longer counts.
+/// The server forgets an address that is validated, or the one in use, or one it has room for and sent fewer than eight challenges: what
+/// it sent there no longer counts.
 pub proof fn lemma_forgets_address_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
-        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS,
+        validated(h, a, to) || to == current_path(h, cfg, l, a) || addrs(h, a).len() < quic::path::MAX_PATHS && challenges_to(h, a, to)
+            < quic::path::MAX_PAST,
     ensures
         !act_ok(h, cfg, l, a, Act::Dropped { to }),
 {
+}
+
+/// Once forgotten, an address is not forgotten again for the challenges it had: they count anew, and what was sent there still counts
+/// against what may be (RFC 9000 §8.1).
+pub proof fn lemma_forgets_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    ensures
+        challenges_to(h, a.push(Act::Dropped { to }), to) == 0,
+        !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to }),
+        bytes_to(h, a.push(Act::Dropped { to }), to) == bytes_to(h, a, to),
+{
+    let b = a.push(Act::Dropped { to });
+    assert(b.drop_last() =~= a);
+    assert(!addrs(h, b).contains(to));
 }
 
 /// MM-115 (fixed): a server that forgot a path has room for another, so it takes the client's next address, and may forget no second path
@@ -243,6 +258,7 @@ pub proof fn lemma_forgotten_makes_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     requires
         addrs(h, a).len() == quic::path::MAX_PATHS && addrs(h, a).contains(to),
         at_home(h, a, x),
+        challenges_to(h, a, y) < quic::path::MAX_PAST,
     ensures
         takes_from(h, a.push(Act::Dropped { to }), x),
         !act_ok(h, cfg, l, a.push(Act::Dropped { to }), Act::Dropped { to: y }),
