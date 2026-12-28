@@ -23,3 +23,5 @@ Row mm-reply-same-turn, closed. The cause: docs/rca/2026-12-28-reply-in-the-turn
   - gate-first-num and the offsets in `Opened` (turned away out of order): not started.
 - **The branch tip is WIP and not for merge**: take 06c117c28. Above it: the start of the gate-walk-errors fix in `quic` with a test that fails until it is whole, and the narrowing of
   `tries_gen` (e4-gen-tried), not verified whole.
+- Now at the tip (gate-walk-errors): the server fix at runtime, with its test passing; `quic`'s `pipeline`, `h3s_rx` and `h3s_glue` do not verify. Left: `SpecRx` carries every error, callers
+  pay for `judge_error`, the walk bounds `earlier`, and `Rx::earlier` is not counted against the memory budget. See the row in docs/carryovers.tsv.
