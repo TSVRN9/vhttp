@@ -13,6 +13,6 @@ that allowed all this and no caller. The program did none of it: `refusal_line` 
 `Turns`, so no call follows the line.
 
 **Catch.** `host::lemma_served_rejects`: a log with a write in it is of no process that served. `host::lemma_not_served_rejects`: arguments that miss their grammar give the usage line and nothing else.
-`host::lemma_cut_off_rejects_text`: no line but the two fixed ones.
+`host::lemma_cut_off_text_rejects`: no line but the two fixed ones.
 
 **Evidence.** Each lemma is false of the statements before the fix: `turn_call(Call::Write { fd: 2, d }, sock)` was true of every `d`.

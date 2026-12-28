@@ -500,7 +500,7 @@ pub proof fn lemma_cut_off_rejects(l: Seq<Call>, d: Seq<u8>)
 }
 
 /// And so is any other line, whatever the cause: no byte of the process's state goes out on it.
-pub proof fn lemma_cut_off_rejects_text(l: Seq<Call>, d: Seq<u8>)
+pub proof fn lemma_cut_off_text_rejects(l: Seq<Call>, d: Seq<u8>)
     requires
         d != draw_text() && d != build_text(),
     ensures
