@@ -313,6 +313,11 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
                 reveal(clean);
             }
         }
+        if !(old.h3s.conn.v_phase_spec() is Open) {
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(new.h3s.conn);
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(old.h3s.conn);
+            lemma_judged_on(new.h3s.conn, old.h3s.conn);
+        }
         lemma_said_kept(new.h3s.conn, old.h3s.conn, old.log);
         if old.h3s.conn.v_phase_spec() is Open {
             if exists|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) {

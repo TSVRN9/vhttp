@@ -831,9 +831,11 @@ pub open spec fn marks_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Spec
 }
 
 /// No packet stopped the datagram, and the connection closed: the packet in error is why, and it could have been processed after
-/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`).
+/// those that `took` marks: an Initial packet is one of the client's first (`first_fits`). A packet stopped it, and the connection
+/// closed: a frame of one that `took` marks is why.
 pub open spec fn err_new(old: SpecConn, new: SpecConn, len: usize, ps: Seq<SpecPlain>, n: int, err: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
-    n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
+    &&& n == ps.len() && new.v_phase_spec() is Closing ==> (err matches Some((_, h)) && new.v_refused_new(old, ps, took, h) && first_fits(old, len, h))
+    &&& n < ps.len() && new.v_phase_spec() is Closing ==> closed_by_taken(old, new, ps, took)
 }
 
 /// `ConnApi::on_datagram`'s clause on which packets of `ps` are processed: `took` marks exactly those the gate passes, up to the
