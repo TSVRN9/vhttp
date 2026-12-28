@@ -12,7 +12,7 @@ use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
-use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer};
+use h3::api_spec::h3_own::{lemma_own_status_stays, own_answer, rfc_own_status};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{one_response_f, response_wire, writes_on};
 use h3::conn::SpecOutput;
@@ -36,6 +36,14 @@ use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::qsg::reads::lemma_reads_shell;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::h3s_rxall::h3s_read;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
 use quic::h3s_ans::{lemma_talked_refl, lemma_talked_trans};
@@ -44,6 +52,18 @@ use quic::h3s_own::{lemma_own_fresh, lemma_own_pump, lemma_own_respond, lemma_ow
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use tls::flight::Level;
+
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::h3_on;
+
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_rx_run;
+
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_read_still;
+
+#[cfg(verus_keep_ghost)]
+use quic::h3s_rxall::h3s_rx_ok;
 
 verus! {
 
@@ -664,6 +684,253 @@ proof fn lemma_spoke_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, f
         assert forall|x: u64| true implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
             assert(n.v_emitted(x) == o.v_emitted(x));
         }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server can send a complete
+//# response prior to the client sending an entire request if the response
+//# does not depend on any portion of the request that has not been sent
+//# and received.
+/// The bytes heard on request stream `x` of `v` may have a response: they end in no stream error, or h3 answers their head by itself and reads
+/// no further (`rfc_own_status`).
+pub open spec fn whole_request(v: SpecH3Server, x: u64) -> bool {
+    rfc_own_status(v.v_heard(x)) is Some || !(rfc_request_stream(v.v_heard(x), h3s_read(v, x).1).1 matches Some(ReqError::Stream(_)))
+}
+
+/// Each request stream written first between `em0` and `n` had a request that may have a response.
+#[verifier::opaque]
+pub open spec fn answers_whole(em0: spec_fn(u64) -> Seq<u8>, n: SpecH3Server) -> bool {
+    n.conn.v_phase_spec() is Open ==> forall|x: u64| x % 4 == 0 && (#[trigger] em0(x)).len() == 0 && (n.emitted)(x).len() > 0 ==> whole_request(n, x)
+}
+
+proof fn lemma_whole_talked(o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3s_talked(o.emitted, o.heard, n.emitted, n.heard),
+    ensures
+        answers_whole(o.emitted, n),
+{
+    reveal(h3s_talked);
+    reveal(answers_whole);
+    assert forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() == 0 && (n.emitted)(x).len() > 0 implies whole_request(n, x) by {
+        assert(h3s_talk_one((o.emitted)(x), (o.heard)(x), (n.emitted)(x), (n.heard)(x)));
+    }
+}
+
+/// No bytes are no error.
+proof fn lemma_empty_whole()
+    ensures
+        rfc_request_stream(Seq::empty(), false).1 is None,
+{
+    assert(h3::frame::rfc_frame_header(Seq::<u8>::empty()) is None);
+}
+
+/// A held request's stream, over a call that read nothing, has no stream error (`quic::h3s_cuts::lemma_held_whole`).
+#[verifier::spinoff_prover]
+proof fn lemma_whole_held(o: SpecH3Server, n: SpecH3Server, x: u64)
+    requires
+        x % 4 == 0,
+        o.held.contains_key(x),
+        h3s_held_ok(o),
+        h3s_rx_ok(n),
+        conn_rx_run(o.conn, n.conn, Seq::empty()),
+        conn_read_still(o.conn, n.conn),
+        o.conn.v_phase_spec() is Open,
+        n.conn.v_phase_spec() is Open,
+        !o.h3.v_closed(),
+        !n.h3.v_closed(),
+        n.v_heard(x) == o.v_heard(x),
+    ensures
+        whole_request(n, x),
+{
+    quic::h3s_rxrun::lemma_read_same(o, n, x);
+    assert(quic::h3s_heard::heard_read(o, x)) by {
+        reveal(quic::h3s_heard::h3s_heard_ok);
+    }
+    if o.conn.streams.streams is Some {
+        quic::h3s_cuts::lemma_held_whole(o, x);
+    } else {
+        assert(o.v_heard(x) =~= Seq::<u8>::empty());
+        lemma_empty_whole();
+    }
+}
+
+/// What a response to request `id` left: only `id`'s stream was written, nothing was heard, and nothing read.
+#[verifier::spinoff_prover]
+proof fn lemma_respond_left(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>,
+    r: Result<(), SendError>)
+    requires
+        respond_step(old, id, resp, fin, new, ev, r),
+        h3s_next_req(old.h3s, id),
+        h3s_held_ok(old.h3s),
+        h3_on(old),
+    ensures
+        ({
+            let (o, n) = (old.h3s, new.h3s);
+            n.conn.v_phase_spec() is Open ==> {
+                &&& conn_rx_run(o.conn, n.conn, Seq::empty())
+                &&& conn_read_still(o.conn, n.conn)
+                &&& o.conn.v_phase_spec() is Open
+                &&& !o.h3.v_closed() && !n.h3.v_closed()
+                &&& h3s_rx_ok(n)
+                &&& forall|x: u64| #[trigger] n.v_heard(x) == o.v_heard(x)
+                &&& forall|x: u64| x != id ==> #[trigger] n.v_emitted(x) == o.v_emitted(x)
+            }
+        }),
+{
+    let (o, n) = (old.h3s, new.h3s);
+    lemma_reads_shell(old, new, Seq::empty(), id, resp, Seq::empty(), fin, ev, r, Ok(0));
+    reveal(respond_step);
+    reveal(h3s_step_send_response);
+    if n.conn.v_phase_spec() is Open {
+        assert(o.conn.v_phase_spec() is Open && !o.h3.v_closed() && !n.h3.v_closed());
+        assert(o.conn.streams.events.len() == 0) by {
+            // What we respond to is a request held, so h3 has started and been told all the streams had for it.
+            assert(o.started) by {
+                reveal(quic::h3_server_api::h3s_held_at);
+                assert(o.held.contains_key(id));
+                assert(o.h3.v_req_answerable(id));
+                assert(o.h3.v_req_known(id));
+            }
+            reveal(h3_on);
+        }
+        assert forall|x: u64| x != id implies #[trigger] n.v_emitted(x) == o.v_emitted(x) by {
+            if r is Ok {
+                let a = choose|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin) && forall|j: u64| #[trigger]
+                    n.v_emitted(j) == o.v_emitted(j) + writes_on(a, j);
+                assert(n.v_emitted(x) == o.v_emitted(x) + writes_on(a, x));
+                assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+                reveal_with_fuel(writes_on, 2);
+                assert(a.last() == a[0]);
+                assert(n.v_emitted(x) =~= o.v_emitted(x));
+            }
+        }
+    }
+}
+
+/// The application's response goes to a request held, and no request held has a stream error (`quic::h3s_cuts::lemma_held_whole`).
+#[verifier::spinoff_prover]
+proof fn lemma_whole_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>,
+    r: Result<(), SendError>)
+    requires
+        respond_step(old, id, resp, fin, new, ev, r),
+        h3s_next_req(old.h3s, id),
+        h3s_held_ok(old.h3s),
+        h3_on(old),
+    ensures
+        answers_whole(old.h3s.emitted, new.h3s),
+{
+    let (o, n) = (old.h3s, new.h3s);
+    reveal(answers_whole);
+    lemma_respond_left(old, id, resp, fin, new, ev, r);
+    if n.conn.v_phase_spec() is Open {
+        assert forall|x: u64| x % 4 == 0 && (#[trigger] (o.emitted)(x)).len() == 0 && (n.emitted)(x).len() > 0 implies whole_request(n, x) by {
+            assert(o.v_emitted(x).len() == 0 && n.v_emitted(x).len() > 0);
+            assert(x == id);
+            assert(n.v_heard(x) == o.v_heard(x));
+            lemma_whole_held(o, n, id);
+        }
+    }
+}
+
+/// Every relation of a connection that may write on a request stream writes there only a response those bytes may have.
+pub proof fn lemma_whole_step(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> answers_whole(old.h3s.emitted, new.h3s),
+        qs_retire_step(old, new) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answers_whole(old.h3s.emitted, new.h3s),
+        forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, ev, r) && h3s_next_req(old.h3s, id) && h3s_held_ok(old.h3s) && h3_on(old)
+            ==> answers_whole(
+            old.h3s.emitted,
+            new.h3s,
+        ),
+{
+    let (o, n) = (old.h3s, new.h3s);
+    if h3s_talked(o.emitted, o.heard, n.emitted, n.heard) {
+        lemma_whole_talked(o, n);
+    }
+    if n.emitted == o.emitted {
+        assert(answers_whole(o.emitted, n)) by {
+            reveal(answers_whole);
+        }
+    }
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies h3s_quiet(o, n) by {
+        lemma_quiet_timeout(old, now, rand, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies h3s_quiet(o, n) by {
+        reveal(pump_step);
+    }
+    assert forall|now: u64, p: Option<PathId>, x: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {
+        lemma_quiet_transmit(old, now, new, p, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies answers_whole(o.emitted, n) by {
+        lemma_shut_grows(o, n, Seq::empty(), e);
+        reveal(h3s_step_shutdown);
+        reveal(answers_whole);
+        assert forall|x: u64| x % 4 == 0 implies (n.emitted)(x) == #[trigger] (o.emitted)(x) by {
+            assert(n.v_emitted(x) == o.v_emitted(x));
+        }
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, ev, r) && h3s_next_req(o, id) && h3s_held_ok(o) && h3_on(old) implies answers_whole(o.emitted, n) by {
+        lemma_whole_respond(old, id, resp, fin, new, ev, r);
+    }
+}
+
+/// A connection `accept` made wrote on its request streams only responses those bytes may have.
+pub proof fn lemma_whole_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+    ensures
+        answers_whole(|x: u64| Seq::<u8>::empty(), q.h3s),
+{
+    reveal(accepted_ok);
+    reveal(accept_mid_kp);
+    let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
+        #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
+    lemma_quiet_conn(s1.h3s, s2.h3s);
+    lemma_quiet_settle(s2, q, Seq::empty(), ev);
+    lemma_quiet_trans(s1.h3s, s2.h3s, q.h3s);
+    lemma_own_fresh(s1.h3s);
+    assert forall|x: u64| (#[trigger] (s1.h3s.emitted)(x)).len() == 0 by {
+        assert(s1.h3s.v_emitted(x) == Seq::<u8>::empty());
+    }
+    lemma_whole_from(s1.h3s, q.h3s);
+}
+
+/// `lemma_whole_talked` from a connection that had written nothing.
+proof fn lemma_whole_from(o: SpecH3Server, n: SpecH3Server)
+    requires
+        h3s_quiet(o, n),
+        forall|x: u64| (#[trigger] (o.emitted)(x)).len() == 0,
+    ensures
+        answers_whole(|x: u64| Seq::<u8>::empty(), n),
+{
+    lemma_whole_talked(o, n);
+    reveal(answers_whole);
+    let none = |x: u64| Seq::<u8>::empty();
+    assert forall|x: u64| x % 4 == 0 && (#[trigger] none(x)).len() == 0 && (n.emitted)(x).len() > 0 && n.conn.v_phase_spec() is Open implies whole_request(n, x) by {
+        assert((o.emitted)(x).len() == 0);
     }
 }
 
