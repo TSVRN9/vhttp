@@ -70,6 +70,8 @@ pub mod ids_count;
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod amps_low;
+#[cfg(verus_keep_ghost)]
+pub mod amps_named;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -258,6 +260,10 @@ pub mod born_rtt;
 pub mod born_gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_closed;
+#[cfg(verus_keep_ghost)]
+pub mod gone_stop;
+#[cfg(verus_keep_ghost)]
+pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
