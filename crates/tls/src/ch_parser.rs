@@ -23,6 +23,7 @@ use kept::*;
 use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crate::codes::MAX_HS_BODY;
+use byteq::budget::Room;
 use vstd::prelude::*;
 
 verus! {
@@ -75,13 +76,19 @@ impl ChParser {
         &&& !self.c.keeps ==> self.kept.cap() == 0
     }
 
-    pub fn new(keep: bool) -> (r: ChParser)
+    pub fn new(keep: bool, Tracked(rm): Tracked<&mut Room>) -> (r: ChParser)
+        requires
+            old(rm).bytes() >= 8192 + if keep { KEPT_CAP as int } else { 0 },
         ensures
+            final(rm).bytes() == old(rm).bytes() - 8192 - if keep { KEPT_CAP as int } else { 0 },
             r.wf(), r.view() == ch_init(None), r.keeps() == keep, r.fresh(), r.count() == 0, r.mem_len() <= 0x1_8000,
             forall|d: Seq<u16>| r.tab_ok(d),
     {
-        let kept = ChKept::new(if keep { KEPT_CAP } else { 0 });
-        let c = XChS::new(keep);
+        proof {
+            kept_cap_facts();
+        }
+        let kept = ChKept::new(if keep { KEPT_CAP } else { 0 }, Tracked(rm));
+        let c = XChS::new(keep, Tracked(rm));
         let r = ChParser { c, kept, n: Ghost(0) };
         proof {
             kept_cap_facts();

@@ -246,7 +246,7 @@ pub open spec fn m_payload(n: nat) -> nat {
     m_frame_list(n) + m_frame_bufs(n)
 }
 
-/// `open_ct` on a packet of `n` bytes (its signature is pinned by ct-check, so the caller asks): the copy header protection is
+/// `open_ct` on a packet of `n` bytes (it takes a `Room` of this size, which its buffers are made of): the copy header protection is
 /// removed from (`hp::remove_hp`), and in `crypto::gcm_sel` the shifted ciphertext, its decryption and the plaintext kept.
 pub open spec fn m_open_ct(n: nat) -> nat {
     4 * n
@@ -321,7 +321,7 @@ pub proof fn lemma_run_slots(c: nat)
     }
 }
 
-/// `seal_ct` on a packet of `t` bytes (pinned by ct-check, so the caller asks): the packet in the clear, and in
+/// `seal_ct` on a packet of `t` bytes (it takes a `Room` of this size): the packet in the clear, and in
 /// `crypto::gcm_sel` the shifted plaintext, its encryption and the packet sealed.
 pub open spec fn m_seal_ct(t: nat) -> nat {
     4 * t

@@ -81,6 +81,23 @@ pub fn zeros_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     r
 }
 
+/// `n` zero words of 64 bits, taken from a `Room` like `zeros_in`.
+#[ct::public(n)]
+pub fn zeros64_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u64>)
+    requires
+        8 * n <= old(rm).bytes(),
+    ensures
+        r@ == Seq::new(n as nat, |i: int| 0u64),
+        final(rm).bytes() == old(rm).bytes() - 8 * n,
+{
+    proof {
+        rm.take((8 * n) as nat);
+    }
+    let r = vec![0u64; n];
+    assert(r@ =~= Seq::new(n as nat, |i: int| 0u64));
+    r
+}
+
 /// A copy of `s`, taken from a `Room` like `zeros_in`.
 pub fn to_vec_in(s: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     requires

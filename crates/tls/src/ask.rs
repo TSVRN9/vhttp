@@ -1,7 +1,7 @@
 //! What tls's fns ask of the allocator: the sizes behind `m_tls_new` and `m_tls_on_crypto`.
-//! crypto, the key schedule and the signature take no `Budget`, as ct-check pins their signatures: the caller reports their bytes
-//! by the constants here. That these are what the calls ask for is not proved (carryover mem-crypto-table);
-//! crates/tls/tests/ask.rs counts each call's bytes under a counting allocator.
+//! crypto, the key schedule, the signature and the ClientHello parsers take no `Budget`: the caller counts a constant from here
+//! with `Budget::room` and lends the fn that `Room`, of which its buffers are made. A fn that asks for more does not verify.
+//! crates/tls/tests/ask.rs counts each call's bytes under a counting allocator too.
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use byteq::capvec::slot_bytes;

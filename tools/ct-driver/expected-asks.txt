@@ -34,6 +34,8 @@ quiet std::rt::panic_fmt
 quiet std::vec::Vec::remove::assert_failed
 ask 1 byteq::room::copy_in -> vstd::slice::slice_to_vec
 ask 1 byteq::room::to_vec_in -> vstd::slice::slice_to_vec
+ask 1 byteq::room::copy_counted -> vstd::slice::slice_to_vec
+ask 1 byteq::room::zeros64_in -> std::vec::from_elem
 ask 1 byteq::room::zeros_in -> std::vec::from_elem
 ask 1 byteq::room::box_in -> std::boxed::Box::new
 ask 2 <h3::qpack::field_section::FieldLine as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
@@ -136,12 +138,10 @@ ask 1 quic::conn::tx_spec::try_place -> std::vec::Vec::push
 ask 1 quic::datagram::pad_datagram -> std::vec::Vec::insert
 ask 1 quic::frags::insert::build -> std::boxed::Box::new
 ask 1 quic::frags::insert::build_b -> std::boxed::Box::new
-ask 1 quic::frame::bytes_at -> vstd::slice::slice_to_vec
 ask 1 quic::frame::put_ncid_body -> std::vec::Vec::push
 ask 1 quic::h3s_pump::<impl quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>::apply_one -> std::boxed::Box::new
 ask 2 quic::h3s_send::joined -> std::vec::Vec::extend_from_slice
 ask 1 quic::h3s_send::joined -> std::vec::Vec::with_capacity
-ask 1 quic::header::copy_range -> vstd::slice::slice_to_vec
 ask 7 quic::header::put_long_head -> std::vec::Vec::push
 ask 1 quic::header::put_slice -> std::vec::Vec::extend_from_slice
 ask 1 quic::header::serialize_short_header -> std::vec::Vec::push
@@ -189,7 +189,6 @@ ask 1 tls::ch_ext::parse_psk_modes -> vstd::slice::slice_to_vec
 ask 1 tls::ch_ext::parse_sn_list -> vstd::slice::slice_to_vec
 ask 1 tls::ch_ext::parse_vec_list -> std::vec::Vec::push
 ask 1 tls::ch_ext::parse_vec_list -> vstd::slice::slice_to_vec
-ask 1 tls::ch_parser::ext::XExt::new -> std::vec::from_elem
 ask 2 tls::client_hello::parse_ch_fields -> vstd::slice::slice_to_vec
 ask 1 tls::client_hello::parse_client_hello -> vstd::slice::slice_to_vec
 ask 1 tls::config::build_cert_msgs -> std::vec::Vec::push

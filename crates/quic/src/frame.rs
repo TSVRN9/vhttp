@@ -1268,8 +1268,8 @@ pub open spec fn used(r: Option<(Frame, usize)>) -> nat {
 }
 
 /// The bytes a frame's buffers are charged on: those it took, or all that were left when it is refused. The parsers of
-/// one frame take no Budget (they tick nothing, their caller ticks the cost they return): `parse_frame_fields` reports
-/// their one copy, of bytes of the frame.
+/// one frame take no Budget (they tick nothing, their caller ticks the cost they return): their one copy, of bytes of the
+/// frame, is counted on the `Meter` that `parse_frame_fields` lends them.
 pub open spec fn taken(b: Seq<u8>, r: Option<(Frame, usize)>) -> nat {
     match r {
         Some((_, n)) => n as nat,

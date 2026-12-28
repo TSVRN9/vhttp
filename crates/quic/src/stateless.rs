@@ -121,8 +121,9 @@ fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
 }
 
 /// The Version Negotiation packet answering `datagram`, if it warrants one, with its cost: the header's parse, the
-/// packet's buffer and its bytes, a constant for a header of an unsupported version. The caller ticks it and reports the
-/// buffers: the two IDs of at most 255 bytes and the packet of at most 521 (`m_vn`), and none when the cost is 0.
+/// packet's buffer and its bytes, a constant for a header of an unsupported version. The caller ticks it. The two
+/// IDs of at most 255 bytes are counted on the lent `Meter`; the caller reports the packet of at most 521 (with them `m_vn`),
+/// and none when the cost is 0.
 pub fn version_negotiation(datagram: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     ensures
         final(m).count() <= old(m).count() + datagram@.len(),

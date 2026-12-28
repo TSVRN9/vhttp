@@ -10,6 +10,7 @@ use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crate::ch_ext::*;
 use crate::codes::*;
+use byteq::budget::Room;
 use vstd::prelude::*;
 
 verus! {
@@ -209,15 +210,18 @@ impl View for XExt {
 }
 
 impl XExt {
-    pub fn new() -> (r: XExt)
+    pub fn new(Tracked(rm): Tracked<&mut Room>) -> (r: XExt)
+        requires
+            old(rm).bytes() >= 8192,
         ensures
+            final(rm).bytes() == old(rm).bytes() - 8192,
             r.wf(),
             r@ == extl_init(),
             r.kk@ is None,
             forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] r.slot_v(tag)) is None,
             forall|d: Seq<u16>| r.tab_ok(d),
     {
-        let seen = vec![0u64; 1024];
+        let seen = byteq::room::zeros64_in(1024, Tracked(rm));
         let r = XExt {
             e: XEc::new(), ct: 0, ks: None, sn: None, sg: None, sa: None, sv: None, sc: None, al: None, pk: None,
             ed: None, ck: None, pm: None, tp: None, seen, seen_g: Ghost(Set::empty()), bodies: Ghost(Map::empty()),

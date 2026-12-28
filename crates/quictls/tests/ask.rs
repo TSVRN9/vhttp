@@ -1,4 +1,5 @@
-//! Row mem-crypto-table: what the glue reports for calls that take no `Budget` (`keys::A_INITIAL`, nothing for the packet keys), against the bytes each call asks a counting allocator for. Verus does not see their buffers.
+//! What the glue counts for calls that take no `Budget` (`keys::A_INITIAL`, nothing for the packet keys), against the bytes each call
+//! asks a counting allocator for.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use quictls::keys::*;

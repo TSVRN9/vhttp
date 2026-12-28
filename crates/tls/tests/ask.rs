@@ -1,5 +1,5 @@
-//! Row mem-crypto-table: the constants of tls::ask, against the bytes each call asks a counting allocator for. The constants stand
-//! for calls that take no `Budget`; Verus does not see their buffers.
+//! The constants of tls::ask, against the bytes each call asks a counting allocator for. The fns make their buffers of a `Room`
+//! of that size, so Verus holds them to it; this measures the shipped code.
 mod common;
 
 use common::*;
@@ -78,6 +78,6 @@ fn signature_asks() {
 
 #[test]
 fn parsers_ask() {
-    let n = asked(|| (tls::ch_parser::ChParser::new(true), tls::ch_parser::ChParser::new(false)));
+    let n = asked(|| (tls::ch_parser::ChParser::new(true, vstd::prelude::Tracked::assume_new()), tls::ch_parser::ChParser::new(false, vstd::prelude::Tracked::assume_new())));
     assert_eq!(n, A_PARSERS);
 }

@@ -1345,15 +1345,17 @@ impl<'a> ServerHandshake<'a> {
         assert(tp@ =~= local_tp@);
         // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
         tick(Tracked(b), 0x1_8001);
-        let p1 = ChParser::new(true);
+        let tracked mut rm;
         proof {
-            Budget::ask(b, (A_BITMAP + crate::ch_parser::kept::KEPT_CAP) as nat);
+            rm = Budget::room(b, (A_BITMAP + crate::ch_parser::kept::KEPT_CAP) as nat);
         }
+        let p1 = ChParser::new(true, Tracked(&mut rm));
         tick(Tracked(b), 0x1_8001);
-        let p2 = ChParser::new(false);
+        let tracked mut rm2;
         proof {
-            Budget::ask(b, A_BITMAP as nat);
+            rm2 = Budget::room(b, A_BITMAP as nat);
         }
+        let p2 = ChParser::new(false, Tracked(&mut rm2));
         tick(Tracked(b), 0x200);
         let r = ServerHandshake {
             cfg,
