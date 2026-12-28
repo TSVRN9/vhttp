@@ -24,6 +24,7 @@ pub mod recovery;
 pub mod rests;
 pub mod sent;
 pub mod slept;
+pub mod slow;
 
 #[allow(unused_imports)]
 pub use acts::*;
@@ -51,6 +52,8 @@ pub use rests::*;
 pub use sent::*;
 #[allow(unused_imports)]
 pub use slept::*;
+#[cfg(verus_keep_ghost)]
+pub use slow::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]

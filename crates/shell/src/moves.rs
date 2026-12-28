@@ -207,7 +207,7 @@ pub proof fn lemma_debt_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 // =====================================================================================================================
 
 /// `clocks` lists the clock reads, in order, and all of them.
-proof fn lemma_clocks(h: Seq<Ev>)
+pub proof fn lemma_clocks(h: Seq<Ev>)
     ensures
         forall|i: int| 0 <= i < clocks(h).len() ==> 0 <= #[trigger] clocks(h)[i] < h.len() && h[clocks(h)[i]] is Clock,
         forall|i: int, k: int| 0 <= i < k < clocks(h).len() ==> #[trigger] clocks(h)[i] < #[trigger] clocks(h)[k],
@@ -328,7 +328,7 @@ pub proof fn lemma_clock_step(r: Run, h: Seq<Ev>, x: int) -> (s: int)
 }
 
 /// Two steps that read the clock, by where they read it.
-proof fn lemma_step_order(r: Run, h: Seq<Ev>, x: int, y: int)
+pub proof fn lemma_step_order(r: Run, h: Seq<Ev>, x: int, y: int)
     requires
         over_all(r, h),
         reads_at(r, x),
@@ -425,7 +425,7 @@ pub open spec fn bad_known(r: Run, h: Seq<Ev>, ls: Seq<Life>) -> bool {
 }
 
 /// The asides between two steps.
-proof fn lemma_asides_in(r: Run, x: int, y: int)
+pub proof fn lemma_asides_in(r: Run, x: int, y: int)
     requires
         0 <= x <= y <= r.ts.len(),
         asides_few(r.ts),
@@ -469,7 +469,7 @@ proof fn lemma_asides_up(ts: Seq<Turn>, n: int)
 // =====================================================================================================================
 
 /// The next step from `k` on that reads the clock; none before it runs a connection.
-proof fn lemma_next_read(r: Run, h: Seq<Ev>, k: int, y: int) -> (s: int)
+pub proof fn lemma_next_read(r: Run, h: Seq<Ev>, k: int, y: int) -> (s: int)
     requires
         over_all(r, h),
         0 <= k <= y,
@@ -786,7 +786,7 @@ pub open spec fn told_ok(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
 
 /// So every bad draw is known to the master.
 #[verifier::spinoff_prover]
-proof fn lemma_bad_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
+pub proof fn lemma_bad_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),
     ensures
