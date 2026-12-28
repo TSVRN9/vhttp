@@ -733,7 +733,7 @@ pub fn open_next_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u6
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@),
         !rx_over(opt_kp_view(*old(kp)), *old(f) as nat),
-        old(bud).n() >= x_open_work((w.d@.len() - off) as nat),
+        old(bud).n() >= x_open_work((w.d@.len() - off) as nat) + 2,
     ensures
         opt_kp_wf(*final(kp)),
         off < r.2 <= w.d@.len(),
@@ -743,7 +743,7 @@ pub fn open_next_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u6
         r.1 matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         r.0@.len() > 0 || r.1 is Some ==> r.2 - off >= 21,
         sized() ==> final(bud).asked() <= old(bud).asked() + 240 * (r.2 - off) + if r.0@.len() > 0 { 112nat } else { 0nat },
-        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 1,
+        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 3,
 {
     hide(rfc_unprotect_kp);
     let ghost (kv, f0) = (opt_kp_view(*kp), *f as nat);
@@ -770,12 +770,9 @@ pub fn open_next_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u6
         },
         Ok((Some(q), _)) => {
             if to_first(w.d, off, q.dcid.as_slice()) {
-                let mut packets: CapVec<PlainPacket> = CapVec::new(1);
-                proof {
-                    bud.ask(byteq::capvec::slot_bytes::<PlainPacket>());
-                }
-                packets.push(q);
-                let packets = packets.into_vec();
+                let mut single: CapVec<PlainPacket> = CapVec::with_slots_b(1, Tracked(bud));
+                single.push(q);
+                let packets = single.into_vec();
                 assert(plains_view(packets@) =~= seq![q@]);
                 return (packets, None, end);
             }

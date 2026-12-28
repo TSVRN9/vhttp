@@ -25,3 +25,8 @@ The last error is kept, not the first, because only the last packet of a datagra
 a walk that ends early no longer verifies.
 
 **Evidence.** crates/quic/tests/pipeline.rs `packet_behind_a_dropped_error_is_taken`, `error_in_front_closes`, `first_packet_behind_an_error_begins`; `critic::met::lemma_behind_an_error_rejects`.
+
+**Later (cl-errors2, the arm "re-run the walk").** The fix above still judged one error a datagram, the last (row gate-walk-errors, RFC 9000 §12.2). Now the walk stops at the first packet in error and hands over the packets in front of
+it with it; `on_datagram` judges them; if the connection is still open, one further pass per packet behind judges each at its turn (`quic::passes`, `conn::behind`, `api_spec::passes`). The datagram is counted once, on its path (§8.1).
+So `error_in_front_closes` changes: a packet behind the error that ends the connection is not processed (§10.2), and a datagram whose first packet that authenticates is in error begins a connection and closes it (§17.2).
+The test `first_packet_behind_an_error_begins` became `first_packet_in_error_closes_before_the_next`.

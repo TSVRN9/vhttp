@@ -214,24 +214,21 @@ pub open spec fn accept_counted(
     exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c, f)
 }
 
-/// The first walk counts a failure for no more than each byte it walked, and each pass behind it likewise.
-proof fn lemma_accept_passes_le(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, m: SpecConn, c: SpecConn, k: Option<SpecKeyPhase>, f: nat)
+/// The first walk counts a failure for no more than each byte it walked.
+proof fn lemma_accept_failed_walked(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, gk: Seq<Option<SpecKeyPair>>, none: Seq<Option<u64>>)
     requires
-        passes(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]).end, None, accept_failed(d, keys), c, k, f),
         keys.len() == 3,
+        gk == rx_keys(keys, false),
+        none == seq![None::<u64>, None, None],
         d.len() <= MAX_UDP_PAYLOAD,
     ensures
-        f <= d.len(),
+        accept_failed(d, keys) <= rfc_open_datagram(d, gk, none).end <= d.len(),
 {
-    hide(rfc_unprotect_kp);
+    hide(crate::api_spec::p4d_pipe::rfc_open_datagram_kp);
     reveal(accept_failed);
     let nn0 = keys[0]->Some_0;
-    let gk = rx_keys(keys, false);
-    let none = seq![None, None, None];
-    crate::api_spec::passes::lemma_first_none(d, gk, none);
-    crate::api_spec::p4d_pipe::lemma_open_from_kp_bounds(d, 0, gk, None, 0, none, nn0, 0, 0);
+    crate::api_spec::p4d_pipe::lemma_walk_failed_bound(d, gk, none, nn0, 0, 0);
     crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, gk, 0, none, nn0, 0, 0);
-    crate::api_spec::passes::lemma_passes_failed(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, gk, none).end, None, accept_failed(d, keys), c, k, f);
 }
 
 /// A datagram counts no more failures than it has bytes.
@@ -252,7 +249,10 @@ pub proof fn lemma_accept_counted_le(d: Seq<u8>, path: PathId, now: u64, rand: S
     let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
     let (m, k, nn) = choose|m: SpecConn, k: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
         && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
-    lemma_accept_passes_le(d, path, now, rand, keys, nn, m, c, k, f);
+    let gk = rx_keys(keys, false);
+    let none = seq![None::<u64>, None, None];
+    lemma_accept_failed_walked(d, keys, gk, none);
+    crate::api_spec::passes::lemma_passes_failed(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
 }
 
 /// The packet a connection was accepted for passes its gate: the connection takes it, or closes for it.

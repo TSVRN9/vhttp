@@ -216,7 +216,6 @@ fn judge_opened_b(
             Connection::lemma_crypto_kept_g_elim(ca, *old(c), g);
         }
         Connection::lemma_paths_grew(*old(c), ca, path, d.len(), pk, er, now, rand, true, path);
-        Connection::lemma_has_ever(*old(c), path);
         Connection::lemma_room_kept(*old(c), ca, g, (d@.len() - end) as nat, room);
         assert(x_passes((d@.len() - end) as nat) <= x_passes(d@.len()));
     }
