@@ -41,6 +41,14 @@ other reason than that they asked `clocked_ok` of a wait; they ask `settled::slo
 Left in the premise (row moves-lift): the duties `lifted` does not name, and those of a connection that is queued or whose client moved; what waits for time
 of a queued one; and those four duties of a connection that is no longer open and shows none of its end.
 
+**Found by reading the code (cl-queued), not by a proof or a run: the premise is false of a queued connection with recovery's queue not empty.** `Duty::Settle(i)` is owed while a packet has
+its `Acked` or `Lost` act and no `Counted` one (`master::uncounted`). The acts `Acked` and `Lost` stand where the ACK frame came (`woven::step_acts`), and `Counted` comes with a pump step
+(`woven::pump_acts`), one record each (`quic` `Connection::pump_rec_b`, from `backlog_step`, which only `pump_backlog` calls, and from `free_one_b`, when the table of packets sent is nearly full). A datagram's unit receives and does not pump (`units_g::dgram`,
+`g.q.receive`). So after an ACK the next clock read can find the connection in the backlog with a packet uncounted; `able` has no condition for `Settle`, and `moves::keeps` has it in hand only
+where the slot's timer is due. The same queue holds what lost packets carried until its record is pumped, so a sent duty (`Stream`, `Done`, `Retire`, ..) whose packet was lost may be owed there too,
+if the window has room. To rule on: `keeps` takes these of a queued connection, and `theorem_moves` then needs their count of pumps, up to one for each record (`MAX_RECORDS`, 1024),
+where `master::rounds` has 1; or a pump step takes more records.
+
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.
 
 That the schedule and the account are of one run (`fair::woven`), that the stop's steps are few (`asides_few`) and `accounted_by` are ensured by `crate::run`.
