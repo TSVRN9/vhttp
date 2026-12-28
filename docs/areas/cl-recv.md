@@ -90,7 +90,8 @@ number read against the largest opened), each life that was there, was not over 
 the server shuts the datagram out, the life takes none from that address and the act list has it as brought, which `reset_seen` already excuses by
 `takes_from`). quictls: `lemma_unopened_dropped` (the walk opens nothing and keeps the last 16 bytes) and `resets::lemma_receive_resets`. The
 table may lead the datagram there by the ID (`receive`) or, the ID retired, by the token (`reset`); both are proved. `reset_corner` asks
-`!(names_nobody || own_unread)`. `own_reset::lemma_short_unread`: the short header of before is one case of it.
+`!(names_nobody || own_unread)`. The short header of before is one case of it (it is one
+packet, which the 1-RTT keys alone open).
 
 Not said:
 - **Names itself, a key opens a packet of it.** `own_unread` fails. Where the connection takes some packet of the datagram, `received_ok` excuses it (`opened_by_one`; not used by
