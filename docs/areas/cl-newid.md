@@ -72,3 +72,19 @@ Left, all in shell:
 - Over the run: a slot open and short has its redraw armed, or a draw was refused since the client was last heard from.
 - At a clock read, as `home_retires` does for RETIRE_CONNECTION_ID: `set_held` puts each active ID with no frame waiting in a packet not
   lost. Then `NewId` goes into `master::lifted`, with the critic for the near case.
+
+## The lift from here (2026-12-28, 22:30)
+
+Done in `quic`: `LocalCids::lemma_all_sent` and `rfc_conn::lemma_ids_said` (with no frame waiting, every number issued was sent and none
+retired is in use), beside the refusal facts above.
+
+`NewId` can be lifted but for the two open cases without any change to the statement, which narrows the premise:
+
+- **Corner**, said of the acts: `seqs_issued(frames_out) >= ISSUE_CAP_LIFETIME` (all numbers went out), or some ID the draw would give repeats
+  one of the same draw.
+- **Where it can be lifted:** a connection not in the backlog with `redraw_at == u64::MAX` (an armed redraw at a clock read means the turn's
+  spare pool part was not fresh), and every wait.
+- **The invariant still missing:** of each open slot, `v_wants_id` implies the redraw is armed, or `draw_refused` of the rand of the last
+  issuing call, a pool part drawn at or after the turn of `last_heard`. Only `on_datagram`, `on_timeout` and `on_handshake_complete` change
+  `redraw_at`; `quic`'s step relations frame it elsewhere. A ghost in `Connection` for that rand keeps the induction to a frame fact.
+- Then: the clock-read lemma on the pattern of `home_retires`, `NewId` in `lives_asleep_rest` under those guards, and a critic.
