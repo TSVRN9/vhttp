@@ -499,20 +499,6 @@ impl RouteTable {
         self.tok_owner(&tail, Tracked(bud))
     }
 
-    /// Rule 3: an Initial that may open a connection.
-    fn opens_part(&self, d: &[u8], h: &Option<(Kind, usize, usize)>) -> (r: bool)
-        requires
-            self.inv(),
-            classified(d@, *h),
-        ensures
-            r == opens_connection(d@, rfc_header(d@, LOCAL_CID_LEN as nat)),
-    {
-        match h {
-            Some((Kind::Long(LongType::Initial), _, n)) => d.len() >= MIN_INITIAL_DATAGRAM && 8 <= *n,
-            _ => false,
-        }
-    }
-
     fn add_cid_op(&mut self, c: ConnId, k: &Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
             old(self).inv(),
@@ -843,18 +829,15 @@ impl RouteTable {
 }
 
 /// Rules 3 to 5 of `rfc_route`, for a datagram that names no connection by ID or by a token that counts for it: the
-/// table is not looked at (`rfc_past_token`).
+/// table is not looked at (`rfc_past_token`). A Version Negotiation answer is at the fixed charge `c_vn()`.
 pub fn past_token(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
     requires
-        old(bud).n() >= x_route_op(0),
+        old(bud).n() >= 16 + c_vn(),
     ensures
         r@ == rfc_past_token(d@),
         old(bud).n() - final(bud).n() <= 16 + c_vn(),
         final(bud).asked() <= old(bud).asked() + (if r is VersionNegotiation { m_vn() } else { 0 }),
 {
-    proof {
-        lemma_xop_floor(0);
-    }
     let (h, Ghost(w)) = classify(d);
     tick(Tracked(bud), 16);
     assert(w <= 16);
@@ -865,10 +848,18 @@ pub fn past_token(d: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Route)
     if opens {
         return Route::NewInitial;
     }
-    match vn_part(d, &h, Tracked(bud)) {
-        Some(vn) => Route::VersionNegotiation(vn),
-        None => Route::Drop,
+    if let Some((Kind::Unsupported, _, _)) = &h {
+        tick(Tracked(bud), 2048);
+        let (r, Ghost(w)) = version_negotiation(d);
+        proof {
+            bud.ask(if w == 0 { 0 } else { m_vn() });
+        }
+        assert(w <= 2048);
+        if let Some(vn) = r {
+            return Route::VersionNegotiation(vn);
+        }
     }
+    Route::Drop
 }
 
 /// The last 16 bytes of `d`.
@@ -899,32 +890,6 @@ fn tail16(d: &[u8]) -> (r: [u8; 16])
     ];
     assert(r@ =~= d@.subrange(d@.len() - RESET_TOKEN_LEN, d@.len() as int));
     r
-}
-
-/// Rule 4: the Version Negotiation answer to an unsupported version, at the fixed charge `c_vn()`.
-fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
-    requires
-        classified(d@, *h),
-        old(bud).n() >= c_vn(),
-    ensures
-        final(bud).asked() <= old(bud).asked() + (if r is Some { m_vn() } else { 0 }),
-        r is Some <==> (rfc_header(d@, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })
-            && rfc_version_negotiation(d@) is Some),
-        r matches Some(v) ==> rfc_version_negotiation(d@) == Some(v@),
-        old(bud).n() - final(bud).n() <= c_vn(),
-{
-    match h {
-        Some((Kind::Unsupported, _, _)) => {
-            tick(Tracked(bud), 2048);
-            let (r, Ghost(w)) = version_negotiation(d);
-            proof {
-                bud.ask(if w == 0 { 0 } else { m_vn() });
-            }
-            assert(w <= 2048);
-            r
-        },
-        _ => None,
-    }
 }
 
 /// The nodes one token drained makes, and one CID.
@@ -1326,13 +1291,7 @@ impl RouteApi for RouteTable {
         if let Some(c) = self.reset_part(d, Tracked(b)) {
             return Route::Reset(c);
         }
-        if self.opens_part(d, &h) {
-            return Route::NewInitial;
-        }
-        match vn_part(d, &h, Tracked(b)) {
-            Some(vn) => Route::VersionNegotiation(vn),
-            None => Route::Drop,
-        }
+        past_token(d, Tracked(b))
     }
 
     fn apply(&mut self, id: ConnId, u: &CidUpdate, Tracked(b): Tracked<&mut Budget>) -> (ok: bool) {
