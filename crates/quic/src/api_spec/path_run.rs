@@ -72,6 +72,9 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => !v.owed && (v.challenge matches Some(c) && c.0 == x),
         AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        // The path is validated, but not for 1200 bytes, and the challenge that asks that is due.
+        AmpEv::Small { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us) && v.state is Validated && !v.mtu_ok
+            && !v.mtu_failed,
         _ => true,
     }
 }
@@ -108,6 +111,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok),
             ..v
         },
+        AmpEv::Small { .. } => PathVal { mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok), ..v },
     }
 }
 
@@ -360,7 +364,29 @@ pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
         0 <= n < t.len(),
         t[n] is Expired,
     ensures
-        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us)),
+        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->Expired_pto_us)),
+{
+    lemma_run_prefix(t, n);
+    let i = lemma_asked(t.take(n));
+    assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
+    i
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// A path is found too small no sooner than a validation is given up (§8.2.4): three PTOs after its challenge was sent, unanswered.
+pub proof fn theorem_small_rfc9000_14_2(t: Seq<AmpEv>, n: int) -> (i: int)
+    requires
+        run_may(t),
+        0 <= n < t.len(),
+        t[n] is Small,
+    ensures
+        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Small_now >= spec_sat_add(c.1, spec_sat3(t[n]->Small_pto_us)),
+        !val_run(t.take(n)).mtu_failed && val_run(t.take(n + 1)).mtu_failed,
 {
     lemma_run_prefix(t, n);
     let i = lemma_asked(t.take(n));

@@ -26,6 +26,9 @@ pub enum AmpEv {
     Asked { data: [u8; 8], padded: bool, now: u64 },
     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
     Expired { now: u64, pto_us: u64 },
+    /// We determined at `now` that the path carries no 1200 bytes (§14.2): the challenge that asks it is as old as one given
+    /// up, `pto_us` being the PTO then. It is still out: the timer gives it up, or its answer takes the determination back.
+    Small { now: u64, pto_us: u64 },
 }
 
 pub open spec fn recv_sum(t: Seq<AmpEv>) -> nat

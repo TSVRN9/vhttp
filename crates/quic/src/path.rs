@@ -286,6 +286,36 @@ pub open spec fn mtu_fail(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_ok
 }
 
+/// The check that path `p` carries 1200 bytes is due at `now`, and the path is not marked yet: its challenge has waited `3·pto_us`,
+/// as long as one is waited for before it is given up (§8.2.4).
+pub open spec fn small_due(p: SpecPath, now: u64, pto_us: u64) -> bool {
+    expired(p, now, pto_us) && mtu_fail(p) && !p.mtu_failed
+}
+
+/// `p` marked at `now` if that check is due: the challenge stays out, for the timer or its answer.
+pub open spec fn small_marked(p: SpecPath, now: u64, pto_us: u64) -> SpecPath {
+    if small_due(p, now, pto_us) {
+        SpecPath { mtu_failed: true, amp_trace: p.amp_trace.push(AmpEv::Small { now, pto_us }), ..p }
+    } else {
+        p
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// `b` is `a` with every path marked whose check for 1200 bytes is due at `now` (`small_due`), and nothing else changed.
+#[verifier::opaque]
+pub open spec fn paths_marked(a: Paths, b: Paths, now: u64, pto_us: u64) -> bool {
+    &&& b.ids() == a.ids()
+    &&& b.active_spec() == a.active_spec()
+    &&& b.retired_spec() == a.retired_spec()
+    &&& forall|q: PathId| #[trigger] b.path(q) == if a.has(q) { small_marked(a.path(q), now, pto_us) } else { a.path(q) }
+}
+
 /// `data` answers the path's sent challenge.
 pub open spec fn answers(p: SpecPath, data: [u8; 8]) -> bool {
     p.challenge matches Some((d, _, _)) && d == data && !p.owed
@@ -2222,6 +2252,50 @@ impl Paths {
             }
         }
         None
+    }
+
+    /// Path `id` marked too small if its check for 1200 bytes is due at `now` (`small_due`). Its challenge stays out.
+    #[verifier::spinoff_prover]
+    pub fn mark_small(&mut self, id: PathId, now: u64, pto_us: u64)
+        requires
+            old(self).wf(),
+            old(self).has(id),
+        ensures
+            final(self).wf(),
+            kept(*old(self), *final(self), id),
+            final(self).path(id) == small_marked(old(self).path(id), now, pto_us),
+            forall|q: PathId| #[trigger] final(self).fresh_id(q) == old(self).fresh_id(q),
+            !small_due(old(self).path(id), now, pto_us) ==> *final(self) == *old(self),
+    {
+        let i = self.find(id);
+        let ghost a = *self;
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        let due = {
+            let p = self.paths.index(i);
+            match (p.state, p.challenge) {
+                (PathState::Validated, Some((_, t, _))) => !p.mtu_ok && !p.mtu_failed && !p.challenge_owed && now >= sat_add(t, sat3(pto_us)),
+                _ => false,
+            }
+        };
+        if !due {
+            return;
+        }
+        self.paths.at_mut(i).mtu_failed = true;
+        self.forget_validated(id);
+        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Small { now, pto_us }));
+        proof {
+            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Small { now, pto_us });
+            Paths::lemma_set(a, *self, i as int);
+            assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
+                assert(self.ids() =~= a.ids());
+            }
+            assert forall|q: PathId| #[trigger] self.fresh_id(q) == a.fresh_id(q) by {
+                assert(self.next_id(path_slot(q)) == a.next_id(path_slot(q)));
+                assert(slot_free(*self, path_slot(q)) == slot_free(a, path_slot(q)));
+            }
+        }
     }
 
     /// The earliest time `on_timeout` abandons a validation; None when no sent challenge is

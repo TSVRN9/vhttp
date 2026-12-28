@@ -1378,6 +1378,89 @@ impl Connection {
         r
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+    //# If a QUIC endpoint determines that the PMTU between any pair of local
+    //# and remote IP addresses cannot support the smallest allowed maximum
+    //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+    //# packets, except for those in PMTU probes or those containing
+    //# CONNECTION_CLOSE frames, on the affected path.
+    /// Marks every path whose check for 1200 bytes is due at `now`, `pto0` being the PTO (`path::small_due`), before anything is built:
+    /// a poll may come before the timer that gives the challenge up, which stays out for it. Only `paths` changes.
+    #[verifier::spinoff_prover]
+    pub(super) fn mark_paths(&mut self, now: u64, pto0: u64)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).paths.wf(),
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            paths_marked(old(self).paths, final(self).paths, now, pto0),
+    {
+        let ghost s = *self;
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        let n = self.paths.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                self.wf(),
+                self.paths.wf(),
+                n == s.paths.ids().len(),
+                i <= n,
+                s.paths.ids().no_duplicates(),
+                *self == (Connection { paths: self.paths, ..s }),
+                self.paths.ids() == s.paths.ids(),
+                self.paths.active_spec() == s.paths.active_spec(),
+                self.paths.retired_spec() == s.paths.retired_spec(),
+                forall|j: int| 0 <= j < i ==> self.paths.path(#[trigger] s.paths.ids()[j]) == small_marked(s.paths.path(s.paths.ids()[j]), now, pto0),
+                forall|j: int| i <= j < n ==> self.paths.path(#[trigger] s.paths.ids()[j]) == s.paths.path(s.paths.ids()[j]),
+                forall|q: PathId| !s.paths.has(q) ==> #[trigger] self.paths.path(q) == s.paths.path(q),
+            decreases n - i,
+        {
+            let q = self.path_at(i);
+            let ghost s1 = *self;
+            self.paths.mark_small(q, now, pto0);
+            proof {
+                self.lemma_marked_one(s1, q, now, pto0);
+            }
+            i += 1;
+        }
+        proof {
+            reveal(paths_marked);
+            assert forall|q: PathId| #[trigger] self.paths.path(q) == if s.paths.has(q) { small_marked(s.paths.path(q), now, pto0) } else {
+                s.paths.path(q)
+            } by {
+                if s.paths.has(q) {
+                    let j = choose|j: int| 0 <= j < s.paths.ids().len() && s.paths.ids()[j] == q;
+                    assert(s.paths.ids()[j] == q);
+                }
+            }
+        }
+    }
+
+    /// One path marked: `wf` again.
+    #[verifier::spinoff_prover]
+    proof fn lemma_marked_one(&self, o: Connection, q: PathId, now: u64, pto0: u64)
+        requires
+            o.wf(),
+            o.paths.has(q),
+            self.paths.wf(),
+            *self == (Connection { paths: self.paths, ..o }),
+            kept(o.paths, self.paths, q),
+            self.paths.path(q) == small_marked(o.paths.path(q), now, pto0),
+        ensures
+            self.wf(),
+    {
+        reveal(parts::wf_parts);
+        let (t, e) = (o.paths.amp_trace(q), AmpEv::Small { now, pto_us: pto0 });
+        assert(t.push(e).drop_last() =~= t);
+        self.lemma_path_edit(o, q);
+        self.lemma_dcids_same(o, q);
+        assert(o.paths.has(o.hs_path));
+    }
+
     /// Abandons every expired validation, and says whether the active path's was one. Only `paths`
     /// changes.
     #[verifier::spinoff_prover]
