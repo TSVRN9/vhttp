@@ -749,6 +749,26 @@ impl LocalCids {
         lemma_step_one(self.sent@, s, c, self.ever@[s as int].0@);
     }
 
+    /// With no NEW_CONNECTION_ID frame waiting, every ID issued has been sent; and those in use are in the order of their numbers.
+    pub proof fn lemma_all_sent(&self)
+        requires
+            self.wf(),
+            self.pending_spec().len() == 0,
+        ensures
+            self.ever_spec().len() == self.issued().len(),
+            forall|s: u64| 1 <= s < self.issued().len() ==> #[trigger] self.sent_spec().contains((s, self.issued()[s as int])),
+            forall|i: int, j: int| 0 <= i < j < self.active_spec().len() ==> (#[trigger] self.active_spec()[i]).0 < (#[trigger] self.active_spec()[j]).0,
+    {
+        reveal(local_steps_ok);
+        self.lemma_wf();
+        assert forall|s: u64| 1 <= s < self.issued().len() implies #[trigger] self.sent_spec().contains((s, self.issued()[s as int])) by {
+            if s > self.max_sent {
+                assert(self.pending@.contains(s));
+            }
+            assert(sent_no(self.ever@, self.sent@, s));
+        }
+    }
+
     /// An ID issued and in use still is in the list of those in use.
     pub proof fn lemma_id_held(&self, s: u64)
         requires

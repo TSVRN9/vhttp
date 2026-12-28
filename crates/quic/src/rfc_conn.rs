@@ -398,6 +398,64 @@ pub proof fn lemma_given_active(v: SpecConn, s: u64, c: Seq<u8>)
     l.lemma_id_held(s);
 }
 
+/// A NEW_CONNECTION_ID numbered `s` is among `g`.
+pub open spec fn said_number(g: Seq<SpecFrame>, s: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && (#[trigger] g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq == s)
+}
+
+/// A frame of each number in `ids_of(g)` is in `g`.
+proof fn lemma_ids_frame(g: Seq<SpecFrame>, s: u64, c: Seq<u8>)
+    requires
+        ids_of(g).contains((s, c)),
+    ensures
+        exists|i: int| 0 <= i < g.len() && (#[trigger] g[i] matches SpecFrame::NewConnectionId { seq, .. } && seq == s),
+    decreases g.len(),
+{
+    let d = g.drop_last();
+    if g.last() matches SpecFrame::NewConnectionId { seq, .. } && seq == s {
+        assert(g[g.len() - 1] == g.last());
+    } else {
+        assert(ids_of(d).contains((s, c))) by {
+            let i = choose|i: int| 0 <= i < ids_of(g).len() && ids_of(g)[i] == (s, c);
+            if g.last() is NewConnectionId {
+                assert(i < ids_of(d).len());
+                assert(ids_of(d)[i] == ids_of(g)[i]);
+            }
+        }
+        lemma_ids_frame(d, s, c);
+        let i = choose|i: int| 0 <= i < d.len() && (#[trigger] d[i] matches SpecFrame::NewConnectionId { seq, .. } && seq == s);
+        assert(g[i] == d[i]);
+    }
+}
+
+/// An open connection with no NEW_CONNECTION_ID frame waiting: every number issued went out in one, and none that the client retired is
+/// in use (RFC 9000 §5.1.1, §5.1.2).
+pub proof fn lemma_ids_said(v: SpecConn)
+    requires
+        conn_tied(v),
+        v.v_phase_spec() is Open,
+        v.cids.local_cids.pending_spec().len() == 0,
+    ensures
+        v.cids.local_cids.wf(),
+        v.cids.local_cids.ever_spec().len() == v.cids.local_cids.issued().len(),
+        forall|i: int, j: int| 0 <= i < j < v.cids.local_cids.active_spec().len() ==> (#[trigger] v.cids.local_cids.active_spec()[i]).0 < (
+        #[trigger] v.cids.local_cids.active_spec()[j]).0,
+        forall|s: u64| #[trigger] crate::cid::local_has_seq(v.cids.local_cids.active_spec(), s) ==> !frames_of(rx_of(v.rx_log)).contains(
+            SpecFrame::RetireConnectionId(s),
+        ),
+        forall|s: u64| 1 <= s < v.cids.local_cids.issued().len() ==> #[trigger] said_number(log_frames(v.out_log), s),
+{
+    reveal(q_tied);
+    reveal(ids_gone);
+    reveal(local_tied);
+    let l = v.cids.local_cids;
+    l.lemma_all_sent();
+    assert forall|s: u64| 1 <= s < l.issued().len() implies #[trigger] said_number(log_frames(v.out_log), s) by {
+        assert(l.sent_spec().contains((s, l.issued()[s as int])));
+        lemma_ids_frame(log_frames(v.out_log), s, l.issued()[s as int]);
+    }
+}
+
 /// The entry in use that has the ID is that number's.
 pub proof fn lemma_given_number(v: SpecConn, s: u64, c: Seq<u8>, e: crate::cid::LocalEntry)
     requires
