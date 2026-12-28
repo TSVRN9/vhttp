@@ -1390,6 +1390,9 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
                 BoundedError,
             >(e),
         },
+        // RFC 9204 §4.5: the error of any section whose lines, after its prefix, are these.
+        r.0 matches Err(e) ==> budget == MAX_FIELD_SECTION_SIZE ==> forall|p: Seq<u8>|
+            (rfc_section_start(p) matches Some(c) && p.skip(c as int) == lines@) ==> #[trigger] allowed_section_err(p, e),
         r.1@ <= c_lines() * (lines@.len() + 1),
 {
     hide(rfc_field_lines_bounded);

@@ -2817,6 +2817,10 @@ pub fn validate_request(fields: &[FieldLine]) -> (r: (Result<RequestHead, u64>, 
             Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
             Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),
         },
+        // RFC 9114 §4.1.2: the error of any request head whose section decodes to these fields.
+        r.0 matches Err(c) ==> forall|q: Seq<u8>|
+            rfc_decode_field_section_bounded(q, MAX_FIELD_SECTION_SIZE) == Ok::<Fields, BoundedError>(fields_view(fields@))
+                ==> #[trigger] allowed_hdr_err(Phase::AwaitHeaders, q, ReqError::Stream(c)),
         r.1@ <= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
     let ghost fv = fields_view(fields@);
