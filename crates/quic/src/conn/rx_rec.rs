@@ -52,8 +52,9 @@ pub enum RxRecEv {
     AddPath(PathId),
     /// The Initial space is discarded (RFC 9001 §4.9.1), once Handshake packet `i` is recorded, or once it ended the connection.
     DiscardInitial(nat),
-    /// The ACK frame `j` of packet `i`.
-    Ack(nat, nat),
+    /// The ACK frame `j` of packet `i`, its loss pass by path `q`'s time threshold (RFC 9002 §6.1.2): `q` is the path
+    /// active then (`api_spec::ack_path`).
+    Ack(nat, nat, PathId),
     /// The PATH_CHALLENGE frame `j` of packet `i`: a response is owed (RFC 9000 §8.2.2). It leaves the recovery alone.
     Challenge(nat, nat),
     /// Path `q` validated by the PATH_RESPONSE frame `j` of packet `i` (RFC 9000 §9.4).
@@ -99,7 +100,8 @@ pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
         RxRecEv::AddPath(_) => (-1, 0),
         RxRecEv::DiscardInitial(i) => (i as int, rx_frames_len(packets, i)),
         RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i) + 1),
-        RxRecEv::Ack(i, j) | RxRecEv::Challenge(i, j) => (i as int, j as int),
+        RxRecEv::Ack(i, j, _) => (i as int, j as int),
+        RxRecEv::Challenge(i, j) => (i as int, j as int),
         RxRecEv::Validated(_, i, j) => (i as int, j as int),
     }
 }
@@ -260,9 +262,11 @@ pub open spec fn rx_rec_ev_ok(
         RxRecEv::DiscardInitial(i) => i < packets.len() && packets[i as int].kind is Handshake
             && exists|nodes: nat| #[trigger] rec_step_discard(o.v, n.v, PacketKind::Initial, nodes)
             && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
-        RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
+        RxRecEv::Ack(i, j, q) => match rx_frame(packets, i, j) {
             Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
-                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind),
+                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind)
+                // RFC 9002 §5.3, §6.1.2: the loss pass is path `q`'s.
+                && crate::api_spec::ack_path::passes_on(n.ld.steps, o.ld.steps.len() as int, crate::api_spec::evict::path_slot(q)),
             _ => false,
         },
         RxRecEv::Challenge(i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathChallenge(_)) && n == o,
@@ -304,7 +308,7 @@ pub open spec fn rx_burst_step(o: Option<SpecRecovery>, n: Option<SpecRecovery>,
 
 /// A frame processed has its event, if it is one of the kinds that owe one: an ACK, a PATH_CHALLENGE.
 pub open spec fn rx_frame_has(evs: Seq<RxRecEv>, f: SpecFrame, i: nat, j: nat) -> bool {
-    &&& f is Ack ==> evs.contains(RxRecEv::Ack(i, j))
+    &&& f is Ack ==> exists|q: PathId| #[trigger] evs.contains(RxRecEv::Ack(i, j, q))
     &&& f is PathChallenge ==> evs.contains(RxRecEv::Challenge(i, j))
 }
 
@@ -452,7 +456,7 @@ proof fn lemma_ev_burst(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
     ensures
         n.v.burst_sent == if e is Burst || e is DiscardInitial { 0 } else { o.v.burst_sent },
 {
-    if let RxRecEv::Ack(i, j) = e {
+    if let RxRecEv::Ack(i, j, _) = e {
         let a = rx_frame(packets, i, j)->0->Ack_0;
         let k = packets[i as int].kind;
         let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o.v, m1, k, a, cnt) && if cnt == 0 {
@@ -632,6 +636,8 @@ pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packet
     &&& crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
     // RFC 9000 §9.4: what is reset is the state of a path whose trace says why.
     &&& crate::api_spec::path_reset::resets_traced(w.a, w.b, evs, packets)
+    // RFC 9002 §5.3, §6.1.2: each ACK's time threshold is that of the path active at its frame.
+    &&& crate::api_spec::ack_path::acks_active(w.a.active_spec(), path, packets, evs)
 }
 
 /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.
@@ -866,7 +872,7 @@ pub proof fn lemma_complete_initial_ack(evs: Seq<RxRecEv>, path: PathId, packets
         (req.recorded)((PacketKind::Initial, packets[0].pn)),
         rx_rec_complete(evs, path, packets, req),
     ensures
-        evs.contains(RxRecEv::Ack(0, 0)),
+        exists|q: PathId| #[trigger] evs.contains(RxRecEv::Ack(0, 0, q)),
 {
     let pn = packets[0].pn;
     let i = choose|i: int|
@@ -920,8 +926,8 @@ pub fn sat_cack_r1(Tracked(bud): Tracked<&mut Budget>)
             validated: |q: PathId| false,
         };
         assert((req.recorded)((PacketKind::Initial, packets[0].pn)));
-        assert forall|evs: Seq<RxRecEv>| #[trigger] rx_rec_complete(evs, 0, packets, req) implies evs.contains(
-            RxRecEv::Ack(0, 0)) by {
+        assert forall|evs: Seq<RxRecEv>| #[trigger] rx_rec_complete(evs, 0, packets, req) implies exists|q: PathId|
+            #[trigger] evs.contains(RxRecEv::Ack(0, 0, q)) by {
             lemma_complete_initial_ack(evs, 0, packets, req);
         }
     }

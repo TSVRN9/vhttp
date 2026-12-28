@@ -517,6 +517,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.index(path).is_some() {
@@ -2841,6 +2842,7 @@ impl Connection {
                 &&& Connection::rx_add_work(*old(self), *final(self), r.1@, cx)
                 &&& Connection::packet_took(*old(self), *final(self), path, p@, false)
             },
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         hide(Connection::amp_grew);
         proof { Connection::lemma_gate_taken(*self, path, datagram_len, first, p); }
@@ -3065,6 +3067,7 @@ impl Connection {
             Connection::recv_others(*old(self), *final(self), PacketKind::Handshake),
             // T4: only the Initial level's judge moves (frame_stop.rs).
             packet_settles(PacketKind::Handshake, old(self).rxq(), final(self).rxq()),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -3335,6 +3338,7 @@ impl Connection {
             packet_settles(k, old(self).rxq(), final(self).rxq()),
             Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !(k is Handshake)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof {
             reveal(parts::wf_parts);
@@ -3510,6 +3514,8 @@ impl Connection {
             packet_settles(k, old(self).rxq(), final(self).rxq()),
             Connection::recv_moved(*old(self), *final(self), k, pn, eliciting),
             final(self).live(PacketKind::Initial) == (old(self).live(PacketKind::Initial) && !(k is Handshake)),
+            // RFC 9000 §9.3: only a 1-RTT packet moves the connection, to its own path.
+            final(self).paths.active_spec() == old(self).paths.active_spec() || k is OneRtt && final(self).paths.active_spec() == path,
     {
         proof {
             reveal(parts::wf_parts);
@@ -3817,6 +3823,8 @@ impl Connection {
             (exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c)) ==> r is Err,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            // Only a NEW_CONNECTION_ID frame moves the connection to another path.
+            !(f@ is NewConnectionId) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { lemma_frame_ask(f@); }
         // Each arm's verdict comes from its lemma (`lemma_verdict_*`); `allowed_conn_frame_err` stays closed here (rlimit).
@@ -3968,6 +3976,8 @@ impl Connection {
             (exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c)) ==> r is Err,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            // Only a NEW_CONNECTION_ID frame moves the connection to another path.
+            !(f@ is NewConnectionId) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { lemma_frame_ask(f@); }
         let ghost lim = self.rx_limits(k);
@@ -4061,6 +4071,7 @@ impl Connection {
             f@ is ConnectionClose ==> !(final(self).phase_spec() is Open) && final(self).close_spec() is None,
             !(f@ is ConnectionClose) ==> *final(self) == *old(self),
             final(self).peer_cids == old(self).peer_cids,
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof {
             reveal(parts::wf_streams);
@@ -4162,6 +4173,8 @@ impl Connection {
             ),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            // Only a NEW_CONNECTION_ID frame moves the connection to another path.
+            !(f@ is NewConnectionId) ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { lemma_frame_ask(f@); }
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
@@ -4181,7 +4194,7 @@ impl Connection {
                     if r is Ok {
                         old(self).lemma_space_kept(k);
                         Connection::lemma_frame_ack(*old(self), *self, cx, i, j, r is Ok, a@);
-                        evs = seq![RxRecEv::Ack(i as nat, j as nat)];
+                        evs = seq![RxRecEv::Ack(i as nat, j as nat, old(self).paths.active_spec())];
                     } else {
                         Connection::lemma_still_struct(*old(self), *self, path);
                         Connection::lemma_frame_still(*old(self), *self, cx, i, j, r is Ok);

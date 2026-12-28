@@ -2000,6 +2000,7 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
@@ -2078,6 +2079,7 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
             forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand),
             Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -2185,6 +2187,7 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
