@@ -82,6 +82,11 @@ Done so far (proved, seeds 0-4; none of it narrows `gone_excused` yet):
   and has the initial round trip, open or closed.
 - 2, the statement's half: `shell::born_rtt::lemma_mute_rtt`: so has `master::rtt` of acts that sent nothing ack-eliciting.
 
-Left of 2: that the slot's `v_peer_mad_spec` is `their_mad(tls(h, cfg, l, g).1)` for a slot born closed. `qs_gone::timer_told` says it of open
-connections only, so TLS's step on accept has to be followed for a closed one. Then `conn_ld_ok` and `gone_kept::lemma_pto_tail` give
-`3 * v_pto_spec() >= kept_for`. Then 3 and 4.
+- 2, the rest, for a connection that took the client's parameters or whose client names no more than 25 ms: `born_rtt::lemma_born_pto`,
+  three of the slot's PTO are at least `three_ptos` of acts that sent nothing ack-eliciting.
+
+Left of 2 is a server bug (read in the code, no run shows it yet). `quictls::qsg::events::apply_checked` closes with PROTOCOL_VIOLATION (RFC 9001
+§4.1.3: unread data below a level whose keys TLS gives) before any event is applied, `PeerParams` too, so the closing period is three PTOs of
+25 ms although TLS told the client's `max_ack_delay`. The mend needs a way to hand the parameters to the connection that does not itself close it
+(`on_peer_params` would close with TRANSPORT_PARAMETER_ERROR for refused ones, and `batch_stop` gives PROTOCOL_VIOLATION precedence), before
+`key_changes` shuts. Then 3 and 4.
