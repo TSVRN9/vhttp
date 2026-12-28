@@ -274,6 +274,17 @@ proof fn lemma_nap_in_time(r: Run)
     }
 }
 
+/// No challenge went out, so none is to be given up.
+proof fn lemma_none_fails(r: Run, t: int)
+    requires
+        calm_run(r),
+        r.short,
+    ensures
+        !fails_at(hist(r), r.cfg, life(r), upto(r, 15), t),
+{
+    lemma_unchallenged(r, 15);
+}
+
 /// No other timer runs.
 proof fn lemma_wakes(r: Run, u: u64)
     requires
@@ -287,6 +298,7 @@ proof fn lemma_wakes(r: Run, u: u64)
     lemma_calm(r, 15);
     assert forall|t: int| #[trigger] due_at(h, r.cfg, l, a, t) implies u <= t by {
         lemma_no_loss(r, t);
+        lemma_none_fails(r, t);
         if idle_at(h, r.cfg, l, a, true) == Some(t) {
         } else if exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i) {
             let i = choose|i: int| 0 <= i < a.len() && #[trigger] unacked(h, r.cfg, l, a, i);

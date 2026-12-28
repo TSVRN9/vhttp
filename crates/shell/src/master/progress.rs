@@ -643,7 +643,36 @@ pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: in
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
         ||| idle_at(h, cfg, l, a, true) == Some(t)
+        // the time to give up validating the path it is on, and leave it (RFC 9000 §9.3.2)
+        ||| fails_at(h, cfg, l, a, t)
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// The connection is at an address that was never validated, or was not found to carry 1200 bytes (as in `path_failed`), since before it sent the last
+/// challenge there, which has no answer: by `t` that validation has failed, and the server goes back, or drops the connection if it
+/// has nowhere to go (§9.3.2). `t` is the latest a server may count the three PTOs of §8.2.4: by the slowest path it knows, as it is now or
+/// (`waits_until`) as it was when the challenge went out.
+pub open spec fn fails_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let x = current_path(h, cfg, l, a);
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+        let d = h[a[n]->Sent_at];
+        &&& t == fails_by(h, cfg, l, a, n, x)
+        &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(d).len() >= MIN_INITIAL_DATAGRAM
+        &&& forall|m: int, b: bool| n < m < a.len() ==> !#[trigger] challenged(h, a, m, x, b)
+        // (one that left and came back may have given that challenge up in between, and owe another)
+        &&& forall|m: int| n < m < a.len() ==> #[trigger] current_path(h, cfg, l, a.take(m)) == x
+    }
+}
+
+/// The latest time at which the challenge that act `n` sent to `x` is given up.
+pub open spec fn fails_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> int {
+    let s = ev_now(h[a[n]->Sent_at]);
+    let (t, u) = (waits_until(h, cfg, l, a.take(n), s, x), s + kept_for(h, cfg, l, a, true));
+    if t < u { u } else { t }
 }
 
 /// Three times the current PTO, the closing and draining periods (RFC 9000 §10.2).
@@ -800,19 +829,20 @@ pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
     t + if p < three_ptos(h, cfg, l, q) { three_ptos(h, cfg, l, q) } else { p }
 }
 
-/// A challenge sent to `x` stayed without its answer for that long; none sent to it since was answered, and the client
-/// did not go on using `x`.
+/// A challenge sent to `x` stayed without its answer for that long; none sent to it since was answered, and the client was not at `x` since
+/// (`is_at`), nor heard from there once the time was over. Or the path failed for good (`path_failed`): it does not carry 1200 bytes.
 pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
-    decreases a.len(), 0nat, 0nat, 0nat,
+    decreases a.len(), 0nat, 0nat, 1nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    ||| path_failed(h, cfg, l, a, x)
+    ||| exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t) && !is_at(h, a, i, x)
     }
 }
 
-/// `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
+/// A challenge to `x` is out of time as in `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
 /// carries 1200 bytes (§14.2, as in `too_small`).
 pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
@@ -823,6 +853,16 @@ pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+//# An endpoint only changes the address to which it sends packets in
+//# response to the highest-numbered non-probing packet.
+/// Act `i` opened a packet that shows the client at `x`: the newest 1-RTT packet until then, no probe. (One that was overtaken on its way says
+/// where the client was before.)
+pub open spec fn is_at(h: Seq<Ev>, a: Seq<Act>, i: int, x: Addr) -> bool {
+    a[i] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && largest_opened(a.take(i + 1), p.kind)
+        == Some(p.pn)
 }
 
 /// Act `i` opened a 1-RTT packet from `x`, no probe, at time `t` or later.

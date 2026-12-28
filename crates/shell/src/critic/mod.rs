@@ -30,6 +30,8 @@ pub mod ends;
 pub mod exact;
 pub mod first;
 pub mod timely;
+#[cfg(verus_keep_ghost)]
+pub mod failing;
 pub mod fixed;
 pub mod frames;
 pub mod get;
@@ -188,6 +190,7 @@ pub proof fn lemma_open_findings(
     asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, from);
+    failing::lemma_failing_findings(h, cfg, w.0, w.1, w.2.0, w.2.1, from);
     cut_short::lemma_lawful_ends(h, cfg, w.0, w.1, w.2.0, w.2.1, w.3.0, h.len() - 1, seq![w.4], seq![0nat]);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, x.4);
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);

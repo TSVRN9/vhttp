@@ -1321,6 +1321,7 @@ mod crates/shell/src/critic/mod.rs pub ends ;
 mod crates/shell/src/critic/mod.rs pub exact ;
 mod crates/shell/src/critic/mod.rs pub first ;
 mod crates/shell/src/critic/mod.rs pub timely ;
+mod crates/shell/src/critic/mod.rs pub failing ;
 mod crates/shell/src/critic/mod.rs pub fixed ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub get ;

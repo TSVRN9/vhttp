@@ -38,13 +38,13 @@ pub proof fn lemma_no_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// MM-60 (fixed), which was too strict: there the server was owed an acknowledgement or a probe, and could neither send, wait, drop
-/// the connection nor close it. It may wait now, for a loss to declare or the idle timeout.
+/// the connection nor close it. It may wait now, for a loss to declare, the idle timeout, or the end of a validation of the path it is on (`fails_at`).
 pub proof fn lemma_no_wait_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, c: Seq<u8>, t: int)
     requires
         stranded(h, cfg, l, a, x, c),
         due_at(h, cfg, l, a, t),
     ensures
-        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t),
+        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || fails_at(h, cfg, l, a, t),
         !may_go(h, cfg, l, a) && !may_answer(h, cfg, l, a),
 {
     assert(mute(h, cfg, l, a));

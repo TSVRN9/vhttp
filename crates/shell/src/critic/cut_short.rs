@@ -337,7 +337,7 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
     requires
         out_of_time(h, cfg, l, a, n, x),
     ensures
-        given_up(h, cfg, l, a, x),
+        (forall|i: int| n < i < a.len() ==> !#[trigger] is_at(h, a, i, x)) ==> given_up(h, cfg, l, a, x),
         !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
 {
     assert(challenged(h, a, n, x, false));
@@ -405,7 +405,7 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         ev_peer(h[at]) == y,
         0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
-        given_up(h, cfg, l, a, x),
+        (forall|i: int| m < i < a.len() ==> !#[trigger] is_at(h, a, i, x)) ==> given_up(h, cfg, l, a, x),
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
