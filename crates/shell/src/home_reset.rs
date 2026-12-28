@@ -317,6 +317,7 @@ proof fn lemma_byte_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// And the stream's end.
+#[verifier::spinoff_prover]
 proof fn lemma_end_through(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),

@@ -1,0 +1,1222 @@
+//! `home_judged::lemma_judged_step` over a whole life: a range of the steps, a unit's woven acts, and every view of a connection, as
+//! `home_lasting.rs` lifts its step. So at every view of a life whose client stayed `judged_all` holds (`lemma_judged_upto`).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::home::*;
+use crate::home_ack::*;
+use crate::exact::*;
+use crate::decided::*;
+use crate::home_cc::*;
+use crate::home_fired::*;
+use crate::home_judged::*;
+use crate::home_judged::{fated, judged_at, lemma_judged_step};
+use crate::home_lots::on_time;
+use crate::woven::step_acts;
+use crate::home_lasting::*;
+use crate::home_lots::*;
+use crate::home_log::*;
+use crate::home_rtt::*;
+use crate::home_run::lemma_time_rec;
+use crate::home_tally::*;
+use crate::home_timed::*;
+use crate::home_unit::*;
+use crate::heard::*;
+use crate::heard_step::*;
+use crate::judged_run::*;
+use crate::lives::*;
+use crate::outs::*;
+use crate::wrote::*;
+use crate::master::*;
+use crate::recs::{flights, flown, recorded, recs_told, tied, Flown};
+use crate::strip::is_rec;
+use crate::theorem::*;
+use crate::woven::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_aloft::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fate::{lemma_fit, lemma_sents_grow};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fence::{lemma_queue_from, pushed, same_batch};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_floor::{floors, lemma_newly_at};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::takes;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_lots::takes_live;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::{homed, lemma_homed_new, lemma_unreset_new, unreset};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{ld_ok, newly, paid, sents, timed_anew};
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_thm::lemma_at;
+use quic::api_spec::conn_api::{SpecPathRtt, SpecRecovery};
+use quic::datagram::PathId;
+use quic::payload::PacketKind;
+use quic::route::ConnId;
+use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::*;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_ran::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_judged::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_persist::*;
+
+verus! {
+
+// =====================================================================================================================
+// One act that is not recovery's, and steps before the first packet
+// =====================================================================================================================
+
+/// No ACK frame's news waits for its loss pass.
+pub open spec fn settled(r: LdRun, i: int) -> bool {
+    forall|k: PacketKind| !#[trigger] newly(r.steps.take(i), k)
+}
+
+/// Act `y`, no recovery's, joins: it moves the clock only where no news waits.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, r: LdRun, i: int, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        unreset(r),
+        0 <= i <= r.steps.len(),
+        judged_at(h, cfg, l, a, r, i, x),
+        a.len() > 0 && y is Tick ==> settled(r, i),
+    ensures
+        judged_at(h, cfg, l, put(a, y), r, i, x),
+{
+    if !is_rec(y) {
+        let z = moved(a, y);
+        let ys = seq![z];
+        assert(put(a, y) =~= a + ys);
+        assert(!(z is Acked) && !(z is Lost) && !(z is Counted) && !(z is Persist) && (z is Tick <==> y is Tick));
+        lemma_linked_more(a, ys, r, i);
+        lemma_lotted_more(h, a, ys, r, i);
+        if a.len() == 0 {
+            assert(settled(r, i)) by {
+                reveal(stamps);
+            }
+        } else if !(y is Tick) {
+            assert((a + ys).drop_last() =~= a);
+            assert((a + ys).last() == z);
+            assert(time_of(h, a + ys) == time_of(h, a));
+        }
+        lemma_stamps_more(h, a, ys, r, i);
+        lemma_judged_more(h, cfg, l, a, ys, r, i, i, x);
+    }
+}
+
+proof fn lemma_judged_put_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>, r: LdRun, i: int, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        unreset(r),
+        0 <= i <= r.steps.len(),
+        judged_at(h, cfg, l, b, r, i, x),
+        settled(r, i),
+    ensures
+        judged_at(h, cfg, l, put_all(b, xs), r, i, x),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_judged_put_all(h, cfg, l, b, xs.drop_last(), r, i, x);
+        lemma_judged_put(h, cfg, l, put_all(b, xs.drop_last()), xs.last(), r, i, x);
+    }
+}
+
+/// While nothing was sent, the recovery has no packet, no news of one and no batch of one.
+spec fn blank_at(r: LdRun, v: int) -> bool {
+    &&& forall|k: PacketKind| (#[trigger] r.at(v).fl[sp(k)]).len() == 0
+    &&& forall|k: PacketKind| !#[trigger] newly(r.steps.take(v), k)
+    &&& forall|k: PacketKind| (#[trigger] r.at(v).v.acked_at[sp(k)]) == 0
+    &&& forall|c: int| 0 <= c < r.at(v).v.backlog.len() ==> (#[trigger] r.at(v).v.backlog[c]).records.len() == 0
+}
+
+proof fn lemma_no_flight(r: LdRun, v: int, i: int)
+    requires
+        ld_ok(r),
+        0 <= v <= i <= r.steps.len(),
+        n_sent(r, i) == 0,
+    ensures
+        forall|k: PacketKind| (#[trigger] r.at(v).fl[sp(k)]).len() == 0,
+{
+    assert forall|k: PacketKind| (#[trigger] r.at(v).fl[sp(k)]).len() == 0 by {
+        if r.at(v).fl[sp(k)].len() > 0 {
+            lemma_sents_grow(r.steps, v, i);
+            let n = lemma_in_sents(r, v, k, 0);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_blank(r: LdRun, v: int, i: int)
+    requires
+        ld_ok(r),
+        0 <= v <= i <= r.steps.len(),
+        n_sent(r, i) == 0,
+    ensures
+        blank_at(r, v),
+    decreases v,
+{
+    lemma_no_flight(r, v, i);
+    if v == 0 {
+        assert(r.steps.take(0) =~= Seq::empty());
+        assert forall|k: PacketKind| !#[trigger] newly(r.steps.take(0), k) by {
+            reveal_with_fuel(newly, 1);
+        }
+    } else {
+        let n = v - 1;
+        lemma_blank(r, n, i);
+        lemma_at(r, n);
+        lemma_fit(r, n);
+        let (s, act, z) = (r.at(n), r.steps[n].act, r.at(v));
+        assert forall|k: PacketKind| !#[trigger] newly(r.steps.take(v), k) by {
+            lemma_newly_at(r, n, k);
+            assert(!newly(r.steps.take(n), k));
+            if act is Acked {
+                assert(s.fl[sp(act->Acked_k)].len() == 0);
+                assert(act->Acked_i >= act->Acked_j);
+            }
+        }
+        assert forall|k: PacketKind| (#[trigger] z.v.acked_at[sp(k)]) == 0 by {
+            lemma_acked_at_step(s, act, z, k);
+            assert(s.v.acked_at[sp(k)] == 0);
+            if act is Newly {
+                assert(!newly(r.steps.take(n), act->Newly_k));
+            }
+        }
+        lemma_queue_from(s, act, z);
+        assert forall|c: int| 0 <= c < z.v.backlog.len() implies (#[trigger] z.v.backlog[c]).records.len() == 0 by {
+            let d = z.v.backlog[c];
+            if exists|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d) {
+                let j = choose|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d);
+                assert(s.v.backlog[j].records.len() == 0);
+            } else {
+                assert(pushed(s, act, d));
+                match act {
+                    LdAct::Acked { k, .. } => { assert(s.fl[sp(k)].len() == 0); },
+                    LdAct::Lost { k, .. } => { assert(s.fl[sp(k)].len() == 0); },
+                    LdAct::Evicted { k } => { assert(s.fl[sp(k)].len() == 0); },
+                    _ => {},
+                }
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_judged_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, i: int, x: Addr)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        n_sent(r, i) == 0,
+    ensures
+        judged_at(h, cfg, l, Seq::empty(), r, i, x),
+        settled(r, i),
+{
+    let a = Seq::<Act>::empty();
+    lemma_linked_none(r, i);
+    lemma_blank(r, i, i);
+    assert(lotted(h, a, r, i)) by {
+        reveal(lotted);
+    }
+    assert(stamps(h, a, r, i)) by {
+        reveal(stamps);
+        assert forall|c: int| 0 <= c < r.at(i).v.backlog.len() implies floor_shown(h, a, #[trigger] r.at(i).v.backlog[c]) by {
+            assert(r.at(i).v.backlog[c].records.len() == 0);
+        }
+    }
+    assert(judged_all(h, cfg, l, a, r, i, x)) by {
+        reveal(judged_all);
+    }
+}
+
+// =====================================================================================================================
+// Along the steps
+// =====================================================================================================================
+
+/// The steps from `i` to `j`; from `p` on none is the controller's, and each loss pass is at the acts' time.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
+    e: SpecPathRtt, mad: u64, o: int, t: u64)
+    requires
+        beside(h, a, r, fs, m, x),
+        0 <= o <= i <= j <= r.steps.len(),
+        n_sent(r, j) <= flights(h, a).len(),
+        judged_at(h, cfg, l, a, r, i, x),
+        slot_addr(m, 0) == x,
+        unpumped_from(r, p),
+        p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad),
+        timed_anew(r, 0),
+        paid(r, 0),
+        timed_from(r, o, t),
+        a.len() > 0,
+        time_of(h, a) == t,
+    ensures
+        judged_at(h, cfg, l, a + run_acts(r, m, i, j), r, j, x),
+        time_of(h, a + run_acts(r, m, i, j)) == t,
+        p > i ==> level(h, cfg, l, a + run_acts(r, m, i, j), x, e, mad),
+    decreases j - i,
+{
+    if i == j {
+        assert(a + run_acts(r, m, i, j) =~= a);
+    } else {
+        let n = j - 1;
+        lemma_sents_grow(r.steps, n, j);
+        assert(p > i ==> ripe_in(r, i, n, e, mad) && ripe_in(r, n, n + 1, e, mad)) by {
+            reveal(ripe_in);
+        }
+        lemma_judged_range(h, cfg, l, a, r, i, n, p, fs, m, x, e, mad, o, t);
+        let zs = run_acts(r, m, i, n);
+        let b = a + zs;
+        lemma_steps_rec(r, m, i, n);
+        lemma_not_dropped(r, m, i, n);
+        lemma_beside_rec(h, a, zs, r, fs, m, x);
+        assert(on_time(r.steps[n].act, t)) by {
+            reveal(timed_from);
+        }
+        assert(takes_live(r.at(n), r.steps[n].act) ==> p > n) by {
+            reveal(unpumped_from);
+        }
+        lemma_judged_step(h, cfg, l, b, r, n, fs, m, x, e, mad);
+        assert(a + run_acts(r, m, i, j) =~= b + step_acts(r.at(n), r.steps[n].act, r.steps[n].to, m));
+        lemma_steps_rec(r, m, i, j);
+        lemma_rec_even(run_acts(r, m, i, j));
+        lemma_time_rec(h, a, run_acts(r, m, i, j));
+        if p > i {
+            lemma_level_add(h, cfg, l, a, run_acts(r, m, i, j), x, e, mad);
+        }
+    }
+}
+
+/// ... joined to the acts `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
+    e: SpecPathRtt, mad: u64, o: int, t: u64)
+    requires
+        ld_ok(r),
+        stayed_by(h, join(a, run_acts(r, m, i, j)), r, m, x),
+        tied(sents(r.steps), fs, m),
+        flights(h, a).is_prefix_of(fs),
+        0 <= o <= i <= j <= r.steps.len(),
+        n_sent(r, j) <= flights(h, a).len(),
+        judged_at(h, cfg, l, a, r, i, x),
+        unpumped_from(r, p),
+        a.len() > 0 && p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad),
+        timed_anew(r, 0),
+        paid(r, 0),
+        timed_from(r, o, t),
+        a.len() > 0 ==> time_of(h, a) == t,
+    ensures
+        judged_at(h, cfg, l, join(a, run_acts(r, m, i, j)), r, j, x),
+        a.len() > 0 ==> join(a, run_acts(r, m, i, j)).len() > 0 && time_of(h, join(a, run_acts(r, m, i, j))) == t,
+        a.len() == 0 ==> join(a, run_acts(r, m, i, j)) == a,
+{
+    let ys = run_acts(r, m, i, j);
+    if a.len() == 0 {
+        assert(a =~= Seq::<Act>::empty());
+        assert(flights(h, a).len() == 0) by {
+            reveal_with_fuel(flights, 1);
+        }
+        lemma_judged_none(h, cfg, l, r, j, x);
+    } else {
+        lemma_stayed_first(h, a, ys, a + ys, r, m, x);
+        reveal(stayed_by);
+        assert(beside(h, a, r, fs, m, x)) by {
+            reveal(beside);
+        }
+        lemma_judged_range(h, cfg, l, a, r, i, j, p, fs, m, x, e, mad, o, t);
+    }
+}
+
+// =====================================================================================================================
+// A unit
+// =====================================================================================================================
+
+/// No act of `xs` moves the clock.
+pub open spec fn tickless(xs: Seq<Act>) -> bool {
+    forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Tick)
+}
+
+/// What the woven acts of a unit go by, past what `lasting_from` says: the acts `b` carry `judged_at` at step `o`, the steps from `o` on are at the
+/// time `t` of the acts, and a life that begins here begins at that time.
+#[verifier::opaque]
+pub open spec fn judged_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, t: u64) -> bool {
+    &&& judged_at(h, cfg, l, b, r, o, x)
+    &&& timed_anew(r, 0)
+    &&& paid(r, 0)
+    &&& timed_from(r, o, t)
+    &&& tickless(xs)
+    &&& b.len() > 0 ==> time_of(h, b) == t
+    &&& b.len() == 0 && xs.len() > 0 ==> !is_rec(xs[0]) && time_of(h, seq![moved(Seq::empty(), xs[0])]) == t
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_judged_weave_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr,
+    p: int, e: SpecPathRtt, mad: u64, t: u64)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
+        judged_from(h, cfg, l, r, o, b, xs, x, t),
+        homed(r, 0),
+        unreset(r),
+        0 <= n <= xs.len(),
+        stayed_by(h, weave(r, m, tx, o, b, xs, n), r, m, x),
+    ensures
+        judged_at(h, cfg, l, weave(r, m, tx, o, b, xs, n), r, stop(r, tx, o, xs, n), x),
+        b.len() > 0 || n > 0 ==> weave(r, m, tx, o, b, xs, n).len() > 0 && time_of(h, weave(r, m, tx, o, b, xs, n)) == t,
+        b.len() == 0 && n == 0 ==> weave(r, m, tx, o, b, xs, n).len() == 0,
+    decreases n,
+{
+    hide(judged_at);
+    let fs = flights(h, b) + flights(h, xs);
+    let j = stop(r, tx, o, xs, n);
+    let k = r.steps.len() as int;
+    lemma_starts_flights(h, r, tx, o, b, xs, m, n);
+    lemma_far(h, r, tx, o, b, xs, m, n);
+    reveal(lasting_from);
+    reveal(judged_from);
+    if n == 0 {
+        assert(xs.take(0) =~= Seq::<Act>::empty());
+        assert(flights(h, b) + flights(h, xs.take(0)) =~= flights(h, b));
+        if p > o {
+            lemma_ripe_part(r, o, k, o, j, e, mad);
+        }
+        lemma_judged_join(h, cfg, l, b, r, o, j, p, fs, m, x, e, mad, o, t);
+    } else {
+        let (a, y) = (weave(r, m, tx, o, b, xs, n - 1), xs[n - 1]);
+        let i = stop(r, tx, o, xs, n - 1);
+        let d = put(a, y);
+        let ys = run_acts(r, m, i, j);
+        let c = join(d, ys);
+        crate::judged_run::lemma_judged_weave(h, r, m, tx, o, b, xs, m, n - 1);
+        lemma_far(h, r, tx, o, b, xs, m, n - 1);
+        lemma_flights_marks(h, xs, n - 1);
+        lemma_flights_put(h, a, y);
+        assert(flights(h, d) =~= flights(h, b) + flights(h, xs.take(n)));
+        let zs = if d.len() == 0 { Seq::<Act>::empty() } else { ys };
+        assert(d + zs =~= c);
+        lemma_stayed_first(h, d, zs, c, r, m, x);
+        assert(a + d.skip(a.len() as int) =~= d);
+        lemma_stayed_first(h, a, d.skip(a.len() as int), d, r, m, x);
+        lemma_judged_weave_acts(h, cfg, l, r, tx, o, b, xs, m, n - 1, x, p, e, mad, t);
+        assert(!(y is Tick));
+        lemma_judged_put(h, cfg, l, a, y, r, i, x);
+        if a.len() > 0 {
+            if !is_rec(y) {
+                assert(d.drop_last() =~= a);
+                assert(d.last() == moved(a, y));
+                assert(time_of(h, d) == time_of(h, a));
+            }
+        } else {
+            assert(b.len() == 0 && n == 1);
+            assert(a =~= Seq::<Act>::empty());
+            assert(d =~= seq![moved(Seq::empty(), xs[0])]);
+        }
+        assert(d.len() > 0 && time_of(h, d) == t);
+        if p > i {
+            lemma_stops(h, r, tx, o, b, xs, m, n - 1);
+            assert(all_said(xs) && p > o);
+            lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n - 1, x, p, e, mad);
+            assert(even_act(y));
+            lemma_lasting_put(h, cfg, l, a, y, r, i, x, e, mad);
+            lemma_ripe_part(r, o, k, i, j, e, mad);
+        }
+        lemma_judged_join(h, cfg, l, d, r, i, j, p, fs, m, x, e, mad, o, t);
+    }
+}
+
+/// After a unit, too.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, p: int,
+    e: SpecPathRtt, mad: u64, t: u64)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
+        judged_from(h, cfg, l, r, o, b, xs, x, t),
+        homed(r, 0),
+        unreset(r),
+        stayed_by(h, woven(r, m, tx, o, b, xs), r, m, x),
+    ensures
+        judged_at(h, cfg, l, woven(r, m, tx, o, b, xs), r, r.steps.len() as int, x),
+{
+    hide(judged_at);
+    let n = xs.len() as int;
+    let k = r.steps.len() as int;
+    let fs = flights(h, b) + flights(h, xs);
+    let i = stop(r, tx, o, xs, n);
+    let a = weave(r, m, tx, o, b, xs, n);
+    let ys = run_acts(r, m, i, k);
+    lemma_starts_flights(h, r, tx, o, b, xs, m, n);
+    lemma_far(h, r, tx, o, b, xs, m, n);
+    crate::judged_run::lemma_judged_weave(h, r, m, tx, o, b, xs, m, n);
+    assert(xs.take(n) =~= xs);
+    let zs = if a.len() == 0 { Seq::<Act>::empty() } else { ys };
+    assert(a + zs =~= join(a, ys));
+    lemma_stayed_first(h, a, zs, join(a, ys), r, m, x);
+    lemma_judged_weave_acts(h, cfg, l, r, tx, o, b, xs, m, n, x, p, e, mad, t);
+    assert(unpumped_from(r, p) && (p > o ==> ripe_in(r, o, k, e, mad)) && (all_said(xs) || p <= stop(r, tx, o, xs, 0))) by {
+        reveal(lasting_from);
+    }
+    assert(timed_anew(r, 0) && paid(r, 0) && timed_from(r, o, t)) by {
+        reveal(judged_from);
+    }
+    if a.len() > 0 && p > i {
+        assert(all_said(xs) && p > o) by {
+            if n > 0 {
+                lemma_stops(h, r, tx, o, b, xs, m, n);
+            }
+        }
+        lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n, x, p, e, mad);
+        lemma_ripe_part(r, o, k, i, k, e, mad);
+    }
+    assert(fs.take(fs.len() as int) =~= fs);
+    lemma_judged_join(h, cfg, l, a, r, i, k, p, fs, m, x, e, mad, o, t);
+}
+
+/// The stops only go up.
+proof fn lemma_stops(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
+    requires
+        starts_at(h, r, tx, o, b, xs, m),
+        0 <= n <= xs.len(),
+    ensures
+        o <= stop(r, tx, o, xs, 0) <= stop(r, tx, o, xs, n),
+    decreases n,
+{
+    lemma_far(h, r, tx, o, b, xs, m, 0);
+    if n > 0 {
+        lemma_stops(h, r, tx, o, b, xs, m, n - 1);
+        lemma_far(h, r, tx, o, b, xs, m, n);
+    }
+}
+
+// =====================================================================================================================
+// The acts a unit gives
+// =====================================================================================================================
+
+/// Each packet a log names, its datagram `h[at]`; and no act of it is the clock's or recovery's.
+proof fn lemma_log_plain(log: Seq<TlsCall>, n: int, k: int, at: int, rd: int, m: nat)
+    requires
+        k <= log.len(),
+    ensures
+        forall|v: int| 0 <= v < log_acts(log, n, k, at, rd, m).len() ==> {
+            let y = #[trigger] log_acts(log, n, k, at, rd, m)[v];
+            &&& !(y is Tick) && !is_rec(y)
+            &&& (y matches Act::Opened { at: g, .. } ==> g == at)
+            &&& (y matches Act::Refused { at: g, .. } ==> g == at)
+        },
+    decreases k,
+{
+    if k > n && k > 0 {
+        lemma_log_plain(log, n, k - 1, at, rd, m);
+    }
+}
+
+// =====================================================================================================================
+// The run
+// =====================================================================================================================
+
+/// What a life's acts `a` carry, beside the history `r` of its connection, at its end.
+pub open spec fn judged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, x: Addr) -> bool {
+    &&& ld_ok(r)
+    &&& homed(r, 0)
+    &&& unreset(r)
+    &&& settled(r, r.steps.len() as int)
+    &&& judged_at(h, cfg, l, a, r, r.steps.len() as int, x)
+}
+
+/// A history whose floors are in order owes nothing.
+proof fn lemma_owes_nothing(r: LdRun)
+    requires
+        floors(r),
+    ensures
+        timed_anew(r, 0),
+        paid(r, 0),
+        settled(r, r.steps.len() as int),
+{
+    reveal(floors);
+    reveal(quic::api_spec::ld_floor::kept_up);
+    assert(r.steps.take(r.steps.len() as int) =~= r.steps);
+}
+
+/// The acts of an open slot are some, and at its time.
+proof fn lemma_slot_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, t: u64, x: Addr)
+    requires
+        viewed(h, cfg, l, s, a, t, x),
+    ensures
+        a.len() > 0,
+        a[0] is Opened || a[0] is Refused,
+        time_of(h, a) == t,
+{
+    reveal(crate::home_run::home_slot);
+}
+
+/// ... from what that frame says: the unit's steps and acts.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_core(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, a: Seq<Act>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w2, w.who[c], x),
+        viewed(h, cfg, l, old.slots[c], a, old.last_now, x),
+        log_good(old.slots[c].q) && log_good(new.slots[c].q),
+        lasting_slot(h, cfg, l, a, old.slots[c].q),
+        judged_by(h, cfg, l, a, old.slots[c].q.h3s.conn.ld, x),
+        floors(new.slots[c].q.h3s.conn.ld),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        homed(new.slots[c].q.h3s.conn.ld, 0),
+        unreset(new.slots[c].q.h3s.conn.ld),
+        starts_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int), new.slots[c].addrs),
+        stayed_by(h, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, x),
+    ensures
+        judged_by(h, cfg, l, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, x),
+{
+    hide(judged_at);
+    let j = w.who[c];
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    let t = old.last_now;
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_owes_nothing(r);
+    lemma_slot_time(h, cfg, l, s, a, t, x);
+    assert(judged_at(h, cfg, l, a, e, o, x));
+    if u is Observe && u->e is Clock {
+        assert(world_ok(old, w) && unit_ok(old, u, new)) by {
+            reveal(unit_at);
+        }
+        lemma_unit_clock(old, u, new, w, w2, c);
+        lemma_judged_clock(h, cfg, l, a, r, x, u is Transmit, xs, n.addrs);
+    } else {
+        let (e0, m0) = (e.now_state().v.rtt[0], ack_tp_in(s.q.log).mad);
+        let p = lemma_lasting_on(h, cfg, old, u, new, w, w2, l, a, old.last_now, c, x);
+        assert(unit_ok(old, u, new)) by {
+            reveal(unit_at);
+        }
+        lemma_unit_times(h, old, u, new, w, w2, c, x);
+        assert(judged_from(h, cfg, l, r, o, a, xs, x, t)) by {
+            reveal(judged_from);
+            lemma_judged_on(h, cfg, l, a, e, r, x);
+        }
+        lemma_judged_woven(h, cfg, l, r, u is Transmit, o, a, xs, n.addrs, x, p, e0, m0, t);
+    }
+}
+
+/// A slot that was there takes its unit.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_judged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open ==> lasting_slot(
+            h,
+            cfg,
+            ls[led_of(run, units, i).0.who[c]],
+            whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+            run[i].slots[c].q,
+        ),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open ==> judged_by(
+            h,
+            cfg,
+            ls[led_of(run, units, i).0.who[c]],
+            whole_of(run, units, i)[led_of(run, units, i).0.who[c]],
+            run[i].slots[c].q.h3s.conn.ld,
+            x,
+        ),
+        lasting_slot(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q),
+    ensures
+        ({
+            let j = led_of(run, units, i + 1).0.who[c];
+            judged_by(h, cfg, ls[j], whole_of(run, units, i + 1)[j], run[i + 1].slots[c].q.h3s.conn.ld, x)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w.who[c];
+    let (a, s, n) = (fs[j], old.slots[c], new.slots[c]);
+    let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
+    let o = e.steps.len() as int;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i);
+    lemma_seen_at(h, cfg, run, units, i);
+    lemma_view_back(h, cfg, ls, run, units, i, c, x);
+    lemma_view_stayed(h, cfg, ls, run, units, i + 1, c, x);
+    lemma_viewed(h, cfg, ls, run, units, i, c, x);
+    lemma_log_good(h, cfg, ls, run, units, i, c);
+    lemma_log_good(h, cfg, ls, run, units, i + 1, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_same_who(h, old, u, new, w, w2, c);
+    assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, o, a, xs));
+    assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
+        reveal(stayed_by);
+    }
+    lemma_unit_before(h, old, u, new, w, w2, c);
+    lemma_view_clock(h, old, u, new, w, w2, c);
+    assert(ld_ok(r)) by {
+        reveal(quic::api_spec::rec_at::rec_at);
+    }
+    assert(homed(r, 0) && unreset(r)) by {
+        reveal(stayed_by);
+    }
+    assert(floors(r)) by {
+        reveal(lasting_slot);
+    }
+    lemma_unit_core(h, cfg, ls[j], old, u, new, w, w2, a, c, x);
+}
+
+/// A unit's steps are at the clock's last reading, and its acts read it no more; of one that is no clock's.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_times(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, w2, w.who[c], x),
+        ld_ok(new.slots[c].q.h3s.conn.ld),
+        !(u is Observe && u->e is Clock),
+    ensures
+        new.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+        timed_from(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, old.last_now),
+        tickless(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    assert(world_ok(old, w) && unit_ok(old, u, new)) by {
+        reveal(unit_at);
+    }
+    if hears(old, u, new, c) {
+        lemma_heard_tickless(old, u, new, w, w2, c);
+        lemma_heard_plain(h, old, u, new, w, w2, c, x);
+        lemma_heard_grew(old.slots[c].q, new.slots[c].q, old.last_now);
+    } else {
+        lemma_quiet_tickless(old, u, new, w, w2, c);
+        lemma_unit_quiet(old, u, new, c);
+    }
+    lemma_unit_timed(h, old, u, new, w, w2, c);
+}
+
+/// A unit that reads the clock takes no step of a connection.
+proof fn lemma_unit_clock(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        u is Observe && u->e is Clock,
+    ensures
+        new.slots[c] == old.slots[c],
+        w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int) == seq![Act::Tick { at: old.hist.len() as int }],
+{
+    assert(!hears(old, u, new, c)) by {
+        reveal(hears);
+    }
+    lemma_more_quiet(old, u, new, w, w2, c);
+    assert(new.slots[c] == old.slots[c]) by {
+        reveal(crate::theorem::unit_step);
+    }
+}
+
+/// The clock's tick joins, where no news waits.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_clock(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, x: Addr, tx: bool, xs: Seq<Act>, m: Map<PathId, Addr>)
+    requires
+        judged_by(h, cfg, l, a, r, x),
+        a.len() > 0,
+        xs.len() == 1,
+        xs[0] is Tick,
+        starts_at(h, r, tx, r.steps.len() as int, a, xs, m),
+    ensures
+        judged_at(h, cfg, l, woven(r, m, tx, r.steps.len() as int, a, xs), r, r.steps.len() as int, x),
+{
+    hide(judged_at);
+    let o = r.steps.len() as int;
+    let y = xs[0];
+    lemma_judged_put(h, cfg, l, a, y, r, o, x);
+    lemma_far(h, r, tx, o, a, xs, m, 1);
+    lemma_stops(h, r, tx, o, a, xs, m, 1);
+    assert(run_acts(r, m, o, o) =~= Seq::empty());
+    assert(put(a, y) + Seq::<Act>::empty() =~= put(a, y));
+    assert(a + Seq::<Act>::empty() =~= a);
+    assert(woven(r, m, tx, o, a, xs) =~= put(a, y)) by {
+        reveal_with_fuel(weave, 2);
+    }
+}
+
+proof fn lemma_heard_tickless(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        hears(old, u, new, c),
+    ensures
+        tickless(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let j = w.who[c];
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    let ss = lemma_more_heard(old, u, new, w, w2, c);
+    let at = if u is Datagram { old.hist.len() as int } else { stash_ix(old.hist, w.owner, j, old.slots[c]) };
+    let ys = heard_more(w.ls[j], s.q.log, n.q.log, at, draw_ix(old.hist));
+    lemma_log_plain(n.q.log, s.q.log.len() as int, n.q.log.len() as int, at, draw_ix(old.hist), w.ls[j].acts.len());
+    assert(xs == ys + ss);
+    assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Tick) by {
+        if v < ys.len() {
+            assert(xs[v] == ys[v]);
+        } else {
+            assert(xs[v] == ss[v - ys.len()]);
+        }
+    }
+}
+
+proof fn lemma_quiet_tickless(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+    requires
+        world_ok(old, w),
+        w.who.contains_key(c) && w2.who.contains_key(c),
+        w2.who[c] == w.who[c],
+        acts_as(w2, acts_next(old, u, new, w)),
+        unit_ok(old, u, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !hears(old, u, new, c),
+        !(u is Observe && u->e is Clock),
+    ensures
+        tickless(w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let xs = w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int);
+    lemma_more_quiet(old, u, new, w, w2, c);
+    assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Tick) by {
+        assert(crate::home_run::sent_or_said(xs[v]));
+    }
+}
+
+/// What the first steps carry, the longer history carries at them.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: LdRun, r: LdRun, x: Addr)
+    requires
+        judged_at(h, cfg, l, a, e, e.steps.len() as int, x),
+        r.grew(e),
+    ensures
+        judged_at(h, cfg, l, a, r, e.steps.len() as int, x),
+{
+    let o = e.steps.len() as int;
+    reveal(LdRun::grew);
+    assert(r.steps.take(o) =~= e.steps);
+    assert(e.steps.take(o) =~= e.steps);
+    assert(r.at(o) == e.at(o)) by {
+        if o > 0 {
+            lemma_same_step(e, r, o - 1);
+        }
+    }
+    assert forall|u: int| 0 <= u < o implies #[trigger] r.at(u) == e.at(u) && r.steps[u] == e.steps[u] by {
+        lemma_same_step(e, r, u);
+    }
+    lemma_linked_on(a, e, r);
+    assert(lotted(h, a, r, o)) by {
+        lemma_lotted_on(h, a, e, r);
+    }
+    assert(stamps(h, a, r, o)) by {
+        reveal(stamps);
+    }
+    assert(judged_all(h, cfg, l, a, r, o, x)) by {
+        lemma_judged_all_on(h, cfg, l, a, e, r, x);
+    }
+}
+
+proof fn lemma_lotted_on(h: Seq<Ev>, a: Seq<Act>, e: LdRun, r: LdRun)
+    requires
+        lotted(h, a, e, e.steps.len() as int),
+        r.grew(e),
+    ensures
+        lotted(h, a, r, e.steps.len() as int),
+{
+    let o = e.steps.len() as int;
+    reveal(lotted);
+    assert forall|u: int| 0 <= u < o implies #[trigger] r.at(u) == e.at(u) && r.steps[u] == e.steps[u] by {
+        lemma_same_step(e, r, u);
+    }
+    assert forall|u: int, k: PacketKind, pn: u64| 0 <= u < o implies #[trigger] lost_by_step(r, u, k, pn) == lost_by_step(e, u, k, pn) by {
+        lemma_same_step(e, r, u);
+        assert forall|y: int| #[trigger] quic::api_spec::ld_persist::loses_at(r, u, k, y) == quic::api_spec::ld_persist::loses_at(e, u, k, y) by {}
+        if lost_by_step(r, u, k, pn) {
+            let y = choose|y: int| #[trigger] quic::api_spec::ld_persist::loses_at(r, u, k, y) && r.at(u).fl[sp(k)][y].pn == pn;
+            assert(quic::api_spec::ld_persist::loses_at(e, u, k, y));
+        }
+        if lost_by_step(e, u, k, pn) {
+            let y = choose|y: int| #[trigger] quic::api_spec::ld_persist::loses_at(e, u, k, y) && e.at(u).fl[sp(k)][y].pn == pn;
+            assert(quic::api_spec::ld_persist::loses_at(r, u, k, y));
+        }
+    }
+    assert forall|u: int, t: u64| 0 <= u < o && #[trigger] still_from(e, u, o, t) implies still_from(r, u, o, t) by {
+        assert forall|v: int| u < v < o implies !#[trigger] quic::api_spec::ld_lots::speaks(r, v) by {
+            lemma_same_step(e, r, v);
+            assert(!quic::api_spec::ld_lots::speaks(e, v));
+        }
+        assert forall|v: int| u <= v < o implies ((#[trigger] r.steps[v]).act matches LdAct::Lost { now, .. } ==> now == t) by {
+            lemma_same_step(e, r, v);
+            assert(r.steps[v] == e.steps[v]);
+        }
+    }
+    assert(trails(h, a, r, o)) by {
+        assert forall|m: int| 0 <= m < a.len() && (#[trigger] a[m]) is Lost && all_lost(a, m, a.len() as int) implies exists|u: int| 0 <= u < o
+            && #[trigger] lost_by_step(r, u, a[m]->Lost_k, a[m]->Lost_pn) && still_from(r, u, o, time_of(h, a)) by {
+            let u = choose|u: int| 0 <= u < o && #[trigger] lost_by_step(e, u, a[m]->Lost_k, a[m]->Lost_pn) && still_from(e, u, o, time_of(h, a));
+            assert(lost_by_step(r, u, a[m]->Lost_k, a[m]->Lost_pn));
+        }
+    }
+    assert(lots(a, r, o)) by {
+        assert forall|m: int, n: int| 0 <= m <= n < a.len() && (#[trigger] a[m]) is Lost && (#[trigger] a[n]) is Lost && all_lost(a, m, n + 1) && a[m]->Lost_k
+            == a[n]->Lost_k implies exists|u: int| 0 <= u < o && #[trigger] lost_by_step(r, u, a[m]->Lost_k, a[m]->Lost_pn) && lost_by_step(
+            r,
+            u,
+            a[n]->Lost_k,
+            a[n]->Lost_pn,
+        ) by {
+            let u = choose|u: int| 0 <= u < o && #[trigger] lost_by_step(e, u, a[m]->Lost_k, a[m]->Lost_pn) && lost_by_step(e, u, a[n]->Lost_k, a[n]->Lost_pn);
+            assert(lost_by_step(r, u, a[m]->Lost_k, a[m]->Lost_pn) && lost_by_step(r, u, a[n]->Lost_k, a[n]->Lost_pn));
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_judged_all_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: LdRun, r: LdRun, x: Addr)
+    requires
+        judged_all(h, cfg, l, a, e, e.steps.len() as int, x),
+        r.grew(e),
+        r.at(e.steps.len() as int) == e.at(e.steps.len() as int),
+        r.steps.take(e.steps.len() as int) == e.steps,
+    ensures
+        judged_all(h, cfg, l, a, r, e.steps.len() as int, x),
+{
+    hide(seen_in_run);
+    hide(persisted);
+    hide(tls);
+    hide(their_mad);
+    hide(mad_anew);
+    let o = e.steps.len() as int;
+    reveal(judged_all);
+    assert(e.steps.take(o) =~= e.steps);
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies fated(h, cfg, l, a, r, o, to, p, q, x) by {
+        assert(fated(h, cfg, l, a, e, o, to, p, q, x));
+        let y = pkts(h, a)[p];
+        lemma_told_on(e, r, y.k);
+        assert(excepted(h, cfg, l, a, r, o, p, q) == excepted(h, cfg, l, a, e, o, p, q));
+    }
+}
+
+proof fn lemma_told_on(e: LdRun, r: LdRun, k: PacketKind)
+    requires
+        r.grew(e),
+    ensures
+        told(r, e.steps.len() as int, k) == told(e, e.steps.len() as int, k),
+{
+    let o = e.steps.len() as int;
+    assert forall|v: int, q: u64| 0 <= v < o implies #[trigger] names_at(r, v, k, q) == names_at(e, v, k, q) by {
+        lemma_same_step(e, r, v);
+    }
+    assert forall|q: u64| #[trigger] told(r, o, k).contains(q) == told(e, o, k).contains(q) by {
+        if told(r, o, k).contains(q) {
+            let v = choose|v: int| 0 <= v < o && #[trigger] names_at(r, v, k, q);
+            assert(names_at(e, v, k, q));
+        }
+        if told(e, o, k).contains(q) {
+            let v = choose|v: int| 0 <= v < o && #[trigger] names_at(e, v, k, q);
+            assert(names_at(r, v, k, q));
+        }
+    }
+    assert(told(r, o, k) =~= told(e, o, k));
+}
+
+proof fn lemma_born_tickless(log: Seq<TlsCall>, at: int, rd: int, ss: Seq<Act>)
+    requires
+        forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]),
+    ensures
+        tickless(log_acts(log, 1, log.len() as int, at, rd, 0) + ss),
+{
+    let ys = log_acts(log, 1, log.len() as int, at, rd, 0);
+    let xs = ys + ss;
+    lemma_log_plain(log, 1, log.len() as int, at, rd, 0);
+    assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Tick) by {
+        if v < ys.len() {
+            assert(xs[v] == ys[v]);
+        } else {
+            assert(xs[v] == ss[v - ys.len()]);
+        }
+    }
+}
+
+/// A life that begins here begins at the datagram's time: its first act says so.
+proof fn lemma_born_first(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, log: Seq<TlsCall>, at: int, rd: int, ss: Seq<Act>, t: u64)
+    requires
+        forall|v: int| 0 <= v < ss.len() ==> crate::h3_told::is_said(#[trigger] ss[v]),
+        (log_acts(log, 1, log.len() as int, at, rd, 0) + ss).len() > 0,
+        ev_now(h[at]) == t,
+        ({
+            let whole = woven(r, m, tx, 0, Seq::empty(), log_acts(log, 1, log.len() as int, at, rd, 0) + ss);
+            whole.len() > 0 && (whole[0] is Opened || whole[0] is Refused)
+        }),
+    ensures
+        ({
+            let y = (log_acts(log, 1, log.len() as int, at, rd, 0) + ss)[0];
+            !is_rec(y) && time_of(h, seq![moved(Seq::empty(), y)]) == t
+        }),
+{
+    let ys = log_acts(log, 1, log.len() as int, at, rd, 0);
+    let xs = ys + ss;
+    let y = xs[0];
+    let b = Seq::<Act>::empty();
+    lemma_log_plain(log, 1, log.len() as int, at, rd, 0);
+    if ys.len() > 0 {
+        assert(y == ys[0]);
+    } else {
+        assert(y == ss[0]);
+    }
+    assert(!is_rec(y));
+    lemma_woven_first(r, m, tx, b, xs);
+    assert(y is Opened || y is Refused);
+    assert(ys.len() > 0);
+    let z = seq![moved(b, y)];
+    assert(z.len() == 1 && z.last() == moved(b, y));
+}
+
+/// The datagram that makes a slot.
+#[verifier::spinoff_prover]
+proof fn lemma_born_judged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        !led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
+        lasting_slot(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q),
+    ensures
+        ({
+            let j = led_of(run, units, i + 1).0.who[c];
+            judged_by(h, cfg, ls[j], whole_of(run, units, i + 1)[j], run[i + 1].slots[c].q.h3s.conn.ld, x)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    let j = w2.who[c];
+    let (n, q) = (new.slots[c], new.slots[c].q);
+    let r = q.h3s.conn.ld;
+    let b = Seq::<Act>::empty();
+    let t = old.last_now;
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_cfg_upto(h, cfg, run, units, i);
+    lemma_seen_at(h, cfg, run, units, i);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_view_stayed(h, cfg, ls, run, units, i + 1, c, x);
+    lemma_viewed(h, cfg, ls, run, units, i + 1, c, x);
+    lemma_log_good(h, cfg, ls, run, units, i + 1, c);
+    assert(old.hist.len() > 0 && old.hist[0] is Start && recs_told(new, w2)) by {
+        reveal(unit_at);
+    }
+    assert(rec_at_now(q.h3s.conn, new.last_now)) by {
+        assert(crate::recs::conn_rec(new.hist, w2.ls[j].acts, q.h3s.conn, n.addrs, new.last_now));
+        reveal(crate::recs::conn_rec);
+    }
+    lemma_born_given(h, old, u, new, w, w2, c, x);
+    lemma_born_plain(h, old, u, new, w, w2, c, x);
+    let ss = lemma_born_place(h, old, u, new, w, w2, c, x);
+    lemma_unit_new(h, old, u, new, w, w2, c);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    let xs = w2.ls[j].acts.skip(0);
+    assert(xs =~= w2.ls[j].acts);
+    let at = old.hist.len() as int;
+    let ys = log_acts(q.log, 1, q.log.len() as int, at, draw_ix(old.hist), 0);
+    assert(xs == ys + ss);
+    assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, 0, b, xs));
+    assert(ld_ok(r)) by {
+        reveal(quic::api_spec::rec_at::rec_at);
+    }
+    assert(homed(r, 0) && unreset(r)) by {
+        reveal(stayed_by);
+    }
+    lemma_owes_nothing(r);
+    let born = lemma_accept_says(old, u, new, c);
+    lemma_ran_timed(born, r, q.log, 1, t);
+    lemma_born_tickless(q.log, at, draw_ix(old.hist), ss);
+    lemma_born_from(h, cfg, ls[j], r, u is Transmit, xs, x);
+    let whole = woven(r, n.addrs, u is Transmit, 0, b, xs);
+    assert(n_sent(r, 0) == 0) by {
+        assert(r.steps.take(0) =~= Seq::<quic::api_spec::ld_run::LdStep>::empty());
+        reveal_with_fuel(sents, 1);
+    }
+    lemma_judged_none(h, cfg, ls[j], r, 0, x);
+    if xs.len() > 0 {
+        assert(whole.len() > 0 && (whole[0] is Opened || whole[0] is Refused) && time_of(h, whole) == t) by {
+            reveal(crate::home_run::home_slot);
+        }
+        lemma_born_first(h, r, n.addrs, u is Transmit, q.log, at, draw_ix(old.hist), ss, t);
+    }
+    assert(judged_from(h, cfg, ls[j], r, 0, b, xs, x, t)) by {
+        reveal(judged_from);
+    }
+    lemma_judged_woven(h, cfg, ls[j], r, u is Transmit, 0, b, xs, n.addrs, x, 0, r.at(0).v.rtt[0], 0, t);
+}
+
+pub open spec fn rec_at_now(c: quic::api_spec::conn_view::SpecConn, t: u64) -> bool {
+    quic::api_spec::rec_at::rec_at(c, t)
+}
+
+/// A life woven from nothing begins with its first act.
+proof fn lemma_woven_first(r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        b.len() == 0,
+        xs.len() > 0,
+        !is_rec(xs[0]),
+    ensures
+        woven(r, m, tx, 0, b, xs).len() > 0,
+        woven(r, m, tx, 0, b, xs)[0] == moved(b, xs[0]),
+{
+    lemma_weave_first_act(r, m, tx, b, xs, xs.len() as int);
+}
+
+proof fn lemma_weave_first_act(r: LdRun, m: Map<PathId, Addr>, tx: bool, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        b.len() == 0,
+        0 < n <= xs.len(),
+        !is_rec(xs[0]),
+    ensures
+        weave(r, m, tx, 0, b, xs, n).len() > 0,
+        weave(r, m, tx, 0, b, xs, n)[0] == moved(b, xs[0]),
+    decreases n,
+{
+    let a = weave(r, m, tx, 0, b, xs, n - 1);
+    if n == 1 {
+        assert(a == b);
+        assert(a =~= Seq::<Act>::empty());
+        assert(b =~= Seq::<Act>::empty());
+    } else {
+        lemma_weave_first_act(r, m, tx, b, xs, n - 1);
+    }
+}
+
+/// At every view the acts of a life whose client stayed carry `judged_all`, beside its connection's history.
+#[verifier::spinoff_prover]
+pub proof fn lemma_judged_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, j, x),
+    ensures
+        exists|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], r, x),
+        forall|c: ConnId| #[trigger] led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open
+            ==> judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld, x),
+    decreases k,
+{
+    hide(server_ok_run);
+    let w2 = led_of(run, units, k).0;
+    if k == 0 {
+        assert(false);
+    } else {
+        let i = k - 1;
+        let (old, u, new) = (run[i], units[i], run[k]);
+        let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(world_ok(old, w) && world_ok(new, w2) && grows(w.ls, w2.ls)) by {
+            reveal(unit_at);
+        }
+        assert(acts_as(w2, acts_next(old, u, new, w))) by {
+            reveal(led_next);
+        }
+        assert forall|m: int| 0 <= m < w.ls.len() implies (#[trigger] w.ls[m]).tp == ls[m].tp by {
+            assert(life_grows(w.ls[m], w2.ls[m]));
+        }
+        if j < w.ls.len() {
+            lemma_stayed_back(h, old, u, new, w, w2, j, x);
+            lemma_judged_upto(h, cfg, ls, run, units, i, j, x);
+        }
+        lemma_lasting_upto(h, cfg, ls, run, units, k, j, x);
+        assert forall|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j && new.slots[c].q.h3s.conn.v_phase_spec() is Open implies judged_by(
+            h,
+            cfg,
+            ls[j],
+            whole_of(run, units, k)[j],
+            new.slots[c].q.h3s.conn.ld,
+            x,
+        ) by {
+            assert(lasting_slot(h, cfg, ls[j], whole_of(run, units, k)[j], new.slots[c].q));
+            if w.who.contains_key(c) {
+                lemma_same_who(h, old, u, new, w, w2, c);
+                if old.slots[c].q.h3s.conn.v_phase_spec() is Open {
+                    lemma_lasting_upto(h, cfg, ls, run, units, i, j, x);
+                }
+                lemma_unit_judged(h, cfg, ls, run, units, i, c, x);
+            } else {
+                lemma_born_judged(h, cfg, ls, run, units, i, c, x);
+            }
+        }
+        if led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open {
+            let c = leader(w2, j);
+            assert(w2.who.contains_key(c) && w2.who[c] == j);
+            assert(judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], new.slots[c].q.h3s.conn.ld, x));
+        } else {
+            let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+            let xs = w2.ls[j].acts.skip(n);
+            assert(whole_of(run, units, k)[j] == put_all(b, xs)) by {
+                reveal(whole_next);
+            }
+            let r = if j < w.ls.len() {
+                choose|r: LdRun| #[trigger] judged_by(h, cfg, ls[j], b, r, x)
+            } else {
+                LdRun { first: 0, steps: Seq::empty() }
+            };
+            if j >= w.ls.len() {
+                lemma_homed_new(0);
+                lemma_unreset_new(r);
+                assert(ld_ok(r)) by {
+                    reveal(ld_ok);
+                }
+                assert(n_sent(r, 0) == 0) by {
+                    assert(r.steps.take(0) =~= Seq::<quic::api_spec::ld_run::LdStep>::empty());
+                    reveal_with_fuel(sents, 1);
+                }
+                assert(b =~= Seq::<Act>::empty());
+                lemma_judged_none(h, cfg, ls[j], r, 0, x);
+            }
+            assert(judged_by(h, cfg, ls[j], b, r, x));
+            lemma_judged_put_all(h, cfg, ls[j], b, xs, r, r.steps.len() as int, x);
+            assert(judged_by(h, cfg, ls[j], whole_of(run, units, k)[j], r, x));
+        }
+    }
+}
+
+} // verus!
