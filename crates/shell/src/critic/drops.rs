@@ -334,6 +334,36 @@ pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
     lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p);
 }
 
+/// The audit's O1 (fixed): a later datagram of the turn that a connection was born in was owed nothing, and `missed` of a packet of it
+/// was no fault of any server.
+pub proof fn lemma_birth_turn_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
+    requires
+        ls.len() == 1,
+        0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at),
+        born_with(h, ls[0], at) && !gone_by(ls[0], at) && takes_from(h, ls[0].acts.take(1), ev_peer(h[at])),
+        missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p),
+    ensures
+        !accounts(h, cfg, ls),
+{
+    lemma_packet_missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p);
+    if accounts(h, cfg, ls) {
+        reveal(born_turns);
+        assert(born_turn_heard(h, cfg, ls, at));
+    }
+}
+
+/// And it could not be opened: before a connection's first clock read, its packets had to be of one datagram, so the server that took the
+/// client's next datagram in the same turn was refused.
+pub proof fn lemma_one_datagram_before_a_clock_rejects(h: Seq<Ev>, a: Seq<Act>, b: int, at: int)
+    requires
+        a.len() > 0 && last_tick(a) is None,
+        a[0] matches Act::Opened { at: n, .. } && n == b,
+        b <= at && tick_of(h, at) == tick_of(h, b),
+    ensures
+        this_turns(h, a, at),
+{
+}
+
 /// MM-110 (fixed), which was too strict: a packet that opens had to be opened though its connection ID is not the one its datagram
 /// begins with, or is one the client retired. Nothing is owed for it now, whatever became of it: ours drops both.
 pub proof fn lemma_misaddressed_unowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: SpecPlain)

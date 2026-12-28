@@ -688,6 +688,7 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         h.len() == 6 && h[0] == (Ev::Start { cfg }),
         h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent && h[5] is Clock,
         woken_by(h, cfg, l),
+        born(l) == 3,
     ensures
         accounts(h, cfg, ls),
 {
@@ -697,6 +698,12 @@ proof fn lemma_parted_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         reveal(crate::critic::get::whole::received_fine);
     }
     assert(takes(l.acts[2], 4));
+    assert(crate::critic::begun::one_a_turn(h) && born(l) == 3) by {
+        reveal(crate::critic::begun::one_a_turn);
+        assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies at >= 2 && h[at - 2] is Clock && h[at - 1] is Rand by {
+            assert(at == 3);
+        }
+    }
     crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
 }
 
