@@ -396,7 +396,13 @@ pub proof fn lemma_transmit_known(b: bool, w: bool, old: SpecQuicServer, now: u6
     lemma_transmit_why(old, now, new, p, o);
     lemma_transmit_spent(old, now, new, p, o);
     crate::keys_run::lemma_tx_log(old, now, new, p, o);
-    lemma_call_known(b, w, old, new);
+    if old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing && closing_with(new.h3s.conn, false, INTERNAL_ERROR) {
+        // the close for a full table: the call's own ground
+        assert(conn_table_stuck(old.h3s.conn));
+        reveal(why_so);
+    } else {
+        lemma_call_known(b, w, old, new);
+    }
 }
 
 /// The calls that receive nothing and wait for nothing.

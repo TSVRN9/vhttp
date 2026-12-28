@@ -1045,7 +1045,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
             // Where nothing was due it left room for the close of `poll_close`'s other ground.
-            !(qs_close_due(old(self).view(), now) && old(self).view().h3s.conn.v_phase_spec() is Open) ==> old(b).n() - final(b).n() <= 2 * k_h3s()
+            !(qs_close_due(old(self).view(), now) && old(self).view().h3s.conn.v_phase_spec() is Open) ==> old(b).n() - final(b).n() <= 3 * k_h3s()
                 && final(b).asked() <= old(b).asked(),
     {
         let ghost v0 = self.view();
@@ -1127,6 +1127,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v1 = self.view();
         proof {
             self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
             lemma_h3s_cost_values();
             quic::api::cost::lemma_conn_cost_values();
         }

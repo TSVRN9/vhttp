@@ -190,7 +190,7 @@ pub open spec fn stays_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k:
 pub open spec fn held_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>) -> bool {
     &&& ld_ok(r)
     &&& tied(sents(r.steps), flights(h, a), m)
-    &&& agrees(a, r, r.steps.len() as int)
+    &&& forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) ==> !holds(r.now_state().fl[sp(k)], pn)
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) ==> given_up(r.now_state(), k)
 }
 
@@ -216,9 +216,7 @@ pub proof fn lemma_held_out_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     lemma_sents_eliciting(r, i);
     assert(sents(r.steps.take(i))[n].1.ack_eliciting);
     let j = lemma_flown_pkt(h, a, n);
-    assert(!decided(a, k, pn)) by {
-        reveal(agrees);
-    }
+    assert(!decided(a, k, pn));
     reveal(stays_out);
     j
 }
@@ -246,6 +244,8 @@ proof fn lemma_seen_tied(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 {
     reveal(seen_all);
     reveal(stands);
+    reveal(agrees);
+    assert(r.at(r.steps.len() as int) == r.now_state());
 }
 
 /// The places of the first `n` of them.
