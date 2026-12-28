@@ -795,10 +795,61 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 return (None, CapVec::new(0));
             },
         };
-        let (s, failed) = match Self::first_conn(d, path, now, r, tp, &keys, Tracked(b)) {
+        // `keys` dies here, zeroed: `accept_keyed` says so however it ends
+        Self::accept_keyed(cfg, d, path, now, r, tp, &mut keys, Tracked(b))
+    }
+
+    /// `accept` past `first_keys`: the connection for `d` under the Initial pair in `keys`, started, or refused. The
+    /// pair is its caller's and is zeroed in both (sc-wipe-accept); the connection holds its own copy.
+    #[verifier::spinoff_prover]
+    fn accept_keyed(
+        cfg: &'a ServerConfig,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        r: &Rand,
+        tp: &TransportParams,
+        keys: &mut [Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Option<Self>, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            old(keys).deep_view().len() == 3 && old(keys).deep_view()[0] is Some && old(keys).deep_view()[1] is None
+                && old(keys).deep_view()[2] is None,
+            old(keys).deep_view() == accept_keys(d@),
+            accept_keys_ok(d@, old(keys).deep_view()),
+            // what `accept` has left of its budget after `accept_dcid` and `first_keys`
+            old(b).n() >= x_qs_accept(d@.len() as nat) - x_initial_keys(MAX_CID_LEN as nat) - (d@.len() + 24),
+        ensures
+            pair_zeroed(final(keys)@[0]),
+            final(keys)@[1] is None && final(keys)@[2] is None,
+            res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
+            match res.0 {
+                Some(q) => q.wf() && q.view().tls.cfg == cfg@ && accepted_ok(
+                    d@,
+                    path,
+                    now,
+                    qs_rand(*r),
+                    *tp,
+                    Some(q.view()),
+                    res.1@,
+                ),
+                None => accepted_ok(d@, path, now, qs_rand(*r), *tp, None, res.1@),
+            },
+            old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat) - x_initial_keys(MAX_CID_LEN as nat) - (d@.len()
+                + 24),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len() as nat)
+                + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0)
+                + m_h3s_pump() + m_h3s_small(),
+    {
+        proof {
+            lemma_ledger_accept_refused(d@.len() as nat);
+        }
+        let (s, failed) = match Self::first_conn(d, path, now, r, tp, keys, Tracked(b)) {
             Some(x) => x,
             None => {
-                forget_pair(&mut keys[0]);
+                zero_slot(&mut keys[0]);
                 proof {
                     lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
                 }
@@ -809,9 +860,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
-        // the connection holds its own copy
-        forget_pair(&mut keys[0]);
+        let (q, ev) = Self::start_tls(cfg, s, *keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
+        zero_slot(&mut keys[0]);
         (Some(q), ev)
     }
 
