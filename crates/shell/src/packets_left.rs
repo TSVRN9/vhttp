@@ -22,12 +22,14 @@ use crate::opens_here::opens_under;
 use crate::reason_ids::*;
 use crate::received::at_read;
 use crate::resets_left::{lemma_clock_before, lemma_clock_next};
+use crate::second_out::none_app;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::whys::*;
 use quic::api_spec::conn_vocab::v_count_ch;
 use quic::conn::space_idx;
 use quic::datagram::SpecPlain;
+use quic::api_spec::p4d::kp_bit;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quictls::api_spec::qs_where::judged_after;
@@ -111,15 +113,24 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
     ||| full_record(h, c, p.kind, p.pn) && !in_order_at(b, n, at, off)
 }
 
+/// The 1-RTT keys of generation `g` for the datagram `h[at]`, `m` acts into life `l`, where it is not proved that they are tried: the server began a
+/// generation of its own within the turn, before the datagram; or `g` is the one before the last used and a packet of the one after that came, or no 1-RTT
+/// packet of the client's was opened.
+pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: nat, k: PacketKind, m: int) -> bool {
+    let (c, u) = (l.acts.take(m), at_read(h, l, at));
+    &&& k is OneRtt
+    &&& gen_used(c) != gen_used(u) || g + 1 == gen_used(c) && (none_app(c) || shown_before(h, cfg, l, c, at, g + 2))
+}
+
 /// Where nothing is proved of the packet at `off` of `h[at]`, which opens as `p` under generation `g` or is in error (`bad`), for life `l`, whose first
 /// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
-/// - the generation is one that `must_try` leaves out (row e4-gen-tried);
+/// - it is of a generation left behind (`left_behind`, row e4-gen-tried);
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
 /// - it was turned away out of order (`turned_oddly`).
 #[verifier::opaque]
 pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
-    ||| !must_try(h, cfg, l, a, at, off, g, p.kind, p.pn)
+    ||| left_behind(h, cfg, l, at, g, p.kind, m)
     ||| bad && before_error(h, cfg, l, a, d, off)
     ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
 }
@@ -513,6 +524,158 @@ proof fn lemma_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>
         assert(echoes_due(h, b.take(k), ev_peer(h[at])) == echoes_due(h, x, ev_peer(h[at])));
         assert(passed_over(h, cfg, z, a, b, at, off, p));
     }
+}
+
+// =====================================================================================================================
+// The generation tried
+// =====================================================================================================================
+
+/// What the client had shown by the acts of the datagram, without loss recovery's, it had shown by those at the start of the turn with them.
+#[verifier::spinoff_prover]
+proof fn lemma_shown_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, u: Seq<Act>, a: Seq<Act>, at: int, g: nat)
+    requires
+        shown_before(h, cfg, l, c, at, g),
+        l.odcid == z.odcid && l.tp == z.tp,
+        strip(u) == strip(a),
+        0 <= u.len() <= c.len(),
+        u == c.take(u.len() as int),
+        forall|i: int| u.len() <= i < c.len() ==> !is_rx(#[trigger] c[i]),
+        tls(h, cfg, l, c) == tls(h, cfg, z, a),
+    ensures
+        shown_before(h, cfg, z, a, at, g),
+{
+    hide(unprotected);
+    let k = PacketKind::OneRtt;
+    let (i, off, s) = choose|i: int, off: nat, s: int| 0 <= i < at && h[i] is Recv && 0 <= s <= c.len() && #[trigger] shows_gen(
+        h, cfg, l, c, ev_data(h[i]), g, off, largest_opened(c.take(s), k));
+    let lg = largest_opened(c.take(s), k);
+    let n = if s <= u.len() {
+        assert(c.take(s) =~= u.take(s));
+        let n = crate::blind_rest::lemma_cut(u, a, s);
+        lemma_strip_gens(a.take(n), k);
+        lemma_strip_gens(u.take(s), k);
+        n
+    } else {
+        lemma_quiet_top(c, u.len() as int, s, k);
+        lemma_strip_gens(a, k);
+        lemma_strip_gens(u, k);
+        assert(a.take(a.len() as int) =~= a);
+        a.len() as int
+    };
+    assert(largest_opened(a.take(n), k) == lg);
+    assert(shows_gen(h, cfg, z, a, ev_data(h[i]), g, off, lg)) by {
+        lemma_shows_alike(h, cfg, l, z, c, a, ev_data(h[i]), g, off, lg);
+    }
+}
+
+/// `shows_gen` reads of the acts their TLS state.
+#[verifier::spinoff_prover]
+proof fn lemma_shows_alike(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>)
+    requires
+        shows_gen(h, cfg, l, c, d, g, off, lg),
+        l.odcid == z.odcid && l.tp == z.tp,
+        tls(h, cfg, l, c) == tls(h, cfg, z, a),
+    ensures
+        shows_gen(h, cfg, z, a, d, g, off, lg),
+{
+    let k = PacketKind::OneRtt;
+    let x = space_idx(k);
+    assert(keys_of(h, cfg, l, c, k, g) == keys_of(h, cfg, z, a, k, g));
+    assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, c, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { keys_of(h, cfg, z, a, k, g) } else { None }));
+}
+
+/// A generation tried by the acts at the start of the turn with loss recovery's is one that has to be tried by those of the datagram, or is left behind.
+#[verifier::spinoff_prover]
+proof fn lemma_tries_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>, u: Seq<Act>, a: Seq<Act>, at: int, g: nat, pn: u64)
+    requires
+        tries_gen(h, cfg, z, a, at, PacketKind::OneRtt, g, pn),
+        l.odcid == z.odcid && l.tp == z.tp,
+        strip(u) == strip(a),
+        0 <= u.len() <= c.len(),
+        u == c.take(u.len() as int),
+        forall|i: int| u.len() <= i < c.len() ==> !is_rx(#[trigger] c[i]),
+        tls(h, cfg, l, c) == tls(h, cfg, z, a),
+        gen_used(c) == gen_used(u),
+        !(g + 1 == gen_used(c) && (none_app(c) || shown_before(h, cfg, l, c, at, g + 2))),
+    ensures
+        (g == gen_used(c) && !shown_before(h, cfg, l, c, at, g + 1)) || (g == gen_used(c) + 1 && may_update(c, gen_used(c), pn)) || (g + 1 == gen_used(c)
+            && !none_app(c) && !shown_before(h, cfg, l, c, at, g + 1) && !shown_before(h, cfg, l, c, at, g + 2)),
+{
+    hide(shown_before);
+    hide(none_app);
+    hide(tls);
+    let k = PacketKind::OneRtt;
+    lemma_strip_gens(u, k);
+    lemma_strip_gens(a, k);
+    if shown_before(h, cfg, l, c, at, g + 1) {
+        lemma_shown_back(h, cfg, l, z, c, u, a, at, g + 1);
+    }
+    let n = gen_used(c);
+    if g == n + 1 && may_update(a, n, pn) && n > 0 {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } && p.kind is OneRtt && gen == n && p.pn <= pn);
+        let j = crate::blind_rest::lemma_act_in(a, u, i);
+        assert(c[j] == u[j]);
+    }
+}
+
+/// So a generation that the master asks for is one the server has to try, or is left behind.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, m: int, e: int)
+    requires
+        same_life(l, z),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(z, tick_of(h, at)) is Some,
+        brought(h, l, at, m, e),
+        0 <= at,
+        tries_gen(h, cfg, z, at_read(h, z, at), at, p.kind, g, p.pn),
+        p.kind is OneRtt ==> kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, z, at_read(h, z, at), p.kind, g)->0.rx.hp) == (g % 2 == 1),
+    ensures
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, cfg, l, at, g, p.kind, m),
+{
+    hide(keys_of);
+    hide(kp_bit);
+    hide(shown_before);
+    hide(none_app);
+    hide(tries_gen);
+    hide(may_update);
+    reveal(must_try);
+    let k = p.kind;
+    if k is OneRtt && !left_behind(h, cfg, l, at, g, k, m) {
+        let (c, a, u) = (l.acts.take(m), at_read(h, z, at), at_read(h, l, at));
+        lemma_reads_alike(h, cfg, l, z, at, m, e, k);
+        assert(l.odcid == z.odcid && l.tp == z.tp) by {
+            reveal(same_life);
+        }
+        assert(strip(u) == strip(a));
+        assert(u =~= c.take(u.len() as int));
+        assert(keys_of(h, cfg, l, c, k, g) == keys_of(h, cfg, z, a, k, g)) by {
+            reveal(keys_of);
+        }
+        assert forall|i: int| u.len() <= i < c.len() implies !is_rx(#[trigger] c[i]) by {
+            reveal(brought);
+            assert(c[i] == l.acts[i]);
+        }
+        lemma_tries_must(h, cfg, l, z, c, u, a, at, g, p.pn);
+    }
+}
+
+/// What the master asks of the generation: it is one tried, and the packet has its Key Phase bit.
+#[verifier::spinoff_prover]
+proof fn lemma_asked_gen(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        asked_for(h, cfg, z, a, at, off, g, p, bad),
+    ensures
+        tries_gen(h, cfg, z, a, at, p.kind, g, p.pn),
+        p.kind is OneRtt ==> kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, z, a, p.kind, g)->0.rx.hp) == (g % 2 == 1),
+{
+    hide(keys_of);
+    hide(kp_bit);
+    hide(hs_complete);
+    hide(discarded);
+    hide(unprotected);
+    hide(tries_gen);
+    hide(issued_id);
 }
 
 // =====================================================================================================================
@@ -914,6 +1077,8 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     lemma_room(h, l, z, at, m, e);
     // The master asks for no packet to another ID than the datagram's first (`addressed`).
     assert(!crate::second_out::to_another(d, p.dcid));
+    lemma_asked_gen(h, cfg, z, at_read(h, z, at), at, off, g, p, bad);
+    lemma_asked_must(h, cfg, l, z, at, off, g, p, m, e);
     lemma_no_corner(h, cfg, l, z, at, off, g, p, bad, m, e);
     if !bad && act_since(l, c.len(), e as nat, at, p) {
         lemma_act_too(h, l, z, at, m, e, p);
@@ -1013,6 +1178,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         each_answered(h, cfg, l, at, m, e),
         !packet_corner(h, cfg, l, at, off, g, p, bad),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, cfg, l, at, g, p.kind, m),
         !odd_initial(l.acts, ev_data(h[at]), p),
         !crate::second_out::to_another(ev_data(h[at]), p.dcid),
     ensures
@@ -1027,7 +1193,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 {
     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
-    assert(must_try(h, cfg, l, c, at, off, g, p.kind, p.pn) && !(bad && before_error(h, cfg, l, c, d, off))) by {
+    assert(!left_behind(h, cfg, l, at, g, p.kind, m) && !(bad && before_error(h, cfg, l, c, d, off))) by {
         reveal(corner_at);
     }
     assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
