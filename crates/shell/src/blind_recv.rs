@@ -23,7 +23,7 @@ pub open spec fn twins(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>) -> bool {
     &&& forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j])
 }
 
-proof fn lemma_twins(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>)
+pub(crate) proof fn lemma_twins(h: Seq<Ev>, ls: Seq<Life>, ms: Seq<Life>)
     requires
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
@@ -312,7 +312,7 @@ proof fn lemma_strip_all(a: Seq<Act>, at: int)
 }
 
 /// The server was as crowded beside the others.
-proof fn lemma_twin_crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+pub(crate) proof fn lemma_twin_crowded(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         twins(h, ls, ms),
     ensures

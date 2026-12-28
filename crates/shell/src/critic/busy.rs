@@ -34,17 +34,24 @@ pub proof fn lemma_excused_by_others_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Se
     assert(!moves(h, cfg, ls, j, m, n, d));
 }
 
+/// No turn from the `m`th clock read up to the `n`th was unlucky. Closed where it is only passed on: open, its triggers feed each other.
+#[verifier::opaque]
+pub open spec fn all_lucky(h: Seq<Ev>, ls: Seq<Life>, m: int, n: int) -> bool {
+    forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q)
+}
+
 /// Every turn of a stretch in which `d` is owed, and no pool was at fault, counts.
 proof fn lemma_all_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= m <= n < clocks(h).len(),
         forall|k: int| m <= k < n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
-        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+        all_lucky(h, ls, m, n),
     ensures
         chances(h, cfg, ls, j, m, n, d) == n - m,
     decreases n - m,
 {
     hide(owes_at);
+    reveal(all_lucky);
     if m < n {
         lemma_all_count(h, cfg, ls, j, m, n - 1, d);
         assert(owes_at(h, cfg, ls[j], clocks(h)[n - 1], d));
@@ -53,20 +60,19 @@ proof fn lemma_all_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: 
 }
 
 /// MM-64 (fixed): a server that is never idle ignores a whole request, or a due ACK, probe or close, while it does other things.
+#[verifier::spinoff_prover]
 pub proof fn lemma_never_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= j < ls.len(),
         0 <= m && n == m + stall_turns() * rounds(cfg, d) + 1 && n < clocks(h).len(),
         !(d is Stream) && !(d is Crypto),
         forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
-        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+        all_lucky(h, ls, m, n),
     ensures
         !accounts(h, cfg, ls),
 {
     lemma_all_count(h, cfg, ls, j, m, n, d);
-    assert forall|k: int| m <= k <= n implies #[trigger] in_debt(h, cfg, ls[j], clocks(h)[k], d) by {
-        assert(owes_at(h, cfg, ls[j], clocks(h)[k], d));
-    }
+    lemma_all_owed(h, cfg, ls[j], m, n, d);
     lemma_excused_by_others_rejects(h, cfg, ls, j, m, n, d);
 }
 
@@ -124,13 +130,14 @@ proof fn lemma_long(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, 
 
 /// MM-94 (fixed): a server that is never idle owes a response (or its handshake flight) for ever, and sends a PING, an ACK or credit now
 /// and then: any datagram counted as progress. Only bytes that are owed do.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= j < ls.len(),
         d is Stream || d is Crypto,
         0 <= m && n == m + stall_turns() * rounds(cfg, d) + 1 && n < clocks(h).len(),
         forall|k: int| m <= k <= n ==> #[trigger] owes_at(h, cfg, ls[j], clocks(h)[k], d),
-        forall|k: int, q: int| m <= k < n && #[trigger] clocks(h)[k] <= q < clocks(h)[k + 1] ==> !#[trigger] unlucky(h, ls, q),
+        all_lucky(h, ls, m, n),
         forall|i: int| 0 <= i < ls[j].acts.len() ==> #[trigger] no_bytes(h, ls[j], i) || !(clocks(h)[m] < ls[j].acts[i]->Sent_at < clocks(h)[n]),
     ensures
         !accounts(h, cfg, ls),

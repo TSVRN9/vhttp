@@ -6,6 +6,8 @@ use crate::master::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_own::rfc_own_status;
+#[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::{rfc_h3_abort, rfc_h3_close, RfcH3Trace};
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::{ctrl_preamble, goaway_frames, nonincreasing};
@@ -156,11 +158,28 @@ pub open spec fn stream_error(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     rfc_request_stream(read_bytes(h, a, id), h3_read(a, id).1).1 matches Some(ReqError::Stream(_))
 }
 
-/// The bytes read of request `id` ended in a stream error at an earlier clock read. (In one turn the head may have been answered before the bytes behind it
-/// were looked at: no act says which came first.)
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server can send a complete
+//# response prior to the client sending an entire request if the response
+//# does not depend on any portion of the request that has not been sent
+//# and received.
+/// The bytes read of request `id` hold no stream error, or their head is one HTTP/3 answers itself (CONNECT, a scheme that is not http's: `rfc_own_status`).
+/// That answer depends on the head alone, and the bytes behind it are dropped unread. Any other response is the application's, which is given no request
+/// whose stream is in error.
+#[verifier::opaque]
+pub open spec fn unspoilt(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    !stream_error(h, a, id) || rfc_own_status(read_bytes(h, a, id)) is Some
+}
+
+/// The bytes read of request `id` ended in a stream error at an earlier clock read.
 #[verifier::opaque]
 pub open spec fn error_known(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] a[n] is Tick && stream_error(h, a.take(n), id)
+}
+
+/// Request `id` may be given a response: no stream error was seen at an earlier clock read, and what is read now allows it (`unspoilt`).
+pub open spec fn may_reply(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
+    !error_known(h, a, id) && unspoilt(h, a, id)
 }
 
 /// A GOAWAY we sent says that request `id`, or a later one HTTP/3 has read of, is not processed (RFC 9114 §5.2).

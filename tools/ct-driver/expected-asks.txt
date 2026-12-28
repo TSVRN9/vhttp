@@ -113,6 +113,7 @@ ask 3 loader::load::pratt::lay_nodes -> std::vec::Vec::push
 ask 1 loader::load::schemes_x -> std::vec::Vec::push
 ask 1 os::res -> std::io::error::<impl std::io::Error>::last_os_error
 ask 2 os::res -> std::ptr::drop_glue
+ask 1 quic::CapVec::new -> std::vec::from_elem
 ask 1 quic::admission::RetryKey::mac -> std::vec::Vec::with_capacity
 ask 1 quic::admission::integrity_tag -> std::vec::Vec::with_capacity
 ask 1 quic::admission::pseudo_packet -> std::vec::Vec::with_capacity
@@ -170,6 +171,7 @@ ask 1 quic::recv_stream::RecvStream::deliver -> std::vec::Vec::push
 ask 1 quic::recv_stream::RecvStream::deliver_b -> std::vec::Vec::push
 ask 1 quic::recv_stream::RecvStream::on_reset -> std::vec::Vec::push
 ask 1 quic::recv_stream::RecvStream::on_reset_b -> std::vec::Vec::push
+ask 1 quic::refusal::refusal_out -> std::vec::Vec::push
 ask 1 quic::ring::new_page -> std::boxed::Box::new
 ask 1 quic::ring::new_page_b -> std::boxed::Box::new
 ask 3 quic::route::CidTable::apply -> std::vec::Vec::push

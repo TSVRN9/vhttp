@@ -757,33 +757,63 @@ proof fn lemma_run_push_hs(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new:
 {
     let old = run.last();
     if slots_at(old) {
-        assert(new.cfg == old.cfg);
-        assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies slot_from(new.cfg.reset_key, new.slots[c]) by {
-            if old.slots.contains_key(c) {
-                assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
-                lemma_moved_at(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
-                lemma_started_kept(old, u, new, c);
-                assert(slot_from(old.cfg.reset_key, old.slots[c]));
-            } else {
-                lemma_new_slot_at(old, u, new, c);
-            }
-        }
-        if let Unit::Timer { now, rnd } = u {
-            assert forall|c: ConnId, ev: Seq<AppEvent>|
-                old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
-                    old.slots[c].q,
-                    now,
-                    rnd.conn,
-                    new.slots[c].q,
-                    ev,
-                ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) implies !(
-            new.slots[c].q.v_conn_spec().v_phase_spec() is Open) by {
-                assert(slot_from(old.cfg.reset_key, old.slots[c]));
-                quictls::api::lemma_hs_timeout(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
-            }
-        }
+        lemma_hs_slots(old, u, new);
+        lemma_hs_deadlines(old, u, new);
     }
     lemma_handshakes_push(run, units, u, new);
+}
+
+/// `lemma_run_push_hs`'s slots: each has the deadline of its accept time.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_slots(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        slots_at(old),
+        step_ok(old, u, new),
+    ensures
+        forall|c: ConnId| #[trigger] new.slots.contains_key(c) ==> slot_from(new.cfg.reset_key, new.slots[c]),
+{
+    assert(new.cfg == old.cfg);
+    assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies slot_from(new.cfg.reset_key, new.slots[c]) by {
+        if old.slots.contains_key(c) {
+            assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
+            lemma_moved_at(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
+            lemma_started_kept(old, u, new, c);
+            assert(slot_from(old.cfg.reset_key, old.slots[c]));
+        } else {
+            lemma_new_slot_at(old, u, new, c);
+        }
+    }
+}
+
+/// `lemma_run_push_hs`'s deadline: a timer's step past a handshake's deadline leaves it not open.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_deadlines(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        slots_at(old),
+    ensures
+        u matches Unit::Timer { now, rnd } ==> forall|c: ConnId, ev: Seq<AppEvent>|
+            old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+                old.slots[c].q,
+                now,
+                rnd.conn,
+                new.slots[c].q,
+                ev,
+            ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) ==> !(new.slots[c].q.v_conn_spec().v_phase_spec() is Open),
+{
+    if let Unit::Timer { now, rnd } = u {
+        assert forall|c: ConnId, ev: Seq<AppEvent>|
+            old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+                old.slots[c].q,
+                now,
+                rnd.conn,
+                new.slots[c].q,
+                ev,
+            ) && hs_open(old.slots[c].q) && now >= hs_deadline(old.slots[c].started) implies !(
+        new.slots[c].q.v_conn_spec().v_phase_spec() is Open) by {
+            assert(slot_from(old.cfg.reset_key, old.slots[c]));
+            quictls::api::lemma_hs_timeout(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
+        }
+    }
 }
 
 /// No unit moves a slot's accept time.

@@ -218,6 +218,8 @@ left-out turns count in it: use one over the whole run (`asides_few`).
 - **State a new clause for the part that is provable, with a guard in the acts' own words** (`took_last`: the last packet taken, its datagram's first), thread it through the critics, and only then lift: the guard says in the row what is still missing.
 
 ## From cl-redteam
+- **Try an excuse about a resource with a little of it left**, not only all or none: "less than a piece of credit" held of every stream at once, and they excused each other (docs/rca/2026-12-27-excuse-had-for-nothing.md).
+- **A permission is no excuse until the acts show it was used** (`lapsed`: `may_close` and `!works_on`).
 - **Of each excuse ask whose it is.** "The server is full" was made true by strangers with forged addresses (`crowded`, twice), "bytes of a connection" by connections that had ended (`held_for`). Tie an excuse to a client that showed
   itself (`shown`, `tls_over`) or to a life that is not over.
 - **An unproved clause beside a proved one: compare them.** Where the proved one is laxer it is often right, and the full statement refuses a lawful server (`gone_waited` against `due_at`).
@@ -337,3 +339,10 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **At a clock read that is no wait, loss recovery's queue may hold records**, one freed a turn. A lemma that asks `!rec_has_backlog` is of waits only. What holds beside a queue: a record in it that is not
   lost was acknowledged by a step (`crypt_kept::lemma_queue_acked`); while it holds a lost one nothing goes but a probe, so a duty to send is owed and not done there (row moves-lost-queue).
 - **To lift an at-wait lemma to clock reads**, cut the run at the read (`resting::lemma_cut_home`, `uses_hs::lemma_polls_cut`) and take `settled::owes_none` from the clock's unit; the `home_*` lemmas then apply as they are.
+
+## From cl-replyturn
+- **A clause that counts from a clock read may be laxer than the order the acts already have.** A unit's reads come before its replies (`exact::said_acts`), so
+  what the reads show binds the reply of the same turn. Before writing "no act says which came first", look at how `exact.rs` lists them. Then look for what our
+  server does with the bytes behind what it answered: h3 answers some heads itself and drops the rest (`rfc_own_status`), which is the one narrow exception.
+- **A premise on the application's answer is free at the glue.** A response goes to a request held, a held request can still be answered, and h3 takes no
+  response to a stream in error (`quic::h3s_cuts::lemma_held_whole`); no new invariant was needed, only that `send_response` reads nothing more.

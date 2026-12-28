@@ -10,6 +10,10 @@ use crate::ended::{ends_ok, lemma_ends};
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use crate::slot_paths::{lemma_slots_on_paths, slots_on_paths};
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::refusal::refusal_of;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::initial_of;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::p10a::Token;
@@ -102,6 +106,14 @@ pub open spec fn sent_on(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
         )
 }
 
+/// `bytes` is the close that refuses client Initial `d`, which `old` had a reason to send (`theorem::refused_sent`).
+#[verifier::opaque]
+pub open spec fn refused_by(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, bytes: Seq<u8>) -> bool {
+    &&& unissued(old, initial_of(d)->Some_0.0)
+    &&& bytes == refusal_of(d, token_of(old, d, from, now) is Stale) && bytes.len() <= d.len()
+    &&& token_of(old, d, from, now) is Stale || !has_room(old)
+}
+
 /// The datagram `bytes` that unit `u` sent to `to` at `now`, event `i` of the new view's history: one of a
 /// connection's (`sent_on`); or the one answer to the datagram received just before it, to where
 /// that came from: a Version Negotiation packet (RFC 9000 §6.1), a Retry (§8.1.2) or a Stateless Reset (§10.3), the last only
@@ -111,17 +123,17 @@ pub open spec fn sent_by(old: SpecServer, u: Unit, new: SpecServer, i: int) -> b
         Unit::Transmit { slot, now } => sent_on(old, slot, now, new, i),
         Unit::Datagram { d, from, now, rnd } => {
             &&& i == old.hist.len() + 1 && new.hist[i - 1] == (Ev::Recv { now, from, bytes: d })
-            &&& new.slots == old.slots
+            &&& new.slots == old.slots && new.hist.len() == i + 1
             &&& new.hist[i] matches Ev::Sent { to, bytes, .. } && to == from && match shell_route(old, d, from) {
                 SpecRoute::VersionNegotiation(v) => bytes == v,
-                SpecRoute::NewInitial => !old.stop && token_of(old, d, from, now) is NotOurs && retry_sent(
+                SpecRoute::NewInitial => (!old.stop && token_of(old, d, from, now) is NotOurs && retry_sent(
                     old,
                     d,
                     from,
                     now,
                     rnd,
                     new,
-                ),
+                )) || refused_by(old, d, from, now, bytes),
                 SpecRoute::Drop => rfc_reset_answer(old.cfg.reset_key, d, rnd.tls) == Some(bytes) && unissued(
                     old,
                     rfc_reset_dcid(d)->Some_0,
@@ -220,6 +232,8 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         ),
 {
     hide(unmatched_ok);
+    reveal(refused_close);
+    reveal(refused_by);
     let n = old.hist.len() as int;
     crate::compose::lemma_dispatch_moves(old, d, from, now, rnd, new);
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });

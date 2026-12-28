@@ -350,6 +350,7 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
 }
 
 /// ... from what the connection says of its paths and its log.
+#[verifier::spinoff_prover]
 proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
     hs: PathId, cx: crate::conn::RxCx)
     requires

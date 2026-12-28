@@ -6,7 +6,7 @@
 //! - at most `retry_hs_at()` (8) of those were created for an Initial without a valid Retry token (`unproven`): a sender of
 //!   forged source addresses, which never sees a token, holds at most 8 slots, 110,198,784 bytes of the slots' memory.
 //!
-//! Not limited here: how many slots one validated address holds, in a handshake or past it (row `mem-per-address`).
+//! Not limited here: how many slots one validated address holds, in a handshake or past it, as in quiche and quinn.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // a proof fn: erased in a plain build

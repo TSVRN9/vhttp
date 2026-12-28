@@ -505,11 +505,10 @@ impl RouteTable {
             self.inv(),
             classified(d@, *h),
         ensures
-            r == opens_connection(d@, rfc_header(d@, LOCAL_CID_LEN as nat), self.v@),
+            r == opens_connection(d@, rfc_header(d@, LOCAL_CID_LEN as nat)),
     {
         match h {
-            Some((Kind::Long(LongType::Initial), _, n)) => d.len() >= MIN_INITIAL_DATAGRAM && 8 <= *n && self.nconns
-                < MAX_CONNS,
+            Some((Kind::Long(LongType::Initial), _, n)) => d.len() >= MIN_INITIAL_DATAGRAM && 8 <= *n,
             _ => false,
         }
     }

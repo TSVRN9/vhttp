@@ -15,6 +15,8 @@ use crate::master::opened::*;
 use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use crate::refusal::rfc_refusal;
+#[cfg(verus_keep_ghost)]
 use crate::recs::{addrs_grew, lemma_upto_now, lemma_upto_on, rec_upto, recs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
@@ -70,12 +72,14 @@ pub open spec fn taken(ls: Seq<Life>, at: int) -> bool {
     exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
 }
 
-/// `h[at]` answers the datagram before it with no connection: a Version Negotiation packet, a Retry, or a Stateless Reset.
+/// `h[at]` answers the datagram before it with no connection: a Version Negotiation packet, a Retry, a refusing close, or a
+/// Stateless Reset.
 pub open spec fn stateless_at(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
     &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1])
     &&& {
         ||| rfc_version_negotiation(ev_data(h[at - 1])) == Some(ev_data(h[at]))
         ||| exists|c: Seq<u8>| #[trigger] retry_is(h[at - 1], h[at], cfg, c)
+        ||| close_bytes(h, cfg, at)
         ||| reset_answers(h, cfg, at)
     }
 }
@@ -210,6 +214,7 @@ pub proof fn lemma_all_sent_more(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, a: Se
     ensures
         all_sent(h2, cfg, b),
 {
+    reveal(close_bytes);
     assert forall|at: int| 0 <= at < h2.len() && #[trigger] h2[at] is Sent implies taken(b, at) || stateless_at(h2, cfg, at) by {
         if at < h.len() {
             assert(h[at] == h2[at]);
@@ -942,6 +947,7 @@ proof fn lemma_told_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
     requires
         sends_told(old, w),
         initial_ok(old, d, from, now, rnd, new),
+        route_spec(old.route, d) is NewInitial,
         drew_tls(old.hist, r, rnd.tls),
         turn_at(old.hist, r),
     ensures
@@ -952,14 +958,115 @@ proof fn lemma_told_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
         logs_same(old, new),
         w2 == if new.slots == old.slots { w } else { born_next(old, w, new_slot(old, new), life_of(new.slots[new_slot(old, new)].q, d, old.hist.len() as int, r)) },
 {
+    hide(initial_ok);
+    hide(accepted);
+    hide(retry_sent);
+    hide(route_spec);
+    hide(sends_told);
+    hide(sends_new);
+    hide(life_of);
+    hide(born_next);
+    hide(new_slot);
+    crate::theorem::lemma_initial_cases(old, d, from, now, rnd, new);
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     if new.hist == recv && new.slots == old.slots && units_frame(old, new, None) {
-        lemma_told_quiet(old, new, w)
+        lemma_told_unanswered(old, d, from, now, new, w)
     } else if accepted(old, d, from, now, rnd, new) {
         lemma_told_born(old, d, from, now, rnd, new, w, r)
     } else {
+        lemma_told_answered(old, d, from, now, rnd, new, w)
+    }
+}
+
+/// An Initial that nothing answered.
+#[verifier::spinoff_prover]
+proof fn lemma_told_unanswered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer, w: World) -> (w2: World)
+    requires
+        sends_told(old, w),
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+        new.slots == old.slots,
+        units_frame(old, new, None),
+    ensures
+        sends_told(new, w2),
+        grows(w.ls, w2.ls),
+        carried(w, w2),
+        sends_new(old, new, w, w2),
+        logs_same(old, new),
+        w2 == w,
+{
+    lemma_told_quiet(old, new, w)
+}
+
+/// An Initial answered with no connection made: a close or a Retry.
+#[verifier::spinoff_prover]
+proof fn lemma_told_answered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, w: World) -> (w2: World)
+    requires
+        sends_told(old, w),
+        route_spec(old.route, d) is NewInitial,
+        refused_sent(old, d, from, now, new) || retry_sent(old, d, from, now, rnd, new),
+    ensures
+        sends_told(new, w2),
+        grows(w.ls, w2.ls),
+        carried(w, w2),
+        sends_new(old, new, w, w2),
+        logs_same(old, new),
+        w2 == w,
+        new.slots == old.slots,
+{
+    hide(retry_sent);
+    hide(route_spec);
+    if refused_sent(old, d, from, now, new) {
+        lemma_told_refused(old, d, from, now, new, w)
+    } else {
         lemma_told_retry(old, d, from, now, rnd, new, w)
     }
+}
+
+/// A refusing close.
+#[verifier::spinoff_prover]
+proof fn lemma_told_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer, w: World) -> (w2: World)
+    requires
+        sends_told(old, w),
+        route_spec(old.route, d) is NewInitial,
+        refused_sent(old, d, from, now, new),
+    ensures
+        sends_told(new, w2),
+        grows(w.ls, w2.ls),
+        carried(w, w2),
+        sends_new(old, new, w, w2),
+        logs_same(old, new),
+        w2 == w,
+        new.slots == old.slots,
+{
+    lemma_refused_answers(old, d, from, now, new);
+    lemma_told_quiet(old, new, w)
+}
+
+/// The refusing unit's two events: the datagram, and the close in answer.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_answers(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer)
+    requires
+        route_spec(old.route, d) is NewInitial,
+        refused_sent(old, d, from, now, new),
+    ensures
+        old.hist.is_prefix_of(new.hist),
+        new.hist.len() == old.hist.len() + 2,
+        new.hist[old.hist.len() as int] is Recv,
+        new.hist[old.hist.len() as int + 1] is Sent,
+        stateless_at(new.hist, new.cfg, old.hist.len() as int + 1),
+        new.slots == old.slots && new.cfg == old.cfg,
+{
+    hide(route_spec);
+    reveal(refused_close);
+    reveal(close_bytes);
+    crate::theorem::lemma_initial_ids(d, old.route);
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    let n = old.hist.len() as int;
+    assert(old.hist =~= recv.take(n));
+    assert(new.hist.take(n + 1) =~= recv);
+    assert(old.hist =~= new.hist.take(n));
+    assert(new.hist[n] == new.hist.take(n + 1)[n]);
+    assert(close_bytes(new.hist, new.cfg, n + 1));
 }
 
 /// A Retry.
