@@ -512,7 +512,10 @@ impl J<'_> {
         // the first time round where the laps begin at a place in the array that is no number: `(p + h * 56) + 56 * lap`
         if let (Some((x, y)), Some((u, w)), true) = (l[0].1, l[1].1, l[0].2 != l[1].2) {
             let d = l[1].2.wrapping_sub(l[0].2) as i64 as i128;
-            let on = (0..self.all.len()).find_map(|i| {
+            // (not where what is multiplied has gone on by as much itself: a flag that has become 1 counts no laps)
+            let past = |a: &Arena, t: usize, x: usize| if t == x { Some(0) } else { match a.ns[t] { Node::Bin(Op::Add, v, c) if v == x => match a.ns[c] { Node::Const(c) => Some(c), _ => None }, _ => None } };
+            let itself = self.all.iter().any(|w| matches!((past(&self.a[0], w.0, x), past(&self.a[1], w.1, u)), (Some(i), Some(j)) if j.wrapping_sub(i) as i64 as i128 * y as i128 == d));
+            let on = (0..self.all.len()).filter(|_| !itself).find_map(|i| {
                 let (p, q) = self.all[i];
                 let (Node::Const(x), Node::Const(z)) = (self.a[0].ns[p], self.a[1].ns[q]) else { return None };
                 let e = z as i128 - x as i128;
