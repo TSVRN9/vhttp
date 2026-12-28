@@ -141,6 +141,21 @@ proof fn lemma_done_gone(v: SpecQuicServer)
     lemma_read_got(v.tls.cfg, v.tls.tp, v.log, r.n);
 }
 
+/// Once the handshake is complete, which 1-RTT packets wait for, no key of a packet with a long header is left.
+pub proof fn lemma_done_long_gone(v: SpecQuicServer, k: PacketKind)
+    requires
+        opens_ready(v),
+        done_at(v.tls.cfg, v.tls.tp, v.log),
+        !(k is OneRtt),
+    ensures
+        gone(v.tls.cfg, v.tls.tp, v.log, k),
+{
+    reveal(opens_ready);
+    reveal(rx_ready);
+    lemma_ran_done(v);
+    lemma_done_gone(v);
+}
+
 // ---- the spaces and keys held
 
 /// No Handshake packet was taken: none is in the record.

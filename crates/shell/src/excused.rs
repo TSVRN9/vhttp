@@ -250,7 +250,10 @@ pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
         lemma_passed_other(h, cfg, l, d, off, g, p, bad);
     } else if bad && exists|y: nat| off < y && #[trigger] errs_at(q, d, y) {
         let y = choose|y: nat| off < y && #[trigger] errs_at(q, d, y);
-        lemma_errs_front(h, cfg, l, q, d, y, off);
+        assert(opens_ready(q)) by {
+            reveal(turn_known);
+        }
+        lemma_errs_front(h, cfg, l, q, d, y, off, g, p, bad);
     } else {
         let (r, ps, taken, i) = choose|r: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int| #[trigger]
             turn_lost(q, n, d, path, now, judged_after(d, off, bad), r, ps, taken, i) && same_head(p, r);

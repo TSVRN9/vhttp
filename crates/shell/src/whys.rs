@@ -57,10 +57,10 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
 }
 
-/// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
-/// one datagram the server judges the last alone (row gate-walk-errors).
+/// Behind `off` lies a packet in error too: of the packets in error of one datagram the server judges the last alone (row gate-walk-errors). One that breaks
+/// the rules of key updates (RFC 9001 §6.2, §6.4) is never behind another: `lemma_errs_front`.
 pub open spec fn before_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
-    exists|x: nat, q: SpecPlain, bad: bool| off < x && #[trigger] there(h, cfg, l, a, d, x, q, bad) && (bad || q.kind is OneRtt)
+    exists|x: nat, q: SpecPlain| off < x && #[trigger] there(h, cfg, l, a, d, x, q, true)
 }
 
 // ---- a key of the log is the life's ---------------------------------------------------------------------------------------
@@ -159,16 +159,62 @@ pub proof fn lemma_before_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
     lemma_lies_there(h, cfg, l, q, d, x, p, false);
 }
 
-pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, y: nat, off: nat)
+/// A 1-RTT packet is the last of its datagram: it has no length (RFC 9000 §12.2).
+#[verifier::spinoff_prover]
+proof fn lemma_short_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool, y: nat)
+    requires
+        opens_under(h, cfg, l, a, d, off, g, p, bad),
+        p.kind is OneRtt,
+        quic::api_spec::opened::packet_at(d, y),
+    ensures
+        y <= off,
+{
+    hide(keys_of);
+    hide(quic::protect::rfc_open);
+    reveal(opens_under);
+    let m = choose|m: nat| #[trigger] nth_off(d, m) == off;
+    lemma_nth_off(d, m);
+    assert(quic::api_spec::opened::nth_off(d, m) == off);
+    assert(quic::api_spec::opened::packet_after(d, off) >= d.len());
+    quic::api_spec::walk_order::lemma_none_behind(d, off, y);
+}
+
+/// Behind a packet that opens or is in error, what the walk found in error is in error by its bytes. The 1-RTT packet that opens and breaks the rules of key
+/// updates is not there: 1-RTT packets are tried once the handshake is complete, and then the keys of all that can stand in front are discarded.
+#[verifier::spinoff_prover]
+pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, y: nat, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         stands(h, cfg, l, q),
+        opens_ready(q),
+        opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
         errs_at(q, d, y),
         off < y,
     ensures
         before_error(h, cfg, l, l.acts, d, off),
 {
-    let (p, b) = choose|p: SpecPlain, b: bool| #[trigger] lies_at(q, d, y, p, b) && (b || p.kind is OneRtt);
-    lemma_lies_there(h, cfg, l, q, d, y, p, b);
+    hide(gone);
+    hide(unprotected);
+    hide(unprotected_at);
+    let (r, b) = choose|r: SpecPlain, b: bool| #[trigger] lies_at(q, d, y, r, b) && (b || r.kind is OneRtt);
+    if b {
+        lemma_lies_there(h, cfg, l, q, d, y, r, b);
+    } else {
+        assert(quic::api_spec::opened::packet_at(d, y) && done_at(q.tls.cfg, q.tls.tp, q.log)) by {
+            reveal(lies_at);
+        }
+        if p.kind is OneRtt {
+            lemma_short_last(h, cfg, l, l.acts, d, off, g, p, bad, y);
+        } else {
+            assert(!gone(q.tls.cfg, q.tls.tp, q.log, p.kind)) by {
+                reveal(stands);
+                reveal(told_by);
+                reveal(opens_under);
+                lemma_not_gone(h, cfg, l, l.acts, q.log, p.kind);
+            }
+            lemma_done_long_gone(q, p.kind);
+        }
+        assert(false);
+    }
 }
 
 // ---- what the life had opened then ----------------------------------------------------------------------------------------
