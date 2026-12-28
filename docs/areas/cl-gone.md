@@ -10,14 +10,15 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 | 2 | of a connection to one address that we closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last thing it did while open (a datagram, or a packet that itself ended it) | `gone_closed::lemma_gone_ours`, from `gone_kept` and `gone_took` |
 
-`gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else` or `failed_shut` and not
+| 3 | a client that never proved its address is excused only if the acts show a reason a close of ours would carry and nothing live after it (`shut_said`); an abandoned handshake is proved through the timer | `over_why::lemma_held_said`, `gone_told::lemma_gone_how_said`, `gone_idle` |
+
+`gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else_said` (`end_told`, or `unproved` and `shut_said`) or `failed_shut`, and not
 `gone_closed::closed_plainly` or `closed_by_server`. No statement changed and the server did not change.
 
 ## Left
 
 - A close of ours to a client that had not proved its address, or after something else had ended the connection.
-- **A client that never proved its address** (`unproved`, every abandoned handshake) is excused although no close may have been held back. `lemma_gone_how` must
-  say of its held branch which reason the close had.
+- A close that really was held back from a client that had not proved its address: `shut_unsaid`'s three-PTO wait and `!close_fits`.
 - A client's close that is not plain: behind another packet of its datagram, or the first datagram of all.
 - `told_retire`, a reset token, numbers used up, a path that failed.
 - **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
