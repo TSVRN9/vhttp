@@ -13,7 +13,7 @@ phase-srv-int already. `acts-lives` asks both `still_up` (in `act_ok`) and `refu
 | `Duty::Done` under `lifted` | `tracked < MAX_RECORDS` (phase-srv-int), not `< N_DATA` | the stronger of the two |
 | `lifted` | `d is Retire` restored | docs/rca/2026-12-28-merge-dropped-retire.md |
 | `life_ok` | now also asks `refused_live` | phase-srv-int proved "`act_ok` asks no less than `refused_live`" (`critic::refused`); acts-lives' `still_up` asks less. `accounts` asked both of every life already, so the theorem says the same |
-| `ld_fits` | a HANDSHAKE_DONE packet is left out of the claims about the record table and the window | RFC 9001 §4.1.2: it MUST be sent as soon as the handshake is complete, and since lift2 the server takes of the probes' records for it (`cc_gated`). It is left out as a path datagram is; that it fits the burst limit is still claimed |
+| `ld_fits`, `home_fits` | a datagram with HANDSHAKE_DONE is left with a path datagram in what is not said of the window (`window_left`, `takes_reserve`) | since lift2 the server takes of the probes' records for HANDSHAKE_DONE (`cc_gated`, RFC 9001 §4.1.2), so it may follow, in one transmit, a poll that made room. The proof of cl-close-acts assumed no datagram but a path one could. The premise is wider than on that branch by those datagrams, and narrower than on phase-srv-int, which assumed the clause whole. The burst limit is proved of them. Closes with mm-path-window |
 
 ## Left
 

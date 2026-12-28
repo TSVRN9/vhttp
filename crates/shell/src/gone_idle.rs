@@ -454,6 +454,28 @@ proof fn lemma_time_after(h: Seq<Ev>, l: Life, a0: Seq<Act>, f: Seq<Act>, g: Seq
     lemma_blind(h, a);
 }
 
+/// The whole acts have no TLS call after the timer's, `f`: the lives without recovery's acts have no packet after the first `a0`.
+#[verifier::spinoff_prover]
+proof fn lemma_mute_past(l: Life, a0: Seq<Act>, f: Seq<Act>, g: Seq<Act>)
+    requires
+        l.acts.len() > 0,
+        a0.is_prefix_of(l.acts.drop_last()),
+        strip(g) == strip(l.acts.drop_last()),
+        strip(f) == strip(a0),
+        f.len() <= g.len(),
+        g.take(f.len() as int) == f,
+        forall|v: int| a0.len() <= v < l.acts.len() ==> !is_rx(#[trigger] l.acts[v]),
+    ensures
+        forall|v: int| f.len() <= v < g.len() ==> !(#[trigger] g[v] is Tls),
+{
+    let a = l.acts.drop_last();
+    assert(a.take(a0.len() as int) =~= a0);
+    assert forall|v: int| a0.len() <= v < a.len() implies !is_rx(#[trigger] a[v]) by {
+        assert(a[v] == l.acts[v]);
+    }
+    lemma_blind_mute(a, g, a0.len() as int, f.len() as int);
+}
+
 /// What the two lists of one life say, with no run: `f` the whole acts at the timer, `a0` the same without recovery's, `l` and `m` the
 /// life at the end.
 #[verifier::spinoff_prover]
@@ -487,10 +509,7 @@ proof fn lemma_assembled(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a0: Seq<
         assert(g.take(n)[0] == g[0]);
     }
     assert(starts(a0) && starts(f));
-    assert forall|v: int| a0.len() <= v < a.len() implies !is_rx(#[trigger] a[v]) by {
-        assert(a[v] == l.acts[v]);
-    }
-    lemma_blind_mute(a, g, a0.len() as int, n);
+    lemma_mute_past(l, a0, f, g);
     assert(!works_on(g, n));
     assert forall|v: int| n <= v < g.len() implies !live_act(#[trigger] g[v]) && !(g[v] is Tls) by {}
     lemma_time_after(h, l, a0, f, g);

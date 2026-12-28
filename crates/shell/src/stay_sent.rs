@@ -22,13 +22,13 @@ pub open spec fn windows_fit(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 }
 
 /// Of the datagram `h[at]`, after the acts `a` of a life that stayed: where it goes, and that it may go now, but for a persistent congestion
-/// not counted, and for the window of one that validates a path (`asks_path`).
+/// not counted, and for the window of one that validates a path or brings HANDSHAKE_DONE (`takes_reserve`).
 #[verifier::opaque]
 pub open spec fn window_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     let to = ev_peer(h[at]);
     stays(h, l) ==> {
         &&& to == current_path(h, cfg, l, a)
-        &&& weighs_any(h, at, ps) ==> (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || asks_path(ps)) && burst(
+        &&& weighs_any(h, at, ps) ==> (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || takes_reserve(ps)) && burst(
             h,
             cfg,
             l,

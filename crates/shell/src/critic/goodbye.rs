@@ -641,6 +641,7 @@ proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         ticks_fine(h, cfg, l),
         l.acts.len() == 5,
+        forall|i: int| 0 <= i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Refused),
         forall|i: int| 0 <= i < 5 && i != 3 ==> !((#[trigger] l.acts[i]) is Tick),
         tokens_fine(h, cfg, l),
         !l.out.contains_key(3),
@@ -659,6 +660,7 @@ proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         matches Some(a) ==> asleep_ok(h.take(at), cfg, l, a, until))) by {
         reveal(asleep_fine);
     }
+    reveal(refused_live);
     reveal(life_fine);
 }
 

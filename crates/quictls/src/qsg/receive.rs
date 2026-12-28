@@ -258,6 +258,40 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
     }
 }
 
+/// `receive_kept`'s end: what holds after the AEAD limit's close (`v3c`) holds after the stash (`v4`), too.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId,
+    now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    requires
+        rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        quic::api::conn::conn_inv(v3c.h3s.conn),
+        v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 }),
+        qs_aead_close(v3, v3c, now),
+        qsg_core_ok(v3c),
+        v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
+        v3c.h3s.conn.v_crypto_kept(v3.h3s.conn),
+        v3c.h3s.conn.v_out_log() == v3.h3s.conn.v_out_log(),
+        kp_step(v3, v3c),
+        kp_pre(v3c),
+        v4 == (SpecQuicServer { stash: stash_after(v0, v3c, d, path), ..v3c }),
+    ensures
+        qsg_core_ok(v4),
+        ended_ok(v4),
+        v4.keys.len() == 3,
+        kp_pre(v4),
+        v4.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v4.h3s.conn),
+        v_loads_ok(v4.h3s.conn),
+        qs_events(v4) <= qs_events(v0) + 2 * d.len(),
+        rx_kept(v0, v4, d, path, now, r, (s1, s2, s2b), v3, v3c),
+{
+    lemma_rx_post_ok(v0, v3, d, path, now, r, s1, s2, s2b);
+    lemma_rx_unopened(v0, v3, v3c, d, path, now, r, s1, s2, s2b);
+    lemma_ended_kept(v3c, v3);
+    lemma_stash_pre(v3c, v4);
+    reveal(rx_kept);
+}
+
 /// The stash alone moves nothing the invariant reads.
 proof fn lemma_stash_pre(v3c: SpecQuicServer, v4: SpecQuicServer)
     requires
@@ -1406,13 +1440,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v3c = self.view();
         proof {
             self.s.lemma_wf();
-            lemma_rx_unopened(v0, v3, v3c, d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
         }
         self.stash_keep(d, path, ends, Ghost(v0), Tracked(b));
         proof {
-            lemma_ended_kept(v3c, v3);
-            lemma_stash_pre(v3c, self.view());
-            reveal(rx_kept);
+            lemma_kept_end(v0, v3, v3c, self.view(), d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
         }
         Ghost((mid, v3, v3c))
     }

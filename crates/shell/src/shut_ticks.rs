@@ -232,6 +232,46 @@ proof fn lemma_idle_transmit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// Such a unit that is no transmit sends nothing and takes in no datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_idle_other(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId, j: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= i < units.len(),
+        !(units[i] is Transmit),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i).0.who[c] == j,
+        led_of(run, units, i + 1).0.who[c] == j,
+        no_more(run[i].slots[c].q) || times_out(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let (a, b) = (led_of(run, units, i).0.ls[j].acts, led_of(run, units, i + 1).0.ls[j].acts);
+            forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]) && !(b[v] is Sent)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    lemma_unit_at(h, cfg, run, units, i);
+    reveal(unit_at);
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    assert(old.slots.dom().contains(c));
+    crate::judged_run::lemma_unit_grew(h, old, u, new, w, w2, j);
+    assert forall|v: int| a.len() <= v < b.len() implies !((#[trigger] b[v]) is Sent) by {
+        reveal(unsent);
+    }
+    if times_out(old, u, new, c) {
+        lemma_timer_idle(h, cfg, run, units, i, c, j);
+    } else {
+        lemma_over_idle(h, cfg, run, units, ls, i, c, j);
+    }
+}
+
 /// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
 #[verifier::spinoff_prover]
 proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
@@ -273,18 +313,7 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_idle_transmit(h, cfg, run, units, i, c);
         assert(xs.len() == 0);
     } else {
-        crate::judged_run::lemma_unit_grew(h, old, u, new, w, w2, j);
-        assert forall|v: int| 0 <= v < xs.len() implies !((#[trigger] xs[v]) is Sent) by {
-            reveal(unsent);
-            assert(xs[v] == b[a.len() + v]);
-        }
-        if times_out(old, u, new, c) {
-            lemma_timer_idle(h, cfg, run, units, i, c, j);
-            assert(forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]));
-        } else {
-            lemma_over_idle(h, cfg, run, units, ls, i, c, j);
-            assert(forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]));
-        }
+        lemma_idle_other(h, cfg, run, units, ls, i, c, j);
         assert(forall|v: int| 0 <= v < xs.len() ==> #[trigger] xs[v] == b[a.len() + v]);
         assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
             assert(xs[v] == b[a.len() + v]);

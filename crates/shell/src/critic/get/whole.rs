@@ -300,6 +300,7 @@ proof fn lemma_ticks(r: Run)
 pub proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() > 0,
+        forall|i: int| 0 <= i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Refused),
         tokens_fine(h, cfg, l),
         goaways_ok(h, l),
         acts_fine(h, cfg, l),
@@ -311,6 +312,7 @@ pub proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         life_fine(h, cfg, l),
 {
+    reveal(refused_live);
     reveal(tokens_fine);
     reveal(acts_fine);
     reveal(act_fine);
