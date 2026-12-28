@@ -1099,6 +1099,39 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::resting::lemma_rests(h, cfg, run, units, ls, ms, j, x);
 }
 
+/// The client stayed wherever it stayed till.
+#[verifier::spinoff_prover]
+proof fn lemma_stays_all(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|i: int| 0 <= i < ls.len() ==> ticks_ok(h, #[trigger] ls[i]),
+        same_life(ls[j], whole(run, units, ls)[j]),
+        life_timed(h, ls[j]),
+        life_timed(h, whole(run, units, ls)[j]),
+        0 <= j < ls.len(),
+    ensures
+        crate::resting::stays_till_all(h, run, units, whole(run, units, ls)[j], j),
+{
+    hide(crate::theorem::run_ok);
+    hide(crate::theorem::server_ok_run);
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(crate::resting::stays_till_all(h, run, units, ms[j], j)) by {
+        assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
+            h,
+            ms[j],
+            whole_of(run, units, k)[j],
+            run[k].hist.len() as int,
+            x,
+        ) implies stayed(h, led_of(run, units, k).0, j, x) by {
+            lemma_stayed_till(h, cfg, run, units, ls, ms[j], j, k, x);
+        }
+        reveal(crate::resting::stays_till_all);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
@@ -1115,6 +1148,8 @@ proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     ensures
         rests_anywhere(h, cfg, whole(run, units, ls)[j]),
 {
+    hide(crate::theorem::run_ok);
+    hide(crate::theorem::server_ok_run);
     let (ms, n) = (whole(run, units, ls), units.len() as int);
     assert(led_of(run, units, n).0.ls == ls) by {
         reveal(lives_are);
@@ -1135,18 +1170,7 @@ proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     assert forall|i: int| 0 <= i < ls.len() implies ticks_ok(h, #[trigger] ls[i]) by {
         reveal(accounts_woven);
     }
-    assert(crate::resting::stays_till_all(h, run, units, ms[j], j)) by {
-        assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
-            h,
-            ms[j],
-            whole_of(run, units, k)[j],
-            run[k].hist.len() as int,
-            x,
-        ) implies stayed(h, led_of(run, units, k).0, j, x) by {
-            lemma_stayed_till(h, cfg, run, units, ls, ms[j], j, k, x);
-        }
-        reveal(crate::resting::stays_till_all);
-    }
+    lemma_stays_all(h, cfg, run, units, ls, j);
     crate::resting::lemma_rests_everywhere(h, cfg, run, units, ls, ms, j);
 }
 

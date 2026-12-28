@@ -85,3 +85,18 @@ derive row counted three such items.
 
 Names of `vest_lib` in ctmir's std-model and ghost tables match nothing any more (dead branches, not removed).
 `tools/rfc-quantity-allow.txt` still vouches for the two removed varint predicates (the merge's file).
+
+## State at handover (WIP, not Ready)
+
+Whole crates passed on seed 0 before the last edits: wire 56, h3 1734, quic 7462. quictls passed but for one lemma,
+which then passed in its module. shell: its whole run had 11 errors; fixed since (module checks by `dev.sh` only):
+the three width bugs (`backlog`, `holds`), the three varint facts, `UnitsG::unmatched`, `UnitsG::datagram`,
+`home_end::lemma_stays_all`.
+
+Left:
+- shell over the rlimit: `home_end::lemma_anywhere_end` (and `lemma_rests_end`, order-sensitive),
+  `home_ack::lemma_packet_ack`, `critic::busy::lemma_pings_are_no_progress_rejects`; then `impl_units`
+  (`lemma_part_pre`, `lemma_finish`, `part`, now with their own solver) and the whole crate again.
+- ct-check: asks and step pins updated; no run has passed yet.
+- not run: seeds 1-4, `scripts/prepush.sh`, the text gates after the last shell edits.
+- `tools/rfc-quantity-allow.txt` has two stale vouches (the merge's file), so `rfc-quantity.sh` is red.
