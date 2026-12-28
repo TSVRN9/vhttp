@@ -1928,7 +1928,7 @@ pub closed spec fn c_level_share() -> nat {
     0x4000
 }
 
-/// One poll of a transmit: the least power of two over one `QuicServerApi::transmit` call (`units_g::costs::lemma_unit_covers`).
+/// One poll of a transmit: the least power of two over one `QuicServerApi::transmit` call (`units_g::transmit::lemma_tx_room`).
 pub closed spec fn c_poll_share() -> nat {
     0x40_0000_0000
 }
