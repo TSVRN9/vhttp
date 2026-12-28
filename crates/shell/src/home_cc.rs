@@ -456,7 +456,6 @@ pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<Path
         }),
 {
     hide(pc_declared);
-    let mad = act->Pump_mad;
     let b = s.v.backlog[0];
     let ys = step_acts(s, act, t, addrs);
     assert(s.v.cc.dom().contains(0) && t.v.cc.dom().contains(0));

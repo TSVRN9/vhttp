@@ -55,6 +55,7 @@ pub mod acked_run;
 pub mod decided;
 #[cfg(verus_keep_ghost)]
 pub mod doomed;
+pub mod priced;
 #[cfg(verus_keep_ghost)]
 pub mod ruling;
 #[cfg(verus_keep_ghost)]

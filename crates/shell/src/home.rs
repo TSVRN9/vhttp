@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::fated::*;
 use crate::decided::{agrees, decided, idle_act};
 use crate::master::*;
+use crate::priced::*;
 use crate::ruling::*;
 use crate::late::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
@@ -230,6 +231,7 @@ pub open spec fn sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdSt
     &&& waits(h, cfg, l, a, s)
     &&& nears(h, cfg, l, a, s, x)
     &&& rulings(h, cfg, l, x, a)
+    &&& priced(h, cfg, l, a, s, z, x)
 }
 
 /// An act that leaves the round trip alone.
@@ -444,7 +446,6 @@ proof fn lemma_pump_sync(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: L
             }
         }),
 {
-    let mad = act->Pump_mad;
     let b = s.v.backlog[0];
     let ys = step_acts(s, act, t, addrs);
     assert(t.v.cc.contains_key(z)) by {

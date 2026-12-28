@@ -152,6 +152,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         ordered(r.at(v)),
     ensures
         r.steps[o.0].act is Lost && r.at(o.0).v.rtt.contains_key(q),
+        dur_on(r.at(v).v.backlog[0].durs, q) == pc_duration(r.at(o.0).v.rtt[q], r.steps[o.0].act->Lost_mad),
         // The duration is that of when they were declared lost.
         persists(r, v, q, w.rtt[q], pc_duration(r.at(o.0).v.rtt[q], r.steps[o.0].act->Lost_mad), o.0, o.1, o.2, o.3),
         // ... and they are records of the batch judged

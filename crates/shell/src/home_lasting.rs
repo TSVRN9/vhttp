@@ -14,6 +14,7 @@ use crate::home_run::lemma_heard_home;
 use crate::decided::*;
 use crate::judged_run::*;
 use crate::master::*;
+use crate::priced::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -670,14 +671,14 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         declares(r.at(v), r.steps[v].act, r.at(v + 1).v, 0),
         floored(r, v),
         ordered(r.at(v)),
-        level(h, cfg, l, a, x, r.at(v + 1).v.rtt[0], r.steps[v].act->Pump_mad),
+        level(h, cfg, l, a, x, r.at(v + 1).v.rtt[0], their_mad(tls(h, cfg, l, a).1)),
+        priced(h, cfg, l, a, r.at(v), 0, x),
         batch_new(a, r.at(v).v.backlog[0]),
     ensures
         lasts_anew(h, cfg, l, a, x),
 {
     hide(declares);
     let t = r.at(v + 1).v;
-    let mad = r.steps[v].act->Pump_mad;
     assert(ld_ok(r) && homebody(h, a, x) && apart_all(pkts(h, a))) by {
         reveal(beside);
     }
@@ -701,10 +702,13 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
     lemma_home_old(h, a, x, xs[i]);
     reveal(level);
-    let e = rtt(h, cfg, l, a, x);
-    assert(pc_duration(e, mad) == pc_duration(t.rtt[0], mad));
-    assert(persistent_loss(h, cfg, l, a, x, i, j));
     let b = r.at(v).v.backlog[0];
+    assert(q.pn == b.records[z].pn && b.lost && b.records.len() >= 2);
+    assert(q.time - p.time > lost_duration(h, cfg, l, a, k, q.pn, x)) by {
+        reveal(priced);
+        assert(space_kind(b.space) == k);
+    }
+    assert(persistent_loss(h, cfg, l, a, x, i, j));
     assert(space_kind(b.space) == k);
     assert(counted_new(a, k, b.records[y].pn) && counted_new(a, k, b.records[z].pn)) by {
         reveal(batch_new);
