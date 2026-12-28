@@ -19,3 +19,7 @@ sends with no timer run before it (the timer of another slot is served first; or
 a duty that the act comes by the longest wait. Row rt4-small-path.
 
 **Proved toward it.** `Connection::expire_paths` and `fail_paths`: every path whose check for 1200 bytes is due when the timer runs is marked `mtu_failed`; `transmit` already puts only probes and closes, padded to 1200, on a marked path (P17).
+
+**The statement since** (cl-rt4-smallstmt; not lifted to our lives yet). `Act::Small { to }` is the determination. It may come once three times the larger PTO is over, as it was or as it is; without it nothing but a close goes to the path
+after the longest wait; and from it on only probes and closes do. The history above is accepted (`critic::small::lemma_small_by_shortest_wait_rejects`, named after the old rule). A second fault showed on the way: the client that answers from B after the
+shortest wait kept `path_failed` false, so the statement had the connection stay on B when the server fell back to A. `path_failed` now holds from the act on (`lemma_small_path_stays_rejects`).
