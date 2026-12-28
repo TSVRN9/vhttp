@@ -1147,12 +1147,10 @@ pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 //# The PTO period is the amount of time that a sender ought to wait for
 //# an acknowledgment of a sent packet.
 /// The probe timeout of `k` has expired after the acts `a`. `act_ok` asks it too, and that the anti-amplification limit let the probe out
-/// (`probes_let`). A clock past 2^62 microseconds (some 146,000 years) is out of what 64
-/// bits reckon (row mm-pto-late): then only the time is not judged, and a 1-RTT timeout still waits for the handshake.
+/// (`probes_let`). It holds at every clock that is read (`clock_ok`).
 #[verifier::opaque]
 pub open spec fn pto_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    ||| pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
-    ||| time_of(h, a) >= 0x4000_0000_0000_0000 && (k is OneRtt ==> hs_complete(h, cfg, l, a))
+    pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)
 }
 
 /// Act `i` of `a`, if it acknowledges a packet, says what the last packet opened does; if it loses one, `lost_ok` allows it; if a probe timeout

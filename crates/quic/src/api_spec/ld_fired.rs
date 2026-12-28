@@ -93,14 +93,15 @@ pub open spec fn env_of(e: LdEnv, s: LdState, full: bool) -> bool {
     &&& e.live[2] == full
 }
 
-/// A PTO of space `k` expires at `t`.
+/// A PTO of space `k` expires at `t`. A loss time that saturated is none: no timer is set for it (`rfc_loss_time`).
 pub open spec fn fired(s: LdState, k: PacketKind, mad: u64, full: bool, t: u64) -> bool {
     &&& !given_up(s, k) && s.fl[sp(k)].len() > 0 && (k is OneRtt ==> full)
     &&& fires_at(s, k, mad) <= t
-    &&& forall|j: PacketKind| !given_up(s, j) && (j is OneRtt ==> full) ==> #[trigger] s.v.loss_time[sp(j)] is None
+    &&& forall|j: PacketKind| !given_up(s, j) && (j is OneRtt ==> full) ==> (#[trigger] s.v.loss_time[sp(j)] matches Some(x) ==> x == u64::MAX)
 }
 
-/// A PTO of the timer's steps from `o` to `r`, `i` the step.
+/// A PTO of the timer's steps from `o` to `r`, `i` the step, at any clock but the last value of `u64`: there a deadline that saturated is met.
+/// Short of `long_time` no loss time saturated, and none is set.
 #[verifier::spinoff_prover]
 pub proof fn theorem_fired(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int, full: bool, now: u64) -> (k: PacketKind)
     requires
@@ -113,11 +114,12 @@ pub proof fn theorem_fired(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int, full: b
         e.active == 0,
         env_of(e, o.now_state(), full),
         sampled_by(r, now),
-        r.now_state().clock <= now < long_time() && t <= now,
+        r.now_state().clock <= now < u64::MAX && t <= now,
     ensures
         r.steps[i].act == (LdAct::Pto { e, t }),
         rfc_pto_time_and_space(r.at(i).v, e) matches Some(x) && x.1 == k,
         fired(r.at(i), k, e.mad, full, t),
+        now < long_time() ==> forall|j: PacketKind| !given_up(r.at(i), j) && (j is OneRtt ==> full) ==> #[trigger] r.at(i).v.loss_time[sp(j)] is None,
 {
     let s = r.at(i);
     assert(r.grew(o) && r.steps[i].act == (LdAct::Pto { e, t })) by {
@@ -147,14 +149,17 @@ pub proof fn theorem_fired(o: LdRun, r: LdRun, e: LdEnv, t: u64, i: int, full: b
         }
     }
     lemma_flight_live(r, i, k);
-    theorem_sane(r, i, now);
     lemma_shl_exact(rtt_base(s.v.rtt[0], e.mad, k), s.v.pto_count as nat);
     assert(sp(PacketKind::Initial) == 0 && sp(PacketKind::Handshake) == 1 && sp(PacketKind::OneRtt) == 2);
-    assert forall|j: PacketKind| !given_up(s, j) && (j is OneRtt ==> full) implies #[trigger] s.v.loss_time[sp(j)] is None by {
-        reveal(sane);
+    assert forall|j: PacketKind| !given_up(s, j) && (j is OneRtt ==> full) implies (#[trigger] s.v.loss_time[sp(j)] matches Some(y)
+        ==> y == u64::MAX) by {
         assert(given_up(cut(r, i).now_state(), j) == given_up(o.now_state(), j));
         assert(e.live[sp(j)]);
         assert(rfc_loss_time(s.v, e, j) is None);
+    }
+    if now < long_time() {
+        theorem_sane(r, i, now);
+        reveal(sane);
     }
     k
 }

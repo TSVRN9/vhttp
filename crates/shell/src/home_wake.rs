@@ -109,7 +109,7 @@ proof fn lemma_span_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 }
 
 /// What a view says of the loss times, in the acts' words.
-proof fn lemma_near_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind)
+pub proof fn lemma_near_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind)
     requires
         seen_all(h, cfg, l, a, r, m, x),
     ensures

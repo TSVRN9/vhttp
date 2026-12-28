@@ -391,7 +391,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-149 a full window excused sleeping past a probe timeout on a path not validated | `due_at`: `may_answer` (RFC 9002 §6.2.2.1) |
 | MM-177 a burst that a probe's datagrams had spent did not let the server wait | `room_on`: `burst_most` (RFC 9002 §7.7), as `window_met` (MM-140) |
 | MM-178 a probe, a stream's bytes or an answer were owed by a connection with no packet number left | `able`: `!spent` for each duty that sends (`puts_out`; RFC 9000 §12.3) |
-| MM-179 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
+| MM-179 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `pto_at` was past, at any clock; for 1-RTT that needs `hs_complete` (RFC 9002 §6.2.1) |
 | MM-187 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
 | MM-188 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
 | MM-148 a RESET_STREAM of a critical stream of which every byte had come had to end the connection | `app_ends`: `critical_ends` with `reset_early` (RFC 9000 §3.2); such a stream is still to be read to its end, `dropped` in `Duty::Read` and `Duty::Fin` |

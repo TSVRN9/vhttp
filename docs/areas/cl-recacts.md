@@ -25,7 +25,7 @@ stayed at one address:
 | `Acked`, `Lost` | `ruled_right`: the last packet opened acknowledges it, or does not (`fated`) | `settling.rs`, `home_end.rs` |
 | `Counted` | `to_count`: acknowledged or lost, and not yet taken by the controller | `settling.rs` |
 | `Counted` with `grow` | `grows_met`: acknowledged, and since it left the window or the burst limit once had no room for a full datagram | `home_full.rs`, `home_used.rs`, `flushed.rs` |
-| `Pto` | `pto_due`: a probe time by the acts was past (clock below 2^62 us) | `home_fired.rs` |
+| `Pto` | `pto_due`: a probe time by the acts was past, at any clock | `home_fired.rs` |
 | `Pto` | `probes_let`: §8.1 let something go to the client | `home_room.rs` |
 | `Persist` | `lasts`: two packets show it (`persistent_loss`) | `home_lasting.rs`, quic `ld_persist.rs` |
 | `Tick`, `Opened`, `Sent` | `settled` before it, unless the connection only closes from there | `home_end.rs` |

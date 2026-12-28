@@ -432,7 +432,7 @@ pub open spec fn timer_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n
     &&& timed_by(s.q, n.q, e)
     &&& n.addrs == s.addrs
     &&& lone(n.q, 0)
-    &&& n.q.h3s.conn.now <= t && r.now_state().clock <= t
+    &&& n.q.h3s.conn.now <= t && r.now_state().clock <= t && t < u64::MAX
     &&& sampled_by(r, t)
     &&& pto_count(h, cfg, l, a) <= 64
     &&& hs_complete(h, cfg, l, a) == (n.q.tls.hs.phase is Complete)
@@ -856,18 +856,14 @@ proof fn lemma_step_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
         reveal(ld_by);
         assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t: n.q.h3s.conn.now }, r.steps[i].act));
     }
-    if t < long_time() {
-        lemma_homed(r, 0, r.steps.len() as int);
-        assert(e.active == 0);
-        assert(o.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT) by {
-            reveal(seen_all);
-        }
-        let k = theorem_fired(o, r, e, n.q.h3s.conn.now, i, full, t);
-        lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
-        k
-    } else {
-        lemma_pto_some(o, r, e, n.q.h3s.conn.now, i)
+    lemma_homed(r, 0, r.steps.len() as int);
+    assert(e.active == 0);
+    assert(o.now_state().v.pto_count <= quic::api::recovery::MAX_PTO_SHIFT) by {
+        reveal(seen_all);
     }
+    let k = theorem_fired(o, r, e, n.q.h3s.conn.now, i, full, t);
+    lemma_pto_is(h, cfg, l, b, cut(r, i), n.addrs, x, k);
+    k
 }
 
 /// A PTO's step names a space.
@@ -1430,7 +1426,19 @@ proof fn lemma_timer_here(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         assert(life_grows(w.ls[m], w2.ls[m]));
     }
     lemma_viewed(h, cfg, ls, run, units, i, c, x);
+    lemma_view_low(h, cfg, run, units, i);
     lemma_timer_of(h, cfg, ls[j], old.slots[c], new.slots[c], fs[j], old.last_now, x, e);
+}
+
+/// No view of the run has the clock's last value for its time (`master::clock_ok`).
+proof fn lemma_view_low(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        run[i].last_now < u64::MAX,
+{
+    crate::master_proof::lemma_clock_low(h, cfg, run, units, i);
 }
 
 proof fn lemma_timer_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv)
@@ -1442,6 +1450,7 @@ proof fn lemma_timer_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: Sp
         ld_ok(n.q.h3s.conn.ld),
         rec_now(n.q.h3s.conn, t),
         sampled_by(n.q.h3s.conn.ld, t),
+        t < u64::MAX,
     ensures
         timer_unit(h, cfg, l, s, n, a, t, x, e),
         a.len() > 0,
