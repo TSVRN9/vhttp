@@ -59,6 +59,29 @@ pub open spec fn refused_early(log: Seq<TlsCall>) -> bool {
     forall|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad && log[i]->Bad_p.kind is Initial ==> !hs_among(log.take(i))
 }
 
+/// Nor was any refused after one with the client's CONNECTION_CLOSE was taken (RFC 9000 §10.2.2).
+pub open spec fn refused_unclosed(log: Seq<TlsCall>) -> bool {
+    forall|i: int| 0 <= i < log.len() && #[trigger] log[i] is Bad ==> unclosed_pkts(got_pkts(log.take(i)))
+}
+
+/// None of the packets `ps` has a CONNECTION_CLOSE.
+pub open spec fn unclosed_pkts(ps: Seq<SpecPlain>) -> bool {
+    forall|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() ==> !(#[trigger] ps[m].frames[x] is ConnectionClose)
+}
+
+/// So of those a connection processed.
+pub proof fn lemma_unclosed_rx(c: SpecConn)
+    requires
+        quic::rfc_conn::none_closes(c.rx_log),
+    ensures
+        unclosed_pkts(rx_pkts(c)),
+{
+    assert forall|m: int, x: int| 0 <= m < rx_pkts(c).len() && 0 <= x < rx_pkts(c)[m].frames.len() implies !(#[trigger] rx_pkts(c)[m].frames[x]
+        is ConnectionClose) by {
+        assert(!quic::rfc_conn::pkt_closes(c.rx_log[m]));
+    }
+}
+
 /// A Handshake packet is among those taken.
 pub open spec fn hs_among(log: Seq<TlsCall>) -> bool {
     exists|pn: u64| #[trigger] was_got(log, PacketKind::Handshake, pn)
@@ -68,12 +91,13 @@ pub open spec fn hs_among(log: Seq<TlsCall>) -> bool {
 //# An endpoint that detects an error SHOULD signal the existence of that
 //# error to its peer.
 /// The connection closed with the code of every packet refused in the log: no other reason came before it, or in its place. And it refused
-/// one at most, no Initial one after a Handshake one was taken.
+/// one at most, no Initial one after a Handshake one was taken, and none after the client's own close.
 #[verifier::opaque]
 pub open spec fn refused_said(c: SpecConn, log: Seq<TlsCall>) -> bool {
     &&& forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Bad { code, .. } ==> (c.v_close_spec() matches Some((app, x, _)) && !app && x == code))
     &&& forall|i: int, j: int| 0 <= i < j < log.len() && #[trigger] log[i] is Bad ==> !(#[trigger] log[j] is Bad)
     &&& refused_early(log)
+    &&& refused_unclosed(log)
 }
 
 /// A log without one, whatever the connection.
@@ -93,6 +117,7 @@ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
         refused_said(c, log),
         e matches TlsCall::Bad { code, .. } ==> none_refused(log) && (c.v_close_spec() matches Some((app, x, _)) && !app && x == code),
         e is Bad && e->Bad_p.kind is Initial ==> !hs_among(log),
+        e is Bad ==> unclosed_pkts(got_pkts(log)),
     ensures
         refused_said(c, log.push(e)),
 {
@@ -100,6 +125,14 @@ pub proof fn lemma_said_push(c: SpecConn, log: Seq<TlsCall>, e: TlsCall)
     reveal(none_refused);
     let n = log.push(e);
     assert forall|i: int| 0 <= i < n.len() && #[trigger] n[i] is Bad && n[i]->Bad_p.kind is Initial implies !hs_among(n.take(i)) by {
+        assert(n.take(i) =~= log.take(i));
+        if i < log.len() {
+            assert(n[i] == log[i]);
+        } else {
+            assert(log.take(i) =~= log);
+        }
+    }
+    assert forall|i: int| 0 <= i < n.len() && #[trigger] n[i] is Bad implies unclosed_pkts(got_pkts(n.take(i))) by {
         assert(n.take(i) =~= log.take(i));
         if i < log.len() {
             assert(n[i] == log[i]);

@@ -121,8 +121,9 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
-        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
-            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
+        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) && quic::conn::closed_by_taken(c0, c1, ps, took) || quic::conn::ended_by(c1,
+            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1) && quic::rfc_conn::none_closes(c1.rx_log),
+        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() == 0 ==> quic::rfc_conn::none_closes(c1.rx_log),
 {
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
@@ -722,6 +723,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
         quic::conn::initial_first(ps, took, e->Some_0.1),
+        quic::rfc_conn::none_closes(c1.rx_log),
         e->Some_0.0 == code,
     ensures
         acts_ok(v.tls.cfg, v.tls.tp, b),
@@ -778,6 +780,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(log_ext);
         lemma_got_push(g, x);
         lemma_initial_push(c1, g, x);
+        lemma_unclosed_rx(c1);
         lemma_said_push(c1, g, x);
     }
     assert(a.len() <= g.len()) by {
@@ -1343,6 +1346,7 @@ proof fn lemma_rx_bad(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
         none_refused(g),
         quic::conn::first_fits(v.h3s.conn, len, e->Some_0.1),
         quic::conn::initial_first(ps, took, e->Some_0.1),
+        quic::rfc_conn::none_closes(c1.rx_log),
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1) && e->Some_0.0 == c1.v_close_spec()->Some_0.1,
         conn_cut(v.h3s.conn, c1, v.log, g),
     ensures
@@ -1411,14 +1415,15 @@ proof fn lemma_shut_why(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps
         c1.v_phase_spec() is Closing,
         c1.v_dgram_in(c0, ps, took, e),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
-        ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
-            && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1),
+        ps.len() == 0 ==> quic::rfc_conn::none_closes(c1.rx_log),
+        ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) && quic::conn::closed_by_taken(c0, c1, ps, took) || quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
+            && quic::conn::first_fits(c0, len, (e->0).1) && quic::conn::initial_first(ps, took, (e->0).1) && quic::rfc_conn::none_closes(c1.rx_log),
     ensures
         c1.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0,
         ({
             let code = c1.v_close_spec()->Some_0.1;
             ||| quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code)
-            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && quic::conn::initial_first(ps, took, e->Some_0.1) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
+            ||| quic::conn::first_fits(c0, len, e->Some_0.1) && quic::conn::initial_first(ps, took, e->Some_0.1) && quic::rfc_conn::none_closes(c1.rx_log) && e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code
         }),
 {
     hide(conn_step_on_datagram);

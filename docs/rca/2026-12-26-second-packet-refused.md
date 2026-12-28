@@ -7,3 +7,6 @@
 - **Fix**: `master::still_up`: no close of ours and no packet refused before, and nothing had ended the connection when the datagram of the packet was taken up.
 - **Catch**: a proof: `refused_when::lemma_refused_up` derives it for every packet refused in every life. It needed one fact more of quictls: a connection refuses one packet at most (`refused_said`).
 - **Evidence**: `refused_when::lemma_refused_up` (our own server is accepted), `critic::clauses::lemma_second_refused_rejects`, `lemma_over_refused_rejects` (what the clause is there to refuse still is).
+- **Corrected (2026-12-28)**: the clause as widened judged the client's own close too where the datagram was taken up, so a packet refused behind a CONNECTION_CLOSE of the same datagram passed; RFC 9000 §10.2.2 has the endpoint drain at once. `still_up` asks
+  `!closed_by_them` of all the acts before again. The server was right already; to prove it, quic now says that a connection closed for the packet in error had received no CONNECTION_CLOSE (`rfc_conn::conn_closed_why`), quictls keeps it for its log
+  (`qs_link::refused_unclosed`), and `refused_when::lemma_refused_unended` carries it to every life. Rejected by `critic::clauses::lemma_refused_behind_close_rejects`.

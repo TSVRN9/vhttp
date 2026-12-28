@@ -91,6 +91,16 @@ pub proof fn lemma_over_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
     assert(b[k] is Tick && takes_in(b[a.len() as int]));
 }
 
+/// A packet is refused behind one that carried the client's close, be it of the same datagram (RFC 9000 §10.2.2).
+pub proof fn lemma_refused_behind_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        closed_by_them(h, a),
+        x is Refused,
+    ensures
+        !act_ok(h, cfg, l, a, x),
+{
+}
+
 /// A turn begins where no clock was read.
 pub proof fn lemma_tick_no_clock_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires

@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 use crate::came::*;
+use crate::credit::lemma_pkts_norm;
 use crate::exact::*;
 use crate::heard::*;
 use crate::heard_fold::*;
@@ -18,11 +19,11 @@ use crate::woven::*;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_acts::{acts_ok, got_pkts};
+use quictls::api_spec::qs_acts::{acts_ok, got_pkts, lemma_got_push};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_gone::gone_told;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_link::{initials_early, refused_early};
+use quictls::api_spec::qs_link::{initials_early, refused_early, refused_unclosed, unclosed_pkts};
 use quictls::glue::TlsCall;
 
 verus! {
@@ -72,6 +73,66 @@ pub proof fn lemma_told_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<T
     lemma_raw_take(h, l.acts, i);
     quictls::api_spec::qs_early::lemma_bad_live(cfg.chains, l.tp, log, m);
     lemma_in_use(h, cfg, l, l.acts.take(i), log.take(m), l.acts[i]->Refused_p.kind);
+}
+
+/// None of the packets opened before it closed the connection (`refused_unclosed`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_unclosed(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, i: int) -> (m: int)
+    requires
+        told_by(h, cfg.chains, l, log),
+        refused_unclosed(log),
+        0 <= i < l.acts.len(),
+        l.acts[i] is Refused,
+    ensures
+        last_close(frames_in(h, l.acts.take(i))) is None,
+        0 <= m < log.len(),
+        log[m] is Bad,
+{
+    reveal(told_by);
+    reveal(acts_in);
+    let x = raw(h, l.acts);
+    assert(x[i] == raw1(h, l.acts[i]));
+    let m = lemma_twin(x, log, i);
+    lemma_raw_take(h, l.acts, i);
+    let a = l.acts.take(i);
+    lemma_pkts_norm(raw(h, a));
+    lemma_pkts_norm(log.take(m));
+    lemma_got_unclosed(h, a);
+    m
+}
+
+/// The frames of the packets opened, by their entries.
+proof fn lemma_got_unclosed(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        unclosed_pkts(got_pkts(raw(h, a))),
+    ensures
+        last_close(frames_in(h, a)) is None,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        let (x, y) = (raw(h, b), raw(h, a));
+        assert(y =~= x.push(raw1(h, a.last())));
+        lemma_got_push(x, raw1(h, a.last()));
+        assert forall|m: int, v: int| 0 <= m < got_pkts(x).len() && 0 <= v < got_pkts(x)[m].frames.len() implies !(#[trigger] got_pkts(x)[m].frames[v]
+            is ConnectionClose) by {
+            assert(got_pkts(x)[m] == got_pkts(y)[m]);
+        }
+        lemma_got_unclosed(h, b);
+        if let Act::Opened { at, p, .. } = a.last() {
+            let fs = frs(p.kind, p.pn, time_of(h, a), ev_peer(h[at]), p.frames);
+            let g = frames_in(h, b);
+            let k = got_pkts(y).len() - 1;
+            assert(got_pkts(y)[k] == p);
+            assert forall|j: int| g.len() <= j < (g + fs).len() implies !((#[trigger] (g + fs)[j]).f is ConnectionClose) by {
+                assert((g + fs)[j].f == got_pkts(y)[k].frames[j - g.len()]);
+            }
+            crate::close_said::lemma_last_take(g + fs, g.len() as int);
+            assert((g + fs).take(g.len() as int) =~= g);
+        } else {
+            assert(frames_in(h, a) =~= frames_in(h, b));
+        }
+    }
 }
 
 /// Acts that differ in recovery's alone discard the same keys, in lives with the same transport parameters.

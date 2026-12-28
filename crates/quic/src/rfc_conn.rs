@@ -1867,15 +1867,32 @@ pub proof fn lemma_frame_ended_kept(old: SpecConn, new: SpecConn)
     assert(lawful_at(new, Some(j)));
 }
 
-/// `on_datagram`'s clause on why a datagram closed the connection: a frame of the last packet it processed (`frame_ended`), or the
+/// `on_datagram`'s clause on why a datagram closed the connection: a frame of the last packet it processed (`frame_ended`), one that
+/// its code is for, or the
 /// packet in error, which could have been processed after those, an Initial one as `first_fits` has it and after no Handshake one
-/// (`initial_first`).
+/// (`initial_first`), nor after the client's own close (`none_closes`).
 #[verifier::opaque]
 pub open spec fn conn_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>) -> bool {
-    old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() > 0 ==> forall|took: Seq<bool>|
-        #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) ==> frame_ended(new) || ended_by(new, error_code_v(err))
+    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() == 0 ==> none_closes(new.rx_log)
+    &&& old.v_phase_spec() is Open && new.v_phase_spec() is Closing && ps.len() > 0 ==> forall|took: Seq<bool>|
+        #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) ==> frame_ended(new) && crate::conn::closed_by_taken(old, new, ps, took) || ended_by(new, error_code_v(err))
             && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
-            && crate::conn::initial_first(ps, took, (err->0).1)
+            && crate::conn::initial_first(ps, took, (err->0).1) && none_closes(new.rx_log)
+}
+
+/// No packet of the datagram opened: none closed the connection.
+pub proof fn lemma_closed_none(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>)
+    requires
+        conn_lawful(old),
+        old.v_phase_spec() is Open,
+        conn_rx_logged(old, new, path, len, now, ps, err),
+        ps.len() == 0,
+    ensures
+        conn_closed_why(old, new, path, len, now, ps, err),
+{
+    reveal(conn_rx_logged);
+    reveal(conn_closed_why);
+    lemma_open_unclosed(old);
 }
 
 #[verifier::spinoff_prover]
@@ -1897,11 +1914,45 @@ pub proof fn lemma_closed_why(old: SpecConn, new: SpecConn, path: PathId, len: u
         conn_closed_why(old, new, path, len, now, ps, err),
 {
     reveal(conn_closed_why);
-    assert forall|took: Seq<bool>| #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) implies frame_ended(new) || ended_by(
+    assert forall|took: Seq<bool>| #[trigger] conn_took_logged(old, new, path, len, now, ps, err, took) implies frame_ended(new) && crate::conn::closed_by_taken(old, new, ps, took) || ended_by(
         new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
-            && crate::conn::initial_first(ps, took, (err->0).1) by {
+            && crate::conn::initial_first(ps, took, (err->0).1) && none_closes(new.rx_log) by {
         lemma_closed_why_by(old, new, path, len, now, ps, err, took);
     }
+}
+
+/// The frame that ended the connection is one its code is for (`conn::frame_refused`).
+#[verifier::spinoff_prover]
+proof fn lemma_ended_refused(old: SpecConn, new: SpecConn, j: int)
+    requires
+        conn_tied(old),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Closing,
+        new.v_close_spec() is Some,
+        lawful_at(new, Some(j)),
+        new.rx_log.last().sent == old.out_log.len(),
+        new.out_log == old.out_log,
+    ensures
+        crate::conn::packet_refused(old.v_out_log(), new.rx_log.last().p, (new.v_close_spec()->0).1),
+{
+    let (log, x, c) = (old.out_log, new.rx_log.last(), (new.v_close_spec()->0).1);
+    unfold::lemma_unfold_v_out_log(old);
+    assert(log.take(log.len() as int) =~= log);
+    let y = RxFr { k: x.p.kind, dcid: x.p.dcid, f: x.p.frames[j] };
+    let fs = pkt_frames(pkt_cut(x, j + 1));
+    assert(fs.last() == y);
+    let g = rx_of(new.rx_log.drop_last()) + fs.drop_last();
+    assert(frame_may(ends_of(new), g, log, y, c));
+    if let SpecFrame::Ack(a) = y.f {
+        let next = rxq_of(old).next_pn(y.k);
+        assert(pns_built(log_pns(log, y.k), 0, next)) by {
+            reveal(q_tied);
+        }
+        lemma_acks_unsent(log, y.k, a, next);
+        crate::conn::lemma_ack_largest_rfc(log, y.k, a.largest, next);
+    }
+    assert(crate::conn::frame_refused(log, y.k, y.f, c));
+    crate::conn::lemma_packet_refused(log, x.p, j, c);
 }
 
 #[verifier::spinoff_prover]
@@ -1921,8 +1972,8 @@ proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: us
         peer_tp_stands(old, new),
         ps.len() > 0,
     ensures
-        frame_ended(new) || ended_by(new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
-            && crate::conn::initial_first(ps, took, (err->0).1),
+        frame_ended(new) && crate::conn::closed_by_taken(old, new, ps, took) || ended_by(new, error_code_v(err)) && new.v_refused_new(old, ps, took, (err->0).1) && crate::conn::first_fits(old, len, (err->0).1)
+            && crate::conn::initial_first(ps, took, (err->0).1) && none_closes(new.rx_log),
 {
     reveal(conn_took_logged);
     reveal(crate::conn::conn_marked);
@@ -1944,9 +1995,26 @@ proof fn lemma_closed_why_by(old: SpecConn, new: SpecConn, path: PathId, len: us
         let j = lemma_dgram_tied_ended(old, new, path, len, now, ps, err, v0, n, v, a);
         reveal(frame_ended);
         assert(lawful_at(new, Some(j)));
+        assert(new.v_close_spec() is Some) by {
+            reveal(packet_stops);
+        }
+        lemma_ended_refused(old, new, j);
+        assert(took[n] && crate::conn::packet_refused(old.v_out_log(), ps[n], (new.v_close_spec()->0).1));
     } else {
         assert(ps.take(n) =~= ps && took.take(n) =~= took);
         crate::conn::lemma_err_first(v0, path, len, ps[0].dcid, ps, v, took, (err->0).1);
+        let (sent, t0) = (old.out_log.len(), rx_time(old, now));
+        let a = marked_pkts(path, t0, sent, ps, took);
+        lemma_marks_got(v0, path, len, t0, sent, ps[0].dcid, ps, took, v);
+        lemma_lawful_open(old);
+        lemma_got_unclosed(v0, path, len, t0, sent, ps[0].dcid, ps, v, a);
+        assert forall|i: int| 0 <= i < new.rx_log.len() implies !#[trigger] pkt_closes(new.rx_log[i]) by {
+            if i >= old.rx_log.len() {
+                assert(new.rx_log[i] == a[i - old.rx_log.len()]);
+            } else {
+                assert(new.rx_log[i] == old.rx_log[i]);
+            }
+        }
     }
 }
 

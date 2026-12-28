@@ -199,7 +199,7 @@ pub proof fn lemma_open_refused(s: SpecServer, w: World, c: ConnId, i: int)
 /// `still_up` after the acts `a` of `l`, and of any life it grows to, for the packet `x`, whose keys were in use.
 #[verifier::opaque]
 pub open spec fn up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
-    &&& closed_by_us(h, a) is None
+    &&& closed_by_us(h, a) is None && !closed_by_them(h, a)
     &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
     &&& exists|n: int| 0 <= n <= a.len() && no_end(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
     &&& !keys_gone(h, cfg, l, a, x->Refused_p.kind)
@@ -361,6 +361,46 @@ proof fn lemma_refused_keys(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World
     crate::live_rx::lemma_told_refused(h, cfg, m, q.log, i);
 }
 
+/// The client had not ended the connection before a packet refused.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_unended(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, i: int)
+    requires
+        heard_ok(s, w),
+        all_led(s, w),
+        all_drained(s, w),
+        s.cfg == cfg,
+        s.hist.is_prefix_of(h),
+        w.who.contains_key(c),
+        0 <= i < w.ls[w.who[c]].acts.len(),
+        w.ls[w.who[c]].acts[i] is Refused,
+    ensures
+        !closed_by_them(h, w.ls[w.who[c]].acts.take(i)),
+{
+    let (m, q) = (w.ls[w.who[c]], s.slots[c].q);
+    let a = m.acts.take(i);
+    assert(slot_told(s.hist, s.cfg, m, q)) by {
+        reveal(heard_ok);
+    }
+    assert(refused_said(q.h3s.conn, q.log)) by {
+        reveal(all_led);
+    }
+    assert(m.acts.take(m.acts.len() as int) =~= m.acts);
+    lemma_told_idle(s.hist, h, cfg.chains, m, m, q.log);
+    assert(quictls::api_spec::qs_link::refused_unclosed(q.log)) by {
+        reveal(refused_said);
+    }
+    let n = crate::live_rx::lemma_told_unclosed(h, cfg, m, q.log, i);
+    if was_reset(a) {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]) is Reset;
+        assert(m.acts[k] is Reset);
+        assert(mute(q.v_conn_spec())) by {
+            reveal(all_drained);
+        }
+        reveal(refused_said);
+        assert(q.log[n] is Bad);
+    }
+}
+
 /// A packet that the unit refused.
 #[verifier::spinoff_prover]
 proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, i: int)
@@ -371,6 +411,7 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         all_drained(old, w),
         heard_ok(new, w2),
         all_led(new, w2),
+        all_drained(new, w2),
         w2.who.contains_key(c),
         new.cfg == cfg,
         new.hist.is_prefix_of(h),
@@ -425,6 +466,7 @@ proof fn lemma_up_new(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new
         lemma_refused_keys(h, cfg, new, w2, c, i);
         reveal(keys_gone);
     }
+    lemma_refused_unended(h, cfg, new, w2, c, i);
     reveal(up);
 }
 
@@ -461,6 +503,7 @@ proof fn lemma_step_has(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         opens_fine(h, cfg, run[k], led_of(run, units, k).0),
         lives_shut(run[k], led_of(run, units, k).0),
         all_drained(run[k], led_of(run, units, k).0),
+        all_drained(run[k + 1], led_of(run, units, k + 1).0),
         heard_ok(run[k + 1], led_of(run, units, k + 1).0),
         all_led(run[k + 1], led_of(run, units, k + 1).0),
 {
@@ -469,6 +512,7 @@ proof fn lemma_step_has(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_opens_fine(h, cfg, run, units, k);
     lemma_shut_upto(h, cfg, run, units, k);
     lemma_drained_upto(h, cfg, run, units, k);
+    lemma_drained_upto(h, cfg, run, units, k + 1);
     crate::wrote::lemma_led_heard(h, cfg, run, units, k + 1);
     lemma_led_known(h, cfg, run, units, k + 1);
 }
@@ -642,6 +686,9 @@ proof fn lemma_still_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(closed_by_us(h, b) is None) by {
         lemma_strip_shut(h, a);
         lemma_strip_shut(h, b);
+    }
+    if closed_by_them(h, b) {
+        lemma_them_same(h, cfg, m, l, b, a);
     }
     assert forall|i: int| 0 <= i < b.len() implies !((#[trigger] b[i]) is Refused) by {
         if b[i] is Refused {

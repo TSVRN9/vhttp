@@ -951,9 +951,9 @@ pub open spec fn closed_promptly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 /// Nothing had ended the connection when the server took up the datagram of `x`, a packet it refuses after `a`: neither side had closed it,
 /// and nothing received by then had to. (Whether what came in that datagram's earlier packets breaks a rule of HTTP/3's, a server sees when
 /// it has read them: no RFC has it stop between two packets.) Nor has it closed since, or refused a packet: one is enough, for it ends the
-/// connection.
+/// connection. A CONNECTION_CLOSE of the client's in one of those packets ends all: nothing behind it is refused (RFC 9000 §10.2.2).
 pub open spec fn still_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
-    &&& closed_by_us(h, a) is None
+    &&& closed_by_us(h, a) is None && !closed_by_them(h, a)
     &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
     &&& exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
 }
