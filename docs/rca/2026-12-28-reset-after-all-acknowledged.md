@@ -19,5 +19,5 @@ had the rule (`all_through` in `frame_ok`), and its proof found the bug (row mm-
 **Catch.** `hist::frame_written` now refuses a RESET_STREAM of a stream that is over (`told::over_heard`), up to the shell's `hushed::says_new`.
 Tests: `reset_dropped_once_all_acknowledged`, `reset_kept_while_something_is_missing` (crates/quic/tests/send_stream.rs).
 
-**Statement.** `master::frame_ok`, `!all_through` of a RESET_STREAM. It also refuses one sent between an acknowledgment and the time loss recovery
-takes it in, which is lawful for our server: row mm-reset-through asks for a ruling.
+**Statement.** `master::frame_ok`, `!all_through` of a RESET_STREAM, unchanged. It also refuses one polled between the arrival of an
+acknowledgment and the time loss recovery takes it in; that is the server's fault too (row mm-resent-acked), not yet fixed.
