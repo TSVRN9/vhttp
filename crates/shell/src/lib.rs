@@ -9,6 +9,8 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod amps;
+#[cfg(verus_keep_ghost)]
+pub mod amps_low;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
