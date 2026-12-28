@@ -696,6 +696,9 @@ pub open spec fn cids_same(o: SpecConn, n: SpecConn) -> bool {
     &&& log_grown(o.v_out_log(), n.v_out_log())
     &&& crypto_step(o, n)
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
+    // nor which of them are in use, nor whether another draw is due
+    &&& n.cids.local_cids.active_spec() == o.cids.local_cids.active_spec()
+    &&& n.redraw_at == o.redraw_at
     &&& tokens_kept(o, n)
     // The client's tokens the shell's table holds for it: only the CID poll changes them.
     &&& n.cids.tokens_registered == o.cids.tokens_registered

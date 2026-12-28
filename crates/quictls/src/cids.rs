@@ -175,6 +175,7 @@ proof fn lemma_cids_ran_rand(a: SpecConn, b: SpecConn, part: Seq<u8>, r: SpecRan
 proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
     requires
         b.cids == a.cids,
+        b.redraw_at == a.redraw_at,
         b.hs.hs_path == a.hs.hs_path,
         b.hs.hs_dl == a.hs.hs_dl,
         b.hs.local_tp == a.hs.local_tp,

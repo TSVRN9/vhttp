@@ -171,6 +171,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::backlog_step`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -434,6 +435,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::discard_closed`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1039,6 +1041,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
+    &&& new.cids.local_cids.active_spec() == old.cids.local_cids.active_spec()
 }
 
 /// `Connection::poll_transmit`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
