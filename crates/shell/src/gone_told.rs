@@ -1179,7 +1179,7 @@ proof fn lemma_born_own(old: SpecServer, u: Unit, new: SpecServer, w: World, c: 
     let (d0, now0, r0, tp0, ev0) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
-    assert(route_spec(old.route, d) is NewInitial);
+    assert(shell_route(old, d, from) is NewInitial);
     assert(accepted(old, d, from, now, rnd, new));
     assert(new.slots != old.slots);
     crate::h3_told::lemma_moved(old, u, new, w);

@@ -278,7 +278,7 @@ proof fn lemma_taken_for(s: SpecServer, u: Unit, new: SpecServer, p: (int, int),
         crate::h3_told::lemma_moved(s, u, new, w);
         reveal(moved_next);
     }
-    match route_spec(s.route, d) {
+    match shell_route(s, d, from) {
         SpecRoute::Existing(c) if s.slots.contains_key(c) && delivered(s, c, d, from, now, rnd, new) => {
             assert(w.who.dom().contains(c));
             let j = w.who[c];

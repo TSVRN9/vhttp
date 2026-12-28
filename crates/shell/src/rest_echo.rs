@@ -180,7 +180,7 @@ proof fn lemma_echo_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        crate::settled::slot_flushed(run[k], c),
+        crate::settled::slot_counted(run[k], c),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
@@ -199,15 +199,18 @@ proof fn lemma_echo_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
     crate::resting::lemma_queue_empty(h, cfg, run, units, k, c);
     assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
     }
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     crate::rest_held::lemma_done_at(q, run[k], c);
     assert(crate::dropped::slot_sound(q)) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
     }
     assert(q.h3s.conn.v_paths_out()) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
         reveal(crate::settled::owes_none);
         assert(crate::settled::owes_none(q));
     }
@@ -248,7 +251,7 @@ pub proof fn lemma_echo_quiet_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
         server_ok_run(h, cfg, run, units),
         polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
-        crate::settled::slot_flushed(run[k], c),
+        crate::settled::slot_counted(run[k], c),
         units[k] is Observe,
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -278,7 +281,7 @@ proof fn lemma_echo_gone_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         server_ok_run(h, cfg, run, units),
         polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
-        crate::settled::slot_flushed(run[k], c),
+        crate::settled::slot_counted(run[k], c),
         units[k] is Observe,
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -307,7 +310,7 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         server_ok_run(h, cfg, run, units),
         polls_end(run, units, 0, units.len() as int),
         0 <= k < units.len(),
-        crate::settled::slot_flushed(run[k], c),
+        crate::settled::slot_counted(run[k], c),
         units[k] is Observe,
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
@@ -329,7 +332,8 @@ proof fn lemma_echo_owed_not(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     let (r2, u2) = cut(run, units, k);
     crate::resting::lemma_cut_home(h, cfg, run, units, k, c, x);
     assert(crate::dropped::slot_sound(run[k].slots[c].q) && run[k].slots.contains_key(c)) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_counted);
+        reveal(crate::settled::slot_sent);
     }
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     lemma_echo_path(run[k].hist, cfg, ls, r2, u2, k, c, x, n, y);
@@ -380,8 +384,7 @@ proof fn lemma_echo_room(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         reveal(slot_met);
         reveal(crate::home_full::stands_met);
     }
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    crate::home_owed::lemma_tracked(h, cfg, l, a, r, s.addrs, x);
+    crate::home_owed::lemma_tracked_any(h, cfg, ls, run, units, k, c);
 }
 
 /// The queue of the client's one path is empty, where a full datagram may go there.

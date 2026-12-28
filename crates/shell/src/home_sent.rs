@@ -252,7 +252,7 @@ pub proof fn lemma_bytes_kept(
     o: nat,
 )
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         o < high(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
     ensures
         ({
@@ -265,7 +265,7 @@ pub proof fn lemma_bytes_kept(
     let (s, v) = (frames_out(h, a), q.h3s.conn);
     lemma_view_frames(h, cfg, run, units, k, c);
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-    let _ = lemma_clear(cfg, q);
+    lemma_clear_sent(q);
     let i = lemma_high_at(s, id, o);
     assert(bare(s)[i] == s[i].f);
     assert(v.ld.now_state().v.space_gen[2] == 0) by {
@@ -296,7 +296,7 @@ pub open spec fn bytes_quiet(h: Seq<Ev>, a: Seq<Act>) -> bool {
 
 pub proof fn lemma_bytes_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
     ensures
         bytes_quiet(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
@@ -516,6 +516,34 @@ pub proof fn lemma_ends_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     reveal(ends_quiet);
     assert forall|id: u64| #[trigger] end_kept(h, ls[j], whole_of(run, units, k)[j], id) by {
         lemma_end_quiet(h, cfg, ls, run, units, k, c, x, id);
+    }
+}
+
+/// No byte of a stream is owed that was sent once.
+#[verifier::spinoff_prover]
+pub proof fn lemma_byte_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat)
+    requires
+        bytes_quiet(h, a),
+        o < high(frames_out(h, a), id),
+    ensures
+        !owes_stream(h, cfg, a, l, id, o),
+{
+    hide(ctrl_preamble);
+    hide(goaway_frames);
+    hide(owed_reply);
+    hide(response_wire);
+    hide(reset_by);
+    hide(stopped_by);
+    hide(high);
+    hide(frames_out);
+    hide(frames_in);
+    hide(byte_kept);
+    assert(byte_kept(h, a, id, o)) by {
+        reveal(bytes_quiet);
+    }
+    if owes_stream(h, cfg, a, l, id, o) {
+        reveal(owes_stream);
+        reveal(byte_kept);
     }
 }
 

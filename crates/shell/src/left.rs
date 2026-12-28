@@ -18,7 +18,7 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::rfc_conn::marked_pkts;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_acts::got_pkts;
+use quictls::api_spec::qs_acts::{got_places, got_pkts};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_drops::marked;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -31,6 +31,8 @@ pub open spec fn heard_on(h: Seq<Ev>, q: SpecQuicServer, n: SpecQuicServer, a: S
     &&& a.is_prefix_of(b)
     &&& took(h, a, q.h3s.conn.rx_log) && took(h, b, n.h3s.conn.rx_log)
     &&& sent_as(a, q.h3s.conn.out_log) && sent_as(b, q.h3s.conn.out_log)
+    // the logs name the places of the packets opened
+    &&& got_places(raw(h, a)) == got_places(q.log) && got_places(raw(h, b)) == got_places(n.log)
 }
 
 /// The connection's record of the packets it processed when packet `i` of the datagram had its turn.

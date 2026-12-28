@@ -555,6 +555,21 @@ proof fn lemma_limit_in(h: Seq<Ev>, a: Seq<Act>, first: u64, lim: u64)
     }
 }
 
+/// A limit told, past the first, is carried by a packet not lost.
+#[verifier::spinoff_prover]
+proof fn lemma_limit_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
+    requires
+        sent_done(h, cfg, ls, run, units, k, c, x),
+        says_told(run[k].slots[c].q.h3s.conn, g),
+    ensures
+        kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
+{
+    hide(server_ok_run);
+    hide(sent_done);
+    hide(says_told);
+    lemma_told_out(h, cfg, ls, run, units, k, c, x, g);
+}
+
 /// The limit told is one the statement counts.
 #[verifier::spinoff_prover]
 proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, lim: u64)
@@ -565,12 +580,21 @@ proof fn lemma_limit_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         lim <= max_streams(kept_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), true, cfg.params@.initial_max_streams_bidi),
 {
     hide(server_ok_run);
+    hide(sent_all);
+    hide(sent_done);
+    hide(says_told);
     hide(max_streams);
     hide(kept_out);
+    hide(kept_in);
+    hide(whole_of);
+    hide(led_of);
     let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
     let first = cfg.params@.initial_max_streams_bidi;
     if lim > first {
-        lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::MaxStreams { bidi: true, max: lim });
+        assert(sent_done(h, cfg, ls, run, units, k, c, x)) by {
+            reveal(sent_all);
+        }
+        lemma_limit_carried(h, cfg, ls, run, units, k, c, x, RecFrame::MaxStreams { bidi: true, max: lim });
     }
     lemma_limit_in(h, a, first, lim);
 }

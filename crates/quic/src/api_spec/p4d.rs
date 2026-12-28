@@ -123,9 +123,15 @@ pub open spec fn rx_after(rx: Seq<(u64, nat)>, i: nat) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
 //# An endpoint MUST retain old keys until it has successfully
 //# unprotected a packet sent using the new keys.
+/// Some packet of phase `i` was opened.
+pub open spec fn phase_opened(rx: Seq<(u64, nat)>, i: nat) -> bool {
+    exists|j: int| 0 <= j < rx.len() && (#[trigger] rx[j]).1 == i
+}
+
 /// The packets opened (`rx`) and protected (`tx`) up to phase `gen`, its Key Phase bit `phase` and its lowest number received
 /// `first_rx`; `prev`: the receive keys of the phase before are held; `t`: `top`, `top_prev` and `top_older`. Receive keys are gone only once a packet of a newer
-/// phase was opened (§6.1), and a packet is protected with the keys of the newest phase so far (§6.4).
+/// phase was opened (§6.1), and a packet is protected with the keys of the newest phase so far (§6.4). The phases move on one at a
+/// time, only from one a packet of which was opened, but from the first.
 #[verifier::opaque]
 pub open spec fn kp_history(phase: bool, gen: nat, prev: bool, first_rx: Option<u64>, t: (u64, u64, u64), rx: Seq<(u64, nat)>,
     tx: Seq<(u64, nat)>) -> bool {
@@ -139,6 +145,7 @@ pub open spec fn kp_history(phase: bool, gen: nat, prev: bool, first_rx: Option<
         <= rx[i].0))
     &&& first_rx is Some ==> exists|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 == gen
     &&& forall|i: nat| i <= gen && !#[trigger] rx_held(gen, prev, i) ==> rx_after(rx, i)
+    &&& forall|i: nat| 1 <= i < gen ==> #[trigger] phase_opened(rx, i)
     &&& forall|i: int| 0 <= i < tx.len() ==> (#[trigger] tx[i]).1 <= gen
     &&& forall|i: int, j: int| 0 <= i < j < tx.len() ==> (#[trigger] tx[i]).1 <= (#[trigger] tx[j]).1
 }
