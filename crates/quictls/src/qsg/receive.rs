@@ -155,6 +155,7 @@ pub open spec fn rx_half(v0: SpecQuicServer, s1: SpecQuicServer, s2: SpecQuicSer
     &&& s1.sec == sec_after(v0.kp, s1.kp, v0.sec)
     &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..v0 })
     &&& rx_logged(v0, s1, d)
+    &&& crate::api_spec::qs_drops::rx_placed(v0, s1, d, path, now, r.conn)
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
     &&& qs_kp_glue(s1, s2)
@@ -169,6 +170,7 @@ pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuic
     &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
     &&& rx_logged(s2, s2b, d)
+    &&& only_app(s2.log, s2b.log)
     &&& qs_kp_glue(s2b, v)
     &&& crate::api_spec::tls_broke::tls_told(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -1059,6 +1061,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             rx_logged(old(self).view(), final(self).view(), d@),
+            crate::api_spec::qs_drops::rx_placed(old(self).view(), final(self).view(), d@, path, now, r.conn@),
             h3s_step_receive_kp(old(self).view().h3s, old(self).view().keys, old(self).view().kp, old(self).view().failed_lh,
                 qs_nn(old(self).view()), d@, path, now, r.conn@, final(self).view().h3s, final(self).view().kp,
                 final(self).view().failed_lh),

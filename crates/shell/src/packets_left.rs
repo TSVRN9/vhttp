@@ -105,11 +105,11 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 // The corners
 // =====================================================================================================================
 
-/// The packet was turned away at its turn, `n` acts into the datagram's turn `b`, for an ID or keys out of use, or a full record, and by the offsets in the
-/// acts it was not its turn, which the master asks for.
-pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, at: int, off: nat, p: SpecPlain) -> bool {
+/// The packet was turned away at its turn, `n` acts into the datagram's turn `b`, for an ID or keys out of use (one in error, `bad`: it is judged after all
+/// others, so later ones may be opened), or a full record, and by the offsets in the acts it was not its turn, which the master asks for.
+pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     let c = b.take(n);
-    ||| astray(h, cfg, l, c, p) && !opened_before(c, at, off)
+    ||| bad && astray(h, cfg, l, c, p) && !opened_before(c, at, off)
     ||| full_record(h, c, p.kind, p.pn) && !in_order_at(b, n, at, off)
 }
 
@@ -132,7 +132,7 @@ pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: n
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     ||| left_behind(h, cfg, l, at, g, p.kind, m)
     ||| bad && before_error(h, cfg, l, a, d, off)
-    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
+    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad)
 }
 
 /// The corners of a packet for life `l`, by its acts without loss recovery's: `corner_at`.
@@ -496,7 +496,8 @@ proof fn lemma_turned(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<Act>
         a.len() <= k <= b.len(),
         strip(b.take(k)) == strip(c.take(n)),
         turned_away(h, cfg, l, c.take(n), ev_peer(h[at]), p),
-        !turned_oddly(h, cfg, l, c, n, at, off, p),
+        !turned_oddly(h, cfg, l, c, n, at, off, p, bad),
+        !bad ==> opened_before(c.take(n), at, off),
     ensures
         seen_to(h, cfg, z, a, b, at, off, p, bad),
 {
@@ -891,6 +892,31 @@ proof fn lemma_not_odd(h: Seq<Ev>, l: Life, z: Life, a: Seq<Act>, at: int, p: Sp
     }
 }
 
+/// What the life had opened when a packet's turn came lies in front of it: of earlier events, or at a place before it.
+proof fn lemma_opened_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, m: int, e: int, n: int)
+    requires
+        brought(h, l, at, m, e),
+        m <= n <= e <= in_turn(h, l, at).len(),
+        in_turn(h, l, at) == l.acts.take(in_turn(h, l, at).len() as int),
+        off < ev_data(h[at]).len(),
+        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), off, p, n),
+    ensures
+        opened_before(in_turn(h, l, at).take(n), at, off),
+{
+    let (c, b) = (in_turn(h, l, at).take(n), l.acts.take(e));
+    reveal(crate::whys::came_to);
+    assert forall|i: int| 0 <= i < c.len() implies ((#[trigger] c[i]) matches Act::Opened { at: k, off: o, .. } ==> k < at || k == at && o < off) by {
+        assert(c[i] == l.acts[i] && b[i] == l.acts[i]);
+        assert(placed_by(l.acts[i], at + 1));
+        if i < m {
+            assert(placed_by(l.acts[i], at));
+        }
+        if c[i] is Opened {
+            assert(takes(c[i], c[i]->Opened_at));
+        }
+    }
+}
+
 /// Turned away, no matter of what the turn's acts are called.
 #[verifier::spinoff_prover]
 proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, p: SpecPlain, bad: bool, m: int, e: int, n: int)
@@ -906,7 +932,8 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
             &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
         }),
         turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n),
-        !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
+        !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
+        !bad ==> off < ev_data(h[at]).len(),
     ensures
         seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
 {
@@ -918,6 +945,9 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
     assert(l.acts.take(e).take(n) =~= c.take(n));
     assert(c.take(u.len() as int) =~= u && b.take(a.len() as int) =~= a);
     assert(b[a.len() - 1] == a.last());
+    if !bad {
+        lemma_opened_first(h, cfg, l, at, off, p, m, e, n);
+    }
     let k = lemma_cut_past(c, b, u.len() as int, a.len() as int, n);
     lemma_turned(h, cfg, l, z, c, b, a, n, k, at, off, p, bad);
 }
@@ -1189,7 +1219,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
             ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n)
         }),
         forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
-            ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
+            ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad),
 {
     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
@@ -1197,7 +1227,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         reveal(corner_at);
     }
     assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
-        h, cfg, l, in_turn(h, l, at), n, at, off, p) by {
+        h, cfg, l, in_turn(h, l, at), n, at, off, p, bad) by {
         reveal(corner_at);
     }
     assert(packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad));
@@ -1210,7 +1240,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 /// What `heard_out` says of the acts `m` to `e` of the datagram's turn.
 #[verifier::opaque]
 spec fn came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int) -> bool {
-    brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+    brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 #[verifier::spinoff_prover]
@@ -1226,7 +1256,7 @@ proof fn lemma_came_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, x: Seq<u8
     reveal(heard_out);
     reveal(came_out);
     choose|m: int, e: int| #[trigger]
-        brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
+        brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))
 }
 
 /// Each life of the list heard the datagram out.
@@ -1296,7 +1326,7 @@ proof fn lemma_heard_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
     lemma_blind_ends(h, l, z);
     lemma_was_named(h, cfg, l, z, at, p);
     let (m, e) = lemma_came_out(h, cfg, l, at, p.dcid);
-    assert(brought(h, l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))) by {
+    assert(brought(h, l, at, m, e) && crate::later::opens_after_clock(l, at, e) && crate::later::opens_here_alone(l, at, m, e) && (was_over(h, cfg, l, m, at) || !takes_from(h, l.acts.take(m), ev_peer(h[at])) || each_answered(h, cfg, l, at, m, e))) by {
         reveal(came_out);
     }
     if !(p.kind is OneRtt) {

@@ -231,6 +231,10 @@ pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
 pub mod rest_credit;
 #[cfg(verus_keep_ghost)]
+pub mod still;
+#[cfg(verus_keep_ghost)]
+pub mod shut_silent;
+#[cfg(verus_keep_ghost)]
 pub mod uses_rest;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
@@ -326,6 +330,7 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

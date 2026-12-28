@@ -292,6 +292,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
         led_ok(run, units, r),
         ids_own(v),
         crate::flushed::flushed(run, units, run.len() - 1),
+        crate::fair::one_opener_a_turn(units),
     ensures
         accounted_by(v.hist, v.cfg, Story { run, units, ls: r.0.ls }),
         accounted(v.hist, v.cfg),
