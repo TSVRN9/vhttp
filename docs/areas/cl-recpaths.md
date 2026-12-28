@@ -62,7 +62,9 @@ Proved, at every view of an open slot, however often the client moved (`paths_rt
 - recovery keeps a round trip and a controller for every path of the slot's table (`quic::api_spec::ld_begun`,
   `quictls::qsg::paths::lemma_begun_receive`, `paths_load::lemma_begun_upto`);
 - each such path's bytes in flight are what the acts have to its address (`paths_load`, over `ld_aloft::lemma_load_on`);
-- an address with no path has `rtt_init()` and nothing in flight.
+- an address with no path has `rtt_init()`, the initial window and nothing in flight;
+- no two paths of the table are to one address (`slot_paths::addrs_apart`).
+Premise: `home_lasting::all_lasting` of the life's acts (step 6), for the window of an address with no path.
 No premise about abandoned challenges is needed for these. The induction over views does not use the weave, so a change
 to `woven::whole_one` for units that close a connection does not touch it.
 
