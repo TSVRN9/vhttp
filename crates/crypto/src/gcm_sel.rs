@@ -7,6 +7,8 @@ use crate::bytes::*;
 use crate::gcm::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 verus! {
 
@@ -122,19 +124,25 @@ fn sel_block(m: &[u8; 4], Ghost(d): Ghost<u8>, t0: &[u8; 16], t1: &[u8; 16], t2:
 
 /// `w[lo + 1 + d .. end]`, then `d` zero bytes: a buffer of the public length `end - lo - 1`.
 #[ct::secret(w, m)] #[ct::public(lo, end)]
-fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize) -> (x: (Vec<u8>, Ghost<nat>))
+fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize, Tracked(rm): Tracked<&mut Room>) -> (x: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= end - lo - 1,
         d < 4,
         masks_ok(m@, d),
         lo + 4 <= end <= w@.len(),
     ensures
+        final(rm).bytes() == old(rm).bytes() - (end - lo - 1),
         x.0@ == w@.subrange(lo + 1 + d, end as int) + zeros(d as nat),
-        // the allocation and one iteration per byte
-        x.1@ == end - lo,
+        // the allocation, its fill and one iteration per byte
+        x.1@ == 2 * (end - lo) - 1,
 {
     let n = end - lo - 1;
     let ghost mut work: nat = 1;
-    let mut x: Vec<u8> = Vec::with_capacity(n);
+    // the allocation and its zero fill
+    let mut x: Vec<u8> = zeros_in(n, Tracked(rm));
+    proof {
+        work = work + n as nat;
+    }
     let mut i: usize = 0;
     while i < n
         invariant
@@ -143,8 +151,8 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize) 
             lo + 4 <= end <= w@.len(),
             n == end - lo - 1,
             i <= n,
-            x@.len() == i,
-            work == 1 + i,
+            x@.len() == n,
+            work == 1 + n + i,
             forall|k: int| 0 <= k < i ==> #[trigger] x@[k] == if k + d < n { w@[lo + 1 + d + k] } else { 0u8 },
         decreases n - i,
     {
@@ -153,7 +161,7 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize) 
         let a2 = if i < n - 2 { w[lo + 3 + i] } else { 0u8 };
         let a3 = if i < n - 3 { w[lo + 4 + i] } else { 0u8 };
         let b = sel4(m, Ghost(d), a0, a1, a2, a3);
-        x.push(b);
+        x.set(i, b);
         i += 1;
         proof {
             work = work + 1;
@@ -165,19 +173,25 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize) 
 
 /// `y`'s first `y.len() - d` bytes, then `d` zero bytes.
 #[ct::secret(y, m)]
-fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>) -> (x: (Vec<u8>, Ghost<nat>))
+fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, Tracked(rm): Tracked<&mut Room>) -> (x: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= y@.len(),
         d < 4,
         masks_ok(m@, d),
         3 <= y@.len(),
     ensures
+        final(rm).bytes() == old(rm).bytes() - y@.len(),
         x.0@ == y@.take(y@.len() - d) + zeros(d as nat),
-        // the allocation and one iteration per byte
-        x.1@ == y@.len() + 1,
+        // the allocation, its fill and one iteration per byte
+        x.1@ == 2 * y@.len() + 1,
 {
     let n = y.len();
     let ghost mut work: nat = 1;
-    let mut x: Vec<u8> = Vec::with_capacity(n);
+    // the allocation and its zero fill
+    let mut x: Vec<u8> = zeros_in(n, Tracked(rm));
+    proof {
+        work = work + n as nat;
+    }
     let mut i: usize = 0;
     while i < n
         invariant
@@ -186,8 +200,8 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>) -> (x: (Vec<u8>, Ghost<n
             3 <= y@.len(),
             n == y@.len(),
             i <= n,
-            x@.len() == i,
-            work == 1 + i,
+            x@.len() == n,
+            work == 1 + n + i,
             forall|k: int| 0 <= k < i ==> #[trigger] x@[k] == if k + d < n { y@[k] } else { 0u8 },
         decreases n - i,
     {
@@ -197,7 +211,7 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>) -> (x: (Vec<u8>, Ghost<n
         let a2 = if i < n - 2 { v } else { 0u8 };
         let a3 = if i < n - 3 { v } else { 0u8 };
         let b = sel4(m, Ghost(d), a0, a1, a2, a3);
-        x.push(b);
+        x.set(i, b);
         i += 1;
         proof {
             work = work + 1;
@@ -214,7 +228,7 @@ proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, w0:
         0 <= lo,
         lo + 4 <= e,
         wr <= c_expand(),
-        wx == e - lo,
+        wx == 2 * (e - lo) - 1,
         wg <= c_gctr_w(n),
         w0 <= c_tag_w((lo + 1) + n),
         w1 <= c_tag_w((lo + 2) + (n - 1)),
@@ -222,7 +236,7 @@ proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, w0:
         w3 <= c_tag_w((lo + 4) + (n - 3)),
         ws == 16,
     ensures
-        wr + wx + (n + 1) + wg + w0 + w1 + w2 + w3 + ws + 1 + e + 16 <= 1300 * e + 200000,
+        wr + wx + (n + 1) + wg + w0 + w1 + w2 + w3 + ws + 1 + 2 * (e + 16) <= 1300 * e + 200000,
 {
     reveal(c_gctr_w);
     reveal(c_tag_w);
@@ -255,9 +269,9 @@ proof fn lemma_open_work(l: int, lo: int, n: int, wt: nat, wx: nat, wg: nat, wk:
         0 <= lo,
         lo + 20 <= l,
         wt <= 1300 * l + 200000 - (1232 * l + 18413),
-        wx == l - 16 - lo,
+        wx == 2 * (l - 16 - lo) - 1,
         wg <= c_gctr_w(n),
-        wk == n + 1,
+        wk == 2 * n + 1,
     ensures
         wt + wx + (n + 1) + wg + wk <= 1300 * l + 200000,
 {
@@ -331,14 +345,16 @@ proof fn lemma_seal_bytes(out: Seq<u8>, w: Seq<u8>, ys: Seq<u8>, t: Seq<u8>, n: 
 /// over the one GCTR output, and the one for `d` is selected.
 #[verifier::spinoff_prover]
 #[ct::secret(key, nonce, w, d)] #[ct::public(lo)]
-pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 3 * w@.len() + 16,
         key@.len() == 16,
         nonce@.len() == 12,
         d < 4,
         lo + 4 <= w@.len() <= GCM_MAX_PT_LEN,
         w@.len() + 16 <= usize::MAX,  // the output's length; implied by GCM_MAX_PT_LEN on 64-bit targets
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (3 * w@.len() + 16),
         r.0@ == w@.take(lo + 1 + d) + spec_gcm_seal(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)),
         r.0@.len() == w@.len() + 16,
         // the key schedule, one GCTR pass, four tags over at most |w| bytes each, the selections and copies
@@ -356,8 +372,8 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     let e = w.len();
     let n = e - lo - 1;
     // the plaintext w[s..], then d zeros; its GCTR from inc32(J0) = nonce || [2]_32 (SP 800-38D §7.1 step 3)
-    let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e);
-    let mut y: Vec<u8> = vec![0u8; n];
+    let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e, Tracked(rm));
+    let mut y: Vec<u8> = zeros_in(n, Tracked(rm));
     let ghost y0 = y@;
     let Ghost(wg) = gctr_write(&rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
     let ghost pt = w@.skip(s as int);
@@ -385,7 +401,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), c));
     }
     // w[..s], then C, then T
-    let mut out: Vec<u8> = Vec::with_capacity(e + 16);
+    let mut out: Vec<u8> = zeros_in(e + 16, Tracked(rm));
     let mut i: usize = 0;
     while i < e
         invariant
@@ -396,7 +412,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
             s == lo + 1 + d,
             ys@.len() == n,
             i <= e,
-            out@.len() == i,
+            out@.len() == e + 16,
             forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
         decreases e - i,
     {
@@ -405,25 +421,25 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         let a2 = if i < lo + 3 { w[i] } else { ys[i - (lo + 3)] };
         let a3 = if i < lo + 4 { w[i] } else { ys[i - (lo + 4)] };
         let b = sel4(&m, Ghost(d), a0, a1, a2, a3);
-        out.push(b);
+        out.set(i, b);
         i += 1;
     }
     let mut j: usize = 0;
     while j < 16
         invariant
             e + 16 <= usize::MAX,
-            out@.len() == e + j,
+            out@.len() == e + 16,
             j <= 16,
             forall|k: int| 0 <= k < e ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
             forall|k: int| 0 <= k < j ==> #[trigger] out@[e + k] == t@[k],
         decreases 16 - j,
     {
-        out.push(t[j]);
+        out.set(e + j, t[j]);
         j += 1;
     }
     proof {
-        // one unit per iteration of the two loops above: e, then 16
-        work = (work + e + 16) as nat;
+        // out's fill, then one unit per iteration of the two loops above: e, then 16
+        work = (work + 2 * (e + 16)) as nat;
         lemma_seal_bytes(out@, w@, ys@, t@, pt.len(), s as int);
     }
     (out, Ghost(work))
@@ -508,13 +524,15 @@ proof fn lemma_sel_verdict(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
 /// one for `d` is compared (`tag_ne`); only then is the one ciphertext, selected at public bounds, decrypted.
 #[verifier::spinoff_prover]
 #[ct::secret(key, nonce, w, d)] #[ct::public(lo)]
-pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 3 * w@.len(),
         key@.len() == 16,
         nonce@.len() == 12,
         d < 4,
         lo + 20 <= w@.len() <= GCM_MAX_PT_LEN,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (3 * w@.len()),
         // the key schedule, four tags over at most |w| bytes each, the compare, then the shift, GCTR and selection
         r.1@ <= 1300 * w@.len() + 200000,
         r.0.deep_view() == match spec_gcm_open(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)) {
@@ -528,14 +546,15 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     hide(gcm_tag);
     hide(gctr);
     let (mut rk, Ghost(wr)) = expand_key(key);
-    open_sel_in(&mut rk, Ghost(key), nonce, w, lo, d, Ghost(wr))
+    open_sel_in(&mut rk, Ghost(key), nonce, w, lo, d, Ghost(wr), Tracked(rm))
 }
 
 // `aes128_gcm_open_sel` once the key schedule is made: whatever the tag says, the schedule is zeroed (tr-43).
 #[verifier::spinoff_prover]
 #[ct::secret(rk, nonce, w, d)] #[ct::public(lo)]
-fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[u8], lo: usize, d: u8, Ghost(wr): Ghost<nat>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[u8], lo: usize, d: u8, Ghost(wr): Ghost<nat>, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 3 * w@.len(),
         key@.len() == 16,
         rk_ok(old(rk)@, key@),
         nonce@.len() == 12,
@@ -543,6 +562,7 @@ fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[
         lo + 20 <= w@.len() <= GCM_MAX_PT_LEN,
         wr <= c_expand(),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (3 * w@.len()),
         final(rk)@ == zeroed(176),
         r.1@ <= 1300 * w@.len() + 200000,
         r.0.deep_view() == match spec_gcm_open(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d)) {
@@ -586,8 +606,8 @@ fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[
         return (None, Ghost(wt));
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched
-    let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e);
-    let mut y: Vec<u8> = vec![0u8; n];
+    let (x, Ghost(wx)) = shift_sel(w, &m, Ghost(d), lo, e, Tracked(rm));
+    let mut y: Vec<u8> = zeros_in(n, Tracked(rm));
     let ghost y0 = y@;
     let Ghost(wg) = gctr_write(rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
     wipe176(rk);
@@ -595,7 +615,7 @@ fn open_sel_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], w: &[
     proof {
         lemma_gctr_padded(key@, nonce@, c, d as nat, y0, y@);
     }
-    let (p, Ghost(wk)) = keep_sel(y.as_slice(), &m, Ghost(d));
+    let (p, Ghost(wk)) = keep_sel(y.as_slice(), &m, Ghost(d), Tracked(rm));
     proof {
         assert(y@.take(y@.len() - d) == gctr(key@, icb, c));
         lemma_open_work(w@.len() as int, lo as int, n as int, wt, wx, wg, wk);

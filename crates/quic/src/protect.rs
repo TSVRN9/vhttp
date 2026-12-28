@@ -18,6 +18,7 @@ use crypto::gcm::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
 use vstd::slice::slice_subrange;
 #[allow(unused_imports)]
 use wire::varint::*;
@@ -419,24 +420,28 @@ fn header_prefix(p: &OutPacket, pt_len: usize) -> (r: Vec<u8>)
 /// Appends `rfc_protect(p, k)`: the frames serialized, the header prefix (`header_prefix`), then the CT root
 /// `pkt_ct::seal_ct` builds the packet number field and the padding, seals and applies header protection. Only the
 /// packet's total length, its header and its frames' length shape the work outside the root.
-pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
+pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>, Tracked(rm): Tracked<&mut Room>)
     requires
+        old(rm).bytes() >= 4 * out_packet_len(p@),
         protect_ok(p@),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * out_packet_len(p@)),
         final(out)@ == old(out)@ + rfc_protect(p@, k@),
         rfc_protect(p@, k@).len() == out_packet_len(p@),
 {
-    let (r, _) = protect_bytes(p, k);
+    let (r, _) = protect_bytes(p, k, Tracked(rm));
     out.extend_from_slice(r.as_slice());
 }
 
 /// `rfc_protect(p, k)` as a fresh buffer, with the CT root's work. The frames' and the header prefix's serializers
 /// are cat-C15-9b4's sites (AEAD-R3).
 #[verifier::spinoff_prover]
-pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys) -> (r: (Vec<u8>, Ghost<nat>))
+pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 4 * out_packet_len(p@),
         protect_ok(p@),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * out_packet_len(p@)),
         r.0@ == rfc_protect(p@, k@),
         rfc_protect(p@, k@).len() == out_packet_len(p@),
         out_packet_len(p@) >= 1,
@@ -465,7 +470,7 @@ pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys) -> (r: (Vec<u8>, Ghos
             lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
         }
     }
-    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t, Tracked(rm));
     proof {
         let n = pv.pn_len as nat;
         assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
@@ -548,10 +553,12 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
 /// Appends `rfc_protect_datagram(d, keys)`: the packets in order, each with its space's `tx`
 /// keys, skipping unkeyed ones unless that would leave an ack-eliciting Initial short of 1200
 /// bytes, in which case nothing is written.
-pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
+pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(rm): Tracked<&mut Room>)
     requires
+        old(rm).bytes() >= 4 * out_datagram_len(d@),
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * out_datagram_len(d@)),
         final(out)@ == old(out)@ + rfc_protect_datagram(d@, keys.deep_view()),
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
         all_keyed(d@.packets, keys.deep_view()) ==> final(out)@.len() == old(out)@.len()
@@ -573,16 +580,35 @@ pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut 
         assert(out@ =~= start + rfc_protect_datagram(d@, kd));
         return ;
     }
-    protect_kept(d, keys, out);
+    protect_kept(d, keys, out, Tracked(rm));
+}
+
+/// A prefix of the packets is no longer than them all.
+proof fn lemma_packets_len_take(ps: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i <= ps.len(),
+    ensures
+        packets_len(ps.take(i)) <= packets_len(ps),
+    decreases ps.len(),
+{
+    hide(out_packet_len);
+    if i < ps.len() {
+        lemma_packets_len_take(ps.drop_last(), i);
+        assert(ps.drop_last().take(i) =~= ps.take(i));
+    } else {
+        assert(ps.take(i) =~= ps);
+    }
 }
 
 /// Pass 2 of `protect_datagram`: each keyed packet, protected with its space's `tx` keys, in
 /// order.
 #[verifier::spinoff_prover]
-fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
+fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>, Tracked(rm): Tracked<&mut Room>)
     requires
+        old(rm).bytes() >= 4 * out_datagram_len(d@),
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * out_datagram_len(d@)),
         final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
 {
     hide(rfc_protect);
@@ -599,6 +625,8 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
             kd == keys.deep_view(),
             forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
             out@ == start + protect_keyed(ps.take(i as int), kd),
+            rm.bytes() >= old(rm).bytes() - 4 * packets_len(ps.take(i as int)),
+            old(rm).bytes() >= 4 * packets_len(ps),
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -607,10 +635,14 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
         assert(kd[si as int] == keys@[si as int].deep_view());
         assert(ps.take(i + 1).drop_last() =~= ps.take(i as int));
         assert(ps.take(i + 1).last() == ps[i as int]);
+        proof {
+            lemma_packets_len_take(ps, i as int + 1);
+        }
+        assert(packets_len(ps.take(i + 1)) == packets_len(ps.take(i as int)) + out_packet_len(ps[i as int]));
         match &keys[si] {
             Some(kp) => {
                 assert(protect_ok(ps[i as int]));
-                protect(p, &kp.tx, out);
+                protect(p, &kp.tx, out, Tracked(rm));
             },
             None => {},
         }
@@ -1658,10 +1690,11 @@ pub(crate) fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, l
 {
     hide(rfc_open);
     hide(rfc_open_ct);
+    let tracked mut rm;
     proof {
-        bud.ask(m_open_ct(pkt@.len()));
+        rm = bud.room(m_open_ct(pkt@.len()));
     }
-    let (opened, w) = open_ct(pkt, o, k, largest);
+    let (opened, w) = open_ct(pkt, o, k, largest, Tracked(&mut rm));
     match opened {
         // A packet that fails AEAD is discarded (RFC 9001 §5.5).
         None => {

@@ -186,7 +186,7 @@ fn aes128_encrypt_block_key() {
 fn ghash_h() {
     let (nonce, aad) = ([0u8; 12], [0x11u8; 16384]);
     check("GHASH via aes128_gcm_seal (key, so H)", 1_000_000, KEY, |r| r.bytes(), |k| {
-        black_box(aes128_gcm_seal(k, &nonce, &aad, &[]));
+        black_box(aes128_gcm_seal(k, &nonce, &aad, &[], vstd::prelude::Tracked::assume_new()));
     });
 }
 
@@ -196,22 +196,22 @@ fn ghash_h() {
 #[ignore]
 fn gcm_open_tag_compare() {
     let nonce = [0u8; 12];
-    let good = aes128_gcm_seal(&KEY, &nonce, &[], &[0u8; 16]);
+    let good = aes128_gcm_seal(&KEY, &nonce, &[], &[0u8; 16], vstd::prelude::Tracked::assume_new());
     let wrong = |pos: usize, x: u8| {
         let mut c = good.clone();
         c[16 + pos] ^= x;
         c
     };
-    assert!(aes128_gcm_open(&KEY, &nonce, &[], &good).is_some() && aes128_gcm_open(&KEY, &nonce, &[], &wrong(15, 1)).is_none());
+    assert!(aes128_gcm_open(&KEY, &nonce, &[], &good, vstd::prelude::Tracked::assume_new()).is_some() && aes128_gcm_open(&KEY, &nonce, &[], &wrong(15, 1), vstd::prelude::Tracked::assume_new()).is_none());
     let gen = |r: &mut Rng| wrong(r.next() as usize % 16, (r.next() % 255 + 1) as u8);
     check("aes128_gcm_open tag compare (wrong byte position)", 1_000_000, wrong(15, 1), gen, |c| {
-        black_box(aes128_gcm_open(&KEY, &nonce, &[], c));
+        black_box(aes128_gcm_open(&KEY, &nonce, &[], c, vstd::prelude::Tracked::assume_new()));
     });
     // Power probe, no verdict: the same calls plus a planted early-exit compare of the tag.
     let tag = |c: &Vec<u8>| -> [u8; 16] { c[16..].try_into().unwrap() };
     let good_tag = tag(&good);
     dudect("aes128_gcm_open + planted early-exit tag compare", 1_000_000, wrong(15, 1), gen, |c| {
-        black_box(aes128_gcm_open(&KEY, &nonce, &[], c));
+        black_box(aes128_gcm_open(&KEY, &nonce, &[], c, vstd::prelude::Tracked::assume_new()));
         black_box(leaky_eq(&tag(c), &good_tag));
     });
 }

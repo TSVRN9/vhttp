@@ -60,7 +60,7 @@ fn a2_a3_under_derived_keys() {
         spin: false,
     };
     let mut out = Vec::new();
-    protect(&a2, &k.rx, &mut out);
+    protect(&a2, &k.rx, &mut out, vstd::prelude::Tracked::assume_new());
     assert_eq!(out, A2);
     let ack = AckFrame { largest: 0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None };
     let a3 = OutPacket {
@@ -74,7 +74,7 @@ fn a2_a3_under_derived_keys() {
         spin: false,
     };
     let mut out = Vec::new();
-    protect(&a3, &k.tx, &mut out);
+    protect(&a3, &k.tx, &mut out, vstd::prelude::Tracked::assume_new());
     assert_eq!(out, A3);
 }
 

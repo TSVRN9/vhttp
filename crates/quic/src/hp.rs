@@ -11,6 +11,8 @@
 //! payload length, which is the packet length minus the packet number length.
 use crypto::aes::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::to_vec_in;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
 #[allow(unused_imports)]
@@ -331,11 +333,13 @@ pub fn apply_hp(buf: &mut Vec<u8>, start: usize, pn_offset: usize, hp: &[u8; 16]
 
 /// Figure 6 for removal, on a copy of the packet.
 #[ct::secret(hp)] #[ct::public(pkt, pn_offset)]
-pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, Ghost<nat>))
+pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], Tracked(rm): Tracked<&mut Room>) -> (u: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= pkt@.len(),
         pn_offset >= 1,
         pn_offset + 20 <= pkt@.len(),
     ensures
+        final(rm).bytes() == old(rm).bytes() - pkt@.len(),
         // the mask and the copy of the packet (n + 1, AEAD-R2)
         u.1@ <= 865 + pkt@.len() + 1,
         u.0@ == rfc_hp_remove(
@@ -352,7 +356,7 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16]) -> (u: (Vec<u8>, G
     proof {
         bv_pn_len(b0);
     }
-    let mut u = slice_to_vec(pkt);
+    let mut u = to_vec_in(pkt, Tracked(rm));
     xor_header(&mut u, 0, pn_offset, &m, b0, b0 & 3);
     let ghost n = (b0 & 3u8) as nat + 1;
     assert(pkt@.skip(0) =~= pkt@);

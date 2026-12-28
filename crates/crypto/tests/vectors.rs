@@ -162,7 +162,7 @@ fn cavp_gcm_encrypt() {
     let mut n = 0;
     for r in rsp_records(&data("nist/gcmEncryptExtIV128.rsp")).iter().filter(|r| gcm_filter(r)) {
         let want = cat(&[&hex(&r["CT"]), &hex(&r["Tag"])]);
-        let got = aes128_gcm_seal(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &hex(&r["PT"]));
+        let got = aes128_gcm_seal(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &hex(&r["PT"]), vstd::prelude::Tracked::assume_new());
         assert_eq!(got, want, "Count {}", r["Count"]);
         n += 1;
     }
@@ -174,7 +174,7 @@ fn cavp_gcm_decrypt() {
     let (mut n, mut fail) = (0, 0);
     for r in rsp_records(&data("nist/gcmDecrypt128.rsp")).iter().filter(|r| gcm_filter(r)) {
         let ct = cat(&[&hex(&r["CT"]), &hex(&r["Tag"])]);
-        let got = aes128_gcm_open(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &ct);
+        let got = aes128_gcm_open(&hex(&r["Key"]), &hex(&r["IV"]), &hex(&r["AAD"]), &ct, vstd::prelude::Tracked::assume_new());
         if r.contains_key("FAIL") {
             assert_eq!(got, None, "Count {}", r["Count"]);
             fail += 1;
@@ -199,12 +199,12 @@ fn wycheproof_gcm() {
         match t.get("result").str() {
             "valid" => {
                 let pt = hex(t.get("msg").str());
-                assert_eq!(aes128_gcm_seal(&key, &iv, &aad, &pt), ct, "tcId {id}");
-                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct), Some(pt), "tcId {id}");
+                assert_eq!(aes128_gcm_seal(&key, &iv, &aad, &pt, vstd::prelude::Tracked::assume_new()), ct, "tcId {id}");
+                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct, vstd::prelude::Tracked::assume_new()), Some(pt), "tcId {id}");
                 v += 1;
             }
             "invalid" => {
-                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct), None, "tcId {id}");
+                assert_eq!(aes128_gcm_open(&key, &iv, &aad, &ct, vstd::prelude::Tracked::assume_new()), None, "tcId {id}");
                 i += 1;
             }
             r => panic!("result {r}"),

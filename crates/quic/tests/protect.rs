@@ -39,7 +39,7 @@ fn short_packet(spin: bool) -> OutPacket {
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
     let mut v = Vec::new();
-    protect(p, k, &mut v);
+    protect(p, k, &mut v, vstd::prelude::Tracked::assume_new());
     v
 }
 
@@ -64,7 +64,7 @@ fn a3_protect() {
 #[test]
 fn protect_appends() {
     let mut v = vec![0xee; 5];
-    protect(&a3_packet(), &SERVER, &mut v);
+    protect(&a3_packet(), &SERVER, &mut v, vstd::prelude::Tracked::assume_new());
     assert_eq!(v[..5], [0xee; 5]);
     assert_eq!(v[5..], A3);
 }
@@ -90,7 +90,7 @@ fn datagram_all_keyed() {
     want.extend(protected(&hs, &CLIENT));
     let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs] };
     let mut v = Vec::new();
-    protect_datagram(&d, &keys(true), &mut v);
+    protect_datagram(&d, &keys(true), &mut v, vstd::prelude::Tracked::assume_new());
     assert_eq!(v, want);
     assert_eq!(v.len(), datagram_len(&d));
 }
@@ -106,12 +106,12 @@ fn datagram_skip_unkeyed() {
     let want = protected(&ini, &SERVER);
     let d = OutDatagram { path: 0, packets: vec![ini, hs()] };
     let mut v = Vec::new();
-    protect_datagram(&d, &keys(false), &mut v);
+    protect_datagram(&d, &keys(false), &mut v, vstd::prelude::Tracked::assume_new());
     assert_eq!(v, want);
     assert!(v.len() < datagram_len(&d));
     let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs()] };
     let mut v = Vec::new();
-    protect_datagram(&d, &keys(false), &mut v);
+    protect_datagram(&d, &keys(false), &mut v, vstd::prelude::Tracked::assume_new());
     assert!(v.is_empty());
 }
 
@@ -119,7 +119,7 @@ fn datagram_skip_unkeyed() {
 fn datagram_eliciting_initial_unkeyed_peer() {
     let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs_packet(vec![Frame::Ping])] };
     let mut v = vec![0xee];
-    protect_datagram(&d, &keys(false), &mut v);
+    protect_datagram(&d, &keys(false), &mut v, vstd::prelude::Tracked::assume_new());
     assert_eq!(v, [0xee]);
 }
 
@@ -130,6 +130,6 @@ fn datagram_unkeyed_initial_not_held() {
     let want = protected(&hs, &CLIENT);
     let d = OutDatagram { path: 0, packets: vec![a3_packet(), hs] };
     let mut v = Vec::new();
-    protect_datagram(&d, &[None, Some(KeyPair { rx: SERVER, tx: CLIENT }), None], &mut v);
+    protect_datagram(&d, &[None, Some(KeyPair { rx: SERVER, tx: CLIENT }), None], &mut v, vstd::prelude::Tracked::assume_new());
     assert_eq!(v, want);
 }

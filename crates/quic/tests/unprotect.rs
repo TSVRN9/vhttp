@@ -43,7 +43,7 @@ fn out(kind: PacketKind, dcid: &[u8], pn: u64, pn_len: u8, frames: Vec<Frame>, p
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
     let mut v = Vec::new();
-    protect(p, k, &mut v);
+    protect(p, k, &mut v, vstd::prelude::Tracked::assume_new());
     v
 }
 

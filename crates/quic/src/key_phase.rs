@@ -2,6 +2,7 @@
 //! `QuicServerG` holds one per connection in place of its 1-RTT key pair (ruling CONN-IF2-R1). Every method is O(1)
 //! or O(d) in the one packet it is given: no state grows.
 use vstd::prelude::*;
+use byteq::budget::Room;
 
 use crate::aead::{KeyPair, PacketKeys, MAX_UDP_PAYLOAD};
 use crate::api::cost::*;
@@ -237,13 +238,15 @@ spec fn sel_of_code(c: u8) -> KeySel {
 impl KeyPhase {
     /// The packet opened with the receive keys `key_sel` names, chosen and used without a branch on the packet (`open_sel_ct`);
     /// if it is authentic, which they were (`sel_of_code`).
-    fn open_sel(&self, pkt: &[u8], o: usize, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
+    fn open_sel(&self, pkt: &[u8], o: usize, largest: Option<u64>, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
         requires
+            old(rm).bytes() >= 5 * pkt@.len(),
             self.wf(),
             o >= 1,
             o + 20 <= pkt.len() <= MAX_UDP_PAYLOAD,
             !pn_exhausted(largest),
         ensures
+            final(rm).bytes() >= old(rm).bytes() - (5 * pkt@.len()),
             ({
                 let hp = self.v().cur.rx.hp;
                 let sel = key_sel(self.v(), kp_bit(pkt@, o as nat, hp), kp_pn(pkt@, o as nat, hp, largest));
@@ -265,7 +268,7 @@ impl KeyPhase {
             Some(f) => (true, f),
             None => (false, 0),
         };
-        open_sel_ct(pkt, o, largest, &self.cur.rx, &self.next.rx, prev, has_prev, self.phase, first, has_first)
+        open_sel_ct(pkt, o, largest, &self.cur.rx, &self.next.rx, prev, has_prev, self.phase, first, has_first, Tracked(rm))
     }
 
     /// The send step's state (`kp_tx_step`).
@@ -542,10 +545,11 @@ impl KeyPhaseApi for KeyPhase {
         let ghost v = self.v();
         let ghost gsel = key_sel(v, kp_bit(pkt@, o as nat, v.cur.rx.hp), kp_pn(pkt@, o as nat, v.cur.rx.hp, largest));
         let ghost gk = sel_keys(v, gsel);
+        let tracked mut rm;
         proof {
-            b.ask(crate::api_spec::mem_ask::m_open_sel(pkt@.len()));
+            rm = b.room(crate::api_spec::mem_ask::m_open_sel(pkt@.len()));
         }
-        let (res, Ghost(w)) = self.open_sel(pkt, o, largest);
+        let (res, Ghost(w)) = self.open_sel(pkt, o, largest, Tracked(&mut rm));
         // `c_open_pkt`: the CT root's work and the payload's parse
         tick(Tracked(b), 1422 * (pkt.len() as u64) + 276420);
         assert(w + c_payload(pkt@.len()) <= 1422 * pkt.len() + 276420);

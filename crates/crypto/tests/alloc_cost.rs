@@ -91,16 +91,16 @@ fn gcm_seal_open_exact() {
     let (key, nonce, aad) = ([1u8; 16], [2u8; 12], [3u8; 20]);
     for pl in [0, 1, 15, 16, 17, 1000] {
         let pt = vec![9u8; pl];
-        let (ct, sizes) = measure(|| aes128_gcm_seal(&key, &nonce, &aad, &pt));
+        let (ct, sizes) = measure(|| aes128_gcm_seal(&key, &nonce, &aad, &pt, vstd::prelude::Tracked::assume_new()));
         assert_eq!(sizes, vec![pl + 16], "seal {pl}");
         assert_eq!((ct.len(), ct.capacity()), (pl + 16, pl + 16));
-        let (got, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &ct));
+        let (got, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &ct, vstd::prelude::Tracked::assume_new()));
         assert_eq!(sizes, if pl == 0 { vec![] } else { vec![pl] }, "open {pl}");
         let got = got.unwrap();
         assert_eq!((got.capacity(), &got), (pl, &pt));
         let mut bad = ct.clone();
         bad[pl] ^= 1;
-        let (none, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &bad));
+        let (none, sizes) = measure(|| aes128_gcm_open(&key, &nonce, &aad, &bad, vstd::prelude::Tracked::assume_new()));
         assert!(none.is_none() && sizes.is_empty(), "rejected open {pl}");
     }
 }

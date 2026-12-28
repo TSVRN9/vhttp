@@ -4,6 +4,8 @@
 //! same three; quiche leaves the token to its application). The token does not bind the Retry's Source Connection ID, which
 //! quinn's does (`retry_token`).
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::{m_decide, m_retry, sized};
@@ -434,10 +436,12 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
 }
 
 /// The Retry Integrity Tag of pseudo-packet `w` (RFC 9001 §5.8), with its work.
-pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn integrity_tag(w: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 3 * w@.len() + 32,
         8 <= w@.len() <= 162,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (3 * w@.len() + 32),
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
         r.0@.len() == 16,
         r.1@ <= 0x7_0000,
@@ -454,9 +458,9 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         assert(w@.take(n as int) =~= w@);
         assert(w@.skip(n as int) =~= Seq::<u8>::empty());
     }
-    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3);
-    let mut tag: Vec<u8> = Vec::with_capacity(16);
-    put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
+    let (s, Ghost(ws)) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3, Tracked(rm));
+    let mut tag: Vec<u8> = zeros_in(16, Tracked(rm));
+    let _ = crypto::bytes::copy_at(&mut tag, 0, vstd::slice::slice_subrange(s.as_slice(), n, s.len()));
     assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));
     (tag, Ghost(ws + 32))
 }
@@ -636,17 +640,19 @@ impl AdmissionApi for RetryKey {
         }
         let e = now + 10_000_000;
         proof {
-            // the MAC's input; the pseudo-packet; the seal's three buffers (the shifted plaintext, the keystream's output, the
-            // result); its tag
+            // the MAC's input and the pseudo-packet
             Budget::ask(b, 62);
             Budget::ask(b, 162);
-            Budget::ask(b, 3 * 162 + 16);
-            Budget::ask(b, 16);
+        }
+        // the seal's three buffers (the shifted plaintext, the keystream's output, the result) and its tag
+        let tracked mut rm;
+        proof {
+            rm = Budget::room(b, 3 * 162 + 32);
         }
         let (m, Ghost(wm)) = self.mac(e, addr, odcid);
         let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
-        let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
+        let (tag, Ghost(ws)) = integrity_tag(w.as_slice(), Tracked(&mut rm));
         // the MAC, the seal, and the copies: the MAC's input (62 bytes at most), `w` (162) and the tag (16); the two into
         // `out` pay their own
         assert(wm + ws + 1024 <= 0x8_0000);

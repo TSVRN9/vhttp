@@ -19,6 +19,7 @@ use vstd::arithmetic::power2::*;
 #[allow(unused_imports)]
 use vstd::bits::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
 
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -316,17 +317,19 @@ pub fn nonce(iv: &[u8; 12], pn: u64) -> (n: [u8; 12])
 /// AEAD function is applied prior to applying header protection: callers apply `apply_hp` to
 /// `header ++ c` afterwards.
 #[ct::secret(k, pn, header, payload)]
-pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c: Vec<u8>)
+pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8], Tracked(rm): Tracked<&mut Room>) -> (c: Vec<u8>)
     requires
+        old(rm).bytes() >= payload@.len() + 16,
         pn <= PN_MAX,
         header@.len() <= MAX_UDP_PAYLOAD,
         payload@.len() <= MAX_UDP_PAYLOAD,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (payload@.len() + 16),
         c@ == spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), header@, payload@),
         c@.len() == payload@.len() + 16,
 {
     let n = nonce(&k.iv, pn);
-    let c = aes128_gcm_seal(k.key.as_slice(), n.as_slice(), header, payload);
+    let c = aes128_gcm_seal(k.key.as_slice(), n.as_slice(), header, payload, Tracked(rm));
     proof {
         lemma_gcm_open_seal(k.key@, n@, header@, payload@);
     }
@@ -336,16 +339,18 @@ pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c
 /// AEAD_AES_128_GCM decryption with the unprotected `header` as associated data; `None` when
 /// the tag does not match.
 #[ct::secret(k, pn, header)] #[ct::public(ct)]
-pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
+pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Option<Vec<u8>>)
     requires
+        old(rm).bytes() >= ct@.len(),
         pn <= PN_MAX,
         header@.len() <= MAX_UDP_PAYLOAD,
         ct@.len() <= MAX_UDP_PAYLOAD,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (ct@.len()),
         r.deep_view() == spec_gcm_open(k.key@, rfc_nonce(k.iv@, pn), header@, ct@),
 {
     let n = nonce(&k.iv, pn);
-    aes128_gcm_open(k.key.as_slice(), n.as_slice(), header, ct)
+    aes128_gcm_open(k.key.as_slice(), n.as_slice(), header, ct, Tracked(rm))
 }
 
 } // verus!

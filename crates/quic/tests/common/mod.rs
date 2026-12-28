@@ -107,11 +107,11 @@ pub const A3_PAYLOAD: [u8; 99] = hx("\
     0d89690b84d08a60993c144eca684d1081287c834d5311bcf32bb9da1a002b00\
     020304");
 
-/// A protected packet: `header ++ seal_packet(k, pn, header, pt)`, then header protection with
+/// A protected packet: `header ++ seal_packet(k, pn, header, pt, vstd::prelude::Tracked::assume_new())`, then header protection with
 /// the Packet Number field at `pn_offset`. No check of the header or the frames.
 pub fn build(header: &[u8], pn_offset: usize, pn: u64, pt: &[u8], k: &PacketKeys) -> Vec<u8> {
     let mut b = header.to_vec();
-    b.extend(seal_packet(k, pn, header, pt));
+    b.extend(seal_packet(k, pn, header, pt, vstd::prelude::Tracked::assume_new()));
     apply_hp(&mut b, 0, pn_offset, &k.hp);
     b
 }

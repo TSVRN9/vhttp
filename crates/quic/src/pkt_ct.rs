@@ -12,6 +12,8 @@ use crypto::gcm::*;
 use crypto::gcm_sel::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 use vstd::slice::slice_subrange;
 
 use crate::aead::*;
@@ -112,8 +114,9 @@ pub open spec fn c_open_ct(n: nat) -> nat {
 /// shape the work.
 #[verifier::spinoff_prover]
 #[ct::secret(k, pn, pn_len, frames)] #[ct::public(hdr, t)]
-pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t: usize, Tracked(rm): Tracked<&mut Room>) -> (r: (Vec<u8>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 4 * t,
         1 <= pn_len <= 4,
         pn <= PN_MAX,
         1 <= hdr@.len(),
@@ -121,6 +124,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         hdr@.len() + 20 <= t <= MAX_UDP_PAYLOAD,
         hdr@.len() + pn_len + frames@.len() + 16 <= t,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * t),
         r.0@ == rfc_seal_ct(k@, pn, pn_len as nat, hdr@, frames@, t as nat),
         r.0@.len() == t,
         r.1@ <= c_seal_ct(t as nat),
@@ -143,8 +147,8 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
     let ghost n = pn_len as nat;
     let ghost hd = hdr_pn_len(hdr@, n);
     // the header, its first byte with the packet number length bits
-    let mut w: Vec<u8> = Vec::with_capacity(t - 16);
-    w.push(hdr[0] | d);
+    let mut w: Vec<u8> = zeros_in(t - 16, Tracked(rm));
+    w.set(0, hdr[0] | d);
     let mut i: usize = 1;
     while i < o
         invariant
@@ -154,12 +158,14 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             n == pn_len as nat,
             hd == hdr_pn_len(hdr@, n),
             1 <= i <= o,
-            w@ == hd.take(i as int),
+            o + 20 <= t <= MAX_UDP_PAYLOAD,
+            w@.len() == t - 16,
+            w@.take(i as int) == hd.take(i as int),
         decreases o - i,
     {
-        w.push(hdr[i]);
+        w.set(i, hdr[i]);
         i += 1;
-        assert(w@ =~= hd.take(i as int));
+        assert(w@.take(i as int) =~= hd.take(i as int));
     }
     // the packet number field, the frames and the padding, under masks among the four candidate lengths
     let mut j: usize = 0;
@@ -171,7 +177,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
             fl == frames@.len(),
             1 <= pn_len <= 4,
             j <= l,
-            w@.len() == o + j,
+            w@.len() == t - 16,
             w@.take(o as int) == hd,
             forall|x: int| 0 <= x < j ==> #[trigger] w@[o + x] == region_at(q@, pn_len as int, frames@, x),
         decreases l - j,
@@ -182,7 +188,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         let a4 = if j < 4 { q[j] } else if j - 4 < fl { frames[j - 4] } else { 0u8 };
         let b = pick4(pn_len, a1 as u64, a2 as u64, a3 as u64, a4 as u64) as u8;
         let ghost w0 = w@;
-        w.push(b);
+        w.set(o + j, b);
         proof {
             assert(w@.take(o as int) =~= w0.take(o as int));
             assert(w@[o + j] == region_at(q@, pn_len as int, frames@, j as int));
@@ -215,7 +221,7 @@ pub fn seal_ct(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u8], t
         }
     }
     let nn = nonce(&k.iv, pn);
-    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d);
+    let (mut r, Ghost(ws)) = aes128_gcm_seal_sel(k.key.as_slice(), nn.as_slice(), w.as_slice(), o, d, Tracked(rm));
     let ghost wv = h + spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), h, p);
     proof {
         assert(r@ == wv);
@@ -260,12 +266,14 @@ pub proof fn lemma_open_ct_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Optio
 /// length.
 #[verifier::spinoff_prover]
 #[ct::secret(k)] #[ct::public(pkt, o, largest)]
-pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
+pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 4 * pkt@.len(),
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * pkt@.len()),
         match rfc_open_ct(pkt@, o as nat, k@, largest) {
             None => r.0 is None,
             Some((pn, b0, pt)) => r.0 matches Some((p, b, v)) && p == pn && b == b0 && v@ == pt + zeros(
@@ -278,7 +286,7 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     hide(spec_gcm_open);
     hide(rfc_decode_pn);
     hide(rfc_nonce);
-    let (u, Ghost(wu)) = remove_hp(pkt, o, &k.hp);
+    let (u, Ghost(wu)) = remove_hp(pkt, o, &k.hp, Tracked(rm));
     let us = u.as_slice();
     let ghost uv = u@;
     assert(uv.len() == pkt@.len());
@@ -293,7 +301,7 @@ pub fn open_ct(pkt: &[u8], o: usize, k: &PacketKeys, largest: Option<u64>) -> (r
     assert(us@.subrange(o as int, o + 4).take(n as int) =~= uv.subrange(o as int, o + n));
     let pn = decode_pn(largest, t, n);
     let nn = nonce(&k.iv, pn);
-    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d);
+    let (res, Ghost(wa)) = aes128_gcm_open_sel(k.key.as_slice(), nn.as_slice(), us, o, d, Tracked(rm));
     let ghost work = wu + wa;
     proof {
         assert(uv.skip(o + 1 + d) =~= uv.subrange(o + n, pkt@.len() as int));
@@ -395,12 +403,15 @@ pub fn select_ct(
     phase: bool,
     first: u64,
     has_first: bool,
+    Tracked(rm): Tracked<&mut Room>,
 ) -> (r: (u8, PacketKeys, Ghost<nat>))
     requires
+        old(rm).bytes() >= pkt@.len(),
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
     ensures
+        final(rm).bytes() == old(rm).bytes() - pkt@.len(),
         ({
             let u = rfc_hp_remove(pkt@, o as nat, rfc_hp_mask(cur@.hp, rfc_sample(pkt@, o as nat)));
             let n = spec_pn_len(u[0]) as nat;
@@ -419,7 +430,7 @@ pub fn select_ct(
 {
     hide(spec_aes128_encrypt);
     hide(rfc_decode_pn);
-    let (u, Ghost(wu)) = remove_hp(pkt, o, &cur.hp);
+    let (u, Ghost(wu)) = remove_hp(pkt, o, &cur.hp, Tracked(rm));
     let us = u.as_slice();
     let ghost uv = u@;
     assert(uv.len() == pkt@.len());
@@ -512,12 +523,14 @@ pub open spec fn selected(code: u8, cur: SpecKeys, next: SpecKeys, prev: SpecKey
 
 /// `open_ct` with keys that are a copy: opened or not, the copy is zeroed (tr-43).
 #[ct::secret(k)] #[ct::public(pkt, o, largest)]
-fn open_wiped(pkt: &[u8], o: usize, k: &mut PacketKeys, largest: Option<u64>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
+fn open_wiped(pkt: &[u8], o: usize, k: &mut PacketKeys, largest: Option<u64>, Tracked(rm): Tracked<&mut Room>) -> (r: (Option<(u64, u8, Vec<u8>)>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 4 * pkt@.len(),
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (4 * pkt@.len()),
         final(k)@ == (SpecKeys { key: zeroed(16), iv: zeroed(12), hp: zeroed(16) }),
         match rfc_open_ct(pkt@, o as nat, old(k)@, largest) {
             None => r.0 is None,
@@ -527,7 +540,7 @@ fn open_wiped(pkt: &[u8], o: usize, k: &mut PacketKeys, largest: Option<u64>) ->
         },
         r.1@ <= c_open_ct(pkt@.len()),
 {
-    let r = open_ct(pkt, o, k, largest);
+    let r = open_ct(pkt, o, k, largest, Tracked(rm));
     k.wipe();
     r
 }
@@ -547,12 +560,15 @@ pub fn open_sel_ct(
     phase: bool,
     first: u64,
     has_first: bool,
+    Tracked(rm): Tracked<&mut Room>,
 ) -> (r: (Option<(u64, u8, Vec<u8>, u8)>, Ghost<nat>))
     requires
+        old(rm).bytes() >= 5 * pkt@.len(),
         o >= 1,
         o + 20 <= pkt@.len() <= MAX_UDP_PAYLOAD,
         largest matches Some(l) ==> l < PN_MAX,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (5 * pkt@.len()),
         ({
             let u = rfc_hp_remove(pkt@, o as nat, rfc_hp_mask(cur@.hp, rfc_sample(pkt@, o as nat)));
             let n = spec_pn_len(u[0]) as nat;
@@ -573,8 +589,8 @@ pub fn open_sel_ct(
 {
     hide(rfc_open_ct);
     hide(rfc_decode_pn);
-    let (code, mut k, Ghost(ws)) = select_ct(pkt, o, largest, cur, next, prev, has_prev, phase, first, has_first);
-    let (r, Ghost(w)) = open_wiped(pkt, o, &mut k, largest);
+    let (code, mut k, Ghost(ws)) = select_ct(pkt, o, largest, cur, next, prev, has_prev, phase, first, has_first, Tracked(rm));
+    let (r, Ghost(w)) = open_wiped(pkt, o, &mut k, largest, Tracked(rm));
     match r {
         None => (None, Ghost(ws + w)),
         Some((pn, b0, v)) => (Some((pn, b0, v, code)), Ghost(ws + w)),

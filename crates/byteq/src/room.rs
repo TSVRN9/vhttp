@@ -81,6 +81,20 @@ pub fn zeros_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     r
 }
 
+/// A copy of `s`, taken from a `Room` like `zeros_in`.
+pub fn to_vec_in(s: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
+    requires
+        s@.len() <= old(rm).bytes(),
+    ensures
+        r@ == s@,
+        final(rm).bytes() == old(rm).bytes() - s@.len(),
+{
+    proof {
+        rm.take(s@.len());
+    }
+    vstd::slice::slice_to_vec(s)
+}
+
 /// `x` in a box of its own, whose bytes were reported.
 pub fn box_in<T>(x: T, Tracked(rm): Tracked<Room>) -> (r: Box<T>)
     requires

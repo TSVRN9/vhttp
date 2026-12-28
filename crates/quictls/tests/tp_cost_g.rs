@@ -162,7 +162,7 @@ fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &k, &mut v);
+        protect(&p, &k, &mut v, vstd::prelude::Tracked::assume_new());
         match v.len() {
             1200 => return v,
             n if n > 1200 => *pad -= n - 1200,

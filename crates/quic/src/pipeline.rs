@@ -467,12 +467,14 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
             lemma_wf_protect_ok(d@.packets[i], c.sent(d@.packets[i].kind).largest_acked_spec());
         }
     }
+    // `protect_datagram` takes a Room for the seals, and `out` grows to the datagram's length by doubling
+    let tracked mut rm;
     proof {
-        // `protect_datagram` takes no Budget: what it asks for, and `out` grown to the datagram's length by doubling.
         assert(d@.packets.len() <= 3);
-        bud.ask(crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)) + 4 * out_datagram_len(d@));
+        rm = bud.room(crate::api_spec::mem_ask::m_seal(d@.packets.len(), out_datagram_len(d@)));
+        bud.ask(4 * out_datagram_len(d@));
     }
-    protect_datagram(&d, keys, out);
+    protect_datagram(&d, keys, out, Tracked(&mut rm));
     assert(out@ =~= rfc_protect_datagram(d@, keys.deep_view()));
     Some(d.path)
 }

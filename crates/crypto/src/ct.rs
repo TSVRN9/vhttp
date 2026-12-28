@@ -40,9 +40,9 @@ pub(crate) proof fn lemma_shown(s: Site)
     ensures
         match s {
             Site::GcmOpen { key, nonce, aad, ct } =>
-                forall|r| #[trigger] call_ensures(aes128_gcm_open, (key, nonce, aad, ct), r) ==> (r is Some) == shows(s),
+                forall|r, rm| #[trigger] call_ensures(aes128_gcm_open, (key, nonce, aad, ct, rm), r) ==> (r is Some) == shows(s),
             Site::GcmOpenSel { key, nonce, w, lo, d } =>
-                forall|r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d), r) ==> (r.0 is Some) == shows(s),
+                forall|r, rm| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d, rm), r) ==> (r.0 is Some) == shows(s),
             Site::PublicKey { d } => forall|r| #[trigger] call_ensures(p256_public_key, (d,), r) ==> (r.0 is Some) == shows(s),
             Site::Ecdh { d, peer } => forall|r| #[trigger] call_ensures(p256_ecdh, (d, peer), r) ==> (r.0 is Some) == shows(s),
             Site::EcdsaSign { d, msg } => forall|r| #[trigger] call_ensures(p256_ecdsa_sign, (d, msg), r) ==> (r.0 is Some) == shows(s),

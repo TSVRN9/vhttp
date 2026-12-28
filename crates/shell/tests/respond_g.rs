@@ -333,7 +333,7 @@ impl Client {
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
+        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v, vstd::prelude::Tracked::assume_new());
         v
     }
 
@@ -433,14 +433,14 @@ impl Client {
                 Some(k) => k.rx,
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
-            let u = remove_hp(pkt, o, &k.hp).0;
+            let u = remove_hp(pkt, o, &k.hp, vstd::prelude::Tracked::assume_new()).0;
             let n = (u[0] & 3) as usize + 1;
             let mut t = 0u64;
             for b in &u[o..o + n] {
                 t = t << 8 | *b as u64;
             }
             let pn = decode_pn(self.largest[idx(l)], t, n as u8);
-            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..]).expect("server packet opens");
+            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..], vstd::prelude::Tracked::assume_new()).expect("server packet opens");
             self.largest[idx(l)] = Some(self.largest[idx(l)].map_or(pn, |x| x.max(pn)));
             let mut frames = Vec::new();
             let mut p = 0;
@@ -1187,7 +1187,7 @@ fn initial_1199() -> Vec<u8> {
         spin: false,
     };
     let mut d = Vec::new();
-    quic::protect::protect(&p, &qc::CLIENT, &mut d);
+    quic::protect::protect(&p, &qc::CLIENT, &mut d, vstd::prelude::Tracked::assume_new());
     assert_eq!(d.len(), 1199);
     d
 }
@@ -1240,7 +1240,7 @@ fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
     h.extend_from_slice(&[0x40 | (len >> 8) as u8, len as u8]);
     let o = h.len();
     h.extend_from_slice(&(pn as u32).to_be_bytes());
-    let ct = seal_packet(&k, pn, &h, &pt);
+    let ct = seal_packet(&k, pn, &h, &pt, vstd::prelude::Tracked::assume_new());
     h.extend_from_slice(&ct);
     apply_hp(&mut h, 0, o, &k.hp);
     h

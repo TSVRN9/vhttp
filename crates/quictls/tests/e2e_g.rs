@@ -334,7 +334,7 @@ impl Client {
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v);
+        protect(&p, &self.keys[i].as_ref().unwrap().tx, &mut v, vstd::prelude::Tracked::assume_new());
         v
     }
 
@@ -434,14 +434,14 @@ impl Client {
                 Some(k) => k.rx,
                 None => panic!("server sent a {:?} packet to a client without keys", l),
             };
-            let u = remove_hp(pkt, o, &k.hp).0;
+            let u = remove_hp(pkt, o, &k.hp, vstd::prelude::Tracked::assume_new()).0;
             let n = (u[0] & 3) as usize + 1;
             let mut t = 0u64;
             for b in &u[o..o + n] {
                 t = t << 8 | *b as u64;
             }
             let pn = decode_pn(self.largest[idx(l)], t, n as u8);
-            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..]).expect("server packet opens");
+            let pt = open_packet(&k, pn, &u[..o + n], &u[o + n..], vstd::prelude::Tracked::assume_new()).expect("server packet opens");
             self.largest[idx(l)] = Some(self.largest[idx(l)].map_or(pn, |x| x.max(pn)));
             let mut frames = Vec::new();
             let mut p = 0;
@@ -1016,7 +1016,7 @@ impl Phases {
         let mut pt = Vec::new();
         quic::payload::serialize_payload(&frames, PacketKind::OneRtt, &mut pt);
         pt.resize(pt.len().max(8), 0);
-        let ct = quic::aead::seal_packet(k, pn, &v, &pt);
+        let ct = quic::aead::seal_packet(k, pn, &v, &pt, vstd::prelude::Tracked::assume_new());
         v.extend(ct);
         quic::hp::apply_hp(&mut v, 0, o, &k.hp);
         v

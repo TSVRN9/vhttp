@@ -45,7 +45,7 @@ fn crypto() -> Vec<Frame> {
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
     let mut v = Vec::new();
-    protect(p, k, &mut v);
+    protect(p, k, &mut v, vstd::prelude::Tracked::assume_new());
     v
 }
 

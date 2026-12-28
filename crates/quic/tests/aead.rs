@@ -24,28 +24,28 @@ fn nonce_vectors() {
 
 #[test]
 fn a3_seal() {
-    assert_eq!(seal_packet(&SERVER, 1, &hex(A3_HEADER), &A3_PAYLOAD), A3[20..135]);
+    assert_eq!(seal_packet(&SERVER, 1, &hex(A3_HEADER), &A3_PAYLOAD, vstd::prelude::Tracked::assume_new()), A3[20..135]);
 }
 
 #[test]
 fn a2_seal() {
     let p = a2_payload();
     assert_eq!(p.len(), 1162);
-    assert_eq!(seal_packet(&CLIENT, 2, &hex(A2_HEADER), &p), A2[22..1200]);
+    assert_eq!(seal_packet(&CLIENT, 2, &hex(A2_HEADER), &p, vstd::prelude::Tracked::assume_new()), A2[22..1200]);
 }
 
 #[test]
 fn a3_open() {
     let h = hex(A3_HEADER);
     let ct = A3[20..135].to_vec();
-    assert_eq!(open_packet(&SERVER, 1, &h, &ct), Some(A3_PAYLOAD.to_vec()));
+    assert_eq!(open_packet(&SERVER, 1, &h, &ct, vstd::prelude::Tracked::assume_new()), Some(A3_PAYLOAD.to_vec()));
     let mut bad = ct.clone();
     *bad.last_mut().unwrap() ^= 1;
-    assert_eq!(open_packet(&SERVER, 1, &h, &bad), None);
-    assert_eq!(open_packet(&SERVER, 2, &h, &ct), None);
+    assert_eq!(open_packet(&SERVER, 1, &h, &bad, vstd::prelude::Tracked::assume_new()), None);
+    assert_eq!(open_packet(&SERVER, 2, &h, &ct, vstd::prelude::Tracked::assume_new()), None);
     let mut h3 = h.clone();
     h3[0] = 0xc3;
-    assert_eq!(open_packet(&SERVER, 1, &h3, &ct), None);
+    assert_eq!(open_packet(&SERVER, 1, &h3, &ct, vstd::prelude::Tracked::assume_new()), None);
 }
 
 #[test]

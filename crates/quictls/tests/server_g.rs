@@ -61,7 +61,7 @@ fn pkt(dcid: &[u8], scid: &[u8], pn: u64, frames: impl Fn() -> Vec<Frame>, len: 
             spin: false,
         };
         let mut v = Vec::new();
-        protect(&p, &k, &mut v);
+        protect(&p, &k, &mut v, vstd::prelude::Tracked::assume_new());
         if v.len() == len {
             return v;
         }

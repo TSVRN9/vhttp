@@ -7,6 +7,8 @@ use crate::bytes::*;
 use vstd::arithmetic::div_mod::*;
 use byteq::wipe::*;
 use vstd::prelude::*;
+use byteq::budget::Room;
+use byteq::room::zeros_in;
 
 verus! {
 
@@ -950,14 +952,16 @@ proof fn lemma_seal_layout(c: Seq<u8>, z: Seq<u8>, o1: Seq<u8>, t: Seq<u8>, o2: 
 /// SP 800-38D §7.1 (96-bit IV, 128-bit tag); verified against spec_gcm_seal.
 #[verifier::spinoff_prover]
 #[ct::secret(key, pt)] #[ct::public(nonce, aad)]
-pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: Vec<u8>)
+pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
     requires
+        old(rm).bytes() >= pt@.len() + 16,
         key@.len() == 16,
         nonce@.len() == 12,
         aad@.len() <= MAX_INPUT_LEN,
         pt@.len() <= GCM_MAX_PT_LEN,
         pt@.len() + 16 <= usize::MAX,  // the output's length; implied by GCM_MAX_PT_LEN on 64-bit targets
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (pt@.len() + 16),
         r@ == spec_gcm_seal(key@, nonce@, aad@, pt@),
 {
     hide(spec_aes128_encrypt);
@@ -967,7 +971,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(gctr);
     let (mut rk, _) = expand_key(key);
     // Made at its final length: C is pt.len() octets and T is 16.
-    let mut out: Vec<u8> = vec![0u8; pt.len() + 16];
+    let mut out: Vec<u8> = zeros_in(pt.len() + 16, Tracked(rm));
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
     proof {
         lemma_j0(nonce@);
@@ -995,13 +999,15 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
 
 /// SP 800-38D §7.2; verified against spec_gcm_open. The tag is checked before any plaintext is produced.
 #[ct::secret(key)] #[ct::public(nonce, aad, ct)]
-pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
+pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Option<Vec<u8>>)
     requires
+        old(rm).bytes() >= ct@.len(),
         key@.len() == 16,
         nonce@.len() == 12,
         aad@.len() <= MAX_INPUT_LEN,
         ct@.len() <= GCM_MAX_PT_LEN + 16,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (ct@.len()),
         r.deep_view() == spec_gcm_open(key@, nonce@, aad@, ct@),
 {
     hide(spec_aes128_encrypt);
@@ -1011,19 +1017,21 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
         return None;
     }
     let (mut rk, _) = expand_key(key);
-    open_in(&mut rk, Ghost(key), nonce, aad, ct)
+    open_in(&mut rk, Ghost(key), nonce, aad, ct, Tracked(rm))
 }
 
 // `aes128_gcm_open` once the key schedule is made: whatever the tag says, the schedule is zeroed (tr-43).
 #[ct::secret(rk)] #[ct::public(nonce, aad, ct)]
-fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
+fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8], ct: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Option<Vec<u8>>)
     requires
+        old(rm).bytes() >= ct@.len(),
         key@.len() == 16,
         rk_ok(old(rk)@, key@),
         nonce@.len() == 12,
         aad@.len() <= MAX_INPUT_LEN,
         16 <= ct@.len() <= GCM_MAX_PT_LEN + 16,
     ensures
+        final(rm).bytes() >= old(rm).bytes() - (ct@.len()),
         final(rk)@ == zeroed(176),
         r.deep_view() == spec_gcm_open(key@, nonce@, aad@, ct@),
 {
@@ -1043,7 +1051,7 @@ fn open_in(rk: &mut [u8; 176], Ghost(key): Ghost<&[u8]>, nonce: &[u8], aad: &[u8
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
-    let mut out: Vec<u8> = vec![0u8; c.len()];
+    let mut out: Vec<u8> = zeros_in(c.len(), Tracked(rm));
     proof {
         lemma_j0(nonce@);
     }

@@ -219,10 +219,11 @@ pub(crate) fn protect_bytes_b(p: &OutPacket, k: &PacketKeys, kp: bool, Tracked(b
             lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
         }
     }
+    let tracked mut rm;
     proof {
-        bud.ask(crate::api_spec::mem_ask::m_seal_ct(t as nat));
+        rm = bud.room(crate::api_spec::mem_ask::m_seal_ct(t as nat));
     }
-    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t, Tracked(&mut rm));
     proof {
         let n = pv.pn_len as nat;
         assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
