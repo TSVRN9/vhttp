@@ -49,3 +49,9 @@ gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other cl
 names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
 
 The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.
+
+Checked at a454a1f9d: the changed modules of quic, quictls and shell verify on seeds 0-4, `cargo test -p shell -p quic -p quictls` passes,
+and the whole shell crate was run once on seed 0 (before the last rlimit splits and dead-lemma removal). Open, and there before this
+branch (so left): `home_crypto::lemma_hs_free` fails (fixed on phase-cl-acts2 b39e1fd5e); `proof-callers` names
+`quictls::lemma_gots_kept` and `lemma_hs_stays` (uncalled); `check-quotes` has bad quotes in files not touched here.
+`mm-quits-settled` stays open in part.
