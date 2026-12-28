@@ -46,4 +46,10 @@ docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the
 
 - M1: a path keeps the data of its last `MAX_PAST` = 8 challenges no longer waited on, and an answer to one validates it.
 - M3: only a newly usable path enters quic's fallback history, as `master::last_valid` has it.
-- For step 4 (`paths_rtt`): beyond 8 the two still differ (row mm-past-full), so `paths_told` needs a ruling there.
+- For step 4 (`paths_rtt`): beyond 8 the two still differ (row mm-past-full).
+- Ruling (coordinator, 2026-12-28): the server forgets the path when the challenge would not fit, never the current or the last validated
+  one, with `master.rs` as it is. Not built: `master::drop_ok` allows `Act::Dropped` only of a path never validated, not current, when
+  `addrs(h, a).len() >= MAX_PATHS`; a client that flips between two addresses reaches the bound with two. And the current path reaches it:
+  a client that stays at an address and answers no challenge. Sent back to the coordinator.
+- What the gap is: `validated` and `confirms` only turn once, so an answer ignored on a path already validated changes neither (it may
+  still change `carried_full`). The gap is of paths never validated.
