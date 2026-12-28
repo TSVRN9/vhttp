@@ -34,6 +34,10 @@ Proved too, of an open connection, queued or not (`uses_rest::settled_duty`): no
 the handshake's packets is owed. The output of every clock read is flushed (`settled::clocked_ok`), and `resting::lemma_control_at` needs of a slot only that
 HTTP/3 was fed (`pumped`), not that nothing is queued.
 
+Proved too, of one whose client had not moved, queued or not (`uses_hs::hs_settled`): before the handshake is complete, from the client's first Handshake packet
+on, no probe of the handshake's packets, and no CRYPTO data that loss recovery does not keep back. Where it does keep some back the premise is false of
+lawful runs of our server (docs/areas/cl-lift2-hs.md, row moves-lost-queue): `keeps` has to count that as in hand.
+
 Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
 none of its end.
 
