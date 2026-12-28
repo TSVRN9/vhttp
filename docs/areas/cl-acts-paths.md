@@ -24,3 +24,22 @@ second time for an address it had, and there is no `Act::Dropped` to write. The 
 
 ## mm-rec-paths: not started
 phase-cl-paths has most of the whole-life acts of several paths, against its own `on_path`; porting them is row mm-int-path (that branch).
+
+## Where it stopped (2026-12-28, usage limit)
+
+**Done**, handed over at b2389c50c (Ready: 42b1c046f): mm-left-outlived, mm-dropped-act, dq-ack-path closed; mm-path-act (6) and the
+server half of (1) (a DCID shared across paths); `path_ok`, `challenge_out` and `underway` narrowed. This supersedes the older text above
+where it says a lost challenge still counts, or that (1) is not started.
+Not run on that: seeds 1-4 of the dq-ack-path and shared-ID modules, crates that depend on quic since those merges, cargo test on the
+final tree, ct-check since f2db1e968, prepush, mutants.
+
+**Left**
+- mm-chal-lost (the server fails `underway`): WIP, unverified, in docs/wip/chal-lost.patch on branch claude/http3-recovery-acts-paths-f92731
+  (notes in docs/wip/README.md there). No PTO resend timer; a loss recovery declares never reaches the path table; a further
+  challenge restarts the three PTOs; quictls, shell, the new test and `PATH_BYTES` 152 -> 184 unchecked.
+- mm-path-act (1) statement half (row text: per-path ID history, or a ruling), (3), (4), (5); mm-rec-paths; rows path-* and the second
+  half of path-challenge-out-wide.
+- The other patches in docs/wip on that branch are merged now; ignore them.
+
+**Next step:** in chal-lost.patch, have the sent record name the challenge and the lost backlog mark its path, then draw fresh data in
+`on_datagram` / `on_timeout` with a deadline in `next_timeout`.
