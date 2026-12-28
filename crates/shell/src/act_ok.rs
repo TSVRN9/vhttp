@@ -43,7 +43,7 @@ use crate::story::{accounted_by, Story};
 use crate::shut_ticks::*;
 use crate::strip::{same_life, same_lives};
 #[allow(unused_imports)]
-use crate::home_fits::{none_kept, takes_reserve, weighs_any};
+use crate::home_fits::{no_later_send, none_kept, ran_out, takes_reserve, weighs_any};
 #[allow(unused_imports)]
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
@@ -99,7 +99,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         // mm-persist-all
         &&& weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
         // mm-path-window
-        &&& weighs_any(h, at, ps) && takes_reserve(ps) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd
+        &&& weighs_any(h, at, ps) && takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd
             || probes(h, a) > 0 && can_probe(ps)
     } else {
         // mm-rec-paths
@@ -138,8 +138,13 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool 
 /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
 #[verifier::opaque]
 pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close (of a clock read, only where its end is not told)
-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && (l.acts[n] matches Act::Tick { at } ==> went_silent(h, l.acts.take(n), at))) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close: a clock read where its end is not told, and one more packet of the
+    // datagram that ended it
+    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && match l.acts[n] {
+        Act::Tick { at } => went_silent(h, l.acts.take(n), at),
+        Act::Opened { .. } => crate::quits_told::shut_in(l.acts, n),
+        _ => false,
+    }) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
 }
 
 /// The acts before which all that the last packet decided is done.
@@ -207,6 +212,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& refused_live(h, cfg, l)
     &&& resets_unreplied(l)
     &&& crate::linked_all::sent_hushed(h, l.acts)
+    &&& crate::quits_told::quits_told(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -1334,18 +1340,21 @@ proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l),
+        crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l),
         order_left(h, cfg, l, n),
         0 < n < l.acts.len(),
     ensures
         is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
 {
     reveal(order_left);
+    reveal(may_go_on);
     if stays(h, l) && !quits(l.acts, n) {
         lemma_ruled(h, cfg, l, n);
         reveal(ruled);
-        reveal(may_go_on);
     } else if stays(h, l) && l.acts[n] is Tick && !went_silent(h, l.acts.take(n), l.acts[n]->Tick_at) {
         lemma_tick_shut(h, cfg, l, n);
+    } else if stays(h, l) && (l.acts[n] is Sent || l.acts[n] is Opened) {
+        crate::quits_told::lemma_quits_at(h, cfg, l, n);
     }
 }
 
@@ -1658,7 +1667,10 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1701,7 +1713,10 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1728,7 +1743,10 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     ensures
         act_fine(h, cfg, l, n),
 {
-    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l)) by {
+    assert(rulings_kept(h, cfg, l) && ticks_shut(h, cfg, l) && crate::quits_told::quits_told(h, cfg, l) && closes_known(h, cfg, l)) by {
+        reveal(life_had);
+    }
+    assert(crate::quits_told::quits_told(h, cfg, l)) by {
         reveal(life_had);
     }
     lemma_order_arm(h, cfg, l, n);
@@ -1998,6 +2016,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         assert(server_ok_run(h, cfg, y.run, y.units) && crate::exact::lives_are(y.run, y.units, y.ls));
         crate::linked_all::lemma_hushed_lives(h, cfg, y.run, y.units, y.ls, j);
     }
+    crate::quits_told::lemma_quits_told(h, cfg, y, j);
     reveal(life_had);
 }
 

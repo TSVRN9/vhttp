@@ -1,0 +1,41 @@
+# cl-quits: rows mm-quits-settled and mm-path-window of the master theorem (premise acts_allowed)
+
+On phase-cl-acts2 (a52547ee7).
+
+## mm-quits-settled
+Step 1: a datagram of a connection that only closes is allowed (`quits_told`), so `act_ok::order_left` no longer assumes anything of
+such a `Sent`. Every one finds `settled`, or goes with a CONNECTION_CLOSE after which nothing of an open connection comes, and `shuts`
+holds with the reason `closes_known` has of that close. No statement changed; `order_left` is narrower.
+
+Left in `order_left`, of a client that stays at one address:
+- a clock read where `shut_ticks::went_silent` (a reset token, told to retire IDs, numbers used up);
+- an `Opened` behind another packet of the datagram that ended the connection (`quits_told::shut_in`): the acts have none of what
+  recovery did in that unit (`woven::whole_one`).
+
+Why the second is not a server fault: quic takes no packet behind the one that closed (`conn::rx::on_counted_pkts_b` stops there).
+But a packet ahead of it was processed in full, ACK frames included (a coalesced Initial ACK and Handshake CONNECTION_CLOSE, say),
+and `whole_one` puts none of the unit's recovery acts into the life because the connection is not Open after it. So `settled` fails
+before the second `Opened` in the model though the server did the work. The fix is in the model: weave the unit that ends a
+connection too, up to the ending packet. It changes `whole_one` and the lemmas of the whole lives (`woven`, `placed`, `shut_ticks`,
+`quits_told`); not done.
+
+Ruling to make for the silent end by Retire Prior To: quic closes at the NEW_CONNECTION_ID frame when no ID is left to send with
+(RFC 9000 §10 "MAY discard"), and an ACK frame behind it in that packet is then not taken; a clock read before the slot is dropped is
+refused by `act_ok`. It needs an ID we retired with its path, sent again with a higher Retire Prior To, so two paths: of a client that
+stays at one address it should not happen, and proving that is a quic invariant (no path removed, so no ID evicted).
+
+## mm-path-window
+Step 1: `act_ok::window_left` now assumes the window only of a datagram that takes of the probes' records at the LAST time its life
+sends anything but CONNECTION_CLOSE (`home_fits::no_later_send`). A transmit's polls make room among the records only between
+datagrams (`rooms::lemma_unit_rooms`). Narrower; no premise or excuse added; no server fault found.
+
+Step 2: and only of a life that `home_fits::ran_out`: as many 1-RTT or other packets sealed as `ku_close_at`, or more received than
+`integ_limit`. A poll of an open connection that gives a datagram leaves it open (RFC 9000 §10), so a transmit that sent such a datagram
+and left the connection not open closed it for a limit (RFC 9001 §6.6), in a later poll of the same transmit (`ran_out::lemma_data_cut`).
+Narrower; no premise or excuse added.
+
+Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
+in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
+
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4 (`home_fits` alone after
+`lemma_sent_flight` got its own solver). Highest: `ran_out::lemma_lift_keys` 91.6% of the rlimit on each seed. Whole crates not run.

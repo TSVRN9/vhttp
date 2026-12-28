@@ -3,6 +3,7 @@
 //! Here, of the datagrams of one unit (`lemma_fits_act`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use quic::api_spec::p4d::{integ_limit, ku_close_at};
 
 use crate::burst_run::{lemma_spent_weave, spent_by};
 use crate::decided::*;
@@ -10,6 +11,8 @@ use crate::home::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_end::lemma_put_all_sent;
+#[cfg(verus_keep_ghost)]
+use crate::judged_run::lemma_flights_strip;
 use crate::home_run::lemma_slot_zero;
 use crate::home_full::*;
 use crate::home_load::lemma_acts_load;
@@ -77,16 +80,35 @@ pub open spec fn takes_reserve(ps: Seq<SpecOutPacket>) -> bool {
     asks_path(ps) || exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(quic::frame::SpecFrame::HandshakeDone)
 }
 
-/// The packets `ps`, sent after the acts `a`, fit in the window to `x` (of those that `takes_reserve`, not said: carryover
-/// mm-path-window) and in the burst limit (RFC 9002 §7.7), or are the probe of a PTO.
-pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
-    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps)) && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
+/// The life sends nothing but CONNECTION_CLOSE at a later time than the event `h[at]`'s.
+pub open spec fn no_later_send(h: Seq<Ev>, l: Life, at: int) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at: b, ps, .. } ==> (at < b && ev_now(h[b as int]) != ev_now(h[at])
+        ==> only_closes(ps)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# Endpoints MUST initiate a key update
+//# before sending more protected packets than the confidentiality limit
+//# for the selected AEAD permits.
+/// The life `l` came near a limit that ends a connection while it sends: some space has sent as many packets as a key update is begun at, or more
+/// packets came for it than may fail to open.
+pub open spec fn ran_out(h: Seq<Ev>, l: Life) -> bool {
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, l.acts), k) >= ku_close_at()
+    ||| packets_for(h, l, h.len()) > integ_limit()
+}
+
+/// The packets `ps` of the datagram `h[at]`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are
+/// the probe of a PTO. Not said of the window: a datagram that `takes_reserve` at the last time its life sends,
+/// if that life `ran_out` (carryover mm-path-window).
+pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l))
+        && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
 
 #[verifier::opaque]
 pub open spec fn act_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, y: Act) -> bool {
-    y matches Act::Sent { at, ps, .. } ==> (weighs_any(h, at as int, ps) ==> fits_in(h, cfg, l, x, a, ps)) && crate::hushed::hushed(h, a, ps)
+    y matches Act::Sent { at, ps, .. } ==> (weighs_any(h, at as int, ps) ==> fits_in(h, cfg, l, x, a, at as int, ps)) && crate::hushed::hushed(h, a, ps)
 }
 
 // =====================================================================================================================
@@ -576,6 +598,7 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 }
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -588,6 +611,8 @@ pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Se
         ps_flight(xs[n]->Sent_ps) == sent_bytes(r, stop(r, true, o, xs, n), u + 1),
         !takes_reserve(xs[n]->Sent_ps) ==> records_act(r.steps[u].act),
         n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
+        r.steps[stop(r, true, o, xs, n)].act is Sent,
+        n_sent(r, u) == flights(h, b).len() + flights(h, xs.take(n)).len() + flying(xs[n]->Sent_ps).len() - 1,
 {
     let ps = xs[n]->Sent_ps;
     let at = xs[n]->Sent_at;
@@ -655,6 +680,7 @@ pub open spec fn sends_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
     &&& crate::home_lasting::linked(b, r, o)
     &&& quic::api_spec::ld_caught::all_low(r)
+    &&& crate::rooms::rooms_between(h, r, o, b, xs)
 }
 
 /// One datagram leaves TLS as it is.
@@ -745,24 +771,102 @@ proof fn lemma_poll_keys(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-/// The bytes in flight, where recovery has made no room.
+/// Recovery's acts carry no packet.
+proof fn lemma_woven_flights(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        0 <= n <= xs.len(),
+    ensures
+        flights(h, weave(r, m, true, o, b, xs, n)) == flights(h, b) + flights(h, xs.take(n)),
+{
+    let f = weave(r, m, true, o, b, xs, n);
+    let g = b + xs.take(n);
+    lemma_weave_strip(r, m, true, o, b, xs, n);
+    lemma_strip_cat(b, xs.take(n));
+    lemma_flights_strip(h, f);
+    lemma_flights_strip(h, g);
+    lemma_flights_cat(h, b, xs.take(n));
+}
+
+/// ... and discard no keys.
 #[verifier::spinoff_prover]
-proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, n: int)
+proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int, k: PacketKind)
+    requires
+        0 <= n <= xs.len(),
+        b.len() > 0 && (b[0] is Opened || b[0] is Refused),
+    ensures
+        discarded(h, cfg, l, weave(r, m, true, o, b, xs, n), k) == discarded(h, cfg, l, b + xs.take(n), k),
+{
+    hide(discarded);
+    let f = weave(r, m, true, o, b, xs, n);
+    let g = b + xs.take(n);
+    lemma_weave_strip(r, m, true, o, b, xs, n);
+    lemma_strip_cat(b, xs.take(n));
+    assert(g[0] == b[0]);
+    assert(crate::blind_rest::alike(l, l, f, g) && crate::blind_rest::alike(l, l, g, f));
+    if discarded(h, cfg, l, f, k) {
+        crate::blind_rest::lemma_discarded(h, cfg, l, l, f, g, k);
+    }
+    if discarded(h, cfg, l, g, k) {
+        crate::blind_rest::lemma_discarded(h, cfg, l, l, g, f, k);
+    }
+}
+
+/// No record made room between a datagram's first packet and its last: a poll makes room before it sends (`rooms::rooms_between`).
+#[verifier::spinoff_prover]
+proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
+    requires
+        crate::rooms::rooms_between(h, r, o, b, xs),
+        0 <= o <= p <= u < r.steps.len(),
+        0 <= n < xs.len(),
+        xs[n] matches Act::Sent { ps, .. } && flying(ps).len() > 0,
+        r.steps[p].act is Sent,
+        n_sent(r, p) == flights(h, b).len() + flights(h, xs.take(n)).len(),
+        n_sent(r, u) == flights(h, b).len() + flights(h, xs.take(n)).len() + flying(xs[n]->Sent_ps).len() - 1,
+    ensures
+        forall|v: int| p <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act),
+{
+    reveal(crate::rooms::rooms_between);
+    let k = flying(xs[n]->Sent_ps).len();
+    lemma_one_flown(h, xs[n]);
+    assert(xs.take(n + 1) =~= xs.take(n) + seq![xs[n]]);
+    lemma_flights_cat(h, xs.take(n), seq![xs[n]]);
+    assert forall|v: int| p <= v <= u implies !makes_room((#[trigger] r.steps[v]).act) by {
+        if makes_room(r.steps[v].act) {
+            assert(v != p);
+            lemma_sents_take(r.steps, p);
+            lemma_sents_grow(r.steps, p + 1, v);
+            lemma_sents_grow(r.steps, v, u);
+            let q = choose|q: int| 0 <= q <= xs.len() && sents(r.steps.take(v)).len() == (#[trigger] flights(h, b + xs.take(q))).len();
+            lemma_flights_cat(h, b, xs.take(q));
+            if q <= n {
+                assert(xs.take(n) =~= xs.take(q) + xs.take(n).skip(q));
+                lemma_flights_cat(h, xs.take(q), xs.take(n).skip(q));
+            } else {
+                assert(xs.take(q) =~= xs.take(n + 1) + xs.take(q).skip(n + 1));
+                lemma_flights_cat(h, xs.take(n + 1), xs.take(q).skip(n + 1));
+            }
+        }
+    }
+}
+
+/// The bytes in flight as the acts have them, recovery's at their places: what recovery counts where the datagram begins.
+#[verifier::spinoff_prover]
+proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr, n: int, f: Seq<Act>)
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n <= xs.len(),
         n_sent(r, stop(r, true, o, xs, n)) == flights(h, b).len() + flights(h, xs.take(n)).len(),
-        weave(r, m, true, o, b, xs, n) == b + xs.take(n),
-        homely_acts(h, b + xs.take(n), x),
+        f == weave(r, m, true, o, b, xs, n),
+        homely_acts(h, f, x),
     ensures
         ({
-            let (f, s) = (b + xs.take(n), r.at(stop(r, true, o, xs, n)));
+            let s = r.at(stop(r, true, o, xs, n));
             &&& flight_bytes(h, cfg, l, f, x) == s.v.cc[0].bytes_in_flight
             &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(s, k)
         }),
 {
     hide(discarded);
-    let (f, p) = (b + xs.take(n), stop(r, true, o, xs, n));
+    let p = stop(r, true, o, xs, n);
     let c = cut(r, p);
     reveal(sends_from);
     lemma_far(h, r, true, o, b, xs, m, n);
@@ -781,10 +885,17 @@ proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
     }
     assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, f, k) == given_up(r.at(p), k) by {
         lemma_sent_keys(h, cfg, l, b, zs, k);
+            lemma_keys_woven(h, cfg, l, r, m, o, b, xs, n, k);
         lemma_polls_keys(r, o, p, k);
         assert(discarded(h, cfg, l, b, k) == given_up(r.at(o), k));
     }
     lemma_slot_zero();
+    lemma_weave_strip(r, m, true, o, b, xs, n);
+    assert(b.len() > 0 && f.take(b.len() as int) == b);
+    assert(f[0] == b[0]) by {
+        assert(f.take(b.len() as int)[0] == b[0]);
+    }
+    lemma_woven_flights(h, r, m, o, b, xs, n);
     assert(stands(h, f, c, p, m, 0, x)) by {
         assert(unreset(c)) by {
             reveal(unreset);
@@ -800,7 +911,6 @@ proof fn lemma_mid_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, 
                 assert(fs[i] == flights(h, f)[i]);
             }
         }
-        assert(f[0] == b[0]);
         reveal(stands);
     }
     assert(c.at(p) == r.at(p));
@@ -848,7 +958,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n < xs.len(),
-        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n),
+        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n) && (takes_reserve(xs[n]->Sent_ps) ==> no_later_send(h, l, xs[n]->Sent_at as int) && ran_out(h, l)),
         homely_acts(h, f, x),
     ensures
         act_fits(h, cfg, l, x, f, xs[n]),
@@ -887,7 +997,15 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
             lemma_fits(r, o, p, u);
             if !takes_reserve(ps) {
                 lemma_weave_puts(h, r, m, o, b, xs, n);
-                lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n);
+            }
+            let g = weave(r, m, true, o, b, xs, n);
+            if f == g {
+                assert(crate::rooms::rooms_between(h, r, o, b, xs)) by {
+                    reveal(sends_from);
+                }
+                lemma_no_room(h, r, o, b, xs, p, u, n);
+                lemma_fits_apart(r, o, p, u);
+                lemma_mid_load(h, cfg, l, r, o, b, xs, m, x, n, f);
                 assert(stayed_by(h, f, r, m, x)) by {
                     reveal(stayed_by);
                 }

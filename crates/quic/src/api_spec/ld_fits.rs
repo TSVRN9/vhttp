@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 use super::conn_api::SpecRecovery;
 use super::ld_after::lemma_step_at;
-use super::ld_fate::lemma_fit;
+use super::ld_fate::{lemma_fit, lemma_sents_take};
 use super::ld_marks::*;
 use super::ld_out::*;
 use super::ld_path::*;
@@ -206,6 +206,66 @@ pub proof fn lemma_fits(r: LdRun, i: int, p: int, u: int)
             }
         }
         lemma_even(r, i, p, u);
+    }
+}
+
+/// The same of the window where no record made room from step `p` to `u`, whatever gate the packets have: one that may take of the
+/// records kept for probes is held to the window and to the losses that wait, too (`cc_gated`).
+pub proof fn lemma_fits_apart(r: LdRun, i: int, p: int, u: int)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        polls_on(r, i),
+        unprobing(r, p, u + 1),
+        0 <= i <= p <= u < r.steps.len(),
+        r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
+        forall|v: int| p <= v <= u ==> !makes_room((#[trigger] r.steps[v]).act),
+    ensures
+        !lost_pending(r.at(p).v),
+        r.at(p).v.cc[0].bytes_in_flight + sent_bytes(r, p, u + 1) <= r.at(p).v.cc[0].cwnd,
+{
+    lemma_poll_at(r, i, u);
+    lemma_poll_step(r.at(u), r.steps[u].act, r.at(u + 1));
+    assert(!(r.steps[u].act->Sent_probe)) by { reveal(unprobing); }
+    assert(unprobing(r, p, u)) by { reveal(unprobing); }
+    lemma_even(r, i, p, u);
+}
+
+/// A poll makes room only before its first packet (`ld_polled`): where it did, it had sent none.
+pub proof fn lemma_polled_rooms(o: LdRun, n: LdRun, mad: u64, none: bool, v: int)
+    requires
+        ld_polled(o, n, mad, none),
+        o.steps.len() <= v < n.steps.len(),
+        makes_room(n.steps[v].act),
+    ensures
+        sents(n.steps.take(v)) == sents(o.steps),
+{
+    reveal(ld_polled);
+    reveal(LdRun::grew);
+    let m = o.steps.len() as int;
+    if !(n.steps[v].act is Evicted) {
+        assert forall|w: int| m <= w < v implies !((#[trigger] n.steps[w]).act is Sent) by {
+            assert(room_first(n, m));
+        }
+        lemma_none_sents(n.steps, m, v);
+        assert(n.steps.take(m) =~= n.steps.subrange(0, m));
+    }
+}
+
+/// Steps that send nothing add to no list of what was sent.
+proof fn lemma_none_sents(s: Seq<LdStep>, i: int, j: int)
+    requires
+        0 <= i <= j <= s.len(),
+        forall|w: int| i <= w < j ==> !((#[trigger] s[w]).act is Sent),
+    ensures
+        sents(s.take(j)) == sents(s.take(i)),
+    decreases j - i,
+{
+    if i < j {
+        lemma_none_sents(s, i, j - 1);
+        lemma_sents_take(s, j - 1);
+        assert(act_sent(s[j - 1].act) =~= Seq::empty());
+        assert(sents(s.take(j - 1)) + act_sent(s[j - 1].act) =~= sents(s.take(j - 1)));
     }
 }
 

@@ -142,6 +142,10 @@ pub mod home_cc;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
+pub mod rooms;
+#[cfg(verus_keep_ghost)]
+pub mod ran_out;
+#[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
 pub mod fits_run;
@@ -256,6 +260,8 @@ pub mod gone_told;
 pub mod gone_took;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
+#[cfg(verus_keep_ghost)]
+pub mod quits_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
