@@ -854,15 +854,55 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_accept(d@.len() as nat);
         }
-        // the connection's copy of the Initial pair; the other two slots are empty (`first_keys`)
+        let (q, ev) = Self::accept_made(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
+        (Some(q), ev)
+    }
+
+    /// `accept_keyed`'s end for a connection made: it gets a copy of the Initial pair and TLS starts on it, then the
+    /// caller's pair is forgotten.
+    #[verifier::spinoff_prover]
+    fn accept_made(
+        cfg: &'a ServerConfig,
+        s: S,
+        keys: &mut [Option<KeyPair>; 3],
+        failed: u64,
+        d: &[u8],
+        now: u64,
+        r: &Rand,
+        Ghost(path): Ghost<PathId>,
+        Ghost(tp): Ghost<TransportParams>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Self, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            s.wf(),
+            old(keys).deep_view().len() == 3 && old(keys).deep_view()[0] is Some && old(keys).deep_view()[1] is None
+                && old(keys).deep_view()[2] is None,
+            conn_from(d@, path, now, r.conn@, tp, old(keys).deep_view(), s.view().conn, failed as nat),
+            conn_fresh(s.view().conn, d@.len()),
+            quic::h3_server_api::h3s_fresh(s.view()),
+            d@.len() <= MAX_UDP_PAYLOAD,
+            failed <= d@.len(),
+            old(b).n() >= x_accept_run(d@.len() as nat),
+        ensures
+            final(keys)@[0] is None,
+            res.0.wf(),
+            res.0.view().tls.cfg == cfg@,
+            res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
+            accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
+            old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + MAX_SERVER_TP_LEN + m_tls_new(MAX_SERVER_TP_LEN as nat) + 2 * m_feed() + m_h3s_close(0) + m_h3s_pump() + m_h3s_small(),
+    {
+        // the connection's copy of the Initial pair; the other two slots are empty
         let theirs = [match &keys[0] { Some(k) => Some(k.copied()), None => None }, None, None];
         proof {
             assert(theirs.deep_view() =~= keys.deep_view());
         }
-        let (q, ev) = Self::start_tls(cfg, s, theirs, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
+        let (q, ev) = Self::start_tls(cfg, s, theirs, failed, d, now, r, Ghost(path), Ghost(tp), Tracked(b));
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
-        (Some(q), ev)
+        (q, ev)
     }
 
     fn accept_dcid(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (dcid: Option<Vec<u8>>)
