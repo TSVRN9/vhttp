@@ -1017,6 +1017,98 @@ pub proof fn lemma_echoes_sent(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagr
     }
 }
 
+/// `a` with the marks of a poll (`conn_paths::conn_smalls`) owes, asks and holds what `a` does.
+pub proof fn lemma_echoes_marked(a: SpecConn, m: crate::path::Paths, now: u64)
+    requires
+        super::conn_paths::conn_smalls(a, m, now),
+    ensures
+        ({
+            let c = SpecConn { paths: super::conn_view::SpecPaths { paths: m, ..a.paths }, ..a };
+            &&& forall|q: PathId| #[trigger] m.has(q) == a.paths.paths.has(q)
+            &&& forall|q: PathId| #[trigger] owed_ch(c, q) == owed_ch(a, q)
+            &&& forall|q: PathId, d: [u8; 8]| #[trigger] asked_out(c, q, d) == asked_out(a, q, d)
+            &&& forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(c, q, y) == to_echo(a, q, y)
+            &&& c.v_phase_spec() == a.v_phase_spec()
+        }),
+{
+    reveal(crate::path::paths_marked);
+    let c = SpecConn { paths: super::conn_view::SpecPaths { paths: m, ..a.paths }, ..a };
+    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(a);
+    super::conn_vocab::unfold::lemma_unfold_v_phase_spec(c);
+    assert forall|q: PathId| #[trigger] owed_ch(c, q) == owed_ch(a, q) by {
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(a, q);
+        super::conn_vocab::unfold::lemma_unfold_v_has_path(c, q);
+        assert(m.path(q).responses == a.paths.paths.path(q).responses);
+    }
+}
+
+/// `lemma_echoes_sent` from before the marks.
+pub proof fn lemma_echoes_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>)
+    requires
+        trs_lawful(a),
+        trs_lawful(b),
+        super::conn_paths::conn_paths_polled(a, b, r),
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q),
+        r matches Some(d) ==> a.paths.paths.has(d.path),
+    ensures
+        echoes_out(a, b, r),
+{
+    let m = choose|m: crate::path::Paths| #[trigger] super::conn_paths::conn_smalls(a, m, b.now) && paths_sent(m, b.paths.paths, r, b.now);
+    let c = SpecConn { paths: super::conn_view::SpecPaths { paths: m, ..a.paths }, ..a };
+    lemma_echoes_marked(a, m, b.now);
+    super::conn_fed::lemma_lawful_marked(a, m, b.now);
+    lemma_echoes_sent(c, b, r, b.now);
+    lemma_out_marked(a, c, b, r);
+}
+
+/// Nothing came, and what is owed, asked and held is the same.
+pub proof fn lemma_fed_same(a: SpecConn, b: SpecConn)
+    requires
+        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
+        b.rx_log == a.rx_log,
+        forall|q: PathId| #[trigger] owed_ch(b, q) == owed_ch(a, q),
+        forall|q: PathId, d: [u8; 8]| #[trigger] asked_out(b, q, d) == asked_out(a, q, d),
+        forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(b, q, y) == to_echo(a, q, y),
+    ensures
+        echoes_fed(a, b),
+{
+    reveal(echoes_fed);
+    reveal(asks_fed);
+    reveal(holds_fed);
+    assert forall|q: PathId| #[trigger] owed_ch(a, q) <= MAX_RESPONSES implies owed_ch(b, q) <= MAX_RESPONSES by {
+        assert(owed_ch(b, q) == owed_ch(a, q));
+    }
+    assert forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) implies to_echo(b, q, y) by {
+        assert(to_echo(b, q, y) == to_echo(a, q, y));
+    }
+}
+
+/// `echoes_out` reads no mark.
+pub proof fn lemma_out_marked(a: SpecConn, c: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>)
+    requires
+        forall|q: PathId| #[trigger] owed_ch(c, q) == owed_ch(a, q),
+        forall|q: PathId, d: [u8; 8]| #[trigger] asked_out(c, q, d) == asked_out(a, q, d),
+        forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(c, q, y) == to_echo(a, q, y),
+    ensures
+        echoes_out(c, b, r) == echoes_out(a, b, r),
+{
+    reveal(echoes_out);
+    reveal(asks_out);
+    reveal(holds_out);
+    assert forall|q: PathId, y: Seq<u8>| #[trigger] to_echo(a, q, y) == to_echo(c, q, y) by {}
+    assert forall|q: PathId, d: [u8; 8]| #[trigger] asked_out(a, q, d) == asked_out(c, q, d) by {}
+    if echoes_out(c, b, r) {
+        assert forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(r, q) <= owed_ch(a, q) by {
+            assert(owed_ch(c, q) == owed_ch(a, q));
+        }
+    }
+    if echoes_out(a, b, r) {
+        assert forall|q: PathId| #[trigger] owed_ch(b, q) + resp_on(r, q) <= owed_ch(c, q) by {
+            assert(owed_ch(c, q) == owed_ch(a, q));
+        }
+    }
+}
+
 // ---- What they refuse.
 
 /// More owed than was and came; and an answer sent that stays owed.

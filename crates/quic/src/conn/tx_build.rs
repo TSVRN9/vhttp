@@ -1568,9 +1568,9 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
-    /// `poll_transmit` on the budget (the transmit budget, FD-7 lane conn): an Initial and a Handshake CRYPTO chunk and
+    /// `poll_transmit_b` (conn/tx_marked.rs) once the paths are marked: an Initial and a Handshake CRYPTO chunk and
     /// a 1-RTT stream poll at most (`c_tx()`).
-    pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+    pub(super) fn poll_marked_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
             old(self).settled(),

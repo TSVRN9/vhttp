@@ -197,8 +197,9 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
-    lemma_fed_poll(m.h3s.conn, new.h3s.conn, now, dg);
-    (m.h3s.conn, dg)
+    let c = lemma_fed_poll(m.h3s.conn, new.h3s.conn, now, dg);
+    lemma_fed_trans(old.h3s.conn, m.h3s.conn, c, None, 0, 0);
+    (c, dg)
 }
 
 pub proof fn lemma_feds_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)

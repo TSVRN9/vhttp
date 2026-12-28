@@ -160,6 +160,7 @@ mod rec_room;
 mod tx_probe;
 pub use tx_probe::*;
 mod tx_limited;
+mod tx_marked;
 mod tx_went;
 #[cfg(verus_keep_ghost)]
 pub use tx_went::sent_marked;

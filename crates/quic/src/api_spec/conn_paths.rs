@@ -183,6 +183,54 @@ pub open spec fn conn_paths_sent(old: SpecConn, new: SpecConn, r: Option<SpecOut
     super::path_heard::paths_sent(old.paths.paths, new.paths.paths, r, new.now)
 }
 
+/// `m` is `old`'s table as a poll at `now` finds it: while the connection is open, every path is marked whose check for 1200 bytes is due.
+pub open spec fn conn_smalls(old: SpecConn, m: crate::path::Paths, now: u64) -> bool {
+    &&& m.wf()
+    &&& if old.lc.lc.phase_spec() is Open {
+        crate::path::paths_marked(old.paths.paths, m, now, old.v_pto_spec())
+    } else {
+        m == old.paths.paths
+    }
+}
+
+/// What a poll that sent `r` did to the paths' histories: first the marks (`conn_smalls`), then what the send did (`paths_sent`).
+pub open spec fn conn_paths_polled(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    exists|m: crate::path::Paths| #[trigger] conn_smalls(old, m, new.now) && super::path_heard::paths_sent(m, new.paths.paths, r, new.now)
+}
+
+/// Path `q` of an open connection was not marked too small, and its check for 1200 bytes is due at `now`.
+pub open spec fn conn_small_due(c: SpecConn, q: PathId, now: u64) -> bool {
+    c.lc.lc.phase_spec() is Open && c.paths.paths.has(q) && crate::path::small_due(c.paths.paths.path(q), now, c.v_pto_spec())
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// A poll determines it before it sends: the paths marked too small after it are those marked before and those whose check was due as it
+/// began, and what it sent on one of them is a probe or a close.
+pub open spec fn conn_small_polled(old: SpecConn, new: SpecConn, r: Option<SpecOutDatagram>) -> bool {
+    &&& forall|q: PathId| #[trigger] old.paths.paths.has(q) ==> new.paths.paths.path(q).mtu_failed == (old.paths.paths.path(q).mtu_failed
+        || conn_small_due(old, q, new.now))
+    &&& r matches Some(d) ==> new.paths.paths.path(d.path).mtu_failed ==> crate::conn::mtu_failed_frames(d)
+}
+
+/// `conn_small_polled` refuses a poll that sends a STREAM frame where the check was due, and one that leaves the path unmarked.
+pub proof fn lemma_small_polled_rejects(old: SpecConn, new: SpecConn, d: SpecOutDatagram, j: int)
+    requires
+        old.paths.paths.has(d.path),
+        conn_small_due(old, d.path, new.now),
+        d.packets.len() > 0,
+        0 <= j < d.packets[0].frames.len(),
+        d.packets[0].frames[j] is Stream,
+    ensures
+        !conn_small_polled(old, new, Some(d)),
+        !new.paths.paths.path(d.path).mtu_failed ==> !conn_small_polled(old, new, None),
+{
+}
+
 /// What the timer did to the paths' histories: it only abandoned validations, each at least three PTOs after its
 /// challenge went out (`path_run`'s `Expired`; RFC 9000 §8.2.4).
 pub open spec fn conn_paths_timed(old: SpecConn, new: SpecConn) -> bool {

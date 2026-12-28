@@ -1107,7 +1107,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_chals_sent(old, r)
-    &&& conn_paths_sent(old, new, r)
+    &&& conn_paths_polled(old, new, r)
+    &&& conn_small_polled(old, new, r)
     &&& crate::api_spec::echoes::echoes_out(old, new, r)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)

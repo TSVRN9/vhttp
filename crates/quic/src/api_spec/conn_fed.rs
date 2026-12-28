@@ -426,12 +426,72 @@ pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram
         && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
 }
 
-pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)
+/// `a` as a poll finds it, `m` being its paths with the marks of RFC 9000 §14.2.
+pub open spec fn with_paths(a: SpecConn, m: crate::path::Paths) -> SpecConn {
+    SpecConn { paths: super::conn_view::SpecPaths { paths: m, ..a.paths }, ..a }
+}
+
+/// A poll: the marks, with nothing received, then the send.
+pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>) -> (m: SpecConn)
     requires
         conn_step_poll_transmit(a, b, now, r),
     ensures
-        conn_polled(a, b, r, b.now),
+        conn_fed(a, m, None, 0),
+        conn_polled(m, b, r, b.now),
+        exists|p: crate::path::Paths| m == with_paths(a, p) && #[trigger] super::conn_paths::conn_smalls(a, p, b.now),
 {
+    let p = choose|p: crate::path::Paths| #[trigger] super::conn_paths::conn_smalls(a, p, b.now) && paths_sent(p, b.paths.paths, r, b.now);
+    let m = with_paths(a, p);
+    super::echoes::lemma_echoes_marked(a, p, b.now);
+    super::echoes::lemma_out_marked(a, m, b, r);
+    lemma_fed_marked(a, p, b.now);
+    assert(super::conn_paths::conn_paths_kept(m, b)) by {
+        reveal(crate::path::paths_marked);
+    }
+    m
+}
+
+/// The marks alone.
+pub proof fn lemma_fed_marked(a: SpecConn, p: crate::path::Paths, now: u64)
+    requires
+        super::conn_paths::conn_smalls(a, p, now),
+    ensures
+        conn_fed(a, with_paths(a, p), None, 0),
+{
+    let m = with_paths(a, p);
+    super::echoes::lemma_echoes_marked(a, p, now);
+    assert(super::echoes::echoes_fed(a, m)) by {
+        super::echoes::lemma_fed_same(a, m);
+    }
+    reveal(conn_fed);
+    reveal(crate::path::paths_marked);
+    assert(a.rx_log.take(a.rx_log.len() as int) =~= a.rx_log);
+    let (x, y) = (a.paths.paths, p);
+    assert forall|i: PathId| #[trigger] y.ever(i) == x.ever(i) by {}
+    assert forall|i: PathId| #![trigger tr(y, i)] tr_grew(tr(x, i), tr(y, i)) && recv_sum(tr(y, i)) == recv_sum(tr(x, i)) && forall|k: int|
+        tr(x, i).len() <= k < tr(y, i).len() ==> (#[trigger] tr(y, i)[k]) is Small by {
+        lemma_grew_quiet(tr(x, i), tr(y, i));
+    }
+}
+
+/// ... keep every history lawful.
+pub proof fn lemma_lawful_marked(a: SpecConn, p: crate::path::Paths, now: u64)
+    requires
+        super::conn_paths::conn_smalls(a, p, now),
+        trs_lawful(a),
+    ensures
+        trs_lawful(with_paths(a, p)),
+{
+    reveal(trs_lawful);
+    p.lemma_wf();
+    assert forall|q: PathId| amp_ok(#[trigger] tr(p, q)) && run_may(tr(p, q)) by {
+        if p.ever(q) {
+            reveal(super::path_run::path_ran);
+            assert(crate::path::path_ok(p.path(q)));
+        } else {
+            lemma_lawful_none();
+        }
+    }
 }
 
 // ---- What a path's history keeps.

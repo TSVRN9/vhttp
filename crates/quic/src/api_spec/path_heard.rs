@@ -17,6 +17,8 @@ use crate::frame::SpecFrame;
 use crate::path::{kept, Paths, SpecPath};
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use super::path_run::val_run;
 
 verus! {
 
@@ -233,7 +235,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
         AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
             && cx.packets[i as int].kind is Handshake,
         AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
-        AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } => false,
+        AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } | AmpEv::Small { .. } => false,
     }
 }
 
@@ -507,6 +509,60 @@ pub open spec fn paths_sent(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now:
             &&& fs.len() > 0 || forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> !path_frame(#[trigger] d.packets[i].frames[j])
         },
+    }
+}
+
+/// What a send adds to a path's history leaves its mark (`mtu_failed`) as it was.
+proof fn lemma_mark_still(t: Seq<AmpEv>, u: Seq<AmpEv>)
+    requires
+        tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> (#[trigger] u[i]) is Echoed || u[i] is Asked || u[i] is Sent,
+    ensures
+        val_run(u).mtu_failed == val_run(t).mtu_failed,
+    decreases u.len(),
+{
+    if u.len() == t.len() {
+        assert(u =~= t);
+    } else {
+        assert(u[u.len() - 1] is Echoed || u[u.len() - 1] is Asked || u[u.len() - 1] is Sent);
+        let d = u.drop_last();
+        assert forall|i: int| t.len() <= i < d.len() implies (#[trigger] d[i]) is Echoed || d[i] is Asked || d[i] is Sent by {
+            assert(d[i] == u[i]);
+        }
+        assert forall|i: int| 0 <= i < t.len() implies #[trigger] d[i] == t[i] by {
+            assert(u[i] == t[i]);
+        }
+        lemma_mark_still(t, d);
+    }
+}
+
+/// A send marks no path too small, and takes no mark back.
+pub proof fn lemma_sent_marks(a: Paths, b: Paths, r: Option<SpecOutDatagram>, now: u64)
+    requires
+        a.wf(),
+        b.wf(),
+        paths_sent(a, b, r, now),
+    ensures
+        forall|q: PathId| a.has(q) && b.has(q) ==> (#[trigger] b.path(q)).mtu_failed == a.path(q).mtu_failed,
+{
+    reveal(paths_sent);
+    reveal(tr_same);
+    assert forall|q: PathId| a.has(q) && b.has(q) implies (#[trigger] b.path(q)).mtu_failed == a.path(q).mtu_failed by {
+        let (t, u) = (tr(a, q), tr(b, q));
+        a.lemma_val_run(q);
+        b.lemma_val_run(q);
+        if let Some(d) = r {
+            if q == d.path {
+                let (fs, n) = (path_frames(d), out_datagram_len(d));
+                assert forall|i: int| t.len() <= i < u.len() implies (#[trigger] u[i]) is Echoed || u[i] is Asked || u[i] is Sent by {
+                    if i < u.len() - 1 {
+                        let j = i - t.len();
+                        assert(frame_out(u[t.len() + j], fs[j], now, n));
+                    }
+                }
+                lemma_mark_still(t, u);
+            }
+        }
     }
 }
 

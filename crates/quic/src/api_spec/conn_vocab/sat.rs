@@ -676,6 +676,25 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
     reveal(crate::conn::rx_rec_steps);
 }
 
+/// A view whose paths wait for no answer has no check for 1200 bytes due: a poll that sends nothing marks none.
+proof fn lemma_sat_unmarked(z: SpecConn)
+    requires
+        z.paths.paths.wf(),
+        forall|q: PathId| #[trigger] z.paths.paths.has(q) ==> z.paths.paths.path(q).challenge is None,
+    ensures
+        conn_smalls(z, z.paths.paths, z.now),
+        conn_paths_polled(z, z, None),
+        conn_small_polled(z, z, None),
+{
+    let a = z.paths.paths;
+    reveal(crate::path::paths_marked);
+    assert forall|q: PathId| #[trigger] a.path(q) == (if a.has(q) { crate::path::small_marked(a.path(q), z.now, z.v_pto_spec()) } else { a.path(q) }) by {
+        assert(a.has(q) ==> a.path(q).challenge is None);
+    }
+    assert(conn_smalls(z, a, z.now));
+    crate::api_spec::path_heard::lemma_sent_none(a, z.now);
+}
+
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,
 /// `on_timeout`, `on_reset_candidate`.
 proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
@@ -695,7 +714,10 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     reveal(crate::api_spec::acks::conn_acks_told);
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
-    crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
+    assert forall|q: PathId| #[trigger] z.paths.paths.has(q) implies z.paths.paths.path(q).challenge is None by {
+        assert(z.paths.paths.ids().contains(q));
+    }
+    lemma_sat_unmarked(z);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
@@ -2674,7 +2696,10 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_fold_empty(z.cids.routed_g);
     let s = z.streams.streams->0;
     crate::conn::lemma_rec_kept_refl(z);
-    crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
+    assert forall|q: PathId| #[trigger] z.paths.paths.has(q) implies z.paths.paths.path(q).challenge is None by {
+        assert(z.paths.paths.ids().contains(q));
+    }
+    lemma_sat_unmarked(z);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
     crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
     crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
@@ -2930,7 +2955,8 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         n.polled.len() == 0,
         n.now == 0,
         o.now == 0,
-        conn_paths_sent(o, n, Some(sat_ping())),
+        conn_paths_polled(o, n, Some(sat_ping())),
+        conn_small_polled(o, n, Some(sat_ping())),
         crate::api_spec::echoes::echoes_out(o, n, Some(sat_ping())),
         conn_paths_kept(o, n),
         conn_tx_ended(o, n),
@@ -2975,7 +3001,8 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_paths_sent(w.zd, w.zy, Some(sat_ping())),
+        conn_paths_polled(w.zd, w.zy, Some(sat_ping())),
+        conn_small_polled(w.zd, w.zy, Some(sat_ping())),
         crate::api_spec::echoes::echoes_out(w.zd, w.zy, Some(sat_ping())),
         conn_paths_kept(w.zd, w.zy),
 {
@@ -2989,6 +3016,13 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     }
     assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
     crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
+    // Path 0 was asked nothing, so no check is due and the marks are none.
+    super::unfold::lemma_unfold_v_pto_spec(w.zd);
+    reveal(crate::path::paths_marked);
+    assert forall|q: PathId| #[trigger] a.path(q) == (if a.has(q) { crate::path::small_marked(a.path(q), w.zy.now, w.zd.v_pto_spec()) } else { a.path(q) }) by {
+        assert(a.has(q) ==> q == 0);
+    }
+    assert(conn_smalls(w.zd, a, w.zy.now));
 }
 
 /// `lemma_sat_open_first`'s logs and judges (split for the rlimit).

@@ -338,7 +338,7 @@ PATHS_STEP = {
     'on_datagram': ['conn_paths_within(old, new, path)', 'conn_paths_fresh(old, new)', 'conn_chals_drawn(old, new, rand)', 'conn_spin_kept(old, new)', 'conn_moved_asked(old, new)'],
     'on_timeout': ['conn_paths_kept(old, new)', 'conn_paths_timed(old, new)', 'crate::api_spec::echoes::echoes_out(old, new, None)'],
     'on_handshake_complete': ['conn_spin_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_sent(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_chals_sent(old, r)', 'conn_paths_polled(old, new, r)', 'conn_small_polled(old, new, r)', 'crate::api_spec::echoes::echoes_out(old, new, r)', 'conn_sent_held(old, r)',
                       'conn_limited(new, r)', 'crate::conn::sent_marked(new, r)', 'crate::api_spec::ld_sent::conn_sent_counted(old, new, r)', 'crate::conn::log_spun(new.v_out_log(), new.paths.spin)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO

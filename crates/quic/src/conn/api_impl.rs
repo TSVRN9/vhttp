@@ -41,7 +41,7 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
         old.wf(),
         new.wf(),
         conn_paths_kept(old.view_spec(), new.view_spec()),
-        r is None && conn_paths_timed(old.view_spec(), new.view_spec()) || conn_paths_sent(old.view_spec(), new.view_spec(), r) && conn_sent_held(old.view_spec(), r),
+        r is None && conn_paths_timed(old.view_spec(), new.view_spec()) || conn_paths_polled(old.view_spec(), new.view_spec(), r) && conn_sent_held(old.view_spec(), r),
     ensures
         crate::api_spec::echoes::echoes_out(old.view_spec(), new.view_spec(), r),
 {
@@ -53,8 +53,8 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
         crate::api_spec::conn_paths::lemma_conn_paths(b);
         assert(crate::api_spec::conn_paths::conn_paths(a).contains(q) == crate::api_spec::conn_paths::conn_paths(b).contains(q));
     }
-    if conn_paths_sent(a, b, r) && conn_sent_held(a, r) {
-        crate::api_spec::echoes::lemma_echoes_sent(a, b, r, b.now);
+    if conn_paths_polled(a, b, r) && conn_sent_held(a, r) {
+        crate::api_spec::echoes::lemma_echoes_polled(a, b, r);
     } else {
         crate::api_spec::echoes::lemma_echoes_timed(a, b);
     }
