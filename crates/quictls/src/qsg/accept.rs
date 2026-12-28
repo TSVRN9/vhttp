@@ -795,7 +795,52 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 return (None, CapVec::new(0));
             },
         };
-        let (s, failed) = match Self::first_conn(d, path, now, r, tp, &keys, Tracked(b)) {
+        Self::accept_keyed(cfg, d, path, now, r, tp, &mut keys, Tracked(b))
+    }
+
+    /// `accept` past the Initial keys, which are the caller's: slot 0 is emptied (`forget_pair`, so zeroed first) however
+    /// this ends, refused or accepted. The connection gets a copy of its own.
+    #[verifier::spinoff_prover]
+    fn accept_keyed(
+        cfg: &'a ServerConfig,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        r: &Rand,
+        tp: &TransportParams,
+        keys: &mut [Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Option<Self>, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            old(keys).deep_view().len() == 3 && old(keys).deep_view()[0] is Some && old(keys).deep_view()[1] is None
+                && old(keys).deep_view()[2] is None,
+            old(keys).deep_view() == accept_keys(d@),
+            accept_keys_ok(d@, old(keys).deep_view()),
+            old(b).n() >= x_qs_accept(d@.len() as nat) - (d@.len() + 24) - x_initial_keys(MAX_CID_LEN as nat),
+        ensures
+            final(keys)@[0] is None,
+            res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
+            match res.0 {
+                Some(q) => q.wf() && q.view().tls.cfg == cfg@ && accepted_ok(
+                    d@,
+                    path,
+                    now,
+                    qs_rand(*r),
+                    *tp,
+                    Some(q.view()),
+                    res.1@,
+                ),
+                None => accepted_ok(d@, path, now, qs_rand(*r), *tp, None, res.1@),
+            },
+            old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat) - (d@.len() + 24) - x_initial_keys(MAX_CID_LEN as nat),
+            sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_accept(d@.len() as nat) - d@.len() - A_INITIAL,
+    {
+        proof {
+            lemma_ledger_accept_refused(d@.len() as nat);
+        }
+        let (s, failed) = match Self::first_conn(d, path, now, r, tp, keys, Tracked(b)) {
             Some(x) => x,
             None => {
                 forget_pair(&mut keys[0]);
@@ -820,7 +865,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         (Some(q), ev)
     }
 
-    /// The header's parse, `c_header(d)`: the Destination Connection ID of the client's first Initial packet.
     fn accept_dcid(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (dcid: Option<Vec<u8>>)
         requires
             old(b).n() >= d@.len() + 24,

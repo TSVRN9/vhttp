@@ -37,7 +37,7 @@ read for this change); a destructor covers every path, a call by hand has nothin
 | crypto::p256::p256_ecdh | the shared point | `ecdh_out`: both coordinates zero |
 | crypto::ecdsa::p256_ecdsa_sign | the scalar's copy, K and V, the nonce | `sign_in`: x, K, V zeroed; `attempt`: the nonce zeroed |
 | quic::pkt_ct::open_sel_ct | the selected packet keys | `open_wiped`: all three zeroed |
-| quictls::qsg::accept::accept | the Initial keys (RFC 9001 §5.2: from a public value) | an assert on each path only: row sc-wipe-accept |
+| quictls::qsg::accept::accept, accept_keyed | the Initial keys (RFC 9001 §5.2: from a public value) | `accept` owns them; `accept_keyed` ensures `final(keys)@[0] is None` in every outcome |
 
 ## Owners that cannot return with the secret in hand
 
@@ -60,7 +60,7 @@ added there is not caught (the RCA says so).
 
 ## State
 
-Done: all of the first table but `accept`, whose file another session is changing. Not reached: see the RCA. Open: sc-wipe-accept. What the
+Done: all of the first table (`accept` by cl-wipes). Not reached: see the RCA. What the
 review of this work found, and what became of it: docs/areas/cl-wipeerr2.md.
 
 Checked: `prepush.sh -k` over byteq, crypto, loader, tls, quic and shell exits 0 (gates, tests, ct-check, five seeds, highest 6.87M:

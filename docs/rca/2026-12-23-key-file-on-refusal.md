@@ -38,7 +38,7 @@
   the caller unchanged, by contract (`build_config`), and the caller, a worker itself, zeroes it. The key file: `program` owns it, `serve_keyed` ensures it zeroed however the process
   ends. The full list, fn by fn, is docs/areas/cl-wipeerr.md. Critic lemmas (`lemma_wiped_rejects`, `lemma_held_wiped_rejects`,
   `lemma_blocks_wiped_rejects`, `lemma_chains_wiped_rejects`) show that one nonzero octet anywhere is refused.
-- **Class status**: closed by proof for a worker's paths, but for `quictls` `accept` (carryover sc-wipe-accept). The form does not reach:
+- **Class status**: closed by proof for a worker's paths (`quictls` `accept` since cl-wipes). The form does not reach:
   - copies the compiler makes: registers, spills, the slot a value was moved from, a value returned by value (TRUSTED.md, "Secret lifetime");
   - elements that hold a secret inline and are moved out of a heap buffer, or that a growing buffer leaves behind: closed by representation
     for the signing key; the other such buffers are listed in docs/areas/cl-wipeerr2.md, none is grown or freed with a secret in it that is
