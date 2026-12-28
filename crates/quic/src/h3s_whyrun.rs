@@ -25,8 +25,8 @@ use crate::recv_stream::{data_of, lemma_recv_inv};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{chunks_in, fin_in, frame_set, rst_in};
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_refused::{rfc_h3_abort, RfcH3Trace};
-use h3::codes::{H3_REQUEST_CANCELLED, H3_REQUEST_INCOMPLETE};
+use h3::api_spec::h3_refused::{rfc_h3_abort, tight, RfcH3Trace};
+use h3::codes::{H3_NO_ERROR, H3_REQUEST_CANCELLED, H3_REQUEST_INCOMPLETE, H3_REQUEST_REJECTED};
 #[cfg(verus_keep_ghost)]
 use h3::req_head::rfc_request_head;
 
@@ -56,11 +56,16 @@ pub open spec fn bytes_why(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64, n: 
 //# code.
 /// A RESET_STREAM of stream `x` with code `c` has a reason in the frames `fs` the connection took and the GOAWAYs `gs` h3
 /// sent: the client's STOP_SENDING with that code, its own reset of the stream (before its request was whole, or once the
-/// application had it), or its request (`bytes_why`).
-pub open spec fn reset_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64) -> bool {
+/// application had it), or its request (`bytes_why`). H3_NO_ERROR is no code to give up a response with; and H3_REQUEST_REJECTED
+/// says a GOAWAY excluded the request, or that the client's limit (`tight`) has no room for h3's own answer to it (RFC 9110 §5.4).
+pub open spec fn reset_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, tight: bool, x: u64, c: u64) -> bool {
     ||| crate::streams::stop_echoed(frame_set(fs), x, c)
     ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
-    ||| stop_reason(fs, gs, x, c)
+    ||| {
+        &&& stop_reason(fs, gs, x, c)
+        &&& c != H3_NO_ERROR
+        &&& c == H3_REQUEST_REJECTED ==> tight || gs.len() > 0 && x >= gs.last()
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -72,9 +77,9 @@ pub open spec fn stop_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64) -
 }
 
 /// `f`, if a RESET_STREAM or a STOP_SENDING, has its reason.
-pub open spec fn abort_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, f: SpecFrame) -> bool {
+pub open spec fn abort_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, tight: bool, f: SpecFrame) -> bool {
     match f {
-        SpecFrame::ResetStream { stream_id, error_code, .. } => reset_reason(fs, gs, stream_id, error_code),
+        SpecFrame::ResetStream { stream_id, error_code, .. } => reset_reason(fs, gs, tight, stream_id, error_code),
         SpecFrame::StopSending { stream_id, error_code } => stop_reason(fs, gs, stream_id, error_code),
         _ => true,
     }
@@ -84,7 +89,7 @@ pub open spec fn abort_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, f: SpecFrame) ->
 #[verifier::opaque]
 pub open spec fn resets_reasoned(v: SpecH3Server, fs: Seq<SpecFrame>) -> bool {
     v.conn.v_phase_spec() is Open ==> forall|m: int, f: SpecFrame|
-        0 <= m < v.conn.v_out_log().len() && #[trigger] carries(v.conn.v_out_log()[m], f) ==> abort_reason(fs, v.h3.v_goaways(), f)
+        0 <= m < v.conn.v_out_log().len() && #[trigger] carries(v.conn.v_out_log()[m], f) ==> abort_reason(fs, v.h3.v_goaways(), tight(v.h3.v_peer_max_field_section()), f)
 }
 
 /// `c0` had no streams (`accept`), and the connection has since taken the frames `fs`.
@@ -100,7 +105,7 @@ pub proof fn lemma_run_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>)
     reveal(resets_held);
     let l = v.conn.v_out_log();
     if v.conn.v_phase_spec() is Open {
-        assert forall|m: int, f: SpecFrame| 0 <= m < l.len() && #[trigger] carries(l[m], f) implies abort_reason(fs, v.h3.v_goaways(), f) by {
+        assert forall|m: int, f: SpecFrame| 0 <= m < l.len() && #[trigger] carries(l[m], f) implies abort_reason(fs, v.h3.v_goaways(), tight(v.h3.v_peer_max_field_section()), f) by {
             assert(abort_held(v.conn, f));
             if let SpecFrame::ResetStream { stream_id: x, error_code: c, .. } = f {
                 assert(v.conn.streams.streams is Some);
@@ -124,7 +129,7 @@ proof fn lemma_one_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64
         h3s_held_ok(v),
         v.conn.streams.streams is Some,
     ensures
-        v.conn.streams.streams->0.reset_code(x) matches Some(c) ==> reset_reason(fs, v.h3.v_goaways(), x, c),
+        v.conn.streams.streams->0.reset_code(x) matches Some(c) ==> reset_reason(fs, v.h3.v_goaways(), tight(v.h3.v_peer_max_field_section()), x, c),
         v.conn.streams.streams->0.rx_spec(x).stop matches Some(c) ==> stop_reason(fs, v.h3.v_goaways(), x, c),
 {
     assert(rx_run_one(c0, v.conn, fs, x)) by {
@@ -152,6 +157,21 @@ proof fn lemma_one_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64
         assert(s.reset_ours(x) && stop_why(e, g, x, s.reset_code(x)->0) ==> bytes_why(fs, gs, x, s.reset_code(x)->0, n, fin));
         assert(s.rx_spec(x).stop is Some ==> bytes_why(fs, gs, x, s.rx_spec(x).stop->0, n, fin));
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+/// The old clause took both: h3's answer to such a head given up with H3_NO_ERROR, and with H3_REQUEST_REJECTED although the client's SETTINGS allow it.
+pub proof fn lemma_reset_reason_rejects(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64)
+    requires
+        !frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: H3_NO_ERROR }),
+        !frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: H3_REQUEST_REJECTED }),
+        gs.len() == 0 || x < gs.last(),
+    ensures
+        !reset_reason(fs, gs, false, x, H3_NO_ERROR),
+        !reset_reason(fs, gs, false, x, H3_REQUEST_REJECTED),
+{
 }
 
 } // verus!

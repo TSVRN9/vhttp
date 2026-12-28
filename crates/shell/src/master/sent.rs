@@ -8,6 +8,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_abort;
 #[cfg(verus_keep_ghost)]
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
@@ -85,6 +87,22 @@ pub open spec fn is_piece(piece: Seq<u8>, whole: Seq<u8>, offset: u64) -> bool {
     offset + piece.len() <= whole.len() && piece == whole.subrange(offset as int, offset + piece.len())
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// Of the reasons `rfc_h3_abort` has to stop reading request `id` with `c`, one to give up our answer too: the request's stream error; a GOAWAY
+/// that excluded it; or, for a head HTTP/3 answers itself (431, 421, 501), H3_REQUEST_REJECTED when no response was written and the client's
+/// SETTINGS allow none. H3_NO_ERROR only stops the client's sending, behind a whole answer.
+pub open spec fn cuts_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64) -> bool {
+    let t = h3_seen(h, l, a);
+    ||| rfc_request_stream(t.req[id], h3_read(a, id).1).1 == Some(ReqError::Stream(c))
+    ||| c == h3::codes::H3_REQUEST_REJECTED && t.goaways.len() > 0 && id >= t.goaways.last()
+    ||| c == h3::codes::H3_REQUEST_REJECTED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
+}
+
 /// Frame `f` may be sent in a packet of kind `k`; `s` holds the frames sent before it, its own datagram's included.
 pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr,
     f: SpecFrame) -> bool {
@@ -148,7 +166,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
                 stream_id,
                 h3_read(a, stream_id).1,
                 error_code,
-            ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
+            ) && cuts_answer(h, cfg, l, a, stream_id, error_code) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
                 == h3::codes::H3_REQUEST_CANCELLED) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id)
                 && over_their_limit(h, cfg, l, a, stream_id)
         },
