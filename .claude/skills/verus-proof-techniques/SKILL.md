@@ -684,3 +684,7 @@ it passed with one lemma for each source and the premises handed between them un
 - **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
   (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
 - **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
+
+## From cl-close-opened
+- **A quantifier over `clocks(h)[k] <= q < clocks(h)[k + 1]` triggered on `clocks(h)[k]` feeds itself** (the term at `k + 1` instantiates it again): a lemma that
+  only passes it on ran out with every other spec hidden. Name it in an opaque spec fn and reveal it where it is used (`shell::critic::busy::all_lucky`).

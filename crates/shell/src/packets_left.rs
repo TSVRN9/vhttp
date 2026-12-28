@@ -115,7 +115,7 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
 
 /// The 1-RTT keys of generation `g` for the datagram `h[at]`, `m` acts into life `l`, where it is not proved that they are tried: the server began a
 /// generation of its own within the turn, before the datagram; or `g` is the one before the last used and a packet of the one after that came, or no 1-RTT
-/// packet of the client's was opened.
+/// packet of the client's was opened (open carryover e4-gen-tried).
 pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: nat, k: PacketKind, m: int) -> bool {
     let (c, u) = (l.acts.take(m), at_read(h, l, at));
     &&& k is OneRtt
