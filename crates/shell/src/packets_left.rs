@@ -1,4 +1,4 @@
-//! What of `received_ok`'s clauses on the packets of a datagram (`all_opened`, `errors_seen`) is not proved, for the lives that were there when it came:
+//! `received_ok`'s clauses on the packets of a datagram (`all_opened`, `errors_seen`), for the lives that were there when it came:
 //! `heard_out::all_heard_out` says of each packet that it is an act or why not, and here that is brought to the lives with loss recovery's acts and to
 //! the master's own words (with `early_home::all_early`: a handshake packet comes from where the connection began).
 #![allow(unused_imports)]

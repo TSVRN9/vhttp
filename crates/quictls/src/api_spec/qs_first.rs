@@ -516,16 +516,6 @@ pub proof fn lemma_first_conn(f: SpecPlain, len: usize, path: PathId, now: u64, 
     unfold::lemma_unfold_v_out_log(c0);
 }
 
-proof fn lemma_first_heads(w: PassCx, rx: SpecRx, f: nat, all: Seq<(SpecPlain, bool)>)
-    requires
-        all == in_turns(w, rx, None, f),
-        rx.packets.len() > 0 || rx.error is Some,
-    ensures
-        all.len() > 0,
-        all[0].0 == if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 },
-{
-}
-
 /// What the pipeline's account says of the accepting datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_first_run_of(c0: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, t: u64, f: SpecPlain, all: Seq<(SpecPlain, bool)>, took: Seq<bool>)
