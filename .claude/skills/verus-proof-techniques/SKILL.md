@@ -779,3 +779,9 @@ it passed with one lemma for each source and the premises handed between them un
 ## From cl-close-opened
 - **A quantifier over `clocks(h)[k] <= q < clocks(h)[k + 1]` triggered on `clocks(h)[k]` feeds itself** (the term at `k + 1` instantiates it again): a lemma that
   only passes it on ran out with every other spec hidden. Name it in an opaque spec fn and reveal it where it is used (`shell::critic::busy::all_lucky`).
+
+## From cl-recpaths
+- **Every obligation after some point fails, `assert` of an `ensures` just assumed included**: something assumed diverges, and `--profile` shows nothing (a few hundred
+  cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
+  inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
+  What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.
