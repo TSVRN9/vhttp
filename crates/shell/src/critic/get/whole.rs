@@ -159,6 +159,9 @@ proof fn lemma_no_goaway(gs: Seq<u64>)
         gs.len() == 0,
 {
     assert(goaway_frames(gs).len() == 0);
+    if gs.len() > 0 {
+        wire::varint::lemma_varint_nonempty(h3::codes::FRAME_GOAWAY);
+    }
 }
 
 proof fn lemma_goaways(r: Run)

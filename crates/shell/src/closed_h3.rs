@@ -336,7 +336,7 @@ proof fn lemma_goaway_longer(q: SpecQuicServer)
     reveal(quic::api_spec::h3s_ensures::h3s_own_at);
     reveal(h3::api::h3_ctrl_ok);
     let g = q.h3s.h3.v_goaways();
-    assert(goaway_frames(g).len() > 0) by { reveal(spec_varint) }
+    assert(goaway_frames(g).len() > 0) by { wire::varint::lemma_varint_nonempty(h3::codes::FRAME_GOAWAY) }
 }
 
 /// A stopping server ends an open connection after it said so.

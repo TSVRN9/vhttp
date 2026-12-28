@@ -1,4 +1,4 @@
-# The workspace fns of the shipped build that ask the allocator through code of other crates (std, vstd, vest_lib): `ask <blocks> <fn> -> <callee>`,
+# The workspace fns of the shipped build that ask the allocator through code of other crates (std, vstd): `ask <blocks> <fn> -> <callee>`,
 # <blocks> how many blocks of the fn's MIR run <callee>. `ct-front claim` (ctmir::asks, `asks_sound`) finds them in the MIR and refuses a build where
 # a line is missing or stale; scripts/ct-check.sh prints the difference. Row mem-ask-sites: a new line needs a report on the Budget, or on
 # byteq::live's meter, of all the bytes it asks for. The list says who asks, not how much.
@@ -42,8 +42,7 @@ ask 1 <os::Os as shell::sys::Sys>::open -> std::slice::<impl [&[u8]]>::concat
 ask 1 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<quic::frame::Frame> as std::clone::Clone>::clone
 ask 3 <quic::datagram::PlainPacket as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
 ask 4 <quic::frame::Frame as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
-ask 15 <wire::varint::QuicVarInt<true> as vest_lib::core::exec::serializer::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte
-ask 15 <wire::varint::QuicVarInt<true> as vest_lib::prelude::Serializer<std::vec::Vec<u8>, u64>>::serialize_into -> <std::vec::Vec<u8> as vest_lib::prelude::OutputBuf>::write_byte
+ask 1 wire::varint::put_varint -> std::vec::Vec::extend_from_slice
 ask 1 byteq::avl::join_b -> std::boxed::Box::new
 ask 1 byteq::avl::mk -> std::boxed::Box::new
 ask 1 byteq::capvec::CapVec::new -> std::vec::from_elem

@@ -483,6 +483,7 @@ proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQu
 }
 
 /// `lemma_timer_pre` for a stopping server's step, which issues no CID.
+#[verifier::spinoff_prover]
 proof fn lemma_part_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, end: bool, now: u64)
     requires
         units_inv(v0),
@@ -1547,6 +1548,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub(crate) proof fn lemma_finish(
         &self,
         a: Self,
@@ -2178,6 +2180,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.free.count() == MAX_CONNS
     }
 
+    #[verifier::spinoff_prover]
     fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         proof {
             lemma_unit_covers(0, self.v@.size);

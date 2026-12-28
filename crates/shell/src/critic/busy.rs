@@ -124,6 +124,7 @@ proof fn lemma_long(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, 
 
 /// MM-94 (fixed): a server that is never idle owes a response (or its handshake flight) for ever, and sends a PING, an ACK or credit now
 /// and then: any datagram counted as progress. Only bytes that are owed do.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pings_are_no_progress_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         0 <= j < ls.len(),

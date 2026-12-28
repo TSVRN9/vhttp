@@ -520,6 +520,12 @@ pub proof fn theorem_serialize_matches_rfc(v: u64)
 }
 
 /// The shift/OR bytes `spec_varint` is, and their number: the RFC's shortest length.
+pub proof fn lemma_varint_nonempty(v: u64)
+    ensures
+        spec_varint(v).len() > 0,
+{
+}
+
 pub proof fn lemma_serialize_bytes(v: u64)
     requires
         v <= VARINT_MAX,

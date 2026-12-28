@@ -903,7 +903,9 @@ proof fn lemma_tp_some(p: quic::tp::SpecTp)
     ensures
         quic::tp::spec_server_tp_bytes(p).len() > 0,
 {
-    assert forall|id: u64, v: Seq<u8>| (#[trigger] quic::tp::spec_tp_entry(id, v)).len() > 0 by {}
+    assert forall|id: u64, v: Seq<u8>| (#[trigger] quic::tp::spec_tp_entry(id, v)).len() > 0 by {
+        wire::varint::lemma_varint_nonempty(id);
+    }
 }
 
 pub proof fn lemma_timeout_rx(a: SpecQuicServer, now: u64, rand: Seq<u8>, b: SpecQuicServer, ev: Seq<AppEvent>)
