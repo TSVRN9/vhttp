@@ -7,6 +7,10 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use crate::units::timer_due;
+#[cfg(verus_keep_ghost)]
+use crate::wake::unslept_why;
+#[cfg(verus_keep_ghost)]
 use quic::datagram::SpecOutPacket;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -121,13 +125,25 @@ pub proof fn lemma_small_path_spared(p: SpecOutPacket, c: SpecFrame, d: [u8; 8],
 }
 
 /// RT4-5 (open, `rt4-turns-free`): `cost_ok` bounds each turn and not their number, so a server that takes turn upon turn
-/// that does nothing is within it.
+/// that does nothing is within it. `master` still does; `Server::turn` says more (`lemma_spin_rejects`).
 pub proof fn lemma_idle_turns(h: Seq<Ev>, r: Res)
     requires
         r.steps == Seq::new(clocks(h).len(), |i: int| 0nat),
     ensures
         cost_ok(h, r),
 {
+}
+
+/// RT4-5, the part asked of each turn (`Server::turn`'s `unslept_why`): a turn of a server with no datagram held, nothing
+/// backlogged and no timer due that does not wait, as a server that spins would, is refused.
+pub proof fn lemma_spin_rejects(s: SpecServer)
+    requires
+        s.backlog.len() == 0,
+        !timer_due(s, s.last_now),
+    ensures
+        !unslept_why(s, false, None),
+{
+    reveal(unslept_why);
 }
 
 } // verus!
