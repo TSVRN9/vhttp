@@ -38,9 +38,14 @@ Left before `persists_counted` can leave `act_ok::window_left`:
 
 - Waiting batch: closed. A packet that is no probe goes only with no lost record waiting (`lemma_sent_open`), and a pair waits only in a lost
   batch, so none does (`lemma_no_wait`, which still states only the weaker: its space given up). A probe may go while one waits; `window_left` allows that (`probes`, `can_probe`).
-- `mad_anew`: `lemma_mad_kept`, given `params_first` (each ack-eliciting packet left after the client's parameters were in). `params_first` is
-  not proved: of an Initial packet it needs that quic puts a PING only in a probe (`tx_probe::frames_b`), which no ensures says as far as the
-  shell. `lemma_params_stay` has that the parameters, once in, do not change.
+- `mad_anew`: **open.** `lemma_mad_kept` disproves it given `params_first` (each ack-eliciting packet left after the client's parameters were
+  in), and `params_first` is false of a life asked to retry: the HelloRetryRequest is an ack-eliciting Initial packet that leaves before TLS
+  gives them (docs/rca/2026-12-28-params-after-a-retry.md). Its ACK is also an RTT sample before the parameters, so the argument of the ruling
+  above does not hold there either. Whether a pair judged can then be excused: a pair needs two ack-eliciting packets after that sample, so two
+  more probes in Initial while the second ClientHello is incomplete, then both lost and judged after it completed with another `max_ack_delay`
+  than 25 ms. Read from the code, not shown. Without a retry `params_first` is not proved: it needs that quic puts a PING only in a probe
+  (`tx_probe::frames_b`), which no ensures says as far as the shell. `lemma_params_stay` has that the parameters, once in, do not change.
+  `lemma_named_upto` is `lemma_judged_named` at a view of the run, `params_first` its premise.
 - Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
   one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
 - **Open: a discard with an ACK of another space.** A batch of a discarded space is judged only if no ACK frame of another space came

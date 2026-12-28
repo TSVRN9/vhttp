@@ -6,8 +6,12 @@
 use vstd::prelude::*;
 
 use crate::home_judged::{awaited, fated, judged_all, judged_in_run, lemma_seen_lost, mad_anew, seen_in_run};
-use crate::home_told::{lemma_between_named, no_gap, told_by_acks};
+use crate::home_judged_life::{judged_by, lemma_judged_upto};
+use crate::home_rtt::{stayed, tps_as};
+use crate::home_told::{lemma_between_named, lemma_no_gap_upto, no_gap, told_by_acks};
+use crate::exact::led_of;
 use crate::judged_run::lemma_pkts_cat;
+use crate::woven::whole_of;
 use crate::master::handshake::*;
 use crate::master::*;
 use crate::theorem::*;
@@ -25,7 +29,10 @@ use quic::api_spec::ld_judged::{between, told};
 use quic::api_spec::ld_run::ld_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::lemma_at;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::lemma_ld_init_fit;
 use quic::api_spec::ld_run::{LdAct, LdRun};
+use quic::route::ConnId;
 use tls::flight::SpecTlsEvent;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_on_crypto, spec_rank, theorem_event_discipline};
@@ -51,13 +58,17 @@ pub proof fn lemma_sent_open(r: LdRun, i: int)
 pub proof fn lemma_no_wait(r: LdRun, i: int, x: Pkt, y: Pkt, mad: u64)
     requires
         ld_ok(r),
-        0 <= i < r.steps.len(),
+        0 <= i <= r.steps.len(),
         !lost_pending(r.at(i).v),
         awaited(r, i, x, y, mad),
     ensures
         given_up(r.at(i), x.k),
 {
-    lemma_fit(r, i);
+    if i == 0 {
+        lemma_ld_init_fit(r.first);
+    } else {
+        lemma_fit(r, i - 1);
+    }
     assert(rec_inv(r.at(i).v)) by {
         reveal(ld_fit);
     }
@@ -134,8 +145,9 @@ pub proof fn lemma_params_stay(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
 }
 
-/// Each ack-eliciting packet of the acts `a` left after the client's transport parameters were in. NOT proved of the server's lives: of an
-/// Initial packet it needs that quic puts a PING only in a probe (`conn::tx_probe`), which no ensures of quic says.
+/// Each ack-eliciting packet of the acts `a` left after the client's transport parameters were in. NOT true of every life of the server: a
+/// HelloRetryRequest is an ack-eliciting Initial packet that leaves before them (docs/rca/2026-12-28-params-after-a-retry.md). Of the
+/// other lives it is not proved (carryover mm-persist-all).
 pub open spec fn params_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     forall|n: int, i: int| 0 <= n <= a.len() && 0 <= i < pkts(h, a.take(n)).len() && (#[trigger] pkts(h, a.take(n))[i]).eliciting ==> peer_params(
         tls(h, cfg, l, a.take(n)).1,
@@ -217,7 +229,7 @@ pub proof fn lemma_judged_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         judged_all(h, cfg, l, a, r, i, x),
         params_first(h, cfg, l, a),
         ld_ok(r),
-        0 <= i < r.steps.len(),
+        0 <= i <= r.steps.len(),
         !lost_pending(r.at(i).v),
     ensures
         forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> {
@@ -255,7 +267,7 @@ pub proof fn lemma_judged_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         judged_all(h, cfg, l, a, r, i, x),
         params_first(h, cfg, l, a),
         ld_ok(r),
-        0 <= i < r.steps.len(),
+        0 <= i <= r.steps.len(),
         !lost_pending(r.at(i).v),
         told_by_acks(a, r),
         no_gap(pkts(h, a)),
@@ -283,6 +295,82 @@ pub proof fn lemma_judged_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
             lemma_between_named(h, a, r, i, k, p, q);
         }
     }
+}
+
+/// What the open slot of a view owes of the pairs seen, its history `r` and its life's acts `a`.
+pub open spec fn named_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun) -> bool {
+    params_first(h, cfg, l, a) && !lost_pending(r.now_state().v) ==> forall|to: Addr, p: int, q: int| #[trigger]
+        seen_in_run(h, cfg, l, a, to, p, q) ==> {
+            persisted(h, a, to, p, q) || given_up(r.now_state(), pkts(h, a)[p].k) || named_between(h, a, p, q)
+        }
+}
+
+/// `lemma_judged_named` at the history's own end, of what `lemma_judged_upto` gives.
+#[verifier::spinoff_prover]
+proof fn lemma_named_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, x: Addr)
+    requires
+        judged_by(h, cfg, l, a, r, x),
+        told_by_acks(a, r),
+        no_gap(pkts(h, a)),
+    ensures
+        named_open(h, cfg, l, a, r),
+{
+    hide(params_first);
+    hide(seen_in_run);
+    hide(persisted);
+    hide(named_between);
+    hide(pkts);
+    hide(no_gap);
+    assert(ld_ok(r) && judged_all(h, cfg, l, a, r, r.steps.len() as int, x));
+    if params_first(h, cfg, l, a) && !lost_pending(r.now_state().v) {
+        lemma_judged_named(h, cfg, l, a, r, r.steps.len() as int, x);
+    }
+}
+
+/// `lemma_judged_upto` for one open slot.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_judged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        judged_by(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn.ld, x),
+        told_by_acks(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    assert(tps_as(w, w.ls));
+    lemma_judged_upto(h, cfg, w.ls, run, units, k, w.who[c], x);
+}
+
+/// `lemma_judged_named` over a run: at a view, of the open slot of a life whose client stayed, with no lost record waiting in it.
+/// `params_first` stays a premise, and a life that was asked to retry breaks it: the HelloRetryRequest is an ack-eliciting Initial packet
+/// that leaves before TLS gives the client's parameters (RFC 8446 §4.1.4; docs/rca/2026-12-28-params-after-a-retry.md).
+#[verifier::spinoff_prover]
+pub proof fn lemma_named_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        named_open(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn.ld),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (l, a, r) = (w.ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld);
+    lemma_slot_judged(h, cfg, run, units, k, c, x);
+    lemma_no_gap_upto(h, cfg, run, units, k, j);
+    lemma_named_now(h, cfg, l, a, r, x);
 }
 
 } // verus!
