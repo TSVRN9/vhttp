@@ -291,7 +291,8 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Lost { k, n, mad, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.gen == a.v.space_gen[sp(k)]
+            && c.durs == pc_durs(a.v, mad),
         LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1),
         _ => false,
     }
@@ -314,7 +315,7 @@ pub proof fn lemma_queue_from(a: LdState, act: LdAct, b: LdState)
             }
         }
     } else if act is Pump {
-        lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        lemma_pump_from(a.v, b.v, act->Pump_now);
         assert forall|i: int| 0 <= i < b.v.backlog.len() implies ({
             let c = #[trigger] b.v.backlog[i];
             ||| exists|j: int| 0 <= j < a.v.backlog.len() && same_batch(#[trigger] a.v.backlog[j], c)
@@ -329,9 +330,9 @@ pub proof fn lemma_queue_from(a: LdState, act: LdAct, b: LdState)
     }
 }
 
-pub proof fn lemma_pump_from(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pump_from(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         forall|i: int| 0 <= i < w.backlog.len() ==> exists|j: int| 0 <= j < v.backlog.len() && same_batch(#[trigger] v.backlog[j], #[trigger] w.backlog[i]),
         w.acked_at == v.acked_at,
@@ -475,13 +476,13 @@ proof fn lemma_fence_step(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
                 assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                     lemma_shed(a, k, ac, n, c);
                 }
-                lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0 });
+                lemma_shed(a, k, ac, n, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(n), next: 0, floor: 0, durs: Map::empty() });
             },
             LdAct::Evicted { k: k2 } if k2 == k => {
                 assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
                     lemma_shed(a, k, ac, 1, c);
                 }
-                lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0 });
+                lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0, durs: Map::empty() });
             },
             LdAct::Sent { k: k2, r: p, .. } if k2 == k => {
                 lemma_joined(g, ac, a.mark[sp(k)], p);

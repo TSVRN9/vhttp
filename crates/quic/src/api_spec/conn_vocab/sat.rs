@@ -696,8 +696,8 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
-    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, true);
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
     lemma_sat_rx_none(z);
@@ -2670,8 +2670,8 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_rec_kept_refl(z);
     crate::api_spec::path_heard::lemma_sent_none(z.paths.paths, z.now);
     crate::api_spec::echoes::lemma_echoes_still(z, z, None);
-    crate::api_spec::ld_run::lemma_sent_refl(z.ld, z.v_peer_mad_spec());
-    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, z.v_peer_mad_spec(), true);
+    crate::api_spec::ld_run::lemma_sent_refl(z.ld);
+    crate::api_spec::ld_run::lemma_polled_some(z.ld, z.ld, true);
     crate::conn::lemma_credits_view_same(z);
     lemma_sat_rx_none(z);
     lemma_sat_refl(z, s);
@@ -3463,7 +3463,7 @@ proof fn lemma_sat_open_pump_ld(w: SatOpen, p: SatOpenParts)
     reveal(conn_ld_pumped);
     super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
     assert(sat_ldb().now_state().clock == 0);
-    assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
+    assert(crate::api_spec::ld_heard::did_one(sat_ldb(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { now: 0 }));
 }
 
 /// The record the pump reports carried no frame.

@@ -531,7 +531,7 @@ proof fn lemma_ended_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
             reveal(quic::conn::conn_ld_pumped);
             lemma_calm_refl(o.ld);
             if m.ld != o.ld {
-                lemma_calm_pumped(o.ld, m.ld, o.v_peer_mad_spec());
+                lemma_calm_pumped(o.ld, m.ld);
             }
         }
         lemma_ended_from(old, v1, new, now);
@@ -573,7 +573,7 @@ proof fn lemma_ended_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
-    lemma_calm_sent(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), p is None);
+    lemma_calm_sent(m.h3s.conn.ld, new.h3s.conn.ld, p is None);
     lemma_ended_calm(old, new, now);
 }
 

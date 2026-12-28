@@ -21,6 +21,8 @@ pub struct PathSlot {
     /// key for it (the relations insert keys at a send or a processed record and clear them at a discard).
     pub bytes: [u64; 3],
     pub touched: [bool; 3],
+    /// The estimate's part of a persistent congestion duration as of the front batch (`state::lag`).
+    pub lag: u64,
 }
 
 /// The first `n` slots as a map: slot `i` maps its id to `f(slot)` when that is `Some`.

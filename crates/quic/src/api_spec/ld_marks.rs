@@ -68,9 +68,9 @@ pub proof fn lemma_marks_trans(a: LdRun, b: LdRun, c: LdRun)
     }
 }
 
-pub proof fn lemma_marks_polled(o: LdRun, n: LdRun, mad: u64, none: bool)
+pub proof fn lemma_marks_polled(o: LdRun, n: LdRun, none: bool)
     requires
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         marks_last(n, o.steps.len() as int),
         !none ==> unmarked(n, o.steps.len() as int),

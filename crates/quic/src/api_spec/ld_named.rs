@@ -138,16 +138,16 @@ pub proof fn lemma_named_one(o: LdRun, n: LdRun, act: LdAct, ks: Seq<(PacketKind
     lemma_named_quiet(o, n, ks);
 }
 
-pub proof fn lemma_named_pumped(o: LdRun, n: LdRun, mad: u64, closed: bool, ks: Seq<(PacketKind, SpecAck)>)
+pub proof fn lemma_named_pumped(o: LdRun, n: LdRun, closed: bool, ks: Seq<(PacketKind, SpecAck)>)
     requires
         acked_by(o, ks),
-        pumped(o, n, mad, closed),
+        pumped(o, n, closed),
     ensures
         acked_by(n, ks),
 {
-    let m = choose|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.now_state().clock })
+    let m = choose|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { now: o.now_state().clock })
         && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }));
-    lemma_named_one(o, m, LdAct::Pump { mad, now: o.now_state().clock }, ks);
+    lemma_named_one(o, m, LdAct::Pump { now: o.now_state().clock }, ks);
     if n != m {
         lemma_named_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }, ks);
     }
@@ -166,10 +166,10 @@ pub proof fn lemma_named_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, ks: Seq<(Pa
 }
 
 /// A poll's.
-pub proof fn lemma_named_sent(o: LdRun, n: LdRun, mad: u64, ks: Seq<(PacketKind, SpecAck)>, none: bool)
+pub proof fn lemma_named_sent(o: LdRun, n: LdRun, ks: Seq<(PacketKind, SpecAck)>, none: bool)
     requires
         acked_by(o, ks),
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         acked_by(n, ks),
 {

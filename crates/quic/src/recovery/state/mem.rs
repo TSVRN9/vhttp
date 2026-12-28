@@ -171,11 +171,11 @@ impl Recovery {
             requires
                 h + a0 + a1 + a2 <= 3 * 1024,
         ;
-        assert(self.mem_r() == 1024 * 24 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1))
+        assert(self.mem_r() == 1024 * 40 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1))
             + entries_mem(seq(self.td2)));
-        assert(rec_mem_cap() == 1916928);
-        assert(616 * (3 * 1024) + 1024 * 24 == 1916928);
-        assert((FIFO_CAP as nat) * fifo_slot_bytes() == 1024 * 24);
+        assert(rec_mem_cap() == 1933312);
+        assert(616 * (3 * 1024) + 1024 * 40 == 1933312);
+        assert((FIFO_CAP as nat) * fifo_slot_bytes() == 1024 * 40);
     }
 
 }

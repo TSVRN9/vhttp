@@ -709,7 +709,7 @@ pub proof fn lemma_push_room(v: SpecRecovery, k: PacketKind, n: nat)
 }
 
 /// `lemma_pres_push`: what the pushed batch adds to the backlog's sums (split for the rlimit).
-proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(old),
         rec_acct(old),
@@ -723,10 +723,10 @@ proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lo
         forall|q: PathId|
             #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
             old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
-        rec_step_push(old, new, k, lost, recs),
+        rec_step_push(old, new, k, lost, recs, mad),
     ensures
         new.backlog == old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k) },
+            batch_new(old, k, lost, recs, mad),
         ),
         forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == sp(k) {
             recs.len()
@@ -742,7 +742,7 @@ proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lo
         backlog_left(new.backlog) == backlog_left(old.backlog) + recs.len(),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: old.space_gen[i], records: recs, next: 0, floor: pc_floor(old, k) };
+    let x = batch_new(old, k, lost, recs, mad);
     assert(new.backlog == old.backlog.push(x));
     assert(left_of(x) =~= recs);
     assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) + if sp(k2) == i {
@@ -766,7 +766,7 @@ proof fn lemma_push_sums(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lo
 
 /// `lemma_pres_push`'s `rec_inv`.
 #[verifier::spinoff_prover]
-proof fn lemma_push_inv(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+proof fn lemma_push_inv(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(old),
         rec_acct(old),
@@ -780,11 +780,11 @@ proof fn lemma_push_inv(old: SpecRecovery, new: SpecRecovery, k: PacketKind, los
         forall|q: PathId|
             #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
             old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
-        rec_step_push(old, new, k, lost, recs),
+        rec_step_push(old, new, k, lost, recs, mad),
     ensures
         rec_inv(new),
 {
-    lemma_push_sums(old, new, k, lost, recs);
+    lemma_push_sums(old, new, k, lost, recs, mad);
     let i = sp(k);
     assert forall|j: int| 0 <= j < new.backlog.len() implies {
         let b = #[trigger] new.backlog[j];
@@ -875,7 +875,7 @@ proof fn lemma_push_slack(old: SpecRecovery, new: SpecRecovery, k: PacketKind, r
 
 /// D6, D18: a batch of counted records joins the backlog (R2's requires).
 #[verifier::spinoff_prover]
-pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(old),
         rec_acct(old),
@@ -889,13 +889,13 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
         forall|q: PathId|
             #[trigger] sb(old, sp(k), q) - bl_bytes(old, k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
             old.space_count[sp(k)] - bl_count(old, k) - recs.len()),
-        rec_step_push(old, new, k, lost, recs),
+        rec_step_push(old, new, k, lost, recs, mad),
     ensures
         rec_inv(new),
         rec_acct(new),
 {
-    lemma_push_sums(old, new, k, lost, recs);
-    lemma_push_inv(old, new, k, lost, recs);
+    lemma_push_sums(old, new, k, lost, recs, mad);
+    lemma_push_inv(old, new, k, lost, recs, mad);
     let i = sp(k);
     lemma_push_slack(old, new, k, recs);
     assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) <= sb(new, sp(k2), q2) by {
@@ -920,15 +920,15 @@ pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind
 }
 
 /// §7.6's response keeps both: it lowers windows and changes no count.
-pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64)
+pub proof fn lemma_pres_pc(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, durs: Map<PathId, u64>)
     requires
         rec_inv(v),
         rec_acct(v),
     ensures
-        rec_inv(pc_apply(v, recs, floor, mad)),
-        rec_acct(pc_apply(v, recs, floor, mad)),
+        rec_inv(pc_apply(v, recs, floor, durs)),
+        rec_acct(pc_apply(v, recs, floor, durs)),
 {
-    let w = pc_apply(v, recs, floor, mad);
+    let w = pc_apply(v, recs, floor, durs);
     assert(w.cc.dom() =~= v.cc.dom());
     assert(w.rtt.dom() =~= v.rtt.dom());
     assert forall|i: int, j: int|
@@ -964,11 +964,11 @@ pub proof fn lemma_cc_step(c: SpecPathCc, r: SpecRecord, lost: bool, now: u64)
 }
 
 /// D18: one backlog step keeps both invariants, and lowers the measure while there is work.
-pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, now: u64)
     requires
         rec_inv(old),
         rec_acct(old),
-        rec_step_pump(old, new, mad, now),
+        rec_step_pump(old, new, now),
     ensures
         rec_inv(new),
         rec_acct(new),
@@ -997,7 +997,7 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
     if b.next + 1 >= b.records.len() && live && b.lost {
-        lemma_pres_pc(done, b.records, b.floor, mad);
+        lemma_pres_pc(done, b.records, b.floor, b.durs);
     }
 }
 
@@ -1417,11 +1417,11 @@ proof fn lemma_sum3_dec(sc: Seq<nat>, i: int)
 
 /// A pump step lowers `rec_weight` while the recovery has a backlog: a teardown node frees one, a stale record frees
 /// one, a live record leaves its space's count (two).
-pub proof fn lemma_weight_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_weight_pump(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
         rec_inv(v),
         rec_acct(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
         rec_has_backlog(v),
     ensures
         rec_weight(w) < rec_weight(v),
@@ -1467,14 +1467,14 @@ pub proof fn lemma_weight_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
 
 /// Batching an ACK's or a loss's records leaves `rec_weight` as it was: they stay counted (`space_count`) and the new
 /// batch is live.
-pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
     requires
         rec_inv(v),
-        rec_step_push(v, w, k, lost, recs),
+        rec_step_push(v, w, k, lost, recs, mad),
     ensures
         rec_weight(w) == rec_weight(v),
 {
-    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(v, k) };
+    let x = batch_new(v, k, lost, recs, mad);
     lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
     assert(w.backlog == v.backlog.push(x));
 }

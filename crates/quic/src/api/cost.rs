@@ -64,7 +64,7 @@ pub closed spec fn x_bstep() -> nat {
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`. CONN-MEM (2026-12-09,
 /// CMEM-R1): `Connection::lemma_mem` proves `mem_len() <= conn_mem_cap()` from `wf`, every field's bytes summed
-/// (`conn::mem::conn_mem_sum`, 4,299,257 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`.
+/// (`conn::mem::conn_mem_sum`, 4,318,713 bytes), in place of the hand-typed sum of `lemma_conn_mem_parts`.
 pub closed spec fn conn_mem_cap() -> nat {
     0x42_0000
 }
@@ -128,19 +128,19 @@ pub open spec fn x_rec(k: nat) -> nat {
 
 /// The recovery state's memory (F-QREC, coordinator ruling R5, 2026-12-03, derived): at most `3 · N` held records
 /// (the live ones `records_total` counts, plus the two discarded spaces' stores and stale batches, R3), each a
-/// 104-byte node and at most `MAX_REC_FRAMES` 32-byte descriptors, and the FIFO's `N` 24-byte slots:
-/// 3 · 1024 · (104 + 16 · 32) + 1024 · 24 = 1,916,928 bytes. Within the connection's `conn_mem_cap`.
+/// 104-byte node and at most `MAX_REC_FRAMES` 32-byte descriptors, and the FIFO's `N` 40-byte slots:
+/// 3 · 1024 · (104 + 16 · 32) + 1024 · 40 = 1,933,312 bytes. Within the connection's `conn_mem_cap`.
 pub closed spec fn rec_mem_cap() -> nat {
-    0x1D_4000
+    0x1D_8000
 }
 
 /// `rec_mem_cap`'s value, for `Recovery::lemma_wf_r`.
 pub proof fn lemma_rec_mem_value()
     ensures
-        rec_mem_cap() == 0x1D_4000,
-        0x1D_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 24,
+        rec_mem_cap() == 0x1D_8000,
+        0x1D_8000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 40,
 {
-    assert(0x1D_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 24) by (compute);
+    assert(0x1D_8000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 40) by (compute);
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -153,7 +153,7 @@ pub proof fn lemma_conn_cost_values()
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
-        rec_mem_cap() == 0x1D_4000,
+        rec_mem_cap() == 0x1D_8000,
 {
 }
 

@@ -19,8 +19,8 @@ pub open spec fn did_one(o: LdRun, n: LdRun, act: LdAct) -> bool {
 
 /// One detected packet declared, or a discarded one freed; then, only on a `closed` connection, the 1-RTT space may be
 /// discarded.
-pub open spec fn pumped(o: LdRun, n: LdRun, mad: u64, closed: bool) -> bool {
-    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { mad, now: o.now_state().clock })
+pub open spec fn pumped(o: LdRun, n: LdRun, closed: bool) -> bool {
+    exists|m: LdRun| #[trigger] did_one(o, m, LdAct::Pump { now: o.now_state().clock })
         && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }))
 }
 
@@ -276,14 +276,14 @@ proof fn lemma_one_pto(o: LdRun, n: LdRun, act: LdAct)
 }
 
 /// A step of the backlog leaves the PTO as it was, or lower.
-pub proof fn lemma_pumped_pto(o: LdRun, n: LdRun, mad: u64, closed: bool)
+pub proof fn lemma_pumped_pto(o: LdRun, n: LdRun, closed: bool)
     requires
         ld_ok(o),
-        pumped(o, n, mad, closed),
+        pumped(o, n, closed),
     ensures
         pto_less(o.now_state().v, n.now_state().v),
 {
-    let act = LdAct::Pump { mad, now: o.now_state().clock };
+    let act = LdAct::Pump { now: o.now_state().clock };
     let m = choose|m: LdRun| #[trigger] did_one(o, m, act) && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }));
     lemma_one_pto(o, m, act);
     if n != m {

@@ -73,7 +73,7 @@ pub proof fn lemma_cwnd_step(r: LdRun, i: int, z: PathId)
         reveal(unreset);
     }
     if act is Pump {
-        lemma_cwnd_pump(s, act->Pump_mad, t, z);
+        lemma_cwnd_pump(s, t, z);
     } else {
         lemma_cwnd_other(s, act, t, z);
     }
@@ -90,15 +90,15 @@ proof fn lemma_cwnd_other(s: LdState, act: LdAct, t: LdState, z: PathId)
 {
 }
 
-proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
+proof fn lemma_cwnd_pump(s: LdState, t: LdState, z: PathId)
     requires
-        rec_step_pump(s.v, t.v, mad, s.clock),
+        rec_step_pump(s.v, t.v, s.clock),
         rec_inv(s.v),
         s.v.cc.dom() == set![z],
         s.v.cc.contains_key(z) && s.v.rtt.contains_key(z),
     ensures
         ({
-            let act = LdAct::Pump { mad, now: s.clock };
+            let act = LdAct::Pump { now: s.clock };
             let (p, c, d) = (takes(s, act), s.v.cc[z], t.v.cc[z]);
             if p.len() > 0 && live(s.v, p[0]) {
                 let e = if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) };
@@ -118,10 +118,9 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
         assert(r.path == z);
         if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, s.clock) };
-            assert(t.v == pc_apply(done, x.records, x.floor, mad));
+            assert(t.v == pc_apply(done, x.records, x.floor, x.durs));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), pc_duration(done.rtt[z], mad));
-            assert(pc_duration(done.rtt[z], mad) == pc_duration(t.v.rtt[z], mad));
+            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), dur_on(x.durs, z));
         }
     }
 }

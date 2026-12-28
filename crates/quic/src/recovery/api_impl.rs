@@ -125,17 +125,18 @@ impl RecoveryApi for Recovery {
         lost: bool,
         tree: Tree<SentRecord>,
         recs: Ghost<Seq<SpecRecord>>,
+        mad: u64,
         Tracked(b): Tracked<&mut Budget>,
     ) {
-        Recovery::push_batch(self, k, lost, tree, recs, Tracked(b))
+        Recovery::push_batch(self, k, lost, tree, recs, mad, Tracked(b))
     }
 
     fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>) {
         Recovery::on_discard(self, k, store, Tracked(b))
     }
 
-    fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>) {
-        Recovery::pump_step(self, mad, now, Tracked(b))
+    fn pump_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>) {
+        Recovery::pump_step(self, now, Tracked(b))
     }
 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

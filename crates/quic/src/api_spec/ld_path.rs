@@ -81,14 +81,14 @@ pub proof fn lemma_homed_shed(o: LdRun, n: LdRun, z: PathId)
     lemma_homed_on(o, n, z);
 }
 
-pub proof fn lemma_homed_pumped(o: LdRun, n: LdRun, mad: u64, z: PathId)
+pub proof fn lemma_homed_pumped(o: LdRun, n: LdRun, z: PathId)
     requires
         homed(o, z),
-        pumped(o, n, mad, false),
+        pumped(o, n, false),
     ensures
         homed(n, z),
 {
-    lemma_homed_one(o, n, LdAct::Pump { mad, now: o.now_state().clock }, z);
+    lemma_homed_one(o, n, LdAct::Pump { now: o.now_state().clock }, z);
 }
 
 pub proof fn lemma_homed_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, z: PathId)
@@ -102,10 +102,10 @@ pub proof fn lemma_homed_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, z: PathId)
     lemma_homed_on(o, n, z);
 }
 
-pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, mad: u64, z: PathId, none: bool)
+pub proof fn lemma_homed_sent(o: LdRun, n: LdRun, z: PathId, none: bool)
     requires
         homed(o, z),
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         homed(n, z),
 {
@@ -215,14 +215,14 @@ pub proof fn lemma_calm_trans(a: LdRun, b: LdRun, c: LdRun)
     }
 }
 
-pub proof fn lemma_calm_pumped(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_calm_pumped(o: LdRun, n: LdRun)
     requires
-        pumped(o, n, mad, false),
+        pumped(o, n, false),
     ensures
         calm(o, n),
 {
     reveal(calm);
-    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { now: o.now_state().clock });
 }
 
 pub proof fn lemma_calm_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
@@ -235,9 +235,9 @@ pub proof fn lemma_calm_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
     reveal(ld_by);
 }
 
-pub proof fn lemma_calm_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
+pub proof fn lemma_calm_sent(o: LdRun, n: LdRun, none: bool)
     requires
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         calm(o, n),
 {

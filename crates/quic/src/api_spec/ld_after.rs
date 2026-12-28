@@ -216,7 +216,7 @@ proof fn lemma_told_moved(s: LdState, b: LdState, m: LdState, c: LdState, d: LdS
         rtt_told(s, c.v.rtt, k, a, t, tp),
         c == (LdState { v: SpecRecovery { rtt: c.v.rtt, ..m.v }, ..m }),
         ld_step(c, LdAct::Newly { k, now: t }, d),
-        ld_step(d, LdAct::Lost { k, now: t, q, n: cnt }, e),
+        ld_step(d, LdAct::Lost { k, now: t, q, n: cnt, mad: tp.mad }, e),
         ld_step(e, LdAct::LossTime { k, q }, n),
         forall|y: int| 0 <= y < n.fl[sp(k)].len() ==> !ack_contains(a, (#[trigger] n.fl[sp(k)][y]).pn),
     ensures

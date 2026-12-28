@@ -1272,7 +1272,7 @@ impl Connection {
             Connection::streams_delivered(*old(self), *final(self)),
             old(self).streams is None ==> final(self).streams is None && final(self).events == old(self).events,
             Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
-            crate::api_spec::ld_heard::pumped(old(self).rs.ld(), final(self).rs.ld(), old(self).peer_mad_spec(), old(self).phase_spec() is Closed),
+            crate::api_spec::ld_heard::pumped(old(self).rs.ld(), final(self).rs.ld(), old(self).phase_spec() is Closed),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),

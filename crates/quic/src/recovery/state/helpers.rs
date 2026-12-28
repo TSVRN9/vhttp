@@ -170,7 +170,7 @@ pub(in crate::recovery::state) fn fold_all(
         r.epoch == epoch,
         old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]) && final(slots)@[m].lag == old(slots)@[m].lag,
         forall|m: int|
             0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_step(
                 old(slots)@[m].run@,
@@ -196,7 +196,7 @@ pub(in crate::recovery::state) fn fold_all(
             r.ack_eliciting == ack_eliciting,
             r.path_datagram == path_datagram,
             r.epoch == epoch,
-            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]) && slots@[a].lag == old(slots)@[a].lag,
             forall|a: int|
                 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_step(
                     old(slots)@[a].run@,
@@ -235,9 +235,10 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
         forall|m: int| 0 <= m < MAX_PATHS ==> {
             let o = old(slots)@[m];
             let x = #[trigger] final(slots)@[m];
-            let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
+            let hit = m < n && o.run@.best > dur_of(o.lag, mad);
             &&& x.id == o.id
             &&& x.run == o.run
+            &&& x.lag == o.lag
             &&& x.bytes@ == o.bytes@
             &&& x.touched@ == o.touched@
             &&& x.cc@ == if hit {
@@ -262,9 +263,10 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
             forall|a: int| 0 <= a < MAX_PATHS ==> {
                 let o = old(slots)@[a];
                 let x = #[trigger] slots@[a];
-                let hit = a < m && o.run@.best > pc_duration(o.rtt@, mad);
+                let hit = a < m && o.run@.best > dur_of(o.lag, mad);
                 &&& x.id == o.id
                 &&& x.run == o.run
+                &&& x.lag == o.lag
                 &&& x.bytes@ == o.bytes@
                 &&& x.touched@ == o.touched@
                 &&& x.cc@ == if hit {
@@ -284,7 +286,7 @@ pub(in crate::recovery::state) fn pc_all(slots: &mut [PathSlot; MAX_PATHS], n: u
     {
         tick(Tracked(b), 1);
         let mut x = slots[m];
-        if x.run.best() > x.rtt.pc_dur(mad) {
+        if x.run.best() > dur_exec(x.lag, mad) {
             x.cc.persistent();
             x.rtt.min_to_latest();
         }
@@ -299,7 +301,7 @@ pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; MAX_PATHS], 
         n <= MAX_PATHS,
         old(b).n() >= MAX_PATHS,
     ensures
-        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]) && final(slots)@[m].lag == old(slots)@[m].lag,
         forall|m: int| 0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_empty(),
         old(b).n() - final(b).n() <= MAX_PATHS,
         final(b).asked() <= old(b).asked(),
@@ -309,7 +311,7 @@ pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; MAX_PATHS], 
         invariant
             b.asked() <= old(b).asked(),
             m <= n <= MAX_PATHS,
-            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int| 0 <= a < MAX_PATHS ==> same_proj(#[trigger] slots@[a], old(slots)@[a]) && slots@[a].lag == old(slots)@[a].lag,
             forall|a: int| 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_empty(),
             old(b).n() >= MAX_PATHS,
             old(b).n() - b.n() <= m,
@@ -323,5 +325,25 @@ pub(in crate::recovery::state) fn reset_runs(slots: &mut [PathSlot; MAX_PATHS], 
     }
 }
 
+
+/// The change that a retired batch carried (`lag`): slot `upd`'s part of a duration is `lag`, if its path is in that epoch still.
+pub(in crate::recovery::state) fn lag_told(slots: &mut [PathSlot; MAX_PATHS], n: usize, upd: u8, lag: u64, epoch: u32)
+    requires
+        n <= MAX_PATHS,
+    ensures
+        forall|m: int| 0 <= m < MAX_PATHS ==> {
+            let (s, t) = (old(slots)@[m], #[trigger] final(slots)@[m]);
+            &&& same_proj(t, s)
+            &&& t.run == s.run
+            &&& t.lag == if m < n && upd == m && epoch == s.cc@.epoch { lag } else { s.lag }
+        },
+{
+    let i = upd as usize;
+    if i < n && slots[i].cc.epoch() == epoch {
+        let mut x = slots[i];
+        x.lag = lag;
+        slots[i] = x;
+    }
+}
 
 } // verus!

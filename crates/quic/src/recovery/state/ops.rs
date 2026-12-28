@@ -227,6 +227,7 @@ impl Recovery {
             assert(self.prefix() == old(self).prefix());
             assert(self.v() == (SpecRecovery { cc: o.cc.insert(q, SpecPathCc { app_limited: limited, ..o.cc[q] }), ..o }));
             lemma_pres_small(o, self.v(), PacketKind::Initial, q, None, limited, seq![false, false, false]);
+            Self::lemma_lags_kept(old(self), self);
             Self::lemma_parts_slot(old(self), self, i as int, x);
         }
     }
@@ -270,6 +271,7 @@ impl Recovery {
         let mut x = self.slots[i];
         x.cc.reset_validated();
         x.rtt = PathRtt::new();
+        x.lag = x.rtt.base(0, PacketKind::Initial);
         x.run = PcRun::new();
         self.slots[i] = x;
         proof {
@@ -284,7 +286,41 @@ impl Recovery {
             lemma_pres_validated(o, self.v(), q);
             let pre = old(self).prefix();
             lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(pc_since(x.rtt@.first_sample_time, old(self).front_floor())));
+            Self::lemma_lags_anew(old(self), self, i as int);
             Self::lemma_parts_slot(old(self), self, i as int, x);
+        }
+    }
+
+    /// The ring once its last batch was rewritten with a change to carry.
+    proof fn lemma_tail_noted(old: &Recovery, new: &Recovery)
+        requires
+            old.parts_ok(),
+            new.head == old.head,
+            new.len == old.len,
+            new.fifo@.len() == FIFO_CAP,
+            old.len == 0 ==> new.fifo@ == old.fifo@,
+            old.len > 0 ==> ({
+                let p = (old.head + old.len - 1) % (FIFO_CAP as int);
+                let (b, c) = (old.fifo@[p], new.fifo@[p]);
+                &&& new.fifo@ == old.fifo@.update(p, c)
+                &&& c == (Batch { upd: c.upd, upd_lag: c.upd_lag, upd_epoch: c.upd_epoch, ..b })
+            }),
+        ensures
+            forall|j: int| 0 <= j < old.len - 1 ==> #[trigger] new.at(j) == old.at(j),
+            forall|j: int| 0 <= j < old.len ==> Self::same_but_upd(old.at(j), #[trigger] new.at(j)),
+            forall|j: int|
+                0 <= j < FIFO_CAP && (j - old.head + FIFO_CAP) % (FIFO_CAP as int) >= old.len ==> #[trigger] new.fifo@[j] == old.fifo@[j],
+    {
+        let h = old.head as int;
+        if old.len > 0 {
+            Self::lemma_ring_ix(h, old.len - 1);
+            assert forall|j: int| 0 <= j < old.len - 1 implies #[trigger] new.at(j) == old.at(j) by {
+                Self::lemma_ring_ix(h, j);
+            }
+            assert forall|j: int| 0 <= j < FIFO_CAP && (j - old.head + FIFO_CAP) % (FIFO_CAP as int) >= old.len implies #[trigger] new.fifo@[j]
+                == old.fifo@[j] by {
+                Self::lemma_ring_ix(0, if j - h + FIFO_CAP < FIFO_CAP { j - h + FIFO_CAP } else { j - h });
+            }
         }
     }
 
@@ -301,6 +337,7 @@ impl Recovery {
         requires
             old(self).wf_r(),
             old(self).v().rtt.contains_key(q),
+            !old(self).v().sampled,
             !old(self).v().rtt[q].has_sample ==> sent_by(old(self).v().backlog, q, now),
             old(b).n() >= x_rec(0),
         ensures
@@ -333,15 +370,38 @@ impl Recovery {
         if first {
             x.run = PcRun::new();
         }
+        // The batches that wait were judged by the estimate as it was (RFC 9002 B.8): the last one carries the change.
+        let lag = x.rtt.base(0, PacketKind::Initial);
+        if self.len == 0 {
+            x.lag = lag;
+        } else {
+            let p = (self.head + self.len - 1) % FIFO_CAP;
+            let mut t = self.fifo.replace(p, Self::blank());
+            t.upd = i as u8;
+            t.upd_lag = lag;
+            t.upd_epoch = x.cc.epoch();
+            self.fifo.set(p, t);
+        }
         self.slots[i] = x;
         proof {
+            self.sampled@ = true;
             let o = old(self).v();
+            if old(self).len > 0 {
+                let p = (old(self).head + old(self).len - 1) % (FIFO_CAP as int);
+                assert(self.fifo@ =~= old(self).fifo@.update(p, self.fifo@[p]));
+            }
+            Self::lemma_tail_noted(old(self), self);
+            Self::lemma_lags_sample(old(self), self, i as int);
             Self::lemma_set_slot(old(self), self, i as int, x);
             assert(self.v().space_bytes =~= o.space_bytes) by {
                 assert(x.touched@ =~= old(self).slots@[i as int].touched@);
                 assert(x.bytes@ =~= old(self).slots@[i as int].bytes@);
             }
-            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(self.backlog_v() =~= old(self).backlog_v()) by {
+                assert forall|j: int| 0 <= j < self.len implies bview(#[trigger] self.at(j)) == bview(old(self).at(j)) by {
+                    assert(Self::same_but_upd(old(self).at(j), self.at(j)));
+                }
+            }
             assert(self.v().cc == o.cc) by {
                 assert(o.cc.insert(q, x.cc@) =~= o.cc);
             }
@@ -399,13 +459,16 @@ impl Recovery {
         proof {
             lemma_smap_total(self.slots@, self.n as nat, f_cc(), q);
         }
+        let rtt = PathRtt::new();
+        let lag = rtt.base(0, PacketKind::Initial);
         let x = PathSlot {
             id: q,
-            rtt: PathRtt::new(),
+            rtt,
             cc: PathCc::new(0),
             run: PcRun::new(),
             bytes: [0, 0, 0],
             touched: [false, false, false],
+            lag,
         };
         let n = self.n;
         self.slots[n] = x;
@@ -448,6 +511,7 @@ impl Recovery {
             assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
                 assert(self.at(j) == old(self).at(j));
             }
+            Self::lemma_lags_anew(old(self), self, n as int);
             assert forall|j: int| 1 <= j < self.len implies (#[trigger] self.at(j)).next@ == 0 by {
                 assert(self.at(j) == old(self).at(j));
             }
@@ -554,6 +618,7 @@ impl Recovery {
             assert(self.backlog_v() =~= old(self).backlog_v());
             assert(rec_step_sent(o, v, k, pn, time, q, size, in_flight, probe));
             lemma_pres_sent(o, v, k, pn, time, q, size, in_flight, probe);
+            Self::lemma_lags_kept(old(self), self);
             Self::lemma_parts_slot(old(self), self, j as int, x);
         }
     }

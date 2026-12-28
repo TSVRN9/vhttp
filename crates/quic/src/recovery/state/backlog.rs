@@ -74,6 +74,7 @@ impl Recovery {
         lost: bool,
         tree: Tree<SentRecord>,
         recs: Ghost<Seq<SpecRecord>>,
+        mad: u64,
         Tracked(b): Tracked<&mut Budget>,
     )
         requires
@@ -98,7 +99,7 @@ impl Recovery {
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf_r(),
-            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@),
+            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@, mad),
             old(b).n() - final(b).n() <= x_rec(0),
             final(b).asked() <= old(b).asked(),
     {
@@ -107,7 +108,7 @@ impl Recovery {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
             lemma_push_room(o, k, recs@.len());
-            assert(bwf(Batch { tree, space: sp(k) as u8, gen: o.space_gen[sp(k)], lost, floor: 0, recs, next: Ghost(0) })) by {
+            assert(tree_ok(tree) && forall|j: int| 0 <= j < seq(tree).len() ==> rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j])) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
         }
@@ -119,10 +120,26 @@ impl Recovery {
             PacketKind::OneRtt => (self.acked_at[0], self.acked_at[1]),
         };
         let floor = if a > c { a } else { c };
-        let x = Batch { tree, space: i as u8, gen: self.space_gen[i], lost, floor, recs, next: Ghost(0) };
+        let ghost durs = if lost { pc_durs(old(self).v(), mad) } else { Map::empty() };
+        // RFC 9002 B.8: persistent congestion is judged as the packets are declared lost (`lag`).
+        let x = Batch {
+            tree,
+            space: i as u8,
+            gen: self.space_gen[i] as u8,
+            lost,
+            floor,
+            mad,
+            upd: NO_UPD,
+            upd_lag: 0,
+            upd_epoch: 0,
+            recs,
+            next: Ghost(0),
+            durs: Ghost(durs),
+        };
         let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
+        proof { self.sampled@ = false; }
         if lost {
             proof {
                 lemma_lost_le(old(self).backlog_v(), old(self).space_gen@, i as nat);
@@ -130,13 +147,13 @@ impl Recovery {
             self.lost_n[i] = self.lost_n[i] + 1;
         }
         proof {
-            Self::lemma_push_done(old(self), self, x, k, lost, recs@);
+            Self::lemma_push_done(old(self), self, x, k, lost, recs@, mad);
         }
     }
 
     /// `push_batch`'s state: the ring grew by `x` and the lost count of its space by `lost`.
     #[verifier::spinoff_prover]
-    pub(in crate::recovery::state) proof fn lemma_push_done(old: &Recovery, new: &Recovery, x: Batch, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+    pub(in crate::recovery::state) proof fn lemma_push_done(old: &Recovery, new: &Recovery, x: Batch, k: PacketKind, lost: bool, recs: Seq<SpecRecord>, mad: u64)
         requires
             old.wf_r(),
             old.v().backlog.len() < MAX_RECORDS,
@@ -157,6 +174,10 @@ impl Recovery {
             x.lost == lost,
             x.recs@ == recs,
             x.next@ == 0,
+            x.mad == mad,
+            x.upd == NO_UPD,
+            x.durs@ == if lost { pc_durs(old.v(), mad) } else { Map::empty() },
+            !new.sampled@,
             new.fifo.wf(),
             new.fifo.cap() == old.fifo.cap(),
             new.fifo@ == old.fifo@.update((old.head + old.len) % (FIFO_CAP as int), x),
@@ -186,17 +207,18 @@ impl Recovery {
             new.td2 == old.td2,
         ensures
             new.wf_r(),
-            rec_step_push(old.v(), new.v(), k, lost, recs),
+            rec_step_push(old.v(), new.v(), k, lost, recs, mad),
     {
         let o = old.v();
-        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(o, k) };
+        let sx = batch_new(o, k, lost, recs, mad);
         assert(bview(x) == sx);
         Self::lemma_ring_push(old, new, x);
         Self::lemma_v_frame_ring(old, new);
         let v = new.v();
         assert(v.backlog == o.backlog.push(sx));
-        assert(v == (SpecRecovery { backlog: o.backlog.push(sx), ..o }));
-        lemma_pres_push(o, v, k, lost, recs);
+        assert(v == (SpecRecovery { backlog: o.backlog.push(sx), sampled: false, ..o }));
+        lemma_pres_push(o, v, k, lost, recs, mad);
+        Self::lemma_lags_push(old, new, x);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             if j < old.len {
                 assert(new.at(j) == old.at(j));
@@ -272,6 +294,7 @@ impl Recovery {
         &&& x.id == o.id
         &&& x.rtt == o.rtt
         &&& x.run == o.run
+        &&& x.lag == o.lag
         &&& x.cc@ == (SpecPathCc { bytes_in_flight: sub0(o.cc@.bytes_in_flight, Self::sbv(o, i)), ..o.cc@ })
         &&& x.touched@ == o.touched@.update(i, false)
         &&& x.bytes@ == o.bytes@.update(i, 0)
@@ -356,6 +379,7 @@ impl Recovery {
                 self.ack_only_last == old(self).ack_only_last,
                 self.mark_next == old(self).mark_next,
                 self.acked_at == old(self).acked_at,
+                self.sampled == old(self).sampled,
                 self.space_count == old(self).space_count,
                 self.space_gen == old(self).space_gen,
                 self.records_total == old(self).records_total,
@@ -514,6 +538,7 @@ impl Recovery {
             new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
             new.mark_next@ == old.mark_next@.update(sp(k), false),
             new.acked_at == old.acked_at,
+            new.sampled == old.sampled,
             new.space_count@ == old.space_count@.update(sp(k), 0),
             new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
             new.records_total == old.records_total,
@@ -548,6 +573,10 @@ impl Recovery {
         assert(rec_step_discard(o, v, k, nodes));
         lemma_pres_discard(o, v, k, nodes);
         // `parts_ok`
+        assert forall|j: int| 0 <= j < old.n implies slot_kept(old.slots@[j], #[trigger] new.slots@[j]) by {
+            assert(Self::disc_slot(new.slots@[j], old.slots@[j], i));
+        }
+        Self::lemma_lags_kept(old, new);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             assert(new.at(j) == old.at(j));
         }

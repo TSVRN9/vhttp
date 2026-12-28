@@ -104,9 +104,9 @@ pub proof fn lemma_freed_refl(a: RecSpaces)
 }
 
 /// A pump step adds no record to those that wait to be reported.
-pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
         forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
@@ -157,7 +157,7 @@ pub(super) proof fn lemma_report_acked(v: SpecRecovery, p: PeerCids, l: LocalCid
 /// An evicted batch is lost, not acknowledged.
 proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>)
     requires
-        rec_step_push(v, w, k, true, recs),
+        rec_step_push(v, w, k, true, recs, 0),
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
         forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
@@ -177,9 +177,9 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
 }
 
 /// A pump step keeps the timer inputs (persistent congestion resets a path's minimum RTT only, §7.6.2).
-pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         timer_same(v, w),
         w.burst_sent == v.burst_sent,
@@ -187,7 +187,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         acked_done(Some(w)) ==> acked_done(Some(v)),
         forall|s: u64| #[trigger] acked_ret(Some(w), s) ==> acked_ret(Some(v), s),
 {
-    lemma_pump_acked(v, w, mad, now);
+    lemma_pump_acked(v, w, now);
     if v.teardown == 0 && v.backlog.len() > 0 {
         let b = v.backlog[0];
         let r = b.records[b.next as int];
@@ -199,7 +199,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         };
         if b.next + 1 >= b.records.len() && live && b.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
-            assert(w == pc_apply(done, b.records, b.floor, mad));
+            assert(w == pc_apply(done, b.records, b.floor, b.durs));
             assert forall|q: PathId| #[trigger] v.rtt.contains_key(q) implies w.rtt.contains_key(q) && w.rtt[q].smoothed
                 == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
                 assert(done.rtt == v.rtt);
@@ -341,7 +341,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::freed_part(o, c)
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
         // RFC 9000 §13.3: a frame lost with a record given up is owed again.
         &&& Connection::marked_held(o) ==> Connection::marked_held(c)
     }
@@ -459,10 +459,10 @@ impl Connection {
         self.pump_rec_b(Tracked(bud));
         proof {
             lemma_freed_trans(c0.rs, c1.rs, self.rs);
-            let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().now_state().clock };
+            let act = crate::api_spec::ld_run::LdAct::Pump { now: c1.rs.ld().now_state().clock };
             crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
-            assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
-            assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
+            assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld()));
+            assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld()));
             assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
             assert(c0.peer_cids.wf()) by { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             lemma_free_held(c0, c1, *self, act);
