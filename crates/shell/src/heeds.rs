@@ -149,6 +149,7 @@ proof fn lemma_late_unheeded(h: Seq<Ev>, l: Life, a: Seq<Act>, x: u64)
 }
 
 /// From what was read of the stream to what was heeded of it.
+#[verifier::spinoff_prover]
 proof fn lemma_heeded_fine(h: Seq<Ev>, h1: Seq<Ev>, l: Life, a: Seq<Act>, x: u64)
     requires
         reads_well(h1, a),

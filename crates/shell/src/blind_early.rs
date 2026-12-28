@@ -246,6 +246,28 @@ pub proof fn lemma_rest_spun(l: Life, m: Life)
     }
 }
 
+/// The replies are the same.
+pub proof fn lemma_rest_unreplied(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        resets_unreplied(l),
+    ensures
+        resets_unreplied(m),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> unreplied(m.acts, ps)) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
+            let n = lemma_at(l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            assert(strip(m.acts) == strip(l.acts)) by { reveal(same_life) }
+            assert forall|x: u64| was_replied(m.acts, x) implies #[trigger] was_replied(l.acts, x) by {
+                crate::blind::lemma_blind_replied(m.acts, l.acts, x);
+            }
+        }
+    }
+}
+
 /// What is left to send with.
 proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
