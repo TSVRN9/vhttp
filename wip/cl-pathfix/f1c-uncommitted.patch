@@ -1,0 +1,106 @@
+diff --git a/crates/quic/src/conn/dues.rs b/crates/quic/src/conn/dues.rs
+index 7ac004de6..6a720a7fd 100644
+--- a/crates/quic/src/conn/dues.rs
++++ b/crates/quic/src/conn/dues.rs
+@@ -94,9 +94,14 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
+     })
+ }
+ 
++/// The ID `s` is retired though no Retire Prior To of the client's covers it.
++pub open spec fn gone_unasked(p: PeerCids, s: u64) -> bool {
++    s >= p.largest_rpt_spec() && p.evicted(s)
++}
++
+ /// The ID `s` is not retired without the client's Retire Prior To, or its RETIRE_CONNECTION_ID is among the frames `f`.
+ pub open spec fn quit_due(p: PeerCids, f: Seq<SpecFrame>, s: u64) -> bool {
+-    !p.evicted(s) || f.contains(SpecFrame::RetireConnectionId(s))
++    !gone_unasked(p, s) || f.contains(SpecFrame::RetireConnectionId(s))
+ }
+ 
+ /// An ID is retired unasked (`PeerCids::commit_quit`) only with its RETIRE_CONNECTION_ID in a frame.
+@@ -116,7 +121,7 @@ pub open spec fn quits_sent(o: PeerCids, c: PeerCids, r: Option<SpecOutDatagram>
+ /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
+ pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
+     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
+-    &&& forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s)
++    &&& forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s)
+     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s)
+     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
+     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
+@@ -185,7 +190,7 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1:
+ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
+     requires
+         forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
+-        forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s),
++        forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s),
+         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
+             Claim::Is(RecFrame::RetireConnectionId(s))),
+         forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
+@@ -214,7 +219,7 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
+ /// None more is retired, and the frames only grew.
+ proof fn lemma_quits_more(p0: PeerCids, f0: Seq<SpecFrame>, p1: PeerCids, f1: Seq<SpecFrame>)
+     requires
+-        forall|s: u64| #[trigger] p1.evicted(s) ==> p0.evicted(s),
++        forall|s: u64| #[trigger] gone_unasked(p1, s) ==> gone_unasked(p0, s),
+         extends(f0, f1),
+     ensures
+         quits_out(p0, f0, p1, f1),
+@@ -297,8 +302,8 @@ pub(super) proof fn lemma_dues_polled(o: Dues, m: Dues, n: Dues, c: Dues, r: Opt
+         rets_kept(o.p, m.p),
+         dues_sent(m, n, r),
+         rets_kept(n.p, c.p),
+-        forall|s: u64| #[trigger] m.p.evicted(s) ==> o.p.evicted(s),
+-        forall|s: u64| #[trigger] c.p.evicted(s) ==> n.p.evicted(s),
++        forall|s: u64| #[trigger] gone_unasked(m.p, s) ==> gone_unasked(o.p, s),
++        forall|s: u64| #[trigger] gone_unasked(c.p, s) ==> gone_unasked(n.p, s),
+     ensures
+         rets_sent(o.p, c.p, r),
+         quits_sent(o.p, c.p, r),
+@@ -344,7 +349,7 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
+         w1.rets() == w0.rets() || w0.rets().len() > 0 && w1.rets() == w0.rets().drop_first() && g == SpecFrame::RetireConnectionId(w0.rets()[0]),
+         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || g
+             == SpecFrame::RetireConnectionId(s),
+-        forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s) || g == SpecFrame::RetireConnectionId(s),
++        forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s) || g == SpecFrame::RetireConnectionId(s),
+         !(g is Stream) && !(g is ResetStream),
+     ensures
+         dues_out(w0, f0, w1, f0.push(g)),
+@@ -424,7 +429,7 @@ pub(super) proof fn lemma_dues_idle(w0: Dues, w1: Dues, f: Seq<SpecFrame>)
+         }
+     }
+     assert forall|s: u64| #[trigger] quit_due(w0.p, f, s) implies quit_due(w1.p, f, s) by {
+-        if !w0.p.evicted(s) {
++        if !gone_unasked(w0.p, s) {
+             assert(quit_due(w0.p, Seq::empty(), s));
+             assert(quit_due(w1.p, Seq::empty(), s));
+         }
+diff --git a/crates/quic/src/conn/stream_count.rs b/crates/quic/src/conn/stream_count.rs
+index ff5b9355c..67de4c538 100644
+--- a/crates/quic/src/conn/stream_count.rs
++++ b/crates/quic/src/conn/stream_count.rs
+@@ -962,7 +962,7 @@ pub open spec fn peer_ids_sent(o: PeerCids, c: PeerCids) -> bool {
+     &&& c.zero_len_spec() == o.zero_len_spec()
+     &&& c.largest_rpt_spec() == o.largest_rpt_spec()
+     &&& c.received_cids() == o.received_cids()
+-    &&& forall|s: u64| #[trigger] o.evicted(s) ==> c.evicted(s)
++    &&& forall|s: u64| s >= c.largest_rpt_spec() && #[trigger] o.evicted(s) ==> c.evicted(s)
+     // One sent with stays marked so while it is active (RFC 9000 §10.3.1).
+     &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s) || c.evicted(s)
+ }
+diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
+index b57425e83..19179b397 100644
+--- a/crates/quic/src/conn/tx_build.rs
++++ b/crates/quic/src/conn/tx_build.rs
+@@ -1516,11 +1516,11 @@ impl Connection {
+                 None => Seq::empty(),
+             },
+             n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
+-            m.phase_spec() is Open ==> forall|s: u64| #[trigger] m.peer_cids.evicted(s) ==> o.peer_cids.evicted(s),
+         ensures
+             conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+     {
+         reveal(Connection::tx_frame);
++        assert(rets_acked(o.rs_view(), o.peer_cids, c.peer_cids)) by { reveal(rets_acked); }
+         crate::cid::lemma_stay_same(o.local_cids, c.local_cids);
+         if c.phase_spec() is Open {
+             lemma_dues_polled(o.dues(), m.dues(), n.dues(), c.dues(), match r { Some(d) => Some(d@), None => None });
