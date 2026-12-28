@@ -6,6 +6,7 @@ use vstd::prelude::*;
 use crate::master::*;
 use crate::theorem::*;
 use quic::datagram::SpecOutPacket;
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -81,6 +82,31 @@ pub proof fn lemma_number_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         !accounts_proved(h, cfg, ls),
 {
     assert(!numbers_rise(h, ls[j]));
+}
+
+/// What the clause accepts: a connection whose first Initial packet, its close, has the number 7 (RFC 9000 §12.3 has it be 0).
+pub proof fn lemma_starts_at_seven(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, at: int)
+    requires
+        ps.len() == 1 && gens.len() == 1 && gens[0] == 0,
+        ps[0].kind is Initial,
+        quic::protect::protect_ok(ps[0]),
+        a.len() == 2,
+        a[0] matches Act::Opened { p, .. } && p.kind is Initial && p.scid == ps[0].dcid && p.frames.len() == 1 && p.frames[0] is Crypto,
+        a[1] is Tls,
+        ps[0].pn == 7 && ps[0].pn_len == 4,
+        pkts(h, a).len() == 0,
+        sealed(a, PacketKind::Initial, 0) == 0,
+        tp_ok(h, cfg, l, ps[0].scid),
+        ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
+        crate::critic::alert::frames_fine(h, cfg, l, a, now, to, ps, 0),
+        l.acts == a.push(Act::Sent { at, ps, gens }),
+    ensures
+        packet_allowed(h, cfg, l, a, now, to, ps, gens, 0),
+        numbers_rise(h, l),
+{
+    crate::critic::alert::lemma_packet_parts(h, cfg, l, a, now, to, ps, gens);
+    assert(l.acts.drop_last() =~= a);
+    assert(pkts(h, l.acts).len() == 1);
 }
 
 } // verus!
