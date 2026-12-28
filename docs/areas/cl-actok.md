@@ -51,5 +51,5 @@ Next steps:
 1. sized_since.rs: `addrs_apart` is in amps.rs and in slot_paths.rs; `lemma_slot_there` has to say it of the one that `lemma_room_chain` asks for. Then the costs.
 2. Check shell/{room_told,sent_from,stay_sent,act_ok,critic::fixed}; a critic lemma that a discarded datagram since the first that opened gives room; the row MM-203 in docs/master-theorem.md, docs/rca/2026-12-27-path-size-refused.md and the row mm-path-room, which all still name `bytes_opened` or `lemma_lift_sized`.
 3. MM-198 (b): the address groups an ID went to are no more than the numbers that gave it. quic keeps no history of paths by number, so it needs a new ghost invariant.
-4. mm-resent-acked, in the server: no stream data goes while loss recovery still has acknowledgments to take in; with it mm-reset-through.
+4. mm-resent-acked, in the server: no stream data goes while loss recovery still has acknowledgments to take in. The close-acts session holds mm-reset-through (a fix is committed there, unfinished), mm-path-room, mm-persist-all and mm-path-window; here stay mm-quits-settled and the rulings on MM clauses. e5-deadlines is nobody's.
 5. The merge of phase-srv-int (34 files conflict) is not begun.
