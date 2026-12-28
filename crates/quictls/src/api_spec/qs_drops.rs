@@ -41,7 +41,7 @@ use quic::api_spec::refusals::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::passes::{lemma_first_pass, PassCx};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::passes_flat::{all_over, heads, lemma_all_same, lemma_pipe_told, listed, pipe_told};
+use quic::api_spec::passes_flat::{all_over, heads, lemma_all_same, lemma_pipe_told, in_turns, pipe_told};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::pipe_step::pass_cx;
 #[cfg(verus_keep_ghost)]
@@ -102,7 +102,7 @@ pub open spec fn cx_of(o: SpecQuicServer, d: Seq<u8>, now: u64) -> PassCx {
 /// All that the datagram `d` lists for `o`, in order: each packet that opens, and each header in error, marked (RFC 9000 §12.2).
 pub open spec fn listed_by(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<(SpecPlain, bool)> {
     let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
-    listed(cx_of(o, d, now), r.0, r.1, r.2)
+    in_turns(cx_of(o, d, now), r.0, r.1, r.2)
 }
 
 /// Past the integrity limit something of `d` was left unopened (RFC 9001 §6.6).
@@ -171,29 +171,6 @@ pub proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyP
         }
     }
     took
-}
-
-/// A reason stays one while no connection that has ended opens again.
-pub proof fn lemma_drop_later(c: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>,
-    e: Option<(u64, SpecPlain)>, took: Seq<bool>)
-    requires
-        n.v_phase_spec() is Open ==> m.v_phase_spec() is Open,
-        forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, m, path, len, t, ps, took, i),
-        error_dropped(c, m, path, len, t, ps, e, took),
-    ensures
-        error_dropped(c, n, path, len, t, ps, e, took),
-        forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n, path, len, t, ps, took, i),
-{
-    assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, t, ps, took, i) by {
-        assert(dropped_for(c, m, path, len, t, ps, took, i));
-        reveal(dropped_for);
-    }
-    if n.v_phase_spec() is Open {
-        if let Some((_, h)) = e {
-            assert(dropped_for(c, m, path, len, t, ps.push(h), took.push(false), ps.len() as int));
-            reveal(dropped_for);
-        }
-    }
 }
 
 /// The states between the pipeline's passes (split from `lemma_pass_drops` for the rlimit).
@@ -331,7 +308,7 @@ proof fn lemma_told(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand:
     let took = lemma_pipe_told(w, c0, m, c1, r.0, o.kp, r.1, r.2, kp1, f1);
     let cx = cx_of(o, d, now);
     lemma_all_same(w, cx, r.0.end, r.1, r.2);
-    assert(listed(w, r.0, r.1, r.2) == listed_by(o, d, now));
+    assert(in_turns(w, r.0, r.1, r.2) == listed_by(o, d, now));
     took
 }
 

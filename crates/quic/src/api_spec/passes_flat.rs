@@ -67,7 +67,7 @@ pub open spec fn heads(a: Seq<(SpecPlain, bool)>) -> Seq<SpecPlain> {
 }
 
 /// All that a datagram lists: the first pass's packets and, in error, a header, then what the passes behind are handed.
-pub open spec fn listed(w: PassCx, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat) -> Seq<(SpecPlain, bool)> {
+pub open spec fn in_turns(w: PassCx, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat) -> Seq<(SpecPlain, bool)> {
     rx.packets.map_values(|p: SpecPlain| (p, false)) + match rx.error {
         Some((_, h)) => seq![(h, true)],
         None => Seq::empty(),
@@ -118,8 +118,8 @@ pub proof fn lemma_pipe_told(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn,
         w.keys.len() == 3,
         w.largest.len() == 3,
     ensures
-        pipe_told(c0, c1, w.path, w.d.len() as usize, rx_time(c0, w.now), listed(w, rx, kp, f), took),
-        c1.v_phase_spec() is Open && !all_over(w, rx.end, kp, f) ==> took.len() == listed(w, rx, kp, f).len(),
+        pipe_told(c0, c1, w.path, w.d.len() as usize, rx_time(c0, w.now), in_turns(w, rx, kp, f), took),
+        c1.v_phase_spec() is Open && !all_over(w, rx.end, kp, f) ==> took.len() == in_turns(w, rx, kp, f).len(),
 {
     hide(conn_step_pass);
     hide(conn_inv);
@@ -135,7 +135,7 @@ pub proof fn lemma_pipe_told(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn,
         None => Seq::empty(),
     };
     let rest = all_from(w, rx.end, kp, f);
-    let all = listed(w, rx, kp, f);
+    let all = in_turns(w, rx, kp, f);
     assert(all == head + rest);
     assert(ps1 =~= heads(head));
     if m.v_phase_spec() is Open && rx.end < w.d.len() {
@@ -404,7 +404,7 @@ pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) 
     ensures
         ({
             let r = rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
-            &&& placed_all(w, 0, kp0, listed(w, r.0, r.1, r.2), offs)
+            &&& placed_all(w, 0, kp0, in_turns(w, r.0, r.1, r.2), offs)
             &&& !listed_over(w, r.0, r.1, r.2) ==> none_left(w, 0, kp0, offs)
         }),
 {
@@ -423,7 +423,7 @@ pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) 
     let h_offs = if rx.error is Some { o1.push(stop) } else { o1 };
     lemma_head_placed(w, kp0, rx, o1, stop, rx_over(kp, f));
     let rest = all_from(w, rx.end, kp, f);
-    let all = listed(w, rx, kp, f);
+    let all = in_turns(w, rx, kp, f);
     assert(all == head + rest);
     if rx.end < w.d.len() {
         assert(kp == kp0);

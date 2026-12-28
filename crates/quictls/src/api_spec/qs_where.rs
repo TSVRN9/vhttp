@@ -154,16 +154,6 @@ pub proof fn lemma_refused_head(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64,
     }
 }
 
-proof fn lemma_three(o: SpecQuicServer)
-    requires
-        opens_ready(o),
-    ensures
-        o.keys.len() == 3,
-{
-    reveal(opens_ready);
-    reveal(rx_ready);
-}
-
 proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool, took: Seq<bool>, offs: Seq<nat>, i: int)
     requires
         opens_ready(o),

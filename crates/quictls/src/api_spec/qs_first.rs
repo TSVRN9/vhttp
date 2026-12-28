@@ -23,7 +23,7 @@ use quic::aead::*;
 use quic::api_spec::conn_rx::conn_rx_run;
 use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram, conn_step_pass};
 use quic::api_spec::passes::{lemma_first_none, lemma_passes_keep, lemma_passes_none, open_next_kp, pass_at, passes, PassCx};
-use quic::api_spec::passes_flat::{all_over, pipe_told, heads, lemma_listed_placed, lemma_none_within, lemma_pipe_told, listed, none_left, placed_all};
+use quic::api_spec::passes_flat::{all_over, pipe_told, heads, lemma_listed_placed, lemma_none_within, lemma_pipe_told, in_turns, none_left, placed_all};
 use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
@@ -547,7 +547,7 @@ proof fn lemma_first_entries(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecCon
         w == accept_cx(w.d, w.path, w.now, w.rand, k, k[0]->Some_0),
         first_keys(w.d, rx_keys(k, false)),
         w.d.len() <= MAX_UDP_PAYLOAD,
-        placed_all(w, 0, None, listed(w, rfc_open_datagram(w.d, rx_keys(k, false), none3()), None, accept_failed(w.d, k)), offs),
+        placed_all(w, 0, None, in_turns(w, rfc_open_datagram(w.d, rx_keys(k, false), none3()), None, accept_failed(w.d, k)), offs),
         none_left(w, 0, None, offs),
         passed(w, m, rfc_open_datagram(w.d, rx_keys(k, false), none3()).end, accept_failed(w.d, k), c, failed),
         ({
@@ -558,21 +558,21 @@ proof fn lemma_first_entries(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecCon
     ensures
         ({
             let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
-            let all = listed(w, rx, None, accept_failed(w.d, k));
+            let all = in_turns(w, rx, None, accept_failed(w.d, k));
             &&& all.len() > 0
             &&& all[0].0 == if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }
             &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
             &&& first_walk(w.d, all, offs)
         }),
 {
-    hide(listed);
+    hide(in_turns);
     hide(placed_all);
     hide(none_left);
     hide(rfc_open_datagram);
     hide(conn_step_on_datagram);
     let ks = rx_keys(k, false);
     let rx = rfc_open_datagram(w.d, ks, none3());
-    let all = listed(w, rx, None, accept_failed(w.d, k));
+    let all = in_turns(w, rx, None, accept_failed(w.d, k));
     assert(ks.len() == 3 && w.keys == ks && w.largest == none3());
     lemma_first_heads(w, rx, accept_failed(w.d, k), all);
     lemma_first_walk(w.d, ks, all, offs, w);
@@ -636,7 +636,7 @@ proof fn lemma_first_of_pass(k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecC
     hide(conn_step_accept);
     hide(rfc_open_datagram);
     hide(pipe_told);
-    hide(listed);
+    hide(in_turns);
     hide(conn_inv);
     reveal(passed_on);
     let ks = rx_keys(k, false);
@@ -649,7 +649,7 @@ proof fn lemma_first_of_pass(k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecC
     }
     let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
     let (offs, took) = lemma_first_listed(w, k, c0, m, c, failed);
-    let all = listed(w, rx, None, accept_failed(d, k));
+    let all = in_turns(w, rx, None, accept_failed(d, k));
     lemma_first_entries(w, k, c0, m, c, failed, offs);
     reveal(piped);
     (c0, f, all, took, offs)
@@ -683,7 +683,7 @@ proof fn lemma_first_given(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>,
 
 proof fn lemma_first_heads(w: PassCx, rx: SpecRx, f: nat, all: Seq<(SpecPlain, bool)>)
     requires
-        all == listed(w, rx, None, f),
+        all == in_turns(w, rx, None, f),
         rx.packets.len() > 0 || rx.error is Some,
     ensures
         all.len() > 0,
@@ -744,7 +744,7 @@ proof fn lemma_first_listed(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn
     ensures
         ({
             let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
-            let all = listed(w, rx, None, accept_failed(w.d, k));
+            let all = in_turns(w, rx, None, accept_failed(w.d, k));
             &&& placed_all(w, 0, None, all, r.0)
             &&& none_left(w, 0, None, r.0)
             &&& r.1.len() == all.len()
@@ -758,7 +758,7 @@ proof fn lemma_first_listed(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn
     hide(rfc_open_datagram_kp);
     hide(passes);
     hide(pipe_told);
-    hide(listed);
+    hide(in_turns);
     hide(conn_inv);
     let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
     let f0 = accept_failed(w.d, k);

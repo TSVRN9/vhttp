@@ -692,6 +692,7 @@ mod crates/quic/src/api_spec/mod.rs pub walk_order ;
 mod crates/quic/src/api_spec/mod.rs pub walk_gen ;
 mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub passes ;
+mod crates/quic/src/api_spec/mod.rs pub passes_flat ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
 mod crates/quic/src/api_spec/mod.rs pub pipe_step ;

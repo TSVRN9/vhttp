@@ -398,7 +398,6 @@ proof fn lemma_receive_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 {
     lemma_receive_front(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_receive_logged(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_open_later(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now, old.log);
 }
 
 /// What follows it.

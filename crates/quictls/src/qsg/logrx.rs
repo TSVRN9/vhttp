@@ -267,54 +267,6 @@ proof fn lemma_run_pkts_of(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: S
     }
 }
 
-/// The packets processed, entered.
-#[verifier::spinoff_prover]
-proof fn lemma_enter_gots(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
-    c1: SpecConn, took: Seq<bool>, kp2: Option<SpecKeyPhase>) -> (b: Seq<TlsCall>)
-    requires
-        rx_ready(v),
-        link_ok(v),
-        keys_from(v, ks),
-        walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
-        opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
-        took.len() == ps.len(),
-        c1.v_dgram_in(v.h3s.conn, ps, took, e),
-    ensures
-        b == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took),
-        gens_by(v.log, b, top_gen(kp2)),
-        acts_ok(v.tls.cfg, v.tls.tp, b),
-        gots_of(v.log, b, d),
-        forall|k: PacketKind, pn: u64| #[trigger] was_got(b, k, pn) <==> was_got(v.log, k, pn) || took_pn(ps, took, k, pn),
-        forall|k: PacketKind| #[trigger] got_crypto(b, k) == got_crypto(v.log, k) + taken_crypto(ps, took, k),
-        app_alone(ks) ==> only_app(v.log, b),
-        run_pkts(d, dgram_gen(v, d), ps, took, v.log, b),
-{
-    let (c0, top) = (v.h3s.conn, top_gen(kp2));
-    lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
-    assert(v.log.len() > 0) by {
-        reveal(acts_ok);
-    }
-    assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies takes(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps[i]) && !was_got(v.log,
-        ps[i].kind, ps[i].pn) by {
-        assert(opened_to(d, ks, v.kp, largest3(c0), kp2, ps[i])) by {
-            reveal(opened_by);
-        }
-        lemma_takes(v, ks, d, ps[i], kp2);
-    }
-    lemma_took_run(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took);
-    lemma_run_pkts_of(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took);
-    lemma_run_gens(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took);
-    if app_alone(ks) {
-        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies ps[i].kind is OneRtt by {
-            assert(opened_in(d, ks, v.kp, largest3(c0), ps[i])) by {
-                reveal(walk_ok);
-            }
-        }
-        lemma_run_app(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took);
-    }
-    got_run(top, v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps, took)
-}
-
 proof fn lemma_gots_rx(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>)
     requires
         gots_of(a, b, d),
@@ -639,25 +591,6 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
     }
 }
 
-/// The packets taken are no refusals.
-proof fn lemma_gots_none(a: Seq<TlsCall>, g: Seq<TlsCall>, d: Seq<u8>)
-    requires
-        gots_of(a, g, d),
-    ensures
-        none_refused(a) ==> none_refused(g),
-{
-    reveal(none_refused);
-    reveal(gots_of);
-    reveal(log_ext);
-    if none_refused(a) {
-        assert forall|i: int| 0 <= i < g.len() implies !(#[trigger] g[i] is Bad) by {
-            if i < a.len() {
-                assert(g[i] == a[i]);
-            }
-        }
-    }
-}
-
 /// A packet marked is an entry of the run.
 proof fn lemma_run_has(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
     requires
@@ -682,25 +615,6 @@ proof fn lemma_run_has(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u
         lemma_run_has(top, cfg, tp, a, d, gn, ps, t, i);
         let j = choose|j: int| a.len() <= j < c.len() && (#[trigger] c[j] matches TlsCall::Got { p, .. } && p == ps[i]);
         assert(b[j] == c[j]);
-    }
-}
-
-/// A packet entered was marked.
-proof fn lemma_run_took(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>) -> (z: int)
-    requires
-        got_new(a, got_run(top, cfg, tp, a, d, gn, ps, took)),
-    ensures
-        0 <= z < took.len() && took[z],
-    decreases took.len(),
-{
-    reveal(got_new);
-    if took.len() > 0 && !took.last() {
-        let t = took.drop_last();
-        let z = lemma_run_took(top, cfg, tp, a, d, gn, ps, t);
-        assert(took[z] == t[z]);
-        z
-    } else {
-        took.len() - 1
     }
 }
 
