@@ -87,6 +87,37 @@ pub proof fn lemma_none_to_share_rejects(c: crate::path::Paths, q: PathId, r: Pa
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Due to network changes outside
+//# the control of its peer, an endpoint might receive packets from a new
+//# source address with the same Destination Connection ID field value,
+//# in which case it MAY continue to use the current connection ID with
+//# the new remote address while still sending from the same local
+//# address.
+/// Nor on any that the peer's reuse, at any time, joins to `q`: no other path that has a DCID heard an ID of ours that `q` heard.
+/// `SpecPath::heard` records them (`Paths::lemma_rebound_heard`).
+pub open spec fn none_heard_with(c: crate::path::Paths, q: PathId) -> bool {
+    forall|r: PathId| #[trigger] c.has(r) && r != q && c.path(q).heard & c.path(r).heard != 0 ==> c.path(r).dcid is None
+}
+
+/// `none_heard_with` in use: a path that heard an ID that `q` heard, whatever either heard since, and has a DCID, refutes it.
+pub proof fn lemma_none_heard_with_rejects(c: crate::path::Paths, q: PathId, r: PathId, x: Seq<u8>)
+    requires
+        c.wf(),
+        c.has(q),
+        c.has(r),
+        r != q,
+        c.path(q).peer_dcids.contains(x),
+        c.path(r).peer_dcids.contains(x),
+        x.len() == 8,
+        !c.unrecorded(x),
+        c.path(r).dcid is Some,
+    ensures
+        !none_heard_with(c, q),
+{
+    c.lemma_rebound_heard(q, r, x);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
 //# PATH_CHALLENGE, PATH_RESPONSE, NEW_CONNECTION_ID, and PADDING frames
 //# are "probing frames", and all other frames are "non-probing frames".

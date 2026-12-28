@@ -3161,6 +3161,63 @@ impl Paths {
         k
     }
 
+    /// Two records with a common bit are two paths the peer used one of our IDs on (`Connection`'s reuse, `conn_paths::none_heard_with`).
+    pub proof fn lemma_heard_rebound(&self, p: PathId, q: PathId)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+            self.path(p).heard & self.path(q).heard != 0,
+        ensures
+            crate::api_spec::cid_hist::cid_rebound(*self, p, q),
+    {
+        reveal(Paths::heard_ok);
+        assert(self.ever(p) && self.ever(q));
+        assert(path_heard(self.names@, self.nn as int, self.path(p)));
+        assert(path_heard(self.names@, self.nn as int, self.path(q)));
+        let k = lemma_bits_meet(self.path(p).heard, self.path(q).heard);
+        let x = self.names@[k as int]@;
+        assert(self.path(p).peer_dcids.contains(x) && self.path(q).peer_dcids.contains(x));
+    }
+
+    /// And the other way, for each ID of our length that the table recorded: two paths that heard it have a common bit.
+    pub proof fn lemma_rebound_heard(&self, p: PathId, q: PathId, x: Seq<u8>)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+            self.path(p).peer_dcids.contains(x),
+            self.path(q).peer_dcids.contains(x),
+            x.len() == 8,
+            !self.unrecorded(x),
+        ensures
+            self.path(p).heard & self.path(q).heard != 0,
+    {
+        reveal(Paths::heard_ok);
+        assert(self.ever(p) && self.ever(q));
+        assert(path_heard(self.names@, self.nn as int, self.path(p)));
+        assert(path_heard(self.names@, self.nn as int, self.path(q)));
+        let k = choose|k: int| 0 <= k < self.nn && #[trigger] self.names@[k]@ == x;
+        let (a, b) = (self.path(p).heard, self.path(q).heard);
+        assert(bit(a, k as u32) && bit(b, k as u32));
+        if a & b == 0 {
+            lemma_bits_apart(a, b, k as u32);
+        }
+    }
+
+    /// The peer used one of the IDs recorded on `p` on `q` too.
+    pub fn heard_both(&self, p: PathId, q: PathId) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(p),
+            self.has(q),
+        ensures
+            r == (self.path(p).heard & self.path(q).heard != 0),
+    {
+        let (i, j) = (self.find(p), self.find(q));
+        self.paths.index(i).heard & self.paths.index(j).heard != 0
+    }
+
     /// The peer used our CID `d` on path `id`.
     pub fn set_peer_used(&mut self, id: PathId, d: &[u8])
         requires
@@ -3299,54 +3356,6 @@ impl Paths {
                 }
             }
         }
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
-    //# Due to network changes outside
-    //# the control of its peer, an endpoint might receive packets from a new
-    //# source address with the same Destination Connection ID field value, in
-    //# which case it MAY continue to use the current connection ID with the
-    //# new remote address while still sending from the same local address.
-    /// The peer used one of our CIDs on both `p` and `q`, ever.
-    pub fn heard_both(&self, p: PathId, q: PathId) -> (r: bool)
-        requires
-            self.wf(),
-            self.has(p),
-            self.has(q),
-        ensures
-            r ==> crate::api_spec::cid_hist::cid_rebound(*self, p, q),
-            !r ==> forall|x: Seq<u8>| #[trigger] self.path(p).peer_dcids.contains(x) && self.path(q).peer_dcids.contains(x) && x.len()
-                == 8 ==> self.unrecorded(x),
-    {
-        let (i, j) = (self.find(p), self.find(q));
-        let (a, b) = (self.paths.index(i).heard, self.paths.index(j).heard);
-        proof {
-            reveal(Paths::heard_ok);
-            assert(self.ever(p) && self.ever(q));
-            self.lemma_index(i as int);
-            self.lemma_index(j as int);
-            assert(path_heard(self.names@, self.nn as int, self.path(p)));
-            assert(path_heard(self.names@, self.nn as int, self.path(q)));
-        }
-        let r = a & b != 0;
-        proof {
-            assert(a == self.path(p).heard && b == self.path(q).heard);
-            if r {
-                let k = lemma_bits_meet(a, b);
-                let x = self.names@[k as int]@;
-                assert(self.path(p).peer_dcids.contains(x) && self.path(q).peer_dcids.contains(x));
-            } else {
-                assert forall|x: Seq<u8>| #[trigger] self.path(p).peer_dcids.contains(x) && self.path(q).peer_dcids.contains(x) && x.len()
-                    == 8 implies self.unrecorded(x) by {
-                    if !self.unrecorded(x) {
-                        let k = choose|k: int| 0 <= k < self.nn && #[trigger] self.names@[k]@ == x;
-                        assert(bit(a, k as u32) && bit(b, k as u32));
-                        lemma_bits_apart(a, b, k as u32);
-                    }
-                }
-            }
-        }
-        r
     }
 
     pub open spec fn mtu_ok_spec(&self, id: PathId) -> bool {

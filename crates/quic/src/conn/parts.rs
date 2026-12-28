@@ -269,10 +269,6 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& paths.path(paths.active_spec()).dcid is Some
     &&& forall|q: PathId| #[trigger]
         paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
-    &&& forall|q1: PathId, q2: PathId|
-        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
-            && paths.path(q1).dcid->0.len() > 0 && paths.path(q1).dcid == paths.path(q2).dcid
-            ==> paths.path(q1).peer_used == paths.path(q2).peer_used
 }
 
 /// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO

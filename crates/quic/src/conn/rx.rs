@@ -989,14 +989,6 @@ impl Connection {
             )) by {
                 assert(o.paths.has(q));
             }
-            assert forall|q1: PathId, q2: PathId|
-                #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != q2
-                    && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid->0.len() > 0 && self.paths.path(q1).dcid
-                    == self.paths.path(q2).dcid implies self.paths.path(q1).peer_used
-                == self.paths.path(q2).peer_used by {
-                assert(o.paths.has(q1));
-                assert(o.paths.has(q2));
-            }
             assert(o.paths.path(o.paths.active_spec()).dcid is Some);
         }
     }

@@ -549,12 +549,6 @@ impl Connection {
                 assert(e0[k].1@ == e1[i].1@ ==> e0[k].0 == e1[i].0);
             }
         }
-        assert forall|q1: PathId, q2: PathId| #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) implies self.pair_ok(q1, q2) by {
-            if q1 != q2 {
-                assert(o.paths.has(q1));
-                assert(o.paths.has(q2));
-            }
-        }
         assert(o.paths.path(o.paths.active_spec()).dcid is Some);
     }
 }
