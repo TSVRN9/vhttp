@@ -108,8 +108,10 @@ pub open spec fn events_fs(e: Seq<SpecUniEvent>, cur: Option<u64>) -> Option<u64
 
 
 /// What a peer reset of request stream `id` outputs: our sending part, if still open, is reset
-/// (H3_REQUEST_INCOMPLETE if the request never ended, else H3_REQUEST_CANCELLED).
-pub open spec fn reset_outs(id: u64, st: Option<ReqState>) -> Seq<SpecOutput> {
+/// (H3_REQUEST_INCOMPLETE if the request never ended, else H3_REQUEST_CANCELLED). A request never
+/// heard of, of which the transport says `unread` (no byte of it, nor its FIN, was handed over), is
+/// one of the former: its sending part was never written, and nothing else would end it (RFC 9114 §4.1).
+pub open spec fn reset_outs(id: u64, st: Option<ReqState>, unread: bool) -> Seq<SpecOutput> {
     match st {
         Some(s) => if s.send_open {
             seq![
@@ -125,7 +127,11 @@ pub open spec fn reset_outs(id: u64, st: Option<ReqState>) -> Seq<SpecOutput> {
         } else {
             Seq::empty()
         },
-        None => Seq::empty(),
+        None => if unread {
+            seq![SpecOutput::ResetStream { stream_id: id, code: H3_REQUEST_INCOMPLETE }]
+        } else {
+            Seq::empty()
+        },
     }
 }
 

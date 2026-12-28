@@ -60,7 +60,7 @@ The datagram that begins a connection has its own: `first_met::lemma_first_met` 
 | a packet in error in front of another | the last alone is judged | row gate-walk-errors |
 | its number was refused out of order (`full_oddly`) | the acts' offsets, as above | as above |
 
-Of that datagram the master reads each number with none known, as the server does (`progress::read_against`, row gate-first-num, closed): only a client that writes an Initial number shorter than §17.1 allows before an acknowledgement
+Of that datagram the master reads each number with none known, as the server does (`progress::read_against`, row gate-first-num, open: the server should read against the highest number received): only a client that writes an Initial number shorter than §17.1 allows before an acknowledgement
 loses a packet by it (`critic::drops::lemma_read_against_first_owed_rejects`).
 
 Proved with it: of that datagram the master asks for Initials alone, since a life has no other keys after its first act (`lemma_initial_alone`); and the ID of the life is the one in the datagram's first header (`first_heard` says it now).

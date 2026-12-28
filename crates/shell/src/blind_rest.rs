@@ -208,7 +208,7 @@ proof fn lemma_act_broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(act_broken(h, cfg, b, k, c));
 }
 
-proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
+pub proof fn lemma_act_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         alike(l, m, a, b),
         act_ends(h, cfg, a, n),
@@ -874,6 +874,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     assert forall|j: int| 0 <= j < ms.len() implies stays_home(h, #[trigger] ms[j]) by {
         assert(stays_home(h, ls[j]));
         lemma_blind_home(h, cfg, ls[j], ms[j]);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies refused_live(h, cfg, #[trigger] ms[j]) by {
+        assert(refused_live(h, cfg, ls[j]));
+        crate::blind_timely::lemma_rest_refused(h, cfg, ls[j], ms[j]);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) && closes_timely(h, cfg, ms[j]) by {
         assert(closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]));

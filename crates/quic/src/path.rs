@@ -9,7 +9,7 @@ use byteq::capvec::{CapVec, SlotType};
 
 use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
-use crate::api_spec::p10a::first_evictable;
+use crate::api_spec::p10a::{first_evictable, first_unproved};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::path_run::{lemma_ran_new, lemma_ran_same, lemma_ran_step, path_ran, val_of, val_run};
 #[cfg(verus_keep_ghost)]
@@ -1340,7 +1340,7 @@ impl Paths {
         assert(b.path(v) == a.path(v));
     }
 
-    /// Entry `i`, neither active nor validated, leaves the table; its state as it was stays readable under its ID
+    /// Entry `i`, neither active nor the last validated, leaves the table and the validation history; its state as it was stays readable under its ID
     /// (`path`), which no later path takes, so §8.1 and §9.5 speak of it still. O(MAX_PATHS).
     #[verifier::spinoff_prover]
     fn evict_at(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>)
@@ -1357,7 +1357,7 @@ impl Paths {
             final(self).ids() == old(self).ids().remove(i as int),
             !final(self).has(old(self).ids()[i as int]),
             final(self).active_spec() == old(self).active_spec(),
-            final(self).hist_spec() == old(self).hist_spec(),
+            final(self).hist_spec() == hist_drop(old(self).hist_spec(), old(self).ids()[i as int]),
             final(self).retired_spec() == old(self).retired_spec().insert(
                 old(self).ids()[i as int], old(self).path(old(self).ids()[i as int])),
             forall|q: PathId| #[trigger] final(self).ever(q) == old(self).ever(q),
@@ -1373,7 +1373,13 @@ impl Paths {
             assert(path_wf(a.paths@[n]));
         }
         self.retired = Ghost(self.retired@.insert(v, a.paths@[n]@));
-        tick(Tracked(b), 3);
+        tick(Tracked(b), 3 + MAX_PATHS as u64);
+        let id = self.paths.index(i).id;
+        self.forget_validated(id);
+        proof {
+            assert(id == v);
+            lemma_hist_drop(a.hist_spec(), v);
+        }
         let _ = self.paths.remove_b(i, Tracked(b));
         proof {
             assert(self.paths@ == a.paths@.remove(n));
@@ -1382,9 +1388,10 @@ impl Paths {
             assert(self.retired_ok()) by {
                 assert forall|q: PathId| #[trigger] self.ever(q) == a.ever(q) by {}
             }
-            assert(self.hist_spec() == a.hist_spec());
+            assert(self.hist_spec() == hist_drop(a.hist_spec(), v));
             assert forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)) by {
                 assert(a.hist_spec().contains(p) <==> a.has(p) && usable(a.path(p)));
+                assert(self.hist_spec().contains(p) <==> a.hist_spec().contains(p) && p != v);
                 if p != v {
                     assert(self.has(p) == a.has(p) && self.path(p) == a.path(p));
                 }
@@ -1474,6 +1481,37 @@ impl Paths {
         assert(self.ids()[i] == id);
         assert(path_wf(self.paths@[i]));
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
+    }
+
+    /// A challenge owed is one pending.
+    pub proof fn lemma_owed_asked(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            self.path(id).owed ==> self.path(id).challenge is Some,
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+    }
+
+    /// A path's state is what its history says.
+    pub proof fn lemma_val(&self, id: PathId)
+        requires
+            self.wf(),
+            self.ever(id),
+        ensures
+            val_of(self.path(id)) == val_run(self.path(id).amp_trace),
+    {
+        reveal(path_ran);
+        if self.has(id) {
+            let i = self.index_spec(id)->0 as int;
+            assert(self.ids()[i] == id);
+            assert(path_wf(self.paths@[i]));
+        } else {
+            assert(self.retired@.contains_key(id));
+        }
     }
 
     /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
@@ -2539,27 +2577,28 @@ impl crate::api::p10a::PathEvictApi for Paths {
         *self
     }
 
-    /// quiche's `make_room_for_new_path` removes the first unused path too; it refuses a new one while every other
-    /// path is in use, as this does while every other path is validated.
+    /// The oldest path neither active nor the last validated, one not validated before one that is (`victim`).
     fn evict_for_new(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathId>) {
         proof {
             crate::api::cost::lemma_conn_cost_values();
             assert(self.ids().skip(0) =~= self.ids());
         }
-        tick(Tracked(b), 1 + MAX_PATHS as u64);
+        tick(Tracked(b), 1 + 2 * MAX_PATHS as u64);
+        let last = self.last_validated();
         let mut i: usize = 0;
         while i < self.paths.len()
             invariant
                 b.asked() <= old(b).asked(),
                 self.wf(),
                 *self == *old(self),
+                last == self.last_validated_spec(),
                 i <= self.paths@.len(),
                 self.ids().len() == self.paths@.len(),
-                // The scan's charge; `evict_at` takes its own.
-                old(b).n() - b.n() == 1 + MAX_PATHS,
+                // The scans' charge; `evict_at` takes its own.
+                old(b).n() - b.n() == 1 + 2 * MAX_PATHS,
                 b.n() >= c_evict_at(),
-                1 + MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
-                first_evictable(self.ids().skip(i as int), *self) == first_evictable(self.ids(), *self),
+                1 + 2 * MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
+                first_unproved(self.ids().skip(i as int), *self) == first_unproved(self.ids(), *self),
             decreases self.paths@.len() - i,
         {
             let id = self.paths.index(i).id;
@@ -2570,11 +2609,67 @@ impl crate::api::p10a::PathEvictApi for Paths {
                 assert(rest.drop_first() =~= self.ids().skip(i + 1));
             }
             let validated = matches!(self.paths.index(i).state, PathState::Validated);
-            if id != self.active && !validated {
+            let kept = match last {
+                Some(q) => q == id,
+                None => false,
+            };
+            if id != self.active && !kept && !validated {
                 self.evict_at(i, Tracked(b));
                 return Some(id);
             }
             i += 1;
+        }
+        proof {
+            assert(self.ids().skip(i as int).len() == 0);
+            assert(first_unproved(self.ids(), *self) is None);
+            assert(self.ids().skip(0) =~= self.ids());
+        }
+        let mut j: usize = 0;
+        while j < self.paths.len()
+            invariant
+                b.asked() <= old(b).asked(),
+                self.wf(),
+                *self == *old(self),
+                last == self.last_validated_spec(),
+                j <= self.paths@.len(),
+                self.ids().len() == self.paths@.len(),
+                old(b).n() - b.n() == 1 + 2 * MAX_PATHS,
+                b.n() >= c_evict_at(),
+                1 + 2 * MAX_PATHS + c_evict_at() <= crate::api::cost::x_conn(0),
+                first_unproved(self.ids(), *self) is None,
+                // Those passed over are the two that are spared.
+                forall|k: int| 0 <= k < j ==> #[trigger] self.ids()[k] == self.active_spec() || last == Some(self.ids()[k]),
+                first_evictable(self.ids().skip(j as int), *self) == first_evictable(self.ids(), *self),
+            decreases self.paths@.len() - j,
+        {
+            let id = self.paths.index(j).id;
+            let ghost rest = self.ids().skip(j as int);
+            proof {
+                self.lemma_index(j as int);
+                assert(rest[0] == id);
+                assert(rest.drop_first() =~= self.ids().skip(j + 1));
+            }
+            let kept = match last {
+                Some(q) => q == id,
+                None => false,
+            };
+            if id != self.active && !kept {
+                self.evict_at(j, Tracked(b));
+                return Some(id);
+            }
+            j += 1;
+        }
+        proof {
+            assert(self.ids().skip(j as int).len() == 0);
+            // three paths or more are not all spared
+            if self.ids().len() >= 3 {
+                self.lemma_wf();
+                let ids = self.ids();
+                assert(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
+                assert(ids[0] == self.active_spec() || last == Some(ids[0]));
+                assert(ids[1] == self.active_spec() || last == Some(ids[1]));
+                assert(ids[2] == self.active_spec() || last == Some(ids[2]));
+            }
         }
         None
     }
@@ -2585,10 +2680,10 @@ pub open spec fn c_replace_path() -> nat {
     2 * MAX_PATHS as nat + c_evict_at()
 }
 
-/// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and
+/// `evict_at`'s bound: the history's and the table's entries shifted down, and the dropped path's three frees (its response ring, `dcid` and
 /// `peer_used`).
 pub open spec fn c_evict_at() -> nat {
-    MAX_PATHS as nat + 3
+    2 * MAX_PATHS as nat + 3
 }
 
 } // verus!

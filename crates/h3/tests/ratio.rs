@@ -165,7 +165,7 @@ fn many_requests() {
         for i in 0..n as u64 {
             give(w, false, &mut c, 4 * i, &[0x00, 0x01, 7], i % 2 == 0);
             if i % 2 == 1 {
-                w.run(|| c.on_stream_reset(4 * i, 0x10c, Tracked::assume_new()));
+                w.run(|| c.on_stream_reset(4 * i, 0x10c, false, Tracked::assume_new()));
             }
         }
     });

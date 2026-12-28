@@ -689,8 +689,10 @@ proof fn lemma_lift_each(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         life_timed(h, ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j]),
         close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j]) && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]),
         crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j]),
+        refused_live(h, cfg, ls[j]),
 {
     hide(server_ok_run);
+    crate::refused_live::lemma_lift_refused(h, cfg, run, units, ls, j);
     lemma_lift_timed(h, ls, j);
     lemma_lift_numbers(h, cfg, run, units, ls, j);
     lemma_lift_credit(h, cfg, run, units, ls, j);
@@ -727,6 +729,9 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int| 0 <= j < ls.len() implies life_timed(h, #[trigger] ls[j]) && numbers_rise(h, ls[j]) && credit_kept(h, cfg, ls[j]) && causes_kept(h, ls[j]) && ids_numbered(h, ls[j])
         && close_last(ls[j]) && closes_known(h, cfg, ls[j]) && closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]) && theirs_last(h, cfg, ls[j]) && resets_last(ls[j]) && errors_end(h, cfg, ls[j]) && reads_heard(h, ls[j])
         && replies_owed(h, cfg, ls[j]) && crypto_said(h, cfg, ls[j]) && crypto_given(h, cfg, ls[j]) && (crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, ls[j])) by {
+        lemma_lift_each(h, cfg, run, units, ls, j);
+    }
+    assert forall|j: int| 0 <= j < ls.len() implies refused_live(h, cfg, #[trigger] ls[j]) by {
         lemma_lift_each(h, cfg, run, units, ls, j);
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) && retry_first(h, cfg, ls, at) by {

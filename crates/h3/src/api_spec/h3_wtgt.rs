@@ -587,9 +587,9 @@ pub proof fn lemma_wnew_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
 }
 
 /// `h3_writes_new` for `on_stream_reset`: no write; the stream reset is forgotten.
-pub proof fn lemma_wnew_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_wnew_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
     ensures
         h3_writes_new(old, new, outs_view(o1)),
         h3_writes_only(outs_view(o1), id),
@@ -602,7 +602,7 @@ pub proof fn lemma_wnew_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code:
         return;
     }
     if id % 4 == 0 {
-        assert(no_w(reset_outs(id, old.v_req_state(id))));
+        assert(no_w(reset_outs(id, old.v_req_state(id), unread)));
     }
     assert(no_w(a));
     assert forall|y: u64| (h3_quiet(old, y) || h3_written(a, y)) implies #[trigger] h3_quiet(new, y)
@@ -725,9 +725,9 @@ pub proof fn lemma_open_kept_stop(old: SpecH3, new: SpecH3, id: u64, code: u64, 
 }
 
 /// `on_stream_reset` keeps `h3_quiet_open` of every other stream (or closes).
-pub proof fn lemma_open_kept_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>, y: u64)
+pub proof fn lemma_open_kept_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>, y: u64)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_quiet_open(old, y),
         y != id,
     ensures
@@ -783,9 +783,9 @@ pub proof fn lemma_ctrl_quiet_kept(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1
 }
 
 /// `on_stream_reset` writes no stream.
-pub proof fn lemma_stream_reset_no_w(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_stream_reset_no_w(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
     ensures
         no_w(outs_view(o1)),
 {
@@ -793,7 +793,7 @@ pub proof fn lemma_stream_reset_no_w(old: SpecH3, new: SpecH3, id: u64, code: u6
     if old.v_closed() {
         assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
     } else if id % 4 == 0 {
-        assert(no_w(reset_outs(id, old.v_req_state(id))));
+        assert(no_w(reset_outs(id, old.v_req_state(id), unread)));
     }
 }
 

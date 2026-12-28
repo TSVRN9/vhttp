@@ -362,7 +362,7 @@ impl H3Api for H3Conn {
         out
     }
 
-    fn on_stream_reset(&mut self, stream_id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>) {
+    fn on_stream_reset(&mut self, stream_id: u64, code: u64, unread: bool, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>) {
         proof {
             lemma_in_cost(*self, stream_id, 0);
         }
@@ -377,19 +377,19 @@ impl H3Api for H3Conn {
             lemma_out_slot();
         }
         let ghost o0 = out;
-        self.on_stream_reset_b(stream_id, code, &mut out, Tracked(b));
+        self.on_stream_reset_b(stream_id, code, unread, &mut out, Tracked(b));
         proof {
-            lemma_view_on_stream_reset(*old(self), *self, stream_id, code, o0, out, 0);
+            lemma_view_on_stream_reset(*old(self), *self, stream_id, code, unread, o0, out, 0);
             lemma_h3_inv(*old(self));
             lemma_h3_inv(*self);
             lemma_added_empty(out@);
-            lemma_seen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
-            lemma_lim_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_seen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
+            lemma_lim_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
             lemma_verb_kept(old(self).spec_h3(), self.spec_h3());
-            lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
-            lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
-            lemma_wnew_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
-            lemma_rs_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
+            lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
+            lemma_wnew_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
+            lemma_rs_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, unread, out@);
         }
         out
     }

@@ -106,7 +106,7 @@ pub open spec fn h3_step_on_stream_data(old: SpecH3, new: SpecH3, stream_id: u64
 
 /// `H3Conn::on_stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,
 /// which `H3Api` states apart. `frame` (stream-level) and `step` are its frame.
-pub open spec fn h3_step_on_stream_reset(old: SpecH3, new: SpecH3, stream_id: u64, code: u64, o0: Seq<Output>, o1: Seq<Output>) -> bool {
+pub open spec fn h3_step_on_stream_reset(old: SpecH3, new: SpecH3, stream_id: u64, code: u64, unread: bool, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     &&& o1.len() <= o0.len() + MAX_OUTS
     &&& v_step(old, new, o0, o1)
     &&& new.v_goaways() == old.v_goaways()
@@ -124,6 +124,7 @@ pub open spec fn h3_step_on_stream_reset(old: SpecH3, new: SpecH3, stream_id: u6
     &&& !old.v_closed() && stream_id % 4 == 0 ==> added(o0, o1) == reset_outs(
             stream_id,
             old.v_req_state(stream_id),
+            unread,
         ) && !new.v_closed() && !new.v_req_known(stream_id)
     &&& !old.v_closed() && stream_id % 4 != 0 && stream_id % 4 != 2 ==> added(
             o0,

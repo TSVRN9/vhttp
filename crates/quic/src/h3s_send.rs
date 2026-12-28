@@ -40,6 +40,7 @@ use crate::h3s_queue::*;
 use crate::h3s_rr::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
+use crate::h3s_tx::Emitted;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_rxall::*;
 #[cfg(verus_keep_ghost)]
@@ -749,6 +750,108 @@ proof fn lemma_h3_le(hn: nat, n: nat)
 {
     lemma_cost_log2_mono(hn, n);
     h3::api::lemma_h3_cost_values();
+}
+
+/// `goaway`'s write `data` on our control stream joins its waiting entry, or is queued (split from it for the rlimit).
+#[verifier::spinoff_prover]
+fn queue_goaway(
+    pend: &mut PendQ,
+    data: Vec<u8>,
+    fin: bool,
+    Tracked(b): Tracked<&mut Budget>,
+    Ghost(c0): Ghost<SpecConn>,
+    Ghost(h1): Ghost<SpecH3>,
+    Ghost(es): Ghost<Option<Streams>>,
+    Ghost(m0): Ghost<Emitted>,
+    Ghost(m1): Ghost<Emitted>,
+    Ghost(g0): Ghost<nat>,
+)
+    requires
+        old(pend).wf(),
+        pq_ids_distinct(old(pend).view()),
+        h3s_pend_ok(c0, h1, es, old(pend).view()),
+        h3s_rel_all(c0, h1, es, old(pend).view(), Seq::empty(), None),
+        h3s_tx_all(c0, h1, es, old(pend).view(), m0, Seq::empty(), None),
+        h3s_qsize(old(pend).view(), g0),
+        g0 < 2,
+        crate::h3s_live::pq_lag(old(pend).view()),
+        h3_quiet(h1, 3),
+        ctrl_ready(es),
+        es matches Some(s) ==> s.wf(),
+        0 < data@.len() <= 64,
+        !fin,
+        forall|x: u64| #[trigger] m1.at(x) == em_add(m0.to, 3, data@)(x),
+        m1.parts == m0.parts,
+    ensures
+        final(b).n() == old(b).n(),
+        final(b).asked() <= old(b).asked() + 0x600,
+        final(pend).wf(),
+        pq_ids_distinct(final(pend).view()),
+        h3s_pend_ok(c0, h1, es, final(pend).view()),
+        h3s_rel_all(c0, h1, es, final(pend).view(), Seq::empty(), None),
+        h3s_tx_all(c0, h1, es, final(pend).view(), m1, Seq::empty(), None),
+        h3s_qsize(final(pend).view(), g0 + 1),
+        crate::h3s_live::pq_lag(final(pend).view()),
+        exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(pend).view(), final(pend).view(), path),
+{
+    match pend.find(3) {
+        Some(i) => {
+            let ghost q = pend.view();
+            let cur = pend.at(i);
+            let nd = joined(cur.data.as_slice(), data.as_slice());
+            proof {
+                let e = SpecPending { data: nd@, ..q[i as int] };
+                assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));
+                lemma_qsize_set(q, i as int, e, g0 + 1);
+                lemma_pend_set(c0, h1, es, q, i as int, e);
+                lemma_order_set(q, i as int, e);
+                lemma_ra_set(c0, h1, es, q, i as int, e, Seq::empty(), None);
+                assert(pend.view()[i as int].off <= pend.view()[i as int].data.len());
+                assert(e.data =~= q[i as int].data + data@);
+                lemma_tx_set3(c0, h1, es, q, m0, m1, i as int, e, data@);
+                lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
+                lemma_bytes_update(q, i as int, e);
+                lemma_h3s_cost_values();
+                Budget::ask(b, 3 * (q[i as int].data.len() + data@.len()));
+            }
+            pend.set_data(i, nd);
+            proof {
+                lemma_path_one(q, pend.view());
+                crate::h3s_live::lemma_lag_set(q, i as int, pend.view()[i as int]);
+            }
+        },
+        None => {
+            let ghost q = pend.view();
+            let e = PEntry { id: 3, data, off: 0, fin };
+            proof {
+                let pe = pq_pv(e);
+                let w = q.push(pe);
+                assert forall|k: int| 0 <= k < w.len() implies h3s_entry_ok(
+                    c0,
+                    h1,
+                    es,
+                    #[trigger] w[k].id,
+                    w[k].data.len(),
+                ) by {
+                    if k < q.len() {
+                        assert(w[k] == q[k]);
+                        assert(h3s_entry_ok(c0, h1, es, q[k].id, q[k].data.len()));
+                    }
+                }
+                lemma_qsize_push(q, pe, g0 + 1);
+                lemma_pend_fits(c0, h1, es, q, pe, g0 + 1);
+                lemma_order_push(q, pe);
+                lemma_ra_push(c0, h1, es, q, pe, Seq::empty(), None);
+                lemma_tx_push3(c0, h1, es, q, m0, m1, pe);
+            }
+            pend.push_new(e);
+            proof {
+                crate::h3s_live::lemma_lag_push(q, pend.view().last());
+                assert(q.push(pend.view().last()) =~= pend.view());
+                lemma_path_one(q, pend.view());
+            }
+        },
+    }
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -1735,64 +1838,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         assert(data@.len() <= 64);
                         assert(stream_id == 3);
                     }
-                    match self.pend.find(3) {
-                        Some(i) => {
-                            let ghost q = self.pend.view();
-                            let cur = self.pend.at(i);
-                            let nd = joined(cur.data.as_slice(), data.as_slice());
-                            proof {
-                                let e = SpecPending { data: nd@, ..q[i as int] };
-                                assert(q[i as int].data.len() <= h3s_ctrl_cap(g0));
-                                lemma_qsize_set(q, i as int, e, g0 + 1);
-                                lemma_pend_set(c0, h1, self.es@, q, i as int, e);
-                                lemma_order_set(q, i as int, e);
-                                lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
-                                assert(self.pend.view()[i as int].off <= self.pend.view()[i as int].data.len());
-                                assert(e.data =~= q[i as int].data + data@);
-                                lemma_tx_set3(c0, h1, self.es@, q, m0, self.emitted@, i as int, e, data@);
-                                lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
-                                lemma_bytes_update(q, i as int, e);
-                                lemma_h3s_cost_values();
-                                Budget::ask(b, 3 * (q[i as int].data.len() + data@.len()));
-                            }
-                            self.pend.set_data(i, nd);
-                            proof {
-                                lemma_path_one(q, self.pend.view());
-                                crate::h3s_live::lemma_lag_set(q, i as int, self.pend.view()[i as int]);
-                            }
-                        },
-                        None => {
-                            let ghost q = self.pend.view();
-                            let e = PEntry { id: 3, data, off: 0, fin };
-                            proof {
-                                let pe = pq_pv(e);
-                                let w = q.push(pe);
-                                assert forall|k: int| 0 <= k < w.len() implies h3s_entry_ok(
-                                    c0,
-                                    h1,
-                                    self.es@,
-                                    #[trigger] w[k].id,
-                                    w[k].data.len(),
-                                ) by {
-                                    if k < q.len() {
-                                        assert(w[k] == q[k]);
-                                        assert(h3s_entry_ok(c0, h1, self.es@, q[k].id, q[k].data.len()));
-                                    }
-                                }
-                                lemma_qsize_push(q, pe, g0 + 1);
-                                lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
-                                lemma_order_push(q, pe);
-                                lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
-                                lemma_tx_push3(c0, h1, self.es@, q, m0, self.emitted@, pe);
-                            }
-                            self.pend.push_new(e);
-                            proof {
-                                crate::h3s_live::lemma_lag_push(q, self.pend.view().last());
-                                assert(q.push(self.pend.view().last()) =~= self.pend.view());
-                                lemma_path_one(q, self.pend.view());
-                            }
-                        },
-                    }
+                    queue_goaway(
+                        &mut self.pend,
+                        data,
+                        fin,
+                        Tracked(b),
+                        Ghost(c0),
+                        Ghost(h1),
+                        Ghost(self.es@),
+                        Ghost(m0),
+                        Ghost(self.emitted@),
+                        Ghost(g0),
+                    );
                 },
                 _ => {
                     proof {

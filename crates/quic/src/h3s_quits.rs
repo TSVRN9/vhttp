@@ -17,6 +17,12 @@ use crate::h3s_ans::*;
 use crate::h3s_ans::ev_bytes;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::h3s_heard::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_cuts::fed_of;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_rxall::{rx_fin, rx_left};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::h3s_tx::{h3s_tx_all, tx_one};
 use crate::recv_stream::*;
@@ -212,10 +218,10 @@ proof fn lemma_sends_streams(s0: Streams, s1: Streams)
     }
 }
 
-/// Request stream `x`, on which `em` was written and which delivered `hd`: with something delivered (or h3 tracking it)
-/// and nothing written, h3 still owes it or is owed (`h3_silent`), or its sending part was reset.
-pub open spec fn quits_one(s: Streams, h: SpecH3, em: Seq<u8>, hd: Seq<u8>, x: u64) -> bool {
-    (hd.len() > 0 || h.v_req_known(x)) && em.len() == 0 ==> h3_silent(h, x) || s.send_reset(x)
+/// Request stream `x`, on which `em` was written and which delivered `hd`, and its FIN if `fin`: with something delivered
+/// (or h3 tracking it) and nothing written, h3 still owes it or is owed (`h3_silent`), or its sending part was reset.
+pub open spec fn quits_one(s: Streams, h: SpecH3, em: Seq<u8>, hd: Seq<u8>, x: u64, fin: bool) -> bool {
+    (hd.len() > 0 || h.v_req_known(x) || fin) && em.len() == 0 ==> h3_silent(h, x) || s.send_reset(x)
 }
 
 /// While h3 is open and the connection has streams: `quits_one` of every request stream but `ex` (whose reset h3 just
@@ -234,7 +240,7 @@ pub open spec fn quits_ok(
     &&& stops_told(c, bt)
     &&& stops_told(c, event_views(c.streams.events))
     &&& !h.v_closed() ==> (c.streams.streams matches Some(s) ==> forall|x: u64|
-        x % 4 == 0 && ex != Some(x) ==> #[trigger] quits_one(s, h, em(x), hd(x), x))
+        x % 4 == 0 && ex != Some(x) ==> #[trigger] quits_one(s, h, em(x), hd(x), x, fin_heard(c, es, bt, x)))
 }
 
 /// `quits_ok` over a run of the glue's connection steps. A connection that never had streams delivered nothing.
@@ -263,6 +269,10 @@ pub proof fn lemma_quits_keep(
         reveal(ans_kept);
     }
     reveal(sent_kept);
+    assert(handed_kept(c0, es0, c1, es1)) by {
+        reveal(ans_kept);
+    }
+    lemma_fin_keep(c0, es0, c1, es1, bt, hd);
     if let Some(s1) = c1.streams.streams {
         if c0.streams.streams is Some {
             let s0 = c0.streams.streams->0;
@@ -273,13 +283,23 @@ pub proof fn lemma_quits_keep(
             }
         }
         if !h.v_closed() {
-            assert forall|x: u64| x % 4 == 0 && ex != Some(x) implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
+            assert forall|x: u64| x % 4 == 0 && ex != Some(x) implies #[trigger] quits_one(s1, h, em(x), hd(x), x, fin_heard(c1, es1, bt, x)) by {
                 assert(ans_one(c0, h, es0, bt, em(x), hd(x), x));
+                assert(fin_heard(c1, es1, bt, x) == fin_heard(c0, es0, bt, x));
                 if let Some(s0) = c0.streams.streams {
-                    assert(quits_one(s0, h, em(x), hd(x), x));
+                    assert(quits_one(s0, h, em(x), hd(x), x, fin_heard(c0, es0, bt, x)));
                     assert(s0.send_reset(x) ==> s1.send_reset(x));
                 } else {
                     assert(!h3s_tracks(h, x));
+                    assert(!fin_heard(c1, es1, bt, x)) by {
+                        reveal(fin_heard);
+                        assert(es0 is None);
+                        assert(heard_on(c0, es0, bt, hd(x), x)) by {
+                            reveal(ans_ok);
+                            reveal(heard_all);
+                        }
+                        assert(handed(c0, es0, x) =~= Seq::<SpecStreamEvent>::empty());
+                    }
                 }
             }
         }
@@ -293,17 +313,20 @@ pub proof fn lemma_quits_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, em: spec_
         c0.streams.events.len() == 0,
         h3s_rx_step(c0, c1),
         h3s_tracks_none(h),
+        handed_kept(c0, None, c1, h3s_es_next(c0, c1, None)),
         forall|x: u64| #[trigger] hd(x) == Seq::<u8>::empty(),
     ensures
         quits_ok(c1, h, h3s_es_next(c0, c1, None), Seq::empty(), em, hd, None),
 {
     reveal(quits_ok);
     reveal(resets_on);
+    let es1 = h3s_es_next(c0, c1, None);
+    lemma_fin_none(c0, c1, es1);
     if let Some(s1) = c1.streams.streams {
         let n = ev_pushed(c0.streams.events, c1.streams.events);
         assert(event_views(c1.streams.events) =~= n);
         if !h.v_closed() {
-            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
+            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x, fin_heard(c1, es1, Seq::empty(), x)) by {
                 assert(!h3s_tracks(h, x));
                 assert(hd(x).len() == 0);
             }
@@ -324,11 +347,18 @@ pub proof fn lemma_quits_poll(
         h3s_es_inv(c0, h, es),
         conn_poll_step(c0, c1),
         c1.streams.events.len() == 0,
+        c1.streams.streams matches Some(s1) ==> s1.wf(),
+        ans_ok(c0, h, es, Seq::empty(), em, hd),
         quits_ok(c0, h, es, Seq::empty(), em, hd, None),
     ensures
         quits_ok(c1, h, h3s_es_next(c0, c1, es), event_views(c0.streams.events), em, hd, None),
 {
     reveal(quits_ok);
+    assert(heard_all(c0, es, Seq::empty(), hd)) by {
+        reveal(ans_ok);
+    }
+    lemma_fin_poll(c0, c1, h, es, hd);
+    let es1 = h3s_es_next(c0, c1, es);
     let bt = event_views(c0.streams.events);
     if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
         lemma_sends_streams(s0, s1);
@@ -338,8 +368,9 @@ pub proof fn lemma_quits_poll(
             }
         }
         if !h.v_closed() {
-            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x) by {
-                assert(quits_one(s0, h, em(x), hd(x), x));
+            assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s1, h, em(x), hd(x), x, fin_heard(c1, es1, bt, x)) by {
+                assert(fin_heard(c1, es1, bt, x) == fin_heard(c0, es, Seq::empty(), x));
+                assert(quits_one(s0, h, em(x), hd(x), x, fin_heard(c0, es, Seq::empty(), x)));
                 assert(s0.send_reset(x) ==> s1.send_reset(x));
             }
         }
@@ -406,8 +437,8 @@ pub proof fn lemma_quits_frame(
     let em1 = emitted_after(em, o);
     if c.streams.streams is Some && !h1.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h1, em1(x), hd(x), x) by {
-            assert(quits_one(s, h0, em(x), hd(x), x));
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h1, em1(x), hd(x), x, fin_heard(c, es, bt, x)) by {
+            assert(quits_one(s, h0, em(x), hd(x), x, fin_heard(c, es, bt, x)));
             lemma_silent_frame(h0, h1, None, x);
         }
     }
@@ -436,6 +467,7 @@ pub proof fn lemma_quits_skip(
 )
     requires
         rest.len() > 0,
+        c.streams.events.len() == 0,
         h.v_closed() || rest[0] is StopSending,
         quits_ok(c, h, es, rest, em, hd, None),
     ensures
@@ -446,8 +478,10 @@ pub proof fn lemma_quits_skip(
     lemma_stops_rest(c, rest);
     if c.streams.streams is Some && !h.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, em(x), hd1(x), x) by {
-            assert(quits_one(s, h, em(x), hd(x), x));
+        lemma_fin_next(c, es, rest);
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, em(x), hd1(x), x, fin_heard(c, es, rest.skip(1), x)) by {
+            assert(fin_heard(c, es, rest.skip(1), x) == fin_heard(c, es, rest, x));
+            assert(quits_one(s, h, em(x), hd(x), x, fin_heard(c, es, rest, x)));
         }
     }
 }
@@ -481,6 +515,8 @@ proof fn lemma_quits_call(
 )
     requires
         rest.len() > 0,
+        c.streams.events.len() == 0,
+        rx_event_id(rest[0]) matches Some(x) ==> es is Some && h3s_suf_one(es->0, rest, x),
         !h0.v_closed(),
         v_frame(h0, h1, Some(id)),
         h3_writes_only(o, id),
@@ -491,6 +527,7 @@ proof fn lemma_quits_call(
             em(id) + writes_on(o, id),
             hd(id) + ev_bytes(rest[0], id),
             id,
+            fin_heard(c, es, rest.skip(1), id),
         )),
         quits_ok(c, h0, es, rest, em, hd, None),
     ensures
@@ -503,9 +540,11 @@ proof fn lemma_quits_call(
     lemma_stops_rest(c, rest);
     if c.streams.streams is Some && !h1.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 && (x != id || !h3_resets(o, id)) implies #[trigger] quits_one(s, h1, em1(x), hd1(x), x) by {
+        lemma_fin_next(c, es, rest);
+        assert forall|x: u64| x % 4 == 0 && (x != id || !h3_resets(o, id)) implies #[trigger] quits_one(s, h1, em1(x), hd1(x), x, fin_heard(c, es, rest.skip(1), x)) by {
             if x != id {
-                assert(quits_one(s, h0, em(x), hd(x), x));
+                assert(fin_heard(c, es, rest.skip(1), x) == fin_heard(c, es, rest, x));
+                assert(quits_one(s, h0, em(x), hd(x), x, fin_heard(c, es, rest, x)));
                 lemma_silent_frame(h0, h1, Some(id), x);
                 assert(hd(x) + ev_bytes(rest[0], x) =~= hd(x));
             }
@@ -530,6 +569,8 @@ pub proof fn lemma_quits_data(
     requires
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        c.streams.events.len() == 0,
+        rx_event_id(rest[0]) matches Some(x) ==> es is Some && h3s_suf_one(es->0, rest, x),
         !h0.v_closed(),
         h3_inv(h0),
         h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
@@ -550,7 +591,7 @@ pub proof fn lemma_quits_data(
     let o = outs_view(o1);
     if c.streams.streams is Some && id % 4 == 0 && !h1.v_closed() && !h3_resets(o, id) {
         let s = c.streams.streams->0;
-        assert(quits_one(s, h0, em(id), hd(id), id)) by {
+        assert(quits_one(s, h0, em(id), hd(id), id, fin_heard(c, es, rest, id))) by {
             reveal(quits_ok);
         }
         if !s.send_reset(id) && (em(id) + writes_on(o, id)).len() == 0 {
@@ -575,14 +616,16 @@ pub proof fn lemma_quits_reset(
     em: spec_fn(u64) -> Seq<u8>,
     hd: spec_fn(u64) -> Seq<u8>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<Output>,
 )
     requires
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::Reset { id, code }),
+        c.streams.events.len() == 0,
+        rx_event_id(rest[0]) matches Some(x) ==> es is Some && h3s_suf_one(es->0, rest, x),
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3_writes_only(outs_view(o1), id),
         quits_ok(c, h0, es, rest, em, hd, None),
     ensures
@@ -600,11 +643,12 @@ pub proof fn lemma_quits_reset(
     let o = outs_view(o1);
     if c.streams.streams is Some && id % 4 == 0 && !h1.v_closed() && !h3_resets(o, id) {
         let s = c.streams.streams->0;
-        assert(quits_one(s, h0, em(id), hd(id), id)) by {
+        assert(quits_one(s, h0, em(id), hd(id), id, fin_heard(c, es, rest, id))) by {
             reveal(quits_ok);
         }
+        lemma_fin_next(c, es, rest);
         if h3_silent(h0, id) {
-            lemma_silent_reset(h0, h1, id, code, o1);
+            lemma_silent_reset(h0, h1, id, code, unread, o1);
         }
     }
     lemma_quits_call(c, h0, h1, es, rest, em, hd, id, o);
@@ -626,6 +670,8 @@ pub proof fn lemma_quits_stop(
     requires
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::StopSending { id, code }),
+        c.streams.events.len() == 0,
+        rx_event_id(rest[0]) matches Some(x) ==> es is Some && h3s_suf_one(es->0, rest, x),
         !h0.v_closed(),
         h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
         h3_writes_only(outs_view(o1), id),
@@ -678,13 +724,13 @@ pub proof fn lemma_quits_send(
     reveal(quits_ok);
     if c.streams.streams is Some && !h1.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 && x != id implies #[trigger] quits_one(s, h1, em1(x), hd(x), x) by {
-            assert(quits_one(s, h0, em(x), hd(x), x));
+        assert forall|x: u64| x % 4 == 0 && x != id implies #[trigger] quits_one(s, h1, em1(x), hd(x), x, fin_heard(c, es, Seq::empty(), x)) by {
+            assert(quits_one(s, h0, em(x), hd(x), x, fin_heard(c, es, Seq::empty(), x)));
             assert(em1(x) == em(x));
             lemma_silent_frame(h0, h1, Some(id), x);
         }
         if id % 4 == 0 {
-            assert(quits_one(s, h0, em(id), hd(id), id));
+            assert(quits_one(s, h0, em(id), hd(id), id, fin_heard(c, es, Seq::empty(), id)));
         }
     }
 }
@@ -815,7 +861,8 @@ pub proof fn lemma_quits_done(
     reveal(quits_ok);
     if c.streams.streams is Some && !h.v_closed() {
         let s = c.streams.streams->0;
-        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, (em.to)(x), hd(x), x) by {
+        assert forall|x: u64| x % 4 == 0 implies #[trigger] quits_one(s, h, (em.to)(x), hd(x), x, fin_heard(c, es, bt, x)) by {
+            assert(x != id ==> quits_one(s, h, (em.to)(x), hd(x), x, fin_heard(c, es, bt, x)));
             if x == id {
                 assert(tx_one(c, h, es, p, em, tb, tx, id)) by {
                     reveal(h3s_tx_all);
@@ -883,11 +930,13 @@ pub open spec fn asks_none(hd: Seq<u8>) -> bool {
 /// Of request stream `x`, which delivered something and holds nothing of ours: the application may answer it now, its
 /// bytes ask for no answer yet, or our sending part of it was reset.
 pub open spec fn not_left(v: SpecH3Server, s: Streams, x: u64) -> bool {
-    v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> {
+    &&& v.v_heard(x).len() > 0 && v.v_emitted(x).len() == 0 ==> {
         &&& v.h3.v_req_answerable(x) || asks_none(v.v_heard(x)) || s.send_reset(x)
         // `h3s_rxall::open_fits` says what such a stream is
         &&& v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.send_open || s.send_reset(x)
     }
+    // So too one that delivered its FIN alone.
+    &&& (rx_fin(fed_of(v, x)) && v.v_emitted(x).len() == 0 ==> (v.h3.v_req_known(x) && v.h3.v_req_state(x)->0.send_open) || s.send_reset(x))
 }
 
 /// What the shell reads, of every request stream between calls.
@@ -898,6 +947,7 @@ pub open spec fn h3s_quits_ok(v: SpecH3Server) -> bool {
 
 pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
     requires
+        h3s_link(v.conn, es),
         ans_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard),
         quits_ok(v.conn, v.h3, es, Seq::empty(), v.emitted, v.heard, None),
     ensures
@@ -910,8 +960,17 @@ pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
         if !v.h3.v_closed() {
             assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
                 let (em, hd) = ((v.emitted)(x), (v.heard)(x));
-                assert(quits_one(s, v.h3, em, hd, x));
+                let fin = fin_heard(v.conn, es, Seq::empty(), x);
+                assert(quits_one(s, v.h3, (v.emitted)(x), (v.heard)(x), x, fin_heard(v.conn, es, Seq::<SpecStreamEvent>::empty(), x)));
                 assert(ans_one(v.conn, v.h3, es, Seq::empty(), em, hd, x));
+                assert(rx_fin(fed_of(v, x)) ==> fin) by {
+                    reveal(fin_heard);
+                    let none = Seq::<SpecStreamEvent>::empty();
+                    assert(rx_of(none, x) =~= none);
+                    let e = handed(v.conn, es, x);
+                    assert(e.take(e.len() as int) =~= e);
+                    assert(e =~= fed_of(v, x));
+                }
             }
         }
     }
@@ -921,6 +980,7 @@ pub proof fn lemma_quits_view(v: SpecH3Server, es: Option<Streams>)
 pub proof fn lemma_quits_view_init(v: SpecH3Server)
     requires
         forall|x: u64| (#[trigger] v.v_heard(x)).len() == 0,
+        v.conn.streams.streams matches Some(s) ==> forall|x: u64| (#[trigger] s.rx_spec(x)).events.len() == rx_left(v.conn, Seq::empty(), x),
     ensures
         h3s_quits_ok(v),
 {
@@ -928,6 +988,8 @@ pub proof fn lemma_quits_view_init(v: SpecH3Server)
     if let Some(s) = v.conn.streams.streams {
         assert forall|x: u64| x % 4 == 0 implies #[trigger] not_left(v, s, x) by {
             assert(v.v_heard(x).len() == 0);
+            assert(s.rx_spec(x).events.len() == rx_left(v.conn, Seq::empty(), x));
+            assert(fed_of(v, x).len() == 0);
         }
     }
 }

@@ -305,6 +305,136 @@ pub proof fn lemma_heard_next(c: SpecConn, es: Option<Streams>, rest: Seq<SpecSt
 }
 
 // =============================================================================
+// Whether HTTP/3 was fed a stream's FIN (`h3s_quits` asks of each such stream too, though it delivered no byte)
+// =============================================================================
+
+/// HTTP/3 was fed the end of stream `x` by its FIN: the last of the events handed over, but for those of the batch `bt`.
+#[verifier::opaque]
+pub open spec fn fin_heard(c: SpecConn, es: Option<Streams>, bt: Seq<SpecStreamEvent>, x: u64) -> bool {
+    let e = handed(c, es, x);
+    rx_fin(e.take(e.len() - rx_of(bt, x).len()))
+}
+
+/// A connection step that hands over no event.
+pub proof fn lemma_fin_keep(
+    c0: SpecConn,
+    es0: Option<Streams>,
+    c1: SpecConn,
+    es1: Option<Streams>,
+    bt: Seq<SpecStreamEvent>,
+    hd: spec_fn(u64) -> Seq<u8>,
+)
+    requires
+        handed_kept(c0, es0, c1, es1),
+        heard_all(c0, es0, bt, hd),
+    ensures
+        forall|x: u64| #[trigger] fin_heard(c1, es1, bt, x) == fin_heard(c0, es0, bt, x),
+{
+    reveal(handed_kept);
+    reveal(heard_all);
+    assert forall|x: u64| #[trigger] fin_heard(c1, es1, bt, x) == fin_heard(c0, es0, bt, x) by {
+        assert(heard_on(c0, es0, bt, hd(x), x));
+        assert(handed_kept_on(c0, es0, c1, es1, x));
+        reveal(fin_heard);
+    }
+}
+
+/// The poll hands the held events over: what was fed stays.
+pub proof fn lemma_fin_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, hd: spec_fn(u64) -> Seq<u8>)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_poll_step(c0, c1),
+        c1.streams.streams matches Some(s1) ==> s1.wf(),
+        c1.streams.events.len() == 0,
+        heard_all(c0, es, Seq::empty(), hd),
+    ensures
+        forall|x: u64| #[trigger] fin_heard(c1, h3s_es_next(c0, c1, es), event_views(c0.streams.events), x) == fin_heard(
+            c0,
+            es,
+            Seq::empty(),
+            x,
+        ),
+{
+    reveal(heard_all);
+    let es1 = h3s_es_next(c0, c1, es);
+    let bt = event_views(c0.streams.events);
+    let none = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(c1.streams.events) =~= none);
+    assert forall|x: u64| #[trigger] fin_heard(c1, es1, bt, x) == fin_heard(c0, es, none, x) by {
+        reveal(fin_heard);
+        assert(heard_on(c0, es, none, hd(x), x));
+        assert(rx_of(none, x) =~= none);
+        if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+            assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+        }
+        assert(evs_of(es1, x) == evs_of(es, x));
+        let (e0, e1) = (handed(c0, es, x), handed(c1, es1, x));
+        assert(e1 =~= evs_of(es, x));
+        assert(e1.take(e1.len() - rx_of(bt, x).len()) =~= e0);
+        assert(e0.take(e0.len() as int) =~= e0);
+    }
+}
+
+/// Before any event is handed over.
+pub proof fn lemma_fin_none(c0: SpecConn, c1: SpecConn, es1: Option<Streams>)
+    requires
+        c0.streams.events.len() == 0,
+        handed_kept(c0, None, c1, es1),
+    ensures
+        forall|x: u64| !#[trigger] fin_heard(c1, es1, Seq::empty(), x),
+{
+    reveal(handed_kept);
+    let none = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(c0.streams.events) =~= none);
+    assert forall|x: u64| !#[trigger] fin_heard(c1, es1, none, x) by {
+        reveal(fin_heard);
+        assert(rx_of(none, x) =~= none);
+        assert(handed_kept_on(c0, None, c1, es1, x));
+        assert(handed(c0, None, x) =~= none);
+    }
+}
+
+/// The batch loses its first event: only of that event's stream does anything change, and after a reset there is no FIN.
+pub proof fn lemma_fin_next(c: SpecConn, es: Option<Streams>, rest: Seq<SpecStreamEvent>)
+    requires
+        rest.len() > 0,
+        c.streams.events.len() == 0,
+        rx_event_id(rest[0]) matches Some(id) ==> es is Some && h3s_suf_one(es->0, rest, id),
+    ensures
+        forall|x: u64| rx_event_id(rest[0]) != Some(x) ==> #[trigger] fin_heard(c, es, rest.skip(1), x) == fin_heard(c, es, rest, x),
+        rest[0] matches SpecStreamEvent::Reset { id, .. } ==> !fin_heard(c, es, rest.skip(1), id),
+{
+    let none = Seq::<SpecStreamEvent>::empty();
+    assert(event_views(c.streams.events) =~= none);
+    assert(rest.take(1).drop_last() =~= none);
+    assert(rest.take(1).last() == rest[0]);
+    assert(rest.take(1) + rest.skip(1) =~= rest);
+    assert forall|x: u64| rx_event_id(rest[0]) != Some(x) implies #[trigger] fin_heard(c, es, rest.skip(1), x) == fin_heard(c, es, rest, x) by {
+        reveal(fin_heard);
+        lemma_rx_of_add(rest.take(1), rest.skip(1), x);
+        assert(rx_of(none, x) =~= none);
+        assert(rx_of(rest.take(1), x) =~= none);
+        assert(rx_of(rest, x) =~= rx_of(rest.skip(1), x));
+    }
+    if let SpecStreamEvent::Reset { id, .. } = rest[0] {
+        reveal(fin_heard);
+        lemma_rx_of_add(rest.take(1), rest.skip(1), id);
+        assert(rx_of(none, id) =~= none);
+        assert(rx_of(rest.take(1), id) =~= seq![rest[0]]);
+        assert(h3s_suf_one(es->0, rest, id));
+        let (e, r, r1) = (handed(c, es, id), rx_of(rest, id), rx_of(rest.skip(1), id));
+        assert(rx_of(none, id) =~= none);
+        assert(e =~= evs_of(es, id));
+        assert(r =~= seq![rest[0]] + r1);
+        let k = e.len() - r.len();
+        assert(e.subrange(k, e.len() as int)[0] == r[0]);
+        assert(e[k] == rest[0]);
+        assert(e.len() - r1.len() == k + 1);
+        assert(e.take(k + 1).last() == rest[0]);
+    }
+}
+
+// =============================================================================
 // Over the view: what callers of `H3ServerApi` read
 // =============================================================================
 

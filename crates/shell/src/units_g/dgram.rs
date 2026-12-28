@@ -212,6 +212,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
     proof {
         assert(live == v0.slots.dom().len());
         assert(addr@ == from.b@);
+        u.adm.lemma_wf();  // the key is its 32 bytes
     }
     u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
 }

@@ -162,6 +162,15 @@ proof fn lemma_cut_conns(run: Seq<SpecServer>, n: int)
         assert forall|i: int| 0 <= i < r.len() implies slots_past(#[trigger] r[i]) by {
             assert(slots_past(run[i]));
         }
+        assert forall|c: ConnId, i: int, j: int| 0 <= i <= j < r.len() && #[trigger] slot_through(r, c, i, j) implies accepted_past(
+            r[i].slots[c].q.h3s,
+            r[j].slots[c].q.h3s,
+        ) by {
+            assert forall|k: int| i <= k <= j implies (#[trigger] run[k]).slots.contains_key(c) by {
+                assert(r[k].slots.contains_key(c));
+            }
+            assert(slot_through(run, c, i, j));
+        }
         assert forall|c: ConnId, i: int, j: int| 0 <= i <= j < r.len() && #[trigger] slot_through(r, c, i, j) && !r[i].stop implies past_read(
             r[i].slots[c].q.h3s, r[j].slots[c].q.h3s) by {
             assert forall|k: int| i <= k <= j implies (#[trigger] run[k]).slots.contains_key(c) by {

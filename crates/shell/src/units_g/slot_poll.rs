@@ -53,25 +53,25 @@ pub proof fn lemma_poll_room(k: nat, n: nat)
     requires
         k <= MAX_POLL_DGRAMS,
     ensures
-        (k + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= MAX_POLLS as nat * x_unit(n),
+        (k + 1) * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= x_polls(n),
 {
     lemma_envelope_values();
     lemma_turn_values();
     quictls::api::lemma_qs_cost_values();
     let t = x_q(MAX_DATAGRAM as nat);
     let u = x_unit(n);
+    let q = x_poll(n);
+    let p = MAX_POLLS as nat;
     assert(u >= 0x4000_0000_0000);
+    assert(q >= 0x40_0000_0000);
     assert(t == x_q(0) + 1200 * 0x200_0000);
     assert(x_slot_poll() <= x_tail() + 4 * x_q(0) + x_tm() + 2);
     assert(4 * x_q(0) + x_tm() + 2 + x_slot_poll() <= u);
-    assert(t <= u);
-    assert((k + 1) * t <= (k + 1) * u) by (nonlinear_arith)
+    assert(t <= q);
+    assert((k + 1) * t <= p * q) by (nonlinear_arith)
         requires
-            t <= u,
-    ;
-    assert((k + 1) * u + u <= MAX_POLLS as nat * u) by (nonlinear_arith)
-        requires
-            k + 2 <= MAX_POLLS,
+            t <= q,
+            k + 1 <= p,
     ;
 }
 

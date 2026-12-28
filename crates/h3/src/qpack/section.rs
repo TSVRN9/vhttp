@@ -481,6 +481,7 @@ pub struct LineSum {
     pub tok: bool,
     pub auth: bool,
     pub sch: bool,
+    pub pch: bool,
 }
 
 /// The summary's name part: `n`'s class, `valid_field_name`, `is_pseudo`.
@@ -503,6 +504,7 @@ pub open spec fn value_sum_ok(v: Seq<u8>, s: LineSum) -> bool {
     &&& s.tok == rfc_token(v)
     &&& s.auth == rfc_authority(v)
     &&& s.sch == rfc_scheme(v)
+    &&& s.pch == path_chars(v)
 }
 
 /// The summary's comparison: line `i`'s value against the first value, in the lines before it, of its class's
@@ -529,7 +531,7 @@ pub open spec fn line_sum_ok(f: Fields, i: int, s: LineSum) -> bool {
 // =============================================================================
 
 /// The summary's flag bits in `LineRec::flags`.
-pub open spec fn flags_sum(class: u8, f: u16) -> LineSum {
+pub open spec fn flags_sum(class: u8, f: u16, pch: bool) -> LineSum {
     LineSum {
         class,
         name_ok: f & 0x1 != 0,
@@ -546,6 +548,7 @@ pub open spec fn flags_sum(class: u8, f: u16) -> LineSum {
         tok: f & 0x800 != 0,
         auth: f & 0x1000 != 0,
         sch: f & 0x2000 != 0,
+        pch,
     }
 }
 
@@ -560,6 +563,7 @@ pub struct LineRec {
     pub kind: u8,
     pub class: u8,
     pub flags: u16,
+    pub pch: bool,
 }
 
 /// Its own `CapVec` slot: plain data, no drop glue.
@@ -575,7 +579,7 @@ impl byteq::capvec::Elem for LineRec {
     }
 
     fn blank() -> (s: LineRec) {
-        LineRec { at: 0, nlen: 0, vlen: 0, sidx: 0, kind: 0, class: 0, flags: 0 }
+        LineRec { at: 0, nlen: 0, vlen: 0, sidx: 0, kind: 0, class: 0, flags: 0, pch: false }
     }
 
     proof fn lemma_cloned(a: LineRec, b: LineRec) {
@@ -717,10 +721,10 @@ proof fn lemma_push_rec(a: Seq<u8>, r0: Seq<LineRec>, rec: LineRec, x: (Seq<u8>,
     requires
         forall|i: int| 0 <= i < r0.len() ==> rec_ok(a.len(), #[trigger] r0[i]),
         forall|i: int|
-            0 <= i < r0.len() ==> line_sum_ok(recs_view(a, r0), i, #[trigger] flags_sum(r0[i].class, r0[i].flags)),
+            0 <= i < r0.len() ==> line_sum_ok(recs_view(a, r0), i, #[trigger] flags_sum(r0[i].class, r0[i].flags, r0[i].pch)),
         rec_ok(a.len(), rec),
         x == (rec_name(a, rec), rec_value(a, rec)),
-        line_sum_ok(recs_view(a, r0).push(x), r0.len() as int, flags_sum(rec.class, rec.flags)),
+        line_sum_ok(recs_view(a, r0).push(x), r0.len() as int, flags_sum(rec.class, rec.flags, rec.pch)),
     ensures
         recs_view(a, r0.push(rec)) == recs_view(a, r0).push(x),
         forall|i: int| 0 <= i < r0.push(rec).len() ==> rec_ok(a.len(), #[trigger] r0.push(rec)[i]),
@@ -728,7 +732,7 @@ proof fn lemma_push_rec(a: Seq<u8>, r0: Seq<LineRec>, rec: LineRec, x: (Seq<u8>,
             0 <= i < r0.push(rec).len() ==> line_sum_ok(
                 recs_view(a, r0.push(rec)),
                 i,
-                #[trigger] flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags),
+                #[trigger] flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags, r0.push(rec)[i].pch),
             ),
 {
     let f0 = recs_view(a, r0);
@@ -742,12 +746,12 @@ proof fn lemma_push_rec(a: Seq<u8>, r0: Seq<LineRec>, rec: LineRec, x: (Seq<u8>,
     assert forall|i: int| 0 <= i < r1.len() implies line_sum_ok(
         recs_view(a, r1),
         i,
-        #[trigger] flags_sum(r1[i].class, r1[i].flags),
+        #[trigger] flags_sum(r1[i].class, r1[i].flags, r1[i].pch),
     ) by {
         if i < r0.len() {
             assert(r1[i] == r0[i]);
-            assert(line_sum_ok(f0, i, flags_sum(r0[i].class, r0[i].flags)));
-            lemma_sum_push(f0, x, i, flags_sum(r0[i].class, r0[i].flags));
+            assert(line_sum_ok(f0, i, flags_sum(r0[i].class, r0[i].flags, r0[i].pch)));
+            lemma_sum_push(f0, x, i, flags_sum(r0[i].class, r0[i].flags, r0[i].pch));
         }
     }
 }
@@ -770,7 +774,7 @@ impl View for Section {
 impl Section {
     /// Line `i`'s summary.
     pub closed spec fn sum_at(&self, i: int) -> LineSum {
-        flags_sum(self.recs@[i].class, self.recs@[i].flags)
+        flags_sum(self.recs@[i].class, self.recs@[i].flags, self.recs@[i].pch)
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -876,6 +880,7 @@ impl Section {
             tok: rec.flags & 0x800 != 0,
             auth: rec.flags & 0x1000 != 0,
             sch: rec.flags & 0x2000 != 0,
+            pch: rec.pch,
         }
     }
 
@@ -1076,7 +1081,7 @@ impl Section {
             old(self).wf(),
             rec_ok(old(self).arena@.len(), rec),
             x == (rec_name(old(self).arena@, rec), rec_value(old(self).arena@, rec)),
-            line_sum_ok(old(self)@.push(x), old(self)@.len() as int, flags_sum(rec.class, rec.flags)),
+            line_sum_ok(old(self)@.push(x), old(self)@.len() as int, flags_sum(rec.class, rec.flags, rec.pch)),
             cl == rfc_content_length(old(self)@.push(x)),
             old(self)@.len() < MAX_LINES,
             sec_fits(old(self).arena@.len(), old(self)@.len() + 1),
@@ -1088,7 +1093,7 @@ impl Section {
             final(self)@ == old(self)@.push(x),
             final(self).arena@ == old(self).arena@,
             forall|i: int| 0 <= i < old(self)@.len() ==> #[trigger] final(self).sum_at(i) == old(self).sum_at(i),
-            final(self).sum_at(old(self)@.len() as int) == flags_sum(rec.class, rec.flags),
+            final(self).sum_at(old(self)@.len() as int) == flags_sum(rec.class, rec.flags, rec.pch),
             old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
     {
         hide(line_sum_ok);
@@ -1103,7 +1108,7 @@ impl Section {
             assert forall|i: int| 0 <= i < r0.len() implies line_sum_ok(
                 recs_view(a, r0),
                 i,
-                #[trigger] flags_sum(r0[i].class, r0[i].flags),
+                #[trigger] flags_sum(r0[i].class, r0[i].flags, r0[i].pch),
             ) by {
                 assert(line_sum_ok(self@, i, self.sum_at(i)));
             }
@@ -1130,7 +1135,7 @@ impl Section {
                 assert(line_sum_ok(
                     recs_view(a, r0.push(rec)),
                     i,
-                    flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags),
+                    flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags, r0.push(rec)[i].pch),
                 ));
             }
         }

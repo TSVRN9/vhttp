@@ -575,7 +575,7 @@ proof fn lemma_woven_tick(r: LdRun, addrs: Map<PathId, Addr>, b: Seq<Act>, at: i
 
 /// The whole life, one clock read on.
 #[verifier::spinoff_prover]
-proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, at: int)
+pub proof fn lemma_whole_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

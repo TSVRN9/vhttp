@@ -112,10 +112,12 @@ impl Connection {
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
         assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
+        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         if r is None {
-            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
+            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
         } else {
-            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), n.rs.ld(), mad, false);
+            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), m.rs.ld(), n.rs.ld(), mad, false);
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);
@@ -147,6 +149,7 @@ impl Connection {
             Connection::marked_held(n),
     {
         m.rs.lemma_wf();
+        crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         let (o1, g1) = (marks_out(m.streams, m.local_cids, m.peer_cids), marks_got(m.streams, m.local_cids, m.peer_cids));
         let (o2, g2) = (marks_out(n.streams, n.local_cids, n.peer_cids), marks_got(n.streams, n.local_cids, n.peer_cids));
         let ps = match r { Some(d) => d@.packets, None => Seq::empty() };
@@ -2562,6 +2565,8 @@ impl Connection {
     spec fn long_none(s0: Connection, s1: Connection, s2: Connection, budget: usize, can_pad: bool, now: u64) -> bool {
         &&& s1.tx_kept(s0) && s2.tx_kept(s1)
         &&& s2.now == s1.now
+        // A poll that built no packet sent no HANDSHAKE_DONE.
+        &&& s1.hs_done == s0.hs_done && s2.hs_done == s1.hs_done
         &&& s1.ctxs_same(s0) && s2.ctxs_same(s1)
         &&& later(s1.ack_term(PacketKind::Initial), now)
         &&& budget == s1.left_for_ack() ==> later(s2.ack_term(PacketKind::Handshake), now)
@@ -2676,6 +2681,8 @@ impl Connection {
             assert(d@.packets.len() > 0 && *n == 0 ==> self.acks_due() < s00.acks_due());
         }
         proof {
+            // An Initial or Handshake step polls nothing, so it leaves HANDSHAKE_DONE where it was (`done_tx`).
+            assert(s01.hs_done == s00.hs_done && self.hs_done == s01.hs_done) by { reveal(Connection::tx_frame); }
             assert(d@.packets.len() == 0 ==> Connection::long_none(s00, s01, *self, budget, can_pad, now)) by { reveal(Connection::long_none); }
         }
         Ghost(s01)
@@ -3069,6 +3076,8 @@ impl Connection {
                 if !old(self).room_short() {
                     Connection::lemma_probes_out(*self, s00);
                 }
+                // With no packet nothing was polled, so HANDSHAKE_DONE is where it was (`done_tx`).
+                assert(self.hs_done == s00.hs_done) by { reveal(Connection::tx_frame); }
                 self.lemma_stream_fits_kept(s00);
                 self.lemma_crypto_fits_kept(s00);
             }
@@ -3297,8 +3306,6 @@ impl Connection {
         ensures
             Connection::closing_polled(o, m, now, r),
     {
-        hide(Connection::close_tx);
-        hide(Connection::close_out);
         reveal(Connection::path_rules);
         reveal(Connection::tx_frame);
         Connection::lemma_close_tx_from(o, c, r);

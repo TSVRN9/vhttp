@@ -362,6 +362,7 @@ impl Streams {
     }
 
     /// Every pending STOP_SENDING.
+    #[verifier::spinoff_prover]
     pub(super) fn poll_stops(
         &mut self,
         room: &mut usize,

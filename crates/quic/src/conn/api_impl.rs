@@ -142,7 +142,7 @@ impl ConnApi for Connection {
             reveal(crate::rfc_conn::conn_closed_why);
             if o.view_spec().v_phase_spec() is Open {
                 let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
+                if self.view_spec().v_phase_spec() is Closing {
                     crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
                 }
             } else {
@@ -511,6 +511,11 @@ impl ConnApi for Connection {
 
     fn peer_uni_limit(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
         Connection::peer_uni_limit(self)
+    }
+
+    fn stream_unread(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        Connection::stream_unread_b(self, id, Tracked(b))
     }
 
     fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

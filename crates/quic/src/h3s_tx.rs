@@ -848,6 +848,7 @@ pub proof fn lemma_tx_push3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<
 }
 
 /// Our control stream's bytes `d` emitted and joined to its waiting entry `i`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_tx_set3(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, em0: Emitted, em1: Emitted, i: int, e: SpecPending, d: Seq<u8>)
     requires
         h3s_tx_all(c, h, es, p, em0, Seq::empty(), None),

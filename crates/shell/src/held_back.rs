@@ -218,18 +218,41 @@ pub proof fn lemma_none_ahead(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
     let n = pos(t.r, k);
     lemma_owed_debt(t.r, h, cfg, ms[j], k, id);
     lemma_view_known(t, h, cfg, ls, ms, j, c, k, d);
-    let (q, l) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j]);
-    let a = until_tick(ms[j], n)->0;
-    if !q.h3s.v_idle_spec() {
-        lemma_debt_reply(h.take(n), cfg, ms[j], a, Some(ev_now(h[n])), id);
-        lemma_unread_same(h.take(n), a, l.acts, id);
-        lemma_blind_owed(h.take(n), cfg, ms[j], ms[j], a, l.acts, id);
-        lemma_blocked_clogs(h.take(n), cfg, l, q, id);
-        let x = choose|x: u64| #[trigger] resp_waits(h.take(n), l, l.acts, x);
-        lemma_held_on(t, h, cfg, ls, ms, j, c, k);
-        lemma_clogged_same(h.take(n), cfg, l, ms[j], l.acts, a, x);
+    if !t.r.views[k].slots[c].q.h3s.v_idle_spec() {
+        lemma_ahead_clogs(t, h, cfg, ls, ms, j, c, k, id);
         lemma_clogged_rests(t.r, h, cfg, ms[j], k, id);
     }
+}
+
+/// Output that waits before a response that is owed clogs the connection: from what is said of it at the step (`soon::lemma_view_at`), open.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ahead_clogs(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, id: u64)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        reads_at(t.r, k),
+        0 <= j < ms.len(),
+        leads(t.run, t.units, t.at[k], c, j),
+        !t.r.views[k].slots[c].q.h3s.v_idle_spec(),
+        ({
+            let (q, l, n) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j], pos(t.r, k));
+            &&& known(h.take(n), cfg, l, q) && slot_sound(q) && pumped(q.h3s)
+            &&& q.h3s.conn.v_phase_spec() is Open
+            &&& until_tick(ms[j], n) matches Some(a) && debt(h.take(n), cfg, ms[j], a, Some(ev_now(h[n])), Duty::Reply(id)) && strip(a) == strip(l.acts)
+                && starts(a) && starts(l.acts)
+        }),
+    ensures
+        until_tick(ms[j], pos(t.r, k)) matches Some(a) && clogged(h.take(pos(t.r, k)), ms[j], a),
+{
+    let n = pos(t.r, k);
+    let (q, l) = (t.r.views[k].slots[c].q, led_of(t.run, t.units, t.at[k]).0.ls[j]);
+    let a = until_tick(ms[j], n)->0;
+    lemma_debt_reply(h.take(n), cfg, ms[j], a, Some(ev_now(h[n])), id);
+    lemma_unread_same(h.take(n), a, l.acts, id);
+    lemma_blind_owed(h.take(n), cfg, ms[j], ms[j], a, l.acts, id);
+    lemma_blocked_clogs(h.take(n), cfg, l, q, id);
+    let x = choose|x: u64| #[trigger] resp_waits(h.take(n), l, l.acts, x);
+    lemma_held_on(t, h, cfg, ls, ms, j, c, k);
+    lemma_clogged_same(h.take(n), cfg, l, ms[j], l.acts, a, x);
 }
 
 } // verus!

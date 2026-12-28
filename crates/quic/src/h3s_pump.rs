@@ -1093,6 +1093,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ans_kept(old(self).conn.view(), old(self).es@, final(self).conn.view(), final(self).es@),
             // The stream's sending part has ended (RFC 9000 §3.1), if it was open.
             crate::h3s_quits::had(old(self).es@, stream_id) ==> crate::h3s_quits::quit_at(final(self).conn.view(), stream_id),
+            // RFC 9114 §8: the reset is queued and recorded with h3's code.
+            code <= VARINT_MAX ==> crate::conn::conn_reset_queued(old(self).conn.view(), final(self).conn.view(), stream_id, code),
+            code <= VARINT_MAX ==> crate::conn::conn_reset_recorded(old(self).conn.view(), final(self).conn.view(), stream_id, code),
             final(self).emitted@ == old(self).emitted@,
             final(self).heard@ == old(self).heard@,
             h3s_batch_ok(final(self).es@, rest),
@@ -1198,6 +1201,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(self).conn.view(),
                 final(self).conn.view(),
                 true,
+                code,
+            ),
+            // RFC 9114 §4.1.2, §8: h3's stream error is the transport's RESET_STREAM and STOP_SENDING, with h3's code.
+            o@ matches SpecOutput::ResetStream { stream_id, code } ==> code <= VARINT_MAX ==> crate::conn::conn_reset_queued(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                stream_id,
+                code,
+            ) && crate::conn::conn_reset_recorded(old(self).conn.view(), final(self).conn.view(), stream_id, code),
+            o@ matches SpecOutput::StopSending { stream_id, code } ==> code <= VARINT_MAX ==> crate::conn::conn_stop_recorded(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                stream_id,
                 code,
             ),
             // Only a CloseConnection moves the lifecycle.
@@ -1682,10 +1698,10 @@ pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>,
     h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
-pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
         h3::api::h3_writes_new(h0, h1, outs_view(o1)),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Reset { id, code }, Seq::empty(), o1),
 {
@@ -2225,25 +2241,30 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         self.h3.lemma_wf();
                         lemma_feed_h3_bound(n_pre, 0);
                     }
-                    let outs = self.h3.on_stream_reset(id, code, Tracked(b));
+                    // RFC 9114 §4.1: h3 cannot know a request from bytes it was never handed, so the transport says.
+                    proof {
+                        crate::api::cost::lemma_conn_cost_values();
+                    }
+                    let unread = self.conn.stream_unread(id, Tracked(b));
+                    let outs = self.h3.on_stream_reset(id, code, unread, Tracked(b));
                     let ghost h1 = self.h3.view();
                     proof {
                         self.h3.lemma_wf();
-                        lemma_one_call_reset(h0, h1, id, code, outs@);
+                        lemma_one_call_reset(h0, h1, id, code, unread, outs@);
                         lemma_closed_iff(h0, h1, outs@);
-                        lemma_feed_reset(cf, h0, h1, es0, pf, rest, id, code, outs@);
-                        lemma_fin_feed_reset(cf, h0, h1, es0, rest, id, code, outs@);
+                        lemma_feed_reset(cf, h0, h1, es0, pf, rest, id, code, unread, outs@);
+                        lemma_fin_feed_reset(cf, h0, h1, es0, rest, id, code, unread, outs@);
                         lemma_g1_after(h0, h1, es0, ev);
-                        lemma_hh_reset(h0, h1, id, code, outs@);
-                        lemma_heads_on_stream_reset(h0, h1, id, code, outs@);
+                        lemma_hh_reset(h0, h1, id, code, unread, outs@);
+                        lemma_heads_on_stream_reset(h0, h1, id, code, unread, outs@);
                         lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), outs@);
                         lemma_ra_frame(cf, h0, h1, es0, pf, rest, id);
-                        lemma_rx_reset(cf, h0, h1, es0, rest, id, code, outs@);
-                        lemma_why_client(cf, h0, h1, es0, rest, id, code, outs@, self.refused@);
+                        lemma_rx_reset(cf, h0, h1, es0, rest, id, code, unread, outs@);
+                        lemma_why_client(cf, h0, h1, es0, rest, id, code, unread, outs@, self.refused@);
                         assert(crate::conn::conn_peer_inv(cf)) by { self.conn.lemma_wf() }
                         crate::h3s_why::lemma_why_untold(cf, h0, h1, self.refused@);
-                        lemma_spoken_reset(h0, h1, id, code, outs@);
-                        lemma_an_reset(h0, h1, id, code, outs@);
+                        lemma_spoken_reset(h0, h1, id, code, unread, outs@);
+                        lemma_an_reset(h0, h1, id, code, unread, outs@);
                         lemma_tx_feed(cf, h0, h1, es0, pf, self.emitted@, rest, id, outs_view(outs@));
                     }
                     let cl = has_close(&outs);
@@ -2269,13 +2290,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     let ghost b_mid = b.n();
                     let ghost kk = outs@.len();
                     proof {
-                        assert(b_pre - b_s <= x_h3_call(n_pre));
+                        assert(b_pre - b_s <= x_h3_call(n_pre) + crate::api::cost::x_conn(0));
                         assert(b_s - b_mid <= 0x8000 + MAX_OUTS + 1);
-                        lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0xE000), kk);
+                        lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0x4_E000), kk);
                     }
                     proof {
-                        lemma_ans_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, os);
-                        crate::h3s_quits::lemma_quits_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, os);
+                        lemma_ans_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, unread, os);
+                        crate::h3s_quits::lemma_quits_reset(cf, h0, h1, es0, rest, em0, hd0, id, code, unread, os);
                     }
                     self.heard = Ghost(heard_after(hd0, ev));
                     let _ = self.apply_outs(outs, app, Ghost(rest), Ghost(Some(id)), Ghost(rest.skip(1)), Tracked(b));
@@ -2285,15 +2306,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     }
                     proof {
                         h3::api_spec::h3_codes::lemma_added_empty(os);
-                        lemma_an_reset(h0, h1, id, code, os);
-                        lemma_fed_reset(h0, h1, id, code, os, cf, self.conn.view());
+                        lemma_an_reset(h0, h1, id, code, unread, os);
+                        lemma_fed_reset(h0, h1, id, code, unread, os, cf, self.conn.view());
                         lemma_ans_uni(cf, h0, es0, rest, em0, hd0);
-                        lemma_cut_reset(h0, hd0, id, code, h1, os, cf, self.conn.view());
+                        lemma_cut_reset(h0, hd0, id, code, unread, h1, os, cf, self.conn.view());
                         lemma_an_none_new(h0, h1, ov);
                         lemma_held_after(h0, h1, hv0, hv1, held_view(self.held), id, ov);
                     }
                     proof {
-                        lemma_feed_arith2(ev_load(ev), b_pre_entry, b_mid, b.n(), (0x100 * ev_load(ev) + 0xE000), kk);
+                        lemma_feed_arith2(ev_load(ev), b_pre_entry, b_mid, b.n(), (0x100 * ev_load(ev) + 0x4_E000), kk);
                     }
                     if id % 4 == 0 {
                         let ghost a1 = app@;
@@ -3084,7 +3105,7 @@ pub proof fn lemma_feed_arith1(l: nat, b0: nat, b1: nat, c: nat, k: nat)
     requires
         b0 >= x_feed(l),
         b0 - b1 <= c,
-        c <= 0x100 * l + 0xE000,
+        c <= 0x100 * l + 0x4_E000,
         k <= 6,
     ensures
         b1 >= k * x_apply(),
@@ -3100,7 +3121,7 @@ pub proof fn lemma_feed_arith2(l: nat, b0: nat, b1: nat, b2: nat, c: nat, k: nat
     requires
         b0 >= x_feed(l),
         b0 - b1 <= c,
-        c <= 0x100 * l + 0xE000,
+        c <= 0x100 * l + 0x4_E000,
         k <= 6,
         b1 - b2 <= k * x_apply(),
     ensures

@@ -587,6 +587,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_chals_drawn(old, new, rand)
     &&& conn_spin_by(old, new, rand_spin(rand))
     &&& conn_moved_asked(old, new)
+    &&& conn_probes_kept(old, new)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_moved_by(old, new, packets)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).

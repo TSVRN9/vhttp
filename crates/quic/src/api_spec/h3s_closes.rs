@@ -12,6 +12,8 @@ use super::conn_view::SpecConn;
 use super::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_phase_spec};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::h3s_ensures::v_one_call;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{added, reset_outs};
 use super::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::p9c::closed_with;
@@ -317,10 +319,20 @@ pub open spec fn outs_close_last(o: Seq<SpecOutput>) -> bool {
     forall|i: int| 0 <= i < o.len() - 1 ==> !(#[trigger] o[i] is CloseConnection)
 }
 
+/// A peer's reset of a request stream is answered as `reset_outs` says for what the transport holds: a request h3 never
+/// heard of, none of whose bytes was handed over, still has our sending part reset (RFC 9114 §4.1).
+pub open spec fn h3s_reset_by(h0: SpecH3, e: SpecStreamEvent, c0: SpecConn, o: Seq<Output>) -> bool {
+    match e {
+        SpecStreamEvent::Reset { id, .. } => !h0.v_closed() && id % 4 == 0 ==> added(Seq::<Output>::empty(), o)
+            == reset_outs(id, h0.v_req_state(id), c0.streams.streams matches Some(s) && s.part_unread(id)),
+        _ => true,
+    }
+}
+
 /// Event `e` was fed to h3 and its outputs carried out.
 #[verifier::opaque]
 pub open spec fn h3s_fed_one(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, c0: SpecConn, c1: SpecConn) -> bool {
-    exists|o: Seq<Output>| #[trigger] h3_call(h0, h1, e, o) && h3s_outs_conn(c0, c1, outs_view(o))
+    exists|o: Seq<Output>| #[trigger] h3_call(h0, h1, e, o) && h3s_outs_conn(c0, c1, outs_view(o)) && h3s_reset_by(h0, e, c0, o)
 }
 
 /// Equal lifecycles have equal phases and closes.
@@ -363,11 +375,12 @@ pub proof fn lemma_fed_data(
     assert(h3_call(h0, h1, SpecStreamEvent::Data { id, data, fin }, o));
 }
 
-pub proof fn lemma_fed_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o: Seq<Output>, c0: SpecConn, c1: SpecConn)
+pub proof fn lemma_fed_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, unread: bool, o: Seq<Output>, c0: SpecConn, c1: SpecConn)
     requires
         !h0.v_closed(),
         h3::api::h3_writes_new(h0, h1, outs_view(o)),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o),
+        unread == (c0.streams.streams matches Some(s) && s.part_unread(id)),
         outs_close_last(outs_view(o)) ==> h3s_outs_conn(c0, c1, outs_view(o)),
     ensures
         h3s_fed_one(h0, h1, SpecStreamEvent::Reset { id, code }, c0, c1),
@@ -375,7 +388,7 @@ pub proof fn lemma_fed_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o: Seq<
     reveal(h3_call);
     reveal(h3s_fed_one);
     lemma_added_empty(o);
-    crate::h3s_pump::lemma_one_call_reset(h0, h1, id, code, o);
+    crate::h3s_pump::lemma_one_call_reset(h0, h1, id, code, unread, o);
     assert(h3_call(h0, h1, SpecStreamEvent::Reset { id, code }, o));
 }
 

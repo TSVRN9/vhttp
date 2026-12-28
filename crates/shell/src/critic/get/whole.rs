@@ -918,6 +918,7 @@ pub open spec fn life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::spent::dgrams_unspent(h, cfg, l) && stays_home(h, l)
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l)
     &&& crate::tp_ids::params_plain(cfg) ==> params_told(h, cfg, l)
+    &&& refused_live(h, cfg, l)
 }
 
 proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
@@ -962,6 +963,7 @@ pub proof fn lemma_life_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     crate::critic::causes::lemma_life_causes(h, cfg, l);
     crate::critic::closes::lemma_life_closes(h, cfg, l);
     crate::critic::timely::lemma_life_timely(h, cfg, l);
+    crate::critic::refused::lemma_life_refused(h, cfg, l);
     crate::critic::closes::lemma_life_ends(h, cfg, l);
     crate::critic::closes::lemma_life_theirs(h, cfg, l);
     crate::critic::closes::lemma_life_resets(h, cfg, l);

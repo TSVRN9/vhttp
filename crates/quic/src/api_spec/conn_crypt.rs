@@ -44,9 +44,15 @@ pub open spec fn conn_crypt(v: SpecConn) -> bool {
     crypt(v.crypto.ctx_i, v.crypto.ctx_h, v.ld)
 }
 
-/// The Handshake space's CRYPTO bytes are held in a stream that ends in no reset and no end (RFC 9000 §19.6).
+/// The Handshake space's CRYPTO bytes are held in a stream that ends in no reset and no end (RFC 9000 §19.6), and while the space is live
+/// all that was written may go, with no flow control (§7.5), and it is at most the queue's capacity.
 pub open spec fn ctx_sound(v: SpecConn) -> bool {
-    v.crypto.ctx_h.wf() && (v.live.live_h ==> v.crypto.ctx_h.reset_spec() is None && !v.crypto.ctx_h.fin_written_spec())
+    let c = v.crypto.ctx_h;
+    c.wf() && (v.live.live_h ==> {
+        &&& c.reset_spec() is None && !c.fin_written_spec()
+        &&& c.flush_point() == c.all_written().len() && c.max_spec() == wire::varint::VARINT_MAX
+        &&& c.all_written().len() <= crate::send_stream::CRYPTO_SEND_CAP
+    })
 }
 
 /// Each byte of the CRYPTO frames `fs` is acknowledged in space `s`.
@@ -110,12 +116,13 @@ pub proof fn lemma_crypt_step(i: SendStream, h: SendStream, r: LdRun, i2: SendSt
 /// ... of steps of loss recovery alone, as each of its relations says them.
 pub proof fn lemma_crypt_ran(i: SendStream, h: SendStream, r: LdRun, r2: LdRun)
     requires
-        r2.grew(r) || ld_dry(r, r2) || (exists|mad: u64| #[trigger] ld_sent(r, r2, mad)) || (exists|c: LdCause| #[trigger] ld_by(r, r2, c))
+        r2.grew(r) || ld_dry(r, r2) || ld_roomed(r, r2) || (exists|mad: u64| #[trigger] ld_sent(r, r2, mad)) || (exists|c: LdCause| #[trigger] ld_by(r, r2, c))
             || ld_marked(r, r2),
     ensures
         crypt(i, h, r) ==> crypt(i, h, r2),
 {
     reveal(ld_dry);
+    reveal(ld_roomed);
     reveal(ld_sent);
     reveal(ld_by);
     reveal(ld_marked);
