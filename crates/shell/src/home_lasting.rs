@@ -549,7 +549,7 @@ pub proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathI
 {
 }
 
-proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+pub proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),

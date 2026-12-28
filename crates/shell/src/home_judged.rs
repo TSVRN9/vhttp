@@ -7,6 +7,8 @@ use crate::home::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_lasting::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{paid, timed_anew};
 use crate::home_lots::*;
 use crate::home_run::lemma_time_rec;
 use crate::master::*;
@@ -911,6 +913,51 @@ proof fn lemma_both_persisted(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, x: Addr, p:
         assert(b[e] == if e < a.len() { a[e] } else { ys[e - a.len()] });
         assert(e < a.len());
         assert(b.take(n)[e] == b[e]);
+    }
+}
+
+/// What the run induction carries of persistent congestion, past step `i`.
+pub open spec fn judged_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr) -> bool {
+    &&& linked(a, r, i)
+    &&& lotted(h, a, r, i)
+    &&& stamps(h, a, r, i)
+    &&& judged_all(h, cfg, l, a, r, i, x)
+}
+
+/// Step `i`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, e: SpecPathRtt, mad: u64)
+    requires
+        beside(h, a, r, fs, m, x),
+        timed_anew(r, 0),
+        paid(r, 0),
+        0 <= i < r.steps.len(),
+        n_sent(r, i) <= flights(h, a).len(),
+        a.len() > 0,
+        judged_at(h, cfg, l, a, r, i, x),
+        slot_addr(m, 0) == x,
+        crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
+        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
+    ensures
+        judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
+{
+    hide(linked);
+    hide(lotted);
+    hide(stamps);
+    hide(judged_all);
+    hide(step_acts);
+    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+    assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
+        reveal(beside);
+    }
+    lemma_linked_step(a, r, i, m);
+    lemma_lotted_step(h, a, r, i, m);
+    lemma_stamps_step(h, a, r, i, m);
+    if takes_live(r.at(i), r.steps[i].act) {
+        lemma_judged_taken(h, cfg, l, a, r, i, fs, m, x, e, mad);
+    } else {
+        lemma_untaken_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+        lemma_judged_more(h, cfg, l, a, ys, r, i, i + 1, x);
     }
 }
 
