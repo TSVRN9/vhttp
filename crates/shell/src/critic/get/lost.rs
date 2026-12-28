@@ -603,13 +603,13 @@ proof fn lemma_tail_path(r: Run, n: nat)
     }
 }
 
-/// The timeout allows two datagrams past the window.
+/// The timeout allows two datagrams past the window, and no packet was acknowledged since.
 proof fn lemma_tail_probes(r: Run, n: nat)
     requires
         tail(r, n),
         n >= 17,
     ensures
-        probes(hist(r), upto(r, n)) == 2,
+        probes(hist(r), upto(r, n)) == 2 && !acked_since(upto(r, n)),
         n == 17 ==> unprobed(hist(r), r.cfg, life(r), upto(r, n), PacketKind::OneRtt),
     decreases n,
 {
@@ -1067,7 +1067,7 @@ proof fn lemma_again_wired(r: Run)
 #[verifier::opaque]
 pub open spec fn probe_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
-    &&& current_path(h, cfg, l, a) == to && validated(h, a, to) && probes(h, a) > 0
+    &&& current_path(h, cfg, l, a) == to && validated(h, a, to) && probes(h, a) > 0 && !acked_since(a)
     &&& at_home(h, a, to)
 }
 

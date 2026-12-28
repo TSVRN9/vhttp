@@ -68,6 +68,7 @@ pub mod paths;
 pub mod peak;
 #[cfg(verus_keep_ghost)]
 pub mod premises;
+pub mod probe_spent;
 pub mod random;
 #[cfg(verus_keep_ghost)]
 pub mod rested;

@@ -673,7 +673,43 @@ pub open spec fn losses_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
 
-/// Datagrams a PTO still allows past the window.
+/// `unprobed` as far as the acts alone tell: a probe timeout expired, of `k` or while `k` had a packet in flight, and no probe of `k` left since.
+/// A packet opened that shows the keys of `k` discarded ends it (RFC 9001 §4.9); `past_window` asks `discarded` itself.
+pub open spec fn waits_probe(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Pto { k: j } => waits_probe(h, a.drop_last(), k) || j == k || exists|i: int|
+            0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == k && pkts(h, a)[i].eliciting && !is_acked(a, k, pkts(h, a)[i].pn) && !is_lost(
+                a,
+                k,
+                pkts(h, a)[i].pn,
+            ),
+        Act::Sent { ps, .. } => waits_probe(h, a.drop_last(), k) && !probed_in(ps, k),
+        Act::Opened { p, .. } => waits_probe(h, a.drop_last(), k) && !(k is Initial && p.kind is Handshake) && !(k is Handshake && p.kind is OneRtt),
+        _ => waits_probe(h, a.drop_last(), k),
+    }
+}
+
+/// How many spaces wait for their probe (`waits_probe`).
+pub open spec fn waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
+    (if waits_probe(h, a, PacketKind::Initial) { 1nat } else { 0 }) + (if waits_probe(h, a, PacketKind::Handshake) { 1nat } else { 0 }) + (
+    if waits_probe(h, a, PacketKind::OneRtt) { 1nat } else { 0 })
+}
+
+/// A packet was acknowledged since the last probe timeout expired.
+pub open spec fn acked_since(a: Seq<Act>) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Acked { .. } => true,
+        Act::Pto { .. } => false,
+        _ => acked_since(a.drop_last()),
+    }
+}
+
+/// Datagrams a PTO still allows past the window. An acknowledgment ends the timeout's allowance (RFC 9002 §6.2.1: it resets the
+/// backoff, and the timer starts anew), but for the one probe that each space still waits for: §6.2.4's MUST has no such exception.
 pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
     decreases a.len(),
 {
@@ -688,11 +724,24 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
             //# expiration due to a single lost datagram or to transmit data from
             //# multiple packet number spaces.
             Act::Pto { .. } => 2,
+            Act::Acked { .. } => if n > waiting(h, a) { waiting(h, a) } else { n },
             // a datagram that only validates a path is none of the two, and the window holds it
             Act::Sent { ps, .. } if n > 0 && can_probe(ps) => (n - 1) as nat,
             _ => n,
         }
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
+//# (see Appendix B.2) to be larger than the congestion window, unless
+//# the packet is sent on a PTO timer expiration (see Section 6.2) or
+//# when entering recovery (see Section 7.3.2).
+/// The datagram `ps` is sent on a PTO, so neither the window nor the burst limit holds it: one of the two the timeout allows (`probes`), and, once
+/// a packet was acknowledged since, only the probe of a space that still waits for it.
+pub open spec fn past_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    &&& probes(h, a) > 0 && can_probe(ps)
+    &&& acked_since(a) ==> exists|k: PacketKind| #[trigger] unprobed(h, cfg, l, a, k) && !discarded(h, cfg, l, a, k) && probed_in(ps, k)
 }
 
 /// The bytes of the packets of `ps` in flight.

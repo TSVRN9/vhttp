@@ -426,6 +426,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
 | MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
 | MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
+| MM-198 the second datagram of a probe timeout stayed allowed past the window after an acknowledgment | 9002 7, 6.2.4 | `past_window` in `sent_allowed`: after an `Acked` only the probe of a space that still waits (`probes`, `waiting`, `unprobed`) |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
@@ -433,11 +434,14 @@ docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
 - MM-89 (`mm-one-cc`): any congestion controller but this NewReno, to the byte (RFC 9002 §7).
 - MM-164: a server at its limit that refuses a client while more than 8 of those in its way never showed their address. To send a Retry first is a MAY (RFC 9000 §8.1.2), and so is to refuse for want of room (§5.2.2).
 - MM-165: no idle timeout, or one over ten minutes. RFC 9000 §10.1 leaves both to the endpoint.
+- `rec-pacing-refused`: a server that paces and sends more than 12,000 bytes between two packets of the client's. RFC 9002 §7.7 asks for pacing or a burst limit; ours limits.
+- `rec-mark-lost`: a server that marks packets lost in place of a probe (RFC 9002 §6.2.4, a MAY) still owes the probe, and a packet in flight for its padding alone may not be marked.
 - Every datagram of an unknown version, and every short one for an unknown connection ID, is owed its answer (`answered_ok`). RFC 9000 §6.1 lets a server limit how many Version Negotiation packets
   it sends, and §10.3 makes the Stateless Reset a MAY; ours sends each.
 
 Open:
 - `echo-held-records`: our server keeps a PATH_RESPONSE back while all 1024 records are in use, which the statement refuses (RFC 9000 §8.2.2). From 992 on it did so too, for the sake of probes; that is mended (docs/rca/2026-12-27-response-behind-the-probe-reserve.md). A HANDSHAKE_DONE that was lost still waits from 992 on (RFC 9001 §4.1.2).
+- `rec-probe-allowance`: the two datagrams of a probe timeout are a count that names no space and no time (`probes`).
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).
