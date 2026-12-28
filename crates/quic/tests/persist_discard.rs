@@ -62,11 +62,15 @@ fn flush(c: &mut Connection, now: u64) -> usize {
 
 /// Initial packets at 110, 1150, 1155 and 1300 ms, the last acknowledged at 1410 ms: the first three are lost, the first two
 /// more than the persistent congestion duration apart. The controller takes `k` records, then a Handshake packet of the
-/// client's discards the Initial space. What goes before the controller has the rest, and after.
-fn run(k: usize) -> (usize, usize) {
+/// client's discards the Initial space, acknowledging with `acks` the server's Handshake packet of 0 ms. What goes before the
+/// controller has the rest, and after.
+fn run(k: usize, acks: bool) -> (usize, usize) {
     let mut c = accepted();
     write(&mut c, PacketKind::Initial, 50);
-    drain(&mut c, 0);
+    if acks {
+        write(&mut c, PacketKind::Handshake, 50);
+    }
+    let first = drain(&mut c, 0);
     c.on_datagram_b(0, 12000, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
     pump(&mut c);
     let mut last = 0;
@@ -81,7 +85,12 @@ fn run(k: usize) -> (usize, usize) {
     for _ in 0..k {
         c.backlog_step_b(0, Tracked::assume_new());
     }
-    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![Frame::Ping]) };
+    let mut frames = vec![Frame::Ping];
+    if acks {
+        let p = first.iter().find(|p| p.0 == PacketKind::Handshake && p.2).expect("a Handshake packet of 0 ms");
+        frames.push(ack(p.1));
+    }
+    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, frames) };
     c.on_datagram_b(0, 1200, vec![hs], None, 1410 * MS, &rnd(2), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     write(&mut c, PacketKind::Handshake, 9000);
@@ -93,8 +102,21 @@ fn run(k: usize) -> (usize, usize) {
 #[test]
 fn a_discard_between_two_takes_keeps_the_persistent_congestion() {
     for k in 0..8 {
-        let (before, after) = run(k);
+        let (before, after) = run(k, false);
         // while a lost record waits, an ACK alone; after, kMinimumWindow (2 * 1200)
+        assert!(k >= 4 || before < 100, "k={k}: {before} bytes went with losses waiting");
+        assert!(before + after <= 2400 + 100, "k={k}: {before} + {after} bytes");
+        assert!(before + after >= 1200, "k={k}: {before} + {after} bytes");
+    }
+}
+
+/// The same, where the packet that discards also acknowledges a Handshake packet sent before the four: it says nothing of a
+/// packet sent between them, and the lot is judged as it was declared (RFC 9002 B.8;
+/// docs/rca/2026-12-28-discard-dropped-losses.md).
+#[test]
+fn a_discard_with_an_ack_of_an_earlier_handshake_packet_keeps_the_persistent_congestion() {
+    for k in 0..8 {
+        let (before, after) = run(k, true);
         assert!(k >= 4 || before < 100, "k={k}: {before} bytes went with losses waiting");
         assert!(before + after <= 2400 + 100, "k={k}: {before} + {after} bytes");
         assert!(before + after >= 1200, "k={k}: {before} + {after} bytes");

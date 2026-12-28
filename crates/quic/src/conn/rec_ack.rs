@@ -1409,7 +1409,7 @@ proof fn lemma_range_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, h
         gen: o.view().space_gen[crate::api::recovery::sp(k)],
         records: crate::sent_store::recs_view(e.subrange(i, j)),
         next: 0,
-        floor: crate::api::recovery::pc_floor(o.view(), k),
+        floor: crate::api::recovery::lot_floor(o.view(), k, crate::sent_store::recs_view(e.subrange(i, j))),
         est: o.view().rtt,
     };
     lemma_moved(e, n, o.view().backlog, r.view().backlog, c, k, lo, hi, i, j);
@@ -1439,7 +1439,7 @@ proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
         gen: o.view().space_gen[crate::api::recovery::sp(k)],
         records: crate::sent_store::recs_view(e.subrange(0, n)),
         next: 0,
-        floor: crate::api::recovery::pc_floor(o.view(), k),
+        floor: crate::api::recovery::lot_floor(o.view(), k, crate::sent_store::recs_view(e.subrange(0, n))),
         est: o.view().rtt,
     };
     lemma_moved(e, r.store(k).ents(), o.view().backlog, r.view().backlog, c, k, 0, u64::MAX, 0, n);

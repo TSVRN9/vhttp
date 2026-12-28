@@ -36,7 +36,7 @@ pub open spec fn later(s: LdState, i: nat) -> bool {
     exists|k: PacketKind| sp(k) > i && (#[trigger] s.la[sp(k)]) is Some
 }
 
-/// Two packets lost together, at least: those of a loss pass, not one given up for a probe.
+/// Two packets lost together, at least: those of a loss pass, or those one eviction gives up in an acknowledged space.
 pub open spec fn big(b: SpecRecBatch) -> bool {
     b.lost && b.records.len() >= 2
 }
@@ -201,6 +201,7 @@ proof fn lemma_stamps(r: LdRun, n: int)
 pub open spec fn step_of(s: LdState, act: LdAct, kc: Option<PacketKind>) -> bool {
     &&& act is Acked ==> kc == Some(act->Acked_k) && s.la[sp(act->Acked_k)] is Some && last_space(s, act->Acked_k)
     &&& act is Lost && kc is Some ==> kc == Some(act->Lost_k)
+    &&& act is Evicted ==> kc is None
 }
 
 proof fn lemma_stamped_step(r: LdRun, i: int, k: PacketKind)
@@ -273,9 +274,12 @@ proof fn lemma_floored_step(r: LdRun, i: int, kc: Option<PacketKind>)
             lemma_floor_old(r, i, d, c, kc);
         } else {
             assert(pushed(a, act, c));
-            assert(act is Lost);
-            lemma_marks_step(a, act, b, act->Lost_k);
-            assert(b.la[sp(act->Lost_k)] is Some);
+            assert(act is Lost || act is Evicted);
+            let j = if act is Lost { act->Lost_k } else { act->Evicted_k };
+            assert(act is Evicted ==> a.fl[sp(j)].len() >= evict_n(a, j) && c.records.len() == evict_n(a, j));
+            assert(a.la[sp(j)] is Some);
+            lemma_marks_step(a, act, b, j);
+            assert(b.la[sp(j)] is Some);
             lemma_floor_new(r, i, c, kc);
         }
     }
@@ -315,14 +319,14 @@ proof fn lemma_floor_new(r: LdRun, i: int, c: SpecRecBatch, kc: Option<PacketKin
         0 <= i < r.steps.len(),
         r.at(i).v.acked_at.len() == 3,
         pushed(r.at(i), r.steps[i].act, c),
-        r.steps[i].act is Lost,
+        r.steps[i].act is Lost || r.steps[i].act is Evicted,
         forall|k: PacketKind| kc != Some(k) ==> #[trigger] stamped(r, i, k),
         step_of(r.at(i), r.steps[i].act, kc),
     ensures
         floor_ok(r, i + 1, c),
 {
     reveal(floor_ok);
-    let j = r.steps[i].act->Lost_k;
+    let j = if r.steps[i].act is Lost { r.steps[i].act->Lost_k } else { r.steps[i].act->Evicted_k };
     assert forall|k: PacketKind, v: int, x: int| 0 <= v < i + 1 && #[trigger] acks_at(r, v, k, x) && sp(k) != c.space implies r.at(v).fl[sp(k)][x].time <= c.floor
         by {
         assert(v != i);
@@ -345,7 +349,7 @@ proof fn lemma_floored_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
         forall|k: PacketKind| kc != Some(k) ==> #[trigger] stamped(r, i, k),
         kc matches Some(k) ==> r.at(i).la[sp(k)] is Some && last_space(r.at(i), k),
         forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Named) && (r.steps[v].act is Acked ==> kc == Some(r.steps[v].act->Acked_k)) && (
-        r.steps[v].act is Lost && kc is Some ==> kc == Some(r.steps[v].act->Lost_k)),
+        r.steps[v].act is Lost && kc is Some ==> kc == Some(r.steps[v].act->Lost_k)) && (r.steps[v].act is Evicted ==> kc is None),
     ensures
         floored(r, j),
         forall|k: PacketKind| kc != Some(k) ==> #[trigger] stamped(r, j, k),
@@ -510,7 +514,7 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
     let (f, g) = (b.fl[sp(k)], a.fl[sp(k)]);
     let d: int = match act {
         LdAct::Lost { k: j, n, .. } if j == k => n,
-        LdAct::Evicted { k: j } if j == k => 1,
+        LdAct::Evicted { k: j } if j == k => evict_n(a, k),
         _ => 0,
     };
     assert forall|y: int| 0 <= y < f.len() implies has_pn(g, (#[trigger] f[y]).pn) by {

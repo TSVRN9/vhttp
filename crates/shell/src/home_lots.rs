@@ -44,7 +44,7 @@ use quic::api_spec::ld_persist::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::{declares, lemma_sents_eliciting};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{ld_ok, newly, paid, sents, timed_anew};
+use quic::api_spec::ld_run::{evict_n, ld_ok, newly, paid, sents, timed_anew};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::*;
@@ -262,9 +262,11 @@ pub open spec fn acked_since(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, t: u64) -> 
     exists|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Acked { k: j, .. } && j == k) && t <= time_of(h, a.take(n))
 }
 
-/// A packet of another space than the lost batch's was acknowledged at its floor or later.
+/// A lost batch's floor is before its first record left (`lot_floor`), or a packet of another space was acknowledged at it or
+/// later.
 pub open spec fn floor_shown(h: Seq<Ev>, a: Seq<Act>, b: SpecRecBatch) -> bool {
-    b.lost && b.records.len() > 1 && b.floor > 0 ==> exists|j: PacketKind| sp(j) != b.space && #[trigger] acked_since(h, a, j, b.floor)
+    b.lost && b.records.len() > 1 && b.floor > 0 ==> b.floor < b.records[0].time || exists|j: PacketKind| sp(j) != b.space
+        && #[trigger] acked_since(h, a, j, b.floor)
 }
 
 #[verifier::opaque]
@@ -300,15 +302,6 @@ pub proof fn lemma_acked_at_step(a: LdState, act: LdAct, b: LdState, k: PacketKi
 {
     hide(cc_on_lost);
     hide(cc_on_acked);
-}
-
-proof fn lemma_evicts_one(a: LdState, act: LdAct, b: LdState)
-    requires
-        quic::api_spec::ld_run::ld_step(a, act, b),
-        act is Evicted,
-    ensures
-        a.fl[sp(act->Evicted_k)].take(1).len() == 1,
-{
 }
 
 #[verifier::spinoff_prover]
@@ -362,7 +355,7 @@ pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
     lemma_queue_from(s, act, z);
     assert forall|c: int| 0 <= c < z.v.backlog.len() implies floor_shown(h, b, #[trigger] z.v.backlog[c]) by {
         let d = z.v.backlog[c];
-        if d.lost && d.records.len() > 1 && d.floor > 0 {
+        if d.lost && d.records.len() > 1 && d.floor > 0 && !(d.floor < d.records[0].time) {
             if exists|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d) {
                 let j = choose|j: int| 0 <= j < s.v.backlog.len() && same_batch(#[trigger] s.v.backlog[j], d);
                 assert(floor_shown(h, a, s.v.backlog[j]));
@@ -370,11 +363,8 @@ pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
                 lemma_since_more(h, a, ys, g, d.floor);
             } else {
                 assert(pushed(s, act, d));
-                if act is Evicted {
-                    lemma_evicts_one(s, act, z);
-                }
-                assert(act is Lost);
-                let k = act->Lost_k;
+                assert(act is Lost || act is Evicted);
+                let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
                 let (e, f) = match k {
                     PacketKind::Initial => (PacketKind::Handshake, PacketKind::OneRtt),
                     PacketKind::Handshake => (PacketKind::Initial, PacketKind::OneRtt),
@@ -409,7 +399,7 @@ pub proof fn lemma_stamps_more(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, 
     assert forall|c: int| 0 <= c < s.v.backlog.len() implies floor_shown(h, b, #[trigger] s.v.backlog[c]) by {
         let d = s.v.backlog[c];
         assert(floor_shown(h, a, d));
-        if d.lost && d.records.len() > 1 && d.floor > 0 {
+        if d.lost && d.records.len() > 1 && d.floor > 0 && !(d.floor < d.records[0].time) {
             let g = choose|g: PacketKind| sp(g) != d.space && #[trigger] acked_since(h, a, g, d.floor);
             lemma_since_more(h, a, ys, g, d.floor);
         }

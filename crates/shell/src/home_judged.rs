@@ -685,6 +685,11 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
             assert(c.records[s] == r.at(g).fl[sp(k)][s] && c.records[t] == r.at(g).fl[sp(k)][t]);
         }
     }
+    assert(c.records[0].time <= c.records[y1].time) by {
+        lemma_flight(r, g, k);
+        assert(c.records[0] == r.at(g).fl[sp(k)][0] && c.records[y1] == r.at(g).fl[sp(k)][y1]);
+        quic::api_spec::ld_due::lemma_times_rise(r, g, k, 0, y1);
+    }
     lemma_floor_before(h, a, d, r, i, y);
     lemma_est_then(a, d, r, i, g, k, z1, their_mad(tls(h, cfg, l, b).1));
     if exists|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before {
@@ -744,6 +749,7 @@ proof fn lemma_floor_before(h: Seq<Ev>, a: Seq<Act>, d: Act, r: LdRun, i: int, y
         stamps(h, a, r, i),
         r.at(i).v.backlog.len() > 0,
         r.at(i).v.backlog[0].lost && r.at(i).v.backlog[0].records.len() > 1 && r.at(i).v.backlog[0].space == sp(y.k),
+        r.at(i).v.backlog[0].records[0].time <= y.time,
         y.time > 0,
         forall|n: int| 0 <= n < a.push(d).len() && ((#[trigger] a.push(d)[n]) matches Act::Acked { k, .. } && k != y.k) ==> time_of(h, a.push(d).take(n)) < y.time,
     ensures
@@ -756,7 +762,7 @@ proof fn lemma_floor_before(h: Seq<Ev>, a: Seq<Act>, d: Act, r: LdRun, i: int, y
         reveal(stamps);
         assert(floor_shown(h, a, r.at(i).v.backlog[0]));
     }
-    if c.floor > 0 {
+    if c.floor > 0 && !(c.floor < c.records[0].time) {
         let f = choose|f: PacketKind| sp(f) != c.space && #[trigger] acked_since(h, a, f, c.floor);
         let n = choose|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Acked { k: j, .. } && j == f) && c.floor <= time_of(h, a.take(n));
         assert(b[n] == a[n]);

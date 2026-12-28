@@ -291,8 +291,8 @@ pub open spec fn same_batch(c: SpecRecBatch, d: SpecRecBatch) -> bool {
 pub open spec fn pushed(a: LdState, act: LdAct, c: SpecRecBatch) -> bool {
     match act {
         LdAct::Acked { k, i, j, .. } => !c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].subrange(i, j),
-        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == pc_floor(a.v, k) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
-        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(1) && c.est == a.v.rtt,
+        LdAct::Lost { k, n, .. } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(n) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
+        LdAct::Evicted { k } => c.lost && c.space == sp(k) && c.records == a.fl[sp(k)].take(evict_n(a, k)) && c.floor == lot_floor(a.v, k, c.records) && c.est == a.v.rtt && c.gen == a.v.space_gen[sp(k)],
         _ => false,
     }
 }
@@ -335,6 +335,7 @@ pub proof fn lemma_pump_from(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
     ensures
         forall|i: int| 0 <= i < w.backlog.len() ==> exists|j: int| 0 <= j < v.backlog.len() && same_batch(#[trigger] v.backlog[j], #[trigger] w.backlog[i]),
         w.acked_at == v.acked_at,
+        w.acked_sent == v.acked_sent,
 {
     assert forall|i: int| 0 <= i < w.backlog.len() implies exists|j: int| 0 <= j < v.backlog.len() && same_batch(
         #[trigger] v.backlog[j],
@@ -519,9 +520,9 @@ proof fn lemma_fence_lost(r: LdRun, i: int, k: PacketKind, ac: ISet<u64>, ad: IS
         },
         LdAct::Evicted { k: k2 } if k2 == k => {
             assert forall|c: SpecRecBatch| #[trigger] pushed(a, act, c) implies batch_fenced(c, k, f, ad) by {
-                lemma_shed(a, k, ac, 1, c);
+                lemma_shed(a, k, ac, evict_n(a, k), c);
             }
-            lemma_shed(a, k, ac, 1, SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(1), next: 0, floor: 0, est: Map::empty() });
+            lemma_shed(a, k, ac, evict_n(a, k), SpecRecBatch { lost: true, space: 0, gen: 0, records: g.take(evict_n(a, k)), next: 0, floor: 0, est: Map::empty() });
         },
         _ => {},
     }

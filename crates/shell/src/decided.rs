@@ -144,7 +144,7 @@ pub open spec fn idle_act(x: Act) -> bool {
 /// The step's acts are the verdicts on what it detects, or the packet that the controller takes with nothing else of that kind.
 pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
-        picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= a.fl[sp(k)].len(),
+        picks(a, act) matches Some((k, x, y)) ==> 0 <= x <= y <= a.fl[sp(k)].len(),
     ensures
         ({
             let (ys, d, t) = (step_acts(a, act, b, addrs), detects(a, act), pumps(a, act));

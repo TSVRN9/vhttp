@@ -50,20 +50,17 @@ Left before `persists_counted` can leave `act_ok::window_left`:
 
 The second arm's plan: a loss is the `loser` frame's whose pass made it (`home_look`, proved). A loss pass takes every due packet of its
 space (`RecSpaces::on_lost_b` ensures `lost_cut`), so no cost bound splits a look. Left: carry that over the run, so that two `Lost` acts
-of one `loser` with no clock read or packet between are of one step; and eviction. `free_room_b` can give up one packet, count it and
-give up another in one poll; if both were also past the time threshold (a full table of 1024, a probe owed, an ACK since that left a loss
-time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
-shown by a test. A loss pass in place of an eviction would break `rs_freed` (a pass moves loss times and may empty a store). Planned
-instead: one eviction takes the three oldest records of a store into one lost batch, before any pump, so one poll makes at most one
-eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot.
+of one `loser` with no clock read or packet between are of one step; and eviction. Mended
+   (`docs/rca/2026-12-28-eviction-split-one-loss.md`): in an acknowledged space one eviction gives up three packets as one lot
+   (`ld_run::evict_n`), so their `Lost` acts are contiguous (the first arm). Left to the proof: that a poll makes at most one
+   eviction. No test shows the history (1022 packets in flight).
 
 ## Discards and names
 - Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
   one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
-- **Open: a discard with an ACK of another space.** A batch of a discarded space is judged only if no ACK frame of another space came
-  since it was declared (`pc_due`). The datagram that discards often carries one (the client's first Handshake packet acknowledges the
-  server's): the batch's losses then halve the window but declare no persistent congestion, where RFC 9002 B.8 judged the lot when it
-  declared it. The same conservatism as `pc_floor`'s. Mending it needs the judgment at declaration, or the frame's numbers kept.
+- A discard with an ACK of another space: mended. A discarded space's batch is judged while no packet of another space that left
+  after the batch's floor was acknowledged (`sent_floor`, `lot_floor`); only an ACK of a packet sent after the lot's start keeps
+  it unjudged, the pair's own times not being compared (conservative).
 - **Open: `losses_counted` excuses a space discarded** (`uncounted`), whenever the loss was declared. `takeable` permits the take; no
   clause demands it, and `persistent_judged` sees only what was taken.
 - **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named one of the

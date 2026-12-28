@@ -549,7 +549,7 @@ proof fn lemma_ruled_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
 
 /// The packets a step takes are in flight.
 pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
-    quic::api_spec::ld_fate::picks(act) matches Some((k, x, y)) ==> 0 <= x <= y <= s.fl[sp(k)].len()
+    quic::api_spec::ld_fate::picks(s, act) matches Some((k, x, y)) ==> 0 <= x <= y <= s.fl[sp(k)].len()
 }
 
 /// What a step detects went on a path that has a round trip.

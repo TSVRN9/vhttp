@@ -165,6 +165,7 @@ pub open spec fn rec_init(first: PathId) -> SpecRecovery {
         ack_only_last: seq![None, None, None],
         mark_next: seq![false, false, false],
         acked_at: seq![0, 0, 0],
+        acked_sent: seq![0, 0, 0],
         space_bytes: seq![Map::empty(), Map::empty(), Map::empty()],
         space_count: seq![0, 0, 0],
         space_gen: seq![0, 0, 0],
@@ -202,6 +203,7 @@ pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.ack_only_last.len() == 3
     &&& v.mark_next.len() == 3
     &&& v.acked_at.len() == 3
+    &&& v.acked_sent.len() == 3
     &&& v.space_bytes.len() == 3
     &&& v.space_count.len() == 3
     &&& v.space_gen.len() == 3
@@ -738,6 +740,25 @@ pub open spec fn pc_floor(v: SpecRecovery, k: PacketKind) -> u64 {
     }
 }
 
+/// The floor of a batch of space `k` holding `recs`: `pc_floor`, and no lower than the instant before its first record was
+/// sent (`recs` is in send order, so that rules no record of it out).
+pub open spec fn lot_floor(v: SpecRecovery, k: PacketKind, recs: Seq<SpecRecord>) -> u64 {
+    if recs.len() > 0 {
+        max64(pc_floor(v, k), sub0(recs[0].time, 1))
+    } else {
+        pc_floor(v, k)
+    }
+}
+
+/// The latest time a packet of a space other than `k` that was acknowledged had been sent.
+pub open spec fn sent_floor(v: SpecRecovery, k: PacketKind) -> u64 {
+    match k {
+        PacketKind::Initial => max64(v.acked_sent[1], v.acked_sent[2]),
+        PacketKind::Handshake => max64(v.acked_sent[0], v.acked_sent[2]),
+        PacketKind::OneRtt => max64(v.acked_sent[0], v.acked_sent[1]),
+    }
+}
+
 /// The time after which a packet is a candidate: the path's first sample's, and `floor`.
 pub open spec fn pc_since(first: Option<u64>, floor: u64) -> Option<u64> {
     match first {
@@ -978,8 +999,13 @@ pub open spec fn rec_step_push(
 ) -> bool {
     new == SpecRecovery {
         backlog: old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k), est: old.rtt },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: lot_floor(old, k, recs), est: old.rtt },
         ),
+        acked_sent: if lost || recs.len() == 0 {
+            old.acked_sent
+        } else {
+            old.acked_sent.update(sp(k), max64(old.acked_sent[sp(k)], recs.last().time))
+        },
         ..old
     }
 }
@@ -1009,11 +1035,14 @@ pub open spec fn pump_mid(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: 
     }
 }
 
-/// A lost batch `b` done is judged for persistent congestion in `v`: its space is live, or (discarded since) no ACK has come for
-/// another space since the batch was declared, so that its floor still holds. A later space's ACK can follow a discard before
-/// the last record is taken, and could name a packet sent between two of the batch's.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# *  across all packet number spaces, none of the packets sent between
+//#    the send times of these two packets are acknowledged;
+/// A lost batch `b` done is judged for persistent congestion in `v`, by what was known when it was declared (B.8): a live
+/// space's always, a discarded one's while no packet of another space sent after `b.floor` has been acknowledged. An ACK
+/// frame can follow the discard before the last record is taken, and could name a packet sent between two of the batch's.
 pub open spec fn pc_due(v: SpecRecovery, b: SpecRecBatch) -> bool {
-    b.gen == v.space_gen[b.space as int] || pc_floor(v, if b.space == 0 {
+    b.gen == v.space_gen[b.space as int] || sent_floor(v, if b.space == 0 {
         PacketKind::Initial
     } else if b.space == 1 {
         PacketKind::Handshake
@@ -1769,6 +1798,8 @@ pub proof fn lemma_sat_rec_chain()
     let v0 = rec_init(0);
     let vd = sat_rec_done();
     lemma_burst_open(vd);
+    assert(seq![sat_rec()].last() == sat_rec());
+    assert(sat_v1().acked_sent.update(0, max64(sat_v1().acked_sent[0], 0)) =~= sat_v1().acked_sent);
     assert(rec_completed(v0, vd, true, true)) by {
         reveal(rec_completed);
         let m = SpecRecovery { space_gen: seq![1, 0, 0], ..v0 };

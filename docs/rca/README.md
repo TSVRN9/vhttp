@@ -229,3 +229,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
 - `2026-12-28-discard-dropped-losses.md`: a discard of a space between two pumps dropped the losses the controller had yet to take, so persistent congestion went undeclared and the window stayed open; mended: the controller takes them still (C6).
+- `2026-12-28-eviction-split-one-loss.md`: room was made a packet at a time, so two packets that one look for losses calls one loss could be counted as two, neither persistent; an eviction in an acknowledged space now takes three as one lot (C12).
