@@ -926,6 +926,7 @@ proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: Spec
         v0.h3s.conn.v_phase_spec() is Open,
         refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), s2b),
         qs_aead_close(vf, va, now),
+        timed_well(v0),
     ensures
         pump_refeed(v0, va, now, r),
         pump_refeed_post(was, v0, now, r, s2b, vf, va),
@@ -988,6 +989,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
         exists|w: SpecQuicServer| #[trigger]
             refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), w),
         qs_aead_close(vf, va, now),
+        timed_well(v0),
         h3_load_ok(va.h3s.h3),
         conn_inv(va.h3s.conn),
         v_loads_ok(vf.h3s.conn),
@@ -1423,6 +1425,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_receive_mono(d@.len(), 65_535);
             lemma_refeed_cost_le(d@.len());
+            self.tls.lemma_wf();
+            super::logrx::lemma_timed_well(v1);
         }
         self.refeed(d, p, now, r, d.len(), Tracked(b));
         let ghost vf = self.view();

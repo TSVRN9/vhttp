@@ -767,15 +767,62 @@ pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     reveal(must_try);
 }
 
-/// And the near case stays lawful: once a packet under the keys in use came, the statement asks nothing of those before them (how long a server
-/// tries them then is what is left of row e4-gen-tried).
-pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint SHOULD
+//# retain old keys for some time after unprotecting a packet sent using
+//# the new keys.  Discarding old keys too early can cause delayed
+//# packets to be discarded.
+/// The first packet under the newer keys overtook one under the older, which came next, at once, and is neither opened nor excused: the server
+/// dropped the older keys with the first packet under the newer. The datagram is not answered, though `must_try` was silent on it once.
+#[verifier::spinoff_prover]
+pub proof fn lemma_overtaken_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        p.kind is OneRtt,
+        app_opened(l.acts.take(m)),
+        g == gen_used(l.acts.take(m)) || g + 1 == gen_used(l.acts.take(m)) && !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m)) + 1),
+        forall|i: int, x: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, l.acts.take(m), ev_data(h[i]), g + 1, x, lg)
+            ==> p.pn < number_under(h, cfg, l, l.acts.take(m), ev_data(h[i]), g + 1, x, lg) && ev_now(h[at]) == ev_now(h[i]) && ev_now(h[i]) < u64::MAX,
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, l.acts.take(m), PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+    ensures
+        !each_answered(h, cfg, l, at, m, e),
+{
+    hide(keys_of);
+    hide(kp_bit);
+    hide(shows_gen);
+    hide(number_under);
+    hide(may_update);
+    hide(gen_used);
+    hide(least_wait);
+    reveal(must_try);
+    lemma_least_some(h, cfg, l, l.acts.take(m));
+    assert(still_due(h, cfg, l, l.acts.take(m), at, g, p.pn));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# a recovered packet number that is higher than any
+//# packet number from the current key phase requires the use of the next
+//# packet protection keys.
+/// And the near cases stay lawful: a packet of the keys before those in use is not owed once a packet under these came with a number no higher, or
+/// three times `least_wait` ago (a server keeps the older for three probe timeouts: what is left of row e4-gen-tried).
+#[verifier::spinoff_prover]
+pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64, i: int, x: nat, lg: Option<u64>)
     requires
         g + 1 == gen_used(a),
-        shown_before(h, cfg, l, a, at, gen_used(a)),
+        0 <= i < at && h[i] is Recv,
+        shows_gen(h, cfg, l, a, ev_data(h[i]), gen_used(a), x, lg),
+        pn >= number_under(h, cfg, l, a, ev_data(h[i]), gen_used(a), x, lg) || ev_now(h[at]) >= ev_now(h[i]) + 3 * least_wait(h, cfg, l, a),
     ensures
         !must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
 {
+    hide(keys_of);
+    hide(kp_bit);
+    hide(shows_gen);
+    hide(number_under);
+    hide(may_update);
+    hide(gen_used);
+    hide(least_wait);
     reveal(must_try);
 }
 

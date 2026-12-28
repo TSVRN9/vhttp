@@ -605,7 +605,7 @@ proof fn lemma_dgram_went(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 
 /// One unit, on a slot it does not send for.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World) -> (x: Option<Seq<u8>>)
+pub proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World) -> (x: Option<Seq<u8>>)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),

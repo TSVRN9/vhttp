@@ -304,6 +304,9 @@ pub mod echo_told;
 pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod old_keys;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod heard_out;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
