@@ -210,7 +210,7 @@ proof fn lemma_to_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
 
 /// The bytes of a path to `to`.
 pub open spec fn path_counts(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, t: Seq<AmpEv>, to: Addr) -> bool {
-    recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) <= sent_sum(t)
+    recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) == sent_sum(t)
 }
 
 /// If `x` is a Handshake packet, one came from its path's address.
@@ -299,7 +299,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         assert(tr_grew(tr(x, p), tr(y, p)));
         assert(recv_sum(tr(y, p)) <= recv_sum(tr(x, p)) + if path == Some(p) { len } else { 0 });
         lemma_recv_more(h, o, o2, j, n, n2, m2[p]);
-        lemma_sent_grew(tr(x, p), tr(y, p));
+        lemma_sent_kept(tr(x, p), tr(y, p));
         if !m.contains_key(p) {
             assert(!x.ever(p));
             assert(recv_sum(tr(x, p)) == 0);
@@ -369,17 +369,20 @@ pub proof fn lemma_out_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_sent_grew(t: Seq<AmpEv>, u: Seq<AmpEv>)
+/// What sent nothing leaves the bytes sent as they were.
+proof fn lemma_sent_kept(t: Seq<AmpEv>, u: Seq<AmpEv>)
     requires
         tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> !of_send(#[trigger] u[i]),
     ensures
-        sent_sum(t) <= sent_sum(u),
+        sent_sum(t) == sent_sum(u),
     decreases u.len(),
 {
     if t.len() == u.len() {
         assert(t =~= u);
     } else {
-        lemma_sent_grew(t, u.drop_last());
+        assert(!of_send(u[u.len() - 1]));
+        lemma_sent_kept(t, u.drop_last());
     }
 }
 
@@ -494,7 +497,7 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         q2.stash == q.stash,
         dg.path == p,
         dg == q2.h3s.conn.v_out_log().last(),
-        ev_data(h[at]).len() <= out_datagram_len(dg),
+        ev_data(h[at]).len() == out_datagram_len(dg),
         m.contains_key(p),
         ev_peer(h[at]) == m[p],
     ensures

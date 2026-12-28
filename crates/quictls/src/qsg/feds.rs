@@ -261,7 +261,7 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         feds_polled(old, r.0, new, r.1),
         trs_lawful(new.h3s.conn),
         p is Some <==> r.1 is Some,
-        r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() <= out_datagram_len(x),
+        r.1 matches Some(x) ==> p == Some(x.path) && x == new.h3s.conn.v_out_log().last() && out.len() == out_datagram_len(x),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -272,6 +272,9 @@ pub proof fn lemma_feds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
     lemma_fed_poll(m.h3s.conn, new.h3s.conn, now, dg);
+    assert(p is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets)) by {
+        reveal(crate::api_spec::qs_sealed::tx_sealed);
+    }
     (m.h3s.conn, dg)
 }
 
