@@ -1,4 +1,4 @@
-//! Once the acts judged two packets to show persistent congestion (`master::persistent_seen`; RFC 9002 §7.6.2), the two wait in the lost batch that the
+//! Once the acts judged two packets to show persistent congestion (`master::persistent_seen` by losses with only losses between, `seen_in_run`; RFC 9002 §7.6.2), the two wait in the lost batch that the
 //! controller has begun, and its last packet counts them (`judged_all`, by `ld_judged::theorem_judged`); but for what `excepted` names.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -53,6 +53,23 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// The acts lost packets `x` and `y` with only losses between: `master::lost_together`'s first arm, all that is proved here. Its second, two
+/// losses of one look for losses with the controller's acts between, is not.
+#[verifier::opaque]
+pub open spec fn one_run(a: Seq<Act>, x: Pkt, y: Pkt) -> bool {
+    exists|m: int, n: int| 0 <= m < a.len() && 0 <= n < a.len() && (#[trigger] a[m] matches Act::Lost { k, pn, .. } && k == x.k && pn == x.pn) && (
+    #[trigger] a[n] matches Act::Lost { k, pn, .. } && k == y.k && pn == y.pn) && forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
+}
+
+/// `master::persistent_judged`, of two packets lost so.
+pub open spec fn judged_in_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, i: int, j: int) -> bool {
+    persistent_judged(h, cfg, l, b, to, i, j) && one_run(b, pkts(h, b)[i], pkts(h, b)[j])
+}
+
+pub open spec fn seen_in_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
+    exists|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, i, j)
+}
+
 /// Packets `x` and `y` are records `u` and `v` of the lost batch `b`, and show persistent congestion by its floor and its round trip.
 pub open spec fn shown_in(b: SpecRecBatch, x: Pkt, y: Pkt, mad: u64, u: int, v: int) -> bool {
     let (s, t) = (b.records[u], b.records[v]);
@@ -97,14 +114,14 @@ pub open spec fn fated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 
 #[verifier::opaque]
 pub open spec fn judged_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr) -> bool {
-    forall|to: Addr, p: int, q: int| #[trigger] persistent_seen(h, cfg, l, a, to, p, q) ==> fated(h, cfg, l, a, r, i, to, p, q, x)
+    forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> fated(h, cfg, l, a, r, i, to, p, q, x)
 }
 
 /// ... when the acts judged it.
 #[verifier::spinoff_prover]
 proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, p: int, q: int)
     requires
-        persistent_judged(h, cfg, l, b, to, p, q),
+        judged_in_run(h, cfg, l, b, to, p, q),
     ensures
         0 <= p < q < pkts(h, b).len(),
         ({
@@ -113,7 +130,7 @@ proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
             &&& is_lost(b, y.k, y.pn) && is_lost(b, z.k, z.pn) && !is_acked(b, y.k, y.pn) && !is_acked(b, z.k, z.pn)
             &&& rtt(h, cfg, l, b, to).first_sample_time matches Some(f) && f < y.time
             &&& z.time - y.time > pc_duration(est_of(b, z.k, z.pn), their_mad(tls(h, cfg, l, b).1))
-            &&& lost_together(h, cfg, l, b, y, z)
+            &&& one_run(b, y, z)
             &&& b.len() > 0 && (b.last() matches Act::Counted { k, pn, .. } && k == y.k && (pn == y.pn || pn == z.pn))
             &&& forall|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Acked { k, .. } && k != y.k) ==> time_of(h, b.take(n)) < y.time
         }),
@@ -135,17 +152,18 @@ proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
 }
 
 /// A pair seen is of packets sent and lost.
+#[verifier::spinoff_prover]
 proof fn lemma_seen_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: int, q: int)
     requires
-        persistent_seen(h, cfg, l, a, to, p, q),
+        seen_in_run(h, cfg, l, a, to, p, q),
     ensures
         0 <= p < q < pkts(h, a).len(),
         is_lost(a, pkts(h, a)[p].k, pkts(h, a)[p].pn),
         is_lost(a, pkts(h, a)[q].k, pkts(h, a)[q].pn),
         pkts(h, a)[p].k == pkts(h, a)[q].k,
 {
-    hide(persistent_judged);
-    let n = choose|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, p, q);
+    hide(judged_in_run);
+    let n = choose|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q);
     let b = a.take(n);
     lemma_judged_facts(h, cfg, l, b, to, p, q);
     let ys = a.skip(n);
@@ -199,9 +217,9 @@ proof fn lemma_mad_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: S
 /// A pair seen after more acts was seen before, or one of the new acts counted a packet of it.
 proof fn lemma_seen_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, to: Addr, p: int, q: int)
     requires
-        persistent_seen(h, cfg, l, a + ys, to, p, q),
+        seen_in_run(h, cfg, l, a + ys, to, p, q),
     ensures
-        persistent_seen(h, cfg, l, a, to, p, q) || exists|e: int| 0 <= e < ys.len() && (#[trigger] ys[e]) is Counted && persistent_judged(
+        seen_in_run(h, cfg, l, a, to, p, q) || exists|e: int| 0 <= e < ys.len() && (#[trigger] ys[e]) is Counted && judged_in_run(
             h,
             cfg,
             l,
@@ -213,7 +231,7 @@ proof fn lemma_seen_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys:
 {
     hide(persistent_loss);
     let b = a + ys;
-    let n = choose|n: int| 0 < n <= b.len() && #[trigger] persistent_judged(h, cfg, l, b.take(n), to, p, q);
+    let n = choose|n: int| 0 < n <= b.len() && #[trigger] judged_in_run(h, cfg, l, b.take(n), to, p, q);
     if n <= a.len() {
         assert(b.take(n) =~= a.take(n));
     } else {
@@ -282,7 +300,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         judged_all(h, cfg, l, a + ys, r, j, x),
 {
-    hide(persistent_seen);
+    hide(seen_in_run);
     hide(persisted);
     hide(excepted);
     hide(shown_in);
@@ -290,9 +308,9 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     hide(their_mad);
     reveal(judged_all);
     let b = a + ys;
-    assert forall|to: Addr, p: int, q: int| #[trigger] persistent_seen(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, j, to, p, q, x) by {
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, j, to, p, q, x) by {
         lemma_seen_split(h, cfg, l, a, ys, to, p, q);
-        assert(persistent_seen(h, cfg, l, a, to, p, q));
+        assert(seen_in_run(h, cfg, l, a, to, p, q));
         lemma_seen_lost(h, cfg, l, a, to, p, q);
         crate::judged_run::lemma_pkts_cat(h, a, ys);
         assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
@@ -494,13 +512,13 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
         takes_live(r.at(i), r.steps[i].act),
         d matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
         r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(d), x).first_sample_time,
-        persistent_judged(h, cfg, l, a.push(d), to, p, q),
+        judged_in_run(h, cfg, l, a.push(d), to, p, q),
     ensures
         to == x,
         shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a.push(d)).1), o.0, o.1),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[o.0].time,
 {
-    hide(persistent_judged);
+    hide(judged_in_run);
     let b = a.push(d);
     assert(b =~= a + seq![d]);
     lemma_judged_facts(h, cfg, l, b, to, p, q);
@@ -605,13 +623,14 @@ proof fn lemma_one_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Ac
     requires
         lotted(h, a, r, i),
         d is Counted,
-        lost_together(h, cfg, l, a.push(d), y, z),
+        one_run(a.push(d), y, z),
         y.k == z.k,
     ensures
         0 <= o.0 < i,
         loses_at(r, o.0, y.k, o.1) && r.at(o.0).fl[sp(y.k)][o.1].pn == y.pn,
         loses_at(r, o.0, y.k, o.2) && r.at(o.0).fl[sp(y.k)][o.2].pn == z.pn,
 {
+    reveal(one_run);
     reveal(lotted);
     let b = a.push(d);
     let k = y.k;
@@ -716,12 +735,12 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
             &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a).1) == mad && their_mad(tls(h, cfg, l, a.push(ys[0])).1) == mad
             &&& r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(ys[0]), x).first_sample_time
-            &&& persistent_seen(h, cfg, l, a + ys, to, p, q)
+            &&& seen_in_run(h, cfg, l, a + ys, to, p, q)
         }),
     ensures
         fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, to, p, q, x),
 {
-    hide(persistent_seen);
+    hide(seen_in_run);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let b = a + ys;
     let c = r.at(i).v.backlog[0];
@@ -736,7 +755,7 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
     lemma_seen_split(h, cfg, l, a, ys, to, p, q);
     lemma_seen_lost(h, cfg, l, b, to, p, q);
     let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-    let old = persistent_seen(h, cfg, l, a, to, p, q);
+    let old = seen_in_run(h, cfg, l, a, to, p, q);
     assert(old ==> fated(h, cfg, l, a, r, i, to, p, q, x)) by {
         reveal(judged_all);
     }
@@ -755,7 +774,7 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
             lemma_first_kept(r, i, 0);
             choose|u: int, v: int| #[trigger] shown_in(c, y, z, mad, u, v) && (r.at(i).v.rtt[0].first_sample_time matches Some(f) && f < c.records[u].time)
         } else {
-            let n = choose|n: int| 0 <= n < ys.len() && (#[trigger] ys[n]) is Counted && persistent_judged(h, cfg, l, a + ys.take(n + 1), to, p, q);
+            let n = choose|n: int| 0 <= n < ys.len() && (#[trigger] ys[n]) is Counted && judged_in_run(h, cfg, l, a + ys.take(n + 1), to, p, q);
             assert(n == 0);
             lemma_judged_new(h, cfg, l, a, d, r, i, fs, m, x, to, p, q)
         };
@@ -810,7 +829,7 @@ pub proof fn lemma_judged_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_level_add(h, cfg, l, a, seq![d], x, e, mad);
     lemma_level_first(h, cfg, l, a, r, i, x, e, mad);
     lemma_level_first(h, cfg, l, g, r, i, x, e, mad);
-    assert forall|to: Addr, p: int, q: int| #[trigger] persistent_seen(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, i + 1, to, p, q, x) by {
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, i + 1, to, p, q, x) by {
         lemma_fated_taken(h, cfg, l, a, r, i, fs, m, x, mad, to, p, q);
     }
     reveal(judged_all);

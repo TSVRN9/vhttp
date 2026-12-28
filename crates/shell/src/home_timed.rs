@@ -65,8 +65,6 @@ use quictls::qsg::went::*;
 use quictls::glue::TlsCall;
 
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_api::route_spec;
-#[cfg(verus_keep_ghost)]
 use quic::api_spec::rec_at::rec_at;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
@@ -144,6 +142,7 @@ pub open spec fn timed_from(r: LdRun, i: int, t: u64) -> bool {
 
 proof fn lemma_timed_cat(o: LdRun, m: LdRun, n: LdRun, i: int, t: u64)
     requires
+        0 <= i,
         m.grew(o),
         n.grew(m),
         timed_from(m, i, t),
@@ -309,7 +308,7 @@ proof fn lemma_quiet_timed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Reset(e) if e == c => {
                     let tail = d.subrange(d.len() - 16, d.len() as int);
                     let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(a, tail, now, b, ev);

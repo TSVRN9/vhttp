@@ -1707,6 +1707,7 @@ proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat
     requires
         ld_ok(r),
         calm(e, m),
+        lossless(m, e.steps.len() as int),
         log_ran(m, r, b, i, now),
         log_ext(log, b),
         i == log.len(),
@@ -1724,6 +1725,11 @@ proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat
     }
     crate::home_run::lemma_ran_unreset(m, r, b, i, now);
     lemma_before(e, m, r);
+    assert(quic::api_spec::ld_run::timed_anew(m, e.steps.len() as int) && quic::api_spec::ld_run::paid(m, e.steps.len() as int)) by {
+        reveal(lossless);
+        quic::api_spec::ld_run::lemma_timed_none(m, e.steps.len() as int);
+        quic::api_spec::ld_run::lemma_paid_none(m, e.steps.len() as int);
+    }
     assert(b.take(i as int) =~= log && i <= b.len()) by {
         reveal(log_ext);
     }
