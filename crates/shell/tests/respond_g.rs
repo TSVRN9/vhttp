@@ -472,7 +472,7 @@ impl Client {
 pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
-use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use h3::qpack::field_section::{encode_field_section, FieldLine};
 use shell::io::{Io, Pool};
 use shell::server::Server;
 use shell::theorem::{Addr, MAX_RECV};
@@ -1696,4 +1696,13 @@ fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut 
     let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
     quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
     out.extend_from_slice(c.as_slice());
+}
+
+/// The budgeted `decode_field_section`, with a fresh budget.
+fn decode_field_section(b: &[u8]) -> (Result<Vec<h3::qpack::field_section::FieldLine>, u64>, ()) {
+    let r = h3::qpack::field_section::decode_field_section_bounded_b(b, u64::MAX, vstd::prelude::Tracked::assume_new());
+    (r.map_err(|e| match e {
+        h3::qpack::field_section::BoundedError::Qpack(c) => c,
+        h3::qpack::field_section::BoundedError::OverBudget => panic!("no budget to exceed"),
+    }), ())
 }

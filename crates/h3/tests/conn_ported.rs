@@ -6,9 +6,9 @@ use byteq::capvec::CapVec;
 use h3::api::H3Api;
 use h3::codes::*;
 use h3::conn::{H3Conn, Output as NewOutput};
-use h3::frame::{parse_frame_header, parse_frame_payload, serialize_frame_header, Frame, FrameHeader};
+use h3::frame::{parse_frame_header, serialize_frame_header, Frame, FrameHeader};
 use h3::message::Response;
-use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use h3::qpack::field_section::{encode_field_section, FieldLine};
 use h3::qpack::section::Section;
 use vstd::prelude::Tracked;
 
@@ -50,7 +50,7 @@ fn name_of(s: &Section, i: usize) -> Vec<u8> {
 fn value_of(s: &Section, i: usize) -> Vec<u8> {
     let mut v = Vec::new();
     while v.len() < s.value_len(i) {
-        v.extend_from_slice(s.value_piece(i, v.len()));
+        v.extend_from_slice(&[s.value_byte(i, v.len())]);
     }
     v
 }
@@ -970,4 +970,18 @@ fn table_reverse_updates() {
         reset(&mut c, 4 * i, 0, &mut out);
         assert!(out.is_empty());
     }
+}
+
+/// The budgeted `parse_frame_payload`, with a fresh budget.
+fn parse_frame_payload(ty: u64, p: &[u8]) -> (Result<h3::frame::Frame, u64>, ()) {
+    (h3::frame::parse_frame_payload_b(ty, p, vstd::prelude::Tracked::assume_new()), ())
+}
+
+/// The budgeted `decode_field_section`, with a fresh budget.
+fn decode_field_section(b: &[u8]) -> (Result<Vec<h3::qpack::field_section::FieldLine>, u64>, ()) {
+    let r = h3::qpack::field_section::decode_field_section_bounded_b(b, u64::MAX, vstd::prelude::Tracked::assume_new());
+    (r.map_err(|e| match e {
+        h3::qpack::field_section::BoundedError::Qpack(c) => c,
+        h3::qpack::field_section::BoundedError::OverBudget => panic!("no budget to exceed"),
+    }), ())
 }

@@ -13,7 +13,7 @@ use quic::h3s_glue::{H3ServerG, PendQ};
 use vstd::prelude::{Ghost, Tracked};
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::message::Response;
-use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use h3::qpack::field_section::{encode_field_section, FieldLine};
 use quic::ack::AckFrame;
 use quic::conn::*;
 use quic::datagram::*;
@@ -377,7 +377,7 @@ fn drain_buffered(s: &mut H3Server, mut pn: u64, all: &mut Vec<OutDatagram>) {
 fn val(s: &h3::qpack::section::Section, i: usize) -> Vec<u8> {
     let mut v = Vec::new();
     while v.len() < s.value_len(i) {
-        v.extend_from_slice(s.value_piece(i, v.len()));
+        v.extend_from_slice(&[s.value_byte(i, v.len())]);
     }
     v
 }
@@ -1120,4 +1120,13 @@ fn queued_goaway_holds_no_response() {
         s.send_response(4 * n, &resp(b"x"), &mut app).unwrap();
     }
     assert!(waited, "no GOAWAY waited");
+}
+
+/// The budgeted `decode_field_section`, with a fresh budget.
+fn decode_field_section(b: &[u8]) -> (Result<Vec<h3::qpack::field_section::FieldLine>, u64>, ()) {
+    let r = h3::qpack::field_section::decode_field_section_bounded_b(b, u64::MAX, vstd::prelude::Tracked::assume_new());
+    (r.map_err(|e| match e {
+        h3::qpack::field_section::BoundedError::Qpack(c) => c,
+        h3::qpack::field_section::BoundedError::OverBudget => panic!("no budget to exceed"),
+    }), ())
 }

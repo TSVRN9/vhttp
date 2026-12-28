@@ -67,3 +67,13 @@ fn too_large_rejected() {
     d.push(0x7f);
     assert_eq!(process_decoder_stream(&d).0, Err(QPACK_DECODER_STREAM_ERROR));
 }
+
+/// The budgeted `process_encoder_stream`, with a fresh budget.
+fn process_encoder_stream(b: &[u8]) -> (Result<usize, u64>, ()) {
+    (h3::qpack::instructions::process_encoder_stream_b(b, vstd::prelude::Tracked::assume_new()), ())
+}
+
+/// The budgeted `process_decoder_stream`, with a fresh budget.
+fn process_decoder_stream(b: &[u8]) -> (Result<usize, u64>, ()) {
+    (h3::qpack::instructions::process_decoder_stream_b(b, vstd::prelude::Tracked::assume_new()), ())
+}

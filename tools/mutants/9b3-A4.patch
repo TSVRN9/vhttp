@@ -1,13 +1,12 @@
 diff --git a/crates/h3/src/qpack/field_section.rs b/crates/h3/src/qpack/field_section.rs
-index 2d0bcb8b2..c3e0a674c 100644
 --- a/crates/h3/src/qpack/field_section.rs
 +++ b/crates/h3/src/qpack/field_section.rs
-@@ -1451,7 +1451,7 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
-                     work = work + 1;
+@@ -1960,7 +1960,7 @@
+                     dec = dec + line_bytes(f@);
                  }
-                 let ghost done = fields_view(out@);
+                 tick(Tracked(bud), 1);
 -                left = left - f.name.len() as u64 - f.value.len() as u64 - 32;
 +                left = left - f.name.len() as u64 - f.value.len() as u64;
                  out.push(f);
                  pos += k;
-                 proof {
+             },

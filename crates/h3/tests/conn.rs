@@ -1,9 +1,9 @@
 //! h3 connection sanity tests (rule 10). CUTOVER: the `LegacyH3Conn` tests went with it; `H3Conn` carries its
 //! behaviour as proved relations (h3/src/conn).
 use h3::codes::*;
-use h3::frame::{parse_frame_header, parse_frame_payload, serialize_frame_header, Frame, FrameHeader};
+use h3::frame::{parse_frame_header, serialize_frame_header, Frame, FrameHeader};
 use h3::message::Response;
-use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use h3::qpack::field_section::{encode_field_section, FieldLine};
 use byteq::capvec::CapVec;
 
 /// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).

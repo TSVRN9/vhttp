@@ -313,9 +313,6 @@ ask crates/h3/src/frame.rs push
 ask crates/h3/src/frame.rs CapVec
 ask crates/h3/src/frame.rs CapVec
 ask crates/h3/src/frame.rs vec
-ask crates/h3/src/frame.rs CapVec
-ask crates/h3/src/frame.rs CapVec
-ask crates/h3/src/frame.rs vec
 ask crates/h3/src/frame.rs push
 ask crates/h3/src/frame.rs push
 ask crates/h3/src/frame.rs push
@@ -354,31 +351,19 @@ mod crates/h3/src/lib.rs pub uni ;
 mod crates/h3/src/lib.rs pub uni_tok ;
 mod crates/h3/src/lib.rs pub uri ;
 ask crates/h3/src/message.rs CapVec
-ask crates/h3/src/message.rs CapVec
-ask crates/h3/src/message.rs CapVec
-ask crates/h3/src/message.rs CapVec
-ask crates/h3/src/message.rs CapVec
-ask crates/h3/src/message.rs CapVec
 ask crates/h3/src/qpack/field_section.rs slice_to_vec
 ask crates/h3/src/qpack/field_section.rs clone
 ask crates/h3/src/qpack/field_section.rs clone
 attr crates/h3/src/qpack/field_section.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 ask crates/h3/src/qpack/field_section.rs CapVec
-ask crates/h3/src/qpack/field_section.rs CapVec
-ask crates/h3/src/qpack/field_section.rs push
-ask crates/h3/src/qpack/field_section.rs CapVec
-ask crates/h3/src/qpack/field_section.rs push
 ask crates/h3/src/qpack/field_section.rs slice_to_vec
 ask crates/h3/src/qpack/field_section.rs append
 ask crates/h3/src/qpack/field_section.rs push
 ask crates/h3/src/qpack/field_section.rs push
 ask crates/h3/src/qpack/field_section.rs CapVec
 ask crates/h3/src/qpack/field_section.rs push
-ask crates/h3/src/qpack/field_section.rs CapVec
 ask crates/h3/src/qpack/field_section.rs push
 ask crates/h3/src/qpack/field_section.rs push
-ask crates/h3/src/qpack/field_section.rs push
-ask crates/h3/src/qpack/huffman.rs CapVec
 attr crates/h3/src/qpack/int.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 ask crates/h3/src/qpack/int.rs push
 ask crates/h3/src/qpack/int.rs push

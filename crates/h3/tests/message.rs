@@ -309,3 +309,23 @@ fn ipv6_as_std() {
     }
     assert!(took > 1000, "{took}");
 }
+
+/// The budgeted `validate_request`, with a fresh budget.
+fn validate_request(f: &[h3::qpack::field_section::FieldLine]) -> (Result<h3::message::RequestHead, u64>, ()) {
+    (h3::message::validate_request_b(f, vstd::prelude::Tracked::assume_new()), ())
+}
+
+/// The budgeted `validate_trailers`, with a fresh budget.
+fn validate_trailers(f: &[h3::qpack::field_section::FieldLine]) -> (bool, ()) {
+    (h3::message::validate_trailers_b(f, vstd::prelude::Tracked::assume_new()), ())
+}
+
+/// The budgeted `content_length`, with a fresh budget.
+fn content_length(f: &[h3::qpack::field_section::FieldLine]) -> (Option<u64>, ()) {
+    (h3::message::content_length_b(f, vstd::prelude::Tracked::assume_new()), ())
+}
+
+/// The budgeted `check_response`, with a fresh budget.
+fn check_response(r: &h3::message::Response, head: bool) -> bool {
+    h3::message::check_response_b(r, head, true, vstd::prelude::Tracked::assume_new())
+}

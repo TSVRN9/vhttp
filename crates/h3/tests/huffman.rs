@@ -1,4 +1,3 @@
-use h3::qpack::huffman::huffman_decode;
 use h3::qpack::huffman_table::huff_code;
 
 /// Reference encoder: codes packed MSB-first, final byte padded with ones (RFC 7541 §5.2).
@@ -107,4 +106,9 @@ fn resumable_machine_matches_whole() {
         assert!(huf_is_done(&d));
         assert_eq!(Some(got), huffman_decode(&enc).0);
     }
+}
+
+/// The budgeted `huffman_decode`, with a fresh budget.
+fn huffman_decode(b: &[u8]) -> (Option<Vec<u8>>, ()) {
+    (h3::qpack::huffman::huffman_decode_w_b(b, vstd::prelude::Tracked::assume_new()), ())
 }

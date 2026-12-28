@@ -74,3 +74,8 @@ fn prefix_int_cont_cap_boundary() {
     b.push(0x00);
     assert_eq!(parse_prefix_int(5, &b).0, PrefixInt::TooLarge);
 }
+
+/// The budgeted `parse_prefix_int`, with a fresh budget.
+fn parse_prefix_int(n: u8, b: &[u8]) -> (h3::qpack::int::PrefixInt, ()) {
+    (h3::qpack::int::parse_prefix_int_w_b(n, b, vstd::prelude::Tracked::assume_new()), ())
+}

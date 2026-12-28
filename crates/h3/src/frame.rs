@@ -529,20 +529,6 @@ proof fn lemma_settings_dup(v: Seq<(u64, u64)>, srt: Seq<u64>)
     }
 }
 
-/// `sort_ids_w`'s bound from its accounting: the copy, the fill of the second buffer, its free, and
-/// `passes <= clog2(n)` merge passes of 2n.
-proof fn lemma_sort_cost(n: nat, passes: nat, work: nat)
-    requires
-        passes <= clog2(n),
-        work <= 4 * n + 3 + passes * (2 * n),
-    ensures
-        work <= c_sort() * (n * (clog2(n) + 1) + 1) + 2 * n,
-{
-    let c = clog2(n);
-    vstd::arithmetic::mul::lemma_mul_inequality(passes as int, c as int, (2 * n) as int);
-    assert(2 * n + 3 + c * (2 * n) <= 3 * (n * (c + 1) + 1)) by (nonlinear_arith);
-}
-
 /// One step of `merge_runs`: the smaller head `e` (the left run's when `left`) keeps the merged prefix in runs of 2w
 /// and at most both remaining heads.
 proof fn lemma_merge_order(
@@ -940,7 +926,7 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
         if passes > 0 {
             lemma_clog2((passes - 1) as nat, n as nat);
         }
-        lemma_sort_cost(n as nat, passes, work);
+        lemma_sort_cost_b(n as nat, passes, work);
     }
     (a, Ghost(work))
 }
@@ -1313,76 +1299,6 @@ pub proof fn lemma_settings_cost(d: nat)
     ;
 }
 
-/// Consumes `payload` exactly: a frame whose fields do not fill it, or overrun it, is
-/// `H3_FRAME_ERROR`; a duplicate or HTTP/2-reserved SETTINGS identifier is
-/// `H3_SETTINGS_ERROR`. Its cost is `parse_settings`' for SETTINGS (linear up to `MAX_SETTINGS_FRAME`, the longest the
-/// server accepts), else linear in the payload.
-pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
-    ensures
-        match r.0 {
-            Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
-            Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
-        },
-        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
-        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
-            ctrl_payload_next(all, seen, ty, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
-        ty == FRAME_SETTINGS ==> r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
-        ty == FRAME_SETTINGS && payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> r.1@ <= 275 * payload@.len() + 25,
-        ty != FRAME_SETTINGS ==> r.1@ <= c_pfp() * (payload@.len() + 1),
-        r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
-{
-    proof {
-        crate::uni::lemma_ctrl_payload_err(ty, payload@);
-    }
-    if ty == FRAME_DATA {
-        (Ok(Frame::Data), Ghost(0))
-    } else if ty == FRAME_HEADERS {
-        let mut v: CapVec<u8> = CapVec::new(payload.len());
-        let Ghost(wp) = v.push_slice(payload);
-        // the allocation, its zero-fill (ruling R8) and the copy
-        (Ok(Frame::Headers(v.into_vec())), Ghost(wp + 1 + payload@.len()))
-    } else if ty == FRAME_CANCEL_PUSH {
-        let (pv, Ghost(cv)) = parse_exact_varint(payload);
-        match pv {
-            Some(v) => (Ok(Frame::CancelPush(v)), Ghost(cv)),
-            None => (Err(H3_FRAME_ERROR), Ghost(cv)),
-        }
-    } else if ty == FRAME_SETTINGS {
-        parse_settings(payload)
-    } else if ty == FRAME_PUSH_PROMISE {
-        let (pv, Ghost(cv)) = parse_varint_w(payload);
-        match pv {
-            Some((n, id)) => {
-                let rest = slice_subrange(payload, n, payload.len());
-                let mut fs: CapVec<u8> = CapVec::new(rest.len());
-                let Ghost(wp) = fs.push_slice(rest);
-                proof {
-                    assert(fs@ =~= payload@.skip(n as int));
-                }
-                // the allocation, its zero-fill (ruling R8) and the copy
-                (Ok(Frame::PushPromise { push_id: id, field_section: fs.into_vec() }), Ghost(cv + wp + 1 + rest@.len()))
-            },
-            None => (Err(H3_FRAME_ERROR), Ghost(cv)),
-        }
-    } else if ty == FRAME_GOAWAY {
-        let (pv, Ghost(cv)) = parse_exact_varint(payload);
-        match pv {
-            Some(v) => (Ok(Frame::Goaway(v)), Ghost(cv)),
-            None => (Err(H3_FRAME_ERROR), Ghost(cv)),
-        }
-    } else if ty == FRAME_MAX_PUSH_ID {
-        let (pv, Ghost(cv)) = parse_exact_varint(payload);
-        match pv {
-            Some(v) => (Ok(Frame::MaxPushId(v)), Ghost(cv)),
-            None => (Err(H3_FRAME_ERROR), Ghost(cv)),
-        }
-    } else if is_h2_reserved_frame(ty) {
-        (Ok(Frame::H2Reserved(ty)), Ghost(0))
-    } else {
-        (Ok(Frame::Unknown(ty)), Ghost(0))
-    }
-}
-
 /// `parse_settings`' bound from its accounting: `t` is its charges besides the sort's (at most 11d + 22, the buffer's `d / 2`
 /// writes included), `p` its pairs, and the sort's two zero-filled buffers (`2p <= d`, ruling R8).
 proof fn lemma_pset_cost(d: nat, p: nat, t: nat)
@@ -1401,15 +1317,6 @@ proof fn lemma_pset_cost(d: nat, p: nat, t: nat)
 /// `parse_settings`' charge at an exit inside its loop: the free of `pairs`.
 spec fn c_pfree() -> nat {
     1
-}
-
-/// sc-budget-unticked's catch at a costed loop's exit: the charge `ret` the exit returns holds `w`, what was charged
-/// before, and `t`, the term this exit owes (its iteration's step, or the free of what it drops). Callers pass the
-/// value they return; an exit whose `ret` drops `t` fails this precondition whatever the margin under the fn's bound.
-pub proof fn lemma_paid(w: nat, t: nat, ret: nat)
-    requires
-        w + t <= ret,
-{
 }
 
 /// `parse_settings`' step on the views: the pair `(id, v)` read at `off` joins the `np` pairs before it.
@@ -1444,140 +1351,6 @@ proof fn lemma_pset_step(payload: Seq<u8>, off: int, n1: int, n2: int, id: u64, 
             assert(pre.add(seq![(id, v)].add(rest)) =~= pre.push((id, v)).add(rest));
         },
         None => {},
-    }
-}
-
-fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
-    ensures
-        match r.0 {
-            Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
-            Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
-        },
-        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
-        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
-            ctrl_payload_next(all, seen, FRAME_SETTINGS, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
-        r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
-        payload@.len() <= crate::limits::MAX_SETTINGS_FRAME ==> r.1@ <= 275 * payload@.len() + 25,
-        r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
-{
-    proof {
-        if payload@.len() <= crate::limits::MAX_SETTINGS_FRAME {
-            lemma_settings_cost(payload@.len() as nat);
-        }
-    }
-    let ghost d = payload@.len() as nat;
-    // a pair takes at least two bytes
-    // An exact buffer filled in place and cut to its prefix (a `(u64, u64)` cannot be its own CapVec slot: Verus's
-    // trait checker rejects a tuple as `Elem::S`). Its allocation and its `d / 2` writes.
-    let mut pairs: Vec<(u64, u64)> = vec![(0u64, 0u64); payload.len() / 2];
-    let mut np: usize = 0;
-    let ghost mut work: nat = 1 + d / 2;
-    let mut off: usize = 0;
-    proof {
-        assert(payload@.skip(0) =~= payload@);
-        if let Some(r) = rfc_settings_pairs(payload@) {
-            assert(pairs@.take(np as int).add(r) =~= r);
-        }
-    }
-    while off < payload.len()
-        invariant
-            d == payload@.len(),
-            off <= payload@.len(),
-            rfc_settings_pairs(payload@) == (match rfc_settings_pairs(payload@.skip(off as int)) {
-                Some(rest) => Some(pairs@.take(np as int).add(rest)),
-                None => None,
-            }),
-            np <= pairs@.len(),
-            pairs@.len() == payload@.len() / 2,
-            2 * np <= off,
-            work <= 1 + d / 2 + 9 * off,
-        decreases payload@.len() - off,
-    {
-        let ghost w_it: nat = work;
-        let tail = slice_subrange(payload, off, payload.len());
-        // Each callee's cost is charged where it returns, before the exit after it (sc-budget-unticked).
-        let (p1, Ghost(c1)) = parse_varint_w(tail);
-        proof {
-            work = work + c1;
-        }
-        let (n1, id) = match p1 {
-            Some(x) => x,
-            None => {
-                // the exit's own charge: the free of `pairs`
-                let ghost ret: nat = work + c_pfree();
-                proof {
-                    lemma_paid(work, c_pfree(), ret);
-                    lemma_pset_cost(d, np as nat, ret);
-                }
-                proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
-                    crate::frame::lemma_paid(w_it, c1, work);
-                }
-                proof {
-                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
-                }
-                return (Err(H3_FRAME_ERROR), Ghost(ret));
-            },
-        };
-        let tail2 = slice_subrange(tail, n1, tail.len());
-        proof {
-            lemma_decode_len_bounds(payload@.skip(off as int));
-        }
-        let (p2, Ghost(c2)) = parse_varint_w(tail2);
-        proof {
-            work = work + c2;
-        }
-        let (n2, v) = match p2 {
-            Some(x) => x,
-            None => {
-                let ghost ret: nat = work + c_pfree();
-                proof {
-                    lemma_paid(work, c_pfree(), ret);
-                    lemma_pset_cost(d, np as nat, ret);
-                }
-                proof {
-                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
-                    crate::frame::lemma_paid(w_it, c1 + c2, work);
-                }
-                proof {
-                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
-                }
-                return (Err(H3_FRAME_ERROR), Ghost(ret));
-            },
-        };
-        proof {
-            assert(tail2@ =~= payload@.skip(off as int).skip(n1 as int));
-            lemma_pset_step(payload@, off as int, n1 as int, n2 as int, id, v, pairs@.take(np as int));
-        }
-        let ghost old_pairs = pairs@.take(np as int);
-        pairs.set(np, (id, v));
-        np = np + 1;
-        assert(pairs@.take(np as int) =~= old_pairs.push((id, v)));
-        off = off + n1 + n2;
-        proof {
-            work = work + 1;
-        }
-    }
-    proof {
-        assert(payload@.skip(off as int) =~= Seq::<u8>::empty());
-        assert(pairs@.take(np as int).add(Seq::empty()) =~= pairs@.take(np as int));
-    }
-    let ghost pre = pairs@.take(np as int);
-    pairs.truncate(np);
-    assert(pairs@ =~= pre);
-    let (sorted, Ghost(cs)) = sort_ids_w(pairs.as_slice());
-    let (ok, Ghost(co)) = settings_ok(&pairs, sorted.as_slice());
-    // the free of `sorted`, and of `pairs` on the error
-    proof {
-        lemma_pset_cost(d, pairs@.len(), work + cs + co + 2);
-    }
-    if ok {
-        (Ok(Frame::Settings(pairs)), Ghost(work + cs + co + 1))
-    } else {
-        proof {
-            crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
-        }
-        (Err(H3_SETTINGS_ERROR), Ghost(work + cs + co + 2))
     }
 }
 
@@ -1918,7 +1691,7 @@ fn merge_pass_b(src: &[u64], w: usize, dst: &mut CapVec<u64>, Tracked(bud): Trac
 }
 
 
-/// `lemma_sort_cost` for `merge_pass_b`'s `3n` per pass: the copy, the fill of the second buffer, its free and
+/// `sort_ids_w`'s bound from its accounting (`merge_pass_b`'s `3n` per pass): the copy, the fill of the second buffer, its free and
 /// `passes <= clog2(n)` passes of 3n stay within the sort's bound.
 proof fn lemma_sort_cost_b(n: nat, passes: nat, work: nat)
     requires

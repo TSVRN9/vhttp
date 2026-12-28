@@ -957,55 +957,6 @@ impl Section {
         }
     }
 
-    /// The bytes of line `i`'s value from `at` on, as far as they are contiguous: a non-empty slice, O(1).
-    pub fn value_piece(&self, i: usize, at: usize) -> (r: &[u8])
-        requires
-            self.wf(),
-            i < self@.len(),
-            at < self@[i as int].1.len(),
-        ensures
-            1 <= r@.len(),
-            at + r@.len() <= self@[i as int].1.len(),
-            r@ == self@[i as int].1.subrange(at as int, at + r@.len()),
-    {
-        hide(Section::wf);
-        hide(recs_view);
-        proof {
-            self.lemma_value(i as int);
-        }
-        let rec = self.recs.get(i);
-        if rec.kind == 2 {
-            let v = static_entry(rec.sidx as u64).unwrap().1;
-            let r = vstd::slice::slice_subrange(v, at, v.len());
-            proof {
-                assert(r@ =~= self@[i as int].1.subrange(at as int, at + r@.len()));
-            }
-            r
-        } else {
-            let s = rec.at as usize + rec.nlen as usize;
-            let r = self.arena.piece(s + at, s + rec.vlen as usize);
-            proof {
-                let v = self.arena@.subrange(s as int, s + rec.vlen);
-                assert(r@ =~= v.subrange(at as int, at + r@.len()));
-            }
-            r
-        }
-    }
-
-    /// Line `i`'s value over the arena, and its record's bounds (`value_piece`).
-    proof fn lemma_value(&self, i: int)
-        requires
-            self.wf(),
-            0 <= i < self@.len(),
-        ensures
-            self.arena.wf(),
-            self.recs.wf(),
-            self@.len() == self.recs@.len(),
-            rec_ok(self.arena@.len(), self.recs@[i]),
-            self@[i].1 == rec_value(self.arena@, self.recs@[i]),
-    {
-    }
-
     /// The first `content-length`'s value when it is valid (`rfc_content_length`), O(1).
     pub fn content_length(&self) -> (r: Option<u64>)
         requires

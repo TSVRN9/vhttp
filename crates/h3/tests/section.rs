@@ -17,7 +17,7 @@ fn bytes_of(s: &Section, i: usize, name: bool) -> Vec<u8> {
     let n = if name { s.name_len(i) } else { s.value_len(i) };
     let mut out = Vec::new();
     while out.len() < n {
-        let p = if name { s.name_piece(i, out.len()) } else { s.value_piece(i, out.len()) };
+        let p = if name { s.name_piece(i, out.len()) } else { &[s.value_byte(i, out.len())] };
         out.extend_from_slice(p);
     }
     out
@@ -87,4 +87,9 @@ fn decoder_agrees_with_whole_buffer_decode() {
             check(&p, k);
         }
     }
+}
+
+/// The budgeted `decode_field_section_bounded`, with a fresh budget.
+fn decode_field_section_bounded(b: &[u8], budget: u64) -> (Result<Vec<h3::qpack::field_section::FieldLine>, h3::qpack::field_section::BoundedError>, ()) {
+    (h3::qpack::field_section::decode_field_section_bounded_b(b, budget, vstd::prelude::Tracked::assume_new()), ())
 }

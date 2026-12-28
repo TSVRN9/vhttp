@@ -1,5 +1,5 @@
 use h3::codes::QPACK_DECOMPRESSION_FAILED;
-use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
+use h3::qpack::field_section::{encode_field_section, FieldLine};
 
 type Pairs = Vec<(Vec<u8>, Vec<u8>)>;
 
@@ -123,4 +123,13 @@ fn negative_vectors() {
 fn n_bit_ignored() {
     // 0x71: literal with name reference, N=1, T=1, index 1 (:path); value "/".
     assert_eq!(dec("0000 71 01 2f"), Ok(vec![pair(":path", "/")]));
+}
+
+/// The budgeted `decode_field_section`, with a fresh budget.
+fn decode_field_section(b: &[u8]) -> (Result<Vec<h3::qpack::field_section::FieldLine>, u64>, ()) {
+    let r = h3::qpack::field_section::decode_field_section_bounded_b(b, u64::MAX, vstd::prelude::Tracked::assume_new());
+    (r.map_err(|e| match e {
+        h3::qpack::field_section::BoundedError::Qpack(c) => c,
+        h3::qpack::field_section::BoundedError::OverBudget => panic!("no budget to exceed"),
+    }), ())
 }

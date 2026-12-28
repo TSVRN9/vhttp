@@ -127,3 +127,8 @@ fn roundtrip_send_frames() {
     serialize_frame_header(0x1234, 70000, &mut out);
     assert_eq!(parse_frame_header(&out).0, hdr(0x1234, 70000, out.len()));
 }
+
+/// The budgeted `parse_frame_payload`, with a fresh budget.
+fn parse_frame_payload(ty: u64, p: &[u8]) -> (Result<h3::frame::Frame, u64>, ()) {
+    (h3::frame::parse_frame_payload_b(ty, p, vstd::prelude::Tracked::assume_new()), ())
+}
