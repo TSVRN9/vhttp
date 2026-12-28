@@ -196,6 +196,35 @@ pub open spec fn streams_said(o: Option<Streams>, c: Option<Streams>, fs: Seq<Sp
     }
 }
 
+/// Our connection IDs that began to count as sent are in frames built since.
+pub(super) proof fn lemma_dues_ids(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
+    requires
+        w1.p == w0.p,
+        w1.st == w0.st,
+        extends(f0, f1),
+        no_tx_from(f1, f0.len() as int),
+        forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(w1.l, s) ==> crate::api_spec::conn_marks::id_out(w0.l, s)
+            || framed(f1, Claim::Is(RecFrame::NewConnectionId { seq: s })),
+    ensures
+        dues_out(w0, f0, w1, f1),
+{
+    let m = Dues { l: w1.l, ..w0 };
+    lemma_dues_more(w0, f0, w0, f0);
+    assert forall|q: Claim| #[trigger] w1.out(q) implies w0.out(q) || framed(f1, q) by {
+        if let Claim::Is(RecFrame::NewConnectionId { seq }) = q {
+            assert(crate::api_spec::conn_marks::id_out(w1.l, seq));
+        }
+    }
+    assert forall|q: Claim| tx_id(q) is Some && #[trigger] framed(f1, q) implies framed(f0, q) || st_all(w1.st, q) by {
+        let i = choose|i: int| 0 <= i < f1.len() && says(#[trigger] f1[i], q);
+        let g = desc_spec(f1[i])->0;
+        assert(seq![g].len() == 1 && seq![g][0] == g);
+        assert(f1[i] is Stream || f1[i] is ResetStream);
+        assert(says(f0[i], q));
+    }
+    lemma_dues_grew(w0, f0, w1, f1);
+}
+
 /// The streams' frames joined those built.
 pub(super) proof fn lemma_dues_said(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
     requires

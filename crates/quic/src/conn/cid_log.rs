@@ -888,6 +888,7 @@ impl Connection {
             c1.local_cids.sent_spec() == c0.local_cids.sent_spec(),
             crate::cid::ids_stay(c0.local_cids, c1.local_cids),
             peer_ids_held(c0.peer_cids, c1.peer_cids),
+            crate::api_spec::conn_marks::local_marks(c0.local_cids, c1.local_cids),
         ensures
             conn_ids_kept(c0.view_spec(), c1.view_spec()),
     {

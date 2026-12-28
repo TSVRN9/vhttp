@@ -2,6 +2,10 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_held::Claim;
+#[cfg(verus_keep_ghost)]
+use crate::rec_frames::desc_spec;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::{ack_list, frame_push, lemma_sized, m_frames, measure, place, scratch, sized};
 
 verus! {
@@ -550,7 +554,13 @@ impl Connection {
                 assert(no_tx_from(v2, v0.len() as int)) by {
                     assert(plain_frames(v2));
                 }
-                lemma_dues_more(s0.dues(), v0, s2.dues(), v2);
+                assert(no_tx_from(v1, v0.len() as int)) by {
+                    assert forall|i: int| v0.len() <= i < v1.len() implies !((#[trigger] v1[i]) is Stream) && !(v1[i] is ResetStream) by {
+                        assert(v2[i] == v1[i]);
+                    }
+                }
+                lemma_dues_more(s0.dues(), v0, s1.dues(), v1);
+                lemma_dues_trans(s0.dues(), v0, s1.dues(), v1, s2.dues(), v2);
                 lemma_dues_trans(s0.dues(), v0, s2.dues(), v2, self.dues(), frames_view(fs@));
             }
             assert(n0 < crate::sent::MAX_REC_FRAMES && *old(left) >= crate::streams::POLL_MIN && fs@.len() == n0 ==> crate::cid::cids_clear(
@@ -708,6 +718,8 @@ impl Connection {
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
             ids_out(old(self).local_cids.sent_spec(), frames_view(old(fs)@), final(self).local_cids.sent_spec(), frames_view(final(fs)@)),
+            // §13.3: an ID of ours begins to count as sent only in a frame built here.
+            dues_out(old(self).dues(), frames_view(old(fs)@), final(self).dues(), frames_view(final(fs)@)),
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
             // One fits a slot and `POLL_MIN` bytes of room.
@@ -749,6 +761,11 @@ impl Connection {
                 self.local_cids.pending_spec().len() + fs@.len() == total,
                 self.peer_cids == s0.peer_cids,
                 ids_out(s0.local_cids.sent_spec(), sf0, self.local_cids.sent_spec(), frames_view(fs@)),
+                forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(self.local_cids, s) ==> crate::api_spec::conn_marks::id_out(s0.local_cids, s)
+                    || framed(frames_view(fs@), Claim::Is(RecFrame::NewConnectionId { seq: s })),
+                extends(sf0, frames_view(fs@)),
+                no_tx_from(frames_view(fs@), sf0.len() as int),
+                sf0 == frames_view(old(fs)@),
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
                 total - old(fs)@.len() < (ISSUE_CAP_LIFETIME as nat + 1),
@@ -792,13 +809,44 @@ impl Connection {
             let ghost c = *self;
             self.local_cids.commit_pending();
             proof {
+                let v = frames_view(fs@);
+                let p0 = c.local_cids.pending_spec();
+                let s1 = g->NewConnectionId_seq;
+                assert(v[v.len() - 1] == g);
+                assert(framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s1 }))) by {
+                    let d = desc_spec(g)->0;
+                    assert(seq![d].len() == 1 && seq![d][0] == d);
+                    assert(says(v[v.len() - 1], Claim::Is(RecFrame::NewConnectionId { seq: s1 })));
+                }
+                assert forall|q: Claim| #[trigger] framed(sf1, q) implies framed(v, q) by {
+                    let i = choose|i: int| 0 <= i < sf1.len() && says(#[trigger] sf1[i], q);
+                    assert(v[i] == sf1[i]);
+                }
+                assert forall|s: u64| #[trigger] crate::api_spec::conn_marks::id_out(self.local_cids, s) implies
+                    crate::api_spec::conn_marks::id_out(s0.local_cids, s) || framed(v, Claim::Is(RecFrame::NewConnectionId { seq: s })) by {
+                    if s != s1 {
+                        if p0.contains(s) {
+                            let j = choose|j: int| 0 <= j < p0.len() && p0[j] == s;
+                            assert(self.local_cids.pending_spec()[j - 1] == s);
+                        }
+                        assert(crate::api_spec::conn_marks::id_out(c.local_cids, s));
+                    }
+                }
                 lemma_new_cid_out(s0.local_cids.sent_spec(), sf0, c.local_cids.sent_spec(), sf1, g, frames_view(fs@));
+                assert(no_tx_from(v, sf0.len() as int)) by {
+                    assert forall|i: int| sf0.len() <= i < v.len() implies !((#[trigger] v[i]) is Stream) && !(v[i] is ResetStream) by {
+                        if i < sf1.len() {
+                            assert(v[i] == sf1[i]);
+                        }
+                    }
+                }
                 assert(self.wf_cidq()) by {
                     reveal(parts::wf_cidq);
                     assert(c.wf_cidq());
                 }
             }
         }
+        proof { lemma_dues_ids(s0.dues(), sf0, self.dues(), frames_view(fs@)); }
     }
 
     /// Each RETIRE_CONNECTION_ID that fits, stopping at the first that does not.
