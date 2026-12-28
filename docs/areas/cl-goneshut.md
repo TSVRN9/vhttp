@@ -8,6 +8,10 @@ Branch `phase-cl-goneshut`, on `phase-cl-gone`.
 |---|---|---|
 | 1 | of a connection to one address that a server asked to stop closed (`CONNECTION_CLOSE`, application, `H3_NO_ERROR`) after a packet that did not end it, its client having proved its address: it is kept three PTOs from a time no later than the close (RFC 9000 §10.2, RFC 9114 §5.2) | `gone_stop::lemma_gone_stop`, from `closed_h3::lemma_shut_part` |
 | 2 | of a connection to one address whose handshake TLS failed, also in its first datagram, with no ACK, PATH_RESPONSE or retiring NEW_CONNECTION_ID before it, the client's `max_ack_delay` (as TLS had read it) at most 25 ms, no token, nobody asked and no packet number space used up: it is kept three PTOs (RFC 9000 §10.2) | `gone_tls::lemma_gone_tls`; `quictls::qsg::born_rtt::lemma_born_rtt`, `lemma_end_rtt` |
+| 3 | of a connection to one address whose close for a `may_close` packet the amplification limit held back (first packet of its datagram, the last an open connection did, nothing sent and nothing heard after, the address never proved, `ended_for >= kept_for`): it is kept three PTOs (RFC 9000 §10.2, §8.1) | `gone_held::lemma_gone_held`, `amps`, `amps_named` |
+
+The server changed for item 3: it validates the path on a Handshake packet it opens also when that packet closes the connection (RFC 9000 §8.1;
+`docs/rca/2026-12-28-close-held-on-the-closing-handshake-packet.md`, test `quic/tests/closing_packet.rs`).
 
 No datagram closes with `H3_NO_ERROR`: HTTP/3's bytes never ask for it (`h3::api_spec::h3_codes`: `own_code` and `lemma_uni_code` now say so), so the unit
 that ended the connection was the stopping server's `Part`, which takes no packet. So the packet was there before that unit, and `lemma_kept_else`
@@ -28,6 +32,16 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
   statement's `kept_for` has it. Keeping such a connection longer is lawful (RFC 9000 §10.2 says "at least"), so a change of the server can close this.
 - A token came, the server was asked, or a space's packet numbers were used up.
 
+## Left of a close to an unproved client (still excused)
+
+- The client sent another datagram after that one, or the held close went out later.
+- A probe or any datagram was sent after the packet.
+- A close that did go out to an unproved client (`closed_by_server` asks `!unproved`).
+- A held close for a shutdown, not for a `may_close` reason.
+- `ended_for` shorter than `kept_for`.
+
+Seen, not looked into: a Handshake CRYPTO frame at offset 2^40 left the connection open; RFC 9000 §7.5 may ask for `CRYPTO_BUFFER_EXCEEDED`.
+
 ## Checked (item 1)
 
 At 660335fd8: the four shell modules, `shell/act_ok`, `h3/api_spec::{h3_codes,h3_refused,h3_unsaid}`, `quic/h3s_why`, `cargo test --workspace`, the cheap gates.
@@ -37,3 +51,10 @@ At 660335fd8: the four shell modules, `shell/act_ok`, `h3/api_spec::{h3_codes,h3
 
 At the merge with `cl-goneshut-tls`: `shell/{gone_tls,gone_stop,gone_idle,act_ok}`, `cargo test --workspace`, the cheap gates. The changed `quictls`
 modules and their shell users were checked before the merge. Not run: seeds, ct-check, a whole crate.
+
+## Checked (item 3)
+
+At 95777747e: `quick.sh` on `shell/{gone_stop,gone_idle,gone_held,act_ok,blind,gone_told,amps,amps_low,amps_named,theorem,reaches,compose,drain_told}`
+and `quic/conn::{rx_gone,rx_ev}`, `cargo test --workspace`, the cheap gates but `proof-callers`. It is red on `lemma_born_rtt`,
+`lemma_born_kept_view` and `lemma_born_pto`, as at `phase-cl-gone` 23396c974 (`cl-gone2`'s; its 9cf267474 reports them removed or used).
+Not run: seeds of the whole crates (`gone_stop`: seeds 0-4 by dev.sh before its last split, 0, 1, 3 after), ct-check.
