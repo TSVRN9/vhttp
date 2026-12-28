@@ -79,14 +79,14 @@ pub struct Else {
     pub drains: bool,
 }
 
-/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more, its path failed (`x.timed`), or the client
-/// said that it has no state left (§10.3.1: the draining period is then counted anew, but not of one that drains, `x.drains`).
+/// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more or its path failed (`x.timed`). A reset token of
+/// the client's does not cut the period (§10.3.1; `quic::lifecycle::shut_went`).
 pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -> bool {
     let ph = c.v_phase_spec();
     &&& !(ph is Open)
     &&& x.drains ==> !(ph is Closing)
-    &&& ph is Closing || ph is Draining && (x.drains || !token_end(h, c)) ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
-    &&& ph is Closed ==> d <= now || token_end(h, c) && !x.drains || spent_all(c.out_log) || x.timed || now == u64::MAX
+    &&& ph is Closing || ph is Draining ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
+    &&& ph is Closed ==> d <= now || spent_all(c.out_log) || x.timed || now == u64::MAX
 }
 
 /// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
