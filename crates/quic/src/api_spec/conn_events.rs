@@ -40,4 +40,29 @@ pub proof fn lemma_events_on_datagram(
     lemma_events_load_cat(event_views(old.streams.events), ev_pushed(old.streams.events, new.streams.events));
 }
 
+/// A further pass pushes no more than its packets carry.
+pub proof fn lemma_events_on_pass(
+    old: SpecConn,
+    new: SpecConn,
+    path: PathId,
+    datagram_len: usize,
+    packets: Seq<SpecPlain>,
+    error: Option<(u64, SpecPlain)>,
+    now: u64,
+    rand: Seq<u8>,
+    first: bool,
+)
+    requires
+        conn_step_pass(old, new, path, datagram_len, packets, error, now, rand, first),
+    ensures
+        h3s_events_load(event_views(new.v_events_spec())) == h3s_events_load(event_views(old.v_events_spec()))
+            + h3s_events_load(ev_pushed(old.streams.events, new.streams.events)),
+        h3s_events_load(event_views(new.v_events_spec())) <= h3s_events_load(event_views(old.v_events_spec()))
+            + plains_load(packets),
+{
+    lemma_unfold_v_events_spec(old);
+    lemma_unfold_v_events_spec(new);
+    lemma_events_load_cat(event_views(old.streams.events), ev_pushed(old.streams.events, new.streams.events));
+}
+
 } // verus!

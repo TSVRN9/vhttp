@@ -46,6 +46,11 @@ pub open spec fn all_from(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
     }
 }
 
+/// No packet of `all` opened whole: each is a header in error.
+pub open spec fn all_bad(all: Seq<(SpecPlain, bool)>) -> bool {
+    forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i]).1
+}
+
 /// The passes from `off` on would run past the integrity limit with something left to open (RFC 9001 §6.6).
 pub open spec fn all_over(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> bool
     decreases w.d.len() - off,
@@ -103,11 +108,11 @@ pub proof fn lemma_pipe_told(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn,
         conn_inv(m),
         passes(w, m, rx.end, kp, f, c1, kp1, f1),
         c0.v_phase_spec() is Open,
-        conn_inv(c0),
+        rec_tied(c0),
+        recs_plain(c0),
         walk_ok(w.d, w.keys, kp0, w.largest, rx.packets, rx.error),
         first_ok(w.d, rx),
         rx.end < w.d.len() ==> rx.end > 0,
-        w.d.len() <= usize::MAX,
         w.keys.len() == 3,
         w.largest.len() == 3,
     ensures
@@ -171,7 +176,8 @@ proof fn lemma_pipe_first(w: PassCx, c0: SpecConn, m: SpecConn, rx: SpecRx) -> (
     requires
         conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand),
         c0.v_phase_spec() is Open,
-        conn_inv(c0),
+        rec_tied(c0),
+        recs_plain(c0),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets[i]),
     ensures
         r.0 == match rx.error {
@@ -188,7 +194,6 @@ proof fn lemma_pipe_first(w: PassCx, c0: SpecConn, m: SpecConn, rx: SpecRx) -> (
 {
     let (path, len, ps, e) = (w.path, w.d.len() as usize, rx.packets, rx.error);
     let t = rx_time(c0, w.now);
-    assert(rec_tied(c0) && recs_plain(c0));
     assert forall|i: int| 0 <= i < ps.len() implies crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind) by {
         assert(plain_wf(ps[i]));
     }

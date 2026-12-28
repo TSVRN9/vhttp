@@ -89,4 +89,13 @@ pub proof fn lemma_open_datagram_kp_kinds(d: Seq<u8>, keys: Seq<Option<SpecKeyPa
     }
 }
 
+/// A further pass's packet is of a space whose key is held.
+pub proof fn lemma_next_kinds(w: crate::api_spec::passes::PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+    ensures
+        kinds_keyed(crate::api_spec::passes::open_next_kp(w, off, kp, f).0, w.keys),
+{
+    hide(rfc_unprotect_kp);
+    lemma_unprotect_kp_kind(w.d.skip(off as int), w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+}
+
 } // verus!
