@@ -917,6 +917,11 @@ proof fn lemma_rx_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_rx_told(h, run[k], led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
 }
 
+/// `x`, for a connection that drains since it was open.
+pub open spec fn drained(x: Else) -> Else {
+    Else { drains: true, ..x }
+}
+
 /// At the view after that unit.
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c: ConnId)
@@ -933,6 +938,8 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[m + 1].hist, run[m + 1].last_now,
+            drained(since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None)), run[m + 1].slots[c].q.h3s.conn),
 {
     let (a, b) = (run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn);
     assert(run[m + 1].last_now == run[m].last_now);
@@ -940,6 +947,28 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
     reveal(state_told);
     reveal(ended_in);
     assert(a.now <= run[m].last_now);
+}
+
+proof fn lemma_drained_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, t: Option<int>, n: Option<nat>)
+    requires
+        0 <= i < units.len(),
+        unit_ok(run[i], units[i], run[i + 1]) && unit_turn(run[i], units[i]),
+        run[i].hist.is_prefix_of(run[i + 1].hist),
+        run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
+        state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn),
+    ensures
+        state_told(run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
+{
+    let y = drained(since_to(run, units, i, c, t, n));
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
+    let x = drained(since_to(run, units, i + 1, c, t, n));
+    assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
+        lemma_state_unit(run[i], units[i], run[i + 1], c, y);
+    }
+    assert((z.held ==> x.held) && (z.timed ==> x.timed) && x.till == z.till && x.mute == z.mute && x.drains == z.drains) by {
+        lemma_since_next(run, units, i, c);
+    }
+    lemma_more_else(run[i + 1].hist, run[i + 1].last_now, z, x, run[i + 1].slots[c].q.h3s.conn);
 }
 
 /// One unit on.
@@ -953,9 +982,14 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, t, n), run[i].slots[c].q.h3s.conn),
     ensures
         state_told(run[i + 1].hist, run[i + 1].last_now, since_to(run, units, i + 1, c, t, n), run[i + 1].slots[c].q.h3s.conn),
+        state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn) ==> state_told(
+            run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
 {
+    if state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn) {
+        lemma_drained_step(run, units, i, c, t, n);
+    }
     let y = since_to(run, units, i, c, t, n);
-    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute };
+    let z = Else { held: y.held || holds_back(run[i], units[i], c), timed: y.timed || times_out(run[i], units[i], run[i + 1], c), till: y.till, mute: y.mute, drains: y.drains };
     let x = since_to(run, units, i + 1, c, t, n);
     assert(state_told(run[i + 1].hist, run[i + 1].last_now, z, run[i + 1].slots[c].q.h3s.conn)) by {
         lemma_state_unit(run[i], units[i], run[i + 1], c, y);
@@ -973,6 +1007,7 @@ proof fn lemma_more_else(h: Seq<Ev>, now: u64, z: Else, x: Else, c: SpecConn)
         z.timed ==> x.timed,
         x.till == z.till,
         x.mute == z.mute,
+        x.drains == z.drains,
     ensures
         state_told(h, now, x, c),
 {
@@ -990,6 +1025,8 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         state_told(run[m].hist, run[m].last_now, since_to(run, units, m, c, t, n), run[m].slots[c].q.h3s.conn),
     ensures
         state_told(run[k].hist, run[k].last_now, since_to(run, units, k, c, t, n), run[k].slots[c].q.h3s.conn),
+        state_told(run[m].hist, run[m].last_now, drained(since_to(run, units, m, c, t, n)), run[m].slots[c].q.h3s.conn) ==> state_told(
+            run[k].hist, run[k].last_now, drained(since_to(run, units, k, c, t, n)), run[k].slots[c].q.h3s.conn),
     decreases k - m,
 {
     if m < k {
@@ -1104,6 +1141,8 @@ pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         last_word(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts, v, led_of(run, units, m).0.ls[led_of(run, units, i).0.who[c]].acts.len()),
     ensures
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
+            drained(since_to(run, units, i, c, Some(end_of(run, m, c)), None)), run[i].slots[c].q.h3s.conn),
 {
     lemma_ender(h, cfg, run, units, m, i, c, v);
     lemma_over(h, cfg, run, units, m, c);
