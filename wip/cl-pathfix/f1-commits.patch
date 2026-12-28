@@ -1,7 +1,7 @@
 From c6fd5c6f0e628afed3bb01b27dd7b9fe1bd5c19a Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 04:56:39 +0000
-Subject: [PATCH 1/4] quic: tests of a split of two paths (RFC 9000 9.3.2,
+Subject: [PATCH 1/8] quic: tests of a split of two paths (RFC 9000 9.3.2,
  9.5); four fail: the validated path loses the ID and the connection ends
 
 ---
@@ -232,7 +232,7 @@ index 000000000..fb4cff518
 From c6a47e53142ee0f3b26c0a01ada75f1c486186b0 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:23:17 +0000
-Subject: [PATCH 2/4] quic: the path to revert to gets a new connection ID
+Subject: [PATCH 2/8] quic: the path to revert to gets a new connection ID
  first (RFC 9000 9.3.2, row cl-pathfix-retired)
 
 While the active path is not usable, serve_fallback and feed_fallback give the last validated path an ID before any other.
@@ -1495,7 +1495,7 @@ index 76cf1b483..c22b7729d 100644
 From 8a43c43983868632afec627f0b8d81b93845eef2 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:24:24 +0000
-Subject: [PATCH 3/4] WIP quic: on a split the validated path keeps the shared
+Subject: [PATCH 3/8] WIP quic: on a split the validated path keeps the shared
  connection ID (not verified yet)
 
 The exec change passes its tests. Left: the proofs of split_pair, repair_pairs, note_peer_used, stay_on and lost_gone;
@@ -2189,7 +2189,7 @@ index b39bcf9ec..cf9ef6156 100644
 From a6388871ec494d6245b799ac686fbf6e124e0e06 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:29:18 +0000
-Subject: [PATCH 4/4] WIP quic: the split, proved in conn::cids and conn::hist
+Subject: [PATCH 4/8] WIP quic: the split, proved in conn::cids and conn::hist
  on seed 0
 
 Left: the other modules and seeds; no_fallback and path_followed (SpecPath::lost), quictls and shell users, RCA, row
@@ -2371,6 +2371,791 @@ index 8244613cc..c7b8977c1 100644
          assert(ps.ever(q));
      }
  }
+-- 
+2.43.0
+
+
+From 12e4f3930965551d7c19a003af8e1355c87f976c Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:34:29 +0000
+Subject: [PATCH 5/8] WIP quic: the split: note_peer_used in two, conn::rx
+ proved on seed 0
+
+Left: tx_build, tx_commit, timers and the other seeds; no_fallback and path_followed (SpecPath::lost), quictls and shell
+users, RCA, row cl-pathfix-split-inactive.
+---
+ crates/quic/src/conn/cids.rs | 44 +++++++++++++++++++++++++++++++-----
+ crates/quic/src/conn/rx.rs   |  4 ++--
+ 2 files changed, 40 insertions(+), 8 deletions(-)
+
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 9f5969b50..6c98df4bb 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -1300,6 +1300,43 @@ impl Connection {
+             // QC6-LIFT (CONN-ACK).
+             Connection::rx_quiet(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
++    {
++        let ghost s0 = *self;
++        let a = self.note_used(path, dcid, newest, Tracked(bud));
++        let ghost s2 = *self;
++        self.stay_on(a, Tracked(bud));
++        proof {
++            Connection::lemma_rx_quiet_trans(s0, s2, *self);
++            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s2.paths, self.paths);
++        }
++    }
++
++    /// `note_peer_used` up to the pairs repaired: the path that was active before.
++    #[verifier::spinoff_prover]
++    fn note_used(&mut self, path: PathId, dcid: &[u8], newest: bool, Tracked(bud): Tracked<&mut Budget>) -> (a: PathId)
++        requires
++            old(bud).n() >= c_path_walk(),
++            old(self).wf(),
++            old(self).paths.has(path),
++            dcid@.len() <= MAX_CID_LEN,
++        ensures
++            final(bud).asked() <= old(bud).asked() + m_cid(),
++            old(bud).n() - final(bud).n() <= c_path_walk(),
++            // C8: no close here (docs/design/rfcq-verus.md).
++            final(self).lc == old(self).lc,
++            Connection::n9_kept(*old(self), *final(self)),
++            final(self).amp_grew(*old(self)),
++            final(self).wf(),
++            final(self).frames_kept(*old(self)),
++            final(self).paths.path(path).peer_used == Some(dcid@),
++            Connection::rs_kept(*old(self), *final(self)),
++            final(self).streams == old(self).streams,
++            final(self).events == old(self).events,
++            // QC6-LIFT (CONN-ACK).
++            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::crx_kept(*old(self), *final(self)),
++            final(self).paths.has(a),
++            a != final(self).paths.active_spec() ==> final(self).paths.path(a).dcid is None && usable(final(self).paths.path(final(self).paths.active_spec())),
+     {
+         proof { reveal(parts::wf_parts); }
+         let ghost s0 = *self;
+@@ -1353,12 +1390,7 @@ impl Connection {
+             Connection::lemma_rx_quiet_trans(s0, s1, *self);
+             assert(self.paths.has(a) == s1.paths.has(a));
+         }
+-        let ghost s2 = *self;
+-        self.stay_on(a, Tracked(bud));
+-        proof {
+-            Connection::lemma_rx_quiet_trans(s0, s2, *self);
+-            crate::api_spec::path_heard::lemma_tr_trans(s0.paths, s2.paths, self.paths);
+-        }
++        a
+     }
+ 
+     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index 1d6377b00..7e8e98296 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -3294,7 +3294,7 @@ impl Connection {
+             dcid@.len() <= MAX_CID_LEN,
+             old(bud).n() >= c_record(k),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 3 * crate::ask::m_cid() + crate::conn::m_pns(),
++            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + crate::conn::m_pns(),
+             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
+             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
+                 old(self).recv(j).received_pns().insert(pn)
+@@ -3469,7 +3469,7 @@ impl Connection {
+             dcid@.len() <= MAX_CID_LEN,
+             old(bud).n() >= c_record(k),
+         ensures
+-            final(bud).asked() <= old(bud).asked() + 7 * crate::ask::m_cid() + crate::conn::m_pns(),
++            final(bud).asked() <= old(bud).asked() + 8 * crate::ask::m_cid() + crate::conn::m_pns(),
+             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
+             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
+                 old(self).recv(j).received_pns().insert(pn)
+-- 
+2.43.0
+
+
+From bdb65a221dbd4033ff75b6bf9c588fda227a21aa Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:36:39 +0000
+Subject: [PATCH 6/8] WIP quic: no_fallback refuses a close for an ID taken
+ from the path to revert to (stripped, SpecPath::lost)
+
+Verified on seed 0: conn::{timers,rx_frames,tx_build,tx_commit,accept,rx_paths,rx,cids,hist}, api_spec::p10a.
+Left: path_followed the same way (quic, quictls, shell users), other seeds, RCA of the split, row cl-pathfix-split-inactive.
+---
+ crates/quic/src/api_spec/conn_step.rs         |  2 +-
+ crates/quic/src/api_spec/conn_vocab.rs        |  4 +-
+ crates/quic/src/api_spec/conn_vocab/unfold.rs |  2 +-
+ crates/quic/src/api_spec/p10a.rs              | 37 ++++++++++++++-----
+ crates/quic/src/conn/cids.rs                  |  7 ++--
+ crates/quic/src/conn/timers.rs                |  6 +--
+ crates/quictls/src/closing.rs                 |  2 +-
+ 7 files changed, 39 insertions(+), 21 deletions(-)
+
+diff --git a/crates/quic/src/api_spec/conn_step.rs b/crates/quic/src/api_spec/conn_step.rs
+index 9cbf031b2..de0ef3399 100644
+--- a/crates/quic/src/api_spec/conn_step.rs
++++ b/crates/quic/src/api_spec/conn_step.rs
+@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
+ use crate::conn::*;
+ #[allow(unused_imports)]
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
++use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_note, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_fed, c_rw_path, c_rw_stale, c_serve, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+ #[allow(unused_imports)]
+ use crate::mem::exact_copy;
+ #[allow(unused_imports)]
+diff --git a/crates/quic/src/api_spec/conn_vocab.rs b/crates/quic/src/api_spec/conn_vocab.rs
+index ec4322abf..265308182 100644
+--- a/crates/quic/src/api_spec/conn_vocab.rs
++++ b/crates/quic/src/api_spec/conn_vocab.rs
+@@ -7,7 +7,7 @@ use super::conn_view::*;
+ use crate::conn::*;
+ #[allow(unused_imports)]
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+-use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
++use crate::conn::{ack_tells, acked_done, acked_largest, acked_ret, acks_left, acks_told, answered_in, c_assign, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_home, c_issue_cids, c_new_cid, c_note, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_fed, c_rw_path, c_rw_stale, c_serve, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_chunks, crypto_frame_is, ctx_due, data_views, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_drawn, frame_from, frame_in_datagram, frames_drawn, has_ack, has_eliciting_initial, ids_report, in_tail, initial_padded, known_path, later, mtu_failed_frames, no_close, one_if, one_rtt_last, only_acks, only_close, out_unanswered, owed_cap, packet_drawn, packet_refused, packets_pns, path_expanded, path_took, paths_took, plain_frames, pn_end, pns_built, pns_ok, polled_placed, polled_streams, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_gives, rec_left, rec_retires, recv_counted, removes_before_adds, responses_from, rets_acked, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frame_has, rx_frames_len, rx_paths_ok, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_hs, took_pn};
+ #[allow(unused_imports)]
+ use crate::mem::exact_copy;
+ #[allow(unused_imports)]
+@@ -1326,7 +1326,7 @@ impl SpecConn {
+         &&& self.lc.lc.phase_spec() is Open ==> self.v_closes() == o.v_closes()
+         &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
+             expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
+-            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
++            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids))
+     }
+ 
+     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that
+diff --git a/crates/quic/src/api_spec/conn_vocab/unfold.rs b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+index 4e37001e1..d76fe47b9 100644
+--- a/crates/quic/src/api_spec/conn_vocab/unfold.rs
++++ b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+@@ -1602,7 +1602,7 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
+             &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()
+             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
+                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
+-                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
++                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids))
+         }),
+ {
+ }
+diff --git a/crates/quic/src/api_spec/p10a.rs b/crates/quic/src/api_spec/p10a.rs
+index 12aa36542..fdd61392d 100644
+--- a/crates/quic/src/api_spec/p10a.rs
++++ b/crates/quic/src/api_spec/p10a.rs
+@@ -16,9 +16,14 @@ use vstd::prelude::*;
+ use super::conn_view::SpecConn;
+ #[allow(unused_imports)]
+ use super::conn_vocab::*;
++#[cfg(verus_keep_ghost)]
++use super::cid_hist::cid_once;
++#[cfg(verus_keep_ghost)]
++use crate::cid::peer_has_cid;
++use crate::cid::PeerCids;
+ use crate::datagram::PathId;
+ use crate::lifecycle::Phase;
+-use crate::path::{Paths, PathState};
++use crate::path::{Paths, PathState, SpecPath};
+ use crate::payload::PacketKind;
+ 
+ verus! {
+@@ -299,31 +304,43 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
+     }
+ }
+ 
++/// Every active connection ID of the peer's is used.
++pub open spec fn all_used(pc: PeerCids) -> bool {
++    forall|i: int| 0 <= i < pc.entries().len() ==> (#[trigger] pc.entries()[i]).3
++}
++
++/// The path `p`, which is usable, lost its connection ID to a path that is not (`SpecPath::lost`), and not to the peer's retirement: the
++/// peer still has it active, and gave it once (§5.1).
++pub open spec fn stripped(p: SpecPath, pc: PeerCids) -> bool {
++    p.lost matches Some(x) && peer_has_cid(pc.entries(), x) && cid_once(pc.received_cids(), x)
++}
++
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+ //# If an endpoint has no state about the last validated peer address, it
+ //# MUST close the connection silently by discarding all connection
+ //# state.
+ /// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
+-/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5). That is no ground
+-/// if a path was given an ID before it, while the connection was on a path not usable (`SpecPath::ahead`).
+-pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
++/// `fallback_target` has no connection ID and no active peer CID (`pc`) is unused, so nothing may be sent to it (§9.5). That is no ground
++/// if its ID was taken from it (`stripped`), or if a path was given an ID before it, while the connection was on a path not usable
++/// (`SpecPath::ahead`).
++pub open spec fn no_fallback(ps: Paths, pc: PeerCids) -> bool {
+     match fallback_target(ps.hist_spec(), ps) {
+         Some(v) => {
+-            &&& ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
++            &&& ps.path(v).dcid is None && all_used(pc) && !stripped(ps.path(v), pc)
+             &&& forall|q: PathId| #[trigger] ps.has(q) ==> ps.path(q).ahead != Some(v)
+         },
+         None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
+     }
+ }
+ 
+-/// A connection may not close because the path to revert to has no ID when another path was given one before it.
+-pub proof fn lemma_no_fallback_rejects(ps: Paths, e: Seq<crate::cid::PeerEntry>, v: PathId, q: PathId)
++/// A connection may not close because the path to revert to has no ID when that was taken from it, or when another path was given one
++/// before it.
++pub proof fn lemma_no_fallback_rejects(ps: Paths, pc: PeerCids, v: PathId, q: PathId)
+     requires
+         fallback_target(ps.hist_spec(), ps) == Some(v),
+-        ps.has(q),
+-        ps.path(q).ahead == Some(v),
++        stripped(ps.path(v), pc) || ps.has(q) && ps.path(q).ahead == Some(v),
+     ensures
+-        !no_fallback(ps, e),
++        !no_fallback(ps, pc),
+ {
+ }
+ 
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 6c98df4bb..9172f39d1 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -2095,12 +2095,13 @@ impl Connection {
+         }
+     }
+ 
+-    /// No path was given a CID before the path to revert to.
+-    pub(super) proof fn lemma_none_ahead(&self)
++    /// No path was given a CID before the path to revert to, and none that is usable lost its own but to the peer.
++    pub(super) proof fn lemma_not_passed_over(&self)
+         requires
+             self.wf_hist(),
+         ensures
+-            !(self.lc.phase_spec() is Closed) ==> forall|q: PathId| #[trigger] self.paths.has(q) ==> self.paths.path(q).ahead is None,
++            !(self.lc.phase_spec() is Closed) ==> forall|q: PathId| #[trigger] self.paths.has(q) ==> self.paths.path(q).ahead is None
++                && !crate::api_spec::p10a::stripped(self.paths.path(q), self.peer_cids),
+     {
+         reveal(parts::wf_hist);
+     }
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 25ceec31e..8c0e3f525 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -1039,7 +1039,7 @@ impl Connection {
+         &&& self.lc.phase_spec() is Open ==> self.closes() == o.closes()
+         &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
+             expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
+-            && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
++            && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids))
+     }
+ 
+     pub(super) fn idle_deadline(&self) -> (r: Option<u64>)
+@@ -1502,7 +1502,7 @@ impl Connection {
+         ) == Some(c.paths.active_spec())
+         &&& c.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> crate::api_spec::p10a::no_fallback(
+             c.paths,
+-            c.peer_cids.entries(),
++            c.peer_cids,
+         )
+     }
+ 
+@@ -1654,7 +1654,7 @@ impl Connection {
+                 proof {
+                     assert(*self == s0);
+                     s0.paths.lemma_fallback();
+-                    s0.lemma_none_ahead();
++                    s0.lemma_not_passed_over();
+                 }
+                 self.close_bury();
+                 proof { reveal(Connection::moved_phase); }
+diff --git a/crates/quictls/src/closing.rs b/crates/quictls/src/closing.rs
+index bd0aebbd3..ae6bcc1da 100644
+--- a/crates/quictls/src/closing.rs
++++ b/crates/quictls/src/closing.rs
+@@ -520,7 +520,7 @@ pub open spec fn timer_ground(c: SpecConn, n: SpecConn, t: u64) -> bool {
+     ||| c.v_deadline_passed(t)
+     ||| quic::path::expired(c.paths.paths.path(c.paths.paths.active_spec()), t, c.v_pto_spec()) && quic::api_spec::p10a::no_fallback(
+         n.paths.paths,
+-        n.cids.peer_cids.entries(),
++        n.cids.peer_cids,
+     )
+ }
+ 
+-- 
+2.43.0
+
+
+From d78c80cc377840ef5f5b0ebb4cdff8576e77a785 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:40:18 +0000
+Subject: [PATCH 7/8] WIP: path_followed refuses to stay away for an ID taken
+ from the path, or while one is unused (cut_off)
+
+quic's modules proved on seed 0. Left: quictls (followed, qsg::apply), shell (roads, critic::roads), other seeds, RCA,
+row cl-pathfix-split-inactive.
+---
+ crates/quic/src/api_spec/conn_paths.rs | 28 ++++++++++++++++++--------
+ crates/quic/src/api_spec/followed.rs   |  8 ++++----
+ crates/quic/src/conn/frame_stop.rs     |  6 +++---
+ crates/quic/src/conn/rx.rs             |  5 ++---
+ crates/quic/src/conn/rx_paths.rs       |  4 ++--
+ crates/quictls/src/api_spec/qs_view.rs |  4 ++--
+ crates/quictls/src/followed.rs         | 18 +++++++++--------
+ crates/quictls/src/qsg/apply.rs        |  6 +++---
+ crates/shell/src/critic/roads.rs       | 13 ++++++++----
+ crates/shell/src/roads.rs              | 10 ++++-----
+ 10 files changed, 60 insertions(+), 42 deletions(-)
+
+diff --git a/crates/quic/src/api_spec/conn_paths.rs b/crates/quic/src/api_spec/conn_paths.rs
+index caecd26b9..912489a15 100644
+--- a/crates/quic/src/api_spec/conn_paths.rs
++++ b/crates/quic/src/api_spec/conn_paths.rs
+@@ -8,6 +8,8 @@ use super::conn_view::SpecConn;
+ #[cfg(verus_keep_ghost)]
+ use super::evict::path_slot;
+ #[cfg(verus_keep_ghost)]
++use super::p10a::{all_used, stripped};
++#[cfg(verus_keep_ghost)]
+ use crate::api::recovery::rec_limited;
+ #[cfg(verus_keep_ghost)]
+ use crate::conn::{chals_from, chals_same};
+@@ -61,6 +63,13 @@ pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
+     c.path(q).dcid is Some && !c.path(q).mtu_failed
+ }
+ 
++/// The connection cannot go on at path `q`: the path was found too small, or there is no connection ID to send there with. The second is no
++/// ground for a peer whose IDs are zero-length (`pc`), nor while an ID is unused, nor if the path was validated and its ID taken from it
++/// (`stripped`).
++pub open spec fn cut_off(c: crate::path::Paths, q: PathId, pc: crate::cid::PeerCids) -> bool {
++    !reaches(c, q) && (has_dcid(c, q) || !pc.zero_len_spec() && all_used(pc) && !stripped(c.path(q), pc))
++}
++
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
+ //# PATH_CHALLENGE, PATH_RESPONSE, NEW_CONNECTION_ID, and PADDING frames
+ //# are "probing frames", and all other frames are "non-probing frames".
+@@ -79,9 +88,9 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
+ //# (Section 8.2) to verify the peer's ownership of the address if
+ //# validation is not already underway.
+ /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
+-/// connection is on `path` now, or could not go there.
+-pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, zero_len: bool) -> bool {
+-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (zero_len ==> has_dcid(c, path))
++/// connection is on `path` now, or could not go there (`cut_off`).
++pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, pc: crate::cid::PeerCids) -> bool {
++    frames_probe(fs) || c.active_spec() == path || cut_off(c, path, pc)
+ }
+ 
+ /// Path `q` has a connection ID of the peer's to send to (the empty one, if the peer's is empty).
+@@ -89,14 +98,16 @@ pub open spec fn has_dcid(c: crate::path::Paths, q: PathId) -> bool {
+     c.path(q).dcid is Some
+ }
+ 
+-/// What the clause refuses of a client with a zero-length connection ID: to stay away from a path of full size.
+-pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>)
++/// What the clause refuses: to stay away from a path of full size when the client's connection ID is zero-length, when an ID is unused, or
++/// when the path was validated and lost its ID to one that was not.
++pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, pc: crate::cid::PeerCids)
+     requires
+         !frames_probe(fs),
+         c.active_spec() != path,
+         !c.path(path).mtu_failed,
++        pc.zero_len_spec() || !all_used(pc) || stripped(c.path(path), pc),
+     ensures
+-        !path_followed(c, path, fs, true),
++        !path_followed(c, path, fs, pc),
+ {
+ }
+ 
+@@ -104,7 +115,7 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
+ pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
+     &&& a.active_spec() == b.active_spec()
+     &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+-    &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q)
++    &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q) && a.path(q).lost == b.path(q).lost
+ }
+ 
+ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
+@@ -117,7 +128,8 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
+     assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
+         assert(reaches(b, q) == reaches(z, q));
+     }
+-    assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) by {
++    assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) && a.path(q).lost == z.path(q).lost by {
++        assert(has_dcid(a, q) == has_dcid(b, q) && a.path(q).lost == b.path(q).lost);
+         assert(has_dcid(b, q) == has_dcid(z, q));
+     }
+ }
+diff --git a/crates/quic/src/api_spec/followed.rs b/crates/quic/src/api_spec/followed.rs
+index fa00dfd6d..8ea4b4cd7 100644
+--- a/crates/quic/src/api_spec/followed.rs
++++ b/crates/quic/src/api_spec/followed.rs
+@@ -32,7 +32,7 @@ pub open spec fn highest(l: Seq<RxPkt>, pn: u64) -> bool {
+ #[verifier::opaque]
+ pub open spec fn rx_followed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
+     n.v_phase_spec() is Open && n.rx_log.len() > o.rx_log.len() && n.rx_log.last().p.kind is OneRtt && highest(n.rx_log, n.rx_log.last().p.pn)
+-        ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids.zero_len_spec())
++        ==> path_followed(n.paths.paths, path, n.rx_log.last().p.frames, n.cids.peer_cids)
+ }
+ 
+ /// The 1-RTT record of `v` holds packets of `l` alone, and its largest number is one of them.
+@@ -66,7 +66,7 @@ proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, p
+             let a = marked_pkts(path, now, sent, ps, took);
+             let x = (l + a).last();
+             &&& top_in(v2, l + a)
+-            &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames, v2.cids.peer_cids.zero_len_spec())
++            &&& a.len() > 0 && x.p.kind is OneRtt && highest(l + a, x.p.pn) ==> path_followed(v2.paths.paths, path, x.p.frames, v2.cids.peer_cids)
+         }),
+     decreases ps.len(),
+ {
+@@ -109,7 +109,7 @@ proof fn lemma_one_followed(l: Seq<RxPkt>, x: RxPkt, m: SpecConn, v2: SpecConn)
+         gate_moves(m, x.path, x.p, v2),
+     ensures
+         top_in(v2, l.push(x)),
+-        x.p.kind is OneRtt && highest(l.push(x), x.p.pn) ==> path_followed(v2.paths.paths, x.path, x.p.frames, v2.cids.peer_cids.zero_len_spec()),
++        x.p.kind is OneRtt && highest(l.push(x), x.p.pn) ==> path_followed(v2.paths.paths, x.path, x.p.frames, v2.cids.peer_cids),
+ {
+     reveal(gate_moves);
+     let k = PacketKind::OneRtt;
+@@ -208,7 +208,7 @@ pub proof fn lemma_followed_quiet(a: SpecConn, b: SpecConn, c: SpecConn, path: P
+         c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
+         c.rx_log == b.rx_log,
+         c.paths.paths == b.paths.paths,
+-        c.cids.peer_cids.zero_len_spec() == b.cids.peer_cids.zero_len_spec(),
++        c.cids.peer_cids == b.cids.peer_cids,
+     ensures
+         rx_followed(a, c, path),
+ {
+diff --git a/crates/quic/src/conn/frame_stop.rs b/crates/quic/src/conn/frame_stop.rs
+index 2ab546c2d..4e4063c38 100644
+--- a/crates/quic/src/conn/frame_stop.rs
++++ b/crates/quic/src/conn/frame_stop.rs
+@@ -722,7 +722,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
+     } else {
+         0
+     }) + v_count_ch(p.frames)
+-    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames, v2.cids.peer_cids.zero_len_spec())
++    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames, v2.cids.peer_cids)
+ }
+ 
+ /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
+@@ -984,7 +984,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
+         ps.last().kind is OneRtt,
+         new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
+     ensures
+-        path_followed(new.paths.paths, path, ps.last().frames, new.cids.peer_cids.zero_len_spec()),
++        path_followed(new.paths.paths, path, ps.last().frames, new.cids.peer_cids),
+ {
+     reveal(conn_marked);
+     let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
+@@ -1126,7 +1126,7 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
+ /// No packet was processed from `b` to `a`, nor did the connection's clock move, nor the connection to another path.
+ pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
+     &&& a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec() && paths_stand(a.paths.paths, b.paths.paths)
+-    &&& a.cids.peer_cids.zero_len_spec() == b.cids.peer_cids.zero_len_spec()
++    &&& a.cids.peer_cids == b.cids.peer_cids
+ }
+ 
+ pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index 7e8e98296..9da5cff32 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -3485,9 +3485,7 @@ impl Connection {
+             final(self).paths.has(path),
+             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
+             k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+-                || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+-            // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
+-            k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),
++                || crate::api_spec::conn_paths::cut_off(final(self).paths, path, final(self).peer_cids),
+             final(self).paths.path(path).peer_used == Some(dcid@),
+             final(self).paths.ids() == old(self).paths.ids(),
+             final(self).crypto_kept_g(*old(self), 0),
+@@ -3519,6 +3517,7 @@ impl Connection {
+             PacketKind::OneRtt => {
+                 self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
+                 proof {
++                    self.lemma_not_passed_over();
+                     Connection::lemma_fixed_frame(s2, *self);
+                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
+                     Connection::lemma_calm_parts(s2, *self, path, 0);
+diff --git a/crates/quic/src/conn/rx_paths.rs b/crates/quic/src/conn/rx_paths.rs
+index 0aed5f0d8..5ccd2a2a5 100644
+--- a/crates/quic/src/conn/rx_paths.rs
++++ b/crates/quic/src/conn/rx_paths.rs
+@@ -557,7 +557,7 @@ impl Connection {
+             c.idle == idle_after(a.idle, true, c.now),
+             c.peer_tp == a.peer_tp,
+             crate::api_spec::ld_frames::ld_frames(a.ld_run(), c.ld_run(), crate::api_spec::ld_frames::of_kind(p.kind, p.frames), c.now, c.peer_ack_tp_spec()),
+-            p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames, c.peer_cids.zero_len_spec()),
++            p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames, c.peer_cids),
+         ensures
+             Connection::packet_took(a, c, path, p, true),
+     {
+@@ -624,7 +624,7 @@ impl Connection {
+         }
+         &&& t ==> !o.recv(p.kind).received_pns().contains(p.pn)
+         // RFC 9000 §9.3: the newest packet, unless it only probed, takes the connection to its path.
+-        &&& t && p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames, c.peer_cids.zero_len_spec())
++        &&& t && p.kind is OneRtt && c.recv(p.kind).largest_spec() == Some(p.pn) ==> crate::api_spec::conn_paths::path_followed(c.paths, path, p.frames, c.peer_cids)
+         &&& c.now == o.now && c.peer_tp == o.peer_tp
+         // RFC 9000 §10.1: a packet processed restarts the idle timer, and one dropped does not.
+         &&& c.idle == idle_after(o.idle, t, c.now)
+diff --git a/crates/quictls/src/api_spec/qs_view.rs b/crates/quictls/src/api_spec/qs_view.rs
+index dd109f3ec..2d319f64e 100644
+--- a/crates/quictls/src/api_spec/qs_view.rs
++++ b/crates/quictls/src/api_spec/qs_view.rs
+@@ -207,8 +207,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
+     &&& c.v_frames_same(o)
+     &&& c.v_pns_keyed(o)
+     &&& c.rx_log == o.rx_log
+-    // Nor the client's connection IDs: whether it uses any stays (`rx_followed`).
+-    &&& c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec()
++    // Nor the client's connection IDs (`rx_followed`).
++    &&& c.cids.peer_cids == o.cids.peer_cids
+     // No CRYPTO byte arrives in them.
+     &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Initial, p) ==> o.v_crypto_received(PacketKind::Initial, p)
+     &&& forall|p: nat| #[trigger] c.v_crypto_received(PacketKind::Handshake, p) ==> o.v_crypto_received(PacketKind::Handshake, p)
+diff --git a/crates/quictls/src/followed.rs b/crates/quictls/src/followed.rs
+index fc5dc3019..fe44e29cd 100644
+--- a/crates/quictls/src/followed.rs
++++ b/crates/quictls/src/followed.rs
+@@ -50,12 +50,17 @@ pub open spec fn passed(o: SpecConn, n: SpecConn, path: PathId) -> bool {
+     &&& forall|i: int| o.rx_log.len() <= i < n.rx_log.len() ==> o.v_live((#[trigger] n.rx_log[i]).p.kind)
+ }
+ 
+-/// A step that processes no packet and moves no path.
+-pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
++/// A step that processes no packet.
++pub open spec fn logged_none(o: SpecConn, n: SpecConn) -> bool {
+     &&& n.v_phase_spec() is Open ==> o.v_phase_spec() is Open
+     &&& n.rx_log == o.rx_log
++}
++
++/// A step that processes no packet and moves no path.
++pub open spec fn stood(o: SpecConn, n: SpecConn) -> bool {
++    &&& logged_none(o, n)
+     &&& n.paths.paths == o.paths.paths
+-    &&& n.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec()
++    &&& n.cids.peer_cids == o.cids.peer_cids
+ }
+ 
+ /// What a call says of the packets it processed on `path`.
+@@ -348,7 +353,7 @@ proof fn lemma_told_stash(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spe
+ /// The same from a state before it.
+ proof fn lemma_told_after(a: SpecConn, b: SpecConn, c: SpecConn, path: PathId)
+     requires
+-        stood(a, b),
++        logged_none(a, b),
+         came_along(b, c, path),
+     ensures
+         came_along(a, c, path),
+@@ -363,12 +368,9 @@ proof fn lemma_stood_early(old: SpecQuicServer, now: u64, r: SpecRand, new: Spec
+     requires
+         pump_mid(old, now, r, new, ev, v1, v2, v3),
+     ensures
+-        stood(old.h3s.conn, v2.h3s.conn),
++        logged_none(old.h3s.conn, v2.h3s.conn),
+ {
+     hide(qs_ensures_settle);
+-    // `backlog_step` keeps whether the client uses a zero-length CID, said of the view's accessor.
+-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(old.h3s.conn);
+-    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_ids(v1.h3s.conn);
+     if v2 != v1 {
+         reveal(pump_feed);
+     }
+diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
+index 58eb0e87d..5f44a09e1 100644
+--- a/crates/quictls/src/qsg/apply.rs
++++ b/crates/quictls/src/qsg/apply.rs
+@@ -102,7 +102,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
+         c.paths.paths == o.paths.paths,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+-        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
++        c.cids.peer_cids == o.cids.peer_cids,
+     ensures
+         v_fed_kept(c, o),
+ {
+@@ -130,7 +130,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
+         c.paths.paths == o.paths.paths,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+-        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
++        c.cids.peer_cids == o.cids.peer_cids,
+     ensures
+         v_fed_kept(c, o),
+ {
+@@ -157,7 +157,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
+         c.paths.paths == o.paths.paths,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+-        c.cids.peer_cids.zero_len_spec() == o.cids.peer_cids.zero_len_spec(),
++        c.cids.peer_cids == o.cids.peer_cids,
+     ensures
+         v_fed_kept(c, o),
+ {
+diff --git a/crates/shell/src/critic/roads.rs b/crates/shell/src/critic/roads.rs
+index 95efb5cf4..a2d05b515 100644
+--- a/crates/shell/src/critic/roads.rs
++++ b/crates/shell/src/critic/roads.rs
+@@ -10,7 +10,9 @@ use crate::pathed::*;
+ use crate::roads::*;
+ use crate::theorem::*;
+ use crate::woven::*;
+-use quic::api_spec::conn_paths::{has_dcid, reaches};
++use quic::api_spec::conn_paths::{cut_off, has_dcid, reaches};
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::p10a::{all_used, stripped};
+ use quic::datagram::PathId;
+ use quic::route::ConnId;
+ 
+@@ -31,15 +33,18 @@ pub open spec fn mover(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId
+ }
+ 
+ /// It stayed at another address, with path `p` to the new one there to send on, or with `p` there and a client whose connection ID is
+-/// zero-length, so that no ID was missing (the server before docs/rca/2026-12-27-moved-client-without-a-cid.md).
++/// zero-length, so that no ID was missing (the server before docs/rca/2026-12-27-moved-client-without-a-cid.md), or with an ID unused, or with
++/// `p` validated and its ID given to a path that was not (docs/rca/2026-12-28-split-stripped-the-validated-path.md).
+ pub proof fn lemma_left_behind_rejects(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: int, p: PathId)
+     requires
+         moving(run, units, k, c, m),
+         road(run[k + 1], c) != ev_peer(run[k + 1].hist[mover(run, units, k, c, m)->Opened_at]),
+         run[k + 1].slots[c].addrs.contains_key(p),
+         run[k + 1].slots[c].addrs[p] == ev_peer(run[k + 1].hist[mover(run, units, k, c, m)->Opened_at]),
+-        reaches(run[k + 1].slots[c].q.h3s.conn.paths.paths, p) || run[k + 1].slots[c].q.h3s.conn.cids.peer_cids.zero_len_spec()
+-            && !run[k + 1].slots[c].q.h3s.conn.paths.paths.path(p).mtu_failed,
++        ({
++            let (ps, pc) = (run[k + 1].slots[c].q.h3s.conn.paths.paths, run[k + 1].slots[c].q.h3s.conn.cids.peer_cids);
++            reaches(ps, p) || !ps.path(p).mtu_failed && (pc.zero_len_spec() || !all_used(pc) || stripped(ps.path(p), pc))
++        }),
+     ensures
+         !roads_told(run, units),
+ {
+diff --git a/crates/shell/src/roads.rs b/crates/shell/src/roads.rs
+index c06e79449..79fcd0278 100644
+--- a/crates/shell/src/roads.rs
++++ b/crates/shell/src/roads.rs
+@@ -49,12 +49,12 @@ verus! {
+ // The clause
+ // =====================================================================================================================
+ 
+-/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes. A client
+-/// whose connection ID is zero-length is short of none (RFC 9000 §9): for it only the second is left.
++/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes. The first
++/// is no ground while the client has given an ID that is unused, nor if the server took the path's ID away (`cut_off`).
+ pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
+     &&& exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x
+-    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p) && (
+-    s.q.h3s.conn.cids.peer_cids.zero_len_spec() ==> has_dcid(s.q.h3s.conn.paths.paths, p))
++    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> cut_off(s.q.h3s.conn.paths.paths, p,
++        s.q.h3s.conn.cids.peer_cids)
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
+@@ -536,7 +536,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
+             assert(plains(b)[i].kind == PacketKind::OneRtt);
+         }
+     }
+-    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids.zero_len_spec())) by {
++    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids)) by {
+         reveal(rx_followed);
+     }
+     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));
+-- 
+2.43.0
+
+
+From 04395fb1e7646d266234d09866ad74d4a748554d Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:41:56 +0000
+Subject: [PATCH 8/8] WIP docs: RCA of the split, rows
+ cl-pathfix-split-inactive closed and cl-pathfix-two-validated opened; its
+ tests no longer ignored
+
+---
+ crates/quic/tests/sweep_paths.rs              |  2 --
+ docs/carryovers.tsv                           |  3 ++-
+ ...12-28-split-stripped-the-validated-path.md | 27 +++++++++++++++++++
+ docs/rca/README.md                            |  1 +
+ 4 files changed, 30 insertions(+), 3 deletions(-)
+ create mode 100644 docs/rca/2026-12-28-split-stripped-the-validated-path.md
+
+diff --git a/crates/quic/tests/sweep_paths.rs b/crates/quic/tests/sweep_paths.rs
+index 8facc3e87..a0825d149 100644
+--- a/crates/quic/tests/sweep_paths.rs
++++ b/crates/quic/tests/sweep_paths.rs
+@@ -282,7 +282,6 @@ fn f5_control() {
+     assert_eq!(returned(false).c.active_path(), 0);
+ }
+ #[test]
+-#[ignore = "row cl-pathfix-split-inactive"]
+ fn f5_split_between_two_inactive_paths() {
+     assert_eq!(returned(true).c.active_path(), 0);
+ }
+@@ -421,7 +420,6 @@ fn f4_one_raced_ack() {
+ 
+ /// F5 with no attacker: the path that shares the ID was validated (a NAT rebinding).
+ #[test]
+-#[ignore = "row cl-pathfix-split-inactive"]
+ fn f5b_two_validated_inactive_paths() {
+     let mut t = open();
+     let (id1, id2) = (t.ids[0].clone(), t.ids[1].clone());
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index e15b5c901..33a7f8e70 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -475,4 +475,5 @@ cl-pathfix-second-move	12	open	-	crates/quic/tests/sweep_paths.rs	RFC 9000 §5.1
+ cl-pathfix-old-used	12	open	-	crates/quic/tests/sweep_paths.rs	RFC 9000 §9.5: a reordered or re-addressed old packet sets back the ID the client is taken to use on its path (note_peer_used has no packet-number check), so a later NAT rebinding under its real ID gets no ID and is not followed (f2_old_packet_sets_the_used_id_back). THE STATEMENT ACCEPTS IT (by reading): path_followed excuses a path with no ID; master::progress path_ok would refuse it and is not proved of runs (row mm-path-act).
+ cl-pathfix-retired	12	closed	test:f3_retired_ids_go_to_the_unvalidated_path	crates/quic/tests/sweep_paths.rs	RFC 9000 §9.3.2: when the client retires its IDs while the server is on an unvalidated address, the one replacement goes there, the validated path loses its ID and the failed validation closes the connection (f3_retired_ids_go_to_the_unvalidated_path). THE STATEMENT ACCEPTED IT: p10a::no_fallback let "no ID" excuse the close whoever took the ID, and with it closing.rs timer_ground/end_ground. Closed (2026-12-28): the path to revert to is served first while the active path is not usable (serve_fallback, feed_fallback); no_fallback refuses the close if any path was given an ID before it (SpecPath::ahead, lemma_no_fallback_rejects). docs/rca/2026-12-28-replacement-id-to-the-unvalidated-path.md
+ cl-pathfix-left-fallback	12	open	-	crates/quic/tests/sweep_paths.rs	RFC 9000 §9.3.2, §9.3.3: after a move 0, 1, 0 within three PTOs, a copy from a false address makes the server fall back to path 1, which the client left, because path 0 is not challenged again (its old challenge still waits) and is not the newest of the validation history (f4_falls_back_to_where_the_client_is_not, f4_one_raced_ack). THE STATEMENT ACCEPTS IT (by reading): p10a::fallback_target and master::progress::last_valid both name path 1.
+-cl-pathfix-split-inactive	12	open	-	crates/quic/tests/sweep_paths.rs	RFC 9000 §9.3, §9.5: when two paths that are not active share an ID and the client returns to one under a new ID of ours, the path just heard loses the ID, even to an unvalidated or abandoned path, and is not followed (f5_split_between_two_inactive_paths; f5b_two_validated_inactive_paths has both validated and no attacker). THE STATEMENT ACCEPTS IT (by reading): path_followed and roads::shut excuse a path with no ID.
++cl-pathfix-split-inactive	12	closed	test:f5_split_between_two_inactive_paths	crates/quic/tests/sweep_paths.rs	RFC 9000 §9.3, §9.5: when two paths that are not active share an ID and the client returns to one under a new ID of ours, the path just heard loses the ID, even to an unvalidated or abandoned path, and is not followed (f5_split_between_two_inactive_paths; f5b_two_validated_inactive_paths has both validated and no attacker). THE STATEMENT ACCEPTED IT: path_followed and roads::shut excused a path with no ID. Closed (2026-12-28): split_pair leaves the ID with the validated path, and of two alike with the active one, else the one of the newest packet; path_followed and roads::shut refuse the excuse for a validated path whose ID went to one that is not (cut_off, stripped, SpecPath::lost; lemma_path_followed_rejects). The case of two validated paths (f5b) is mended and tested, not refused by the statement: row cl-pathfix-two-validated. docs/rca/2026-12-28-split-stripped-the-validated-path.md
++cl-pathfix-two-validated	12	open	-	crates/quic/src/api_spec/conn_paths.rs	RFC 9000 §9.3, §9.5: when two validated paths share an ID and the client uses another of ours on one, one of them must lose it; the server leaves it with the path in use, else with the one the newest packet came on (split_pick). THE STATEMENT ACCEPTS another choice: SpecPath::lost is not set when a usable path keeps the ID (dcid_too), so cut_off excuses the path just heard, and no_fallback a path to revert to, that lost its ID so. Tests: f5b_two_validated_inactive_paths, of_two_validated_the_one_in_use_keeps_it.
+diff --git a/docs/rca/2026-12-28-split-stripped-the-validated-path.md b/docs/rca/2026-12-28-split-stripped-the-validated-path.md
+new file mode 100644
+index 000000000..e46df3731
+--- /dev/null
++++ b/docs/rca/2026-12-28-split-stripped-the-validated-path.md
+@@ -0,0 +1,27 @@
++# A split of two paths took the connection ID from the validated one (C6)
++
++**Defect.** RFC 9000 §9.5: no connection ID is sent to two addresses, but for a client that uses one ID of ours on both (NAT rebinding). When a client's packets show that two paths
++sharing an ID are no such pair, `repair_pairs` splits them, and `split_pair` always took the ID from the path that was not active, or, with neither active, from the path just heard.
++- One copied packet of the client's, sent on from another address, moves the connection there under the client's ID. The client's next packet under another ID of ours splits the pair:
++  the validated path lost the ID, the false address kept it, its validation failed and `fall_back_to` closed the connection for want of an ID. §9.3.2: it MUST revert.
++- With neither path active, the client that came back to its validated path was not followed (§9.3), for an address nobody had validated had kept the ID.
++
++Fix: the usable path (validated, not too small) keeps the ID. Of two alike the active one keeps it, else the one the newest packet came on. An active path always has an ID, so if it is
++the one to lose its ID, the connection is back on the validated path (§9.5: without an ID the server can neither probe an address nor answer a migration to it), unless an ID is
++unused: then it stays where the newest packet came from (§9.3) under that one (`stay_on`).
++
++**Escape.** `p10a::no_fallback` and `path_followed` excused a path with no connection ID, whoever had taken it. The excuse is meant for a client that gave too few or took them back.
++
++**Class.** C6: an excuse wider than its reason, by the server's own state (compare 2026-12-27-moved-client-without-a-cid.md and 2026-12-28-replacement-id-to-the-unvalidated-path.md).
++
++**Catch.** A path records the ID it lost while usable, unless another usable path had it too (`SpecPath::lost`, set by `Paths::set_dcid`'s `ensures`). `p10a::stripped` says that the client
++still has that ID active and gave it once: then no retirement took it. `no_fallback` and `conn_paths::cut_off` (which `path_followed` and `shell::roads::shut` use) refuse the excuse for a
++stripped path, and `cut_off` also while an ID is unused (`lemma_no_fallback_rejects`, `lemma_path_followed_rejects`, `critic::roads::lemma_left_behind_rejects`). `hist::dcid_free` lets no
++usable path give up an active ID that no other usable path has. Tests: crates/quic/tests/path_split.rs, four of its six fail on the server before the fix;
++`f5_split_between_two_inactive_paths` and `f5b_two_validated_inactive_paths` (crates/quic/tests/sweep_paths.rs).
++
++**Statement.** `v_timed_out` and `quictls::closing::timer_ground` through `no_fallback`; `conn_step_on_datagram` (`gate_moves`), `rx_followed` and `roads::roads_told` through `cut_off`.
++
++**What stays excused.** With no ID unused: a path whose ID the client retired (or gave twice under two sequence numbers, against §5.1); a path that was not usable when it lost its ID or never had
++one; and a path whose ID another usable path keeps. The last is the case of `f5b_two_validated_inactive_paths`: the server now lets the newest packet's path keep it, and the tests alone
++say so (row cl-pathfix-two-validated). A path too small is excused always (§14.2).
+diff --git a/docs/rca/README.md b/docs/rca/README.md
+index c22b7729d..a6913fd37 100644
+--- a/docs/rca/README.md
++++ b/docs/rca/README.md
+@@ -47,6 +47,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
+ - `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
+ - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
+ - `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
++- `2026-12-28-split-stripped-the-validated-path.md`: of two paths that may not share a connection ID the validated one lost it, and the failed validation of the other closed the connection; `no_fallback` and `path_followed` ask who took the ID (C6).
+ - `2026-12-28-replacement-id-to-the-unvalidated-path.md`: the one connection ID a client left the server went to an address not validated, and the failed validation closed the connection; the path to revert to is served first, and `no_fallback` asks who took the ID (C6).
+ - `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refused: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6).
+ - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 -- 
 2.43.0
 

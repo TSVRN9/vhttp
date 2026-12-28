@@ -1,106 +1,961 @@
-diff --git a/crates/quic/src/conn/dues.rs b/crates/quic/src/conn/dues.rs
-index 7ac004de6..6a720a7fd 100644
---- a/crates/quic/src/conn/dues.rs
-+++ b/crates/quic/src/conn/dues.rs
-@@ -94,9 +94,14 @@ pub open spec fn dues_sent(o: Dues, c: Dues, r: Option<SpecOutDatagram>) -> bool
-     })
+diff --git a/crates/quic/src/api_spec/acks.rs b/crates/quic/src/api_spec/acks.rs
+index 2a107fa0e..a47ea7409 100644
+--- a/crates/quic/src/api_spec/acks.rs
++++ b/crates/quic/src/api_spec/acks.rs
+@@ -383,7 +383,7 @@ proof fn lemma_told_at(g: Seq<SpecFrame>, q: u64) -> (i: int)
+ pub proof fn lemma_retire_told(cs: Seq<u8>, limit: u64, l: Seq<RxPkt>, p: PeerCids, q: u64)
+     requires
+         peer_tied(cs, limit, frames_of(rx_of(l)), p),
+-        p.may_retire(q),
++        q < p.largest_rpt_spec() || p.received_cids().dom().contains(q),
+     ensures
+         retire_told(l, q),
+ {
+@@ -410,6 +410,7 @@ pub proof fn lemma_acks_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram, c
+         new.rx_log == old.rx_log,
+         new.hs.local_tp == old.hs.local_tp,
+         peer_tied(cs, limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids),
++        crate::conn::peer_ids_sent(old.cids.peer_cids, new.cids.peer_cids),
+         forall|k: PacketKind| (#[trigger] new.v_recv(k)).wf() && new.v_recv(k).kind_spec() == k,
+         crate::api_spec::conn_vocab::v_transmit_ok(old, new, d),
+     ensures
+@@ -432,7 +433,7 @@ pub proof fn lemma_acks_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram, c
+         match d.packets[x].frames[y] {
+             SpecFrame::Ack(a) => {
+                 let r = new.v_recv(k);
+-                assert(packet_says(d.packets[x], r, at, exp, old.cids.peer_cids));
++                assert(packet_says(d.packets[x], r, at, exp, new.cids.peer_cids));
+                 r.lemma_seen_received();
+                 assert forall|n: u64| #[trigger] ack_contains(a, n) implies rx_has(l, k, n) by {
+                     assert(r.seen().contains(n));
+@@ -448,7 +449,7 @@ pub proof fn lemma_acks_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram, c
+                 }
+             },
+             SpecFrame::RetireConnectionId(q) => {
+-                assert(packet_says(d.packets[x], new.v_recv(k), at, exp, old.cids.peer_cids));
++                assert(packet_says(d.packets[x], new.v_recv(k), at, exp, new.cids.peer_cids));
+                 reveal(frames_retire);
+                 lemma_retire_told(cs, limit, l, old.cids.peer_cids, q);
+             },
+diff --git a/crates/quic/src/api_spec/conn_vocab/critic.rs b/crates/quic/src/api_spec/conn_vocab/critic.rs
+index f55b1787e..3c16d538c 100644
+--- a/crates/quic/src/api_spec/conn_vocab/critic.rs
++++ b/crates/quic/src/api_spec/conn_vocab/critic.rs
+@@ -183,13 +183,14 @@ pub proof fn lemma_poll_unkeyed_handshake_rejects(old: SpecConn, new: SpecConn,
+     }
  }
  
-+/// The ID `s` is retired though no Retire Prior To of the client's covers it.
-+pub open spec fn gone_unasked(p: PeerCids, s: u64) -> bool {
-+    s >= p.largest_rpt_spec() && p.evicted(s)
-+}
-+
- /// The ID `s` is not retired without the client's Retire Prior To, or its RETIRE_CONNECTION_ID is among the frames `f`.
- pub open spec fn quit_due(p: PeerCids, f: Seq<SpecFrame>, s: u64) -> bool {
--    !p.evicted(s) || f.contains(SpecFrame::RetireConnectionId(s))
-+    !gone_unasked(p, s) || f.contains(SpecFrame::RetireConnectionId(s))
+-/// A packet retires the connection ID it is sent to, the client's active one of sequence number `s` (RFC 9000 §19.16): refused.
++/// A packet retires the client's connection ID of sequence number `s`, which stays active after it, as the one it is sent to does (RFC 9000
++/// §19.16): refused.
+ pub proof fn lemma_poll_retires_own_dcid_rejects(old: SpecConn, new: SpecConn, now: u64, d: SpecOutDatagram, i: int, j: int, s: u64)
+     requires
+         0 <= i < d.packets.len(),
+         0 <= j < d.packets[i].frames.len(),
+         d.packets[i].frames[j] == SpecFrame::RetireConnectionId(s),
+-        crate::cid::peer_has_seq(old.cids.peer_cids.entries(), s),
++        crate::cid::peer_has_seq(new.cids.peer_cids.entries(), s),
+     ensures
+         !conn_step_poll_transmit(old, new, now, Some(d)),
+ {
+@@ -208,7 +209,7 @@ pub proof fn lemma_poll_retires_from_retired_rejects(old: SpecConn, new: SpecCon
+         d.packets[i].kind is OneRtt,
+         0 <= j < d.packets[i].frames.len(),
+         d.packets[i].frames[j] is RetireConnectionId,
+-        !crate::cid::peer_has_cid(old.cids.peer_cids.entries(), d.packets[i].dcid),
++        !crate::cid::peer_has_cid(new.cids.peer_cids.entries(), d.packets[i].dcid),
+     ensures
+         !conn_step_poll_transmit(old, new, now, Some(d)),
+ {
+diff --git a/crates/quic/src/api_spec/conn_vocab/sat.rs b/crates/quic/src/api_spec/conn_vocab/sat.rs
+index 990512edf..3f39033a5 100644
+--- a/crates/quic/src/api_spec/conn_vocab/sat.rs
++++ b/crates/quic/src/api_spec/conn_vocab/sat.rs
+@@ -1752,7 +1752,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
+         assert(d.packets[0].frames[0] is Ping);
+         crate::conn::lemma_told_same(o.v_recv(k), k, d.packets);
+     }
+-    assert(crate::api_spec::acks::frames_retire(sent_frames(d.packets), o.cids.peer_cids)) by {
++    assert(crate::api_spec::acks::frames_retire(sent_frames(d.packets), n.cids.peer_cids)) by {
+         reveal(crate::api_spec::acks::frames_retire);
+         reveal_with_fuel(sent_frames, 2);
+     }
+diff --git a/crates/quic/src/cid_went.rs b/crates/quic/src/cid_went.rs
+index bd4ce96de..2d0d80f21 100644
+--- a/crates/quic/src/cid_went.rs
++++ b/crates/quic/src/cid_went.rs
+@@ -51,12 +51,12 @@ pub open spec fn log_given(log: Seq<SpecOutDatagram>, rc: Map<u64, (Seq<u8>, Opt
+     forall|n: int| 0 <= n < log.len() && (#[trigger] log[n]).packets.len() > 0 ==> cid_given(rc, log[n].packets[0].dcid)
  }
  
- /// An ID is retired unasked (`PeerCids::commit_quit`) only with its RETIRE_CONNECTION_ID in a frame.
-@@ -116,7 +121,7 @@ pub open spec fn quits_sent(o: PeerCids, c: PeerCids, r: Option<SpecOutDatagram>
- /// Nothing more counts as sent or acknowledged, and none of the retirements owed left.
- pub open spec fn dues_kept(w0: Dues, w1: Dues) -> bool {
-     &&& forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s)
--    &&& forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s)
-+    &&& forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s)
-     &&& forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s)
-     &&& forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q)
-     &&& forall|q: Claim| #[trigger] w1.got(q) ==> w0.got(q)
-@@ -185,7 +190,7 @@ pub(super) proof fn lemma_dues_more(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1:
- proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFrame>)
-     requires
-         forall|s: u64| #[trigger] w0.rets().contains(s) ==> w1.rets().contains(s),
--        forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s),
-+        forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s),
-         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || framed(f1,
-             Claim::Is(RecFrame::RetireConnectionId(s))),
-         forall|q: Claim| #[trigger] w1.out(q) ==> w0.out(q) || framed(f1, q),
-@@ -214,7 +219,7 @@ proof fn lemma_dues_grew(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, f1: Seq<SpecFra
- /// None more is retired, and the frames only grew.
- proof fn lemma_quits_more(p0: PeerCids, f0: Seq<SpecFrame>, p1: PeerCids, f1: Seq<SpecFrame>)
-     requires
--        forall|s: u64| #[trigger] p1.evicted(s) ==> p0.evicted(s),
-+        forall|s: u64| #[trigger] gone_unasked(p1, s) ==> gone_unasked(p0, s),
-         extends(f0, f1),
-     ensures
-         quits_out(p0, f0, p1, f1),
-@@ -297,8 +302,8 @@ pub(super) proof fn lemma_dues_polled(o: Dues, m: Dues, n: Dues, c: Dues, r: Opt
-         rets_kept(o.p, m.p),
-         dues_sent(m, n, r),
-         rets_kept(n.p, c.p),
--        forall|s: u64| #[trigger] m.p.evicted(s) ==> o.p.evicted(s),
--        forall|s: u64| #[trigger] c.p.evicted(s) ==> n.p.evicted(s),
-+        forall|s: u64| #[trigger] gone_unasked(m.p, s) ==> gone_unasked(o.p, s),
-+        forall|s: u64| #[trigger] gone_unasked(c.p, s) ==> gone_unasked(n.p, s),
-     ensures
-         rets_sent(o.p, c.p, r),
-         quits_sent(o.p, c.p, r),
-@@ -344,7 +349,7 @@ pub(super) proof fn lemma_dues_push(w0: Dues, f0: Seq<SpecFrame>, w1: Dues, g: S
-         w1.rets() == w0.rets() || w0.rets().len() > 0 && w1.rets() == w0.rets().drop_first() && g == SpecFrame::RetireConnectionId(w0.rets()[0]),
-         forall|s: u64| #[trigger] w1.p.retire_unacked_spec().contains(s) ==> w0.p.retire_unacked_spec().contains(s) || g
-             == SpecFrame::RetireConnectionId(s),
--        forall|s: u64| #[trigger] w1.p.evicted(s) ==> w0.p.evicted(s) || g == SpecFrame::RetireConnectionId(s),
-+        forall|s: u64| #[trigger] gone_unasked(w1.p, s) ==> gone_unasked(w0.p, s) || g == SpecFrame::RetireConnectionId(s),
-         !(g is Stream) && !(g is ResetStream),
-     ensures
-         dues_out(w0, f0, w1, f0.push(g)),
-@@ -424,7 +429,7 @@ pub(super) proof fn lemma_dues_idle(w0: Dues, w1: Dues, f: Seq<SpecFrame>)
+-/// The other way round from `rfc_resets::used_sent`: an ID with a reset token, not told to retire, that a datagram of `log` went under is marked as sent
++/// The other way round from `rfc_resets::used_sent`: an ID with a reset token, not told to retire nor retired, that a datagram of `log` went under is marked as sent
+ /// with, so that its token is looked for (RFC 9000 §10.3.1). Of an ID that the client gave under one number, as §5.1 asks of it.
+ #[verifier::opaque]
+ pub open spec fn log_marked(log: Seq<SpecOutDatagram>, q: PeerCids) -> bool {
+     let rc = q.received_cids();
+-    forall|s: u64| #[trigger] rc.dom().contains(s) && s >= q.largest_rpt_spec() && rc[s].1 is Some && cid_once(rc, rc[s].0) && gone_under(log, rc[s].0)
++    forall|s: u64| #[trigger] rc.dom().contains(s) && s >= q.largest_rpt_spec() && !q.evicted(s) && rc[s].1 is Some && cid_once(rc, rc[s].0) && gone_under(log, rc[s].0)
+         ==> went(q.entries(), s)
+ }
+ 
+@@ -303,7 +303,7 @@ pub proof fn lemma_marked_ran(log: Seq<SpecOutDatagram>, q: PeerCids, limit: u64
          }
      }
-     assert forall|s: u64| #[trigger] quit_due(w0.p, f, s) implies quit_due(w1.p, f, s) by {
--        if !w0.p.evicted(s) {
-+        if !gone_unasked(w0.p, s) {
-             assert(quit_due(w0.p, Seq::empty(), s));
-             assert(quit_due(w1.p, Seq::empty(), s));
+     reveal(log_marked);
+-    assert forall|s: u64| #[trigger] rc2.dom().contains(s) && s >= q2.largest_rpt_spec() && rc2[s].1 is Some && cid_once(rc2, rc2[s].0) && gone_under(log, rc2[s].0)
++    assert forall|s: u64| #[trigger] rc2.dom().contains(s) && s >= q2.largest_rpt_spec() && !q2.evicted(s) && rc2[s].1 is Some && cid_once(rc2, rc2[s].0) && gone_under(log, rc2[s].0)
+         implies went(q2.entries(), s) by {
+         if rc.dom().contains(s) {
+             assert(cid_once(rc, rc[s].0));
+@@ -322,10 +322,9 @@ pub proof fn lemma_marked_ran(log: Seq<SpecOutDatagram>, q: PeerCids, limit: u64
+ pub proof fn lemma_marked_sent(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, q: PeerCids, q2: PeerCids)
+     requires
+         q2.wf(),
+-        crate::rfc_cids::none_evicted(q2),
+         log_marked(log, q),
+         log_given(log, q.received_cids()),
+-        crate::conn::peer_ids_left(q, q2),
++        crate::conn::peer_ids_sent(q, q2),
+         d.packets.len() > 0 ==> cid_given(q2.received_cids(), d.packets[0].dcid),
+         forall|i: int| 0 <= i < q2.entries().len() && (#[trigger] q2.entries()[i]).1@ == d.packets[0].dcid && d.packets.len() > 0 && q2.entries()[i].2 is Some
+             ==> q2.entries()[i].4,
+@@ -344,12 +343,13 @@ pub proof fn lemma_marked_sent(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, q:
          }
+     }
+     reveal(log_marked);
+-    assert forall|s: u64| #[trigger] rc.dom().contains(s) && s >= q2.largest_rpt_spec() && rc[s].1 is Some && cid_once(rc, rc[s].0) && gone_under(l, rc[s].0)
++    assert forall|s: u64| #[trigger] rc.dom().contains(s) && s >= q2.largest_rpt_spec() && !q2.evicted(s) && rc[s].1 is Some && cid_once(rc, rc[s].0) && gone_under(l, rc[s].0)
+         implies went(q2.entries(), s) by {
+         let n = choose|n: int| 0 <= n < l.len() && (#[trigger] l[n]).packets.len() > 0 && l[n].packets[0].dcid == rc[s].0;
+         if n < log.len() {
+             assert(log[n] == l[n]);
+             assert(gone_under(log, rc[s].0));
++            assert(!q.evicted(s));
+             assert(went(q.entries(), s));
+         } else {
+             assert(!q2.evicted(s));
+diff --git a/crates/quic/src/conn/api_impl.rs b/crates/quic/src/conn/api_impl.rs
+index 713083585..bef51c66f 100644
+--- a/crates/quic/src/conn/api_impl.rs
++++ b/crates/quic/src/conn/api_impl.rs
+@@ -151,7 +151,7 @@ impl ConnApi for Connection {
+                 lemma_lawful_same(o.view_spec(), self.view_spec());
+                 assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
+                 crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
+-                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec()) by { reveal(crate::conn::conn_frames_judged); }
++                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec() && crate::conn::ids_gone_for_good(o.view_spec(), self.view_spec())) by { reveal(crate::conn::conn_frames_judged); }
+                 crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
+             }
+             crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+diff --git a/crates/quic/src/conn/api_lemmas.rs b/crates/quic/src/conn/api_lemmas.rs
+index c5ea70d70..31cdc4cbc 100644
+--- a/crates/quic/src/conn/api_lemmas.rs
++++ b/crates/quic/src/conn/api_lemmas.rs
+@@ -250,7 +250,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
+     ensures
+         crate::api_spec::acks::conn_acks_told(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
+         r matches Some(d) ==> o.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.view_spec().v_recv(k), c.view_spec().v_recv(k), k, d@.packets),
+-        r matches Some(d) ==> o.phase_spec() is Open ==> crate::api_spec::acks::frames_retire(crate::conn::sent_frames(d@.packets), o.view_spec().cids.peer_cids),
++        r matches Some(d) ==> o.phase_spec() is Open ==> crate::api_spec::acks::frames_retire(crate::conn::sent_frames(d@.packets), c.view_spec().cids.peer_cids),
+ {
+     let (v, w) = (o.view_spec(), c.view_spec());
+     lemma_bridge_phase_spec();
+@@ -270,6 +270,7 @@ pub(super) proof fn lemma_acks_polled(o: Connection, c: Connection, now: u64, r:
+             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(v, w, d@);
+             let p = crate::rfc_conn::ends_of(v);
+             crate::rfc_resets::lemma_retires_sent(v, w, d@);
++            assert(crate::conn::conn_ids_sent(v, w, Some(d@)));
+             crate::api_spec::acks::lemma_acks_sent(v, w, d@, p.cs, crate::conn::rxq_of(v).cid_limit);
+         } else {
+             crate::api_spec::acks::lemma_acks_closing(v, w, d@);
+diff --git a/crates/quic/src/conn/frame_stop.rs b/crates/quic/src/conn/frame_stop.rs
+index 2ab546c2d..431ec0e78 100644
+--- a/crates/quic/src/conn/frame_stop.rs
++++ b/crates/quic/src/conn/frame_stop.rs
+@@ -215,6 +215,8 @@ pub open spec fn frame_gives(f: SpecFrame, s: u64, x: (Seq<u8>, Option<[u8; 16]>
+ pub open spec fn given_by(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids) -> bool {
+     // Retire Prior To only rises (§19.15).
+     &&& p.largest_rpt_spec() <= p2.largest_rpt_spec()
++    // An ID retired is so for good (§5.1.2).
++    &&& forall|s: u64| s >= p2.largest_rpt_spec() && #[trigger] p.evicted(s) ==> p2.evicted(s)
+     &&& forall|s: u64| #[trigger] p2.received_cids().dom().contains(s) ==> recorded_as(p, s, p2.received_cids()[s]) || exists|i: int|
+         0 <= i < fs.len() && #[trigger] frame_gives(fs[i], s, p2.received_cids()[s])
+ }
+@@ -224,6 +226,11 @@ pub open spec fn frame_retires_below(f: SpecFrame, b: u64) -> bool {
+     f matches SpecFrame::NewConnectionId { retire_prior_to, .. } ==> retire_prior_to <= b
+ }
+ 
++/// An ID of the client's that we retired is so for good (§5.1.2).
++pub open spec fn ids_gone_for_good(old: SpecConn, new: SpecConn) -> bool {
++    forall|s: u64| #[trigger] old.cids.peer_cids.evicted(s) ==> new.cids.peer_cids.evicted(s)
++}
++
+ /// `p` records the ID and token `x` as number `s`.
+ pub open spec fn recorded_as(p: PeerCids, s: u64, x: (Seq<u8>, Option<[u8; 16]>)) -> bool {
+     p.received_cids().dom().contains(s) && p.received_cids()[s] == x
+@@ -233,6 +240,7 @@ pub proof fn lemma_given_same(p: PeerCids, fs: Seq<SpecFrame>, p2: PeerCids)
+     requires
+         p2.received_cids() == p.received_cids(),
+         p2.largest_rpt_spec() == p.largest_rpt_spec(),
++        forall|s: u64| s >= p2.largest_rpt_spec() && #[trigger] p.evicted(s) ==> p2.evicted(s),
+     ensures
+         given_by(p, fs, p2),
+ {
+@@ -1183,9 +1191,9 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId,
+         && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
+     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, error_code_v(err)) && err_taken(
+         old, path, len, (err->0).1.dcid, err) && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+-        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
++        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec() && ids_gone_for_good(old, new)
+     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+-        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
++        && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec() && ids_gone_for_good(old, new)
+ }
+ 
+ pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
+@@ -1226,13 +1234,13 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
+ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<(u64, SpecPlain)>)
+     requires
+         !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+-            && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec(),
++            && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec() && ids_gone_for_good(old, new),
+         if new.v_phase_spec() is Open {
+             rxq_of(new) == rxq_of(old) && gate_kept(old, new, path, len) && (old.v_phase_spec() is Open ==> new.v_pns_keyed(old))
+         } else {
+             old.v_phase_spec() is Open ==> ended_by(new, error_code_v(err)) && err_taken(old, path, len, (err->0).1.dcid, err)
+                 && new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
+-                && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
++                && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec() && ids_gone_for_good(old, new)
+         },
+     ensures
+         conn_frames_judged(old, new, path, len, Seq::empty(), err),
 diff --git a/crates/quic/src/conn/stream_count.rs b/crates/quic/src/conn/stream_count.rs
-index ff5b9355c..67de4c538 100644
+index 67de4c538..10b831659 100644
 --- a/crates/quic/src/conn/stream_count.rs
 +++ b/crates/quic/src/conn/stream_count.rs
-@@ -962,7 +962,7 @@ pub open spec fn peer_ids_sent(o: PeerCids, c: PeerCids) -> bool {
-     &&& c.zero_len_spec() == o.zero_len_spec()
-     &&& c.largest_rpt_spec() == o.largest_rpt_spec()
-     &&& c.received_cids() == o.received_cids()
--    &&& forall|s: u64| #[trigger] o.evicted(s) ==> c.evicted(s)
-+    &&& forall|s: u64| s >= c.largest_rpt_spec() && #[trigger] o.evicted(s) ==> c.evicted(s)
-     // One sent with stays marked so while it is active (RFC 9000 §10.3.1).
-     &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s) || c.evicted(s)
+@@ -873,16 +873,19 @@ pub proof fn lemma_ids_idle(v: Option<SpecRecovery>, p: PeerCids, l: LocalCids,
+     ensures
+         rets_acked(v, p, p),
+         rets_sent(p, p, r),
++        dues::quits_sent(p, p, r),
+         forall|q: Option<(bool, SpecRecord)>| (q matches Some((_, rec)) ==> rec.frames.len() == 0) ==> #[trigger] ids_report(p, l, q, p, l),
+ {
+     reveal(rets_acked);
+     reveal(rets_out);
++    reveal(dues::quits_out);
+     reveal(ids_report);
+     let f = match r {
+         Some(d) => sent_frames(d.packets),
+         None => Seq::empty(),
+     };
+     assert forall|s: u64| #[trigger] retire_due(p.retire_pending_spec(), Seq::empty(), s) implies retire_due(p.retire_pending_spec(), f, s) by {}
++    assert forall|s: u64| #[trigger] dues::quit_due(p, Seq::empty(), s) implies dues::quit_due(p, f, s) by {}
  }
+ 
+ /// Critic: a lost RETIRE_CONNECTION_ID that is not owed again.
 diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
-index b57425e83..19179b397 100644
+index 19179b397..8ed985456 100644
 --- a/crates/quic/src/conn/tx_build.rs
 +++ b/crates/quic/src/conn/tx_build.rs
-@@ -1516,11 +1516,11 @@ impl Connection {
-                 None => Seq::empty(),
-             },
-             n.phase_spec() is Open ==> dues_sent(m.dues(), n.dues(), match r { Some(d) => Some(d@), None => None }),
--            m.phase_spec() is Open ==> forall|s: u64| #[trigger] m.peer_cids.evicted(s) ==> o.peer_cids.evicted(s),
-         ensures
-             conn_ids_sent(o.view_spec(), c.view_spec(), match r { Some(d) => Some(d@), None => None }),
-     {
+@@ -1522,6 +1522,17 @@ impl Connection {
          reveal(Connection::tx_frame);
-+        assert(rets_acked(o.rs_view(), o.peer_cids, c.peer_cids)) by { reveal(rets_acked); }
+         assert(rets_acked(o.rs_view(), o.peer_cids, c.peer_cids)) by { reveal(rets_acked); }
          crate::cid::lemma_stay_same(o.local_cids, c.local_cids);
++        assert(peer_ids_left(o.peer_cids, m.peer_cids));
++        assert(peer_ids_sent(m.peer_cids, n.peer_cids));
++        assert(peer_ids_sent(o.peer_cids, c.peer_cids)) by {
++            let (a, b, z) = (o.peer_cids, m.peer_cids, c.peer_cids);
++            assert forall|s: u64| s >= z.largest_rpt_spec() && #[trigger] a.evicted(s) implies z.evicted(s) by {
++                assert(b.evicted(s));
++            }
++            assert forall|s: u64| crate::cid_went::went(a.entries(), s) implies #[trigger] crate::cid_went::went(z.entries(), s) || z.evicted(s) by {
++                assert(crate::cid_went::went(b.entries(), s));
++            }
++        }
          if c.phase_spec() is Open {
              lemma_dues_polled(o.dues(), m.dues(), n.dues(), c.dues(), match r { Some(d) => Some(d@), None => None });
+         }
+diff --git a/crates/quic/src/rfc_cids.rs b/crates/quic/src/rfc_cids.rs
+index 30ada27c6..6fa8b4a1d 100644
+--- a/crates/quic/src/rfc_cids.rs
++++ b/crates/quic/src/rfc_cids.rs
+@@ -11,7 +11,7 @@ use crate::cid::{LocalCids, PeerCids, PEER_CID_CAP};
+ #[allow(unused_imports)]
+ use crate::codes::{CONNECTION_ID_LIMIT_ERROR, PROTOCOL_VIOLATION};
+ #[cfg(verus_keep_ghost)]
+-use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_held, peer_ids_left, retire_due, retire_stop, rets_kept, rets_out, rets_sent};
++use crate::conn::{ids_of, new_cid_moves, new_cid_stop, peer_ids_held, peer_ids_left, peer_ids_sent, retire_due, retire_stop, rets_kept, rets_out, rets_sent};
+ #[allow(unused_imports)]
+ use crate::frame::SpecFrame;
+ 
+@@ -48,10 +48,13 @@ pub open spec fn told_prior(g: Seq<SpecFrame>) -> u64
+     }
+ }
+ 
+-/// The active ones: given and not to be retired. The server retires none unasked: `peer_tied` says so, and a server that
+-/// did (`PeerCids::evict_cid`, with a path) would have to leave them out here.
+-pub open spec fn active_seqs(g: Seq<SpecFrame>) -> Set<u64> {
+-    given_seqs(g).filter(|s: u64| s >= told_prior(g))
++//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
++//# Sending a RETIRE_CONNECTION_ID frame indicates that the connection ID
++//# will not be used again and requests that the peer replace it with a
++//# new connection ID using a NEW_CONNECTION_ID frame.
++/// The active ones: given, not to be retired, and not retired by us, of our own accord, in a frame of those sent (`s`).
++pub open spec fn active_seqs(g: Seq<SpecFrame>, s: Seq<SpecFrame>) -> Set<u64> {
++    given_seqs(g).filter(|x: u64| x >= told_prior(g) && !s.contains(SpecFrame::RetireConnectionId(x)))
+ }
+ 
+ /// The client gave the connection ID `c` with the sequence number `s`; `t` is its stateless reset token, which the
+@@ -86,22 +89,23 @@ pub open spec fn contradicts(cs: Seq<u8>, g: Seq<SpecFrame>, s: u64, c: Seq<u8>,
+ //# connection IDs exceeds the value advertised in its
+ //# active_connection_id_limit transport parameter, an endpoint MUST
+ //# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
+-/// The NEW_CONNECTION_ID `f`, received after `g`, must end the connection, `c` a code for it.
+-pub open spec fn new_cid_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
++/// The NEW_CONNECTION_ID `f`, received after `g` when the frames `s` had been sent, must end the connection, `c` a code for it.
++pub open spec fn new_cid_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, s: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
+     ||| c == PROTOCOL_VIOLATION && cs.len() == 0
+-    ||| c == CONNECTION_ID_LIMIT_ERROR && active_seqs(g.push(f)).len() > limit
++    ||| c == CONNECTION_ID_LIMIT_ERROR && active_seqs(g.push(f), s).len() > limit
+ }
+ 
+ /// The same, `c` any code an RFC allows that the server closes with: also a contradiction (§19.15 MAY). How many IDs wait to be
+ /// retired it takes for no error (a MAY of §5.1.2): it limits those unacknowledged, and the rest wait (`PeerCids::retire_ready`).
+-pub open spec fn new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
+-    ||| new_cid_must(cs, limit, g, f, c)
++pub open spec fn new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, s: Seq<SpecFrame>, f: SpecFrame, c: u64) -> bool {
++    ||| new_cid_must(cs, limit, g, s, f, c)
+     ||| c == PROTOCOL_VIOLATION && contradicts(cs, g, f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token)
+ }
+ 
+-/// Each RETIRE_CONNECTION_ID among the frames `s` sent is for a connection ID that a Retire Prior To in `g` told us to retire.
++/// Each RETIRE_CONNECTION_ID among the frames `s` sent is for a connection ID that a Retire Prior To in `g` told us to retire,
++/// or for one that the client gave in `g`: an endpoint may retire such a one of its own accord (§5.1.2).
+ pub open spec fn rets_told(s: Seq<SpecFrame>, g: Seq<SpecFrame>) -> bool {
+-    forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < told_prior(g))
++    forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < told_prior(g) || given_seqs(g).contains(x))
+ }
+ 
+ pub proof fn lemma_rets_told(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, s: Seq<SpecFrame>, q: PeerCids)
+@@ -113,6 +117,7 @@ pub proof fn lemma_rets_told(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, s: Seq<
+ {
+     reveal(peer_tied);
+     reveal(rets_tied);
++    q.lemma_wf();
+ }
+ 
+ /// The view of a recorded token.
+@@ -123,7 +128,7 @@ pub open spec fn tok_view(t: Option<[u8; 16]>) -> Option<Seq<u8>> {
+     }
+ }
+ 
+-/// Each connection ID retired was so at the client's Retire Prior To.
++/// Each connection ID retired was so at the client's Retire Prior To: a new connection's.
+ pub open spec fn none_evicted(q: PeerCids) -> bool {
+     forall|s: u64| s >= q.largest_rpt_spec() ==> !#[trigger] q.evicted(s)
+ }
+@@ -135,7 +140,6 @@ pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCi
+     &&& q.entries().len() <= limit
+     &&& q.zero_len_spec() == (cs.len() == 0)
+     &&& q.largest_rpt_spec() == told_prior(g)
+-    &&& none_evicted(q)
+     &&& forall|s: u64| s >= told_prior(g) ==> (#[trigger] q.received_cids().dom().contains(s) <==> given_seqs(g).contains(s))
+     &&& forall|s: u64| #[trigger] q.received_cids().dom().contains(s) ==> gave(cs, g, s, q.received_cids()[s].0, tok_view(q.received_cids()[s].1))
+ }
+@@ -190,18 +194,20 @@ proof fn lemma_seqs_from(e: Seq<PeerEntry>, r: u64)
+ }
+ 
+ /// The active connection IDs given are exactly the entries.
+-proof fn lemma_active_len(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids)
++proof fn lemma_active_len(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, z: Seq<SpecFrame>, q: PeerCids)
+     requires
+         peer_tied(cs, limit, g, q),
++        rets_tied(z, q),
+     ensures
+-        active_seqs(g).len() == q.entries().len(),
++        active_seqs(g, z).len() == q.entries().len(),
+ {
+     reveal(peer_tied);
+     q.lemma_wf();
+     let (e, r) = (q.entries(), told_prior(g));
+     lemma_seqs_from(e, 0);
+     lemma_count_zero(e);
+-    assert forall|s: u64| active_seqs(g).contains(s) <==> #[trigger] seqs_from(e, 0).contains(s) by {
++    assert forall|s: u64| active_seqs(g, z).contains(s) <==> #[trigger] seqs_from(e, 0).contains(s) by {
++        lemma_ret_evicted(z, q, s);
+         if peer_has_seq(e, s) {
+             let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == s;
+             assert(q.received_cids().dom().contains(e[i].0));
+@@ -210,7 +216,25 @@ proof fn lemma_active_len(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCid
+             assert(q.received_cids().dom().contains(s));
+         }
+     }
+-    assert(active_seqs(g) =~= seqs_from(e, 0));
++    assert(active_seqs(g, z) =~= seqs_from(e, 0));
++}
++
++/// Of the IDs that no Retire Prior To covers, those retired are the ones with a RETIRE_CONNECTION_ID sent.
++proof fn lemma_ret_evicted(z: Seq<SpecFrame>, q: PeerCids, x: u64)
++    requires
++        rets_tied(z, q),
++    ensures
++        x >= q.largest_rpt_spec() ==> (q.evicted(x) <==> z.contains(SpecFrame::RetireConnectionId(x))),
++        x >= q.largest_rpt_spec() && q.evicted(x) ==> q.received_cids().dom().contains(x),
++{
++    reveal(rets_tied);
++    if x >= q.largest_rpt_spec() && q.evicted(x) {
++        assert(z.contains(SpecFrame::RetireConnectionId(x)));
++    }
++    if x >= q.largest_rpt_spec() && z.contains(SpecFrame::RetireConnectionId(x)) {
++        let i = choose|i: int| 0 <= i < z.len() && z[i] == SpecFrame::RetireConnectionId(x);
++        assert(z[i] is RetireConnectionId);
++    }
+ }
+ 
+ proof fn lemma_count_zero(e: Seq<PeerEntry>)
+@@ -236,13 +260,14 @@ proof fn lemma_gave_more(cs: Seq<u8>, g: Seq<SpecFrame>, f: SpecFrame, s: u64, c
+ }
+ 
+ /// The code a tied record refuses a NEW_CONNECTION_ID with is one an RFC allows.
+-pub proof fn lemma_new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame, c: u64)
++pub proof fn lemma_new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, z: Seq<SpecFrame>, q: PeerCids, f: SpecFrame, c: u64)
+     requires
+         peer_tied(cs, limit, g, q),
++        rets_tied(z, q),
+         f is NewConnectionId && f->retire_prior_to <= f->NewConnectionId_seq,
+         new_cid_stop(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token) == Some(c),
+     ensures
+-        new_cid_may(cs, limit, g, f, c),
++        new_cid_may(cs, limit, g, z, f, c),
+ {
+     reveal(peer_tied);
+     q.lemma_wf();
+@@ -266,25 +291,27 @@ pub proof fn lemma_new_cid_may(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pe
+         }
+         // Each entry kept, and the new one, is active.
+         let b = if seq >= rpt { a.insert(seq) } else { a };
+-        assert forall|s: u64| b.contains(s) implies active_seqs(g2).contains(s) by {
++        assert forall|s: u64| b.contains(s) implies active_seqs(g2, z).contains(s) by {
++            lemma_ret_evicted(z, q, s);
+             if s != seq {
+                 assert(a.contains(s));
+                 let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).0 == s;
+                 assert(q.received_cids().dom().contains(e[i].0));
+             }
+         }
+-        vstd::set_lib::lemma_len_subset(b, active_seqs(g2));
++        vstd::set_lib::lemma_len_subset(b, active_seqs(g2, z));
+     }
+ }
+ 
+ /// A NEW_CONNECTION_ID a tied record does not refuse broke no MUST.
+-pub proof fn lemma_new_cid_no_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame)
++pub proof fn lemma_new_cid_no_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, z: Seq<SpecFrame>, q: PeerCids, f: SpecFrame)
+     requires
+         peer_tied(cs, limit, g, q),
++        rets_tied(z, q),
+         f is NewConnectionId && f->retire_prior_to <= f->NewConnectionId_seq,
+         new_cid_stop(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token) is None,
+     ensures
+-        forall|c: u64| !#[trigger] new_cid_must(cs, limit, g, f, c),
++        forall|c: u64| !#[trigger] new_cid_must(cs, limit, g, z, f, c),
+ {
+     reveal(peer_tied);
+     q.lemma_wf();
+@@ -298,25 +325,27 @@ pub proof fn lemma_new_cid_no_must(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q
+         let i = choose|i: int| 0 <= i < e.len() && same_at(#[trigger] e[i], seq, cid, tok);
+         assert(e[i].0 == seq);
+     }
+-    let b = if peer_same(e, seq, cid, tok) || seq < r { a } else { a.insert(seq) };
+-    assert forall|s: u64| active_seqs(g2).contains(s) implies b.contains(s) by {
++    let b = if peer_same(e, seq, cid, tok) || seq < r || q.evicted(seq) { a } else { a.insert(seq) };
++    assert forall|s: u64| active_seqs(g2, z).contains(s) implies b.contains(s) by {
++        lemma_ret_evicted(z, q, s);
+         if s != seq || seq < r {
+             assert(q.received_cids().dom().contains(s));
+         }
+     }
+-    vstd::set_lib::lemma_len_subset(active_seqs(g2), b);
++    vstd::set_lib::lemma_len_subset(active_seqs(g2, z), b);
+ }
+ 
+ /// A NEW_CONNECTION_ID taken broke no MUST, and `q2` records it.
+-pub proof fn lemma_new_cid_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, f: SpecFrame, q2: PeerCids)
++pub proof fn lemma_new_cid_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, z: Seq<SpecFrame>, q: PeerCids, f: SpecFrame, q2: PeerCids)
+     requires
+         peer_tied(cs, limit, g, q),
++        rets_tied(z, q2),
+         f is NewConnectionId,
+         new_cid_stop(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token) is None,
+         new_cid_moves(q, limit, f->NewConnectionId_seq, f->retire_prior_to, f->NewConnectionId_cid, f->reset_token, q2),
+     ensures
+         peer_tied(cs, limit, g.push(f), q2),
+-        forall|c: u64| !#[trigger] new_cid_must(cs, limit, g, f, c),
++        forall|c: u64| !#[trigger] new_cid_must(cs, limit, g, z, f, c),
+ {
+     let (seq, cid, tok) = (f->NewConnectionId_seq, f->NewConnectionId_cid, f->reset_token);
+     let g2 = g.push(f);
+@@ -334,13 +363,14 @@ pub proof fn lemma_new_cid_ran(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pe
+         }
+         assert forall|s: u64| s >= told_prior(g2) implies (#[trigger] m2.dom().contains(s) <==> given_seqs(g2).contains(s)) by {
+             assert(m.dom().contains(s) <==> given_seqs(g).contains(s));
++            lemma_ret_evicted(z, q2, s);
+             if peer_has_seq(q.entries(), seq) {
+                 let i = choose|i: int| 0 <= i < q.entries().len() && (#[trigger] q.entries()[i]).0 == seq;
+                 assert(m.dom().contains(q.entries()[i].0));
+             }
+         }
+     }
+-    lemma_active_len(cs, limit, g2, q2);
++    lemma_active_len(cs, limit, g2, z, q2);
+     reveal(peer_tied);
+ }
+ 
+@@ -368,17 +398,21 @@ pub proof fn lemma_peer_other(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pee
+ //# RETIRE_CONNECTION_ID frame that retires the newly received connection
+ //# ID, unless it has already done so for that sequence number.
+ /// Each connection ID the client told us to retire, by the largest Retire Prior To received, has had its RETIRE_CONNECTION_ID in a datagram
+-/// sent (`s` are the frames of those) or is owed one, which goes as soon as a 1-RTT packet has room (`cids_clear`). And no other has.
++/// sent (`s` are the frames of those) or is owed one, which goes as soon as a 1-RTT packet has room (`cids_clear`). Of the others,
++/// those that we retired of our own accord have had theirs sent, and no other has.
+ #[verifier::opaque]
+ pub open spec fn rets_tied(s: Seq<SpecFrame>, q: PeerCids) -> bool {
+     &&& forall|x: u64| x < q.largest_rpt_spec() ==> #[trigger] retire_due(q.retire_pending_spec(), s, x)
+-    &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < q.largest_rpt_spec())
++    &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]) matches SpecFrame::RetireConnectionId(x) ==> x < q.largest_rpt_spec() || (q.evicted(x)
++        && q.received_cids().dom().contains(x)))
++    &&& forall|x: u64| x >= q.largest_rpt_spec() && #[trigger] q.evicted(x) ==> s.contains(SpecFrame::RetireConnectionId(x))
+ }
+ 
+ /// No NEW_CONNECTION_ID received, none owed.
+ pub proof fn lemma_rets_new(s: Seq<SpecFrame>, q: PeerCids)
+     requires
+         q.largest_rpt_spec() == 0,
++        none_evicted(q),
+         s.len() == 0,
+     ensures
+         rets_tied(s, q),
+@@ -425,13 +459,29 @@ pub proof fn lemma_rets_ran(s: Seq<SpecFrame>, q: PeerCids, limit: u64, seq: u64
+     }
+ }
+ 
+-/// With no frame sent, none left those owed.
++/// With no frame sent, none left those owed and no ID was retired.
+ pub proof fn lemma_rets_none(q: PeerCids, q2: PeerCids)
+     requires
++        q.wf(),
+         rets_sent(q, q2, None),
++        peer_ids_sent(q, q2),
++        crate::conn::quits_sent(q, q2, None),
+     ensures
+         rets_kept(q, q2),
++        peer_ids_left(q, q2),
+ {
++    assert forall|s: u64| s >= q2.largest_rpt_spec() implies #[trigger] q2.evicted(s) == q.evicted(s) by {
++        lemma_quit_said(q, q2, Seq::empty(), s);
++    }
++    assert forall|s: u64| crate::cid_went::went(q.entries(), s) implies #[trigger] crate::cid_went::went(q2.entries(), s) by {
++        reveal(crate::cid_went::went);
++        q.lemma_wf();
++        let i = choose|i: int| 0 <= i < q.entries().len() && (#[trigger] q.entries()[i]).0 == s && q.entries()[i].4;
++        assert(q.entries()[i].0 >= q.largest_rpt_spec());
++        assert(peer_has_seq(q.entries(), s));
++        assert(!q.evicted(s));
++        assert(crate::cid_went::went(q2.entries(), s) || q2.evicted(s));
++    }
+     reveal(rets_out);
+     let e = Seq::<SpecFrame>::empty();
+     assert forall|x: u64| #[trigger] q.retire_pending_spec().contains(x) implies q2.retire_pending_spec().contains(x) by {
+@@ -440,29 +490,55 @@ pub proof fn lemma_rets_none(q: PeerCids, q2: PeerCids)
+     }
+ }
+ 
+-/// The frames `f` sent after `s`: what left those owed is among them.
++/// An ID retired unasked in a step that sent the frames `f` has its RETIRE_CONNECTION_ID there.
++proof fn lemma_quit_said(q: PeerCids, q2: PeerCids, f: Seq<SpecFrame>, x: u64)
++    requires
++        crate::conn::quits_out(q, Seq::empty(), q2, f),
++        q2.largest_rpt_spec() == q.largest_rpt_spec(),
++    ensures
++        x >= q.largest_rpt_spec() && q2.evicted(x) ==> q.evicted(x) || f.contains(SpecFrame::RetireConnectionId(x)),
++{
++    reveal(crate::conn::quits_out);
++    if !q.evicted(x) {
++        assert(crate::conn::quit_due(q, Seq::empty(), x));
++        assert(crate::conn::quit_due(q2, f, x));
++    }
++}
++
++/// The frames `f` sent after `s`: what left those owed is among them, and so is the retirement of each ID that went unasked.
+ pub proof fn lemma_rets_sent(s: Seq<SpecFrame>, q: PeerCids, f: Seq<SpecFrame>, q2: PeerCids)
+     requires
+         rets_tied(s, q),
+-        q2.largest_rpt_spec() == q.largest_rpt_spec(),
++        peer_ids_sent(q, q2),
+         rets_out(q.retire_pending_spec(), Seq::empty(), q2.retire_pending_spec(), f),
+-        q.wf(),
+-        none_evicted(q),
+-        crate::api_spec::acks::frames_retire(f, q),
++        crate::conn::quits_out(q, Seq::empty(), q2, f),
++        q2.wf(),
++        crate::api_spec::acks::frames_retire(f, q2),
+     ensures
+         rets_tied(s + f, q2),
+ {
+     reveal(rets_tied);
+     reveal(crate::api_spec::acks::frames_retire);
+-    q.lemma_wf();
++    q2.lemma_wf();
+     assert forall|i: int| 0 <= i < (s + f).len() implies ((#[trigger] (s + f)[i]) matches SpecFrame::RetireConnectionId(x) ==> x
+-        < q2.largest_rpt_spec()) by {
++        < q2.largest_rpt_spec() || (q2.evicted(x) && q2.received_cids().dom().contains(x))) by {
+         if i < s.len() {
+             assert((s + f)[i] == s[i]);
+         } else {
+             assert((s + f)[i] == f[i - s.len()]);
+         }
+     }
++    assert forall|x: u64| x >= q2.largest_rpt_spec() && #[trigger] q2.evicted(x) implies (s + f).contains(SpecFrame::RetireConnectionId(x)) by {
++        let r = SpecFrame::RetireConnectionId(x);
++        lemma_quit_said(q, q2, f, x);
++        if q.evicted(x) {
++            let i = choose|i: int| 0 <= i < s.len() && s[i] == r;
++            assert((s + f)[i] == r);
++        } else {
++            let i = choose|i: int| 0 <= i < f.len() && f[i] == r;
++            assert((s + f)[s.len() + i] == r);
++        }
++    }
+     reveal(rets_out);
+     let (p, p2) = (q.retire_pending_spec(), q2.retire_pending_spec());
+     assert forall|x: u64| x < q2.largest_rpt_spec() implies #[trigger] retire_due(p2, s + f, x) by {
+@@ -497,6 +573,19 @@ pub proof fn lemma_ret_forgotten_rejects(s: Seq<SpecFrame>, q: PeerCids, x: u64)
+     }
+ }
+ 
++/// A server that retires an ID of the client's of its own accord, and does not say so: `x` is no longer active, and no
++/// RETIRE_CONNECTION_ID for it was sent.
++pub proof fn lemma_quit_unsaid_rejects(s: Seq<SpecFrame>, q: PeerCids, x: u64)
++    requires
++        x >= q.largest_rpt_spec(),
++        q.evicted(x),
++        !s.contains(SpecFrame::RetireConnectionId(x)),
++    ensures
++        !rets_tied(s, q),
++{
++    reveal(rets_tied);
++}
++
+ /// Two records of the same connection IDs have as many entries.
+ pub proof fn lemma_entries_len(q: PeerCids, q2: PeerCids)
+     requires
+@@ -546,6 +635,33 @@ pub proof fn lemma_peer_kept(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Peer
+     lemma_entries_len(q, q2);
+ }
+ 
++/// A step that sends.
++pub proof fn lemma_peer_sent(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids, q2: PeerCids)
++    requires
++        peer_tied(cs, limit, g, q),
++        peer_ids_sent(q, q2),
++        q2.wf(),
++    ensures
++        peer_tied(cs, limit, g, q2),
++{
++    reveal(peer_tied);
++    q.lemma_wf();
++    q2.lemma_wf();
++    let (e, e2) = (q.entries(), q2.entries());
++    lemma_seqs_from(e, 0);
++    lemma_seqs_from(e2, 0);
++    lemma_count_zero(e);
++    lemma_count_zero(e2);
++    assert forall|s: u64| seqs_from(e2, 0).contains(s) implies #[trigger] seqs_from(e, 0).contains(s) by {
++        let i = choose|i: int| 0 <= i < e2.len() && (#[trigger] e2[i]).0 == s;
++        assert(q.received_cids().dom().contains(e2[i].0));
++        assert(e2[i].0 >= q2.largest_rpt_spec());
++        assert(!q2.evicted(s));
++        assert(!q.evicted(s));
++    }
++    vstd::set_lib::lemma_len_subset(seqs_from(e2, 0), seqs_from(e, 0));
++}
++
+ /// `PeerCids::new`.
+ pub proof fn lemma_peer_new(cs: Seq<u8>, limit: u64, q: PeerCids)
+     requires
+@@ -553,7 +669,6 @@ pub proof fn lemma_peer_new(cs: Seq<u8>, limit: u64, q: PeerCids)
+         q.entries().len() <= limit,
+         q.zero_len_spec() == (cs.len() == 0),
+         q.largest_rpt_spec() == 0,
+-        none_evicted(q),
+         q.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (cs, None)),
+     ensures
+         peer_tied(cs, limit, Seq::empty(), q),
+diff --git a/crates/quic/src/rfc_conn.rs b/crates/quic/src/rfc_conn.rs
+index 884f4f228..835a17bc4 100644
+--- a/crates/quic/src/rfc_conn.rs
++++ b/crates/quic/src/rfc_conn.rs
+@@ -145,7 +145,7 @@ pub open spec fn acks_unsent(log: Seq<SpecOutDatagram>, k: PacketKind, a: SpecAc
+ pub open spec fn frame_must(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x: RxFr, c: u64) -> bool {
+     match x.f {
+         SpecFrame::Ack(a) => c == PROTOCOL_VIOLATION && acks_unsent(log, x.k, a),
+-        SpecFrame::NewConnectionId { .. } => new_cid_must(p.cs, p.us.active_connection_id_limit, frames_of(g), x.f, c),
++        SpecFrame::NewConnectionId { .. } => new_cid_must(p.cs, p.us.active_connection_id_limit, frames_of(g), log_frames(log), x.f, c),
+         SpecFrame::RetireConnectionId(seq) => retire_must(log_frames(log), seq, c),
+         _ => is_stream_layer_frame(x.f) && stream_must(p.us, frames_of(g), log_frames(log), x.f, c),
+     }
+@@ -156,7 +156,7 @@ pub open spec fn frame_may(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x:
+     match x.f {
+         SpecFrame::Ack(a) => c == PROTOCOL_VIOLATION && acks_unsent(log, x.k, a),
+         SpecFrame::NewConnectionId { .. } => {
+-            &&& new_cid_may(p.cs, p.us.active_connection_id_limit, frames_of(g), x.f, c)
++            &&& new_cid_may(p.cs, p.us.active_connection_id_limit, frames_of(g), log_frames(log), x.f, c)
+             &&& p.us.active_connection_id_limit <= PEER_CID_CAP
+             &&& rets_told(log_frames(log), frames_of(g))
+         },
+@@ -522,7 +522,7 @@ pub proof fn lemma_stop_may(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q:
+         assert(pns_built(log_pns(log, x.k), 0, q.next_pn(x.k)));
+         lemma_acks_unsent(log, x.k, a, q.next_pn(x.k));
+     } else if x.f is NewConnectionId {
+-        lemma_new_cid_may(p.cs, q.cid_limit, frames_of(g), q.peer_cids, x.f, c);
++        lemma_new_cid_may(p.cs, q.cid_limit, frames_of(g), log_frames(log), q.peer_cids, x.f, c);
+         lemma_rets_told(p.cs, q.cid_limit, frames_of(g), log_frames(log), q.peer_cids);
+     } else if let SpecFrame::RetireConnectionId(seq) = x.f {
+         lemma_retire_may(p.us.initial_source_connection_id, log_frames(log), q.local_cids, x.dcid, seq, c);
+@@ -565,8 +565,8 @@ pub proof fn lemma_frame_ran(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q
+     if x.f is NewConnectionId {
+         assert(q.peer_cids.wf()) by { reveal(peer_tied); }
+         crate::cid_went::lemma_marked_ran(log, q.peer_cids, q.cid_limit, x.f->NewConnectionId_seq, x.f->retire_prior_to, x.f->NewConnectionId_cid, x.f->reset_token, q2.peer_cids);
+-        lemma_new_cid_ran(p.cs, q.cid_limit, a, q.peer_cids, x.f, q2.peer_cids);
+         lemma_rets_ran(s, q.peer_cids, q.cid_limit, x.f->NewConnectionId_seq, x.f->retire_prior_to, x.f->NewConnectionId_cid, x.f->reset_token, q2.peer_cids);
++        lemma_new_cid_ran(p.cs, q.cid_limit, a, s, q.peer_cids, x.f, q2.peer_cids);
+     } else {
+         lemma_peer_other(p.cs, q.cid_limit, a, q.peer_cids, x.f);
+         if x.f is PathResponse {
+@@ -1676,7 +1676,7 @@ proof fn lemma_frames_ended(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, q:
+             if y.f is NewConnectionId {
+                 reveal(q_tied);
+                 reveal(frame_stop);
+-                lemma_new_cid_no_must(p.cs, m.cid_limit, frames_of(g + a), m.peer_cids, y.f);
++                lemma_new_cid_no_must(p.cs, m.cid_limit, frames_of(g + a), log_frames(log), m.peer_cids, y.f);
+             }
+             assert forall|c: u64| !#[trigger] frame_must(p, g + a, log, y, c) by {}
+             lemma_none_next(p, g, log, g + a, y);
+@@ -1704,7 +1704,7 @@ proof fn lemma_judged_after(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, a:
+     }
+ }
+ 
+-/// Open, what is sent retires nothing but what the client's Retire Prior To covers (`rets_tied`).
++/// Open, what is sent retires nothing but what the client's Retire Prior To covers and what we retired of our own accord (`rets_tied`).
+ pub proof fn lemma_rets_below(v: SpecConn)
+     requires
+         conn_tied(v),
+@@ -1717,7 +1717,7 @@ pub proof fn lemma_rets_below(v: SpecConn)
+         reveal(crate::rfc_cids::rets_tied);
+         reveal(rets_below);
+         let (s, q) = (log_frames(v.out_log), v.cids.peer_cids);
+-        assert forall|x: u64| #[trigger] s.contains(SpecFrame::RetireConnectionId(x)) implies x < q.largest_rpt_spec() by {
++        assert forall|x: u64| #[trigger] s.contains(SpecFrame::RetireConnectionId(x)) implies x < q.largest_rpt_spec() || q.evicted(x) by {
+             let i = choose|i: int| 0 <= i < s.len() && s[i] == SpecFrame::RetireConnectionId(x);
+             assert(s[i] matches SpecFrame::RetireConnectionId(y) && y == x);
+         }
+@@ -2353,6 +2353,7 @@ pub proof fn lemma_unsent_tied(old: SpecConn, new: SpecConn)
+         reveal(q_tied);
+         let (p, log, g) = (ends_of(old), old.out_log, frames_of(rx_of(old.rx_log)));
+         unfold::lemma_unfold_v_phase_spec(new);
++        assert(old.cids.peer_cids.wf()) by { reveal(peer_tied); }
+         lemma_rets_none(old.cids.peer_cids, new.cids.peer_cids);
+         lemma_cids_kept(p, g, log_frames(log), old, new);
+         crate::cid_went::lemma_marked_kept(old.out_log, old.cids.peer_cids, new.cids.peer_cids);
+@@ -2463,7 +2464,7 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+         new.hs.peer_tp == old.hs.peer_tp,
+         !(new.v_phase_spec() is Open) ==> close_carries(old, d),
+         new.v_phase_spec() is Open ==> crate::api_spec::acks::conn_acks_told(old, new, Some(d)),
+-        new.v_phase_spec() is Open ==> crate::api_spec::acks::frames_retire(sent_frames(d.packets), old.cids.peer_cids),
++        new.v_phase_spec() is Open ==> crate::api_spec::acks::frames_retire(sent_frames(d.packets), new.cids.peer_cids),
+         new.v_phase_spec() is Open ==> forall|k: PacketKind| #[trigger] crate::conn::acks_told(old.v_recv(k), new.v_recv(k), k, d.packets),
+         crate::conn::sent_marked(new, Some(d)),
+         new.v_phase_spec() is Open ==> cid_given(new.cids.peer_cids.received_cids(), d.packets[0].dcid),
+@@ -2500,10 +2501,8 @@ pub proof fn lemma_sent_tied(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+             assert(pns_built(packets_pns(d.packets, k), old.v_sent(k).next_pn_spec(), new.v_sent(k).next_pn_spec()));
+             assert(log_pns(l1, k) == log_pns(l0, k) + packets_pns(d.packets, k));
+         }
+-        lemma_peer_kept(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
++        lemma_peer_sent(p.cs, rxq_of(old).cid_limit, frames_of(rx_of(old.rx_log)), old.cids.peer_cids, new.cids.peer_cids);
+         unfold::lemma_unfold_v_phase_spec(new);
+-        assert(none_evicted(old.cids.peer_cids)) by { reveal(peer_tied); }
+-        assert(none_evicted(new.cids.peer_cids)) by { reveal(peer_tied); }
+         crate::cid_went::lemma_marked_sent(l0, d, old.cids.peer_cids, new.cids.peer_cids);
+         lemma_rets_sent(log_frames(l0), old.cids.peer_cids, sent_frames(d.packets), new.cids.peer_cids);
+         lemma_levels_kept(rx_of(old.rx_log), rxq_of(old), rxq_of(new));
+diff --git a/crates/quic/src/rfc_resets.rs b/crates/quic/src/rfc_resets.rs
+index 20e13d63b..85e56a1af 100644
+--- a/crates/quic/src/rfc_resets.rs
++++ b/crates/quic/src/rfc_resets.rs
+@@ -117,8 +117,8 @@ pub proof fn lemma_polled_held(v: SpecConn)
+     }
+ }
+ 
+-/// A call that receives no packet and polls nothing leaves them so: what it sent stays sent, and it retires no ID but those that the
+-/// client's Retire Prior To names.
++/// A call that receives, sends and polls nothing leaves them so. One that sends may retire the ID of a path that was left, and the table
++/// drops its token at the poll after it.
+ pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
+     requires
+         tokens_held(o),
+@@ -126,7 +126,7 @@ pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
+         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+         n.cids.tokens_registered == o.cids.tokens_registered,
+         n.rx_log == o.rx_log,
+-        crate::conn::log_grown(o.out_log, n.out_log),
++        n.out_log == o.out_log,
+     ensures
+         tokens_held(n),
+ {
+@@ -135,22 +135,6 @@ pub proof fn lemma_held_on(o: SpecConn, n: SpecConn)
+         assert forall|t: [u8; 16]| #[trigger] n.cids.tokens_registered.contains(t) implies reset_told(n, t@) by {
+             let g = frames_of(rx_of(o.rx_log));
+             let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(g, o.out_log, i, s, c, t@);
+-            let k = choose|k: int| 0 <= k < o.out_log.len() && (#[trigger] o.out_log[k]).packets.len() > 0 && o.out_log[k].packets[0].dcid == c;
+-            assert(n.out_log[k] == o.out_log[k]);
+-            let l = log_frames(n.out_log);
+-            assert(!l.contains(SpecFrame::RetireConnectionId(s))) by {
+-                let q = n.cids.peer_cids;
+-                assert(rxq_of(n).peer_cids == q);
+-                assert(peer_tied(ends_of(n).cs, rxq_of(n).cid_limit, g, q) && rets_tied(l, q)) by {
+-                    reveal(q_tied);
+-                }
+-                reveal(peer_tied);
+-                reveal(rets_tied);
+-                if l.contains(SpecFrame::RetireConnectionId(s)) {
+-                    let x = choose|x: int| 0 <= x < l.len() && l[x] == SpecFrame::RetireConnectionId(s);
+-                    assert(l[x] is RetireConnectionId);
+-                }
+-            }
+             assert(reset_by(g, n.out_log, i, s, c, t@));
+         }
+     }
+@@ -180,13 +164,13 @@ pub proof fn lemma_retires_sent(old: SpecConn, new: SpecConn, d: SpecOutDatagram
+     requires
+         crate::api_spec::conn_vocab::v_transmit_ok(old, new, d),
+     ensures
+-        frames_retire(sent_frames(d.packets), old.cids.peer_cids),
++        frames_retire(sent_frames(d.packets), new.cids.peer_cids),
+ {
+     unfold::lemma_unfold_v_transmit_ok(old, new, d);
+-    assert forall|x: int| 0 <= x < d.packets.len() implies frames_retire((#[trigger] d.packets[x]).frames, old.cids.peer_cids) by {
++    assert forall|x: int| 0 <= x < d.packets.len() implies frames_retire((#[trigger] d.packets[x]).frames, new.cids.peer_cids) by {
+         unfold::lemma_unfold_v_packet_said(new, old, d.packets[x]);
+     }
+-    lemma_retires_in(d.packets, old.cids.peer_cids);
++    lemma_retires_in(d.packets, new.cids.peer_cids);
+ }
+ 
+ /// `t` is a token to take (`reset_told`), of an ID that the client did not contradict (`contradicts`, against §19.15): it gave the ID, its number
+@@ -212,7 +196,7 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
+     let (i, s, c) = choose|i: int, s: u64, c: Seq<u8>| #[trigger] reset_by(frames_of(rx_of(v.rx_log)), v.out_log, i, s, c, t) && !contradicts(ends_of(v).cs, frames_of(rx_of(v.rx_log)), s, c, t);
+     let (q, g, cs) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), ends_of(v).cs);
+     assert(rxq_of(v).peer_cids == q);
+-    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_marked(v.out_log, q)) by {
++    assert(peer_tied(cs, rxq_of(v).cid_limit, g, q) && log_marked(v.out_log, q) && rets_tied(log_frames(v.out_log), q)) by {
+         reveal(q_tied);
+     }
+     crate::rfc_cids::lemma_given_there(cs, rxq_of(v).cid_limit, g, q, i);
+@@ -226,6 +210,7 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
+     }
+     assert(went(q.entries(), s)) by {
+         reveal(log_marked);
++        assert(!q.evicted(s)) by { reveal(rets_tied); }
+     }
+     q.lemma_wf();
+     reveal(went);
+diff --git a/crates/quic/src/rfc_tokens.rs b/crates/quic/src/rfc_tokens.rs
+index 29f867e3c..13b0fdeed 100644
+--- a/crates/quic/src/rfc_tokens.rs
++++ b/crates/quic/src/rfc_tokens.rs
+@@ -62,10 +62,10 @@ pub open spec fn floor_told(q: crate::cid::PeerCids, l: Seq<RxPkt>) -> bool {
+         0 <= i < l.len() && 0 <= j < l[i].p.frames.len() ==> frame_retires_below(#[trigger] l[i].p.frames[j], q.largest_rpt_spec())
+ }
+ 
+-/// Every RETIRE_CONNECTION_ID sent is for an ID below `q`'s Retire Prior To.
++/// Every RETIRE_CONNECTION_ID sent is for an ID below `q`'s Retire Prior To, or one that `q` retired of our own accord.
+ #[verifier::opaque]
+ pub open spec fn rets_below(out: Seq<SpecOutDatagram>, q: crate::cid::PeerCids) -> bool {
+-    forall|x: u64| #[trigger] log_frames(out).contains(SpecFrame::RetireConnectionId(x)) ==> x < q.largest_rpt_spec()
++    forall|x: u64| #[trigger] log_frames(out).contains(SpecFrame::RetireConnectionId(x)) ==> x < q.largest_rpt_spec() || q.evicted(x)
+ }
+ 
+ /// The packets whose every frame was acted on: all of them, but for the last once the connection has ended, which may be
+@@ -290,6 +290,7 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
+         n.cids.peer_cids.received_cids() == o.cids.peer_cids.received_cids(),
+         n.cids.peer_cids.wf(),
+         n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec(),
++        forall|s: u64| s >= n.cids.peer_cids.largest_rpt_spec() && #[trigger] o.cids.peer_cids.evicted(s) ==> n.cids.peer_cids.evicted(s),
+         n.rx_log == o.rx_log,
+         tokens_moved(o, n),
+         n.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+@@ -310,7 +311,8 @@ pub proof fn lemma_tokens_kept(o: SpecConn, n: SpecConn)
+     }
+     if !(n.v_phase_spec() is Open) {
+         reveal(rets_below);
+-        assert forall|x: u64| #[trigger] log_frames(n.out_log).contains(SpecFrame::RetireConnectionId(x)) implies x < n.cids.peer_cids.largest_rpt_spec() by {
++        assert forall|x: u64| #[trigger] log_frames(n.out_log).contains(SpecFrame::RetireConnectionId(x)) implies x < n.cids.peer_cids.largest_rpt_spec()
++            || n.cids.peer_cids.evicted(x) by {
+             assert(log_frames(o.out_log).contains(SpecFrame::RetireConnectionId(x)));
+         }
+     }
+@@ -370,6 +372,7 @@ proof fn lemma_recorded_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize
+         recorded_told(v2.cids.peer_cids, l + add),
+         floor_told(v2.cids.peer_cids, l + add),
+         v.cids.peer_cids.largest_rpt_spec() <= v2.cids.peer_cids.largest_rpt_spec(),
++        forall|s: u64| s >= v2.cids.peer_cids.largest_rpt_spec() && #[trigger] v.cids.peer_cids.evicted(s) ==> v2.cids.peer_cids.evicted(s),
+     decreases ps.len(),
+ {
+     reveal(packets_got);
+@@ -384,6 +387,7 @@ proof fn lemma_recorded_ran(l: Seq<RxPkt>, v: SpecConn, path: PathId, len: usize
+         if packet_taken(m, path, len, first, y) {
+             let q = choose|q: RxQ| #[trigger] frames_run(rxq_of(m), y.kind, y.dcid, y.frames, q) && packet_settles(y.kind, q, rxq_of(v2));
+             lemma_given_run(rxq_of(m), y.kind, y.dcid, y.frames, q);
++            assert(forall|s: u64| s >= q.peer_cids.largest_rpt_spec() && #[trigger] m.cids.peer_cids.evicted(s) ==> q.peer_cids.evicted(s)) by { reveal(given_by); }
+             let x = RxPkt { path, now, sent, p: y };
+             lemma_recorded_packet(m.cids.peer_cids, l + a, x, q.peer_cids);
+             assert((l + a).push(x) =~= l + add);
+@@ -400,6 +404,7 @@ proof fn lemma_rets_more(out: Seq<SpecOutDatagram>, q: crate::cid::PeerCids, q2:
+     requires
+         rets_below(out, q),
+         q.largest_rpt_spec() <= q2.largest_rpt_spec(),
++        forall|s: u64| s >= q2.largest_rpt_spec() && #[trigger] q.evicted(s) ==> q2.evicted(s),
+     ensures
+         rets_below(out, q2),
+ {
+@@ -425,6 +430,7 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
+     if ps.len() == 0 {
+         assert(n.cids.peer_cids.received_cids() == o.cids.peer_cids.received_cids()) by { reveal(conn_frames_judged); }
+         assert(n.cids.peer_cids.largest_rpt_spec() == o.cids.peer_cids.largest_rpt_spec()) by { reveal(conn_frames_judged); }
++        assert(ids_gone_for_good(o, n)) by { reveal(conn_frames_judged); }
+         lemma_tokens_kept(o, n);
+     } else {
+         let (v0, k, v, a) = choose|v0: SpecConn, k: int, v: SpecConn, a: Seq<RxPkt>| #[trigger] rx_logged_by(o, n, path, len, now, ps, err, v0, k, v, a);
+@@ -435,6 +441,7 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
+         if k < ps.len() && !(n.v_phase_spec() is Open) {
+             let x = RxPkt { path, now: t, sent, p: ps[k] };
+             assert(given_by(v.cids.peer_cids, ps[k].frames, n.cids.peer_cids)) by { reveal(packet_stops); }
++            assert(forall|s: u64| s >= n.cids.peer_cids.largest_rpt_spec() && #[trigger] v.cids.peer_cids.evicted(s) ==> n.cids.peer_cids.evicted(s)) by { reveal(given_by); }
+             lemma_recorded_packet(v.cids.peer_cids, l + a, x, n.cids.peer_cids);
+             assert((l + a).push(x) =~= l + a.push(x));
+             lemma_registered(o, n, a.push(x));
+@@ -448,6 +455,13 @@ pub proof fn lemma_tokens_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usi
+                     assert(rxq_of(n).peer_cids == rxq_of(v).peer_cids);
+                 }
+             }
++            assert(forall|s: u64| s >= n.cids.peer_cids.largest_rpt_spec() && #[trigger] v.cids.peer_cids.evicted(s) ==> n.cids.peer_cids.evicted(s)) by {
++                reveal(packet_stops);
++                reveal(given_by);
++                if n.v_phase_spec() is Open {
++                    assert(rxq_of(n).peer_cids == rxq_of(v).peer_cids);
++                }
++            }
+             lemma_recorded_more(v.cids.peer_cids, l + a, Seq::empty(), n.cids.peer_cids);
+             assert((l + a) + Seq::<RxPkt>::empty() =~= l + a);
+             lemma_registered(o, n, a);
