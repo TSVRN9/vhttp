@@ -27,3 +27,8 @@ second. No proof here says that the server makes no such reply.
 
 A premise `ls[who[c]].out == led_of(run, units, n).0.ls[who[c]].out` put `lemma_rests` and `lemma_rests_everywhere` from 17% to over the
 cap. It is an opaque predicate now (`resting::wrote_last`).
+
+## Checked at handover
+
+`quic` whole on seed 0; the changed `shell` modules by `scripts/quick.sh`; the cheap gates. Not run: `shell` whole after the last
+two critic fixes, seeds 1-4, `cargo test`.
