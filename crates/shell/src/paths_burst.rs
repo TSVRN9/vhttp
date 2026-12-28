@@ -289,9 +289,9 @@ proof fn lemma_burst_puts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs:
     }
 }
 
-/// A datagram of a transmit whose connection was open and is not after it, from before it ended.
+/// Up to its last open datagram, the transmit that ended its connection is woven, and keeps the clause as one of an open connection does.
 #[verifier::spinoff_prover]
-proof fn lemma_burst_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec, v: int)
+proof fn lemma_burst_ended(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -299,12 +299,13 @@ proof fn lemma_burst_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         tps_as(led_of(run, units, i).0, ls),
         led_of(run, units, i).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        all_burst(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let (j, e) = (w.who[c], run[i].slots[c].q.h3s.conn);
             let (m, a) = (w.ls[j].acts.len() as int, w2.ls[j].acts);
             &&& 0 <= j < w.ls.len() && w.ls[j].acts.is_prefix_of(a)
-            &&& 0 <= v && m + v < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
+            &&& m < y.n <= a.len() && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
             &&& polls_on(y.r, e.ld.steps.len() as int)
             &&& forall|q: int| m <= q < a.len() ==> (#[trigger] a[q]) is Sent
         }),
@@ -312,8 +313,8 @@ proof fn lemma_burst_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            burst_ok(h, cfg, ls[j], put_all(whole_of(run, units, i)[j], xs.take(v)), xs[v])
+            let zs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int).take(y.n - w.ls[j].acts.len());
+            all_burst(h, cfg, ls[j], woven(y.r, y.addrs, true, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, whole_of(run, units, i)[j], zs))
         }),
 {
     hide(server_ok_run);
@@ -321,15 +322,11 @@ proof fn lemma_burst_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     let j = w.who[c];
     let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
     let m = a.len() as int;
-    let xs = a2.skip(m);
-    let zs = xs.take(y.n - m);
+    let zs = a2.skip(m).take(y.n - m);
     let e = run[i].slots[c].q.h3s.conn.ld;
     let o = e.steps.len() as int;
-    assert forall|q: int| 0 <= q < xs.len() implies (#[trigger] xs[q]) is Sent by {
-        assert(xs[q] == a2[m + q]);
-    }
     assert forall|q: int| 0 <= q < zs.len() implies (#[trigger] zs[q]) is Sent by {
-        assert(zs[q] == xs[q]);
+        assert(zs[q] == a2[m + q]);
     }
     lemma_ends_start(h, cfg, run, units, i, c, y);
     assert(y.r.at(o) == e.now_state() && y.r.steps.take(o) == e.steps) by {
@@ -341,12 +338,24 @@ proof fn lemma_burst_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     lemma_owed_upto(h, cfg, run, units, i, c);
     lemma_spent_upto(h, cfg, ls, run, units, i, c);
-    assert(zs.take(v) =~= xs.take(v));
-    assert forall|q: int| 0 <= q < xs.take(v).len() implies (#[trigger] xs.take(v)[q]) is Sent by {
-        assert(xs.take(v)[q] == xs[q]);
+    let n = zs.len() as int;
+    lemma_burst_weave(h, cfg, l, y.r, o, b, zs, y.addrs, n);
+    lemma_burst_recs(h, cfg, l, weave(y.r, y.addrs, true, o, b, zs, n), y.r, y.addrs, stop(y.r, true, o, zs, n), y.r.steps.len() as int);
+}
+
+/// A close after the acts before it: within any burst.
+proof fn lemma_burst_closes(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
+    requires
+        all_burst(h, cfg, l, b),
+        forall|v: int| 0 <= v < xs.len() ==> ((#[trigger] xs[v]) matches Act::Sent { ps, .. } && all_close(ps)),
+    ensures
+        all_burst(h, cfg, l, put_all(b, xs)),
+{
+    assert forall|v: int| 0 <= v < xs.len() implies burst_ok(h, cfg, l, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
+        lemma_close_weightless(h, xs[v]->Sent_at as int, xs[v]->Sent_ps);
     }
-    lemma_put_all_sent(b, xs.take(v));
-    lemma_burst_act(h, cfg, l, y.r, o, b, zs, y.addrs, v, b + xs.take(v));
+    lemma_burst_puts(h, cfg, l, b, xs, xs.len() as int);
+    assert(xs.take(xs.len() as int) =~= xs);
 }
 
 /// The transmit of a connection that is not open after it.
@@ -367,35 +376,49 @@ proof fn lemma_burst_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
     let j = w.who[c];
+    lemma_unit_at(h, cfg, run, units, i);
     let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
     let m = a.len() as int;
     let xs = a2.skip(m);
-    let y = lemma_transmit_ends(h, cfg, run, units, i, c);
-    lemma_transmit_acts(h, cfg, run, units, i, j);
-    lemma_unit_at(h, cfg, run, units, i);
-    lemma_leads(old, u, new, w, w2, h, c);
-    assert(whole_of(run, units, i + 1)[j] == put_all(b, xs)) by {
-        reveal(whole_next);
-    }
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
-        assert(xs[v] == a2[m + v]);
-    }
-    assert forall|v: int| 0 <= v < xs.len() implies burst_ok(h, cfg, l, put_all(b, xs.take(v)), #[trigger] xs[v]) by {
-        if m + v < y.n {
+    if old.slots[c].q.h3s.conn.v_phase_spec() is Open {
+        let y = crate::ending_home::lemma_ending_split(h, cfg, run, units, i, c);
+        if y.n <= m {
+            assert forall|v: int| 0 <= v < xs.len() implies ((#[trigger] xs[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
+                assert(crate::home_end::quit_act(xs[v]));
+            }
+            lemma_burst_closes(h, cfg, l, b, xs);
+        } else {
+            let k = y.n - m;
+            let (zs, us) = (xs.take(k), xs.skip(k));
+            let g = woven(y.r, y.addrs, true, old.slots[c].q.h3s.conn.ld.steps.len() as int, b, zs);
             assert forall|q: int| m <= q < a2.len() implies (#[trigger] a2[q]) is Sent by {
                 assert(a2[q] == xs[q - m]);
             }
-            lemma_burst_before(h, cfg, ls, run, units, i, c, y, v);
-        } else {
-            assert(xs[v]->Sent_ps == a2[m + v]->Sent_ps && all_close(xs[v]->Sent_ps)) by {
-                reveal(closes_from);
-                assert(a2[m + v] == xs[v]);
+            lemma_burst_ended(h, cfg, ls, run, units, i, c, y);
+            assert forall|v: int| 0 <= v < us.len() implies ((#[trigger] us[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
+                assert(us[v] == xs[k + v]);
+                assert(crate::home_end::quit_act(xs[k + v]));
             }
-            lemma_close_weightless(h, xs[v]->Sent_at as int, xs[v]->Sent_ps);
+            lemma_burst_closes(h, cfg, l, g, us);
         }
+    } else {
+        let y = lemma_transmit_ends(h, cfg, run, units, i, c);
+        assert(y.n <= m);
+        lemma_transmit_acts(h, cfg, run, units, i, j);
+        assert(!ends_here(old, u, new, w2, j)) by {
+            if ends_here(old, u, new, w2, j) {
+                lemma_leads(old, u, new, w, w2, h, c);
+                reveal(ending_unit);
+            }
+        }
+        lemma_leads(old, u, new, w, w2, h, c);
+        lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
+        assert forall|v: int| 0 <= v < xs.len() implies ((#[trigger] xs[v]) matches Act::Sent { ps, .. } && all_close(ps)) by {
+            assert(xs[v] == a2[m + v]);
+            reveal(closes_from);
+        }
+        lemma_burst_closes(h, cfg, l, b, xs);
     }
-    lemma_burst_puts(h, cfg, l, b, xs, xs.len() as int);
-    assert(xs.take(xs.len() as int) =~= xs);
 }
 
 // =====================================================================================================================
