@@ -36,3 +36,5 @@ none of its end.
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.
 
 That the schedule and the account are of one run (`fair::woven`), that the stop's steps are few (`asides_few`) and `accounted_by` are ensured by `crate::run`.
+
+Checked at 9f1c6893a: `shell` whole on seed 0; the changed modules and their users on seeds 1 to 4; the gates of `scripts/ready.sh`, and the tests of shell and os.
