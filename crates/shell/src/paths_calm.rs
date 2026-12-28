@@ -18,7 +18,9 @@ use quic::api_spec::evict::path_slot;
 use quic::api_spec::ld_rtt::lemma_declared_same;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_step;
-use quic::api_spec::ld_run::{LdAct, LdState};
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::ld_ok;
 use quic::datagram::PathId;
 
 verus! {
@@ -121,6 +123,36 @@ pub proof fn lemma_paths_calm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     }
 }
 
+/// Steps `i` to `j` of `r`, all such: the invariant of the run that `lemma_paths_calm` keeps, over a stretch of it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_paths_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>, z: PathId)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= r.steps.len(),
+        forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Path),
+        forall|v: int| i <= v < j ==> batch_known(#[trigger] r.at(v).v, m),
+        addrs_apart(m),
+        m.contains_key(z),
+        r.at(i).v.cc.contains_key(z),
+        r.at(i).v.rtt[z] == rtt(h, cfg, l, a, m[z]),
+    ensures
+        r.at(j).v.cc.contains_key(z),
+        r.at(j).v.rtt[z] == rtt(h, cfg, l, a + run_acts(r, m, i, j), m[z]),
+    decreases j - i,
+{
+    if i == j {
+        assert(a + run_acts(r, m, i, j) =~= a);
+    } else {
+        lemma_paths_calm_range(h, cfg, l, a, r, i, j - 1, m, z);
+        quic::api_spec::ld_thm::lemma_at(r, j - 1);
+        quic::api_spec::ld_fate::lemma_fit(r, j - 1);
+        let b = a + run_acts(r, m, i, j - 1);
+        assert(batch_known(r.at(j - 1).v, m));
+        lemma_paths_calm(h, cfg, l, b, r.at(j - 1), r.steps[j - 1].act, r.at(j), m, z);
+        assert(a + run_acts(r, m, i, j) =~= b + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, m));
+    }
+}
+
 /// Only the controller's step moves a round trip, where no sample is taken and no estimator starts.
 #[verifier::spinoff_prover]
 proof fn lemma_still(s: LdState, act: LdAct, t: LdState, z: PathId)
@@ -133,6 +165,23 @@ proof fn lemma_still(s: LdState, act: LdAct, t: LdState, z: PathId)
         t.v.cc.contains_key(z),
         t.v.rtt[z] == s.v.rtt[z],
 {
+}
+
+/// A batch that shows persistent congestion on `z` has a record sent on it.
+#[verifier::spinoff_prover]
+proof fn lemma_on_record(w: SpecRecovery, b: SpecRecBatch, mad: u64, z: PathId)
+    ensures
+        persists_on(w, b, mad, z) ==> exists|i: int| 0 <= i < b.records.len() && (#[trigger] b.records[i]).path == z,
+{
+    if persists_on(w, b, mad, z) {
+        let dur = est_dur(b.est, z, mad);
+        let (c, rt) = (w.cc[z], pc_rtt(w.rtt[z], b.floor));
+        assert(pc_declared(b.records, z, c, rt, dur));
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < j < b.records.len() && quic::api::recovery::pc_eligible(#[trigger] b.records[i], z, c, rt) && quic::api::recovery::pc_eligible(
+                #[trigger] b.records[j], z, c, rt) && b.records[j].time - b.records[i].time > dur && forall|k: int| i < k <= j ==> !(#[trigger] b.records[k]).acked_before;
+        assert(b.records[i].path == z);
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -163,14 +212,7 @@ proof fn lemma_paths_pump(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             let ps = persist_acts(t.v, x, mad, m, x.records.len() as int);
             assert(a + ys =~= a.push(c) + ps);
             lemma_persists_rtt(h, cfg, l, a.push(c), t.v, x, mad, m, z, x.records.len() as int);
-            if persists_on(t.v, x, mad, z) {
-                let dur = est_dur(x.est, z, mad);
-                let (i, j) = choose|i: int, j: int|
-                    0 <= i < j < x.records.len() && quic::api::recovery::pc_eligible(#[trigger] x.records[i], z, t.v.cc[z], pc_rtt(t.v.rtt[z], x.floor))
-                        && quic::api::recovery::pc_eligible(#[trigger] x.records[j], z, t.v.cc[z], pc_rtt(t.v.rtt[z], x.floor))
-                        && x.records[j].time - x.records[i].time > dur && forall|k: int| i < k <= j ==> !(#[trigger] x.records[k]).acked_before;
-                assert(x.records[i].path == z);
-            }
+            lemma_on_record(t.v, x, mad, z);
         } else {
             assert(a + ys =~= a.push(c));
         }

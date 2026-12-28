@@ -76,3 +76,23 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
 - Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
   the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
   needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
+
+## Steps 5 and 6 (session recpaths2, branch phase-cl-recpaths2)
+
+**`paths_told` at each view is not enough to prove them.** Inside a unit, `fate`, `lost_ok` and `settled` read the round trip as each ACK
+frame and each loss leaves it, and whether a later ACK frame samples depends on what an earlier one declared lost. `home::sync` carries the
+round trip, the largest acknowledged, `waits`, `nears` and the rulings as one invariant, entry by entry of a unit's log
+(`home_log::lemma_unit_level`). So the round trip of step 4 and step 5 are one induction. What it needs over several paths:
+
+- `sync` over the table: `s.v.rtt[q] == rtt(acts, m[q])` of every path `q`, in place of the one path `z` of the one address `x`;
+- `current_path(acts before the datagram) == m[active path]`, which `fate` and `lost_ok` read and recovery does not (row mm-path-act);
+- `stands` without `one_addr`: each record on a path of the table (`recs::tied` has it).
+
+`Pto` and `Persist` sit on the same invariant (`home_fired` reads `home_run::home_slot` at the view; `Persist` of several paths has no
+proof on phase-cl-persist either, which proves it of a client that stayed). **None of `rulings`, `pto_due` or `lasts_anew` is proved of a
+client with several addresses; `verdict_left` and `order_left` are unchanged.**
+
+**Proved** (`paths_calm`): a step of recovery that no ACK frame makes and that starts no estimator or path keeps the round trip of every
+path of the table as the acts have it, persistent congestion included (`lemma_paths_calm`, over a stretch of a run
+`lemma_paths_calm_range`). It is the multi-path form of the round-trip part of `home::lemma_calm_step`, for the units that hear no
+datagram. It has no caller yet; its premise `batch_known` is what `recs::tied` says of records, not yet carried to the lost backlog.
