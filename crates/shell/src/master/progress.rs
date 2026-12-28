@@ -488,6 +488,13 @@ pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) ->
     &&& challenged(h, a.take(i), n, x, true)
 }
 
+/// A challenge in the datagram act `n` sent to `x` has no answer by `a`, and the packet that holds it is not lost by `all`. (Another
+/// packet of the datagram may get through where that one did not.)
+pub open spec fn asked_still(h: Seq<Ev>, a: Seq<Act>, all: Seq<Act>, n: int, x: Addr) -> bool {
+    a[n] matches Act::Sent { ps, .. } && exists|i: int| 0 <= i < frames_of(0, x, ps).len() && ((#[trigger] frames_of(0, x, ps)[i]).f matches SpecFrame::PathChallenge(d)
+        && times_in(frames_in(h, a), SpecFrame::PathResponse(d)) == 0 && !missing(h, all, frames_of(0, x, ps)[i].k, frames_of(0, x, ps)[i].pn))
+}
+
 /// A challenge to `x` waits for its answer, neither `missing` nor given up.
 pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
@@ -497,7 +504,7 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         a.take(n),
         ev_now(h[a[n]->Sent_at]),
         x,
-    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
+    ) && asked_still(h, a, a, n, x)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
@@ -514,7 +521,7 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 /// later challenge there answered: `x` was validated since, and nothing is out.
 pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, all: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && (forall|k: int| n < k < a.len() ==> !#[trigger] challenged(h, a, k, x, true))
-        && (exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, all, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)) && {
+        && asked_still(h, a, all, n, x) && {
         let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
         let q = longest_ptos(h, cfg, l, a, a.len());
         time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
