@@ -22,7 +22,16 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
   unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
 - A close of ours to a client that had not proved its address, or after something else had ended the connection.
-- A close that really was held back from a client that had not proved its address: `shut_unsaid`'s three-PTO wait and `!close_fits`.
+- A close that really was held back from a client that had not proved its address. It needs `shut_unsaid` (where the close is for a `may_close`
+  error or a stop), and its `!close_fits` is not to be had yet:
+  - `amps_low::slot_low` bounds what the path counts from below only while the connection is open; needed at Closing views too (quic counts a
+    datagram on a known path there, `rx.rs`, `on_recv_closing`).
+  - Nothing ties `master::bytes_from` (datagrams that name the connection) to `amps_low`'s `recv_by` (datagrams the server gave it): needed
+    `bytes_from <= recv_by` for a life at one address (the routing half of row owes-pathless).
+  - Read off the code, no test: quic does not validate the path on the Handshake packet that closes the connection (`api_spec/held.rs`), while
+    `master::validated` counts every Handshake packet opened, so `close_fits` holds there although quic may hold the close (for
+    `CRYPTO_BUFFER_EXCEEDED`, a `may_close` error, after a flight that used the allowance). RFC 9000 §8.1 says "can consider", so the server
+    may hold it; to meet the statement it has to validate the path there.
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
 - `told_retire`, a reset token, numbers used up, a path that failed.
 - **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
