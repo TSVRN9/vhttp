@@ -167,13 +167,13 @@ pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //# the PTO after having received a packet protected using the new keys.
 /// MM-45 (fixed), which was too strict: once a packet under the new keys was opened, the old ones need not be tried for longer than three PTOs
 /// after our own first packet `i` under the new keys, also if the client's came later.
-pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat, pn: u64)
+pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, i: int, gen: nat, pn: u64)
     requires
         gen + 1 == gen_sent(a) && gen_got(a) == gen_sent(a),
         0 <= i < a.len() && has_gen(a[i], gen + 1),
         time_of(h, a) >= time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)),
     ensures
-        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
+        !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, gen, pn),
 {
 }
 
@@ -186,6 +186,7 @@ pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConf
     requires
         gen_sent(a) == gen_got(a) + 1,
         p.kind is OneRtt,
+        !newer_came(h, cfg, l, a, at, gen_got(a), p.pn),
         taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -200,12 +201,12 @@ pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConf
 
 /// `tries_gen` was too strict: a second update that no client may send yet, for none of its packets under the keys in use was opened with a lower number
 /// (so none was acknowledged, RFC 9001 §6.1), did have to be opened. Our server reads its Key Phase bit as the keys before those.
-pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, pn: u64)
+pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, pn: u64)
     requires
         gen_used(a) > 0,
         forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> !(p.kind is OneRtt && gen == gen_used(a) && p.pn <= pn)),
     ensures
-        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen_used(a) + 1, pn),
+        !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, gen_used(a) + 1, pn),
 {
 }
 
@@ -227,10 +228,47 @@ pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
     lemma_owed_open(h, cfg, l, a, b, at, off, gen_used(a) + 1, p);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// The near case of `newer_came` (row e4-gen-tried): a packet `p` under the newest keys the acts have, delayed past a key update of the client, numbered below
+/// every packet that came under the newer keys, is owed: a server that drops it because an update came is refused.
+pub proof fn lemma_delayed_old_keys_dropped_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+    requires
+        p.kind is OneRtt,
+        forall|i: int, o: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv ==> !#[trigger] came_under(h, cfg, l, a, ev_data(h[i]), gen_used(a) + 1, o, lg, p.pn),
+        taken_ok(h, cfg, l, a, at, off, gen_used(a), a.len(), p) && addressed(h, cfg, l, at, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_used(a), largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+        !passed_over(h, cfg, l, a, b, at, off, p),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    lemma_owed_open(h, cfg, l, a, b, at, off, gen_used(a), p);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// `tries_gen` was too strict: the keys before the newest were owed on a number above a packet that came under the newest, which no client may send
+/// (RFC 9001 §6.4).
+pub proof fn lemma_old_keys_above_newer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, i: int, o: nat, lg: Option<u64>, g: nat, pn: u64)
+    requires
+        g == gen_used(a) || g + 1 == gen_used(a),
+        0 <= i < at && h[i] is Recv && came_under(h, cfg, l, a, ev_data(h[i]), g + 1, o, lg, pn),
+    ensures
+        !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, g, pn),
+{
+}
+
 /// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
 pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -246,7 +284,7 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// passed over.
 #[verifier::opaque]
 pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
-    &&& tries_gen(h, cfg, l, a, p.kind, g, p.pn)
+    &&& tries_gen(h, cfg, l, a, at, p.kind, g, p.pn)
     &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
@@ -288,7 +326,7 @@ pub proof fn lemma_misplaced_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// `missed` from its clauses.
 pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, g, p.pn),
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
