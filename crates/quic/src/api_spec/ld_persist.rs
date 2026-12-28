@@ -175,9 +175,10 @@ proof fn lemma_batch_gen(r: LdRun, n: int, m: int)
             lemma_batch_gen(r, i, j);
         } else {
             assert(pushed(a, act, c));
-            assert(act is Lost);
-            assert(a.fl[sp(act->Lost_k)].len() > 0);
-            super::ld_late::lemma_flight_live(r, i, act->Lost_k);
+            assert(act is Lost || act is Evicted);
+            let j = if act is Lost { act->Lost_k } else { act->Evicted_k };
+            assert(a.fl[sp(j)].len() > 0);
+            super::ld_late::lemma_flight_live(r, i, j);
         }
     }
 }

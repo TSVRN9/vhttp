@@ -234,16 +234,26 @@ pub open spec fn lost_step(a: LdState, b: LdState, k: PacketKind, now: u64, q: P
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
 //# Alternatively, instead of sending an ack-eliciting packet, the sender
 //# MAY mark any packets still in flight as lost.
-/// One packet given up while a PTO owes a probe, and only when the records are nearly all in use: a probe needs one. The controller has
-/// taken every packet detected before it.
+/// How many packets of `k` one eviction gives up: three, one lot, where an ACK frame of `k` came (RFC 9002 §6.1: a packet is
+/// lost by time only if one sent after it was acknowledged), else one.
+pub open spec fn evict_n(a: LdState, k: PacketKind) -> int {
+    if a.la[sp(k)] is Some {
+        3
+    } else {
+        1
+    }
+}
+
+/// The oldest packets given up (`evict_n` of them, one batch) while a PTO owes a probe, and only when the records are nearly all
+/// in use: a probe needs room. The controller has taken every packet detected before them.
 pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
-    let s = a.fl[sp(k)];
-    &&& s.len() > 0
+    let (s, n) = (a.fl[sp(k)], evict_n(a, k));
+    &&& s.len() >= n
     &&& !rec_has_backlog(a.v)
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
-    &&& rec_step_push(a.v, b.v, k, true, s.take(1))
-    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(1)), ..a })
+    &&& rec_step_push(a.v, b.v, k, true, s.take(n))
+    &&& b == (LdState { v: b.v, fl: a.fl.update(sp(k), s.skip(n)), ..a })
 }
 
 /// The loss detection timer ran at `t`: a PTO fires only if it is due and no space has a loss time (§6.2.1). The 1-RTT space has one

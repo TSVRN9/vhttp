@@ -138,6 +138,26 @@ pub open spec fn c_st_pop() -> nat {
     c_pop() * (h_st() + 1) + c_join()
 }
 
+/// A tree of one record is at most three high.
+proof fn lemma_one_low(t: Tree<SentRecord>)
+    requires
+        wf(t),
+        seq(t).len() == 1,
+    ensures
+        ht(t) <= 3,
+{
+    lemma_height(t);
+    vstd::arithmetic::power2::lemma2_to64();
+    if ht(t) / 2 > 1 {
+        vstd::arithmetic::power2::lemma_pow2_strictly_increases(1, ht(t) / 2);
+    }
+}
+
+/// `pop_three_b`'s cost: three pops and two joins of trees at most four high.
+pub open spec fn c_st_three() -> nat {
+    3 * c_st_pop() + 10 * byteq::avl::c_join2()
+}
+
 /// A tree of at most `MAX_RECORDS` entries is at most 21 high (wt-6 D14: `2^(h/2) <= N + 1 < 2^11`).
 pub proof fn lemma_h21<V>(t: Tree<V>)
     requires
@@ -695,6 +715,55 @@ impl SentStore {
         }
         self.t = rest;
         lost
+    }
+
+    /// The three oldest records in flight split out as one batch in O(log n): a full table's eviction in a space an ACK
+    /// frame came for, whose packets given up are one lot (RFC 9002 B.8).
+    pub fn pop_three_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
+        requires
+            old(self).wf(),
+            old(self).ents().len() >= 3,
+            old(bud).n() >= c_st_three(),
+        ensures
+            final(self).wf(),
+            wf(r),
+            recs_ok(seq(r)),
+            seq(r) == old(self).ents().take(3),
+            final(self).ents() == old(self).ents().skip(3),
+            final(self).next_pn_spec() == old(self).next_pn_spec(),
+            final(self).issued() == old(self).issued(),
+            final(self).largest_acked_spec() == old(self).largest_acked_spec(),
+            final(self).mark_next_spec() == old(self).mark_next_spec(),
+            final(self).t_last_spec() == old(self).t_last_spec(),
+            old(bud).n() - final(bud).n() <= c_st_three(),
+            final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<SentRecord>(),
+    {
+        let ghost s = self.ents();
+        proof {
+            self.lemma_wf();
+            lemma_st_costs();
+            vstd::arithmetic::power2::lemma2_to64();
+            vstd::arithmetic::power2::lemma2_to64_rest();
+        }
+        let a = self.pop_front_b(Tracked(bud));
+        let b = self.pop_front_b(Tracked(bud));
+        let c = self.pop_front_b(Tracked(bud));
+        proof {
+            self.lemma_wf();
+            assert(seq(a) =~= s.subrange(0, 1));
+            assert(seq(b) =~= s.subrange(1, 2));
+            assert(seq(c) =~= s.subrange(2, 3));
+            lemma_one_low(a);
+            lemma_one_low(b);
+            lemma_one_low(c);
+        }
+        let ab = join2_b(a, b, Tracked(bud));
+        let r = join2_b(ab, c, Tracked(bud));
+        proof {
+            assert(seq(r) =~= s.take(3));
+            assert(self.ents() =~= s.skip(3));
+        }
+        r
     }
 
     /// QC6CUT6-R2: the front record (the oldest in flight) split out as a batch of one in O(log n), for a full

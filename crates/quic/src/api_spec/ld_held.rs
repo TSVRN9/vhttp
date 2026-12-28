@@ -213,16 +213,17 @@ proof fn lemma_carry_step(a: LdState, act: LdAct, b: LdState, f: Claim)
         },
         LdAct::Evicted { k } => {
             let u = a.fl[sp(k)];
-            assert(u.take(1).len() == 1);
-            lemma_push_waits(a.v, b.v, k, true, u.take(1), f);
+            let e = evict_n(a, k);
+            assert(u.take(e).len() == e);
+            lemma_push_waits(a.v, b.v, k, true, u.take(e), f);
             if aloft(a, f) {
                 reveal(aloft);
                 let x = choose|x: int| 0 <= x < s.len() && bears((#[trigger] s[x]).frames, f);
                 if k is OneRtt {
-                    if x < 1 {
-                        assert(u.take(1)[x] == s[x]);
+                    if x < e {
+                        assert(u.take(e)[x] == s[x]);
                     } else {
-                        assert(b.fl[2][x - 1] == s[x]);
+                        assert(b.fl[2][x - e] == s[x]);
                     }
                 } else {
                     assert(b.fl[2] == s);
@@ -324,7 +325,7 @@ proof fn lemma_low_fl(a: LdState, act: LdAct, b: LdState)
                 }
             },
             LdAct::Lost { k, now, q, n } if sp(k) == i => assert(b.fl[i][x] == s[n + x]),
-            LdAct::Evicted { k } if sp(k) == i => assert(b.fl[i][x] == s[1 + x]),
+            LdAct::Evicted { k } if sp(k) == i => assert(b.fl[i][x] == s[evict_n(a, k) + x]),
             _ => assert(b.fl[i] == s),
         }
     }

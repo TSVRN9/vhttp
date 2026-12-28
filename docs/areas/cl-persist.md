@@ -26,12 +26,10 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
 3. The second arm (`home_look`: a loss is the `loser` frame's whose pass made it, proved). A loss pass takes every due packet of its
    space (`RecSpaces::on_lost_b` ensures `lost_cut`), so no cost bound splits a look. Left: carry that over the run, so that two `Lost` acts
-   of one `loser` with no clock read or packet between are of one step; and eviction. `free_room_b` can give up one packet, count it and
-   give up another in one poll; if both were also past the time threshold (a full table of 1024, a probe owed, an ACK since that left a loss
-   time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
-   shown by a test. A loss pass in place of an eviction would break `rs_freed` (a pass moves loss times and may empty a store). Planned
-   instead: one eviction takes the three oldest records of a store into one lost batch, before any pump, so one poll makes at most one
-   eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot. 
+   of one `loser` with no clock read or packet between are of one step; and eviction. Mended
+   (`docs/rca/2026-12-28-eviction-split-one-loss.md`): in an acknowledged space one eviction gives up three packets as one lot
+   (`ld_run::evict_n`), so their `Lost` acts are contiguous (the first arm). Left to the proof: that a poll makes at most one
+   eviction. No test shows the history (1022 packets in flight).
 
 ## What `judged_all` leaves open at a datagram (`home_excepted`, branch cl-persist-excepted)
 

@@ -44,7 +44,7 @@ use quic::api_spec::ld_persist::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::{declares, lemma_sents_eliciting};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_run::{ld_ok, newly, paid, sents, timed_anew};
+use quic::api_spec::ld_run::{evict_n, ld_ok, newly, paid, sents, timed_anew};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_thm::*;
@@ -304,15 +304,6 @@ pub proof fn lemma_acked_at_step(a: LdState, act: LdAct, b: LdState, k: PacketKi
     hide(cc_on_acked);
 }
 
-proof fn lemma_evicts_one(a: LdState, act: LdAct, b: LdState)
-    requires
-        quic::api_spec::ld_run::ld_step(a, act, b),
-        act is Evicted,
-    ensures
-        a.fl[sp(act->Evicted_k)].take(1).len() == 1,
-{
-}
-
 #[verifier::spinoff_prover]
 pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
@@ -372,11 +363,8 @@ pub proof fn lemma_stamps_step(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, m: Map
                 lemma_since_more(h, a, ys, g, d.floor);
             } else {
                 assert(pushed(s, act, d));
-                if act is Evicted {
-                    lemma_evicts_one(s, act, z);
-                }
-                assert(act is Lost);
-                let k = act->Lost_k;
+                assert(act is Lost || act is Evicted);
+                let k = if act is Lost { act->Lost_k } else { act->Evicted_k };
                 let (e, f) = match k {
                     PacketKind::Initial => (PacketKind::Handshake, PacketKind::OneRtt),
                     PacketKind::Handshake => (PacketKind::Initial, PacketKind::OneRtt),

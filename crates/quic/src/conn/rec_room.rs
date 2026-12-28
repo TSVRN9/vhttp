@@ -247,9 +247,9 @@ proof fn lemma_ld_freed(a: RecSpaces, b: RecSpaces, e: crate::api::ld_timer::LdE
     }
 }
 
-/// The bytes that freeing one record's room asks for at most: the evicted record's node, and what its handlers ask.
+/// The bytes that freeing one record's room asks for at most: the evicted records' nodes, and what its handlers ask.
 pub open(super) spec fn free_ask() -> nat {
-    byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
+    3 * byteq::avl::node_bytes::<crate::sent::SentRecord>() + super::rec_pump::rec_ask()
 }
 
 /// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
@@ -366,9 +366,9 @@ impl Connection {
         })
     }
 
-    /// The oldest record of a store of two or more evicted to the backlog as lost (QC6CUT6-R2), so no store empties and
-    /// every loss time stays (`rs_freed`). The table is full and the pump has no work, so by the exact count
-    /// (QC6CUT6-R1) some store holds two.
+    /// The oldest records of a store of four or more evicted to the backlog as lost (QC6CUT6-R2; `evict_n` of them, one
+    /// batch), so no store empties and every loss time stays (`rs_freed`). The table is full and the pump has no work, so by
+    /// the exact count (QC6CUT6-R1) some store holds four.
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -377,7 +377,7 @@ impl Connection {
             !rec_has_backlog(old(self).rs.view()),
             old(bud).n() >= c_evict(),
         ensures
-            final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
+            final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_making(old(self).rs.ld(), final(self).rs.ld(), mad),
@@ -911,7 +911,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         !rec_has_backlog(old(rs).view()),
         old(bud).n() >= c_evict(),
     ensures
-        final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
+        final(bud).asked() <= old(bud).asked() + 3 * byteq::avl::node_bytes::<crate::sent::SentRecord>(),
         final(rs).wf(),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
@@ -927,7 +927,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         forall|k: PacketKind| #[trigger] final(rs).store(k).largest_acked_spec() == old(rs).store(k).largest_acked_spec(),
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
-        old(bud).n() - final(bud).n() <= crate::sent_store::c_st_pop() + x_rec(0),
+        old(bud).n() - final(bud).n() <= crate::sent_store::c_st_three() + x_rec(0),
 {
     let ghost r0 = *rs;
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
@@ -939,7 +939,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         lemma_full_has(r0.view(), recs_view(r0.store(i).ents()), recs_view(r0.store(h).ents()), recs_view(r0.store(o).ents()));
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
-        // Four records in three stores: some store holds two.
+        // More than nine records in three stores: some store holds four.
         lemma_no_backlog(r0.view());
         r0.lemma_flight_store(i);
         r0.lemma_flight_store(h);
@@ -948,9 +948,9 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert(r0.view().space_count[1] == r0.store(h).ents().len());
         assert(r0.view().space_count[2] == r0.store(o).ents().len());
     }
-    let k = if rs.has_two_core(i) {
+    let k = if rs.has_four_core(i) {
         i
-    } else if rs.has_two_core(h) {
+    } else if rs.has_four_core(h) {
         h
     } else {
         o
@@ -967,9 +967,9 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] r2.store(k2) == r0.store(k2) by {
             assert(r1.store(k2) == r0.store(k2));
         }
-        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(1)));
+        lemma_push_acked(r0.view(), r2.view(), k, recs_view(r0.store(k).ents().take(crate::api_spec::ld_run::evict_n(r0.ld_state(), k))));
         assert(rs_freed(r0, r2)) by {
-            // One record of the store's two or more leaves it, so it still holds one.
+            // At most three of the store's four or more leave it, so it still holds one.
             assert(r0.store(i).ents().len() + r0.store(h).ents().len() + r0.store(o).ents().len() == r0.view().records_total);
             assert(r2.store(i) == r1.store(i) && r2.store(h) == r1.store(h) && r2.store(o) == r1.store(o));
             assert(r2.store(i).ents().len() > 0 || r2.store(h).ents().len() > 0 || r2.store(o).ents().len() > 0);
@@ -1008,7 +1008,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
                 assert(r2.store(k2) == r0.store(k2));
             }
         }
-        super::sizes::lemma_sub_skip(r0.store(k).ents(), 1);
+        super::sizes::lemma_sub_skip(r0.store(k).ents(), crate::api_spec::ld_run::evict_n(r0.ld_state(), k));
         super::sizes::lemma_rs_sub_step(r0, r2, k);
     }
 }
