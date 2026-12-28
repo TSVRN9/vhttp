@@ -55,3 +55,8 @@ Left before `persists_counted` can leave `act_ok::window_left`:
   (`persistent_judged`); `persistent_loss`, and so the excuse `lasts_anew`, are as they were. The near case, no ACK naming one, is still
   refused (`critic::rtt::lemma_one_frame_counted_between_rejects`). Before the ruling, quic did this and the statement refused it: pair at
   110 and 1150 ms, the server's ACK-only packet at 600 ms, 5988 bytes go if the client's ACK names it, 2397 if not.
+- **The number told between is one a frame names** (`shell/home_told.rs`): every number `ld_judged::told` holds is named by an ACK frame of
+  a packet the life opened (`told_by_acks`, in `lemma_judged_upto` beside `judged_at`), and no life skips a number (`lemma_gapless_upto`), so
+  `between(told(..))` is `named_between` (`lemma_between_named`, `home_excepted::lemma_judged_named`). **Open:** over all the acts, while
+  `persistent_judged` bars naming only in the prefix that judges. A frame read after the judging act satisfies the one and not the other;
+  closing it needs the history's steps tied to the woven acts that made them, up to each.

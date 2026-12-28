@@ -1,10 +1,12 @@
 //! What `home_judged::judged_all` leaves open where a datagram is sent (row mm-persist-all, docs/areas/cl-persist.md): a packet that is no
 //! probe goes only with no lost batch waiting (`lemma_sent_open`, `lemma_no_wait`), and the client's `max_ack_delay` has not changed if each ack-eliciting packet left after its transport parameters
-//! were in (`params_first`, `lemma_mad_kept`). The space given up and a number named between the two stay (`lemma_judged_open`).
+//! were in (`params_first`, `lemma_mad_kept`). The space given up stays, and so does a number named between the two, which some ACK frame of the
+//! acts names (`lemma_judged_open`, `lemma_judged_named`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::home_judged::{awaited, fated, judged_all, judged_in_run, mad_anew, seen_in_run};
+use crate::home_judged::{awaited, fated, judged_all, judged_in_run, lemma_seen_lost, mad_anew, seen_in_run};
+use crate::home_told::{lemma_between_named, no_gap, told_by_acks};
 use crate::judged_run::lemma_pkts_cat;
 use crate::master::handshake::*;
 use crate::master::*;
@@ -240,6 +242,45 @@ pub proof fn lemma_judged_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         let (y, z, mad) = (pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a).1));
         if awaited(r, i, y, z, mad) {
             lemma_no_wait(r, i, y, z, mad);
+        }
+    }
+}
+
+/// ... and where the history read as acknowledged only what the acts' ACK frames name, and the acts skip no number (`home_told.rs`), a
+/// number between the two is one that such a frame named (`master::named_between`). Of all the acts `a`: the frame may have been read
+/// after the pair was judged.
+#[verifier::spinoff_prover]
+pub proof fn lemma_judged_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr)
+    requires
+        judged_all(h, cfg, l, a, r, i, x),
+        params_first(h, cfg, l, a),
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        !lost_pending(r.at(i).v),
+        told_by_acks(a, r),
+        no_gap(pkts(h, a)),
+    ensures
+        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> {
+            persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) || named_between(h, a, p, q)
+        },
+{
+    hide(seen_in_run);
+    hide(persisted);
+    hide(params_first);
+    hide(named_between);
+    hide(pkts);
+    hide(no_gap);
+    hide(between);
+    hide(told);
+    lemma_judged_open(h, cfg, l, a, r, i, x);
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies {
+        persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) || named_between(h, a, p, q)
+    } by {
+        lemma_seen_lost(h, cfg, l, a, to, p, q);
+        let k = pkts(h, a)[p].k;
+        assert(pkts(h, a)[q].k == k);
+        if between(told(r, i, k), pkts(h, a)[p].pn, pkts(h, a)[q].pn as int) {
+            lemma_between_named(h, a, r, i, k, p, q);
         }
     }
 }
