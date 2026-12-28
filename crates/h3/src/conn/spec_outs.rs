@@ -125,7 +125,9 @@ pub open spec fn reset_outs(id: u64, st: Option<ReqState>) -> Seq<SpecOutput> {
         } else {
             Seq::empty()
         },
-        None => Seq::empty(),
+        // No entry: none of its bytes were delivered (an entry is dropped only once its FIN was seen, and a
+        // reset after the FIN is not reported), so our sending part is still open.
+        None => seq![SpecOutput::ResetStream { stream_id: id, code: H3_REQUEST_INCOMPLETE }],
     }
 }
 

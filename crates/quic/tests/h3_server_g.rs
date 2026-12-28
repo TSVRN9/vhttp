@@ -1121,3 +1121,32 @@ fn queued_goaway_holds_no_response() {
     }
     assert!(waited, "no GOAWAY waited");
 }
+
+/// A client that resets request streams before any of their data arrives gets a RESET_STREAM for each (RFC 9114
+/// §4.1: H3_REQUEST_INCOMPLETE) and its stream credit back.
+#[test]
+fn reset_before_data_releases_streams() {
+    let mut s = est_of(wide_ltp(), big_ptp());
+    let mut app = Vec::new();
+    let (mut next, mut limit, mut acks, mut resets) = (0u64, 100u64, Vec::new(), 0);
+    for turn in 0..100u64 {
+        let mut f = if acks.is_empty() { vec![Frame::Ping] } else { vec![Frame::Ack(ack_of(&acks))] };
+        while next < 4 * limit && f.len() < 40 {
+            f.push(Frame::ResetStream { stream_id: next, error_code: 0x10c, final_size: 0 });
+            next += 4;
+        }
+        dgram(&mut s, turn, f, 50 + turn, &mut app);
+        own_step(&mut s, 50 + turn, &mut app);
+        let v = poll_all(&mut s, 50 + turn);
+        for g in polled_frames(&v) {
+            match g {
+                Frame::MaxStreams { bidi: true, max } => limit = *max,
+                Frame::ResetStream { stream_id, error_code: 0x10b | 0x10c | 0x10d, .. } if stream_id % 4 == 0 => resets += 1,
+                _ => {}
+            }
+        }
+        acks = one_rtt_pns(&v);
+    }
+    assert_eq!(s.conn().phase(), Phase::Open);
+    assert!(limit > 1000, "credit came back: {limit}, {resets} resets, {next} streams reset");
+}

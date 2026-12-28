@@ -920,8 +920,9 @@ fn table_fin_after_entry_gone() {
     assert_eq!(c.send_response(4, &resp(200, &[], ""), &mut out), Ok(()));
 }
 
-/// Review Focus 6: a reset (and a STOP_SENDING) for an unknown ID outputs nothing and leaves the tables as they were:
-/// the tracked streams still answer, and the reset ID is still new.
+/// Review Focus 6: a reset (and a STOP_SENDING) for an unknown ID leaves the tables as they were: the tracked streams
+/// still answer, and the reset ID is still new. Only the request stream's reset has an output: none of its data came,
+/// so our sending part is reset (RFC 9114 §4.1).
 #[test]
 fn table_reset_unknown() {
     let mut c = ready(&[]);
@@ -932,7 +933,9 @@ fn table_reset_unknown() {
     reset(&mut c, 8, 0, &mut out);
     reset(&mut c, 10, 0, &mut out);
     stop_sending(&mut c, 12, 0, &mut out);
-    assert!(out.is_empty());
+    assert_eq!(out.len(), 1);
+    assert!(is_reset(&out[0], 8, H3_REQUEST_INCOMPLETE));
+    let mut out = Vec::new();
     data(&mut c, 8, &get("/b"), true, &mut out);
     assert_eq!(summary(&out), ["req 8 [71, 69, 84]", "end 8 0"]);
     assert_eq!(c.send_response(0, &resp(200, &[], ""), &mut out), Ok(()));
@@ -965,9 +968,12 @@ fn table_reverse_updates() {
         assert_eq!(c.send_response(4 * i, &resp(200, &[], ""), &mut out), Ok(()));
         assert_eq!(c.send_response(4 * i, &resp(200, &[], ""), &mut out), Err(()));
     }
+    // h3 holds nothing for an ended stream and takes a reset for one it never saw; a caller reports none after the FIN
+    // (quic does not), so this is what tells that the entry is gone.
     for i in 0..n {
         let mut out = Vec::new();
         reset(&mut c, 4 * i, 0, &mut out);
-        assert!(out.is_empty());
+        assert_eq!(out.len(), 1);
+        assert!(is_reset(&out[0], 4 * i, H3_REQUEST_INCOMPLETE));
     }
 }

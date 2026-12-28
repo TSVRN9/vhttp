@@ -1132,7 +1132,8 @@ impl H3Conn {
     //# complete response, the server SHOULD abort its response stream with
     //# the error code H3_REQUEST_INCOMPLETE.
     /// The peer reset stream `stream_id`: a critical uni stream closes the connection; any other tracked stream is
-    /// forgotten (a request's sending part reset if still open).
+    /// forgotten (a request's sending part reset if still open, or if none of its data arrived). A caller reports no
+    /// reset after the stream's FIN (quic does not: RFC 9000 §3.2, "Data Recvd").
     pub fn on_stream_reset_b(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= x_in(0, ht_of(*old(self), stream_id)),
@@ -1242,7 +1243,7 @@ impl H3Conn {
         }
     }
 
-    /// Forgets request stream `id`, dropping its entry; our sending part is reset if still open.
+    /// Forgets request stream `id`, dropping its entry; our sending part is reset if still open, or never used.
     pub(super) fn reset_req_b(&mut self, id: u64, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
@@ -1311,6 +1312,17 @@ impl H3Conn {
             // The box, then the entry.
             tick(Tracked(bud), 1);
             drop_req_b(e, Tracked(bud));
+        } else {
+            // Never seen: the reset overtook the stream's data, and our sending part is still open.
+            let w = Output::ResetStream { stream_id: id, code: H3_REQUEST_INCOMPLETE };
+            out.push(w);
+            // The output.
+            tick(Tracked(bud), 1);
+            proof {
+                lemma_added_push(o0, o0, w);
+                assert(added(o0, out@) =~= seq![w@]);
+                lemma_writes_one(w@, 3);
+            }
         }
         proof {
             lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
