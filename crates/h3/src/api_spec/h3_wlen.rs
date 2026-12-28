@@ -214,9 +214,9 @@ pub proof fn lemma_wlen_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
 }
 
 /// H34F-R6 for `on_stream_reset`: no writes.
-pub proof fn lemma_wlen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_wlen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
     ensures
         h3_writes_le(outs_view(o1), 0),
 {

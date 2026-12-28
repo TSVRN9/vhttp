@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index 3cd67aa63..84188b2ff 100644
+index 9968b1153..de1ab8b6f 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -192,7 +192,7 @@ pub enum KeySel {
+@@ -194,7 +194,7 @@ pub enum KeySel {
  pub open spec fn key_sel(v: SpecKeyPhase, bit: bool, pn: u64) -> KeySel {
      if bit == v.phase {
          KeySel::Cur

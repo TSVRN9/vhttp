@@ -1080,7 +1080,7 @@ impl H3Conn {
     }
 
     /// `on_stream_reset`'s ensures, with the budget's drop `spent`.
-    pub open spec fn on_stream_reset_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, _code: u64, old_out: CapVec<Output>, new_out: CapVec<Output>, spent: int) -> bool {
+    pub open spec fn on_stream_reset_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, _code: u64, unread: bool, old_out: CapVec<Output>, new_out: CapVec<Output>, spent: int) -> bool {
         &&& new_out.wf()
         &&& new_out.cap() == old_out.cap()
         &&& new_out@.len() <= old_out@.len() + MAX_OUTS
@@ -1100,6 +1100,7 @@ impl H3Conn {
         &&& !old.closed() && stream_id % 4 == 0 ==> added(old_out@, new_out@) == reset_outs(
             stream_id,
             old.req_state(stream_id),
+            unread,
         ) && !new.closed() && !new.req_known(stream_id)
         &&& !old.closed() && stream_id % 4 != 0 && stream_id % 4 != 2 ==> added(
             old_out@,
@@ -1133,7 +1134,7 @@ impl H3Conn {
     //# the error code H3_REQUEST_INCOMPLETE.
     /// The peer reset stream `stream_id`: a critical uni stream closes the connection; any other tracked stream is
     /// forgotten (a request's sending part reset if still open).
-    pub fn on_stream_reset_b(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_stream_reset_b(&mut self, stream_id: u64, _code: u64, unread: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= x_in(0, ht_of(*old(self), stream_id)),
             old(self).wf(),
@@ -1142,7 +1143,7 @@ impl H3Conn {
         ensures
             owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
             sized() ==> final(bud).asked() <= old(bud).asked() + m_put_box(),
-            Self::on_stream_reset_ensures_b(*old(self), *final(self), stream_id, _code, *old(out), *final(out), old(bud).n() - final(bud).n()),
+            Self::on_stream_reset_ensures_b(*old(self), *final(self), stream_id, _code, unread, *old(out), *final(out), old(bud).n() - final(bud).n()),
     {
         proof {
             lemma_tbl_sizes();
@@ -1185,7 +1186,7 @@ impl H3Conn {
                 None => {},
             }
         } else if stream_id % 4 == 0 {
-            self.reset_req_b(stream_id, out, Tracked(bud));
+            self.reset_req_b(stream_id, unread, out, Tracked(bud));
         }
         proof {
             if added(o0, out@).len() == 0 {
@@ -1242,8 +1243,8 @@ impl H3Conn {
         }
     }
 
-    /// Forgets request stream `id`, dropping its entry; our sending part is reset if still open.
-    pub(super) fn reset_req_b(&mut self, id: u64, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
+    /// Forgets request stream `id`, dropping its entry; our sending part is reset if still open, or never heard of and `unread`.
+    pub(super) fn reset_req_b(&mut self, id: u64, unread: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
             old(self).wf(),
@@ -1261,7 +1262,7 @@ impl H3Conn {
             final(out).cap() == old(out).cap(),
             final(out)@.len() <= old(out)@.len() + 1,
             extends(old(out)@, final(out)@),
-            added(old(out)@, final(out)@) == reset_outs(id, old(self).req_state(id)),
+            added(old(out)@, final(out)@) == reset_outs(id, old(self).req_state(id), unread),
             outs_ok(added(old(out)@, final(out)@), false),
             writes_on(added(old(out)@, final(out)@), 3) == Seq::<u8>::empty(),
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
@@ -1311,6 +1312,19 @@ impl H3Conn {
             // The box, then the entry.
             tick(Tracked(bud), 1);
             drop_req_b(e, Tracked(bud));
+        } else if unread {
+            proof {
+                assert(self.rstate@.remove(id) =~= self.rstate@);
+            }
+            let w = Output::ResetStream { stream_id: id, code: H3_REQUEST_INCOMPLETE };
+            out.push(w);
+            // The output.
+            tick(Tracked(bud), 1);
+            proof {
+                lemma_added_push(o0, o0, w);
+                assert(added(o0, out@) =~= seq![w@]);
+                lemma_writes_one(w@, 3);
+            }
         }
         proof {
             lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);

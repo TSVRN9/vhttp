@@ -75,8 +75,18 @@ pub open spec fn past_read(a: SpecH3Server, b: SpecH3Server) -> bool {
     b.conn.v_phase_spec() is Open ==> forall|x: u64| x % 4 == 0 && (#[trigger] a.v_heard(x)).len() > 0 ==> past(b, x)
 }
 
+/// What HTTP/3 had accepted (`a`), the GOAWAYs of the same connection later (`b`) name request streams past it, whether the server
+/// had been asked to stop by then or not, and whatever the connection's phase.
+pub open spec fn accepted_past(a: SpecH3Server, b: SpecH3Server) -> bool {
+    a.started ==> forall|x: u64| x % 4 == 0 && #[trigger] h3s_accepted(a.h3, x) ==> past(b, x)
+}
+
 #[verifier::opaque]
 pub open spec fn goaways_ok(run: Seq<SpecServer>) -> bool {
+    &&& forall|c: ConnId, i: int, j: int| 0 <= i <= j < run.len() && #[trigger] slot_through(run, c, i, j) ==> accepted_past(
+        run[i].slots[c].q.h3s,
+        run[j].slots[c].q.h3s,
+    )
     &&& forall|i: int| 0 <= i < run.len() ==> slots_past(#[trigger] run[i])
     &&& forall|c: ConnId, i: int, j: int| 0 <= i <= j < run.len() && #[trigger] slot_through(run, c, i, j) && !run[i].stop
         ==> past_read(run[i].slots[c].q.h3s, run[j].slots[c].q.h3s)
@@ -274,6 +284,22 @@ proof fn lemma_past_read(a: SpecH3Server, b: SpecH3Server)
     }
 }
 
+/// `accepted_past` between two views.
+proof fn lemma_accepted_later(a: SpecH3Server, b: SpecH3Server)
+    requires
+        h3s_told_kept(a, b) || !a.started,
+        h3s_held_ok(b),
+    ensures
+        accepted_past(a, b),
+{
+    if a.started {
+        assert forall|x: u64| x % 4 == 0 && #[trigger] h3s_accepted(a.h3, x) implies past(b, x) by {
+            assert(h3s_accepted(b.h3, x));
+            lemma_accepted_past(b, x);
+        }
+    }
+}
+
 /// `goaways_ok`, from the run's units and what holds of the connections at each view.
 pub proof fn lemma_goaways_ok(run: Seq<SpecServer>, units: Seq<Unit>)
     requires
@@ -301,6 +327,16 @@ pub proof fn lemma_goaways_ok(run: Seq<SpecServer>, units: Seq<Unit>)
                 lemma_untold(s.slots[c].q.h3s);
             }
         }
+    }
+    assert forall|c: ConnId, i: int, j: int| 0 <= i <= j < run.len() && #[trigger] slot_through(run, c, i, j) implies accepted_past(
+        run[i].slots[c].q.h3s,
+        run[j].slots[c].q.h3s,
+    ) by {
+        assert(run[i].slots.contains_key(c) && run[j].slots.contains_key(c));
+        assert(slots_held(run[j]));
+        assert(conn_ok(run, c));
+        lemma_told_run(run, c, i, j);
+        lemma_accepted_later(run[i].slots[c].q.h3s, run[j].slots[c].q.h3s);
     }
     assert forall|c: ConnId, i: int, j: int| 0 <= i <= j < run.len() && #[trigger] slot_through(run, c, i, j) && !run[i].stop
         implies past_read(run[i].slots[c].q.h3s, run[j].slots[c].q.h3s) by {

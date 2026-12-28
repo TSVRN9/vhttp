@@ -203,12 +203,12 @@ pub proof fn lemma_tops_reset(
     em: spec_fn(u64) -> Seq<u8>,
     hd: spec_fn(u64) -> Seq<u8>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<h3::conn::Output>,
 )
     requires
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3_writes_only(outs_view(o1), id),
         tops_ok(h0, em, hd),
     ensures

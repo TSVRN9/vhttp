@@ -5,7 +5,8 @@ What a document names must exist. In TRUSTED.md, docs/requirements.md and the au
 - a path with a directory (`crates/x/src/y.rs`, or its end, `x/y.rs`), backticked or before a `:LINE`: a tracked file or directory;
 - `path:LINE` (a bare file name too): some tracked file of that name has that line, and in TRUSTED.md the line is not blank.
 An audit record speaks of the tree it was written on, so what the current tree lacks may stand in a commit that touched the
-record or that its title names. tools/doclint-allow.txt (`DOC<TAB>TOKEN<TAB>reason`) lists what is not of this repo: a dependency's
+record or that its title names. A backticked `PATH steps=N` in TRUSTED.md is a `pass PATH steps=N` line of
+tools/ct-driver/expected-steps.txt, which scripts/ct-check.sh pins to the run. tools/doclint-allow.txt (`DOC<TAB>TOKEN<TAB>reason`) lists what is not of this repo: a dependency's
 file, a generated file, a word of object code. An entry the document does not need fails. Not checked: whether the words around a
 name are still true, and a name in a longer code span. A missing document, an empty one's names, or a git error fails."""
 import os
@@ -18,6 +19,8 @@ PATH = re.compile(r'\.?[\w-][\w.-]*(?:/[\w.-]+)+/?')
 LINE = re.compile(r'(?<![\w/.-])((?:[\w.-]+/)*[\w-][\w.-]*\.(?:rs|py|sh|toml|md|txt|tsv)):(\d+)')
 CODE = ('crates/', 'tools/', 'scripts/', '.cargo/', 'Cargo.', 'rust-toolchain')
 ALLOW = 'tools/doclint-allow.txt'
+STEPS = re.compile(r'`([\w:]+ steps=\d+)`')
+PINS = 'tools/ct-driver/expected-steps.txt'
 
 
 class Fail(Exception):
@@ -120,6 +123,10 @@ def main(root):
             for rev in title + git(root, 'log', '--format=%H', '--', d).split():
                 miss = Tree(root, rev).missing(miss, True) if miss else miss
         bad += ['%s: %s `%s` is not in the tree' % (d, k, t) for k, t in miss]
+    quoted = STEPS.findall(now.text('TRUSTED.md'))
+    if quoted:
+        pins = {' '.join([f[2], f[3]]) for f in (l.split() for l in now.text(PINS).split('\n')) if len(f) == 4 and f[1] == 'pass'}
+        bad += ['TRUSTED.md: `%s` is not pinned in %s' % (q, PINS) for q in quoted if q not in pins]
     bad += ['%s:%d: %s does not need %r (drop the line)' % (ALLOW, i, d, t) for (d, t), i in sorted(allow.items(), key=lambda x: x[1])]
     if bad:
         raise Fail('\n'.join(bad))

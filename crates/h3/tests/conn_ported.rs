@@ -112,7 +112,7 @@ impl LegacyH3Conn {
         Self::push(out, self.0.on_stream_data(id, b, fin, Tracked::assume_new()));
     }
     pub fn on_stream_reset(&mut self, id: u64, code: u64, out: &mut Vec<Output>) {
-        Self::push(out, self.0.on_stream_reset(id, code, Tracked::assume_new()));
+        Self::push(out, self.0.on_stream_reset(id, code, false, Tracked::assume_new()));
     }
     pub fn on_stop_sending(&mut self, id: u64, code: u64, out: &mut Vec<Output>) {
         Self::push(out, self.0.on_stop_sending(id, code, Tracked::assume_new()));
@@ -542,7 +542,7 @@ fn too_large_head_gets_431() {
 #[test]
 fn invalid_pseudo_values_reset() {
     let rq = |m: &str, p: &str| headers(&[fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)]);
-    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x")] {
+    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x"), ("PURGE", "/x y")] {
         for step in [1, 7, 4096] {
             let mut c = ready(&[]);
             let mut out = Vec::new();
@@ -553,7 +553,7 @@ fn invalid_pseudo_values_reset() {
             assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
         }
     }
-    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x y"), ("DELETE", "/")] {
+    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x"), ("DELETE", "/")] {
         let mut c = ready(&[]);
         let mut out = Vec::new();
         data(&mut c, 0, &rq(m, p), true, &mut out);

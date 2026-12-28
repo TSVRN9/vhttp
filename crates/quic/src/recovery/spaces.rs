@@ -992,7 +992,7 @@ fn sent_w(
         p.epoch <= old(rec).v().cc[p.path].epoch,
         old(rec).v().records_total < MAX_RECORDS,
         old(rec).v().space_gen[sp(k)] == 0,
-        !probe ==> p.size <= gate_room(old(rec).v(), p.path, p.path_datagram),
+        !probe ==> p.size <= gate_room(old(rec).v(), p.path, cc_gated(p.path_datagram, p.frames@)),
         old(bud).n() >= c_st_sent() + x_rec(0),
     ensures
         final(rec).wf_r(),
@@ -1072,6 +1072,7 @@ fn range_w(
         old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<SentRecord>(),
 {
+    hide(mark_first);
     let ghost v = rec.v();
     let ghost e0 = st.ents();
     proof {
@@ -1905,6 +1906,7 @@ impl RecSpaces {
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
+            room_act(act) ==> ld_roomed(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
             act is Limited ==> ld_marked(o.ld(), self.ld()),
     {
@@ -2357,7 +2359,7 @@ impl RecSpaces {
             // A packet sent while its space owes a probe is that probe, unless it only validates a path (RFC 9002 §6.2.4).
             probe == (!p.path_datagram && old(self).view().probes_owed[sp(k)] > 0),
             p.ack_eliciting,
-            !probe ==> p.size <= gate_room(old(self).view(), p.path, p.path_datagram),
+            !probe ==> p.size <= gate_room(old(self).view(), p.path, cc_gated(p.path_datagram, p.frames@)),
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),
@@ -3429,15 +3431,15 @@ impl RecSpaces {
 
     /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are
     /// (`Recovery::probe_state_core`).
-    pub fn probe_state_core(&self, k: PacketKind, n: u64) -> (r: (bool, bool))
+    pub fn probe_state_core(&self, k: PacketKind, n: u64, top: bool) -> (r: (bool, bool))
         requires
             self.wf(),
             n <= 3,
         ensures
             r.0 == (self.view().probes_owed[sp(k)] > 0),
-            r.1 == (self.view().records_total + n < if r.0 { MAX_RECORDS } else { N_DATA }),
+            r.1 == (self.view().records_total + n < if r.0 || top { MAX_RECORDS } else { N_DATA }),
     {
-        self.rec.probe_state_core(k, n)
+        self.rec.probe_state_core(k, n, top)
     }
 
     /// The recovery state, for its `&self` queries (`window_room`, `probe_ok`, `loss_delay`, `pto_period`,

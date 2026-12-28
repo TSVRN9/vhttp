@@ -125,7 +125,9 @@ use crate::home_used::*;
 #[cfg(verus_keep_ghost)]
 use crate::home_full::stands_met;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{bl_count, rec_has_backlog, rec_inv};
+use quic::api::recovery::{bl_count, lost_pending, rec_has_backlog, rec_inv, N_DATA};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecRecovery;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_fit;
 #[cfg(verus_keep_ghost)]
@@ -513,6 +515,7 @@ proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     assert(quic::api::conn::conn_inv(v)) by {
         reveal(crate::dropped::slot_sound);
     }
+    lemma_unlost(h, cfg, l, a, run[k].slots[c], x);
     let (t, y, g) = lemma_hs_sent(v, o);
     if flies_low(v.ld, y, g, o) {
         lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y, g, o);
@@ -521,9 +524,98 @@ proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
 }
 
+/// What the client acknowledged of it, an ACK frame that came names.
+#[verifier::spinoff_prover]
+proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, t: int, y: int,
+    g: RecFrame, o: nat) -> (i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        seen_all(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x),
+        got_low(run[k].slots[c].q.h3s.conn.ld, t, y, g, o),
+    ensures
+        ({
+            let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+            let fo = frames_out(h, a);
+            &&& 0 <= i < fo.len() && fo[i].k == PacketKind::Handshake && ack_got(h, a, PacketKind::Handshake, fo[i].pn)
+            &&& fo[i].f matches SpecFrame::Crypto { data, .. } && data.len() > 0
+        }),
+{
+    hide(server_ok_run);
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let kd = PacketKind::Handshake;
+    assert(r.steps[t].act->Acked_k == kd);
+    assert(stands(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x) && ld_ok(r)) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
+    quic::api_spec::ld_thm::lemma_at(r, t);
+    lemma_step_got(h, cfg, run, units, k, c, t, y);
+    lemma_record_told(h, a, r, run[k].slots[c].addrs, x, kd, t, y, g);
+    reveal(told_in);
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[1][y].pn && desc_spec(fo[i].f) == Some(g);
+    assert(fo[i].f is Crypto);
+    i
+}
+
+/// RFC 9000 §13: it has nothing that `crypto_unheld` speaks of. Each byte short of the sent mark was sent, so `FLOOR` bytes or more are
+/// still to go, and with nothing due only a full record of acknowledged ranges holds them, so that a CRYPTO packet was acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        crypto_rests(h, cfg, ls, run, units, k, c, x),
+        under_way(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            Duty::Probe(PacketKind::Handshake, 0),
+        ),
+    ensures
+        !crypto_unheld(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake),
+{
+    hide(server_ok_run);
+    let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
+    let j = w.who[c];
+    let (l, a, kd, v) = (ls[j], whole_of(run, units, k)[j], PacketKind::Handshake, q.h3s.conn);
+    if crypto_unheld(h, cfg, l, a, kd) {
+        lemma_hs_free(h, cfg, ls, run, units, k, c, x);
+        lemma_view_written(h, cfg, ls, run, units, k, c);
+        lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+        assert(quic::api::conn::conn_inv(v)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        let n = v.v_crypto_written_spec(kd).len();
+        let o = (n - quic::ranges::FLOOR) as nat;
+        if o < v.crypto.ctx_h.sent_end_spec() {
+            lemma_unlost(h, cfg, l, a, run[k].slots[c], x);
+            let (t, y, g) = lemma_hs_sent(v, o);
+            if flies_low(v.ld, y, g, o) {
+                lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y, g, o);
+            } else {
+                lemma_low_kept(h, cfg, l, run, units, k, c, x, t, y, g, o);
+            }
+            assert(crypto_sent(h, a, kd, o));
+        } else {
+            let (t, y, g, o2) = lemma_hs_fresh(v);
+            let i = lemma_low_named(h, cfg, l, run, units, k, c, x, t, y, g, o2);
+        }
+    }
+}
+
+/// Byte `o` may go though loss recovery's queue is not empty: it was sent, or nothing can hold it (`crypto_unheld`). One that never went while
+/// none is out may wait behind short pieces whose acknowledgement is in the queue still.
+pub open spec fn byte_lets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecRecovery, k: PacketKind, o: nat) -> bool {
+    rec_has_backlog(v) ==> crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k)
+}
+
 /// At a view whose slot has sent all it could.
 #[verifier::spinoff_prover]
-proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
+pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
         under_way(
@@ -532,6 +624,15 @@ proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             Duty::Crypto(PacketKind::Handshake, o),
+        ),
+        byte_lets(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn.ld.now_state().v,
+            PacketKind::Handshake,
+            o,
         ),
     ensures
         !owes_crypto(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
@@ -547,10 +648,11 @@ proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         assert(quic::api::conn::conn_inv(v)) by {
             reveal(crate::dropped::slot_sound);
         }
-        if crypto_out(h, a, kd) {
-            // It was sent: `under_way` has no other byte while some are out.
+        lemma_byte_unheld(h, cfg, ls, run, units, k, c, x);
+        if crypto_sent(h, a, kd, o) {
             lemma_sent_carried(h, cfg, ls, run, units, k, c, x, o);
         } else {
+            // `under_way` has it while none are out, and then the queue is empty.
             let (t, y, g) = lemma_hs_got(v, o);
             if flies_crypto(v.ld, y) {
                 lemma_flies_out(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y);
@@ -559,6 +661,43 @@ proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             }
         }
     }
+}
+
+/// Loss recovery keeps no CRYPTO data back: its queue holds no packet lost that is yet to be declared (nothing goes until then: RFC 9002
+/// §7.6.2, `quic::api::recovery::cwnd_gate`), and if it holds any its table of packets has room.
+#[verifier::opaque]
+pub open spec fn rec_free(v: SpecRecovery) -> bool {
+    !lost_pending(v) && (rec_has_backlog(v) ==> v.records_total < N_DATA)
+}
+
+/// ... and it stands where its history does.
+pub open spec fn rec_lets(q: SpecQuicServer) -> bool {
+    let v = q.h3s.conn.ld.now_state().v;
+    q.h3s.conn.rs == Some(v) && rec_free(v)
+}
+
+/// An empty queue keeps nothing back.
+pub proof fn lemma_empty_free(v: SpecRecovery)
+    requires
+        !rec_has_backlog(v),
+    ensures
+        rec_free(v),
+{
+    reveal(rec_free);
+}
+
+/// No packet of the Handshake space that recovery found lost waits.
+proof fn lemma_unlost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: SpecSlot, x: Addr)
+    requires
+        rec_lets(s.q),
+        seen_all(h, cfg, l, a, s.q.h3s.conn.ld, s.addrs, x),
+        !given_up(s.q.h3s.conn.ld.now_state(), PacketKind::Handshake),
+    ensures
+        hs_unlost(s.q.h3s.conn.ld),
+{
+    reveal(rec_free);
+    reveal(seen_all);
+    reveal(stands);
 }
 
 /// What a view gives (`rest_held`): the polls are over, and the slot has nothing more it could send.
@@ -571,7 +710,7 @@ pub open spec fn crypto_rests(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     &&& led_of(run, units, k).0.who.contains_key(c)
     &&& run[k].slots[c].q.h3s.conn.v_phase_spec() is Open
     &&& stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x)
-    &&& slot_done(run[k].slots[c].q)
+    &&& rec_lets(run[k].slots[c].q)
     &&& run[k].slots[c].q.h3s.conn.v_crypto_out()
     &&& crate::dropped::slot_sound(run[k].slots[c].q)
     &&& crate::slot_paths::slot_on_paths(run[k].slots[c])
@@ -584,7 +723,7 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
     ensures
-        unheld(run[k].slots[c].q.h3s.conn.ld.now_state().v, 0),
+        hs_unheld(run[k].slots[c].q.h3s.conn.ld.now_state().v, 0),
 {
     hide(server_ok_run);
     let (w, s) = (led_of(run, units, k).0, run[k].slots[c]);
@@ -603,7 +742,14 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         reveal(seen_all);
         assert(!discarded(h, cfg, l, a, PacketKind::OneRtt));
     }
-    lemma_unheld(h, cfg, l, a, r, s.addrs, x);
+    reveal(rec_free);
+    if !rec_has_backlog(r.now_state().v) {
+        lemma_unheld(h, cfg, l, a, r, s.addrs, x);
+    } else {
+        assert(current_path(h, cfg, l, a) == x) by {
+            reveal(seen_all);
+        }
+    }
 }
 
 /// Its Handshake space has no CRYPTO data to send.
@@ -643,6 +789,7 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
+        !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
         hs_crypto_quiet(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
@@ -682,6 +829,24 @@ proof fn lemma_crypto_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     hide(spent);
 }
 
+/// ... of one byte.
+pub proof fn lemma_byte_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
+    requires
+        may_go(h, cfg, l, a) && k is Handshake ==> !owes_crypto(h, cfg, l, a, PacketKind::Handshake, o),
+        under_way(h, cfg, l, a, Duty::Crypto(k, o)),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Crypto(k, o)),
+{
+    hide(owes);
+    hide(may_go);
+    hide(under_way);
+    hide(owes_crypto);
+    if owes(h, cfg, l, a, until, Duty::Crypto(k, o)) {
+        lemma_crypto_owed(h, cfg, l, a, until, k, o);
+        lemma_only_hs(h, cfg, l, a, k, o);
+    }
+}
+
 /// So the duty is not owed.
 pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
     requires
@@ -694,11 +859,8 @@ pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
     hide(may_go);
     hide(under_way);
     hide(owes_crypto);
-    if owes(h, cfg, l, a, until, Duty::Crypto(k, o)) {
-        lemma_crypto_owed(h, cfg, l, a, until, k, o);
-        lemma_only_hs(h, cfg, l, a, k, o);
-        reveal(hs_crypto_quiet);
-    }
+    reveal(hs_crypto_quiet);
+    lemma_byte_paid(h, cfg, l, a, until, k, o);
 }
 
 } // verus!

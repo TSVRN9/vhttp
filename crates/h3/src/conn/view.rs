@@ -182,14 +182,15 @@ pub proof fn lemma_view_on_stream_reset(
     new: H3Conn,
     id: u64,
     code: u64,
+    unread: bool,
     o0: CapVec<Output>,
     o1: CapVec<Output>,
     spent: int,
 )
     requires
-        H3Conn::on_stream_reset_ensures_b(old, new, id, code, o0, o1, spent),
+        H3Conn::on_stream_reset_ensures_b(old, new, id, code, unread, o0, o1, spent),
     ensures
-        h3_step_on_stream_reset(old.spec_h3(), new.spec_h3(), id, code, o0@, o1@),
+        h3_step_on_stream_reset(old.spec_h3(), new.spec_h3(), id, code, unread, o0@, o1@),
 {
     lemma_view_acc(old);
     lemma_view_acc(new);

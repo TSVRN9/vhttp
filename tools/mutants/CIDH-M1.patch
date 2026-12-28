@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
-index 5873deeac..7dc899e76 100644
+index 4d26fde81..ebe31d306 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1419,6 +1419,7 @@ impl Connection {
+@@ -1423,6 +1423,7 @@ impl Connection {
          }
          let ghost s2 = *self;
          // Closed first: `cur` is never sent with here.
@@ -10,7 +10,7 @@ index 5873deeac..7dc899e76 100644
          self.lc.close_silently();
          let ghost cs = *self;
          self.bury_streams();
-@@ -1426,7 +1427,6 @@ impl Connection {
+@@ -1430,7 +1431,6 @@ impl Connection {
              Connection::lemma_streams_conn(cs, *self);
          }
          proof { Budget::ask(bud, m_cid()); }

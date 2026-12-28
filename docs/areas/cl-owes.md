@@ -15,7 +15,7 @@
 | STREAM bytes, lost ranges, a lone FIN | `v_streams_out`: `Streams::tx_clear` | `v_stream_fits`: as above, the window, the burst limit, a record slot; and for new bytes the client's credit and row `mm-stream-held` |
 | RESET_STREAM, STOP_SENDING, MAX_DATA, MAX_STREAM_DATA, MAX_STREAMS | the same | `v_stream_fits` |
 | HANDSHAKE_DONE | `v_streams_out`: `v_owed_clear` | the same |
-| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear`: none left in the queue. Each ID issued or retired is in the queue or in a datagram sent (`new_ids_owed`, `rets_tied`), and queued again when lost (`ids_report`; inside a poll: row `dq-lost-in-poll`) | the same, and the handshake not complete |
+| NEW_CONNECTION_ID, RETIRE_CONNECTION_ID | `v_owed_clear`: `cids_clear`: none left in the queue. Each ID issued or retired is in the queue or in a datagram sent (`new_ids_owed`, `rets_tied`), and queued again when lost (`ids_report`); inside a poll too: an ID counted as sent is carried by a packet in flight or was acknowledged (`held`, in `conn_inv`; critic `lemma_unsent_rejects`) | the same, and the handshake not complete |
 | CRYPTO | `v_crypto_out` | `v_crypto_fits` |
 | PATH_CHALLENGE, PATH_RESPONSE | `v_paths_out` | `v_path_fits` |
 | CONNECTION_CLOSE | `v_close_out`; one that has sent none owes one (`closes_ok`) | §8.1's budget; for a second one also the closing state's (`Lifecycle`) and `CLOSES_MAX` |
@@ -74,4 +74,3 @@ wait that could block began with no acknowledgement due at the server's clock (`
 ## Next
 
 - Row `owes-lift`, once those land: start with `Duty::Wake` of an acknowledgement, whose run half is `settled::answers`.
-- Row `dq-lost-in-poll`.

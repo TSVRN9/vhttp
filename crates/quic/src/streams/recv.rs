@@ -306,6 +306,7 @@ impl Streams {
             h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
             r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
+        hide(head_step);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost ev0 = ev@;

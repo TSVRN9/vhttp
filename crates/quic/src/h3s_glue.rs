@@ -1249,6 +1249,7 @@ proof fn lemma_around_tied(c0: SpecConn, c: SpecConn, h: SpecH3, p: Seq<SpecPend
         assert(em.at(x) == Seq::<u8>::empty());
     }
     crate::h3s_ans::lemma_ans_accept(c0, c, h, em.to, hd);
+    crate::h3s_heard::lemma_handed_step(c0, c, h, None);
     crate::h3s_quits::lemma_quits_accept(c0, c, h, em.to, hd);
     lemma_ra_accept(c0, c, h, p);
     lemma_tx_accept(c0, c, h, p, em);

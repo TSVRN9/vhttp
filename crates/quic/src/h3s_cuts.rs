@@ -66,7 +66,7 @@ pub open spec fn cut_due(v: View, x: u64) -> bool {
     ||| fed_of(v, x).len() > 0 && fed_of(v, x).last() is Reset
 }
 
-/// Then we reset it, unless there was an answer.
+/// Then we reset it, unless there was an answer: one that delivered its FIN alone too (RFC 9114 §4.1.2).
 pub proof fn lemma_left_cut(v: View, x: u64)
     requires
         h3s_quits_ok(v),
@@ -74,7 +74,7 @@ pub proof fn lemma_left_cut(v: View, x: u64)
         !v.h3.v_closed(),
         v.conn.streams.streams is Some,
         x % 4 == 0,
-        v.v_heard(x).len() > 0,
+        v.v_heard(x).len() > 0 || h3s_read(v, x).1,
         v.v_heard(x) == data_of(fed_of(v, x)),
         v.v_emitted(x).len() == 0,
         cut_due(v, x),

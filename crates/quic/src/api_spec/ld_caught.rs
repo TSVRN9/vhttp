@@ -400,7 +400,7 @@ proof fn lemma_packed_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId
 pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_roomed(o, n),
         caught(o, st),
         sent_more(sents(o.steps), sents(n.steps), ps, d, t),
         forall|i: int| 0 <= i < ps.len() ==> st is Some || !((#[trigger] ps[i]).kind is OneRtt),
@@ -412,7 +412,7 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
         caught(n, st2),
 {
     lemma_stretch_low(o, n, ps, d, t);
-    reveal(ld_dry);
+    reveal(ld_roomed);
     assert forall|q: Claim| #[trigger] st_all(st2, q) implies st_all(st, q) || exists|t0: int| o.steps.len() <= t0 < n.steps.len() && #[trigger] sent_it(n, t0, q) by {
         if !st_all(st, q) {
             let t0 = lemma_packed_sent(o, n, ps, d, t, q);
@@ -452,7 +452,7 @@ pub proof fn lemma_caught_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: Pa
 pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
-        ld_dry(o, n),
+        ld_roomed(o, n),
         caught(o, st),
         sents(n.steps) == sents(o.steps),
         st is Some ==> st2 is Some && got_on(st, st2),
