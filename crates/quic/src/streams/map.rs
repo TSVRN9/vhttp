@@ -217,6 +217,12 @@ impl Streams {
             !final(self).lingers(id),
             final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
+            // RFC 9000 §4.4: a stream's state goes only once each of its parts is terminal (§3.1, §3.2).
+            final(self).n_entries() < old(self).n_entries() ==> ({
+                let e = old(self).entries@[i as int];
+                &&& e.recv matches Some(p) ==> crate::recv_stream::terminal(p.rfc().state)
+                &&& e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd
+            }),
             r.0@ <= c_swap(),
             r.1@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
             final(self).wf(),
