@@ -1164,51 +1164,6 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(tokens_fine);
 }
 
-/// The conjuncts of `accounts` make it.
-proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
-    requires
-        accounts_proved(h, cfg, ls),
-        recovery_proved(h, cfg, ls),
-        forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j]),
-        ls.len() == 1,
-        forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at) && answered_ok(h, cfg, ls, at),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
-        born_turns(h, cfg, ls),
-    ensures
-        accounts(h, cfg, ls),
-{
-}
-
-/// The clauses proved of the server's own lives, of this one.
-proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
-    requires
-        ls.len() == 1 && ls[0] == l,
-        life_fine(h, cfg, l),
-        l.acts.len() == 3 && takes(l.acts[2], 4),
-        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
-        close_last(l),
-        closes_first(h, cfg, l),
-        crate::critic::first::none_piled(h, cfg, l),
-        gone_known(h, cfg, l),
-        gone_waited(h, cfg, l),
-        gone_kept(h, cfg, l),
-        gone_took(h, cfg, l),
-        one_clock(h),
-        h.len() > 0 && h[0] == (Ev::Start { cfg }),
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
-        woken_by(h, cfg, l),
-        dgrams_spun(l),
-    ensures
-        accounts_proved(h, cfg, ls),
-        recovery_proved(h, cfg, ls),
-{
-    hide(life_ok);
-    reveal(life_fine);
-    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
-}
-
 /// The whole history is accounted for: its one connection is, and it sent the one datagram.
 #[verifier::spinoff_prover]
 proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
@@ -1226,6 +1181,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         gone_took(h, cfg, l),
         one_clock(h),
         clocks(h).len() == 1,
+        h.len() == 5 && h[1] is Clock && h[2] is Rand && h[3] is Recv,
         received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
@@ -1233,19 +1189,18 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         woken_by(h, cfg, l),
         born(l) == 3,
         dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts(h, cfg, ls),
 {
-    hide(life_ok);
-    reveal(life_fine);
-    lemma_alone(h, cfg, ls);
-    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
-    lemma_alert_proved(h, cfg, l, ls);
-    assert(sent_by_life(ls, 4)) by {
-        assert(takes(ls[0].acts[2], 4));
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies crate::critic::get::whole::received_fine(h, cfg, ls, at) by {
+        reveal(crate::critic::get::whole::received_fine);
     }
-    crate::critic::begun::lemma_turn_last(h, cfg, ls);
-    lemma_accounts_made(h, cfg, ls);
+    assert(takes(l.acts[2], 4));
+    assert(crate::critic::begun::one_a_turn(h) && born(l) == 3) by {
+        reveal(crate::critic::begun::one_a_turn);
+    }
+    crate::critic::get::whole::lemma_accounts_is(h, cfg, l, ls);
 }
 
 proof fn lemma_alert_drawn(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
@@ -1329,6 +1284,7 @@ proof fn lemma_alert_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p:
     crate::critic::slept::lemma_no_wait(h, cfg, l);
     assert(gone_known(h, cfg, l) && gone_waited(h, cfg, l) && gone_kept(h, cfg, l) && gone_took(h, cfg, l));
     crate::critic::asked::lemma_flat_spun(l);
+    crate::critic::asked::lemma_never_reset(l);
     lemma_alert_accounts(h, cfg, l, ls);
 }
 

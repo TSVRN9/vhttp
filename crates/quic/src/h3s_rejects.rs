@@ -86,4 +86,27 @@ pub proof fn lemma_unsaid_sent(c0: SpecConn, c1: SpecConn, now: u64, d: SpecOutD
     }
 }
 
+/// All that an open connection has sent: its streams have each reset on record.
+pub proof fn lemma_unsaid_log(c: SpecConn, em: spec_fn(u64) -> Seq<u8>, m: int)
+    requires
+        rejects_held(c, em),
+        crate::h3s_resets::resets_ok(c),
+        c.v_phase_spec() is Open,
+        0 <= m < c.v_out_log().len(),
+    ensures
+        packets_unsaid(em, c.v_out_log()[m].packets),
+{
+    reveal(rejects_held);
+    reveal(packets_unsaid);
+    reveal(crate::h3s_resets::resets_held);
+    let d = c.v_out_log()[m];
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_unsaid(
+        em,
+        #[trigger] d.packets[i].frames[j],
+    ) by {
+        assert(crate::h3s_resets::carries(d, d.packets[i].frames[j]));
+        assert(crate::h3s_resets::abort_held(c, d.packets[i].frames[j]));
+    }
+}
+
 } // verus!

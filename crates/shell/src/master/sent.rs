@@ -57,6 +57,24 @@ pub open spec fn dgrams_spun(l: Life) -> bool {
             == l.acts[j]->Sent_ps[n].spin
 }
 
+/// No frame of `ps` is a RESET_STREAM with H3_REQUEST_REJECTED on a stream that the acts `a` replied on.
+#[verifier::opaque]
+pub open spec fn unreplied(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|k: int, n: int|
+        0 <= k < ps.len() && 0 <= n < ps[k].frames.len() ==> ((#[trigger] ps[k].frames[n]) matches SpecFrame::ResetStream { stream_id, error_code, .. }
+            ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// A stream that a life ever reset with H3_REQUEST_REJECTED is one that it never replied on, neither before the reset (which `frame_ok` asks)
+/// nor after it.
+#[verifier::opaque]
+pub open spec fn resets_unreplied(l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> unreplied(l.acts, ps))
+}
+
 /// The same of datagrams by their packets.
 #[verifier::opaque]
 pub open spec fn spins_agree(s: Seq<Seq<SpecOutPacket>>) -> bool {
