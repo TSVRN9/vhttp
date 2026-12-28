@@ -15,6 +15,11 @@ pub const AF_INET: i32 = 2;
 
 pub const AF_INET6: i32 = 10;
 
+/// The kind of the server's socket, `SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC` (2, 0o4000, 0o2000000). No call on it
+/// waits: the server has one thread, and a `sendmsg` that waits for room in the send buffer, which a few peers that never
+/// answer ARP fill, stops it all (docs/rca/2026-12-28-a-send-that-waited.md). `wait` is where it waits.
+pub const SOCK_KIND: i32 = 0x8_0802;
+
 pub const IPPROTO_IP: i32 = 0;
 
 pub const IPPROTO_IPV6: i32 = 41;
@@ -80,8 +85,8 @@ pub trait Sys {
     /// write(2).
     fn write(&mut self, fd: i32, d: &[u8]) -> (r: i64);
 
-    /// socket(2), a UDP socket of family `domain`, closed on exec.
-    fn socket(&mut self, domain: i32) -> (r: i64);
+    /// socket(2) of family `domain`, type and flags `kind`, protocol 0.
+    fn socket(&mut self, domain: i32, kind: i32) -> (r: i64);
 
     /// setsockopt(2) with an `int`.
     fn setsockopt(&mut self, fd: i32, level: i32, name: i32, val: i32) -> (r: i64);
@@ -133,7 +138,7 @@ pub ghost enum Call {
     ReadErr { fd: i32, r: i64 },
     Close { fd: i32 },
     Write { fd: i32, d: Seq<u8> },
-    Socket { domain: i32, fd: i64 },
+    Socket { domain: i32, kind: i32, fd: i64 },
     SetOpt { fd: i32, level: i32, name: i32, val: i32, r: i64 },
     Bind { fd: i32, sa: Seq<u8>, r: i64 },
     SigAction { sig: u64, r: (i64, u64) },
@@ -241,12 +246,12 @@ impl<S: Sys> Rec<S> {
         self.log = Ghost(self.log@.push(Call::Write { fd, d: d@ }));
     }
 
-    pub fn socket(&mut self, domain: i32) -> (r: i64)
+    pub fn socket(&mut self, domain: i32, kind: i32) -> (r: i64)
         ensures
-            final(self).log() == old(self).log().push(Call::Socket { domain, fd: r }),
+            final(self).log() == old(self).log().push(Call::Socket { domain, kind, fd: r }),
     {
-        let r = self.s.socket(domain);
-        self.log = Ghost(self.log@.push(Call::Socket { domain, fd: r }));
+        let r = self.s.socket(domain, kind);
+        self.log = Ghost(self.log@.push(Call::Socket { domain, kind, fd: r }));
         r
     }
 
