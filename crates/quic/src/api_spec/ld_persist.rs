@@ -29,6 +29,8 @@ pub open spec fn batch_of(r: LdRun, b: SpecRecBatch, u: int, k: PacketKind) -> b
     &&& b.records.len() <= r.at(u).fl[sp(k)].len()
     &&& b.records == r.at(u).fl[sp(k)].take(b.records.len() as int)
     &&& forall|y: int| 0 <= y < b.records.len() ==> #[trigger] loses_at(r, u, k, y)
+    // Its durations are those of when they were declared lost (RFC 9002 B.8).
+    &&& r.steps[u].act is Lost ==> b.durs == pc_durs(r.at(u).v, r.steps[u].act->Lost_mad)
 }
 
 /// Where a lost batch that waits came from.
@@ -149,7 +151,9 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         floored(r, v),
         ordered(r.at(v)),
     ensures
-        persists(r, v, q, w.rtt[q], pc_duration(w.rtt[q], r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+        r.steps[o.0].act is Lost && r.at(o.0).v.rtt.contains_key(q),
+        // The duration is that of when they were declared lost.
+        persists(r, v, q, w.rtt[q], pc_duration(r.at(o.0).v.rtt[q], r.steps[o.0].act->Lost_mad), o.0, o.1, o.2, o.3),
         // ... and they are records of the batch judged
         ({
             let b = r.at(v).v.backlog[0];
@@ -160,8 +164,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
 {
     let s = r.at(v);
     let b = s.v.backlog[0];
-    let mad = r.steps[v].act->Pump_mad;
-    let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), pc_duration(w.rtt[q], mad));
+    let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), dur_on(b.durs, q));
     let c = w.cc[q];
     let (y, z) = choose|y: int, z: int|
         0 <= y < z < b.records.len() && pc_eligible(#[trigger] b.records[y], q, c, rt) && pc_eligible(#[trigger] b.records[z], q, c, rt)

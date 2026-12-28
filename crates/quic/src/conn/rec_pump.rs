@@ -379,7 +379,7 @@ impl Connection {
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
             super::rec_room::pump_round(old(self).rs, final(self).rs),
-            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { now: old(self).rs.ld().now_state().clock }),
             match (r, pump_report(old(self).rs.view())) {
                 (None, None) => true,
                 (Some((l, _, p)), Some((l2, rec))) => l == l2 && p.frames@ == rec.frames,
@@ -392,20 +392,19 @@ impl Connection {
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
         proof { reveal(parts::wf_pn); }
-        let mad = self.peer_mad();
         let ghost o = *self;
         let now = self.rs.clock_val();
-        let res = self.rs.pump_b(mad, now, Tracked(bud));
+        let res = self.rs.pump_b(now, Tracked(bud));
         proof {
-            self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
-            self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
+            self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { now });
+            self.rs.lemma_did_one(o.rs, crate::api_spec::ld_run::LdAct::Pump { now });
             o.rs.lemma_wf();
             o.rs.lemma_ld_state();
-            lemma_report_took(o.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad, now });
+            lemma_report_took(o.rs.ld(), self.rs.ld(), crate::api_spec::ld_run::LdAct::Pump { now });
             o.rs.lemma_fl(PacketKind::OneRtt);
             o.rs.lemma_wf();
-            super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), mad, now);
-            super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);
+            super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), now);
+            super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), now);
             crate::recovery::spaces::RecSpaces::lemma_burst_stores(o.rs, self.rs);
             o.lemma_rec_backlog_rs();
             Connection::lemma_epoch_kept(o, *self);
@@ -552,7 +551,7 @@ impl Connection {
             old(self).rec_pump_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
             super::rec_room::pump_round(old(self).rs, final(self).rs),
-            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { mad: old(self).peer_mad_spec(), now: old(self).rs.ld().now_state().clock }),
+            crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(), crate::api_spec::ld_run::LdAct::Pump { now: old(self).rs.ld().now_state().clock }),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_pump_rec(),
     {

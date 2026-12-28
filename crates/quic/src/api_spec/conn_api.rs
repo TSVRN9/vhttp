@@ -86,6 +86,9 @@ pub struct SpecRecBatch {
     pub next: nat,
     /// When the batch was made, the latest receipt of an acknowledgment in another space (`pc_floor`).
     pub floor: u64,
+    /// Of a lost batch, each path's persistent congestion duration when the batch was made (`pc_durs`): RFC 9002 B.8 judges packets when
+    /// they are declared lost, and an RTT sample taken before the batch is processed may change it.
+    pub durs: Map<PathId, u64>,
 }
 
 /// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them, with the counters D9, D11 and D18 name
@@ -106,6 +109,8 @@ pub struct SpecRecovery {
     pub burst_sent: u64,
     /// The most recent ACK-only packet per space: pn, time, path (D5).
     pub ack_only_last: Seq<Option<(u64, u64, PathId)>>,
+    /// An RTT sample was taken since the last batch joined the backlog: an ACK frame gives one, after the batch it acknowledges.
+    pub sampled: bool,
     /// The next record sent in the space gets `acked_before` (D10).
     pub mark_next: Seq<bool>,
     /// Per space, when an ACK last newly acknowledged a packet of it (0: never), kept past the space's discard (RFC 9002

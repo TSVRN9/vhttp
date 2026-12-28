@@ -136,13 +136,13 @@ proof fn lemma_none_emptied(o: LdRun, n: LdRun, li: bool, lh: bool)
     lemma_none_cat(o, m, n);
 }
 
-proof fn lemma_none_pumped(o: LdRun, n: LdRun, mad: u64, closed: bool)
+proof fn lemma_none_pumped(o: LdRun, n: LdRun, closed: bool)
     requires
-        pumped(o, n, mad, closed),
+        pumped(o, n, closed),
     ensures
         none_named(o, n),
 {
-    let act = LdAct::Pump { mad, now: o.now_state().clock };
+    let act = LdAct::Pump { now: o.now_state().clock };
     let m = choose|m: LdRun| #[trigger] did_one(o, m, act) && (n == m || closed && did_one(m, n, LdAct::Discard { k: PacketKind::OneRtt }));
     lemma_none_one(o, m, act);
     if n != m {
@@ -178,7 +178,7 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
         lemma_none_emptied(o.ld, n.ld, o.live.live_i, o.live.live_h);
     } else if conn_ld_pumped(o, n) {
         reveal(conn_ld_pumped);
-        lemma_none_pumped(o.ld, n.ld, o.v_peer_mad_spec(), o.v_phase_spec() is Closed);
+        lemma_none_pumped(o.ld, n.ld, o.v_phase_spec() is Closed);
     } else if conn_ld_timed(o, n) {
         reveal(ld_by);
     } else {

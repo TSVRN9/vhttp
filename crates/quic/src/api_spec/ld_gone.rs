@@ -462,13 +462,13 @@ pub proof fn lemma_paired_refl(o: LdRun)
     reveal(paired);
 }
 
-pub proof fn lemma_paired_pumped(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_paired_pumped(o: LdRun, n: LdRun)
     requires
-        pumped(o, n, mad, false),
+        pumped(o, n, false),
     ensures
         paired(o, n),
 {
-    lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+    lemma_heard_one_grew(o, n, LdAct::Pump { now: o.now_state().clock });
     lemma_timed_idle(o, n);
     reveal(paired);
 }

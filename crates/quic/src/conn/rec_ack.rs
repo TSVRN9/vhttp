@@ -391,7 +391,7 @@ proof fn lemma_moved_new(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKin
             &&& rec_acked_batches(v, mid, k, a, (cnt - 1) as nat)
             &&& recs.len() > 0
             &&& forall|x: int| 0 <= x < recs.len() ==> ack_contains(a, #[trigger] recs[x].pn)
-            &&& #[trigger] rec_step_push(mid, w, k, false, recs)
+            &&& #[trigger] rec_step_push(mid, w, k, false, recs, 0)
         };
     lemma_batches_acked(v, mid, k, a, (cnt - 1) as nat);
     let y = mid.backlog.len() as int;
@@ -529,6 +529,7 @@ fn rs_ack_sample(
         old(r).clock() <= now,
         c matches LdCause::Ack { k: k2, a: a2, now: n2, mad, .. } && k2 == k && a2 == a@ && n2 == now && mad == tp.mad,
         batches_acked(old(r).view(), base, k),
+        !old(r).view().sampled,
         sample matches Some((_, q, _)) ==> old(r).view().cc.contains_key(q),
         sample matches Some((t, q, e)) ==> exists|s: SpecRecord|
             #[trigger] acked_largest(old(r).view(), base, a@, s) && s.time == t && s.path == q && s.epoch == e,
@@ -543,7 +544,7 @@ fn rs_ack_sample(
         final(r).clock() == old(r).clock(),
         forall|k2: PacketKind| #[trigger] final(r).store(k2) == old(r).store(k2),
         forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
-        final(r).view() == (SpecRecovery { rtt: final(r).view().rtt, ..old(r).view() }),
+        final(r).view() == (SpecRecovery { rtt: final(r).view().rtt, sampled: final(r).view().sampled, ..old(r).view() }),
         final(r).view().rtt.dom() == old(r).view().rtt.dom(),
         final(r).view() == old(r).view() || exists|s: SpecRecord| #[trigger] acked_largest(old(r).view(), base, a@, s)
             && s.epoch == old(r).view().cc[s.path].epoch && rec_step_sample(old(r).view(), final(r).view(), k, s.path,
@@ -603,6 +604,7 @@ fn rs_ack_after(
         old(r).clock() <= now,
         newly(old(r).ld().steps, k),
         batches_acked(old(r).view(), base, k),
+        !old(r).view().sampled,
         old(r).view().cc.contains_key(active),
         sample matches Some((_, q, _)) ==> old(r).view().cc.contains_key(q),
         // The Largest Acknowledged's record, looked up before the ranges moved it from `base` on.
@@ -648,7 +650,7 @@ fn rs_ack_after(
         assert(r3.view().cc.dom() == r2.view().cc.dom());
     }
     let delay = r.rec().loss_delay(active, Tracked(bud));
-    rs_ack_loss(r, k, now, delay, Ghost(active), Ghost(c), Tracked(bud));
+    rs_ack_loss(r, k, now, delay, tp.mad, Ghost(active), Ghost(c), Tracked(bud));
     proof {
         lemma_by_trans(r2.ld(), r3.ld(), r.ld(), c);
         crate::api_spec::ld_heard::lemma_ended(rm.ld(), r3.ld(), r.ld(), k, a@, now, active, tp, if sample is Some { sample->0 } else { (0, 0, 0) });
@@ -657,7 +659,7 @@ fn rs_ack_after(
         super::sizes::lemma_rs_sub_eq(r2, r3);
         super::sizes::lemma_rs_sub_trans(r2, r3, *r);
         let (m4, lt) = choose|m4: SpecRecovery, lt: Option<u64>| #[trigger] rec_step_loss_time(m4, r.view(), k, lt)
-            && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs));
+            && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs, tp.mad));
         assert(rec_ack_chain(r2.view(), m2, r3.view(), m4, r.view(), k, a@, now, tp, base));
         assert(rec_ack_after(r2.view(), r.view(), k, a@, now, tp, base));
         assert(r.view().rtt == m2.rtt);
@@ -699,6 +701,7 @@ proof fn lemma_batches_rtt(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: c
     ensures
         m.rtt == o.rtt,
         m.cc == o.cc,
+        cnt > 0 ==> !m.sampled,
     decreases cnt,
 {
     if cnt > 0 {
@@ -707,7 +710,7 @@ proof fn lemma_batches_rtt(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: c
                 &&& rec_acked_batches(o, mid, k, a, (cnt - 1) as nat)
                 &&& recs.len() > 0
                 &&& forall|x: int| 0 <= x < recs.len() ==> ack_contains(a, #[trigger] recs[x].pn)
-                &&& #[trigger] rec_step_push(mid, m, k, false, recs)
+                &&& #[trigger] rec_step_push(mid, m, k, false, recs, 0)
             };
         lemma_batches_rtt(o, mid, k, a, (cnt - 1) as nat);
     }
@@ -941,7 +944,7 @@ proof fn lemma_largest_pushed(o: RecSpaces, r: RecSpaces, k: PacketKind, a: Spec
 pub open spec fn range_push(o: RecSpaces, n: RecSpaces, k: PacketKind, lo: u64, hi: u64, i: int, j: int) -> bool {
     &&& crate::sent_store::range_cut(o.store(k).ents(), lo, hi, i, j)
     &&& if i < j {
-        crate::api::recovery::rec_step_push(o.view(), n.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+        crate::api::recovery::rec_step_push(o.view(), n.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)), 0)
     } else {
         &&& n.view() == o.view()
         &&& n.store(k).ents().len() == o.store(k).ents().len()
@@ -1034,7 +1037,7 @@ proof fn lemma_batches_acked(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a:
                 &&& rec_acked_batches(o, mid, k, a, (cnt - 1) as nat)
                 &&& recs.len() > 0
                 &&& forall|x: int| 0 <= x < recs.len() ==> ack_contains(a, #[trigger] recs[x].pn)
-                &&& #[trigger] rec_step_push(mid, m, k, false, recs)
+                &&& #[trigger] rec_step_push(mid, m, k, false, recs, 0)
             };
         lemma_batches_acked(o, mid, k, a, (cnt - 1) as nat);
         assert forall|i: int| o.backlog.len() <= i < m.backlog.len() implies !(#[trigger] m.backlog[i]).lost
@@ -1086,7 +1089,7 @@ proof fn lemma_range_step(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, hi
                 o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
             )
             &&& if i < j {
-                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)), 0)
             } else {
                 r.view() == o.view()
             }
@@ -1117,7 +1120,7 @@ proof fn lemma_range_step(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, hi
                 o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
             )
             &&& if i < j {
-                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+                crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)), 0)
             } else {
                 r.view() == o.view()
             }
@@ -1397,25 +1400,18 @@ proof fn lemma_range_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, h
         assert(n[y] == f[y - i]);
         assert(t[y - i] == e[y + j - i]);
     }
-    let c = crate::api_spec::conn_api::SpecRecBatch {
-        lost: false,
-        space: crate::api::recovery::sp(k) as nat,
-        gen: o.view().space_gen[crate::api::recovery::sp(k)],
-        records: crate::sent_store::recs_view(e.subrange(i, j)),
-        next: 0,
-        floor: crate::api::recovery::pc_floor(o.view(), k),
-    };
+    let c = crate::api::recovery::batch_new(o.view(), k, false, crate::sent_store::recs_view(e.subrange(i, j)), 0);
     lemma_moved(e, n, o.view().backlog, r.view().backlog, c, k, lo, hi, i, j);
 }
 
 /// `on_lost_b`'s cut, the oldest `n` records, as `moved_to`.
-proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
+proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int, mad: u64)
     requires
         o.wf(),
         0 <= n <= o.store(k).ents().len(),
         r.store(k).ents() == o.store(k).ents().skip(n),
         if n > 0 {
-            rec_step_push(o.view(), r.view(), k, true, crate::sent_store::recs_view(o.store(k).ents().take(n)))
+            rec_step_push(o.view(), r.view(), k, true, crate::sent_store::recs_view(o.store(k).ents().take(n)), mad)
         } else {
             r.view() == o.view()
         },
@@ -1426,24 +1422,17 @@ proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
     lemma_keyed(o, k);
     let e = o.store(k).ents();
     assert(e.take(n) =~= e.subrange(0, n));
-    let c = crate::api_spec::conn_api::SpecRecBatch {
-        lost: true,
-        space: crate::api::recovery::sp(k) as nat,
-        gen: o.view().space_gen[crate::api::recovery::sp(k)],
-        records: crate::sent_store::recs_view(e.subrange(0, n)),
-        next: 0,
-        floor: crate::api::recovery::pc_floor(o.view(), k),
-    };
+    let c = crate::api::recovery::batch_new(o.view(), k, true, crate::sent_store::recs_view(e.subrange(0, n)), mad);
     lemma_moved(e, r.store(k).ents(), o.view().backlog, r.view().backlog, c, k, 0, u64::MAX, 0, n);
 }
 
 /// The loss pass of an ACK that newly acknowledged a record (RFC 9002 A.7 `DetectAndRemoveLostPackets`, §6.1), then
 /// the space's loss time (§6.1.2): `rec_ack_chain`'s last two steps, tied to `on_lost_b`'s `lost_cut` and
 /// `loss_time_b`'s `loss_time_of`.
-fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): Ghost<PathId>, Ghost(c): Ghost<LdCause>, Tracked(bud): Tracked<&mut Budget>)
+fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, mad: u64, Ghost(q): Ghost<PathId>, Ghost(c): Ghost<LdCause>, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
-        ack_cause(c, k) && c->Ack_now == t && c->q == q,
+        ack_cause(c, k) && c->Ack_now == t && c->q == q && c->mad == mad,
         old(r).view().rtt.contains_key(q),
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[q]),
         old(r).store(k).largest_acked_spec() is Some,
@@ -1470,7 +1459,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
         moved_to(old(r).store(k).ents(), final(r).store(k).ents(), final(r).view().backlog, old(r).view().backlog.len(), k, true, 0, u64::MAX),
         grown(old(r).view().backlog, final(r).view().backlog),
         exists|m4: SpecRecovery, lt: Option<u64>| #[trigger] crate::api::recovery::rec_step_loss_time(m4, final(r).view(), k, lt)
-            && (m4 == old(r).view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] crate::api::recovery::rec_step_push(old(r).view(), m4, k, true, recs)),
+            && (m4 == old(r).view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] crate::api::recovery::rec_step_push(old(r).view(), m4, k, true, recs, mad)),
         old(bud).n() - final(bud).n() <= c_rs_loss(),
 {
     let ghost r0 = *r;
@@ -1478,7 +1467,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
     }
-    r.on_lost_b(k, t, delay, Ghost(q), Tracked(bud));
+    r.on_lost_b(k, t, delay, mad, Ghost(q), Tracked(bud));
     let ghost r1 = *r;
     proof {
         lemma_same_sp_others(r1, r0, k);
@@ -1486,18 +1475,18 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
         let n = choose|n: int|
             {
                 &&& #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
-                &&& r1.ld_did(r0, LdAct::Lost { k, now: t, q, n })
+                &&& r1.ld_did(r0, LdAct::Lost { k, now: t, q, n, mad })
                 &&& r1.store(k).ents() == r0.store(k).ents().skip(n)
                 &&& if n > 0 {
-                    crate::api::recovery::rec_step_push(r0.view(), r1.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)))
+                    crate::api::recovery::rec_step_push(r0.view(), r1.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)), mad)
                 } else {
                     r1.view() == r0.view()
                 }
             };
         lemma_by_refl(r0.ld(), c);
-        r1.lemma_did_by(r0, LdAct::Lost { k, now: t, q, n }, r0.ld(), c);
-        r1.lemma_did_one(r0, LdAct::Lost { k, now: t, q, n });
-        lemma_lost_moved(r0, r1, k, n);
+        r1.lemma_did_by(r0, LdAct::Lost { k, now: t, q, n, mad }, r0.ld(), c);
+        r1.lemma_did_one(r0, LdAct::Lost { k, now: t, q, n, mad });
+        lemma_lost_moved(r0, r1, k, n, mad);
         if n > 0 {
             assert(crate::sent_store::recs_view(r0.store(k).ents().take(n)).len() > 0);
         }

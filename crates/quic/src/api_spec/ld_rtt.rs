@@ -16,10 +16,10 @@ verus! {
 
 /// The lost batch that step `act` finishes showed persistent congestion on slot `z` (RFC 9002 §7.6), judged in the state `v`.
 pub open spec fn declares(a: LdState, act: LdAct, v: SpecRecovery, z: PathId) -> bool {
-    act matches LdAct::Pump { mad, .. } && a.v.teardown == 0 && a.v.backlog.len() > 0 && {
+    act matches LdAct::Pump { .. } && a.v.teardown == 0 && a.v.backlog.len() > 0 && {
         let b = a.v.backlog[0];
         &&& b.gen == a.v.space_gen[b.space as int] && b.lost && b.next + 1 >= b.records.len()
-        &&& pc_declared(b.records, z, v.cc[z], pc_rtt(v.rtt[z], b.floor), pc_duration(v.rtt[z], mad))
+        &&& pc_declared(b.records, z, v.cc[z], pc_rtt(v.rtt[z], b.floor), dur_on(b.durs, z))
     }
 }
 
@@ -53,19 +53,19 @@ pub proof fn lemma_rtt_step(a: LdState, act: LdAct, b: LdState, z: PathId)
         assert(a.v.cc.dom().contains(z));
         assert(a.v.rtt.dom().contains(z));
     }
-    if let LdAct::Pump { mad, now } = act {
-        lemma_rtt_pump(a, mad, now, b, z);
+    if let LdAct::Pump { now } = act {
+        lemma_rtt_pump(a, now, b, z);
     }
 }
 
-proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
+proof fn lemma_rtt_pump(a: LdState, now: u64, b: LdState, z: PathId)
     requires
-        rec_step_pump(a.v, b.v, mad, now),
+        rec_step_pump(a.v, b.v, now),
         rec_inv(a.v),
         a.v.cc.dom() == set![z],
         a.v.cc.contains_key(z) && a.v.rtt.contains_key(z),
     ensures
-        b.v.rtt[z] == if declares(a, LdAct::Pump { mad, now }, b.v, z) {
+        b.v.rtt[z] == if declares(a, LdAct::Pump { now }, b.v, z) {
             SpecPathRtt { min: a.v.rtt[z].latest, ..a.v.rtt[z] }
         } else {
             a.v.rtt[z]
@@ -79,10 +79,9 @@ proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
         assert(v.cc.dom().contains(r.path));
         if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, now) };
-            assert(b.v == pc_apply(done, x.records, x.floor, mad));
+            assert(b.v == pc_apply(done, x.records, x.floor, x.durs));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            lemma_declared_same(x.records, z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), pc_duration(done.rtt[z], mad));
-            assert(pc_duration(done.rtt[z], mad) == pc_duration(b.v.rtt[z], mad));
+            lemma_declared_same(x.records, z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), dur_on(x.durs, z));
         }
     }
 }

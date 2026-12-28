@@ -30,11 +30,13 @@ use byteq::capvec::{CapVec, Slot, SlotType};
 
 mod backlog;
 mod helpers;
+mod lag;
 mod mem;
 mod ops;
 mod pump;
 
 pub use helpers::*;
+pub use lag::*;
 pub use mem::*;
 
 verus! {
@@ -50,7 +52,7 @@ pub open spec fn frame_bytes() -> nat {
 }
 
 pub open spec fn fifo_slot_bytes() -> nat {
-    24
+    40
 }
 
 /// The FIFO's capacity: every batch holds a record, so at most `N` = `MAX_RECORDS` (`rec_inv`).
@@ -60,12 +62,20 @@ pub const FIFO_CAP: usize = 1024;
 pub struct Batch {
     pub tree: Tree<SentRecord>,
     pub space: u8,
-    pub gen: u32,
+    /// The view's `u32` in a byte: a space is discarded once at most (`rec_acct`).
+    pub gen: u8,
     pub lost: bool,
     /// `pc_floor` when the batch was made.
     pub floor: u64,
+    /// The peer's max_ack_delay when the batch was made, for its persistent congestion durations (`lag`).
+    pub mad: u64,
+    /// The slot whose part of a duration an RTT sample changed after the batch was made, if any (`NO_UPD`), to what, and its epoch.
+    pub upd: u8,
+    pub upd_lag: u64,
+    pub upd_epoch: u32,
     pub recs: Ghost<Seq<SpecRecord>>,
     pub next: Ghost<nat>,
+    pub durs: Ghost<Map<PathId, u64>>,
 }
 
 impl SlotType for Batch {
@@ -73,7 +83,7 @@ impl SlotType for Batch {
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {
-    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor }
+    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen as u32, records: b.recs@, next: b.next@, floor: b.floor, durs: b.durs@ }
 }
 
 /// A store or batch tree: a search tree of at most `N` exact records.
@@ -134,6 +144,8 @@ pub struct Recovery {
     td0: Tree<SentRecord>,
     td1: Tree<SentRecord>,
     td2: Tree<SentRecord>,
+    /// The view's `sampled`: `on_ack_sample`'s caller shows it, so no byte keeps it.
+    sampled: Ghost<bool>,
 }
 
 impl Recovery {
@@ -165,6 +177,7 @@ impl Recovery {
             records_total: self.records_total as nat,
             backlog: self.backlog_v(),
             teardown: seq(self.td0).len() + seq(self.td1).len() + seq(self.td2).len(),
+            sampled: self.sampled@,
         }
     }
 
@@ -196,6 +209,7 @@ impl Recovery {
         &&& self.len <= FIFO_CAP
         &&& forall|j: int| 0 <= j < self.len ==> #[trigger] bwf(self.at(j))
         &&& forall|j: int| 1 <= j < self.len ==> (#[trigger] self.at(j)).next@ == 0
+        &&& self.lags_ok()
         &&& forall|j: int|
             0 <= j < FIFO_CAP && (j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
         &&& tree_ok(self.td0)
@@ -236,7 +250,7 @@ impl Recovery {
         ensures
             blank_ok(r),
     {
-        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, recs: Ghost(Seq::empty()), next: Ghost(0) }
+        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, mad: 0, upd: NO_UPD, upd_lag: 0, upd_epoch: 0, recs: Ghost(Seq::empty()), next: Ghost(0), durs: Ghost(Map::empty()) }
     }
 
     pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)
@@ -262,6 +276,7 @@ impl Recovery {
             self.td0 is None,
             self.td1 is None,
             self.td2 is None,
+            !self.sampled@,
         ensures
             self.v() == rec_init(first),
     {
@@ -300,13 +315,16 @@ impl Recovery {
             lemma_rec_cost_values();
         }
         tick(Tracked(b), 1);
+        let rtt = PathRtt::new();
+        let lag = rtt.base(0, PacketKind::Initial);
         let s0 = PathSlot {
             id: first,
-            rtt: PathRtt::new(),
+            rtt,
             cc: PathCc::new(0),
             run: PcRun::new(),
             bytes: [0, 0, 0],
             touched: [false, false, false],
+            lag,
         };
         // Written out: Verus knows each element of a literal; `[s0; MAX_PATHS]` it has by an axiom on `Copy` types that it does not find here.
         let slots = [s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0];
@@ -355,6 +373,7 @@ impl Recovery {
             td0: None,
             td1: None,
             td2: None,
+            sampled: Ghost(false),
         };
         proof {
             assert(r.loss_time@ =~= seq![None::<u64>, None, None]);
@@ -368,6 +387,10 @@ impl Recovery {
             assert(r.slots@[0].touched@ =~= seq![false, false, false]);
             r.lemma_view_init(first);
             lemma_init_acct(first);
+            assert(r.lags_ok()) by {
+                reveal(Recovery::lags_ok);
+                lemma_lag_anew(r.ring(), r.slots@[0], 0);
+            }
             assert(r.prefix() =~= Seq::<SpecRecord>::empty());
             assert(r.backlog_v() =~= Seq::<SpecRecBatch>::empty());
             assert(seq::<SentRecord>(None) =~= Seq::empty());
@@ -820,10 +843,12 @@ impl Recovery {
             new.td2 == old.td2,
             new.space_gen == old.space_gen,
             new.lost_n == old.lost_n,
+            new.sampled@ == old.sampled@,
         ensures
             new.parts_ok(),
     {
         Self::lemma_v_frame(old, new);
+        Self::lemma_lags_kept(old, new);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             assert(new.at(j) == old.at(j));
         }
@@ -833,7 +858,13 @@ impl Recovery {
         assert(new.backlog_v() =~= old.backlog_v());
     }
 
-    /// `parts_ok` after slot `i` is replaced by `x` (same id) whose fold still matches the prefix.
+    /// Batch `c` is `b`, but for the change that it carries.
+    pub open spec fn same_but_upd(b: Batch, c: Batch) -> bool {
+        bview(c) == bview(b) && c.tree == b.tree
+    }
+
+    /// `parts_ok` after slot `i` is replaced by `x` (same id) whose fold still matches the prefix; the batches are the same but for the
+    /// change that one carries.
     pub(in crate::recovery::state) proof fn lemma_parts_slot(old: &Recovery, new: &Recovery, i: int, x: PathSlot)
         requires
             old.parts_ok(),
@@ -841,7 +872,12 @@ impl Recovery {
             x.id == old.slots@[i].id,
             new.slots@ == old.slots@.update(i, x),
             new.n == old.n,
-            new.fifo == old.fifo,
+            new.fifo.wf(),
+            new.fifo.cap() == old.fifo.cap(),
+            new.fifo@.len() == FIFO_CAP,
+            forall|j: int| 0 <= j < old.len ==> Self::same_but_upd(old.at(j), #[trigger] new.at(j)),
+            forall|j: int|
+                0 <= j < FIFO_CAP && (j - old.head + FIFO_CAP) % (FIFO_CAP as int) >= old.len ==> #[trigger] new.fifo@[j] == old.fifo@[j],
             new.head == old.head,
             new.len == old.len,
             new.td0 == old.td0,
@@ -849,18 +885,27 @@ impl Recovery {
             new.td2 == old.td2,
             new.space_gen == old.space_gen,
             new.lost_n == old.lost_n,
+            new.lags_ok(),
             x.run@ == slot_fold(x, old.prefix(), old.front_floor()),
         ensures
             new.parts_ok(),
     {
         Self::lemma_set_slot(old, new, i, x);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
-            assert(new.at(j) == old.at(j));
+            assert(Self::same_but_upd(old.at(j), new.at(j)));
+            assert(bwf(old.at(j)));
         }
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
-            assert(new.at(j) == old.at(j));
+            assert(Self::same_but_upd(old.at(j), new.at(j)));
         }
-        assert(new.backlog_v() =~= old.backlog_v());
+        assert(new.backlog_v() =~= old.backlog_v()) by {
+            assert forall|j: int| 0 <= j < new.len implies bview(#[trigger] new.at(j)) == bview(old.at(j)) by {
+                assert(Self::same_but_upd(old.at(j), new.at(j)));
+            }
+        }
+        if new.len > 0 {
+            assert(Self::same_but_upd(old.at(0), new.at(0)));
+        }
         assert(new.prefix() == old.prefix());
         assert(new.front_floor() == old.front_floor());
         assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
@@ -903,4 +948,4 @@ impl Recovery {
 // The sizes `node_bytes`, `frame_bytes` and `fifo_slot_bytes` state (T7), checked by rustc.
 const _: () = assert!(core::mem::size_of::<Node<SentRecord>>() == 104);
 const _: () = assert!(core::mem::size_of::<RecFrame>() == 32);
-const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 24);
+const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 40);

@@ -77,9 +77,10 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
     if es.len() == 0 { rtt_init() } else { rtt_ev(rtt_run(es.drop_last(), q), q, es.last()) }
 }
 
-/// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2).
-pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch, mad: u64) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), pc_duration(v.rtt[q], mad)))
+/// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2), by the durations of when its
+/// packets were declared lost.
+pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch) -> Set<PathId> {
+    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), dur_on(b.durs, q)))
 }
 
 /// The events of step `act` from `v`.
@@ -91,12 +92,12 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
         LdAct::Sample { k, r, ack_delay, mad, now } => seq![
             RecEv::Sample { q: r.path, latest: sub0(now, r.time), delay: rtt_ack_delay(k, ack_delay, mad), now },
         ],
-        LdAct::Pump { mad, now } => match pump_report(v) {
+        LdAct::Pump { now } => match pump_report(v) {
             Some((lost, r)) => {
                 let b = v.backlog[0];
                 let e = if lost { RecEv::Lost { r, now } } else { RecEv::Acked { r } };
                 if lost && b.next + 1 >= b.records.len() {
-                    seq![e, RecEv::Persist { hit: persists(pump_account(v, b, r, now), b, mad) }]
+                    seq![e, RecEv::Persist { hit: persists(pump_account(v, b, r, now), b) }]
                 } else {
                     seq![e]
                 }
@@ -156,12 +157,12 @@ proof fn lemma_runs_cat(a: Seq<RecEv>, b: Seq<RecEv>, q: PathId)
 }
 
 /// `lemma_pump_evs` for the RTT estimate.
-proof fn lemma_pump_rtt(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
+proof fn lemma_pump_rtt(v: SpecRecovery, w: SpecRecovery, now: u64, q: PathId)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
-        v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { mad, now })),
+        v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { now })),
 {
     hide(pc_declared);
     if v.teardown == 0 && v.backlog.len() > 0 {
@@ -184,35 +185,35 @@ proof fn lemma_account_ev(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: 
 }
 
 /// A lost batch done, from `m`: the window of path `q` moves by the persistent congestion found.
-proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId)
+proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, q: PathId)
     requires
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, b.records, b.floor, mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, b.records, b.floor, mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b, mad) }),
+        pc_apply(done, b.records, b.floor, b.durs).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, b.records, b.floor, b.durs).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, b.records, b.floor, mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, b.records, b.floor, b.durs).cc.dom() =~= m.cc.dom());
 }
 
-proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch, mad: u64)
+proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch)
     ensures
-        pc_apply(done, b.records, b.floor, mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, b.records, b.floor, b.durs).cc.dom() =~= done.cc.dom(),
 {
 }
 
 /// `lemma_pump_window` where the packet `r` of the front batch `b` is accounted.
-proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: SpecRecord, mad: u64, now: u64, q: PathId)
+proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: u64, q: PathId)
     requires
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
         v.teardown == 0 && v.backlog.len() > 0,
         b == v.backlog[0] && r == b.records[b.next as int],
         b.gen == v.space_gen[b.space as int],
         v.cc.contains_key(r.path),
     ensures
         w.cc.contains_key(q) == v.cc.contains_key(q),
-        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { mad, now })),
+        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { now })),
 {
     hide(pc_apply);
     hide(window_ev);
@@ -221,43 +222,43 @@ proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: S
     let done = SpecRecovery { backlog: v.backlog.skip(1), ..m };
     if v.cc.contains_key(q) {
         lemma_account_ev(v, b, r, now, q);
-        lemma_persist_ev(m, done, b, mad, q);
+        lemma_persist_ev(m, done, b, q);
     } else {
-        lemma_persist_dom(done, b, mad);
+        lemma_persist_dom(done, b);
     }
 }
 
 /// `lemma_pump_evs` for the window.
-proof fn lemma_pump_window(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
+proof fn lemma_pump_window(v: SpecRecovery, w: SpecRecovery, now: u64, q: PathId)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         w.cc.contains_key(q) == v.cc.contains_key(q),
-        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { mad, now })),
+        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { now })),
 {
     if v.teardown == 0 && v.backlog.len() > 0 {
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         assert(v.cc.contains_key(r.path));
         if b.gen == v.space_gen[b.space as int] {
-            lemma_pump_live(v, w, b, r, mad, now, q);
+            lemma_pump_live(v, w, b, r, now, q);
         }
     }
 }
 
 /// A pump step moves the windows and estimates by its events.
-proof fn lemma_pump_evs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, q: PathId)
+proof fn lemma_pump_evs(v: SpecRecovery, w: SpecRecovery, now: u64, q: PathId)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         w.cc.contains_key(q) == v.cc.contains_key(q),
-        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { mad, now })),
-        v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { mad, now })),
+        v.cc.contains_key(q) ==> window(w.cc[q]) == window_evs(window(v.cc[q]), q, act_evs(v, LdAct::Pump { now })),
+        v.cc.contains_key(q) ==> w.rtt[q] == rtt_evs(v.rtt[q], q, act_evs(v, LdAct::Pump { now })),
 {
-    lemma_pump_rtt(v, w, mad, now, q);
-    lemma_pump_window(v, w, mad, now, q);
+    lemma_pump_rtt(v, w, now, q);
+    lemma_pump_window(v, w, now, q);
 }
 
 /// What a step that is a packet's leaves alone.
@@ -325,9 +326,9 @@ proof fn lemma_step_evs(a: LdState, act: LdAct, b: LdState, q: PathId)
     assert(rec_inv(a.v)) by { reveal(ld_fit); }
     if of_packet(act) {
         lemma_packet_evs(a, act, b, q);
-    } else if let LdAct::Pump { mad, now } = act {
+    } else if let LdAct::Pump { now } = act {
         assert(rec_act(a.v, b.v, a, act));
-        lemma_pump_evs(a.v, b.v, mad, now, q);
+        lemma_pump_evs(a.v, b.v, now, q);
     } else {
         assert(a.v.cc.dom() == a.v.rtt.dom()) by { reveal(rec_inv); }
         lemma_rec_evs(a, act, b, q);
@@ -593,9 +594,9 @@ pub proof fn lemma_queue_step(a: LdState, act: LdAct, b: LdState)
         if a.v.teardown == 0 && p.len() > 0 {
             assert(p[0].next < p[0].records.len()) by { reveal(rec_inv); }
             lemma_waiting_front(p);
-            lemma_pump_queue(a.v, b.v, act->Pump_mad, act->Pump_now);
+            lemma_pump_queue(a.v, b.v, act->Pump_now);
         } else {
-            lemma_pump_queue(a.v, b.v, act->Pump_mad, act->Pump_now);
+            lemma_pump_queue(a.v, b.v, act->Pump_now);
         }
         assert(waiting(p) + none =~= waiting(p));
         assert(none + waiting(q) =~= waiting(q));
@@ -614,9 +615,9 @@ pub proof fn lemma_queue_kept(a: LdState, act: LdAct, b: LdState)
 {
 }
 
-pub(super) proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub(super) proof fn lemma_pump_queue(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         v.teardown > 0 || v.backlog.len() == 0 ==> w.backlog == v.backlog,
         v.teardown == 0 && v.backlog.len() > 0 ==> w.backlog == if v.backlog[0].next + 1 >= v.backlog[0].records.len() {

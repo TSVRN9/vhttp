@@ -101,7 +101,7 @@ proof fn lemma_marks_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
     match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
     if act is Pump {
-        super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_mad, act->Pump_now);
+        super::ld_fence::lemma_pump_from(a.v, b.v, act->Pump_now);
     }
 }
 

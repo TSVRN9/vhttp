@@ -608,7 +608,7 @@ pub proof fn lemma_undisturbed_transmit(old: SpecQuicServer, now: u64, new: Spec
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
         && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
     reveal(h3s_step_transmit);
-    lemma_calm_sent(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), p is None);
+    lemma_calm_sent(m.h3s.conn.ld, new.h3s.conn.ld, p is None);
     lemma_idle_refl(new.h3s.conn.ld);
     lemma_unheard_steps(old.h3s.conn, new.h3s.conn, new.h3s.conn.ld);
 }

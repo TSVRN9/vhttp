@@ -146,19 +146,20 @@ pub proof fn lemma_push_link(
     m: Seq<SpecRecord>,
     c: Seq<SpecRecord>,
     c2: Seq<SpecRecord>,
+    mad: u64,
 )
     requires
         rec_inv(v),
         store_link(v, k, a + m + c),
         same_acct(c, c2),
-        rec_step_push(v, w, k, lost, m),
+        rec_step_push(v, w, k, lost, m, mad),
     ensures
         store_link(w, k, a + c2),
         forall|k2: PacketKind, r2: Seq<SpecRecord>| sp(k2) != sp(k) && store_link(v, k2, r2) ==> #[trigger] store_link(w, k2, r2),
         forall|t: u64| backlog_by(v, t) && (forall|j: int| 0 <= j < m.len() ==> (#[trigger] m[j]).time <= t) ==> #[trigger] backlog_by(w, t),
 {
     let i = sp(k);
-    let x = SpecRecBatch { lost, space: i as nat, gen: v.space_gen[i], records: m, next: 0, floor: pc_floor(v, k) };
+    let x = batch_new(v, k, lost, m, mad);
     assert(w.backlog == v.backlog.push(x));
     assert(left_of(x) =~= m);
     let r = a + m + c;
@@ -359,17 +360,17 @@ pub open spec fn pump_nb(v: SpecRecovery) -> Seq<SpecRecBatch> {
 
 /// One `pump_step`: the store is untouched, and a processed live record of space `k` leaves `space_count[k]`,
 /// `space_bytes[k]` and the live backlog together, so every space's link holds.
-pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, now: u64)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
     ensures
         forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) ==> #[trigger] store_link(w, k, r),
         forall|t: u64| backlog_by(v, t) ==> #[trigger] backlog_by(w, t),
 {
     if v.teardown > 0 || v.backlog.len() == 0 {
         assert forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) implies #[trigger] store_link(w, k, r) by {
-            lemma_pump_link_idle(v, w, mad, now, k, r);
+            lemma_pump_link_idle(v, w, now, k, r);
         }
         return;
     }
@@ -379,7 +380,7 @@ pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
     assert(w.cc.dom() =~= v.cc.dom());
     assert forall|q: PathId| #[trigger] w.cc.contains_key(q) implies w.cc[q].epoch == v.cc[q].epoch by {}
     assert forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) implies #[trigger] store_link(w, k, r) by {
-        lemma_pump_link_store(v, w, mad, now, k, r);
+        lemma_pump_link_store(v, w, now, k, r);
     }
     assert forall|t: u64| backlog_by(v, t) implies #[trigger] backlog_by(w, t) by {
         lemma_pump_link_by(v, w, t);
@@ -387,10 +388,10 @@ pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u6
 }
 
 /// `lemma_pump_link` with no record processed (a teardown slot, or no backlog): no count, sum or epoch moves.
-proof fn lemma_pump_link_idle(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, k: PacketKind, r: Seq<SpecRecord>)
+proof fn lemma_pump_link_idle(v: SpecRecovery, w: SpecRecovery, now: u64, k: PacketKind, r: Seq<SpecRecord>)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
         v.teardown > 0 || v.backlog.len() == 0,
         store_link(v, k, r),
     ensures
@@ -410,10 +411,10 @@ proof fn lemma_pump_link_idle(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
 
 /// `lemma_pump_link`'s store half for one space and store (split for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_pump_link_store(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64, k: PacketKind, r: Seq<SpecRecord>)
+proof fn lemma_pump_link_store(v: SpecRecovery, w: SpecRecovery, now: u64, k: PacketKind, r: Seq<SpecRecord>)
     requires
         rec_inv(v),
-        rec_step_pump(v, w, mad, now),
+        rec_step_pump(v, w, now),
         !(v.teardown > 0 || v.backlog.len() == 0),
         w.backlog == pump_nb(v),
         w.space_gen == v.space_gen,

@@ -141,7 +141,7 @@ pub open spec fn conn_ld_closed(old: SpecConn, new: SpecConn) -> bool {
 /// window's use known.
 pub open spec fn conn_ld_sent(old: SpecConn, new: SpecConn, none: bool) -> bool {
     &&& (new.rs is Some) == (old.rs is Some)
-    &&& crate::api_spec::ld_run::ld_polled(old.ld, new.ld, old.v_peer_mad_spec(), none)
+    &&& crate::api_spec::ld_run::ld_polled(old.ld, new.ld, none)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
@@ -190,17 +190,17 @@ pub proof fn lemma_let_before(o: SpecConn, n: SpecConn, e: crate::api::ld_timer:
     }
 }
 
-/// A backlog step declares the oldest packet waiting, by the peer's `max_ack_delay` (RFC 9002 B.4 to B.8): no step skips it.
+/// A backlog step declares the oldest packet waiting (RFC 9002 B.4 to B.8): no step skips it.
 /// With none waiting it may do nothing.
 #[verifier::opaque]
 pub open spec fn conn_ld_pumped(old: SpecConn, new: SpecConn) -> bool {
-    ||| crate::api_spec::ld_heard::pumped(old.ld, new.ld, old.v_peer_mad_spec(), old.v_phase_spec() is Closed)
+    ||| crate::api_spec::ld_heard::pumped(old.ld, new.ld, old.v_phase_spec() is Closed)
     ||| new.ld == old.ld && (old.rs matches Some(v) ==> !crate::api::recovery::rec_has_backlog(v))
 }
 
 pub(super) proof fn lemma_ld_pumped(o: Connection, c: Connection)
     requires
-        crate::api_spec::ld_heard::pumped(o.rs.ld(), c.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed),
+        crate::api_spec::ld_heard::pumped(o.rs.ld(), c.rs.ld(), o.phase_spec() is Closed),
     ensures
         conn_ld_pumped(o.view_spec(), c.view_spec()),
 {

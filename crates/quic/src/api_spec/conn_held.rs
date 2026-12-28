@@ -286,7 +286,7 @@ pub proof fn lemma_held_pumped(o: SpecConn, n: SpecConn)
             reveal(crate::conn::told_to);
         }
         if n.ld != o.ld {
-            let act = LdAct::Pump { mad: o.v_peer_mad_spec(), now: o.ld.now_state().clock };
+            let act = LdAct::Pump { now: o.ld.now_state().clock };
             assert(did_one(o.ld, n.ld, act));
             lemma_told_pump(o.ld, n.ld, act, o.hs.hs_done);
             assert(low(o.ld.now_state())) by {

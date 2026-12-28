@@ -395,7 +395,7 @@ proof fn lemma_one_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQui
         reveal(quic::api_spec::conn_on::conn_on);
         reveal(quic::conn::conn_ld_pumped);
         if v1.h3s.conn.ld != old.h3s.conn.ld {
-            lemma_homed_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec(), path_slot(path));
+            lemma_homed_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, path_slot(path));
         }
     }
     assert(v_fed_kept(v2.h3s.conn, v1.h3s.conn)) by {
@@ -430,14 +430,14 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                 reveal(quic::conn::conn_ld_pumped);
                 lemma_calm_refl(old.h3s.conn.ld);
                 if v1.h3s.conn.ld != old.h3s.conn.ld {
-                    lemma_calm_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                    lemma_calm_pumped(old.h3s.conn.ld, v1.h3s.conn.ld);
                 }
             }
             assert(lossless(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int)) by {
                 reveal(quic::conn::conn_ld_pumped);
                 lemma_lossless_none(old.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int);
                 if v1.h3s.conn.ld != old.h3s.conn.ld {
-                    lemma_lossless_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                    lemma_lossless_pumped(old.h3s.conn.ld, v1.h3s.conn.ld);
                 }
             }
             assert(mads_by(v1.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, ack_tp_in(old.log).mad)) by {
@@ -464,7 +464,7 @@ pub proof fn lemma_went_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
                     reveal(quic::conn::conn_ld_pumped);
                     lemma_paired_refl(old.h3s.conn.ld);
                     if v1.h3s.conn.ld != old.h3s.conn.ld {
-                        lemma_paired_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec());
+                        lemma_paired_pumped(old.h3s.conn.ld, v1.h3s.conn.ld);
                     }
                 }
                 lemma_ran_paired(v1.h3s.conn.ld, new.h3s.conn.ld, new.log, old.log.len(), clamped(now, old.h3s.conn.now));
@@ -565,6 +565,7 @@ pub proof fn lemma_went_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         lemma_unfold_v_now_spec(m.conn);
         assert(new.h3s.conn.now == m.conn.now);
         lemma_late_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
+        lemma_timer_env(old, m.conn, now, rand);
         lemma_mads_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec(), ack_tp_in(old.log).mad);
         lemma_marks_timed(old.h3s.conn.ld, m.conn.ld, m.conn.v_ld_env(), m.conn.v_now_spec());
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
@@ -602,23 +603,23 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let none = p is None;
     if new.h3s.conn.v_phase_spec() is Open {
         let mad = m.h3s.conn.v_peer_mad_spec();
-        lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
         assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted implies
             quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps) by {
             reveal(quic::api_spec::ld_run::ld_polled);
         }
-        lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
         assert(mad == ack_tp_in(old.log).mad) by {
             reveal(transmit_step);
             reveal(timer_told);
         }
         lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
-        lemma_marks_polled(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_marks_polled(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
         assert forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t) by {
-            lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, t, p is None);
+            lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, t, p is None);
         }
         assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
-            lemma_homed_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, path_slot(p), none);
+            lemma_homed_sent(old.h3s.conn.ld, new.h3s.conn.ld, path_slot(p), none);
         }
     }
 }

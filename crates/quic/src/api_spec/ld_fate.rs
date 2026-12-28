@@ -130,8 +130,8 @@ pub proof fn lemma_queue_front(a: LdState, act: LdAct, b: LdState)
     }
     if act is Pump {
         match act {
-            LdAct::Pump { mad, now, .. } => {
-                lemma_pump_queue(a.v, b.v, mad, now);
+            LdAct::Pump { now, .. } => {
+                lemma_pump_queue(a.v, b.v, now);
             },
             _ => {},
         }

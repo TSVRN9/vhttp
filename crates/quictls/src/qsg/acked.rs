@@ -154,7 +154,7 @@ pub proof fn lemma_acks_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         assert(acks_told(v1)) by {
             reveal(quic::conn::conn_ld_pumped);
             if v1.h3s.conn.ld != old.h3s.conn.ld {
-                lemma_named_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec(), old.h3s.conn.v_phase_spec() is Closed, acks_got(old.log));
+                lemma_named_pumped(old.h3s.conn.ld, v1.h3s.conn.ld, old.h3s.conn.v_phase_spec() is Closed, acks_got(old.log));
             }
         }
         lemma_acks_ran(v1, new, now);
@@ -211,7 +211,7 @@ pub proof fn lemma_acks_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let i = qs_updated(old, now, p is Some);
     let m = lemma_tx_mid(old, now, new, p, out);
     if new.h3s.conn.v_phase_spec() is Open {
-        lemma_named_sent(old.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), acks_got(old.log), p is None);
+        lemma_named_sent(old.h3s.conn.ld, new.h3s.conn.ld, acks_got(old.log), p is None);
         assert(i.log == old.log);
     }
 }
@@ -241,8 +241,7 @@ pub proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
         new.h3s.conn.v_phase_spec() is Open ==> {
             &&& old.h3s.conn.v_phase_spec() is Open
             &&& m.h3s.conn.ld == old.h3s.conn.ld
-            &&& m.h3s.conn.v_peer_mad_spec() == old.h3s.conn.v_peer_mad_spec()
-            &&& quic::api_spec::ld_run::ld_polled(m.h3s.conn.ld, new.h3s.conn.ld, m.h3s.conn.v_peer_mad_spec(), p is None)
+            &&& quic::api_spec::ld_run::ld_polled(m.h3s.conn.ld, new.h3s.conn.ld, p is None)
             &&& new.log == qs_updated(old, now, p is Some).log
         },
 {

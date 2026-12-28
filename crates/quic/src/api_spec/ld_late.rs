@@ -60,9 +60,9 @@ pub proof fn lemma_late_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
     }
 }
 
-pub proof fn lemma_late_sent(o: LdRun, n: LdRun, mad: u64, t: u64, none: bool)
+pub proof fn lemma_late_sent(o: LdRun, n: LdRun, t: u64, none: bool)
     requires
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         lost_by(n, o.steps.len() as int, t),
 {
@@ -85,14 +85,14 @@ pub proof fn lemma_lossless_none(n: LdRun, i: int)
     reveal(lossless);
 }
 
-pub proof fn lemma_lossless_pumped(o: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_lossless_pumped(o: LdRun, n: LdRun)
     requires
-        pumped(o, n, mad, false),
+        pumped(o, n, false),
     ensures
         lossless(n, o.steps.len() as int),
 {
     reveal(lossless);
-    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { now: o.now_state().clock });
 }
 
 /// No PTO expired among the steps of `n` from the `i`th on.
@@ -129,9 +129,9 @@ pub proof fn lemma_unfired_trans(a: LdRun, b: LdRun, c: LdRun)
 }
 
 /// A poll's steps let none expire.
-pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
+pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, none: bool)
     requires
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         unfired(n, o.steps.len() as int),
 {
@@ -139,10 +139,11 @@ pub proof fn lemma_unfired_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
     reveal(ld_polled);
 }
 
-/// The controller's steps of `n` from the `i`th on went by the peer's max_ack_delay `mad` (RFC 9002 §7.6.1).
+/// The packets that `n` declared lost from its `i`th step on were judged for persistent congestion by the peer's max_ack_delay `mad`
+/// (RFC 9002 §7.6.1).
 #[verifier::opaque]
 pub open spec fn mads_by(n: LdRun, i: int, mad: u64) -> bool {
-    forall|v: int| i <= v < n.steps.len() ==> ((#[trigger] n.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad)
+    forall|v: int| i <= v < n.steps.len() ==> ((#[trigger] n.steps[v]).act matches LdAct::Lost { mad: m, .. } ==> m == mad)
 }
 
 pub proof fn lemma_mads_none(n: LdRun, i: int, mad: u64)
@@ -165,7 +166,7 @@ pub proof fn lemma_mads_trans(a: LdRun, b: LdRun, c: LdRun, mad: u64)
 {
     reveal(mads_by);
     lemma_steps_kept(a, b, c);
-    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies ((#[trigger] c.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad) by {
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies ((#[trigger] c.steps[v]).act matches LdAct::Lost { mad: m, .. } ==> m == mad) by {
         if v < b.steps.len() {
             assert(c.steps[v] == b.steps[v]);
         }
@@ -174,7 +175,7 @@ pub proof fn lemma_mads_trans(a: LdRun, b: LdRun, c: LdRun, mad: u64)
 
 pub proof fn lemma_mads_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
     requires
-        ld_polled(o, n, mad, none),
+        ld_polled(o, n, none),
     ensures
         mads_by(n, o.steps.len() as int, mad),
 {
@@ -185,24 +186,25 @@ pub proof fn lemma_mads_sent(o: LdRun, n: LdRun, mad: u64, none: bool)
 pub proof fn lemma_mads_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64, mad: u64)
     requires
         ld_by(o, n, LdCause::Timer { e, t }),
+        e.mad == mad,
     ensures
         mads_by(n, o.steps.len() as int, mad),
 {
     reveal(mads_by);
     reveal(ld_by);
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Pump { mad: m, .. } ==> m == mad) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Lost { mad: m, .. } ==> m == mad) by {
         assert(caused(LdCause::Timer { e, t }, n.steps[v].act));
     }
 }
 
 pub proof fn lemma_mads_pumped(o: LdRun, n: LdRun, mad: u64)
     requires
-        pumped(o, n, mad, false),
+        pumped(o, n, false),
     ensures
         mads_by(n, o.steps.len() as int, mad),
 {
     reveal(mads_by);
-    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
+    super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { now: o.now_state().clock });
 }
 
 /// A space with a packet in flight is not given up.

@@ -106,18 +106,16 @@ impl Connection {
         super::bridge::lemma_bridge_phase_spec();
         o.rs.lemma_wf();
         o.rs.lemma_ld_state();
-        let mad = o.peer_mad_spec();
         let m2 = Connection { now: n.now, polled: Ghost(Seq::empty()), ..m };
-        assert(m2.peer_mad_spec() == mad);
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld(), mad));
-        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld(), mad));
+        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), m.rs.ld()));
+        assert(crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld()));
+        assert(crate::api_spec::ld_run::ld_sent(o.rs.ld(), n.rs.ld()));
         assert(crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld()));
         crate::api_spec::ld_run::lemma_dry_roomed(m.rs.ld(), n.rs.ld());
         if r is None {
-            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld(), mad);
+            crate::api_spec::ld_run::lemma_polled_none(o.rs.ld(), m.rs.ld(), n.rs.ld(), f.rs.ld());
         } else {
-            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), m.rs.ld(), n.rs.ld(), mad, false);
+            crate::api_spec::ld_run::lemma_polled_some(o.rs.ld(), m.rs.ld(), n.rs.ld(), false);
         }
         assert(o.rs.ld().now_state().clock == o.rs.clock());
         assert(f.now == n.now);

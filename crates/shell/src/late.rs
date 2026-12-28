@@ -509,7 +509,7 @@ pub proof fn lemma_lost_slack(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(in_time(h, cfg, l, a, s, act)) by {
         reveal(timely);
     }
-    if let LdAct::Lost { k, now, q, n } = act {
+    if let LdAct::Lost { k, now, q, n, mad } = act {
         assert(s.v.rtt.dom().contains(q));
         assert(q == z);
         assert forall|m: int| 0 <= m < ys.len() implies slack_act(h, cfg, l, x, a, #[trigger] ys[m]) by {
