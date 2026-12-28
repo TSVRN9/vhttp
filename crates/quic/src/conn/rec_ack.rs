@@ -663,7 +663,7 @@ fn rs_ack_after(
         super::sizes::lemma_rs_sub_eq(r2, r3);
         super::sizes::lemma_rs_sub_trans(r2, r3, *r);
         let (m4, lt) = choose|m4: SpecRecovery, lt: Option<u64>| #[trigger] rec_step_loss_time(m4, r.view(), k, lt)
-            && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs, mad));
+            && (m4 == r3.view() || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(r3.view(), m4, k, true, recs, tp.mad));
         assert(rec_ack_chain(r2.view(), m2, r3.view(), m4, r.view(), k, a@, now, tp, base));
         assert(rec_ack_after(r2.view(), r.view(), k, a@, now, tp, base));
         assert(r.view().rtt == m2.rtt);
@@ -1411,12 +1411,13 @@ proof fn lemma_range_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, lo: u64, h
         next: 0,
         floor: crate::api::recovery::lot_floor(o.view(), k, crate::sent_store::recs_view(e.subrange(i, j))),
         est: o.view().rtt,
+        mad: 0,
     };
     lemma_moved(e, n, o.view().backlog, r.view().backlog, c, k, lo, hi, i, j);
 }
 
 /// `on_lost_b`'s cut, the oldest `n` records, as `moved_to`.
-proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
+proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int, mad: u64)
     requires
         o.wf(),
         0 <= n <= o.store(k).ents().len(),
@@ -1441,6 +1442,7 @@ proof fn lemma_lost_moved(o: RecSpaces, r: RecSpaces, k: PacketKind, n: int)
         next: 0,
         floor: crate::api::recovery::lot_floor(o.view(), k, crate::sent_store::recs_view(e.subrange(0, n))),
         est: o.view().rtt,
+        mad,
     };
     lemma_moved(e, r.store(k).ents(), o.view().backlog, r.view().backlog, c, k, 0, u64::MAX, 0, n);
 }
@@ -1506,7 +1508,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, mad: u64, G
             };
         act = LdAct::Lost { k, now: t, q, n, mad };
         r1.lemma_did_one(r0, act);
-        lemma_lost_moved(r0, r1, k, n);
+        lemma_lost_moved(r0, r1, k, n, mad);
         if n > 0 {
             assert(crate::sent_store::recs_view(r0.store(k).ents().take(n)).len() > 0);
         }

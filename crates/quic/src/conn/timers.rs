@@ -2110,7 +2110,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         }
     }
     let ghost r1 = *r;
-    let ghost act = if lost { choose|act: LdAct| act is Lost && #[trigger] r1.ld_did(r00, act) && act->Lost_k == k && act->Lost_now == t && act->Lost_q == e.active } else { LdAct::Burst };
+    let ghost act = if lost { choose|act: LdAct| act is Lost && #[trigger] r1.ld_did(r00, act) && act->Lost_k == k && act->Lost_now == t && act->Lost_q == e.active && act->Lost_mad == mad } else { LdAct::Burst };
     proof {
         if lost {
             let n = choose|n: int| #[trigger] r1.ld_did(r00, LdAct::Lost { k, now: t, q: e.active, n, mad });

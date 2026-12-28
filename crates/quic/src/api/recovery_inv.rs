@@ -993,7 +993,7 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
     if b.next + 1 >= b.records.len() && b.lost && pc_due(old, b) {
-        lemma_pres_pc(done, b.records, b.floor, b.est, mad);
+        lemma_pres_pc(done, b.records, b.floor, b.est, b.mad);
     }
 }
 

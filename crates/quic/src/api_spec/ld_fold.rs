@@ -78,8 +78,8 @@ pub open spec fn rtt_run(es: Seq<RecEv>, q: PathId) -> SpecPathRtt
 }
 
 /// The paths on which the batch `b`, its last packet declared in `v`, shows persistent congestion (§7.6.2).
-pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch, mad: u64) -> Set<PathId> {
-    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, mad)))
+pub open spec fn persists(v: SpecRecovery, b: SpecRecBatch) -> Set<PathId> {
+    v.cc.dom().filter(|q: PathId| pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), est_dur(b.est, q, b.mad)))
 }
 
 /// The events of step `act` from `v`.
@@ -96,7 +96,7 @@ pub open spec fn act_evs(v: SpecRecovery, act: LdAct) -> Seq<RecEv> {
                 let b = v.backlog[0];
                 let e = if lost { RecEv::Lost { r, now } } else { RecEv::Acked { r } };
                 if lost && b.next + 1 >= b.records.len() {
-                    seq![e, RecEv::Persist { hit: if pc_due(v, b) { persists(pump_mid(v, b, r, now), b, mad) } else { Set::empty() } }]
+                    seq![e, RecEv::Persist { hit: if pc_due(v, b) { persists(pump_mid(v, b, r, now), b) } else { Set::empty() } }]
                 } else {
                     seq![e]
                 }
@@ -184,21 +184,21 @@ proof fn lemma_account_ev(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: 
 }
 
 /// A lost batch done, from `m`: the window of path `q` moves by the persistent congestion found.
-proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId)
+proof fn lemma_persist_ev(m: SpecRecovery, done: SpecRecovery, b: SpecRecBatch, q: PathId)
     requires
         m.cc.contains_key(q),
         done == (SpecRecovery { backlog: done.backlog, ..m }),
     ensures
-        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() == m.cc.dom(),
-        window(pc_apply(done, b.records, b.floor, b.est, mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b, mad) }),
+        pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() == m.cc.dom(),
+        window(pc_apply(done, b.records, b.floor, b.est, b.mad).cc[q]) == window_ev(window(m.cc[q]), q, RecEv::Persist { hit: persists(m, b) }),
 {
     hide(pc_declared);
-    assert(pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= m.cc.dom());
+    assert(pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() =~= m.cc.dom());
 }
 
-proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch, mad: u64)
+proof fn lemma_persist_dom(done: SpecRecovery, b: SpecRecBatch)
     ensures
-        pc_apply(done, b.records, b.floor, b.est, mad).cc.dom() =~= done.cc.dom(),
+        pc_apply(done, b.records, b.floor, b.est, b.mad).cc.dom() =~= done.cc.dom(),
 {
 }
 
@@ -222,12 +222,12 @@ proof fn lemma_pump_live(v: SpecRecovery, w: SpecRecovery, b: SpecRecBatch, r: S
     let done = SpecRecovery { backlog: v.backlog.skip(1), ..m };
     lemma_mid_ev(v, b, r, now, q);
     if v.cc.contains_key(q) {
-        lemma_persist_ev(m, done, b, mad, q);
+        lemma_persist_ev(m, done, b, q);
         assert(window_ev(window(m.cc[q]), q, RecEv::Persist { hit: Set::empty() }) == window(m.cc[q])) by {
             reveal(window_ev);
         }
     } else {
-        lemma_persist_dom(done, b, mad);
+        lemma_persist_dom(done, b);
     }
 }
 

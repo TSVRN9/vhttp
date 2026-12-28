@@ -209,7 +209,7 @@ pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
             assert(epochs_kept(v, done));
             if b.lost && pc_due(v, b) {
-                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, mad)));
+                assert(epochs_kept(done, pc_apply(done, b.records, b.floor, b.est, b.mad)));
             }
         }
     }

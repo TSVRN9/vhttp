@@ -367,7 +367,7 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         ({
             let b = r.at(v).v.backlog[0];
             &&& b.lost && b.space == sp(k) && b.gen == r.at(v).v.space_gen[sp(k)] && b.next + 1 >= b.records.len()
-            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, r.steps[v].act->Pump_mad), y, z)
+            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, b.mad), y, z)
         }),
     ensures
         declares(r.at(v), r.steps[v].act, w, q),

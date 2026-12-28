@@ -16,10 +16,10 @@ verus! {
 
 /// The lost batch that step `act` finishes showed persistent congestion on slot `z` (RFC 9002 §7.6), judged in the state `v`.
 pub open spec fn declares(a: LdState, act: LdAct, v: SpecRecovery, z: PathId) -> bool {
-    act matches LdAct::Pump { mad, .. } && a.v.teardown == 0 && a.v.backlog.len() > 0 && {
+    act is Pump && a.v.teardown == 0 && a.v.backlog.len() > 0 && {
         let b = a.v.backlog[0];
         &&& b.lost && pc_due(a.v, b) && b.next + 1 >= b.records.len()
-        &&& pc_declared(b.records, z, v.cc[z], pc_rtt(v.rtt[z], b.floor), est_dur(b.est, z, mad))
+        &&& pc_declared(b.records, z, v.cc[z], pc_rtt(v.rtt[z], b.floor), est_dur(b.est, z, b.mad))
     }
 }
 
@@ -79,9 +79,9 @@ proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
         assert(v.cc.dom().contains(r.path));
         if x.lost && pc_due(v, x) && x.next + 1 >= x.records.len() {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_mid(v, x, r, now) };
-            assert(b.v == pc_apply(done, x.records, x.floor, x.est, mad));
+            assert(b.v == pc_apply(done, x.records, x.floor, x.est, x.mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            lemma_declared_same(x.records, z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), est_dur(x.est, z, mad));
+            lemma_declared_same(x.records, z, done.cc[z], b.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(b.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
         }
     }
 }

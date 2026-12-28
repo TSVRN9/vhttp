@@ -118,9 +118,9 @@ proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
         assert(r.path == z);
         if x.lost && pc_due(v, x) && x.next + 1 >= x.records.len() {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_mid(v, x, r, s.clock) };
-            assert(t.v == pc_apply(done, x.records, x.floor, x.est, mad));
+            assert(t.v == pc_apply(done, x.records, x.floor, x.est, x.mad));
             assert(done.cc.contains_key(z) && done.rtt == v.rtt);
-            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, mad));
+            super::ld_rtt::lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, x.mad));
         }
     }
 }

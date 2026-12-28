@@ -190,7 +190,7 @@ pub open spec fn rec_ack_chain(
     &&& rec_step_newly(m2, m3, k, t)
     // `recs`: the records `on_lost_b` declares lost. Tie: `lost_cut(store(k).ents(), largest_acked, t, delay, n)`
     // (recovery/spaces.rs `on_lost_b`), the packet and time thresholds over the store's records.
-    &&& (m4 == m3 || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(m3, m4, k, true, recs, mad))
+    &&& (m4 == m3 || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(m3, m4, k, true, recs, tp.mad))
     // `lt`: the space's next loss time. Tie: `loss_time_of(store(k), delay)` (`RecSpaces::loss_time_b`).
     &&& exists|lt: Option<u64>| #[trigger] rec_step_loss_time(m4, n, k, lt)
 }

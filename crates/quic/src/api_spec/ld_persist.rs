@@ -44,6 +44,7 @@ pub proof fn lemma_batch_lost(r: LdRun, n: int, m: int) -> (z: (int, PacketKind)
     ensures
         z.0 < n,
         batch_of(r, r.at(n).v.backlog[m], z.0, z.1),
+        pushed(r.at(z.0), r.steps[z.0].act, r.at(n).v.backlog[m]),
     decreases n,
 {
     if n == 0 {
@@ -192,7 +193,9 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
         forall|j: PacketKind| #[trigger] stamped(r, v, j),
         ordered(r.at(v)),
     ensures
-        persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.steps[v].act->Pump_mad), o.0, o.1, o.2, o.3),
+        persists(r, v, q, w.rtt[q], est_dur(r.at(o.0).v.rtt, q, r.at(v).v.backlog[0].mad), o.0, o.1, o.2, o.3),
+        // ... and it keeps the max_ack_delay of the step that declared it
+        pushed(r.at(o.0), r.steps[o.0].act, r.at(v).v.backlog[0]),
         // the two are of the batch whose last packet the step takes
         r.at(v).v.backlog[0].space == sp(o.1),
         o.3 < r.at(v).v.backlog[0].records.len(),
@@ -201,7 +204,7 @@ pub proof fn theorem_persistent(r: LdRun, v: int, q: PathId, w: SpecRecovery) ->
 {
     let s = r.at(v);
     let b = s.v.backlog[0];
-    let mad = r.steps[v].act->Pump_mad;
+    let mad = b.mad;
     let (rt, dur) = (pc_rtt(w.rtt[q], b.floor), est_dur(b.est, q, mad));
     let c = w.cc[q];
     let (y, z) = choose|y: int, z: int|
