@@ -1070,6 +1070,7 @@ proof fn lemma_fits_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         0 <= led_of(run, units, i).0.who[c] < ls.len(),
         ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -1109,6 +1110,8 @@ proof fn lemma_fits_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     if takes_reserve(xs[v]->Sent_ps) {
         assert(cut_at(run, units, i, c)) by {
             reveal(sent_data);
+            let ys = chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1]);
+            assert(takes_reserve(ys[v]->Sent_ps));
         }
         assert(ran_out(h, l)) by {
             reveal(data_cut);
