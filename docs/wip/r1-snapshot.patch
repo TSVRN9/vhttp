@@ -1,7 +1,7 @@
 From dc465eb7b01c4e219ac1989e48a60b229512c147 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:22:12 +0000
-Subject: [PATCH 1/4] WIP: a reset token from an address that is none of its
+Subject: [PATCH 1/5] WIP: a reset token from an address that is none of its
  connection's is not routed to it (row reset-token-addr)
 
 Done: theorem::holds_addr and shell_route (route_spec, with Reset(c) from an address of no path of c's as Drop), used by
@@ -264,7 +264,7 @@ index 5e1fd623f..22bf3a910 100644
 From 975f63cdb6bcbf2fa6710922d6de81e36972e3e3 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:32:35 +0000
-Subject: [PATCH 2/4] WIP: the address a token counts at comes from the life's
+Subject: [PATCH 2/5] WIP: the address a token counts at comes from the life's
  sends (amps::sent_held, lemma_sent_holds, reset_out::lemma_token_addr)
 
 Done: amp_told holds that each datagram of the acts went to a path's address; reset_out and own_reset take holds_addr as a
@@ -492,7 +492,7 @@ index c61581af3..1910d16df 100644
 From 935816475561d7246d7d2f7c0e27895c77a6b1fe Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:37:04 +0000
-Subject: [PATCH 3/4] WIP: the lemmas that unfold dispatch_ok match shell_route
+Subject: [PATCH 3/5] WIP: the lemmas that unfold dispatch_ok match shell_route
 
 Done: ~29 shell modules take dispatch_ok's arms by shell_route. cargo check passes. Not yet verified; premise-style lemmas
 (closes, ended, own_reset, answers, begun) still to be adjusted as dev.sh reports them.
@@ -948,7 +948,7 @@ index 03addb337..fa1ab22b1 100644
 From 58e50e9fdf1f93671e0fa28ea4fb16d32dab3ee8 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 05:42:20 +0000
-Subject: [PATCH 4/4] WIP: closes, own_reset, answers, begun fit the gated
+Subject: [PATCH 4/5] WIP: closes, own_reset, answers, begun fit the gated
  route
 
 Done: dev.sh ok on amps, recs, reset_out (first run); fixed closes::candidate_closes (takes from) and own_reset::lemma_heard_on;
@@ -1054,6 +1054,32 @@ index 37b68fadb..1849c3b25 100644
                      lemma_heard_on(h, cfg, run, units, k, c, at);
                      let e = lemma_shut_life(h, cfg, run, units, ls, k, c, j, at);
                      assert(brought(h, ls[j], at, m, e));
+-- 
+2.43.0
+
+
+From 3c73ee8746400ec80312e68bc04bc2b9c3f7bb51 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:48:20 +0000
+Subject: [PATCH 5/5] WIP: a_reset_token_counts_at_its_own_address_only passes
+ and is no longer ignored (cargo test -p shell ok)
+
+---
+ crates/shell/tests/respond_g.rs | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/crates/shell/tests/respond_g.rs b/crates/shell/tests/respond_g.rs
+index 6c9cd0d12..8d6e9f97c 100644
+--- a/crates/shell/tests/respond_g.rs
++++ b/crates/shell/tests/respond_g.rs
+@@ -1702,7 +1702,6 @@ fn clients_that_vanish_free_the_table() {
+ /// that gives sixteen zero bytes as a token must not take the datagrams of another address that end so: they are answered as if it
+ /// had not (here with a Stateless Reset, §10.3), and the connection goes on.
+ #[test]
+-#[ignore = "row reset-token-addr: the server matches a reset token from any address"]
+ fn a_reset_token_counts_at_its_own_address_only() {
+     let mut r = Rig::new();
+     let (a, b) = (addr(50001), addr(50002));
 -- 
 2.43.0
 
