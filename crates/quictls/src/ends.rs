@@ -1,6 +1,6 @@
 //! RFC 9000 §10: what ended a connection, read off one call. A call that starts the draining period took the peer's CONNECTION_CLOSE or a
 //! datagram that ends in the peer's token (§10.2.2, §10.3.1); one that closes the connection for good and without a word took a packet that
-//! retires the last connection ID (§5.1.2), found a space with no packet number left (§12.3), or was a timer's (`call_over`, of every
+//! retires the last connection ID (§5.1.2) of a client that had moved, found a space with no packet number left (§12.3), or was a timer's (`call_over`, of every
 //! call by `lemma_ends`; `timer_over`). A clause over a whole life follows by induction (crates/shell, gone.rs).
 #![allow(unused_imports)]  // the lemmas are erased in a plain build
 use quic::api_spec::h3s_view::SpecH3Server;
@@ -10,6 +10,7 @@ use crate::api::qs_reset_step;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
+use crate::qsg::paths::{lemma_paths_pump, lemma_paths_receive, lemma_paths_reset, lemma_paths_timeout, lemma_paths_transmit, lemma_roams_still, roams_on};
 use crate::resets::*;
 use crate::shut::{call_at, still_call};
 use quic::api_spec::conn_step::{conn_step_on_timeout, conn_step_poll_transmit};
@@ -43,7 +44,9 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
     &&& b.v_phase_spec() is Closing ==> a.v_phase_spec() is Open || a.v_phase_spec() is Closing
     &&& a.v_phase_spec() is Closed ==> b.v_phase_spec() is Closed
     &&& b.v_phase_spec() is Draining && !(a.v_phase_spec() is Draining) ==> peer_closed(a, b) || (t matches Some(x) && token_told(b.rx_log, x))
-    &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) || spent_all(b.out_log) || timed
+    &&& b.v_phase_spec() is Closed && !(a.v_phase_spec() is Closed) ==> last_retires(a, b) && b.paths.paths.roams() || spent_all(b.out_log) || timed
+    // RFC 9000 §9: the paths of a connection that is over stay as they were
+    &&& a.v_phase_spec() is Closed ==> roams_on(a, b)
     &&& !(a.v_phase_spec() is Open) ==> b.rx_log == a.rx_log
     &&& log_grown(a.out_log, b.out_log)
     // RFC 9000 §10.2: a connection that starts to close has its close
@@ -63,6 +66,7 @@ pub open spec fn timer_over(a: SpecConn, now: u64) -> bool {
 proof fn lemma_over_drained(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
     requires
         drained_by(a, b, t),
+        a.v_phase_spec() is Closed ==> roams_on(a, b),
     ensures
         call_over(a, b, t, false),
 {
@@ -78,6 +82,7 @@ pub proof fn lemma_over_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, ne
         new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> timer_over(old.h3s.conn, now),
 {
     lemma_timeout_drained(old, now, rand, new, ev);
+    lemma_paths_timeout(old, now, rand, new, ev);
     crate::shut::lemma_timed_ends(old, now, rand, new, ev);
     crate::closing::lemma_close_kept(old, new);
     // RFC 9000 §10.2: the timer starts no close; what the pump after it closes, it records
@@ -113,6 +118,7 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let (a, b, c) = (old.h3s.conn, m.h3s.conn, new.h3s.conn);
     lemma_over_closed(i, m, now);
     lemma_over_polled(b, c, now, dg);
+    lemma_paths_transmit(old, now, new, p, o);
     reveal(call_over);
 }
 
@@ -155,6 +161,7 @@ proof fn lemma_over_polled(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOu
     assert(b.v_phase_spec() is Closed ==> c.v_phase_spec() is Closed);
     assert(c.v_phase_spec() is Draining ==> b.v_phase_spec() is Draining);
     assert(log_grown(b.out_log, c.out_log));
+    crate::qsg::paths::lemma_roams_kept(b, c);
     reveal(call_over);
 }
 
@@ -166,6 +173,7 @@ pub proof fn lemma_over_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         call_over(old.h3s.conn, new.h3s.conn, None, false),
 {
     crate::shut::lemma_still_ends(old, new, t);
+    lemma_roams_still(old, new, t);
     crate::closing::lemma_close_kept(old, new);
     // RFC 9000 §10.2: of these calls only the shutdown starts a close, and records it
     if still_call(old, new) {
@@ -183,6 +191,7 @@ pub proof fn lemma_over_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
         call_over(old.h3s.conn, new.h3s.conn, tail_of(d), false),
 {
     lemma_receive_drained(old, d, path, now, r, new, ev);
+    lemma_paths_receive(old, d, path, now, r, new, ev);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, tail_of(d));
 }
 
@@ -212,6 +221,7 @@ pub proof fn lemma_over_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
         call_over(old.h3s.conn, new.h3s.conn, Some(tail), false),
 {
     lemma_reset_drained(old, tail, now, new, ev);
+    lemma_paths_reset(old, tail, now, new, ev);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, Some(tail));
 }
 
@@ -222,7 +232,21 @@ pub proof fn lemma_over_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
         call_over(old.h3s.conn, new.h3s.conn, None, false),
 {
     lemma_pump_drained(old, now, r, new, ev, p);
+    lemma_paths_pump(old, now, r, new, ev, p);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, None);
+}
+
+/// What it refuses: a connection with one path that is over for the client's Retire Prior To, which always leaves it an ID.
+pub proof fn lemma_over_at_home_rejects(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
+    requires
+        a.v_phase_spec() is Open,
+        b.v_phase_spec() is Closed,
+        !b.paths.paths.roams(),
+        !spent_all(b.out_log),
+    ensures
+        !call_over(a, b, t, false),
+{
+    reveal(call_over);
 }
 
 /// What it refuses: a connection that is over for no reason.
@@ -246,14 +270,15 @@ pub proof fn lemma_over_rejects(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
 //# These states SHOULD persist for at least three times the current PTO
 //# interval as defined in [QUIC-RECOVERY].
 /// `b` came of the open connection `a` by calls at `now`. If it is not open, it is kept for three times its PTO from `now` on, or it was
-/// forgotten at once: no packet number was left, a timer closed it (`timed`), or the client had us retire the last connection ID it had given.
+/// forgotten at once: no packet number was left, a timer closed it (`timed`), or the client had us retire the last connection ID it had given, once it had moved to
+/// another address: one that never did always leaves an ID (`conn_stranded`).
 #[verifier::opaque]
 pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bool {
     let ph = b.v_phase_spec();
     &&& ph is Open ==> a.now <= b.now <= clamped(now, a.now)
     &&& ph is Closing || ph is Draining ==> (b.lc.lc.deadline_spec() matches Some(x) && x >= quic::lifecycle::spec_sat_add(
         clamped(now, a.now), quic::lifecycle::spec_sat3(b.v_pto_spec())))
-    &&& ph is Closed ==> last_retires(a, b) || spent_all(b.out_log) || timed
+    &&& ph is Closed ==> last_retires(a, b) && b.paths.paths.roams() || spent_all(b.out_log) || timed
 }
 
 /// One call.

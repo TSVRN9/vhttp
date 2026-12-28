@@ -53,6 +53,32 @@ use h3::message::SpecResponse;
 
 verus! {
 
+/// A connection that held two paths at `o`, so whose client's packets came from two addresses, holds two at `n`.
+pub open spec fn roams_on(o: SpecConn, n: SpecConn) -> bool {
+    o.paths.paths.roams() ==> n.paths.paths.roams()
+}
+
+proof fn lemma_roams_on(o: SpecConn, n: SpecConn)
+    requires
+        forall|q: PathId| #[trigger] o.paths.paths.has(q) ==> n.paths.paths.has(q),
+    ensures
+        roams_on(o, n),
+{
+    if o.paths.paths.roams() {
+        n.paths.paths.lemma_roams_kept(o.paths.paths);
+    }
+}
+
+/// `lemma_roams_on` of a step that keeps the paths.
+pub proof fn lemma_roams_kept(o: SpecConn, n: SpecConn)
+    requires
+        conn_paths_kept(o, n),
+    ensures
+        roams_on(o, n),
+{
+    lemma_roams_on(o, n);
+}
+
 pub proof fn lemma_kept_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     requires
         conn_paths_kept(a, b),
@@ -373,6 +399,7 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     ensures
         qs_paths(new).subset_of(qs_paths(old).insert(path)),
         conn_paths_within(old.h3s.conn, new.h3s.conn, path),
+        roams_on(old.h3s.conn, new.h3s.conn),
         stash_on_path(old) ==> stash_on_path(new),
 {
     reveal(receive_step);
@@ -381,6 +408,7 @@ pub proof fn lemma_paths_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     lemma_paths_receive_tls(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_paths_receive_fed(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_paths_receive_end(old, d, path, now, new, ev, s3, s3c);
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
 }
 
 /// `transmit`: on a path received on; none moves.
@@ -391,6 +419,7 @@ pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     ensures
         p matches Some(q) ==> qs_paths(old).contains(q),
         qs_paths_same(old, new),
+        roams_on(old.h3s.conn, new.h3s.conn),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
@@ -403,6 +432,8 @@ pub proof fn lemma_paths_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     lemma_qs_paths_same(old, m);
     lemma_qs_paths_same(m, new);
     lemma_conn_paths(m.h3s.conn);
+    lemma_kept_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn);
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
 }
 
 /// `on_timeout`: none added.
@@ -412,6 +443,7 @@ pub proof fn lemma_paths_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
         timeout_step(old, now, rand, new, ev),
     ensures
         qs_paths_same(old, new),
+        roams_on(old.h3s.conn, new.h3s.conn),
 {
     reveal(timeout_step);
     reveal(h3s_step_on_timeout);
@@ -420,6 +452,7 @@ pub proof fn lemma_paths_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     reveal(h3s_step_pump);
     lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
     lemma_qs_paths_same(old, new);
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
 }
 
 /// `pump_backlog`: none added but the stash's.
@@ -430,6 +463,7 @@ pub proof fn lemma_paths_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: S
     ensures
         qs_paths(new).subset_of(qs_paths(old)),
         stash_on_path(old) ==> stash_on_path(new) && qs_paths_same(old, new),
+        roams_on(old.h3s.conn, new.h3s.conn),
 {
     reveal(pump_step);
     let (v2, v3) = choose|v2: SpecQuicServer, v3: SpecQuicServer| #[trigger] pump_chals(old, now, r, new, v2, v3);
@@ -442,6 +476,10 @@ pub proof fn lemma_paths_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: S
         assert(v3.h3s.conn.paths.paths.has(x));
         assert(new.h3s.conn.paths.paths.has(x));
     }
+    assert forall|x: PathId| #[trigger] old.h3s.conn.paths.paths.has(x) implies new.h3s.conn.paths.paths.has(x) by {
+        assert(conn_paths(old.v_conn_spec()).contains(x));
+    }
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
     if stash_on_path(old) {
         assert(conn_paths(new.v_conn_spec()).subset_of(qs_paths(new)));
         assert(qs_paths(new) =~= qs_paths(old));
@@ -480,6 +518,7 @@ pub proof fn lemma_paths_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new
         qs_reset_step(old, tail, now, new, ev),
     ensures
         qs_paths_same(old, new),
+        roams_on(old.h3s.conn, new.h3s.conn),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, tail, now)
@@ -487,6 +526,7 @@ pub proof fn lemma_paths_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new
     reveal(h3s_step_pump);
     lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
     lemma_qs_paths_same(old, new);
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
 }
 
 /// The shell's own calls (`poll_cid_updates`, `retire`, `send_response`, `send_body`, `goaway`, `end`): none moves.
@@ -515,6 +555,21 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies qs_paths_same(old, new) by {
         lemma_qs_paths_same(old, new);
     }
+}
+
+/// The calls that read no clock and hear nothing keep the paths.
+pub proof fn lemma_roams_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        qs_end_step(old, new, t) || crate::shut::still_call(old, new),
+    ensures
+        roams_on(old.h3s.conn, new.h3s.conn),
+{
+    reveal(respond_step);
+    reveal(send_body_step);
+    reveal(h3s_step_send_response);
+    reveal(h3s_step_send_body);
+    assert(conn_paths_kept(old.h3s.conn, new.h3s.conn));
+    lemma_roams_on(old.h3s.conn, new.h3s.conn);
 }
 
 } // verus!

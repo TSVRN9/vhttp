@@ -556,6 +556,12 @@ impl Paths {
         self.ids().contains(id)
     }
 
+    /// It holds two paths: the client's packets came from two addresses (RFC 9000 §9).
+    #[verifier::opaque]
+    pub open spec fn roams(&self) -> bool {
+        exists|p: PathId, q: PathId| #[trigger] self.has(p) && #[trigger] self.has(q) && p != q
+    }
+
     pub open spec fn index_spec(&self, id: PathId) -> Option<usize> {
         if self.has(id) {
             Some((choose|i: int| 0 <= i < self.ids().len() && self.ids()[i] == id) as usize)
@@ -759,6 +765,19 @@ impl Paths {
         assert forall|q: PathId| self.last_validated_spec() is None && #[trigger] self.has(q) implies !usable(self.path(q)) by {
             assert(!self.hist_spec().contains(q));
         }
+    }
+
+    /// A table that forgets no path of `o` holds two if `o` does.
+    pub proof fn lemma_roams_kept(&self, o: Paths)
+        requires
+            o.roams(),
+            forall|q: PathId| #[trigger] o.has(q) ==> self.has(q),
+        ensures
+            self.roams(),
+    {
+        reveal(Paths::roams);
+        let (p, q) = choose|p: PathId, q: PathId| #[trigger] o.has(p) && #[trigger] o.has(q) && p != q;
+        assert(self.has(p) && self.has(q));
     }
 
     /// The invariant, as the rest of the crate sees it.

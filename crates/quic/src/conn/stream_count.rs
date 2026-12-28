@@ -257,10 +257,13 @@ pub open spec fn conn_why_kept(old: SpecConn, new: SpecConn) -> bool {
 //# An endpoint MAY discard connection state if it does not have a
 //# validated path on which it can send packets; see Section 8.2.
 /// No path but the active one may be sent on under a connection ID the peer has not retired, and none it issued is
-/// unused (§9.5): the connection has nowhere to go when the active path's ID is retired.
+/// unused (§9.5): the connection has nowhere to go when the active path's ID is retired. And it has another path: a client that
+/// used one address alone always leaves an ID to send to it with, as each NEW_CONNECTION_ID brings one that it does not retire
+/// (§19.15: Retire Prior To is at most the new one's sequence number).
 pub open spec fn conn_stranded(c: SpecConn) -> bool {
     let e = c.cids.peer_cids.entries();
     let ps = c.paths.paths;
+    &&& ps.roams()
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
     &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
         matches Some(d) && crate::cid::peer_has_cid(e, d)))

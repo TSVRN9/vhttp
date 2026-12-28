@@ -1118,6 +1118,7 @@ impl Connection {
             !r ==> forall|q: PathId|
                 #[trigger] self.paths.has(q) && q != a && self.paths.path(q).dcid == Some(cur@)
                     ==> self.paths.path(q).peer_used is Some && self.paths.path(q).peer_used == self.paths.path(a).peer_used,
+            r ==> exists|q: PathId| #[trigger] self.paths.has(q) && q != a,
     {
         proof { self.paths.lemma_wf(); }
         let n = self.paths.len();
@@ -1145,6 +1146,7 @@ impl Connection {
                 self.paths.peer_used(q),
                 self.paths.peer_used(a),
             )) {
+                assert(self.paths.has(q) && q != a);
                 return true;
             }
             i += 1;
@@ -1164,8 +1166,10 @@ impl Connection {
     //# An endpoint MAY discard connection state if it does not have a
     //# validated path on which it can send packets; see Section 8.2.
     /// No path the connection may send on has a connection ID left for it: none is unused, and every usable path but the
-    /// active one holds a retired one or none (the active one's is retired: `rewrite_active`'s requires).
+    /// active one holds a retired one or none (the active one's is retired: `rewrite_active`'s requires). And there is
+    /// another path: with one alone the ID in use (`current`) is always left for it (`cur_taken`).
     pub(super) open(super) spec fn stranded(&self) -> bool {
+        &&& self.paths.roams()
         &&& forall|i: int| 0 <= i < self.peer_cids.entries().len() ==> (#[trigger] self.peer_cids.entries()[i]).3
         &&& forall|q: PathId| #[trigger] self.paths.has(q) && q != self.paths.active_spec() ==> !self.is_home(q)
     }
@@ -1366,9 +1370,11 @@ impl Connection {
             m.paths.active_spec() == o.paths.active_spec(),
             crate::path::kept(o.paths, m.paths, o.paths.active_spec()),
             Connection::no_new_home(m, c),
+            c.paths.ids() == o.paths.ids(),
         ensures
             c.stranded(),
     {
+        c.paths.lemma_roams_kept(o.paths);
         assert forall|r: PathId| #[trigger] c.paths.has(r) && r != c.paths.active_spec() implies !c.is_home(r) by {
             assert(m.paths.has(r));
             assert(o.paths.has(r));
@@ -1584,6 +1590,11 @@ impl Connection {
             return v;
         }
         proof {
+            assert(self.paths.roams()) by {
+                reveal(crate::path::Paths::roams);
+                let z = choose|z: PathId| #[trigger] s0.paths.has(z) && z != a;
+                assert(self.paths.has(z) && self.paths.has(a));
+            }
             assert(self.stranded()) by {
                 assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {}
             }
@@ -1641,6 +1652,7 @@ impl Connection {
             self.hold_dcid(q, None);
             proof {
                 if s0.stranded() {
+                    self.paths.lemma_roams_kept(s0.paths);
                     assert forall|r: PathId| #[trigger] self.paths.has(r) && r != self.paths.active_spec() implies !self.is_home(r) by {
                         assert(s0.paths.has(r));
                         assert(!s0.is_home(r));

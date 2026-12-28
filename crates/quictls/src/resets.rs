@@ -27,7 +27,7 @@ use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::pipe_mid;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{conn_close_kept, conn_cids_by, conn_ended_less, conn_rx_ended, conn_why_kept};
+use quic::conn::{conn_close_kept, conn_cids_by, conn_ended_less, conn_rx_ended, conn_stranded, conn_why_kept};
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3_server_api::h3s_start_ok;
@@ -61,7 +61,7 @@ pub open spec fn peer_closed(o: SpecConn, n: SpecConn) -> bool {
 //# and not send any further packets on this connection.
 /// An open connection `o` drains, as `n`, only by the peer's CONNECTION_CLOSE or by the token `t`, the end of the datagram
 /// received, that is one to take (`reset_told`); one that was closing drains only if `t` is a token the client gave; and it ends without a word
-/// only as `last_retires` says. Transitive (`lemma_drained_trans`).
+/// only as `last_retires` says, and out of connection IDs (`conn_stranded`). Transitive (`lemma_drained_trans`).
 pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> bool {
     &&& n.out_log == o.out_log
     &&& o.rx_log.len() <= n.rx_log.len()
@@ -69,6 +69,8 @@ pub open spec fn drained_by(o: SpecConn, n: SpecConn, t: Option<Seq<u8>>) -> boo
     &&& conn_close_kept(o, n)
     &&& n.v_phase_spec() is Closed ==> o.v_phase_spec() is Closed || o.v_phase_spec() is Open
     &&& conn_ended_less(o, n)
+    // RFC 9000 §5.1.2: what is over without a word had no connection ID left to send with, on any of its paths
+    &&& n.v_phase_spec() is Closed && (o.v_phase_spec() is Closed ==> conn_stranded(o)) ==> conn_stranded(n)
     &&& n.v_phase_spec() is Draining && !(o.v_phase_spec() is Draining) ==> peer_closed(o, n) || (t matches Some(x) && token_told(n.rx_log, x))
     &&& o.v_phase_spec() is Open ==> {
         &&& n.v_phase_spec() is Closing ==> n.v_close_spec() is Some
