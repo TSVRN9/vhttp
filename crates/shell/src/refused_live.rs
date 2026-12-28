@@ -354,6 +354,7 @@ pub proof fn lemma_lift_refused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         refused_live(h, cfg, ls[j]),
 {
     hide(server_ok_run);
+    reveal(refused_live);
     let l = ls[j];
     lemma_due_upto(h, cfg, run, units, units.len() as int);
     lemma_quiet_upto(h, cfg, run, units, units.len() as int);
