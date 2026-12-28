@@ -20,7 +20,7 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   say of its held branch which reason the close had.
 - A client's close that is not plain: behind another packet of its datagram, or the first datagram of all.
 - `told_retire`, a reset token, numbers used up, a path that failed.
-- **Several addresses** (row mm-rec-paths). Needed from recovery's paths, of every open connection and every view `a` of its life and each address `x` it sends to:
-  `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery's path of `x` (what `home_rtt::lemma_home_rtt` says of `stayed` lives), and
-  `current_path(h, cfg, l, a)` is the address of the recovery's active path. From these `home_pto::lemma_pto_is` gives the probe timeout that `gone_idle`,
-  `gone_waited` and `gone_closed` read through `three_ptos`.
+- **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
+  `paths_told(a, s, m)` at every view of an open slot, so that `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery path of each
+  address `x`; and, of row mm-path-act, that `current_path(h, cfg, l, a)` is the address of quic's active path. From these `home_pto::lemma_pto_is`
+  gives the probe timeout that `gone_idle`, `gone_waited` and `gone_closed` read through `three_ptos`.
