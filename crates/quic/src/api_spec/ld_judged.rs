@@ -1,6 +1,6 @@
 //! Persistent congestion is declared where it is due (RFC 9002 §7.6.2), the converse of `ld_persist::theorem_persistent`: a packet lost says
 //! `acked_before` only if an ACK frame named a number between the packet lost before it and it (`theorem_flagged`), so when the controller takes
-//! the last packet of a lost batch, two packets of it far enough apart with no such number between are found (`theorem_judged`).
+//! the last packet of a lost batch, two packets of it far enough apart with no record so flagged between are found (`theorem_judged`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -343,8 +343,9 @@ pub proof fn theorem_flagged(r: LdRun, n: int, k: PacketKind)
 }
 
 /// Two packets of the lost batch `b` that show persistent congestion on path `q`, by the controller `c`, the first sample at `first` and
-/// the duration `dur`, with no number between them named.
-pub open spec fn shows(b: SpecRecBatch, nm: ISet<u64>, q: PathId, c: SpecPathCc, first: Option<u64>, dur: u64, y: int, z: int) -> bool {
+/// the duration `dur`, with no record between them that says it follows one acknowledged (`theorem_flagged`: none does unless a number
+/// between them was named when it was flagged).
+pub open spec fn shows(b: SpecRecBatch, q: PathId, c: SpecPathCc, first: Option<u64>, dur: u64, y: int, z: int) -> bool {
     let (s, t) = (b.records[y], b.records[z]);
     &&& 0 <= y < z < b.records.len()
     &&& s.path == q && s.ack_eliciting && !s.path_datagram && s.epoch == c.epoch
@@ -352,7 +353,7 @@ pub open spec fn shows(b: SpecRecBatch, nm: ISet<u64>, q: PathId, c: SpecPathCc,
     &&& first matches Some(f) && f < s.time
     &&& b.floor < s.time
     &&& t.time - s.time > dur
-    &&& !between(nm, s.pn, t.pn as int)
+    &&& forall|l: int| y < l <= z ==> !(#[trigger] b.records[l]).acked_before
 }
 
 /// The step that takes the last packet of a lost batch of a space in use declares the persistent congestion that two of them show.
@@ -366,23 +367,12 @@ pub proof fn theorem_judged(r: LdRun, v: int, q: PathId, w: SpecRecovery, k: Pac
         ({
             let b = r.at(v).v.backlog[0];
             &&& b.lost && b.space == sp(k) && b.gen == r.at(v).v.space_gen[sp(k)] && b.next + 1 >= b.records.len()
-            &&& in_order(b.records)
-            &&& shows(b, told(r, v, k), q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, r.steps[v].act->Pump_mad), y, z)
+            &&& shows(b, q, w.cc[q], w.rtt[q].first_sample_time, est_dur(b.est, q, r.steps[v].act->Pump_mad), y, z)
         }),
     ensures
         declares(r.at(v), r.steps[v].act, w, q),
 {
     let b = r.at(v).v.backlog[0];
-    let nm = told(r, v, k);
-    theorem_flagged(r, v, k);
-    assert(flagged(r.at(v).v.backlog[0].records, nm));
-    reveal(flagged);
-    assert forall|l: int| y < l <= z implies !(#[trigger] b.records[l]).acked_before by {
-        if b.records[l].acked_before {
-            assert(b.records[y].pn <= b.records[l - 1].pn && b.records[l].pn <= b.records[z].pn);
-            lemma_between_more(nm, nm, b.records[l - 1].pn, b.records[l].pn as int, b.records[y].pn, b.records[z].pn as int);
-        }
-    }
     let rt = pc_rtt(w.rtt[q], b.floor);
     assert(b.records[y].time > rt.first_sample_time->0 && b.records[z].time > rt.first_sample_time->0);
     assert(pc_eligible(b.records[y], q, w.cc[q], rt) && pc_eligible(b.records[z], q, w.cc[q], rt));

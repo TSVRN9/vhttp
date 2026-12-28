@@ -344,6 +344,11 @@ pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     ensures
         counted_open(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn.ld),
+        // ... and its premise holds of such lives:
+        ({
+            let (l, a) = (led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+            params_first(h, cfg, l, a) || their_mad(tls(h, cfg, l, a).1) <= 25000 ==> mad_held(h, cfg, l, a)
+        }),
 {
     hide(server_ok_run);
     let w = led_of(run, units, k).0;
@@ -352,6 +357,12 @@ pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
     lemma_slot_judged(h, cfg, run, units, k, c, x);
     lemma_no_gap_upto(h, cfg, run, units, k, j);
     lemma_counted_now(h, cfg, l, a, r, x);
+    if params_first(h, cfg, l, a) {
+        lemma_params_held(h, cfg, l, a);
+    }
+    if their_mad(tls(h, cfg, l, a).1) <= 25000 {
+        lemma_small_held(h, cfg, l, a);
+    }
 }
 
 } // verus!

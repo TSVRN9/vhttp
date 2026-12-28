@@ -1,6 +1,5 @@
 //! Once the acts judged two packets to show persistent congestion (`master::persistent_seen` by losses with only losses between, `seen_in_run`; RFC 9002 §7.6.2), the two wait in the lost batch that the
-//! controller has begun, and its last packet counts them (`judged_all`, as `ld_judged::theorem_judged` has it, by the flags of `theorem_flagged`); but
-//! for what `excepted` names. The invariant is of each prefix of the acts that judged a pair, by what that prefix held: the numbers its ACK
+//! controller has begun, and its last packet counts them (`judged_all`, by `ld_judged::theorem_judged`); but for what `excepted` names. The invariant is of each prefix of the acts that judged a pair, by what that prefix held: the numbers its ACK
 //! frames named and the client's `max_ack_delay` then.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -847,13 +846,8 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64, then: u
 {
     lemma_unreset(r, 0, i + 1);
     lemma_at(r, i);
-    let c = r.at(i).v.backlog[0];
-    let w = r.at(i + 1).v;
-    assert(est_dur(c.est, 0, mad) <= est_dur(c.est, 0, then));
-    let rt = pc_rtt(w.rtt[0], c.floor);
-    assert(c.records[u].time > rt.first_sample_time->0 && c.records[v].time > rt.first_sample_time->0);
-    assert(pc_eligible(c.records[u], 0, w.cc[0], rt) && pc_eligible(c.records[v], 0, w.cc[0], rt));
-    assert(forall|x: int| u < x <= v ==> !(#[trigger] c.records[x]).acked_before);
+    assert(est_dur(r.at(i).v.backlog[0].est, 0, mad) <= est_dur(r.at(i).v.backlog[0].est, 0, then));
+    theorem_judged(r, i, 0, r.at(i + 1).v, y.k, u, v);
 }
 
 /// ... when the step takes its last packet.
