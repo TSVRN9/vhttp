@@ -123,7 +123,6 @@ proof fn lemma_still_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Seq<Act>, e: A
         tls(h, cfg, l, x.push(e) + y) == tls(h, cfg, l, x + y),
     decreases y.len(),
 {
-    hide(tls::server::spec_on_crypto);
     let (c, d) = (x.push(e) + y, x + y);
     if y.len() == 0 {
         assert(c =~= x.push(e) && d =~= x);
@@ -751,7 +750,6 @@ proof fn lemma_may_tail(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         may_weave(h, cfg, l, r, units[i] is Transmit, o, b, tail(led_of(run, units, i + 1).0.ls[j].acts, n)),
 {
     hide(server_ok_run);
-    hide(may_weave);
     let xs = tail(led_of(run, units, i + 1).0.ls[j].acts, n);
     lemma_unit_xs(h, cfg, run, units, i, c);
     lemma_no_counted(h, cfg, run, units, i + 1, j, n, xs);
@@ -783,9 +781,6 @@ proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
             &&& given_too(h, cfg, ls[j], whole_of(run, units, i)[j], r.at(o.steps.len() as int))
         }),
 {
-    hide(discarded);
-    hide(tls);
-    hide(woven);
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
@@ -835,9 +830,6 @@ proof fn lemma_may_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
         }),
 {
     hide(server_ok_run);
-    hide(may_weave);
-    hide(given_too);
-    hide(counted_held);
     let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
     lemma_given_at(h, cfg, ls, run, units, i, c);
     let j = w.who[c];
@@ -916,7 +908,6 @@ proof fn lemma_born_empty(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: LdState)
         counted_held(h, cfg, l, Seq::empty()),
         given_too(h, cfg, l, Seq::empty(), s),
 {
-    hide(tls::server::spec_on_crypto);
     let z = Seq::<Act>::empty();
     reveal(counted_held);
     reveal(given_too);
@@ -964,9 +955,7 @@ proof fn lemma_may_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServe
     ensures
         may_weave(h, cfg, l, run[i + 1].slots[c].q.h3s.conn.ld, units[i] is Transmit, 0, Seq::empty(), xs),
 {
-    hide(woven);
     hide(server_ok_run);
-    hide(tls::server::spec_on_crypto);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     lemma_unit_at(h, cfg, run, units, i);
@@ -1046,11 +1035,7 @@ proof fn lemma_life_open(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     ensures
         counted_held(h, cfg, l, whole_next(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i))[j]),
 {
-    hide(discarded);
-    hide(tls);
-    hide(woven);
     hide(server_ok_run);
-    hide(tls::server::spec_on_crypto);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     lemma_unit_at(h, cfg, run, units, i);
@@ -1102,7 +1087,6 @@ proof fn lemma_life_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         counted_held(h, cfg, l, whole_next(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i))[j]),
 {
     hide(server_ok_run);
-    hide(discarded);
     reveal(new_acts);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
@@ -1129,9 +1113,6 @@ proof fn lemma_life_counted(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     ensures
         counted_held(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
 {
-    hide(discarded);
-    hide(tls);
-    hide(woven);
     hide(server_ok_run);
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
@@ -1208,7 +1189,6 @@ proof fn lemma_taken_flown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     ensures
         to_count(h, cfg, l, a.take(m), k, pn),
 {
-    hide(tls::server::spec_on_crypto);
     let b = a.take(m);
     assert(judged(h, b, a[m])) by {
         reveal(all_judged);
@@ -1294,8 +1274,6 @@ pub proof fn lemma_view_held(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         all_judged(h, whole_of(run, units, k)[j]),
 {
     hide(server_ok_run);
-    hide(discarded);
-    hide(tls);
     lemma_counted_upto(h, cfg, ls, run, units, k);
     lemma_judged_upto(h, cfg, run, units, k);
     lemma_wholes_upto(h, cfg, run, units, k, k);
