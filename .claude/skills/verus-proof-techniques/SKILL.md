@@ -701,3 +701,9 @@ it passed with one lemma for each source and the premises handed between them un
 ## From cl-close-opened
 - **A quantifier over `clocks(h)[k] <= q < clocks(h)[k + 1]` triggered on `clocks(h)[k]` feeds itself** (the term at `k + 1` instantiates it again): a lemma that
   only passes it on ran out with every other spec hidden. Name it in an opaque spec fn and reveal it where it is used (`shell::critic::busy::all_lucky`).
+
+## A `forall` over an open spec in a `requires` (quictls, 2026-12-28)
+`logrx::lemma_rx_log` gained `opens_each` (a `forall` whose body is the large open spec `opened_at`) and went from under the cap to 103%.
+Three splits moved nothing; `#[verifier::opaque]` on the `forall`, revealed at its two users, took it to 82%. Try that before splitting.
+The same day a new opaque conjunct of a bundle (`drops_by`'s `places_by`) showed as `rlimit exceeded` in callers, not as a failed assert:
+they needed the `reveal` or a `requires` that had not been passed down (`qs_met::lemma_met_here`, `offs == walk_offs`).

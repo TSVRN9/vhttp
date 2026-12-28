@@ -24,7 +24,9 @@ use quic::datagram::{PathId, SpecPlain};
 use quic::payload::PacketKind;
 use quic::rfc_conn::{marked_pkts, rx_time};
 use quictls::api_spec::qs_acts::*;
-use quictls::api_spec::qs_drops::marked;
+use quictls::api_spec::qs_drops::{lemma_places_ext, marked, placed_by, places_by};
+use quictls::api_spec::qs_met::walk_offs;
+use quictls::api_spec::qs_taken::marked_off;
 use quictls::api_spec::qs_held::*;
 use quictls::api_spec::qs_opens::*;
 use quictls::api_spec::qs_tls::*;
@@ -55,6 +57,8 @@ pub open spec fn front(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq
 pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, off: nat, x: int) -> bool {
     &&& a.len() <= x <= b.len()
     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
+    // ... at the places where they lie: the log names them
+    &&& off < d.len() ==> forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { off: o, .. } ==> o < off)
 }
 
 /// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
@@ -183,12 +187,18 @@ pub proof fn lemma_act_got(h: Seq<Ev>, b: Seq<Act>, i: int, y: int)
             let (g, n) = (got_pkts(raw(h, b.take(y))), got_pkts(raw(h, b.take(i))).len());
             n < g.len() && g[n as int] == b[i]->Opened_p
         }),
+        ({
+            let (g, n) = (got_places(raw(h, b.take(y))), got_places(raw(h, b.take(i))).len());
+            n == got_pkts(raw(h, b.take(i))).len() && n < g.len() && g[n as int] == b[i]->Opened_off
+        }),
     decreases y,
 {
     let c = b.take(y);
     assert(c.drop_last() =~= b.take(y - 1));
     assert(raw(h, c).drop_last() =~= raw(h, c.drop_last()));
     assert(raw(h, c).last() == raw1(h, b[y - 1]));
+    lemma_places_len(raw(h, b.take(i)));
+    lemma_places_len(raw(h, b.take(y - 1)));
     if i < y - 1 {
         lemma_act_got(h, b, i, y - 1);
     }
@@ -209,7 +219,54 @@ proof fn lemma_got_fewer(h: Seq<Ev>, b: Seq<Act>, x: int, y: int)
     }
 }
 
-proof fn lemma_marked_from(ps: Seq<SpecPlain>, taken: Seq<bool>, n: int) -> (j: int)
+/// A place for each packet taken.
+pub proof fn lemma_places_len(x: Seq<TlsCall>)
+    ensures
+        got_places(x).len() == got_pkts(x).len(),
+    decreases x.len(),
+{
+    if x.len() > 0 {
+        lemma_places_len(x.drop_last());
+    }
+}
+
+proof fn lemma_places_take(x: Seq<TlsCall>, n: int)
+    requires
+        0 <= n <= x.len(),
+    ensures
+        got_places(x.take(n)).is_prefix_of(got_places(x)),
+    decreases x.len(),
+{
+    if n == x.len() {
+        assert(x.take(n) =~= x);
+    } else {
+        lemma_places_take(x.drop_last(), n);
+        assert(x.drop_last().take(n) =~= x.take(n));
+    }
+}
+
+proof fn lemma_marked_off(ps: Seq<SpecPlain>, offs: Seq<nat>, taken: Seq<bool>, i: int)
+    requires
+        0 <= i <= taken.len(),
+    ensures
+        marked_off(offs, taken).len() == marked(ps, taken).len(),
+        marked_off(offs, taken.take(i)).is_prefix_of(marked_off(offs, taken)),
+    decreases taken.len(),
+{
+    if taken.len() == 0 {
+        assert(taken.take(i) =~= taken);
+    } else {
+        let u = taken.drop_last();
+        lemma_marked_off(ps, offs, u, if i < taken.len() { i } else { u.len() as int });
+        if i == taken.len() {
+            assert(taken.take(i) =~= taken);
+        } else {
+            assert(u.take(i) =~= taken.take(i));
+        }
+    }
+}
+
+proof fn lemma_marked_from(ps: Seq<SpecPlain>, taken: Seq<bool>, offs: Seq<nat>, n: int) -> (j: int)
     requires
         0 <= n < marked(ps, taken).len(),
         taken.len() <= ps.len(),
@@ -217,19 +274,26 @@ proof fn lemma_marked_from(ps: Seq<SpecPlain>, taken: Seq<bool>, n: int) -> (j: 
         0 <= j < taken.len(),
         taken[j],
         ps[j] == marked(ps, taken)[n],
+        marked_off(offs, taken).len() == marked(ps, taken).len(),
+        marked_off(offs, taken)[n] == offs[j],
     decreases taken.len(),
 {
     let u = taken.drop_last();
+    lemma_marked_off(ps, offs, taken, 0);
+    lemma_marked_off(ps, offs, u, 0);
     if taken.last() && n == marked(ps, u).len() {
         taken.len() - 1
     } else {
-        lemma_marked_from(ps, u, n)
+        lemma_marked_from(ps, u, offs, n)
     }
 }
 
 /// So each packet that the life opened of the datagram up to act `x` lies in front.
-proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, x: int)
+proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, x: int,
+    offs: Seq<nat>)
     requires
+        got_places(raw(h, l.acts)) == got_places(q.log),
+        off < d.len() && i > 0 ==> (got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(raw(h, b))) && forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off,
         stands(h, cfg, l, q),
         l.acts.is_prefix_of(b),
         l.acts.len() <= x <= b.len(),
@@ -247,14 +311,23 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
     lemma_marked_plain(path, t, q.h3s.conn.out_log.len(), ps, taken.take(i));
     assert(rx_then(q, path, t, ps, taken, i).map_values(f) =~= r0 + marked(ps, taken.take(i)));
     assert(b.take(a.len() as int) =~= a);
-    assert forall|e: int| a.len() <= e < x implies ((#[trigger] b[e]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p)) by {
-        if b[e] is Opened {
-            lemma_act_got(h, b, e, x);
-            lemma_got_fewer(h, b, a.len() as int, e);
-            let n = got_pkts(raw(h, b.take(e))).len() - r0.len();
-            let j = lemma_marked_from(ps, taken.take(i), n);
-            assert(ps[j] == b[e]->Opened_p);
-            lemma_before_front(h, cfg, l, q, d, off, ps[j]);
+    lemma_places_len(raw(h, a));
+    assert forall|e: int| a.len() <= e < x && (#[trigger] b[e]) is Opened implies front(h, cfg, l, a, d, off, b[e]->Opened_p) && (off < d.len() ==> b[e]->Opened_off < off) by {
+        lemma_act_got(h, b, e, x);
+        lemma_got_fewer(h, b, a.len() as int, e);
+        let n = got_pkts(raw(h, b.take(e))).len() - r0.len();
+        let j = lemma_marked_from(ps, taken.take(i), offs, n);
+        assert(ps[j] == b[e]->Opened_p);
+        lemma_before_front(h, cfg, l, q, d, off, ps[j]);
+        if off < d.len() {
+            lemma_marked_off(ps, offs, taken, i);
+            lemma_places_take(raw(h, b), x);
+            assert(raw(h, b.take(x)) =~= raw(h, b).take(x));
+            let k = got_places(raw(h, b.take(e))).len() as int;
+            assert(k == r0.len() + n);
+            assert(got_places(raw(h, b.take(x)))[k] == b[e]->Opened_off);
+            assert(got_places(raw(h, b))[k] == b[e]->Opened_off);
+            assert((got_places(q.log) + marked_off(offs, taken))[k] == offs[j]);
         }
     }
 }
@@ -267,6 +340,7 @@ pub proof fn lemma_turn_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
         heard_on(h, q, n, l.acts, b),
         rx_same_pkts(q) && rx_same_pkts(n),
         turn_lost(q, n, d, path, now, off, p, ps, taken, i),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
     ensures
         came_to(h, cfg, l, l.acts, b, d, off, x),
         took(h, b.take(x), rx_then(q, path, rx_time(q.h3s.conn, now), ps, taken, i)),
@@ -276,7 +350,15 @@ pub proof fn lemma_turn_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     let t = rx_time(q.h3s.conn, now);
     let x = lemma_left_cut(h, q, n, l.acts, b, path, t, ps, taken, i);
     reveal(heard_on);
-    lemma_came_to(h, cfg, l, q, b, d, off, path, t, ps, taken, i, x);
+    let offs = walk_offs(q, d, now);
+    if off < d.len() && (q.keys[0] is Some || q.keys[1] is Some) {
+        assert((got_places(q.log) + marked_off(offs, taken)).is_prefix_of(got_places(n.log))) by {
+            reveal(places_by);
+            let m = choose|m: Seq<TlsCall>| #[trigger] placed_by(q.log, m, n.log, marked_off(offs, taken));
+            lemma_places_ext(m, n.log);
+        }
+    }
+    lemma_came_to(h, cfg, l, q, b, d, off, path, t, ps, taken, i, x, offs);
     x
 }
 

@@ -16,6 +16,8 @@ use super::qs_heard::*;
 #[cfg(verus_keep_ghost)]
 use super::qs_kp::*;
 #[cfg(verus_keep_ghost)]
+use super::qs_late::{lemma_app_refl, lemma_app_tls, lemma_app_trans, only_app};
+#[cfg(verus_keep_ghost)]
 use super::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
 use super::qs_met::walk_offs;
@@ -98,13 +100,20 @@ pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     &&& whole_by(o, d, now)
 }
 
-/// The log goes on from `o` to `n` by entries that name the places of the marked packets, unless `o` has only 1-RTT keys left.
+/// The log `n` is `o`, the packets at `places`, which `m` has all of, and then 1-RTT packets alone.
+pub open spec fn placed_by(o: Seq<TlsCall>, m: Seq<TlsCall>, n: Seq<TlsCall>, places: Seq<nat>) -> bool {
+    &&& got_places(m) == got_places(o) + places
+    &&& log_ext(m, n)
+    &&& only_app(m, n)
+}
+
+/// The log goes on from `o` to `n` by entries that name the places of the marked packets and then 1-RTT packets alone, unless `o` has only 1-RTT keys left.
 ///
 /// The second pass, which TLS completes on the datagram, has only those, and its packet is the last of its datagram.
 #[verifier::opaque]
 pub open spec fn places_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, took: Seq<bool>) -> bool {
-    d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> (got_places(o.log) + marked_off(walk_offs(o, d, now),
-        took)).is_prefix_of(got_places(n.log))
+    d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> exists|m: Seq<TlsCall>| #[trigger] placed_by(o.log, m, n.log,
+        marked_off(walk_offs(o, d, now), took))
 }
 
 /// The pipeline's pass of `receive` over an open connection: the log went on by the packets it took, each at the walk's place.
@@ -281,7 +290,11 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     assert(places_by(o, s1, d, now, took)) by {
         reveal(places_by);
         if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
-            assert(got_places(s1.log).is_prefix_of(got_places(s1.log)));
+            lemma_app_refl(s1.log);
+            assert(log_ext(s1.log, s1.log)) by {
+                reveal(log_ext);
+            }
+            assert(placed_by(o.log, s1.log, s1.log, marked_off(walk_offs(o, d, now), took)));
         }
     }
     took
@@ -352,6 +365,29 @@ proof fn lemma_after_log(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_log_of(s1.log, s3.log, Some(d), r.tls);
 }
 
+/// After the first pass the log takes 1-RTT packets alone.
+proof fn lemma_after_app(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
+    requires
+        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
+    ensures
+        only_app(s1.log, new.log),
+{
+    lemma_app_refl(s1.log);
+    lemma_app_tls(s1.log, s1.log, s2.log, r.tls);
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        lemma_log_of(s1.log, s2.log, None, r.tls);
+        assert(log_ext(s2.log, s2b.log)) by {
+            reveal(rx_logged);
+            reveal(rx_ext);
+        }
+        lemma_app_trans(s1.log, s2.log, s2b.log);
+        lemma_log_of(s2b.log, s3.log, None, r.tls);
+        lemma_app_tls(s1.log, s2b.log, s3.log, r.tls);
+    }
+    assert(new.log == s3.log);
+}
+
 pub proof fn lemma_log_of(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Option<Seq<u8>>, rt: Seq<u8>)
     requires
         log_by(a, b, d, rt),
@@ -395,7 +431,7 @@ proof fn lemma_after_phase(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     lemma_open_before(s3c.h3s.conn, new.h3s.conn, Seq::empty());
 }
 
-pub(super) proof fn lemma_places_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+pub proof fn lemma_places_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
     ensures
@@ -455,6 +491,7 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
         dropped_all(o.h3s.conn, m.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), error_by(o, d, now), took),
         o.keys.len() == 3,
         log_ext(m.log, n.log),
+        only_app(m.log, n.log),
         n.h3s.conn.v_phase_spec() is Open ==> m.h3s.conn.v_phase_spec() is Open,
         places_by(o, m, d, now, took),
     ensures
@@ -467,6 +504,13 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
     lemma_places_ext(m.log, n.log);
     assert(places_by(o, n, d, now, took)) by {
         reveal(places_by);
+        if d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) {
+            let places = marked_off(walk_offs(o, d, now), took);
+            let x = choose|x: Seq<TlsCall>| #[trigger] placed_by(o.log, x, m.log, places);
+            lemma_ext_trans(x, m.log, n.log);
+            lemma_app_trans(x, m.log, n.log);
+            assert(placed_by(o.log, x, n.log, places));
+        }
     }
     lemma_marked(path, rx_time(c, now), c.out_log.len(), ps, took);
     assert(got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took)) by {
@@ -492,6 +536,7 @@ pub proof fn lemma_receive_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
         let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
             s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
         lemma_after_log(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        lemma_after_app(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
         lemma_after_phase(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
         lemma_mid_drops(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     } else {
@@ -505,6 +550,7 @@ proof fn lemma_mid_drops(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
         old.h3s.conn.v_phase_spec() is Open,
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
         log_ext(s1.log, new.log),
+        only_app(s1.log, new.log),
         new.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.v_phase_spec() is Open,
     ensures
         drops_told(old, new, d, path, now),
