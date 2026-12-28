@@ -246,6 +246,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
+    &&& refused_live(h, cfg, l)
 }
 
 // =====================================================================================================================
@@ -1753,7 +1754,7 @@ pub proof fn lemma_life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         life_ok(h, cfg, l),
 {
-    assert(life_timed(h, l)) by {
+    assert(life_timed(h, l) && refused_live(h, cfg, l)) by {
         reveal(life_had);
     }
     assert forall|n: int| 0 <= n < l.acts.len() implies act_fine(h, cfg, l, n) by {
@@ -1776,6 +1777,7 @@ pub open spec fn slept_well(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
 proof fn lemma_life_join(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l),
+        refused_live(h, cfg, l),
         forall|n: int| 0 <= n < l.acts.len() ==> act_fine(h, cfg, l, n),
         slept_well(h, cfg, l),
     ensures
@@ -1892,6 +1894,11 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_closes_ok_all(h, cfg, y.run, y.units, y.ls, j, m);
     crate::refused_when::lemma_refused_up(h, cfg, y.run, y.units, y.ls, j);
     crate::refused_when::lemma_up_whole(h, cfg, l, m);
+    assert(refused_live(h, cfg, l)) by {
+        reveal(server_ok_run);
+        crate::refused_live::lemma_lift_refused(h, cfg, y.run, y.units, y.ls, j);
+    }
+    crate::blind_timely::lemma_rest_refused(h, cfg, l, m);
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     crate::late_reply::lemma_replies_timely(h, cfg, y.run, y.units, y.ls, j);
     crate::late_reply::lemma_timely_whole(h, l, m);

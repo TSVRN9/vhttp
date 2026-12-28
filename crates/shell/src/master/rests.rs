@@ -108,6 +108,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
     ||| d is Done && tracked(h, cfg, l, a) < MAX_RECORDS
     ||| d is Echo && tracked(h, cfg, l, a) < MAX_RECORDS
+    ||| d is Retire
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)

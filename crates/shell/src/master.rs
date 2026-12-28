@@ -311,9 +311,11 @@ pub open spec fn life_timed(h: Seq<Ev>, l: Life) -> bool {
         && b < at)
 }
 
-/// One connection's account: every act is right after those before it, every clock read of its life is there (`life_timed`), and at
-/// each of them the wait it ended was allowed.
+/// One connection's account: every act is right after those before it, every clock read of its life is there (`life_timed`), at
+/// each of them the wait it ended was allowed, and no packet in error was taken once something had ended the connection
+/// (`refused_live`: `still_up`, which `act_ok` asks, lets by a frame earlier in the packet's datagram).
 pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    &&& refused_live(h, cfg, l)
     &&& life_timed(h, l)
     &&& tokens_ok(h, cfg, l)
     &&& ids_drawn_for(h, l)
