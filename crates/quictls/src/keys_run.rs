@@ -387,7 +387,6 @@ proof fn lemma_initiate_grown(old: SpecQuicServer, now: u64)
 }
 
 /// The seals add packets under the keys in use.
-#[verifier::spinoff_prover]
 proof fn lemma_sealed_grown(d: SpecOutDatagram, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>)
     ensures
         kp_grown(kp, rfc_protect_datagram_kp(d, keys, kp).1),
@@ -459,7 +458,6 @@ proof fn lemma_grown_cut(a: Option<SpecKeyPhase>, x: Option<SpecKeyPhase>, b: Op
 }
 
 /// `transmit`'s two steps.
-#[verifier::spinoff_prover]
 proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>) -> (m: SpecQuicServer)
     requires
         transmit_step(old, now, new, p, o),
@@ -495,7 +493,6 @@ pub proof fn lemma_tx_kept(old: SpecQuicServer, now: u64, new: SpecQuicServer, p
 }
 
 /// `transmit` calls no TLS and takes no packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tx_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),
@@ -511,7 +508,6 @@ pub proof fn lemma_tx_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
 }
 
 /// `transmit`: our key update when due, then the datagram's seals.
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_carried(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),
@@ -574,7 +570,6 @@ proof fn lemma_body_carried(old: SpecQuicServer, id: u64, data: Seq<u8>, fin: bo
 }
 
 /// `accept`: no 1-RTT key before TLS's first step.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_glues(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
     ev: Seq<AppEvent>) -> (s: (SpecQuicServer, SpecQuicServer))
     requires

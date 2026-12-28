@@ -183,7 +183,6 @@ proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// What the acts say of the end is blind to loss recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         starts(a) && starts(b),
@@ -205,7 +204,6 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: int)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
@@ -229,7 +227,6 @@ proof fn lemma_rest_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     assert(end_shown(h, cfg, m, b, k));
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
@@ -246,7 +243,6 @@ pub proof fn lemma_rest_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a:
 }
 
 /// Why a connection was over, of two lives that are one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
@@ -265,7 +261,6 @@ pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 }
 
 /// The grounds but the time.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_else(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         strip(a) == strip(b),

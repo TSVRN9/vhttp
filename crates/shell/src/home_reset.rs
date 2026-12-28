@@ -262,7 +262,6 @@ pub proof fn lemma_acked_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// A frame whose descriptor has the end of a stream ends it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_end_at(s: Seq<Fr>, i: int, g: RecFrame, id: u64)
     requires
         0 <= i < s.len(),
@@ -274,7 +273,6 @@ pub proof fn lemma_end_at(s: Seq<Fr>, i: int, g: RecFrame, id: u64)
 }
 
 /// An acknowledged frame whose descriptor has byte `o` of a stream, or its end there, brought it.
-#[verifier::spinoff_prover]
 proof fn lemma_byte_at(h: Seq<Ev>, a: Seq<Act>, i: int, g: RecFrame, id: u64, o: nat)
     requires
         0 <= i < frames_out(h, a).len(),
@@ -289,7 +287,6 @@ proof fn lemma_byte_at(h: Seq<Ev>, a: Seq<Act>, i: int, g: RecFrame, id: u64, o:
 }
 
 /// A byte of a stream that the client acknowledged, by the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_byte_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -319,7 +316,6 @@ proof fn lemma_out_at(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecS
 }
 
 /// Frame `f`, the `i`th of the acts, acknowledged, with the end of a stream.
-#[verifier::spinoff_prover]
 proof fn lemma_ending(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame, i: int, g: RecFrame, id: u64)
     requires
         0 <= i < frames_out(h, a).len(),
@@ -337,7 +333,6 @@ proof fn lemma_ending(h: Seq<Ev>, a: Seq<Act>, f: SpecFrame, i: int, g: RecFrame
 }
 
 /// ... and its end, which frame `i` of the log carried.
-#[verifier::spinoff_prover]
 proof fn lemma_end_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (i: int)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -420,7 +415,6 @@ pub proof fn lemma_cuts_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// So no reset is owed that was sent once.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         cuts_quiet(h, a),
@@ -448,7 +442,6 @@ proof fn lemma_kept_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_owes_unkept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         owes_reset(h, cfg, l, a, id),

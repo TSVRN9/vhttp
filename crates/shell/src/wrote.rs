@@ -202,7 +202,6 @@ pub open spec fn slots_said(s: SpecServer) -> bool {
 }
 
 /// A connection moved by one of its relations only adds to what it wrote.
-#[verifier::spinoff_prover]
 proof fn lemma_moved_spoke(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
@@ -717,7 +716,6 @@ pub proof fn lemma_wrote_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// Unit `k` of a run, and where it drew.
-#[verifier::spinoff_prover]
 pub proof fn lemma_run_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -797,7 +795,6 @@ proof fn lemma_led_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: i
 }
 
 /// `led_on` of the filled lives.
-#[verifier::spinoff_prover]
 proof fn lemma_led_on(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, ch: Chals, tk: IdPlaces, b2: int)
     requires
         world_ok(old, w),
@@ -896,7 +893,6 @@ proof fn lemma_wrote_unit(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
     r2
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_led_drawn(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led, w2: World, r2: Led)
     requires
         unit_turn(old, u),
@@ -918,7 +914,6 @@ proof fn lemma_led_drawn(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: 
 }
 
 /// `lives_at` from its parts.
-#[verifier::spinoff_prover]
 proof fn lemma_led_lives(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, r2: Led, b2: int)
     requires
         led_on(old, u, new, w, w2, r2, b2),
@@ -953,7 +948,6 @@ proof fn lemma_drawn_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2:
     lemma_led_ids(old, u, new, r.0, w2, r2.0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_chals_part(old: SpecServer, u: Unit, new: SpecServer, b: int, b2: int, r: Led, w2: World, r2: Led)
     requires
         unit_ok(old, u, new),
@@ -984,7 +978,6 @@ proof fn lemma_id_places_part(old: SpecServer, u: Unit, new: SpecServer, b: int,
 }
 
 /// The connection IDs the lives sent were drawn for them.
-#[verifier::spinoff_prover]
 proof fn lemma_led_ids(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, f: World)
     requires
         slots_drawn(old),
@@ -1058,7 +1051,6 @@ pub proof fn lemma_wrote_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// What was drawn before rank `b` was drawn before the end of the history.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lives_late(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),
@@ -1075,7 +1067,6 @@ pub proof fn lemma_lives_late(s: SpecServer, b: int, r: Led)
 }
 
 /// What `accounted` asks of the lives that the draws tell apart.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lives_apart(s: SpecServer, b: int, r: Led)
     requires
         lives_at(s, b, r),

@@ -452,7 +452,6 @@ pub proof fn lemma_reads_part(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<
 }
 
 /// The accepting datagram's frames, from the accepted connection, which has no stream.
-#[verifier::spinoff_prover]
 proof fn lemma_reads_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     -> (t: (SpecConn, Took))
     requires

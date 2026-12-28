@@ -86,7 +86,6 @@ pub open spec fn acks_told(q: SpecQuicServer) -> bool {
 }
 
 /// The entries of `b` from the `i`th on.
-#[verifier::spinoff_prover]
 proof fn lemma_log_acks(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     requires
         i <= b.len(),

@@ -214,7 +214,6 @@ pub open spec fn theirs(v: SpecConn, ev: Seq<SpecTlsEvent>) -> bool {
 }
 
 /// The client's transport parameters are those TLS was told.
-#[verifier::spinoff_prover]
 proof fn lemma_their_tp(q: SpecQuicServer)
     requires
         tp_told(q.h3s.conn, q.tls),
@@ -228,7 +227,6 @@ proof fn lemma_their_tp(q: SpecQuicServer)
 }
 
 /// ... and those the acts of the life tell.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, l: Life, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),
@@ -297,7 +295,6 @@ pub proof fn lemma_logged(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// Data that recovery holds is in a packet neither acknowledged nor lost.
-#[verifier::spinoff_prover]
 proof fn lemma_lofted_air(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, id: u64, g: RecFrame, o: nat)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -355,7 +352,6 @@ pub open spec fn wrote_as(q: SpecQuicServer, l: Life) -> bool {
     &&& forall|j: u64| j % 4 != 0 && j != 3 ==> (#[trigger] q.h3s.v_emitted(j)).len() == 0
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQuicServer)
     requires
         known(h, cfg, m, q),
@@ -383,7 +379,6 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
 }
 
 /// A frame with the end of stream `id` ends where what was written does: every byte of it was sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_end_high(q: SpecQuicServer, id: u64, g: RecFrame)
     requires
         logged(q.h3s.conn),
@@ -434,7 +429,6 @@ pub open spec fn counts_as(ev: Seq<SpecTlsEvent>, g: Seq<Fr>, s: Seq<Fr>, v: Spe
     &&& may_send_all(ev, g) == credit_all(v)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_counts_as(ev: Seq<SpecTlsEvent>, g: Seq<Fr>, s: Seq<Fr>, v: SpecConn, id: u64)
     requires
         v.hs.peer_tp is Some,
@@ -456,7 +450,6 @@ proof fn lemma_counts_as(ev: Seq<SpecTlsEvent>, g: Seq<Fr>, s: Seq<Fr>, v: SpecC
 }
 
 /// ... at the view.
-#[verifier::spinoff_prover]
 proof fn lemma_counts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -620,7 +613,6 @@ pub open spec fn all_wrote(q: SpecQuicServer, l: Life, a: Seq<Act>) -> bool {
 }
 
 /// The connection's part.
-#[verifier::spinoff_prover]
 proof fn lemma_new_conn(cfg: SpecConfig, q: SpecQuicServer, l: Life, id: u64)
     requires
         fed(cfg, q),
@@ -758,7 +750,6 @@ pub proof fn lemma_news_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// So a byte never sent, or an end behind one, is owed only where it is `held_up`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, o: nat)
     requires
         news_quiet(h, cfg, l, a),

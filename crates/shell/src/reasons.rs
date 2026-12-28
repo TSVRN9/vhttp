@@ -39,7 +39,6 @@ use tls::config::SpecCertChain;
 verus! {
 
 /// The reason that the record of `q` gives for its transport close is one in the acts `a`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, c: u64)
     requires
         ground(h, cfg.chains, l.tp, a, ps, q),
@@ -104,7 +103,6 @@ pub proof fn lemma_known_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k
 }
 
 /// The connection behind a close: it recorded that close, and why.
-#[verifier::spinoff_prover]
 proof fn lemma_ground_why(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, m: int, x: int)
     requires
         ground(h, chains, tp, a, ps, q),
@@ -187,7 +185,6 @@ proof fn lemma_first_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pa
 }
 
 /// A close of `q`'s has the code of every packet refused among `a`.
-#[verifier::spinoff_prover]
 proof fn lemma_refused_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, app: bool, c: u64)
     requires
         ground(h, cfg.chains, l.tp, a, ps, q),
@@ -208,7 +205,6 @@ proof fn lemma_refused_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// One close of a life passes over no frame and no packet refused.
-#[verifier::spinoff_prover]
 proof fn lemma_close_first(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life, i: int, m: int, x: int)
     requires
         grounded(h, cfg, o, j, l, i),
@@ -242,7 +238,6 @@ proof fn lemma_close_first(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
 }
 
 /// A life whose closes are each `first_so`.
-#[verifier::spinoff_prover]
 proof fn lemma_first_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]
@@ -265,7 +260,6 @@ proof fn lemma_first_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// How a life began.
-#[verifier::spinoff_prover]
 pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         lives_told(h, cfg, ls),
@@ -284,7 +278,6 @@ pub proof fn lemma_began(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
 }
 
 /// A life whose closes are each `known_so`.
-#[verifier::spinoff_prover]
 proof fn lemma_known_all(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         forall|i: int, m: int, x: int| #![trigger l.acts[i]->Sent_ps[m].frames[x]]

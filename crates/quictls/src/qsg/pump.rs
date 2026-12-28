@@ -430,7 +430,6 @@ pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
 }
 
 /// Up to `v1` the connection's phase stays.
-#[verifier::spinoff_prover]
 proof fn lemma_front_told(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, drained: bool)
     requires
         drain_post(v0, va, drained),
@@ -445,7 +444,6 @@ proof fn lemma_front_told(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicSe
 }
 
 /// Up to `v1` nothing was heard or emitted, on our control stream too.
-#[verifier::spinoff_prover]
 proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
     requires
         drain_post(v0, va, drained),
@@ -593,7 +591,6 @@ proof fn lemma_pump_heard(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicSe
 }
 
 /// TLS's run is under way on an open connection whose 1-RTT space is not live.
-#[verifier::spinoff_prover]
 proof fn lemma_undone(v: SpecQuicServer)
     requires
         qsg_core_ok(v),
@@ -609,7 +606,6 @@ proof fn lemma_undone(v: SpecQuicServer)
 }
 
 /// And so at a pump's start, if it is after the pump's first steps, which leave TLS alone.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_undone(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
     requires
         qsg_core_ok(v0),
@@ -665,7 +661,6 @@ proof fn lemma_pump_late(v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicSer
 }
 
 /// An open connection's pump is its three steps, in order (`pump_mid`).
-#[verifier::spinoff_prover]
 proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
     v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
     requires
@@ -1024,7 +1019,6 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
 }
 
 /// `pump_refeed`'s outcome when it refeeds nothing: at most the stash is dropped (rlimit: apart from the refed arm).
-#[verifier::spinoff_prover]
 pub proof fn lemma_pump_unrefed(v0: SpecQuicServer, va: SpecQuicServer, was: bool, now: u64, r: SpecRand)
     requires
         va == (SpecQuicServer { stash: va.stash, ..v0 }),
@@ -1084,7 +1078,6 @@ pub proof fn lemma_pump_kp(v0: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicS
 }
 
 /// `pump_crypto`'s relation when it feeds nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_idle(v0: SpecQuicServer, now: u64, r: SpecRand)
     requires
         v_crypto_held_ok(v0.h3s.conn),
@@ -1593,7 +1586,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// What `lemma_pump_end` reads of the server `pump_run` begins with.
-    #[verifier::spinoff_prover]
     proof fn lemma_run_ready(&self)
         requires
             self.wf(),
@@ -1607,7 +1599,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// What `lemma_pump_end` reads of the server `pump_run` leaves.
-    #[verifier::spinoff_prover]
     proof fn lemma_run_told(&self)
         requires
             self.wf(),

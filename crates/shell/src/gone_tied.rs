@@ -87,7 +87,6 @@ proof fn lemma_turn_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// One unit of the life of slot `c`: its acts go on, and what it sends is sent at the time of the unit.
-#[verifier::spinoff_prover]
 proof fn lemma_turn_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, v: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -118,7 +117,6 @@ proof fn lemma_turn_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// What such a turn sends is sent at that time.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_in_turn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, r: int, i: int, c: ConnId, j: int, v: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -297,7 +295,6 @@ proof fn lemma_tied_acts(h: Seq<Ev>, d: Seq<Act>, b: Seq<Act>, n: int, t: u64)
 }
 
 /// Slot `c`, not open at view `m`, is one life's and not open at view `r`; its acts go on.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, r: int, c: ConnId, j: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -351,7 +348,6 @@ pub proof fn lemma_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// So it is by the whole acts `g`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tied_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, n: int, k: int, t: u64)
     requires
         strip(a) == strip(g),

@@ -12,6 +12,8 @@ set -o pipefail
 # Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
 # (otherwise a cached crate verifies nothing and prints no JSON). `os` is unverified adapter code (cargo
 # verus only type-checks it, no rows), so it is the crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
+# RL_SEEDS=N (N >= 2): each crate's run is scripts/rlimit-seeds.sh CRATE N instead, whose seed-0 run is the run above (Z3's default
+# seed is 0) and is judged here as above; so a merge that wants N seeds of every crate does not verify each crate twice.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
@@ -46,8 +48,13 @@ for c in "$@"; do
         (cd "$c" && cargo verus focus $vf -- --no-cheating) || fail "$n (ungated, type-check only) failed"
         continue
     fi
-    # shellcheck disable=SC2086 # $vf is a word list
-    (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
+    if [ "${RL_SEEDS:-1}" -gt 1 ]; then
+        RS_OUT=$out/seeds "$root/scripts/rlimit-seeds.sh" "$n" "$RL_SEEDS" || fail "$n failed its $RL_SEEDS seeds (see $out/seeds/$n)"
+        cp "$out/seeds/$n/seed-0.json" "$out/$n.json" || fail "$n: no seed-0.json"
+    else
+        # shellcheck disable=SC2086 # $vf is a word list
+        (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
+    fi
     case $n in quic|quictls|byteq|shell|loader|textgate) lim="--max $cap" ;; *) lim= ;; esac
     # shellcheck disable=SC2086 # $lim is an option and its value, or empty
     line=$(python3 -I "$tools/rl.py" --gate "$n" --pin "$root/tools/verus-pin.txt" $lim "$out/$n.json") || exit 1

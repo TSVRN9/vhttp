@@ -197,7 +197,6 @@ proof fn lemma_none_queued(a: Seq<Entry>, k: int)
 }
 
 /// With nothing in the delivery queue, a request stream that is released, and whose parts are at their end, is gone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_over_gone(s: Streams, x: u64)
     requires
         s.wf(),

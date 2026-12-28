@@ -36,7 +36,6 @@ verus! {
 broadcast use crate::cid::lemma_stay_same;
 
 /// What the paths owe after the timer, and after a poll.
-#[verifier::spinoff_prover]
 proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDatagram>)
     requires
         old.wf(),

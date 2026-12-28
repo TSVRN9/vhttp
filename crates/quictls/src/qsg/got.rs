@@ -88,7 +88,6 @@ proof fn lemma_logged_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 }
 
 /// AEAD_LIMIT_REACHED's check, then `settle`.
-#[verifier::spinoff_prover]
 proof fn lemma_logged_settle(s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s3, s3c, now),

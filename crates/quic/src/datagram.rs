@@ -346,7 +346,6 @@ proof fn lemma_pad_one(p: SpecOutPacket, x: nat)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacket)
     requires
         0 <= i < s.len(),
@@ -797,7 +796,6 @@ pub fn add_len_padding(p: &mut OutPacket)
 
 /// Ruling P6F2-R1: pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
 /// datagram is exactly `target` bytes; returns the padding added.
-#[verifier::spinoff_prover]
 pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
     requires
         1 <= old(d)@.packets.len() <= 3,

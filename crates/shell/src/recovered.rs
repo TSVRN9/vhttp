@@ -138,7 +138,6 @@ pub proof fn lemma_recs_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Se
 }
 
 /// One transmit of a chain: a close is in no history, and any other datagram is in the connection's.
-#[verifier::spinoff_prover]
 proof fn lemma_chain_one(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, addrs: Map<PathId, Addr>, t: u64, at: int, path: PathId,
     out: Seq<u8>, x: Rec, gens: Seq<nat>)
     requires
@@ -206,7 +205,6 @@ proof fn lemma_chain_rec(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
 }
 
 /// The life that a transmit unit sent for, its connection closed by now.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_rec(old: SpecServer, c: ConnId, now: u64, new: SpecServer, a: Seq<Act>, x: Rec, gs: Seq<Seq<nat>>)
     requires
         sent_ok(old, c, now, new),

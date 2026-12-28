@@ -236,7 +236,6 @@ pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 }
 
 /// That such a life takes nothing in any more is no excuse.
-#[verifier::spinoff_prover]
 pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int)
     requires
         0 <= m <= l.acts.len(),
@@ -267,7 +266,6 @@ pub open spec fn first_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: in
 }
 
 /// Its history and its lives refuse it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_first_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, p: SpecPlain)
     requires
         1 <= at < h.len() && h[at] is Recv,
@@ -346,7 +344,6 @@ pub open spec fn lost_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 }
 
 /// Its history and its lives refuse it: before `second_out` they did not, as no key opens that packet when its datagram comes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_second_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at: int, j: int, off: nat, g: nat, p: SpecPlain)
     requires
         1 <= at < h.len() && h[at] is Recv,
@@ -396,7 +393,6 @@ proof fn lemma_second_unheard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off
 }
 
 /// No act of it is one from which it was taken up.
-#[verifier::spinoff_prover]
 proof fn lemma_no_pass(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         second_lost(h, cfg, l, at, m, e, off, g, p),
@@ -413,7 +409,6 @@ proof fn lemma_no_pass(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x:
 }
 
 /// What such an act says of the packet.
-#[verifier::spinoff_prover]
 proof fn lemma_pass_answers(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         crate::second_out::pass_from(h, cfg, l, at, m, x, e),
@@ -426,7 +421,6 @@ proof fn lemma_pass_answers(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: in
 }
 
 /// And what the loss says of it.
-#[verifier::spinoff_prover]
 proof fn lemma_lost_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, x: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         second_lost(h, cfg, l, at, m, e, off, g, p),
@@ -439,7 +433,6 @@ proof fn lemma_lost_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int,
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_not_answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, e: int, off: nat, g: nat, p: SpecPlain)
     requires
         lost_from(h, cfg, l, a, at, e, off, g, p),

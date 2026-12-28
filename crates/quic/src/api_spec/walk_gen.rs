@@ -313,7 +313,6 @@ proof fn lemma_step_ends(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<
     lemma_header_bounds(b);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_walk_ends_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
     requires

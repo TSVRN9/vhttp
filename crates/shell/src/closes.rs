@@ -327,7 +327,6 @@ proof fn lemma_accepted_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
 }
 
 /// A Stateless Reset candidate.
-#[verifier::spinoff_prover]
 proof fn lemma_candidate_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
@@ -392,7 +391,6 @@ proof fn lemma_datagram_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
 }
 
 /// The timer.
-#[verifier::spinoff_prover]
 proof fn lemma_timer_closes(old: SpecServer, now: u64, rnd: SpecRand, new: SpecServer)
     ensures
         unit_closes(old, Unit::Timer { now, rnd }, new),

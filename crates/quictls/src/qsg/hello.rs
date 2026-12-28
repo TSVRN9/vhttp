@@ -92,7 +92,6 @@ proof fn lemma_flight_hello(
 }
 
 /// One message in a ClientHello phase: no `Complete`, and the parameters if it leaves them.
-#[verifier::spinoff_prover]
 proof fn lemma_step_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
     requires
         s.phase is Start || s.phase is HrrSent,
@@ -179,7 +178,6 @@ proof fn lemma_drain_hello(
 }
 
 /// The drain only appends to `acc`.
-#[verifier::spinoff_prover]
 proof fn lemma_drain_acc(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -215,7 +213,6 @@ proof fn lemma_drain_acc(
 }
 
 /// The client's Finished: TLS is complete and gives `Complete` alone.
-#[verifier::spinoff_prover]
 proof fn lemma_step_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
     requires
         s.phase is WaitFinished,
@@ -226,7 +223,6 @@ proof fn lemma_step_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServer
 
 /// The drain from the wait for the client's Finished, or after it: TLS is then complete if and only if it was, or a
 /// `Complete` was given.
-#[verifier::spinoff_prover]
 proof fn lemma_drain_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, level: Level, rand: Seq<u8>)
     requires
         past_hello(s.phase),
@@ -254,7 +250,6 @@ proof fn lemma_drain_finished(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServe
 }
 
 /// A call past the ClientHello phases: Initial's reader stays, `Complete` completes, and a complete handshake reads no more.
-#[verifier::spinoff_prover]
 proof fn lemma_drain_past(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, l: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         past_hello(s.phase),

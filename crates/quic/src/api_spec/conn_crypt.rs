@@ -238,7 +238,6 @@ proof fn lemma_backlog_took(r: LdRun, m: int, i: int, j: int, b: nat)
 }
 
 /// What a report says is acknowledged is, by the history with the report in it too.
-#[verifier::spinoff_prover]
 pub proof fn lemma_report_took(o: LdRun, n: LdRun, act: LdAct)
     requires
         ld_ok(o),

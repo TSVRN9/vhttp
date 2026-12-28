@@ -162,7 +162,6 @@ pub proof fn lemma_rx_kept(c: SpecConn, o: SpecConn, w: SpecHsWire, fed_i: u64, 
 }
 
 /// The bytes read at the end of what `b` holds of the stream are the ones that arrived next.
-#[verifier::spinoff_prover]
 proof fn lemma_starts_read(c: SpecConn, o: SpecConn, k: PacketKind, b: Seq<u8>, data: Seq<u8>)
     requires
         arrived_kept(c.v_crx_spec(k), o.v_crx_spec(k)),
@@ -198,7 +197,6 @@ proof fn lemma_starts_read(c: SpecConn, o: SpecConn, k: PacketKind, b: Seq<u8>, 
 }
 
 /// A CRYPTO read of `data` at `l`: the tie holds of the record once TLS is handed it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rx_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, max: u64, data: Seq<u8>)
     requires
         qsg_rx_ok(v0.h3s.conn, v0.tls.wire, v0.fed_i, v0.fed_h),

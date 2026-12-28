@@ -48,7 +48,6 @@ pub proof fn lemma_messages(ev: Seq<SpecTlsEvent>, k: PacketKind)
 }
 
 /// After a transmit unit that sent something, the connection's CRYPTO frames are its TLS's record.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_spoke(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
@@ -66,7 +65,6 @@ proof fn lemma_unit_spoke(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
 }
 
 /// The frame `f` of packet `n` of the datagram `x` the connection logged.
-#[verifier::spinoff_prover]
 proof fn lemma_frame_spoke(q: SpecQuicServer, x: int, n: int, y: int)
     requires
         v_tls_sent(q),
@@ -111,7 +109,6 @@ proof fn lemma_calm_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
 }
 
 /// A transmit unit's acts are datagrams.
-#[verifier::spinoff_prover]
 proof fn lemma_only_sends(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
     requires
         w.who.contains_key(c),
@@ -217,7 +214,6 @@ pub proof fn lemma_new_answers(s: SpecServer, l: Life, q: SpecQuicServer)
 }
 
 /// The acts there were.
-#[verifier::spinoff_prover]
 proof fn lemma_old_spoke(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
         crypto_said(h, cfg, l),
@@ -239,7 +235,6 @@ proof fn lemma_old_spoke(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spoke_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -340,7 +335,6 @@ pub proof fn lemma_lift_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_given_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
     requires
         acts_heard(h, cfg, l),

@@ -161,7 +161,6 @@ pub proof fn lemma_tick_last(a: Seq<Act>)
 }
 
 /// In a turn whose datagram is still to come, a life begun before saw the turn's clock read last.
-#[verifier::spinoff_prover]
 pub proof fn lemma_last_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: int)
     requires
         ticks_ok(h, l),
@@ -285,7 +284,6 @@ pub proof fn lemma_undone_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<
 // ---- a life ----------------------------------------------------------------------------------------------------------------
 
 /// The acts there were came when they did, whatever follows.
-#[verifier::spinoff_prover]
 pub proof fn lemma_came_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         all_came(h, cfg, l),
@@ -306,6 +304,26 @@ pub proof fn lemma_came_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m:
             assert(came(h, cfg, l, a.take(i), a[i]));
             lemma_came_same(h, h2, cfg, l, m, a, i);
         }
+    }
+}
+
+/// The turn of the life's first datagram, which `this_turns` compares with before the first clock read, is as it was.
+#[verifier::spinoff_prover]
+proof fn lemma_birth_tick_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        h.is_prefix_of(h2),
+        all_came(h, cfg, l),
+    ensures
+        l.acts[0] matches Act::Opened { at, .. } ==> tick_of(h2, at) == tick_of(h, at),
+        l.acts[0] matches Act::Refused { at, .. } ==> tick_of(h2, at) == tick_of(h, at),
+{
+    reveal(all_came);
+    assert(came(h, cfg, l, l.acts.take(0), l.acts[0]));
+    match l.acts[0] {
+        Act::Opened { at, .. } | Act::Refused { at, .. } => {
+            lemma_tick_same(h, h2, at);
+        },
+        _ => {},
     }
 }
 
@@ -331,6 +349,10 @@ proof fn lemma_came_same(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
                 lemma_ids_on(h, h2, cfg, l.tp, l.odcid, at);
             }
             lemma_tick_same(h, h2, at);
+            if b.len() > 0 {
+                lemma_birth_tick_same(h, h2, cfg, l);
+                assert(b[0] == l.acts[0]);
+            }
             let n = lemma_before_prefix(b);
             assert forall|k: int| 0 <= k < b.take(n).len() implies ((#[trigger] b.take(n)[k]) matches Act::Tls { rand, .. } ==> 0 <= rand < h.len()) by {
                 reveal(all_came);
@@ -357,7 +379,6 @@ pub open spec fn taken_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, x: Act
 }
 
 /// The acts `xs` of a step in the turn that drew `h[r]`, of the datagram `h2[at]`, on a life there was.
-#[verifier::spinoff_prover]
 pub proof fn lemma_came_more(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, xs: Seq<Act>, at: int, r: int)
     requires
         all_came(h, cfg, l),
@@ -385,7 +406,6 @@ pub proof fn lemma_came_more(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, 
     lemma_came_on(h, h2, cfg, l, m);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_came_one(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, xs: Seq<Act>, at: int, r: int, i: int)
     requires
         all_came(h, cfg, l),
@@ -424,7 +444,6 @@ proof fn lemma_came_one(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Li
 }
 
 /// A datagram that comes after the turn's draw is the turn's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_came_new(h: Seq<Ev>, h2: Seq<Ev>, at: int, r: int)
     requires
         h.is_prefix_of(h2),
@@ -468,7 +487,6 @@ proof fn lemma_came_held(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: L
 }
 
 /// The acts of a life the datagram `h[at]` begins, with the draw `h[r]`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_came_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, r: int)
     requires
         rx_acts(l.acts, at),

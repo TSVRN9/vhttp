@@ -232,7 +232,6 @@ pub(super) open spec fn placed(v0: SpecQuicServer, v: SpecQuicServer, l: Level, 
 }
 
 /// The keys held stay the log's as `Installed` joins it.
-#[verifier::spinoff_prover]
 proof fn lemma_installed_held(v0: SpecQuicServer, v: SpecQuicServer, l: Level, client: Seq<u8>, server: Seq<u8>)
     requires
         !installed(v0.log, l),

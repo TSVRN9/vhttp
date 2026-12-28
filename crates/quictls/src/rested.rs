@@ -72,7 +72,6 @@ proof fn lemma_pumped_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now
     lemma_pumped_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pumped_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, p),
@@ -112,7 +111,6 @@ proof fn lemma_pumped_by(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1
     reveal(quic::api_spec::h3s_closes::h3s_pump_closes);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pumped_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -126,7 +124,6 @@ proof fn lemma_pumped_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new:
     lemma_pumped_by(m, new.h3s, Seq::empty(), ev);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pumped_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, d, now, new, ev),
@@ -306,7 +303,6 @@ pub proof fn lemma_runs(v: SpecQuicServer)
 }
 
 /// Something of stream `x` waits to be read: HTTP/3 has started, and was fed every event made so far.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unread(v: SpecQuicServer, x: u64)
     requires
         qs_inv(v),
@@ -338,7 +334,6 @@ pub proof fn lemma_pumped_fed(v: SpecH3Server)
     lemma_unfold_v_events_spec(v.conn);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_used(v: SpecQuicServer)
     requires
         qs_inv(v),

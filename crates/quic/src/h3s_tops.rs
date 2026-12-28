@@ -156,7 +156,6 @@ proof fn lemma_event_others(em: spec_fn(u64) -> Seq<u8>, hd: spec_fn(u64) -> Seq
 }
 
 /// `on_stream_data`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tops_data(
     h0: SpecH3,
     h1: SpecH3,
@@ -198,7 +197,6 @@ pub proof fn lemma_tops_data(
 }
 
 /// `on_stream_reset`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tops_reset(
     h0: SpecH3,
     h1: SpecH3,
@@ -232,7 +230,6 @@ pub proof fn lemma_tops_reset(
 }
 
 /// `on_stop_sending`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tops_stop(
     h0: SpecH3,
     h1: SpecH3,

@@ -18,7 +18,6 @@ use crate::streams::{chunks_in, cut_off, ev_match, fin_in, part_took, rx_of, lem
 verus! {
 
 /// Stream `x` of a connection with no event held and nothing queued to deliver.
-#[verifier::spinoff_prover]
 pub proof fn lemma_part_rests(c: SpecConn, x: u64)
     requires
         conn_inv(c),

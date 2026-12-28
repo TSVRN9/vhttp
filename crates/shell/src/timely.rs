@@ -112,7 +112,6 @@ pub open spec fn open_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(l.acts, x) == (0nat, false)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         open_view(h, cfg, l, q),
@@ -128,7 +127,6 @@ proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
 }
 
 /// No frame it took in must end it.
-#[verifier::spinoff_prover]
 proof fn lemma_view_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: int)
     requires
         open_view(h, cfg, l, q),
@@ -152,7 +150,6 @@ proof fn lemma_view_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     crate::frame_ends::lemma_none_ends(h, cfg, a, quic::rfc_conn::ends_of(v), v.rx_log, v.out_log, n);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, m: Life)
     requires
         open_view(h, cfg, l, q),
@@ -178,7 +175,6 @@ proof fn lemma_view_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         open_view(h, cfg, l, q),
@@ -236,7 +232,6 @@ proof fn lemma_slot_view(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c
 }
 
 /// Of one view.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
     requires
         world_ok(s, w),
@@ -260,7 +255,6 @@ proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
 }
 
 /// The logs of a view of the run, and its history.
-#[verifier::spinoff_prover]
 proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -279,7 +273,6 @@ proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -300,7 +293,6 @@ proof fn lemma_opens_fine(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The last view.
-#[verifier::spinoff_prover]
 proof fn lemma_view_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -364,7 +356,6 @@ proof fn lemma_so_same(u: Unit, a: Seq<Act>, ended: bool)
 }
 
 /// A connection took up a datagram, or what was kept of one.
-#[verifier::spinoff_prover]
 proof fn lemma_heard_so(u: Unit, l: Life, x: Seq<TlsCall>, y: Seq<TlsCall>, at: int, r: int, ended: bool)
     requires
         !(u is Observe) && !(u is Transmit),
@@ -544,7 +535,6 @@ proof fn lemma_said_none(p: SpecQuicServer, q: SpecQuicServer, m: Seq<Act>, at: 
 }
 
 /// With what HTTP/3 read.
-#[verifier::spinoff_prover]
 proof fn lemma_then_said(u: Unit, a: Seq<Act>, m: Seq<Act>, xs: Seq<Act>, ended: bool)
     requires
         moved_so(u, a, m, ended),
@@ -641,7 +631,6 @@ proof fn lemma_due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
 }
 
 /// It holds of a life that `l` grew to.
-#[verifier::spinoff_prover]
 proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         no_end(h, cfg, l, a),
@@ -657,7 +646,6 @@ proof fn lemma_no_end_grows(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
 }
 
 /// More acts that take nothing in.
-#[verifier::spinoff_prover]
 proof fn lemma_due_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         due(h, cfg, l, a),
@@ -713,7 +701,6 @@ pub open spec fn unit_adds(old: SpecServer, u: Unit, new: SpecServer, w: World, 
 }
 
 /// The life of slot `c`, one unit on.
-#[verifier::spinoff_prover]
 proof fn lemma_due_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_adds(old, u, new, w, w2),
@@ -785,7 +772,6 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
 }
 
 /// The lives one unit on have the acts that the unit gave them.
-#[verifier::spinoff_prover]
 proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
@@ -799,7 +785,6 @@ proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 }
 
 /// What a step of a run adds.
-#[verifier::spinoff_prover]
 proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -818,7 +803,6 @@ proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Se
     lemma_adds_unit(h, cfg, old, u, new, led_of(run, units, i), led_of(run, units, i + 1), w1);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_adds_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, r: Led, r2: Led, w1: World)
     requires
         crate::h3_run::stepped(old, u, new),
@@ -924,7 +908,6 @@ pub proof fn lemma_due_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         unit_adds(old, u, new, w, w2),
@@ -951,7 +934,6 @@ proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // The clause
 // =====================================================================================================================
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         due(h, cfg, l, a),
@@ -968,7 +950,6 @@ proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// `closes_timely` of a life each of whose datagrams is due.
-#[verifier::spinoff_prover]
 proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         forall|i: int| 0 <= i < l.acts.len() ==> #[trigger] sent_due(h, cfg, l, i),
@@ -987,7 +968,6 @@ proof fn lemma_life_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// `closes_timely` of every life of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_timely(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

@@ -70,7 +70,6 @@ pub proof fn lemma_behind(v: SpecQuicServer, k: PacketKind)
 }
 
 /// `nums_told` of a connection a datagram left: `m` is it after the close that an AEAD limit made it begin first, if any.
-#[verifier::spinoff_prover]
 pub proof fn lemma_nums_told(v: SpecQuicServer, m: SpecConn)
     requires
         conn_inv(v.h3s.conn),

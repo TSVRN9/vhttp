@@ -81,7 +81,6 @@ proof fn lemma_wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<S
 }
 
 /// The bytes `d` are the packets under the keys of the log.
-#[verifier::spinoff_prover]
 proof fn lemma_bytes_wired(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, log: Seq<TlsCall>, v: SpecQuicServer)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, log),
@@ -140,7 +139,6 @@ proof fn lemma_used_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: Sp
 }
 
 /// The keys of the log are those of the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_keys_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: SpecQuicServer, gens: Seq<nat>)
     requires
         told_by(h, cfg.chains, Life { acts: a, ..l }, log),
@@ -306,7 +304,6 @@ pub open spec fn unsent(xs: Seq<Act>) -> bool {
 }
 
 /// `went_ok` reads a life's `tp` and `odcid`, and no act but those given.
-#[verifier::spinoff_prover]
 proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         went_ok(h, cfg, l, a, at, ps, gens),
@@ -333,7 +330,6 @@ proof fn lemma_bytes_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     lemma_led_life(h, cfg, l, m, a, ps, gens);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         crate::spent::unspent(h, cfg, l, a),
@@ -346,7 +342,6 @@ proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
     lemma_tls_life(h, cfg, l, m, a);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         gens_led(h, cfg, l, a, ps, gens),
@@ -367,7 +362,6 @@ proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
     }
 }
 
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_keys_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
     requires
         m.tp == l.tp && m.odcid == l.odcid,
@@ -404,7 +398,6 @@ proof fn lemma_wire_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// A life that did more: the new acts are what is left to show.
-#[verifier::spinoff_prover]
 proof fn lemma_sealed_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, xs: Seq<Act>)
     requires
         dgrams_went(h, cfg, l),
@@ -447,7 +440,6 @@ proof fn lemma_unsent(xs: Seq<Act>)
 }
 
 /// A unit that sent nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_sealed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Life>, b: Seq<Life>)
     requires
         lives_sealed(h, cfg, a),
@@ -541,7 +533,6 @@ proof fn lemma_transmit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: 
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sealed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -560,7 +551,6 @@ pub proof fn lemma_sealed_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sealed_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),

@@ -235,7 +235,6 @@ proof fn lemma_apart_take(h: Seq<Ev>, a: Seq<Act>, m: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, k: PacketKind, pn: u64, y: Act)
     requires
         y == (Act::Acked { k, pn }) || y == (Act::Lost { k, pn }),

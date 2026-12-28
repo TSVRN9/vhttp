@@ -256,7 +256,6 @@ pub proof fn lemma_spent_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuic
     reveal(spent);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_spent_glue(a: SpecQuicServer, b: SpecQuicServer)
     requires
         qs_kp_glue(a, b),
@@ -296,7 +295,6 @@ proof fn lemma_aead_shuts(a: SpecQuicServer, b: SpecQuicServer, now: u64)
 }
 
 /// The reason of a connection that is due to close at `b`, by `a` before it, and `c` after it.
-#[verifier::spinoff_prover]
 proof fn lemma_due_cause(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, n: nat, m: nat, now: u64)
     requires
         spent(a, b, n),
@@ -423,7 +421,6 @@ proof fn lemma_marked_few(path: PathId, now: u64, sent: nat, ps: Seq<quic::datag
 }
 
 /// The connection processes no more packets than it is given.
-#[verifier::spinoff_prover]
 proof fn lemma_taken_few(c: SpecConn, n: SpecConn, path: PathId, len: usize, ps: Seq<quic::datagram::SpecPlain>,
     e: Option<(u64, quic::datagram::SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
@@ -504,7 +501,6 @@ proof fn lemma_refed_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<S
     lemma_dgram_fails(d, rx_keys(ks, true), kp, f, largest, nn, now, pto);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_spent_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -529,7 +525,6 @@ pub open spec fn first_try(a: SpecQuicServer, d: Seq<u8>) -> nat {
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_spent_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -564,7 +559,6 @@ pub open spec fn parts_spent(old: SpecQuicServer, d: Seq<u8>, new: SpecQuicServe
 }
 
 /// `settle` calls neither TLS nor the pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_spent_settled(s3: SpecQuicServer, s3c: SpecQuicServer, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s3, s3c, now),
@@ -631,7 +625,6 @@ proof fn lemma_receive_parts(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 }
 
 /// `receive`, up to the limits' check and after it: each packet of `d` is counted once.
-#[verifier::spinoff_prover]
 pub proof fn lemma_receive_mid_spent(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -678,7 +671,6 @@ proof fn lemma_parts_sum(old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQui
 }
 
 /// A connection whose handshake is complete stays so through the pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_pipe_live(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -696,7 +688,6 @@ proof fn lemma_pipe_live(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
 }
 
 /// The steps after it too: up to the stash's rule.
-#[verifier::spinoff_prover]
 proof fn lemma_close_live(a: SpecQuicServer, b: SpecQuicServer, now: u64)
     requires
         qs_aead_close(a, b, now),
@@ -762,7 +753,6 @@ proof fn lemma_spent_stash(a: SpecQuicServer, b: SpecQuicServer)
     reveal(spent);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pump_refed_spent(old: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -794,7 +784,6 @@ proof fn lemma_pump_refed_spent(old: SpecQuicServer, d: Seq<u8>, p: PathId, now:
     reveal(spent);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_receive_spent(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
@@ -809,7 +798,6 @@ pub proof fn lemma_receive_spent(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     lemma_receive_mid_spent(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_pump_spent(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, prog),
@@ -930,7 +918,6 @@ proof fn lemma_sent_one(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, 
 }
 
 /// The calls that take no datagram, and do not send or pump.
-#[verifier::spinoff_prover]
 pub proof fn lemma_other_spent(old: SpecQuicServer, new: SpecQuicServer)
     requires
         ({
@@ -956,7 +943,6 @@ pub proof fn lemma_other_spent(old: SpecQuicServer, new: SpecQuicServer)
 }
 
 /// The packets that the first datagram brought the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_took(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -972,7 +958,6 @@ proof fn lemma_accept_took(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
 }
 
 /// And those of it that failed.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, nn: SpecKeyPair)
     ensures
         rfc_open_datagram_kp(d, ks, None, 0, largest, nn, 0, 0).2 + quic::protect::rfc_open_datagram(d, ks, largest).packets.len() <= pkts_from(d, 0),
@@ -985,7 +970,6 @@ proof fn lemma_accept_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, largest: Se
     lemma_shorts_few(d, 0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_accept_count(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
     requires
         k.len() == 3,

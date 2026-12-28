@@ -207,7 +207,6 @@ proof fn lemma_kept_stood(a: SpecQuicServer, b: SpecQuicServer)
     crate::api_spec::qs_held::lemma_ext_refl(a.log);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_kept_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -289,7 +288,6 @@ proof fn lemma_kept_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64
     lemma_kept_trans(old, s1, s2);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_kept_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -376,7 +374,6 @@ proof fn lemma_kinds_take(k: PacketKind, fs: Seq<SpecFrame>, f: int)
 }
 
 /// `log_cut` of a log with one packet.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_one(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, k: int, now: u64) -> (r: (int, LdRun, LdRun))
     requires
         log_cut(o, n, b, i, now),
@@ -515,7 +512,6 @@ pub proof fn lemma_pump_fed(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 }
 
 /// The steps of the call that took that packet and ended the connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_one_heard(old: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, k: int) -> (f: int)
     requires
         receive_step(old, d, path, t, r, new, ev),

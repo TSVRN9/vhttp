@@ -56,7 +56,6 @@ pub proof fn lemma_dropped_alive_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
 }
 
 /// The good run whose client falls silent: dropped once it had been idle.
-#[verifier::spinoff_prover]
 pub proof fn lemma_good_gone(r: Run)
     requires
         good_run(r),
@@ -146,7 +145,6 @@ pub proof fn lemma_hasty_rejects(r: Run)
     lemma_dropped_alive_rejects(h, r.cfg, ls, 0, at);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_hasty_time(r: Run)
     requires
         calm_run(r),
@@ -169,7 +167,6 @@ proof fn lemma_hasty_time(r: Run)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_hasty_frames(r: Run)
     requires
         calm_run(r),
@@ -409,7 +406,6 @@ proof fn lemma_none_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
 
 /// A connection to one address that ended for the last packet it took, the first of its datagram, and was forgotten sooner than three probe timeouts
 /// after: with none of the other grounds the history is refused.
-#[verifier::spinoff_prover]
 pub proof fn lemma_took_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)
     requires
         0 <= j < ls.len(),
@@ -434,7 +430,6 @@ pub proof fn lemma_took_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
 
 /// MM-185: a connection to one address that closed by itself and was forgotten sooner: with none of the other grounds the history is refused, though
 /// its close is there (`gone_known` asks no more than that).
-#[verifier::spinoff_prover]
 pub proof fn lemma_forgot_soon_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, at: int, x: Addr, s: int)
     requires
         0 <= j < ls.len(),
@@ -481,7 +476,6 @@ pub proof fn lemma_hasty_kept_rejects(r: Run)
 }
 
 /// The wait from act `n` is over neither before a connection's last act, a live one, nor right after it.
-#[verifier::spinoff_prover]
 proof fn lemma_last_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
     requires
         a.len() > 0 && live_act(a.last()),

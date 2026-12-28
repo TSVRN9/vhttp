@@ -107,7 +107,6 @@ impl Connection {
     }
 
     /// Opens the send-only level once our flight is out.
-    #[verifier::spinoff_prover]
     pub(super) fn open_half_rtt(&mut self)
         requires
             old(self).wf(),

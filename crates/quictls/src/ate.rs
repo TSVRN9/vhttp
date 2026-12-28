@@ -229,7 +229,6 @@ proof fn lemma_rx_len(v: SpecQuicServer, l: Level)
 }
 
 /// Where bytes for TLS wait, from the glue's invariant.
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_waits(v: SpecQuicServer)
     requires
         qsg_held(v),

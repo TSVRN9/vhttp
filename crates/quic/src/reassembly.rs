@@ -762,7 +762,6 @@ impl Reassembly {
 // `bud`; the old fns above stay for the callers that have not converted.
 
 /// The numbers in `lo..p + 1` that `f` holds of are those in `lo..p`, and `p` if `f` holds of it.
-#[verifier::spinoff_prover]
 proof fn lemma_range_step(lo: nat, p: nat, f: spec_fn(nat) -> bool)
     requires
         lo <= p,
