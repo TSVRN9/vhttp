@@ -44,7 +44,7 @@ use quic::admission::RetryKey;
 use quic::api::p10a::AdmissionApi;
 use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, token_check, token_view, tp_for};
+use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check, token_view, tp_for};
 use quic::h3s_event::AppEvent;
 use quic::api::route::RouteApi;
 use quic::route::table::past_token;
@@ -1483,7 +1483,81 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         self.retry_go(p, Ghost(d), from, now, rnd, io, Tracked(b))
     }
 
+    /// The Retry built and sent: what `retry_go` sends, apart from the table's state.
+    #[verifier::spinoff_prover]
+    fn send_retry<I: Io>(&self, p: &InitialParts, scid: &[u8], from: Addr, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<Seq<u8>>, bool))
+        requires
+            self.adm.wf(),
+            p.dcid@.len() <= 20 && p.scid@.len() <= 20,
+            scid@.len() == 8,
+            old(b).n() >= quic::api::cost::x_conn(256) + 0x100,
+        ensures
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent == old(io).seen().sent.push(went(from, r.0@, r.1)),
+            r.0@ == rfc_retry_packet(
+                p.scid@,
+                scid@,
+                retry_token(self.adm.key(), (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, p.dcid@),
+                p.dcid@,
+            ),
+            r.0@.len() <= 132,
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(256) + 0x100,
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_retry() + 0x84,
+    {
+        hide(rfc_retry_packet);
+        hide(retry_token);
+        let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
+        tick(Tracked(b), (n + 1) as u64);
+        proof {
+            b.ask(n as nat);
+        }
+        let mut out: CapVec<u8> = CapVec::new(n);
+        // the last time whose expiry a u64 holds (`retry_stamp`)
+        let at = if now <= u64::MAX - 10_000_000 {
+            now
+        } else {
+            u64::MAX - 10_000_000
+        };
+        self.adm.retry(p.scid.as_slice(), scid, p.dcid.as_slice(), from.b.as_slice(), at, &mut out, Tracked(b));
+        proof {
+            out.lemma_wf();
+            assert(Seq::<u8>::empty() + out@ =~= out@);
+        }
+        let pkt = out.as_slice();
+        let ok = io.send(pkt, from);
+        (Ghost(pkt@), ok)
+    }
+
+    /// The two IDs of a Retry: the client's DCID and the SCID drawn differ, and no connection has either (`retry_go`, apart for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_retry_ids(&self, d: Seq<u8>, from: Addr, pool: Seq<u8>)
+        requires
+            self.inv(),
+            shell_route(self.v@, d, from) == quic::route::SpecRoute::NewInitial,
+            initial_of(d) is Some,
+            pool.len() == RAND_POOL,
+            fresh_pool(pool, self.v@.route, draw_od(self.v@.route, d)),
+        ensures
+            unissued(self.v@, initial_of(d)->Some_0.0),
+            retry_scid(rand_of(pool)) != initial_of(d)->Some_0.0,
+            quic::route::find_key(self.v@.route.cids, retry_scid(rand_of(pool))) is None,
+            unissued(self.v@, retry_scid(rand_of(pool))),
+            d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+    {
+        let v0 = self.v@;
+        self.route.lemma_wf();
+        lemma_slots_at(v0);
+        self.lemma_slots_inv();
+        crate::theorem::lemma_new_initial(v0, d, from);
+        crate::theorem::lemma_initial_ids(d, v0.route);
+        lemma_unissued::<S>(v0, d);
+        assert(retry_scid(rand_of(pool)) =~= cand(pool, 0));
+        lemma_unrouted::<S>(v0, retry_scid(rand_of(pool)));
+    }
+
     /// `retry` once the draw is good: the Retry built and sent.
+    #[verifier::spinoff_prover]
     fn retry_go<I: Io>(
         &mut self,
         p: &InitialParts,
@@ -1521,45 +1595,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
-        proof {
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-            lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
-            self.route.lemma_wf();
-            lemma_slots_at(v0);
-            self.lemma_slots_inv();
-            crate::theorem::lemma_new_initial(v0, d, from);
-            lemma_unissued::<S>(v0, d);
-        }
         let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
         let ghost rs = rand_of(rnd@);
         proof {
             assert(scid@ =~= retry_scid(rs));
-            assert(scid@ =~= cand(rnd@, 0));
-            lemma_unrouted::<S>(v0, retry_scid(rs));
+            self.lemma_retry_ids(d, from, rnd@);
         }
-        let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
-        tick(Tracked(b), (n + 1) as u64);
+        let (Ghost(pkt), ok) = self.send_retry(p, scid, from, now, io, Tracked(b));
+        let ghost h = lemma_refused_hist(v0.hist, Ev::Recv { now, from, bytes: d }, now, from, pkt, ok);
         proof {
-            b.ask(n as nat);
-        }
-        let mut out: CapVec<u8> = CapVec::new(n);
-        // the last time whose expiry a u64 holds (`retry_stamp`)
-        let at = if now <= u64::MAX - 10_000_000 {
-            now
-        } else {
-            u64::MAX - 10_000_000
-        };
-        self.adm.retry(p.scid.as_slice(), scid, p.dcid.as_slice(), from.b.as_slice(), at, &mut out, Tracked(b));
-        proof {
-            out.lemma_wf();
-            assert(Seq::<u8>::empty() + out@ =~= out@);
-        }
-        let pkt = out.as_slice();
-        let ok = io.send(pkt, from);
-        let ghost h = recv.push(Ev::Sent { now, to: from, bytes: pkt@, ok });
-        proof {
-            lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: pkt@, ok });
-            assert(h.take(v0.hist.len() as int) =~= v0.hist);
             assert(h.take(recv.len() as int) =~= recv);
         }
         let r = self.no_slot(Ghost(h));
