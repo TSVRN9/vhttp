@@ -3130,7 +3130,7 @@ impl RecSpaces {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// OD3: a new burst allowance (an authenticated packet processed, or a due timer fired). O(1).
+    /// OD3: a new burst allowance (an authenticated packet processed, a loss declared by the timer, or a PTO expired). O(1).
     pub fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
