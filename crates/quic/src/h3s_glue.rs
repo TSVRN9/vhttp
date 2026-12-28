@@ -13,6 +13,7 @@ use vstd::prelude::*;
 use crate::api::conn::ConnApi;
 use crate::api::cost::*;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_counted::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]

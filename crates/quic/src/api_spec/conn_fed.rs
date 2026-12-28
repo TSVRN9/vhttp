@@ -6,6 +6,7 @@ use vstd::prelude::*;
 
 use super::conn_on::of_send;
 use super::conn_step::*;
+use super::conn_counted::*;
 use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::conn_paths::conn_paths_within;

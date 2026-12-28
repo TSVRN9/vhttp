@@ -23,6 +23,7 @@ use vstd::prelude::*;
 
 use crate::aead::KeyPair;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_counted::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;

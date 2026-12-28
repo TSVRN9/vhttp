@@ -9,6 +9,8 @@ use super::*;
 use crate::api::conn::*;
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_counted::*;
 use crate::api_spec::conn_paths::conn_chals_drawn;
 use crate::api_spec::p10a::hs_deadline;
 use crate::crypto_stream::{crypto_contiguous, lemma_backlog3, CryptoStream};
@@ -3549,6 +3551,25 @@ proof fn lemma_sat_open_pump_rec(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 
+/// `count_record` with no record left.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_counted(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu }),
+{
+    let z = SpecConn { rs: None, ..w.zu };
+    lemma_sat_unheard(z);
+    lemma_sat_refl(z, p.s6);
+    reveal(crate::conn::conn_ld_pumped);
+    reveal(crate::api::recovery::burst_ok);
+    reveal(crate::conn::conn_rec_kept);
+    lemma_sat_open_limits(w, p);
+    crate::api::recovery::lemma_sat_rec_chain();
+    crate::api_spec::ld_run::lemma_sat_ld();
+}
+
 /// `lemma_sat_open_app_a`'s last step.
 #[verifier::spinoff_prover]
 proof fn lemma_sat_open_pumped(w: SatOpen, p: SatOpenParts)
@@ -3726,10 +3747,12 @@ proof fn lemma_sat_open_app_a(w: SatOpen, p: SatOpenParts)
         conn_step_stream_release(w.zs, w.zr, 0),
         conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec()),
         conn_step_backlog_step(w.ze, w.zb),
+        conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu }),
 {
     lemma_sat_open_released(w, p);
     lemma_sat_open_events(w, p);
     lemma_sat_open_pumped(w, p);
+    lemma_sat_open_counted(w, p);
 }
 
 /// The stream ops after those: an empty write, a reset and a STOP_SENDING.

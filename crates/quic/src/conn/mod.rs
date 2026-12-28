@@ -155,6 +155,8 @@ mod accept;
 mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
+// `count_record`'s bridge, by hand.
+mod counted;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;

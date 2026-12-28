@@ -2,6 +2,7 @@
 //! through the generated bridge (`lemma_step_<op>`).
 use vstd::prelude::*;
 
+use super::counted::*;
 use super::*;
 use super::bridge::*;
 use super::api_lemmas::*;

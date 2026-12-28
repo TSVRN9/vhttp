@@ -17,6 +17,7 @@ pub mod conn_paths;
 pub mod conn_fed;
 #[cfg(verus_keep_ghost)]
 pub mod echoes;
+pub mod conn_counted;
 #[cfg(verus_keep_ghost)]
 pub mod conn_on;
 /// Proof only: what `conn_step_on_datagram` owes (RFC 9000 §8.2.3, §14).
