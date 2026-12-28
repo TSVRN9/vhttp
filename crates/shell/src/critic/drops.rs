@@ -2,11 +2,19 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::excused_run::packet_answered;
+#[cfg(verus_keep_ghost)]
+use crate::heard_out::*;
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
+#[cfg(verus_keep_ghost)]
+use crate::master::progress::*;
+#[cfg(verus_keep_ghost)]
+use crate::opens_here::opens_under;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d::{integ_limit, ku_close_at};
+use quic::api_spec::p4d::{integ_limit, kp_bit, ku_close_at};
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -626,6 +634,39 @@ pub proof fn lemma_cancelled_for_size_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     ensures
         frame_ok(h, cfg, l, a, s, PacketKind::OneRtt, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: H3_REQUEST_CANCELLED, final_size: n }),
 {
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+/// The server updated its keys, no packet of the client's under the new ones has come, and a packet of its old ones is neither opened nor excused: the
+/// datagram is not answered. Before row e4-gen-tried's first half `must_try` asked nothing of the generation before the last used.
+pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, m: int, e: int, off: nat, g: nat, p: SpecPlain, bad: bool)
+    requires
+        p.kind is OneRtt,
+        g + 1 == gen_used(l.acts.take(m)),
+        app_opened(l.acts.take(m)),
+        !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m))),
+        !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m)) + 1),
+        opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
+        kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, l.acts.take(m), PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+        !packet_answered(h, cfg, l, l.acts.take(m), e as nat, at, ev_data(h[at]), ev_peer(h[at]), off, p, bad),
+    ensures
+        !each_answered(h, cfg, l, at, m, e),
+{
+    reveal(must_try);
+}
+
+/// And the near case stays lawful: once a packet under the keys in use came, the statement asks nothing of those before them (how long a server
+/// tries them then is what is left of row e4-gen-tried).
+pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+    requires
+        g + 1 == gen_used(a),
+        shown_before(h, cfg, l, a, at, gen_used(a)),
+    ensures
+        !must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
+{
+    reveal(must_try);
 }
 
 } // verus!
