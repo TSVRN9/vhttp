@@ -32,3 +32,10 @@ Open: take `told_retire` out of `gone_pn`'s `told_end` for a connection with one
 Checked per module (seed 0): the modules changed in quic, quictls and shell and their direct users. `cargo test -p quic -p quictls -p shell` passes.
 No crate ran whole, no five seeds, no ct-check. Red and not of this branch: `carryovers` (docs/roadmap.md, the phase row cl-asleep2 names no
 ancestor commit), `doclint` (docs/crypto-binary-audit.md and old RCAs).
+
+## The merged step (numbers used up)
+
+Checked per module (seed 0): quic `api_spec::numbered`, `api_spec::ld_acked`, `conn::tx_collect`, `streams::hist`; quictls `ends`, `api_spec::qs_nums`,
+`api_spec::qs_step`, `compose`, `qsg::ops`, `qsg::worn`, `api`, `resets`, `shut`; shell `gone_pn`, `gone_idle`, `gone_home`, `blind_gone`, `act_ok`.
+`cargo test -p quic -p quictls -p shell` passes. No crate ran whole on the merged tree, no five seeds, no ct-check.
+Not of this branch: the subagent's whole-shell run had `home_crypto.rs:835` fail a precondition, as it does on the base.
