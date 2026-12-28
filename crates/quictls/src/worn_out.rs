@@ -970,6 +970,7 @@ proof fn lemma_accept_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, largest: Se
     lemma_shorts_few(d, 0);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_accept_count(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
     requires
         k.len() == 3,
@@ -977,6 +978,7 @@ proof fn lemma_accept_count(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
         accept_failed(d, k) + quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None, None, None]).packets.len() <= pkts_from(d, 0),
 {
     hide(rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
     lemma_accept_walk(d, rx_keys(k, false), seq![None, None, None], k[0]->Some_0);
     reveal(accept_failed);
 }
