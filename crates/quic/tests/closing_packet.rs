@@ -134,3 +134,21 @@ fn a_stop_with_no_budget_left_closes_in_silence() {
     c.on_timeout_b(end, &rnd(3), Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Closed);
 }
+
+/// A first close that the amplification limit held back goes once later datagrams raise the limit, undecryptable ones too (RFC 9000 §10.2.1).
+#[test]
+fn a_held_back_first_close_goes_later() {
+    let first = PlainPacket {
+        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
+        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
+    };
+    let mut c = Connection::accept_b(&first, 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    c.close(7, true, b"", 1);
+    let sent_close = |c: &mut Connection, now| sent(c, now).iter().any(|(_, p)| p.frames.iter().any(|f| matches!(f, Frame::ConnectionClose { .. })));
+    assert!(!sent_close(&mut c, 1), "nothing counted yet: no room for a close");
+    // nothing opened in this one, and still too little
+    c.on_datagram_b(0, 5, vec![], None, 2, &rnd(2), Tracked::assume_new());
+    assert!(!sent_close(&mut c, 2));
+    c.on_datagram_b(0, 100, vec![], None, 3, &rnd(3), Tracked::assume_new());
+    assert!(sent_close(&mut c, 3));
+}

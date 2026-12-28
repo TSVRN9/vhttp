@@ -38,6 +38,17 @@ A duty owed at a clock read must be `keeps` (queued, for what a clock read uses;
 
 Proved away here (2026-12-28): of a connection that is no longer open and shows its end, is ending, lapsed or without a path by its acts, or is not `unshown`, only `Wake` and `Close` are asked.
 
+## `Close` with none logged (looked at, not narrowed)
+
+No server bug: a first close held back by the anti-amplification limit stays owed and goes on the first poll after datagrams,
+undecryptable ones too, raise the limit (`closing_packet::a_held_back_first_close_goes_later`). To narrow the premise for a
+closing connection that logged none:
+1. `quic` exports, of a poll that sends nothing while Closing with no close sent yet, that the path's budget is below
+   `CLOSE_DATAGRAM_MAX` or the numbers are spent (`closing_polled` is private; `may_send_close` and `build_close` have it).
+2. `quictls` lifts it, and `shell` keeps it as a run fact of every closing slot not queued, as `flushed::polls_end` does.
+3. `home_room::lemma_roomy_upto` then turns the statement's `may_answer` into that budget, against (1).
+A connection that is over some other way (Closed or Draining without a close) is not covered by this.
+
 ## Open
 
 - `owes_wide` of a client that moved.
