@@ -215,6 +215,7 @@ proof fn lemma_not_first(h: Seq<Ev>, ys: Seq<Life>, ms: Seq<Life>, at: int, j: i
         until_tick(ms[j], tick_of(h, at)) is Some,
     ensures
         1 <= at,
+        j < ys.len() && ticks_ok(h, ys[j]),
 {
     reveal(both_lives);
     assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
@@ -232,6 +233,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
     requires
         both_lives(h, ys, ms),
         crate::reset_out::all_resets_heard(h, cfg, ys),
+        crate::own_reset::all_own_resets_heard(h, cfg, ys),
         resets_answered(h, cfg, ys, ms),
     ensures
         resets_all(h, cfg, ms),
@@ -664,7 +666,7 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
         reveal(accounted_by);
     }
     lemma_lives_fine(t, h, cfg, y.ls, ms);
-    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
+    assert(both_lives(h, y.ls, ms) && crate::reset_out::all_resets_heard(h, cfg, y.ls) && crate::own_reset::all_own_resets_heard(h, cfg, y.ls) && crate::heard_out::all_heard_out(h, cfg, y.ls) && crate::early_home::all_early(h, cfg, y.ls, ms)
         && crate::first_out::all_first_heard(h, cfg, y.ls)) by {
         reveal(both_lives);
         reveal(accounted_by);

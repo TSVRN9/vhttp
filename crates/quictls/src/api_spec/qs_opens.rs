@@ -425,4 +425,153 @@ pub proof fn lemma_named_tried(q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, 
     lemma_key_tried(q, d, off, p.kind, g, key);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+//# An endpoint that receives packets that it cannot process
+//# sends a Stateless Reset packet
+/// A datagram with a short header whose packet no 1-RTT key of the log opens, its number read against the largest taken: the walk of an open
+/// connection opens nothing of it, finds no error, and keeps its last 16 bytes (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_short_dropped(v: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        opens_ready(v),
+        !quic::api_spec::p4d_pipe::rx_over(v.kp, v.failed_lh),
+        quic::header::rfc_header(d, LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
+        quic::codes::MIN_SHORT_PACKET <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        forall|g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, PacketKind::OneRtt, g, key) ==> unprotected_at(d, 0, PacketKind::OneRtt, key,
+            largest_got(v.log, PacketKind::OneRtt)) matches Ok((None, _)),
+    ensures
+        ({
+            let rx = quic::api_spec::p4d_pipe::rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0;
+            &&& rx.packets.len() == 0
+            &&& rx.error is None
+            &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
+        }),
+{
+    hide(key_is);
+    hide(gen_keys);
+    hide(quic::protect::rfc_open);
+    let c = v.h3s.conn;
+    let (ks, lg, pto) = (rx_keys(v.keys, opens_1rtt(c)), largest3(c), c.v_pto_spec());
+    lemma_short_step(v, d, now);
+    let u = quic::api_spec::p4d_pipe::rfc_unprotect_kp(d, ks, v.kp, v.failed_lh, lg, qs_nn(v), now, pto);
+    assert(d.skip(0) =~= d);
+    let w = quic::walk_own::walk_own(d, quic::protect::walk_step(d, u.0));
+    assert(w == (None::<SpecPlain>, d.len(), None::<(u64, SpecPlain)>));
+    let r = quic::api_spec::p4d_pipe::open_from_kp(d, d.len(), ks, u.1, u.2, lg, qs_nn(v), now, pto);
+    assert(r.0.len() == 0 && r.1 is None);
+}
+
+/// Its first step: a drop of all of it.
+#[verifier::spinoff_prover]
+proof fn lemma_short_step(v: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        opens_ready(v),
+        quic::header::rfc_header(d, LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        forall|g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, PacketKind::OneRtt, g, key) ==> unprotected_at(d, 0, PacketKind::OneRtt, key,
+            largest_got(v.log, PacketKind::OneRtt)) matches Ok((None, _)),
+    ensures
+        ({
+            let c = v.h3s.conn;
+            quic::api_spec::p4d_pipe::rfc_unprotect_kp(d, rx_keys(v.keys, opens_1rtt(c)), v.kp, v.failed_lh, largest3(c), qs_nn(v), now,
+                c.v_pto_spec()).0 == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((None, d.len()))
+        }),
+{
+    hide(key_is);
+    hide(unprotected_at);
+    hide(rfc_open_1rtt);
+    let c = v.h3s.conn;
+    let ks = rx_keys(v.keys, opens_1rtt(c));
+    let o = quic::header::rfc_header(d, LOCAL_CID_LEN as nat)->Some_0->Short_pn_offset;
+    if ks[2] is Some && !(d.len() < o + 20 || quic::protect::pn_exhausted(largest3(c)[2])) {
+        lemma_short_shut(v, d, o);
+    }
+}
+
+/// Once the 1-RTT keys are used, the key phase's choice of them opens nothing of `d`.
+#[verifier::spinoff_prover]
+proof fn lemma_short_shut(v: SpecQuicServer, d: Seq<u8>, o: nat)
+    requires
+        opens_ready(v),
+        rx_keys(v.keys, opens_1rtt(v.h3s.conn))[2] is Some,
+        quic::header::rfc_header(d, LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { pn_offset, .. }) && pn_offset == o,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        d.len() >= o + 20,
+        !quic::protect::pn_exhausted(largest3(v.h3s.conn)[2]),
+        forall|g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, PacketKind::OneRtt, g, key) ==> unprotected_at(d, 0, PacketKind::OneRtt, key,
+            largest_got(v.log, PacketKind::OneRtt)) matches Ok((None, _)),
+    ensures
+        v.kp is Some,
+        rfc_open_1rtt(d, o, v.kp->Some_0, largest3(v.h3s.conn)[2]) is None,
+{
+    hide(key_is);
+    hide(unprotected_at);
+    hide(quic::protect::rfc_open);
+    let c = v.h3s.conn;
+    assert(rx_ready(v)) by {
+        reveal(opens_ready);
+    }
+    assert(c.v_live(PacketKind::OneRtt) && v.kp is Some) by {
+        reveal(rx_ready);
+    }
+    // The 1-RTT keys are used only on an open connection whose handshake is complete, and there is a key phase with them.
+    let x = v.kp->0;
+    let lg = largest3(c)[2];
+    assert(lg == largest_got(v.log, PacketKind::OneRtt)) by {
+        lemma_largest(v, PacketKind::OneRtt);
+    }
+    let sel = key_sel(x, kp_bit(d, o, x.cur.rx.hp), kp_pn(d, o, x.cur.rx.hp, lg));
+    let key = lemma_sel_logged(v, sel);
+    assert(unprotected_at(d, 0, PacketKind::OneRtt, key, lg) matches Ok((None, _)));
+    lemma_short_none(d, o, key, lg);
+}
+
+/// What the key phase selects is a key of the log.
+#[verifier::spinoff_prover]
+proof fn lemma_sel_logged(v: SpecQuicServer, sel: KeySel) -> (key: SpecKeyPair)
+    requires
+        rx_ready(v),
+        v.kp is Some,
+        sel is Prev ==> v.kp->Some_0.prev_rx is Some,
+    ensures
+        key_is(v.log, PacketKind::OneRtt, gen_sel(v.kp->Some_0.gen, sel), key),
+        key.rx == sel_keys(v.kp->Some_0, sel),
+{
+    hide(key_is);
+    reveal(rx_ready);
+    let x = v.kp->0;
+    let g = gen_sel(x.gen, sel);
+    assert(gen_at(v.log, x, v.sec->Some_0, x.gen));
+    lemma_gen_installed(v.log, x, v.sec->Some_0, x.gen);
+    let key = lemma_key_logged(v.log, PacketKind::OneRtt, g);
+    lemma_gen_key(v.log, v.keys, v.tls.cfg, v.tls.tp, x, v.sec->Some_0, g, key, sel);
+    key
+}
+
+/// A short packet that protection's removal under `key` drops does not open under its receive half.
+proof fn lemma_short_none(d: Seq<u8>, o: nat, key: SpecKeyPair, lg: Option<u64>)
+    requires
+        quic::header::rfc_header(d, LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { pn_offset, .. }) && pn_offset == o,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        d.len() >= o + 20,
+        !quic::protect::pn_exhausted(lg),
+        unprotected_at(d, 0, PacketKind::OneRtt, key, lg) matches Ok((None, _)),
+    ensures
+        quic::protect::rfc_open(d, PacketKind::OneRtt, o, key.rx, lg) is None,
+{
+    hide(quic::protect::rfc_open);
+    assert(d.skip(0) =~= d);
+}
+
+proof fn lemma_gen_installed(log: Seq<TlsCall>, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>), g: nat)
+    requires
+        gen_at(log, k, s, g),
+    ensures
+        installed(log, Level::OneRtt),
+{
+    hide(gen_of);
+    reveal(gen_at);
+    reveal(installed);
+}
+
 } // verus!

@@ -726,7 +726,7 @@ proof fn lemma_read_later(l: Life, z: Life, t: int)
 
 /// A life that takes datagrams from the address at the clock read does when the datagram is taken up.
 #[verifier::spinoff_prover]
-proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
+pub(crate) proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e: int)
     requires
         same_life(l, z),
         ticks_ok(h, l),

@@ -113,7 +113,7 @@ pub open spec fn all_heard_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bo
 // ---- the generation ------------------------------------------------------------------------------------------------------
 
 #[verifier::spinoff_prover]
-proof fn lemma_key_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, g: nat, key: SpecKeyPair)
+pub(crate) proof fn lemma_key_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, g: nat, key: SpecKeyPair)
     requires
         told_by(h, cfg.chains, l, log),
         log.len() > 0,

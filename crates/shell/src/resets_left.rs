@@ -1,5 +1,5 @@
-//! What of `received_ok`'s clause on the client's Stateless Reset (`reset_seen`, RFC 9000 §10.3.1) is not proved: `reset_out::all_resets_heard` says it of
-//! the server's own lives but for the datagrams of `reset_corner`, and here that is brought to the lives with loss recovery's acts and to the
+//! What of `received_ok`'s clause on the client's Stateless Reset (`reset_seen`, RFC 9000 §10.3.1) is not proved: `reset_out::all_resets_heard` and
+//! `own_reset::all_own_resets_heard` say it of the server's own lives but for the datagrams of `reset_corner`, and here that is brought to the lives with loss recovery's acts and to the
 //! master's own words. `assembly::unproved` asks for `reset_seen` of the corners alone (carryover cl-reset-corners).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -9,17 +9,22 @@ use crate::blind_recv::*;
 use crate::blind_rest::*;
 use crate::client_reset::acts_reset;
 use crate::master::*;
+use crate::own_reset::*;
+use crate::heard_out::brought;
+use crate::packets_left::lemma_room;
+use crate::lives::ticks_ok;
 use crate::reset_out::*;
 use crate::strip::*;
 use crate::theorem::*;
 
 verus! {
 
-/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, or another life was given
+/// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone with
+/// a packet it cannot decrypt (`own_unread`), or another life was given
 /// the token too (the client's fault, §10.3.1), or the life was over when it came, or the token is of no ID in use that its client gave without
 /// contradiction (§19.15) and that was not retired by the time the datagram was read.
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !names_nobody(h, ls, at) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m) && (was_over(h, cfg, ls[j], m, at)
+    !(names_nobody(h, ls, at) || own_unread(h, cfg, ls, at, j)) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m) && (was_over(h, cfg, ls[j], m, at)
         || !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])))
 }
 
@@ -136,11 +141,65 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
+/// The same where the life cannot decrypt the datagram: it takes datagrams from where this one came, so that is no way out.
+#[verifier::spinoff_prover]
+proof fn lemma_own_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: int, j: int)
+    requires
+        same_life(ls[j], m),
+        ticks_ok(h, ls[j]),
+        life_timed(h, ls[j]),
+        life_timed(h, m),
+        acts_reset(h, m),
+        0 <= at,
+        own_heard(h, cfg, ls[j], at),
+        until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
+        takes_from(h, until_tick(m, tick_of(h, at))->0, ev_peer(h[at])),
+        !reset_corner(h, cfg, ls, at, j),
+    ensures
+        ending(h, cfg, m, in_turn(h, m, at)),
+{
+    let l = ls[j];
+    lemma_blind_until(l, m, tick_of(h, at));
+    lemma_blind_ends(h, l, m);
+    reveal(own_heard);
+    let n = choose|n: int| #[trigger]
+        there_by(h, l, at, n) && (was_over(h, cfg, l, n, at) || (!takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger]
+        brought(h, l, at, n, e)) || !token_alone(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
+    if !takes_from(h, l.acts.take(n), ev_peer(h[at])) && exists|e: int| #[trigger] brought(h, l, at, n, e) {
+        let e = choose|e: int| #[trigger] brought(h, l, at, n, e);
+        lemma_room(h, l, m, at, n, e);
+        assert(false);
+    }
+    lemma_reset_in(h, cfg, l, m, at, n);
+}
+
+/// A `Reset` of the life is one of the life with loss recovery's acts, and ends it.
+#[verifier::spinoff_prover]
+proof fn lemma_reset_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, n: int)
+    requires
+        same_life(l, m),
+        life_timed(h, m),
+        acts_reset(h, m),
+        0 <= at,
+        0 <= n,
+        reset_then(l, n, at),
+    ensures
+        ending(h, cfg, m, in_turn(h, m, at)),
+{
+    let e = choose|e: int| n <= e < l.acts.len() && #[trigger] l.acts[e] == (Act::Reset { at });
+    assert(strip(l.acts) == strip(m.acts)) by {
+        reveal(same_life);
+    }
+    let k = lemma_act_in(l.acts, m.acts, e);
+    lemma_reset_ends(h, cfg, m, at, k);
+}
+
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
     requires
         all_resets_heard(h, cfg, ls),
+        all_own_resets_heard(h, cfg, ls),
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
@@ -148,6 +207,8 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         0 <= j < ms.len(),
         !unlucky_turn(h, ms, at),
         until_tick(ms[j], tick_of(h, at)) is Some && !gone_by(ms[j], at),
+        takes_from(h, until_tick(ms[j], tick_of(h, at))->0, ev_peer(h[at])),
+        ticks_ok(h, ls[j]),
         !reset_corner(h, cfg, ls, at, j),
     ensures
         forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
@@ -159,11 +220,19 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         let r = choose|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r);
         lemma_same_unlucky(h, ls, ms, r);
     }
-    assert(reset_heard(h, cfg, ls[j], at)) by {
-        reveal(all_resets_heard);
-        assert(h[at] is Recv && ls[j] == ls[j]);
+    if names_nobody(h, ls, at) {
+        assert(reset_heard(h, cfg, ls[j], at)) by {
+            reveal(all_resets_heard);
+            assert(h[at] is Recv && ls[j] == ls[j]);
+        }
+        lemma_one_heard(h, cfg, ls, ms[j], at, j);
+    } else {
+        assert(own_heard(h, cfg, ls[j], at)) by {
+            reveal(all_own_resets_heard);
+            assert(h[at] is Recv && ls[j] == ls[j]);
+        }
+        lemma_own_met(h, cfg, ls, ms[j], at, j);
     }
-    lemma_one_heard(h, cfg, ls, ms[j], at, j);
 }
 
 } // verus!
