@@ -4,7 +4,7 @@
 |---|---|
 | Duty::Echo over the lives | in `master::lifted` while `tracked` is below `MAX_RECORDS` (before this session) |
 | Duty::Done over the lives | now also below `MAX_RECORDS` (before: below `N_DATA`): a lost HANDSHAKE_DONE takes of the probes' reserve (`cc_gated`; docs/rca/2026-12-28-lost-handshake-done-behind-the-probe-reserve.md) |
-| both, with all 1024 records in flight | ruled: close with INTERNAL_ERROR; not built. First: records in use ≤ `tracked` for every life (row echo-held-records) |
+| both, with all 1024 records in flight | WIP, ruled: close with INTERNAL_ERROR; not built. Records in use ≤ `tracked` is proved for any client (`home_fits::lemma_tracked_any`). Left: the quic close, its ground in `close_known`, the lift (row echo-held-records) |
 | mm-loss-time-kept | not worked on |
 
 **For the coordinator.** At every clock read (not only at waits) neither duty is proved: `uses_rest::lives_asleep_rest` (phase-cl-lift2-moves) still has what is sent. No split was agreed by message with cl-lift2-moves; this branch
