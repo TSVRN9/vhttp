@@ -527,7 +527,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& counts ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    &&& counts ==> burst(h, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+    &&& counts ==> burst(h, cfg, l, a) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
     //# All probe packets sent on a PTO MUST be ack-eliciting.
     // so what a PTO lets past the window and the burst limit is (`can_probe`)
