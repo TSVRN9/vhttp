@@ -28,14 +28,15 @@ pub proof fn lemma_given_twice_rejects(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>, q: u
 //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
 //# NOT refer to the Destination Connection ID field of the packet in
 //# which the frame is contained.
-/// The breach: a packet under an ID that the client gave once retires that ID.
+/// The breach: a packet under an ID retires that ID, and the client gave it under no other number, or that is retired too (which passed while
+/// two numbers were excuse enough).
 pub proof fn lemma_own_retired_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>,
     j: int, i: int, q: u64)
     requires
         0 <= i < ps[j].frames.len(),
         ps[j].frames[i] == SpecFrame::RetireConnectionId(q),
         is_seq(frames_in(h, a), a, q, ps[j].dcid),
-        !twice_given(h, a, ps[j].dcid),
+        forall|s: u64| s != q && #[trigger] is_seq(frames_in(h, a), a, s, ps[j].dcid) ==> we_retired(h, a, s),
     ensures
         !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
 {

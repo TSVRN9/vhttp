@@ -48,12 +48,6 @@ verus! {
 // The clause
 // =====================================================================================================================
 
-/// The client gave the ID of packet `p` as its number `s`, not retired by the acts `a`, nor by `p`.
-pub open spec fn held_id(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket, s: u64) -> bool {
-    &&& is_seq(frames_in(h, a), a, s, p.dcid) && !we_retired(h, a, s)
-    &&& forall|x: int| 0 <= x < p.frames.len() ==> #[trigger] p.frames[x] != SpecFrame::RetireConnectionId(s)
-}
-
 /// Packet `p`, sent after the acts `a`; `closes` when its datagram has nothing but closes.
 pub open spec fn packet_under(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket, closes: bool) -> bool {
     &&& crate::master::theirs(frames_in(h, a), a, p.dcid)

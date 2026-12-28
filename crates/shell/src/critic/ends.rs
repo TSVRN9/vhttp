@@ -44,7 +44,7 @@ pub proof fn lemma_close_unreadable_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         must_close(h, cfg, l, b),
         !closed_by_them(h, b) && !spent(h, cfg, l, b) && may_answer(h, cfg, l, b),
         q is Initial && !close_in(b, q),
-        keys_of(h, cfg, l, b, q, 0) is Some && !discarded(h, cfg, l, b, q),
+        keys_of(h, cfg, l, b, q, 0) is Some && !space_done(h, cfg, l, b, q),
     ensures
         !asleep_ok(h, cfg, l, b, until),
 {

@@ -707,7 +707,8 @@ proof fn lemma_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>
         sealed_ok(h, cfg, m, b, at, ps, gens),
 {
     hide(wired_ok);
-    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, m, b, (#[trigger] ps[j]).kind) by {
+    lemma_folds(h, cfg, l, m, a, b);
+    assert forall|j: int| 0 <= j < ps.len() implies !space_done(h, cfg, m, b, (#[trigger] ps[j]).kind) by {
         if discarded(h, cfg, m, b, ps[j].kind) {
             lemma_turn(l, m, a, b);
             lemma_discarded(h, cfg, m, l, b, a, ps[j].kind);

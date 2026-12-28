@@ -82,6 +82,51 @@ pub proof fn lemma_refused_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
+/// While TLS has refused nothing, it said `Complete` exactly if it is complete now: the two readings of a finished handshake (`discarded`,
+/// `space_done`) differ only after a refusal, and none said it before the client's first message was taken.
+#[verifier::spinoff_prover]
+pub proof fn lemma_over_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        tls(h, cfg, l, a).2 is None ==> (tls_over(h, cfg, l, a) <==> hs_complete(h, cfg, l, a)),
+    decreases a.len(),
+{
+    hide(tls::server::spec_on_crypto);
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_over_is(h, cfg, l, b);
+        if let Act::Tls { level, data, rand } = a.last() {
+            let (s, ev, stop) = tls(h, cfg, l, b);
+            if stop is None {
+                let r = tls::server::spec_on_crypto(cfg.chains, l.tp, s, level, data, tls_rand(h, rand));
+                quictls::qsg::hello::lemma_hello_order(cfg.chains, l.tp, s, level, data, tls_rand(h, rand));
+                if let Ok(e) = r.1 {
+                    lemma_said_more(ev, e);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_said_more(a: Seq<tls::flight::SpecTlsEvent>, b: Seq<tls::flight::SpecTlsEvent>)
+    ensures
+        (a + b).contains(tls::flight::SpecTlsEvent::Complete) <==> a.contains(tls::flight::SpecTlsEvent::Complete) || !quictls::qsg::hello::no_complete(b, 0),
+{
+    let x = tls::flight::SpecTlsEvent::Complete;
+    if a.contains(x) {
+        let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+        assert((a + b)[i] == x);
+    }
+    if !quictls::qsg::hello::no_complete(b, 0) {
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Complete;
+        assert((a + b)[a.len() + i] == x);
+    }
+    if (a + b).contains(x) && !a.contains(x) {
+        let i = choose|i: int| 0 <= i < (a + b).len() && (a + b)[i] == x;
+        assert(i >= a.len());
+        assert(b[i - a.len()] is Complete);
+    }
+}
+
 /// The breach: 2^31 packets of the 1-RTT space went since the largest one acknowledged, and a datagram goes.
 pub proof fn lemma_untold_sent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<quic::datagram::SpecOutPacket>, gens: Seq<nat>)
     requires

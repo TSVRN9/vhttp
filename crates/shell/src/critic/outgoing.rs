@@ -125,6 +125,12 @@ pub proof fn lemma_retires_its_own_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
 {
     assert(is_seq(frames_in(h, a), a, 0, ps[j].dcid));
+    assert forall|s: u64| !#[trigger] held_id(h, a, ps[j], s) by {
+        if held_id(h, a, ps[j], s) {
+            assert(s != 0);
+            assert(is_seq(frames_in(h, a), a, s, ps[j].dcid));
+        }
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4

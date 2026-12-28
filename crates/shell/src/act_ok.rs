@@ -412,7 +412,7 @@ proof fn lemma_numbers_arm(h: Seq<Ev>, l: Life, n: int, j: int)
 #[verifier::opaque]
 spec fn packet_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int) -> bool {
     let p = ps[j];
-    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
+    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !space_done(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
     &&& sealed(a, p.kind, gens[j]) < conf_limit()
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
@@ -559,7 +559,7 @@ spec fn packet_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr
     let (p, g) = (ps[j], frames_in(h, a));
     &&& protect_ok(p)
     &&& pn_len_ok(p.pn, top_named(g, p.kind), p.pn_len as nat)
-    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
+    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !space_done(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
     &&& sealed(a, p.kind, gens[j]) < conf_limit()
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
@@ -610,7 +610,7 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
     ensures
         ({
             let (p, g) = (ps[j], frames_in(h, a));
-            &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
+            &&& retires_other(h, a, p) || exists|s: u64| #[trigger] held_id(h, a, p, s)
             &&& cid_for(h, a, p.dcid, to) || theirs(g, a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (#[trigger] p.frames[i]) is ConnectionClose
         }),
 {
@@ -624,13 +624,7 @@ proof fn lemma_id_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
         }
     } else {
         let s = choose|s: u64| #[trigger] held_id(h, a, p, s);
-        assert(is_seq(g, a, s, p.dcid));
-        if !retires_other(h, a, p) {
-            let i = choose|i: int| 0 <= i < p.frames.len() && ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) && is_seq(g, a, q, p.dcid));
-            let q = p.frames[i]->RetireConnectionId_0;
-            assert(q != s);
-            assert(is_seq(g, a, q, p.dcid));
-        }
+        assert(held_id(h, a, p, s));
     }
 }
 

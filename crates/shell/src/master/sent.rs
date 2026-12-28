@@ -352,6 +352,12 @@ pub open spec fn twice_given(h: Seq<Ev>, a: Seq<Act>, c: Seq<u8>) -> bool {
     exists|x: u64, y: u64| x != y && #[trigger] is_seq(frames_in(h, a), a, x, c) && #[trigger] is_seq(frames_in(h, a), a, y, c)
 }
 
+/// The client gave the ID of packet `p` as its number `s`, not retired by the acts `a`, nor by `p`.
+pub open spec fn held_id(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket, s: u64) -> bool {
+    &&& is_seq(frames_in(h, a), a, s, p.dcid) && !we_retired(h, a, s)
+    &&& forall|x: int| 0 <= x < p.frames.len() ==> #[trigger] p.frames[x] != SpecFrame::RetireConnectionId(s)
+}
+
 /// No frame of `p` retires the ID it goes under.
 pub open spec fn retires_other(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
     forall|i: int| 0 <= i < p.frames.len() ==> ((#[trigger] p.frames[i]) matches SpecFrame::RetireConnectionId(q) ==> !is_seq(
@@ -375,7 +381,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# acknowledged packet number and the packet number being sent.
     &&& pn_len_ok(p.pn, top_named(frames_in(h, a), p.kind), p.pn_len as nat)
     // the keys are ones the client has, or gets from the handshake bytes sent before
-    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !discarded(h, cfg, l, a, p.kind)
+    // (nor ones of a space that the handshake's end took for good, whatever TLS refused since)
+    &&& keys_of(h, cfg, l, a, p.kind, gens[j]) is Some && !space_done(h, cfg, l, a, p.kind)
     &&& gen_ok(h, cfg, l, a, p, gens[j])
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
     //# If the total number of encrypted packets with the same key
@@ -393,8 +400,8 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
     //# NOT refer to the Destination Connection ID field of the packet in
     //# which the frame is contained.
-    // an ID that the client gave under two numbers may go by the other one
-    &&& retires_other(h, a, p) || twice_given(h, a, p.dcid)
+    // an ID that the client gave under two numbers may go by the other one, if that is not retired, be it by this packet
+    &&& retires_other(h, a, p) || exists|s: u64| #[trigger] held_id(h, a, p, s)
     // a close may still go out with an ID the client took back, but to no other address than any packet might (§9.5)
     &&& cid_for(h, a, p.dcid, to) || theirs(frames_in(h, a), a, p.dcid) && id_goes(h, a, p.dcid, to) && forall|i: int| 0 <= i < p.frames.len() ==> (
     #[trigger] p.frames[i]) is ConnectionClose

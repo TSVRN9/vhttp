@@ -383,10 +383,12 @@ proof fn lemma_keyed(r: Run, n: nat, q: SpecOutPacket)
         numbered(n, q),
     ensures
         keys_of(hist(r), r.cfg, life(r), upto(r, n), q.kind, gen_out(r, n)) is Some,
-        !discarded(hist(r), r.cfg, life(r), upto(r, n), q.kind),
+        !space_done(hist(r), r.cfg, life(r), upto(r, n), q.kind),
 {
     lemma_keys(r, n);
     lemma_discarded(r, n);
+    lemma_tls(r, n);
+    crate::critic::spent::lemma_over_is(hist(r), r.cfg, life(r), upto(r, n));
 }
 
 proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)

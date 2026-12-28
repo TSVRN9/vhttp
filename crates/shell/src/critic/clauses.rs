@@ -453,6 +453,30 @@ pub proof fn lemma_discarded_keys_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 {
 }
 
+/// Nor with the Handshake keys once the handshake was complete, though TLS refused a message since (RFC 9001 §4.9.2). It passed
+/// while the clause read TLS's state as it is now (`discarded`), which a refusal takes back.
+pub proof fn lemma_keys_back_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        tls_over(h, cfg, l, a),
+        !(ps[j].kind is OneRtt),
+    ensures
+        !packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+/// The close for that message goes in a 1-RTT packet (RFC 9000 §10.2.3), and is owed there.
+pub proof fn lemma_failed_after_silent_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        must_close(h, cfg, l, a),
+        !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a),
+        tls_over(h, cfg, l, a) && !close_in(a, PacketKind::OneRtt) && keys_of(h, cfg, l, a, PacketKind::OneRtt, 0) is Some,
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    crate::critic::debt::lemma_close_debt(h, cfg, l, a, until, PacketKind::OneRtt);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Close(PacketKind::OneRtt));
+}
+
 /// Our key phase runs ahead: two updates with no acknowledgement between (RFC 9001 §6.1), or one before the handshake is complete.
 pub proof fn lemma_keys_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires

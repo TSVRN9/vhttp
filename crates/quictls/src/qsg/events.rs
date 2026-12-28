@@ -1076,6 +1076,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_told_next(v0, self.view(), dv, i);
                 lemma_batch_out_other(c, c0, s.h3s.conn, dv, i);
             } else {
+                // what gives the parameters does not complete the handshake: that needs them known
+                assert forall|j: int| answers(v0.log).len() - dv.len() + i <= j < answers(v0.log).len() implies !(#[trigger] answers(v0.log)[j] is Complete) by {
+                    let m = answers(v0.log).len() - dv.len();
+                    assert(answers(v0.log)[m + (j - m)] == dv[j - m]);
+                }
                 lemma_told_stop(self.view(), answers(v0.log).len() - dv.len() + i);
             }
             if !ok {
@@ -1350,6 +1355,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         if !self.key_changes(ev, now, r, Tracked(b)) {
             proof {
+                assert(self.view().h3s.conn.v_live(PacketKind::OneRtt) || forall|j: int| answers(s0.log).len() - dv.len() <= j < answers(s0.log).len()
+                    ==> !(#[trigger] answers(s0.log)[j] is Complete)) by {
+                    if !v_spec_key_events(dv).1 {
+                        assert forall|j: int| answers(s0.log).len() - dv.len() <= j < answers(s0.log).len() implies !(#[trigger] answers(s0.log)[j] is Complete) by {
+                            assert(answers(s0.log)[answers(s0.log).len() - dv.len() + (j - (answers(s0.log).len() - dv.len()))] == dv[j - (answers(s0.log).len() - dv.len())]);
+                        }
+                    }
+                }
                 lemma_told_stop(self.view(), answers(s0.log).len() - dv.len());
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
                 lemma_only_refl(s0.log);
