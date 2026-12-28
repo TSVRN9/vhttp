@@ -13,6 +13,8 @@ use crate::woven::*;
 use quic::api::recovery::{est_dur, pc_declared, pc_rtt, rec_inv};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecovery};
 #[cfg(verus_keep_ghost)]
+use quic::api::recovery::rtt_init;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_rtt::lemma_declared_same;
@@ -248,6 +250,30 @@ proof fn lemma_pump_rtt(s: LdState, mad: u64, now: u64, t: LdState, z: PathId)
             lemma_declared_same(x.records, z, done.cc[z], t.v.cc[z], pc_rtt(done.rtt[z], x.floor), pc_rtt(t.v.rtt[z], x.floor), est_dur(x.est, z, mad));
         }
     }
+}
+
+/// The path whose estimator a step starts, starts again or gives a sample.
+pub open spec fn moved_path(act: LdAct) -> Option<PathId> {
+    match act {
+        LdAct::Path { q } => Some(q),
+        LdAct::Reset { q } => Some(q),
+        LdAct::Sample { r, .. } => Some(r.path),
+        _ => None,
+    }
+}
+
+/// The other steps make no act and move no estimator but their own path's: every other path's round trip stays, and a path that joins
+/// or starts again has the initial one (RFC 9000 §9.4). What is left of the round trip is a `Sample` of the path itself.
+pub proof fn lemma_paths_move(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, z: PathId)
+    requires
+        ld_step(s, act, t),
+        moved_path(act) is Some,
+    ensures
+        step_acts(s, act, t, m) == Seq::<Act>::empty(),
+        moved_path(act) != Some(z) ==> t.v.rtt.contains_key(z) == s.v.rtt.contains_key(z) && t.v.cc.contains_key(z) == s.v.cc.contains_key(z)
+            && (s.v.rtt.contains_key(z) ==> t.v.rtt[z] == s.v.rtt[z]),
+        !(act is Sample) && moved_path(act) == Some(z) ==> t.v.cc.contains_key(z) && t.v.rtt.contains_key(z) && t.v.rtt[z] == rtt_init(),
+{
 }
 
 } // verus!

@@ -102,3 +102,8 @@ estimate, the reason); no longer that the packet was sent, counts and was not de
 path of the table as the acts have it, persistent congestion included (`lemma_paths_calm`, over a stretch of a run
 `lemma_paths_calm_range`). It is the multi-path form of the round-trip part of `home::lemma_calm_step`, for the units that hear no
 datagram. It has no caller yet; its premise `batch_known` is what `recs::tied` says of records, not yet carried to the lost backlog.
+
+`paths_calm::lemma_paths_move`: a `Path`, `Reset` or `Sample` step makes no act and moves only its own path's estimator, and one that joins
+or starts again has `rtt_init`. With `lemma_paths_calm` this is every step's effect on a path's round trip but a `Sample` of that path
+itself, which needs the rulings (the induction over an ACK frame's steps, not started).
+
