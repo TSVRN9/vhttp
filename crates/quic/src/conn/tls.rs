@@ -819,7 +819,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@, true); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
         r_rk
     }
 

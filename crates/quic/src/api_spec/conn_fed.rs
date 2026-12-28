@@ -15,6 +15,9 @@ use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, pa
 use super::path_run::{lemma_asked, run_may, val_may, val_run};
 use super::pipe_step::pipe_mid;
 use super::p4d_pipe::pipe_receive_rx;
+use super::p4d::SpecKeyPhase;
+use super::passes::*;
+use super::conn_step::conn_step_pass;
 use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
 use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
@@ -326,9 +329,21 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
     ensures
         conn_fed(a, b, Some(path), len as nat),
 {
+    lemma_fed_pass(a, b, path, len, packets, error, now, rand, true);
+}
+
+/// One pass over a datagram: a further one counts its bytes only on a path it adds.
+pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, first: bool)
+    requires
+        a.rs is Some,
+        conn_step_pass(a, b, path, len, packets, error, now, rand, first),
+    ensures
+        conn_fed(a, b, Some(path), if first || !a.paths.paths.ever(path) { len as nat } else { 0 }),
+{
     let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] b.v_dgram_in(a, packets, took, error)
         && (b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, packets, took)) && crate::rfc_conn::conn_took_logged(a, b, path, len, now, packets, error, took);
-    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
+    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand, first);
     assert(super::echoes::echoes_fed(a, b)) by {
         reveal(crate::rfc_conn::conn_took_logged);
         super::echoes::lemma_echoes_took(a, b, path, len, now, packets, error, took);
@@ -339,23 +354,23 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
     assert(!(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids()) by {
         reveal(crate::conn::conn_frames_judged);
     }
-    let w = b.v_rx_paths(a, len as nat, rand);
+    let w = crate::conn::paths_in(b.v_rx_paths(a, len as nat, rand), first);
     let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
     assert((b.rs is Some) == (a.rs is Some)) by {
         reveal(crate::conn::conn_rec_kept);
     }
     let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), len: len as nat, rand };
-    lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx);
+    lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx, first);
 }
 
 /// ... from what the connection says of its paths and its log.
 proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
-    hs: PathId, cx: crate::conn::RxCx)
+    hs: PathId, cx: crate::conn::RxCx, first: bool)
     requires
         (b.rs is Some) == (a.rs is Some),
         crate::rfc_conn::conn_took_logged(a, b, cx.path, len, now, cx.packets, error, took),
-        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         cx.len == len as nat,
         super::conn_paths::conn_paths_within(a, b, cx.path),
         super::conn_paths::conn_paths_fresh(a, b),
@@ -363,7 +378,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
     ensures
-        conn_fed(a, b, Some(cx.path), len as nat),
+        conn_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { len as nat } else { 0 }),
 {
     let (p, q) = (a.paths.paths, b.paths.paths);
     let (la, lb) = (a.rx_log, b.rx_log);
@@ -383,7 +398,10 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
             let z = k - la.len();
             assert(s[z] == lb[k] && lb[k].path == cx.path);
             assert(hs_on(s[z], i) || (e matches AmpEv::Answered(x) && answers(s[z], x@)));
+            assert(backed(s, i, e));
         }
+        assert(!of_send(e));
+        assert(backed(lb.skip(la.len() as int), i, e));
     }
     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
         reveal(paths_heard);
@@ -399,21 +417,62 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     reveal(conn_fed);
 }
 
-/// The whole of a received datagram's work (`pipeline::receive`).
-pub proof fn lemma_fed_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+/// What the datagram's passes so far were fed, and one more.
+proof fn lemma_fed_more(a: SpecConn, x: SpecConn, y: SpecConn, path: PathId, len: nat)
+    requires
+        conn_fed(a, x, Some(path), len),
+        conn_fed(x, y, Some(path), if x.paths.paths.ever(path) { 0 } else { len }),
+    ensures
+        conn_fed(a, y, Some(path), len),
+{
+    let m = if x.paths.paths.ever(path) { 0 } else { len };
+    lemma_fed_trans(a, x, y, Some(path), len, m);
+    reveal(conn_fed);
+    assert forall|i: PathId| recv_sum(#[trigger] tr(y.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if Some(path) == Some(i) { len } else { 0 } by {
+        assert(recv_sum(tr(y.paths.paths, i)) <= recv_sum(tr(x.paths.paths, i)) + if Some(path) == Some(i) { m } else { 0 });
+        assert(recv_sum(tr(x.paths.paths, i)) <= recv_sum(tr(a.paths.paths, i)) + if Some(path) == Some(i) { len } else { 0 });
+        if i == path && !x.paths.paths.ever(path) {
+            assert(tr(x.paths.paths, i).len() == 0);
+        }
+    }
+}
+
+/// The passes over the packets behind the first in error.
+pub proof fn lemma_fed_passes(a: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
     requires
         a.rs is Some,
-        d.len() <= usize::MAX,
-        pipe_receive_rx(a, rx, d, path, now, rand, c),
+        w.d.len() <= usize::MAX,
+        passes(w, m, off, kp, f, n, kp1, f1),
+        conn_fed(a, m, Some(w.path), w.d.len()),
     ensures
-        conn_fed(a, c, Some(path), d.len()),
+        conn_fed(a, n, Some(w.path), w.d.len()),
 {
-    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
-    lemma_fed_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let inv = |x: SpecConn| conn_fed(a, x, Some(w.path), w.d.len());
+    assert forall|x: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, y: SpecConn| inv(x) && #[trigger] pass_at(w, x, z, k, g, y) implies inv(y) by {
+        lemma_fed_some(a, x, Some(w.path), w.d.len());
+        let r = open_next_kp(w, z, k, g);
+        lemma_fed_pass(x, y, w.path, w.d.len() as usize, r.0, r.1, w.now, w.rand, false);
+        lemma_fed_more(a, x, y, w.path, w.d.len());
+    }
+    lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
+}
+
+/// The whole of a received datagram's work (`pipeline::receive`).
+pub proof fn lemma_fed_pipe(w: PassCx, a: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        a.rs is Some,
+        w.d.len() <= usize::MAX,
+        pipe_receive_rx(w, a, rx, kp, f, c, kp1, f1),
+    ensures
+        conn_fed(a, c, Some(w.path), w.d.len()),
+{
+    let (m, b) = choose|m: SpecConn, b: SpecConn| #[trigger] pipe_mid(w, a, rx, kp, f, m, b, c, kp1, f1);
+    lemma_fed_datagram(a, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand);
+    lemma_fed_passes(a, w, m, rx.end, kp, f, b, kp1, f1);
     if rx.reset_tail is Some {
         reveal(crate::conn::conn_rec_kept);
-        lemma_fed_kept(b, c, Some(path), 0);
-        lemma_fed_trans(a, b, c, Some(path), d.len(), 0);
+        lemma_fed_kept(b, c, Some(w.path), 0);
+        lemma_fed_trans(a, b, c, Some(w.path), w.d.len(), 0);
     }
 }
 

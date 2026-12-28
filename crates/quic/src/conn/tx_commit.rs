@@ -1096,6 +1096,19 @@ impl Connection {
         crate::api_spec::p6::resp_slack(self.out_log@, self.paths.path(q), q)
     }
 
+    /// While the connection is open, a path it has is in slack: its bytes were counted by this datagram, and nothing sent since.
+    pub(super) open(super) spec fn fit(&self, q: PathId) -> bool {
+        self.phase_spec() is Open && self.paths.has(q) ==> self.slack(q)
+    }
+
+    /// Between two passes over a datagram that came on `q` at `now` (`conn_step::mid_dgram`).
+    pub open(super) spec fn mid(&self, q: PathId, now: u64) -> bool {
+        &&& self.phase_spec() is Open
+        &&& self.chal_used <= 2
+        &&& now <= self.now
+        &&& self.paths.has(q) ==> self.slack(q)
+    }
+
     /// The slack stays while nothing is sent.
     pub(super) proof fn lemma_slack_kept(&self, o: Connection, q: PathId)
         requires

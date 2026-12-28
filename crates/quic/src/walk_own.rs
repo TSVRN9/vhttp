@@ -81,10 +81,10 @@ pub(crate) fn to_first(d: &[u8], off: usize, c: &[u8]) -> (r: bool)
     eq_bytes(x, c)
 }
 
-/// One step of the walk over `d` (`walk_own`): what the packet at `off` came to (`res`) goes to the packets, or is the last error so far, unless it is to
-/// another connection ID than the first packet.
-pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, packets: &mut CapVec<PlainPacket>,
-    error: &mut Option<(u64, PlainPacket)>)
+/// One step of the walk over `d` (`walk_own`): what the packet at `off` came to (`res`) goes to the packets, or is the error that ends the walk, unless
+/// it is to another connection ID than the first packet.
+pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, packets: &mut CapVec<PlainPacket>)
+    -> (error: Option<(u64, PlainPacket)>)
     requires
         old(packets).wf(),
         old(packets)@.len() < old(packets).cap(),
@@ -93,7 +93,6 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
         res matches Ok((Some(p), _)) ==> plain_wf(p@),
         res matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         forall|i: int| 0 <= i < old(packets)@.len() ==> plain_wf(#[trigger] old(packets)@[i]@),
-        *old(error) matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
     ensures
         final(packets).wf() && final(packets).cap() == old(packets).cap(),
         ({
@@ -102,17 +101,17 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
                 Some(q) => plains_view(old(packets)@).push(q),
                 None => plains_view(old(packets)@),
             }
-            &&& error_view(*final(error)) == last_error(error_view(*old(error)), e)
+            &&& error_view(error) == e
         }),
         forall|i: int| 0 <= i < final(packets)@.len() ==> plain_wf(#[trigger] final(packets)@[i]@),
-        *final(error) matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        error is Some ==> final(packets)@ == old(packets)@,
+        error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         final(packets)@ == old(packets)@ || (res matches Ok((Some(p), _)) && final(packets)@ == old(packets)@.push(p)),
 {
     match res {
         Err(e) => {
             if to_first(d, off, e.1.dcid.as_slice()) {
-                // Judged once the packets behind it are.
-                *error = Some(e);
+                return Some(e);
             }
         },
         Ok((Some(q), _)) => {
@@ -124,6 +123,7 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
         },
         Ok((None, _)) => {},
     }
+    None
 }
 
 } // verus!

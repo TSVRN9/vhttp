@@ -177,6 +177,17 @@ pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -
     &&& crate::conn::chals_all(old.paths.paths, new.paths.paths, 0, new.paths.chal_used as int)
 }
 
+/// So in one pass over a datagram: the first takes the slices from the start, a further one those behind the last pass's
+/// (`api_spec::passes`; one `rand` for the whole datagram).
+pub open spec fn conn_chals_in(old: SpecConn, new: SpecConn, rand: Seq<u8>, first: bool) -> bool {
+    if first {
+        conn_chals_drawn(old, new, rand)
+    } else {
+        &&& new.paths.chal_used <= 4
+        &&& chals_from(old.paths.paths, new.paths.paths, rand, old.paths.chal_used as int, new.paths.chal_used as int)
+    }
+}
+
 /// A step starts no challenge.
 pub open spec fn conn_chals_kept(old: SpecConn, new: SpecConn) -> bool {
     chals_same(old.paths.paths, new.paths.paths)

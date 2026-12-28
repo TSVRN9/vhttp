@@ -25,7 +25,7 @@ fn ack(pn: u64) -> Frame {
 fn accepted() -> Connection {
     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c
 }
 
@@ -69,7 +69,7 @@ fn no_pto_beside_another_spaces_loss_time() {
         write(&mut c, PacketKind::Initial, 50);
         assert_eq!(drain(&mut c, 195 * MS), [(PacketKind::Initial, pn, true)]);
     }
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(2)])], None, 295 * MS, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     // Initial 0, sent 295 ms ago, is lost already and goes out again.
     pump(&mut c);
@@ -133,7 +133,7 @@ fn no_pto_without_room_for_a_probe() {
     assert!(quiet >= 10_000 * MS, "a PTO at {quiet} with no room for a probe");
     c.on_timeout_b(2_000 * MS, &rnd(3), Tracked::assume_new());
     assert_eq!(drain(&mut c, 2_000 * MS), []);
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![Frame::Ping])], None, 2_100 * MS, &rnd(2), true, Tracked::assume_new());
     let pto = c.next_timeout().unwrap();
     assert!((998 * MS..=1000 * MS).contains(&pto), "{pto}");
     c.on_timeout_b(2_100 * MS, &rnd(3), Tracked::assume_new());

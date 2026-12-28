@@ -1465,7 +1465,7 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
     ensures
         this.v_rx_paths(old, len, rand) == ({
-            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
+            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
         }),
 {
 }

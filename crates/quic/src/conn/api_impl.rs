@@ -9,6 +9,8 @@ use super::api_lemmas::*;
 use super::asks::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::v_crypto_room;
 use crate::api::conn::*;
 use crate::api::cost::*;
 use crate::api_spec::conn_view::*;
@@ -60,6 +62,116 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
     }
 }
 
+impl Connection {
+    /// `mid` is `mid_dgram` of the view.
+    proof fn lemma_mid_view(&self, path: PathId, now: u64)
+        ensures
+            mid_dgram(self.view_spec(), path, now) == self.mid(path, now),
+    {
+        lemma_bridge_phase_spec();
+    }
+
+    /// The streams' share of a datagram's memory cap.
+    pub(crate) proof fn lemma_due_cap(c: Connection)
+        requires
+            Connection::wf(&c),
+        ensures
+            sized() ==> c.open_ask() + crate::ask::m_cid() + crate::ask::m_new_path() <= m_c_datagram(0),
+    {
+        c.lemma_conn_open_debt();
+        if sized() {
+            lemma_sized();
+            assert((max_entries() + 1) * crate::streams::entry_node() <= (max_entries() + 1) * 640) by (nonlinear_arith)
+                requires
+                    crate::streams::entry_node() <= 640,
+            ;
+        }
+    }
+
+    /// `on_datagram`, the first pass over its datagram, and `on_more`, a further one.
+    #[verifier::spinoff_prover]
+    fn pass(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        first: bool,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            ConnApi::wf(old(self)),
+            !first ==> mid_dgram(ConnApi::view(old(self)), path, now),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            v_crypto_room(ConnApi::view(old(self)), crate::crypto_count::plains_crypto(plains_view(packets@))),
+        ensures
+            sized() ==> final(b).asked() + final(self).open_ask() <= old(b).asked() + old(self).open_ask() + m_c_load() * plains_load(plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
+            ConnApi::wf(final(self)),
+            conn_step_pass(ConnApi::view(old(self)), ConnApi::view(final(self)), path, datagram_len, plains_view(packets@), error_view(error), now, rand@, first),
+            crate::conn::conn_close_refused(ConnApi::view(old(self)), ConnApi::view(final(self)), plains_view(packets@), crate::conn::error_code(error)),
+            has_short(plains_view(packets@)) || !(ConnApi::view(final(self)).v_phase_spec() is Open) || mid_dgram(ConnApi::view(final(self)), path, now),
+            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+    {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); self.lemma_mid_view(path, now); }
+        let ghost o = *self;
+        let ghost pk = packets;
+        let ghost er = error;
+        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
+        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
+        self.on_datagram_b(path, datagram_len, packets, error, now, rand, first, Tracked(b));
+        proof {
+            lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
+            lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
+            self.lemma_rx_ok();
+            lemma_bridge_now_spec();
+            lemma_bridge_phase_spec();
+            assert(has_short(plains_view(pk@)) || !(self.phase_spec() is Open) || self.mid(path, now));
+            self.lemma_mid_view(path, now);
+            reveal(crate::rfc_conn::conn_frames_lawful);
+            reveal(crate::rfc_conn::conn_closed_why);
+            if o.view_spec().v_phase_spec() is Open {
+                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+                if self.view_spec().v_phase_spec() is Closing {
+                    crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+                }
+            } else {
+                reveal(crate::rfc_conn::conn_rx_logged);
+                reveal(crate::rfc_conn::ids_logged);
+                lemma_lawful_same(o.view_spec(), self.view_spec());
+                assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
+                crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
+                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec()) by { reveal(crate::conn::conn_frames_judged); }
+                crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
+            }
+            crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+            assert(self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_close_spec() is None) by {
+                reveal(crate::conn::parts::wf_parts);
+                self.lc.lemma_open_no_close();
+                lemma_bridge_phase_spec();
+                lemma_bridge_close_spec();
+            }
+            lemma_step_pass(o, *self, path, datagram_len, pk, er, now, rand, first, Ghost(0));
+            let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
+            let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
+            self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_dgram_took(o.view_spec(), path, ps, took))
+                && crate::rfc_conn::conn_took_logged(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_bridge_dgram_in();
+            lemma_told_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_conn_ld_ok(o);
+            lemma_conn_ld_ok(*self);
+            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+            lemma_numbered_kept(o.view_spec(), self.view_spec());
+            assert(!(o.view_spec().v_phase_spec() is Open) ==> self.view_spec().rx_log == o.view_spec().rx_log) by { reveal(crate::rfc_conn::conn_rx_logged); }
+            lemma_hs_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+        }
+    }
+}
+
 impl ConnApi for Connection {
     open spec fn capped() -> bool {
         sized()
@@ -79,6 +191,10 @@ impl ConnApi for Connection {
 
     closed spec fn mem_len(&self) -> nat {
         Connection::mem_len(self)
+    }
+
+    closed spec fn mem_due(&self) -> nat {
+        self.open_ask()
     }
 
     proof fn lemma_wf(&self) {
@@ -126,56 +242,21 @@ impl ConnApi for Connection {
         rand: &[u8; RAND_LEN],
         Tracked(b): Tracked<&mut Budget>,
     ) {
-        proof { lemma_conn_cost_values(); lemma_api_costs(); }
-        let ghost o = *self;
-        let ghost pk = packets;
-        let ghost er = error;
-        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
-        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
-        self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
-        proof {
-            lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
-            lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
-            self.lemma_rx_ok();
-            lemma_bridge_now_spec();
-            reveal(crate::rfc_conn::conn_frames_lawful);
-            reveal(crate::rfc_conn::conn_closed_why);
-            if o.view_spec().v_phase_spec() is Open {
-                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-                if self.view_spec().v_phase_spec() is Closing {
-                    crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-                }
-            } else {
-                reveal(crate::rfc_conn::conn_rx_logged);
-                reveal(crate::rfc_conn::ids_logged);
-                lemma_lawful_same(o.view_spec(), self.view_spec());
-                assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
-                crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
-                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec()) by { reveal(crate::conn::conn_frames_judged); }
-                crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
-            }
-            crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
-            assert(self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_close_spec() is None) by {
-                reveal(crate::conn::parts::wf_parts);
-                self.lc.lemma_open_no_close();
-                lemma_bridge_phase_spec();
-                lemma_bridge_close_spec();
-            }
-            lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
-            let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
-            let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
-            self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_dgram_took(o.view_spec(), path, ps, took))
-                && crate::rfc_conn::conn_took_logged(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_bridge_dgram_in();
-            lemma_told_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_conn_ld_ok(o);
-            lemma_conn_ld_ok(*self);
-            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-            lemma_numbered_kept(o.view_spec(), self.view_spec());
-            assert(!(o.view_spec().v_phase_spec() is Open) ==> self.view_spec().rx_log == o.view_spec().rx_log) by { reveal(crate::rfc_conn::conn_rx_logged); }
-            lemma_hs_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
-        }
+        proof { Connection::lemma_due_cap(*self); }
+        self.pass(path, datagram_len, packets, error, now, rand, true, Tracked(b));
+    }
+
+    fn on_more(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        self.pass(path, datagram_len, packets, error, now, rand, false, Tracked(b));
     }
 
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {

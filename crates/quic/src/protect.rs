@@ -624,20 +624,22 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 // Receive side: specs
 // =============================================================================
 
-/// The packets of one received datagram, in order: those that decrypted and parsed, the first
-/// connection error (which stops the datagram), and the last 16 bytes when the first packet
-/// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
+/// One walk over a received datagram: the packets that decrypted and parsed, in order, up to the first in error; that error; where the
+/// walk ended (`end`: behind the packet in error, else the datagram's end); and the last 16 bytes when the first packet did not decrypt
+/// (a stateless reset candidate, RFC 9000 §10.3.1).
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
     pub reset_tail: Option<[u8; 16]>,
+    pub end: usize,
 }
 
 pub struct SpecRx {
     pub packets: Seq<SpecPlain>,
     pub error: Option<(u64, SpecPlain)>,
     pub reset_tail: Option<Seq<u8>>,
+    pub end: nat,
 }
 
 pub open spec fn plains_view(ps: Seq<PlainPacket>) -> Seq<SpecPlain> {
@@ -662,6 +664,7 @@ impl View for Rx {
                 Some(t) => Some(t@),
                 None => None,
             },
+            end: self.end as nat,
         }
     }
 }
@@ -865,15 +868,6 @@ pub open spec fn front_len(b: Seq<u8>) -> nat {
     }
 }
 
-/// `r`, the error of what lies behind, or `e` if nothing there is in error.
-pub open spec fn last_error(e: Option<(u64, SpecPlain)>, r: Option<(u64, SpecPlain)>) -> Option<(u64, SpecPlain)> {
-    if r is Some {
-        r
-    } else {
-        e
-    }
-}
-
 /// What removing the protection of the packet at the front of `b` came to (`r`): the packet, if it is to be processed, the bytes it took, and the
 /// connection error it is, if it is one.
 pub open spec fn walk_step(b: Seq<u8>, r: Result<(Option<SpecPlain>, nat), (u64, SpecPlain)>) -> (Option<SpecPlain>, nat, Option<(u64, SpecPlain)>) {
@@ -888,23 +882,26 @@ pub open spec fn walk_step(b: Seq<u8>, r: Result<(Option<SpecPlain>, nat), (u64,
 //# individually process each QUIC packet and separately acknowledge
 //# them, as if they were received as the payload of different UDP
 //# datagrams.
-/// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, and the last error. One in error does not end the walk: it may yet prove a
-/// duplicate or late, which is nobody's error, and those behind it were received all the same.
+/// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, up to the first in error; that error; and where the walk ended. One in
+/// error may yet prove a duplicate or late, which is nobody's error: the connection judges it before what is behind it is opened, and then a
+/// further walk goes on from there (`api_spec::passes`).
 pub open spec fn open_from(
     d: Seq<u8>,
     off: nat,
     keys: Seq<Option<SpecKeyPair>>,
     largest: Seq<Option<u64>>,
-) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>)
+) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, nat)
     decreases d.len() - off,
 {
     if off >= d.len() {
-        (Seq::empty(), None)
+        (Seq::empty(), None, d.len())
     } else {
         let b = d.skip(off as int);
         let (p, n, e) = walk_own(d, walk_step(b, rfc_unprotect(b, keys, largest)));
         if n == 0 || off + n > d.len() {
-            (Seq::empty(), e)
+            (Seq::empty(), e, d.len())
+        } else if e is Some {
+            (Seq::empty(), e, off + n)
         } else {
             let r = open_from(d, off + n, keys, largest);
             (
@@ -912,13 +909,14 @@ pub open spec fn open_from(
                     Some(q) => seq![q] + r.0,
                     None => r.0,
                 },
-                last_error(e, r.1),
+                r.1,
+                r.2,
             )
         }
     }
 }
 
-/// A received datagram: its packets in order, and the last one in error. A datagram longer than
+/// A received datagram: its packets in order, up to the first in error, and that one. A datagram longer than
 /// any UDP payload is not opened.
 pub open spec fn rfc_open_datagram(
     d: Seq<u8>,
@@ -926,7 +924,7 @@ pub open spec fn rfc_open_datagram(
     largest: Seq<Option<u64>>,
 ) -> SpecRx {
     if d.len() > MAX_UDP_PAYLOAD {
-        SpecRx { packets: Seq::empty(), error: None, reset_tail: None }
+        SpecRx { packets: Seq::empty(), error: None, reset_tail: None, end: d.len() }
     } else {
         let r = open_from(d, 0, keys, largest);
         SpecRx {
@@ -938,6 +936,7 @@ pub open spec fn rfc_open_datagram(
             } else {
                 None
             },
+            end: r.2,
         }
     }
 }
@@ -1959,7 +1958,7 @@ proof fn lemma_step_acc(acc: Seq<SpecPlain>, got: Seq<SpecPlain>, p: Option<Spec
 }
 
 /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
-/// consumes, keeping the packets in order and the last error, but none to another connection ID than the first.
+/// consumes, up to the first in error, keeping the packets in order, but none to another connection ID than the first.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
 #[verifier::spinoff_prover]
 pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rw: (Rx, Ghost<nat>))
@@ -1984,7 +1983,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
     let ghost kd = keys.deep_view();
     let ghost lv = largest@;
     if d.len() > MAX_UDP_PAYLOAD {
-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
+        let r = Rx { packets: Vec::new(), error: None, reset_tail: None, end: d.len() };
         assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
         return (r, Ghost(0));
     }
@@ -2000,7 +1999,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
     assert(plains_view(packets@) + open_from(d@, 0, kd, lv).0 =~= open_from(d@, 0, kd, lv).0);
-    while off < d.len()
+    while off < d.len() && error.is_none()
         invariant
             bud.n() == old(bud).n(),
             sized() ==> bud.asked() <= old(bud).asked() + 112 * (d.len() / 21 + 1) + 240 * off,
@@ -2011,10 +2010,15 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
             kd == keys.deep_view(),
             lv == largest@,
             d@.skip(0) == d@,
-            open_from(d@, 0, kd, lv) == (
-                plains_view(packets@) + open_from(d@, off as nat, kd, lv).0,
-                last_error(error_view(error), open_from(d@, off as nat, kd, lv).1),
-            ),
+            ({
+                let r = open_from(d@, off as nat, kd, lv);
+                open_from(d@, 0, kd, lv) == if error is Some {
+                    (plains_view(packets@), error_view(error), off as nat)
+                } else {
+                    (plains_view(packets@) + r.0, r.1, r.2)
+                }
+            }),
+            error is Some ==> off > 0,
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             off == 0 ==> !first_dropped && packets@.len() == 0,
             0 < off < d.len() ==> goes_on(d@),
@@ -2031,7 +2035,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         let ghost acc = plains_view(packets@);
         let ghost before = off;
         let ghost prev = packets@;
-        let ghost err0 = error_view(error);
         let (res, Ghost(wp), Ghost(wd), len) = unprotect(b, keys, largest, Tracked(bud));
         let ghost view = unprotect_view(res);
         proof {
@@ -2041,7 +2044,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         if off == 0 && matches!(res, Ok((None, _))) {
             first_dropped = true;
         }
-        keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
+        error = keep_own(d, off, Ghost(b@), res, &mut packets);
         proof {
             lemma_open_ct_per_byte(len as nat);
             work = work + wp + wd;
@@ -2052,13 +2055,18 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         off = off + len;
         proof {
             let r = open_from(d@, off as nat, kd, lv);
-            assert(error_view(error) == last_error(err0, walk_own(d@, walk_step(b@, view)).2));
-            lemma_step_acc(acc, plains_view(packets@), walk_own(d@, walk_step(b@, view)).0, r.0, open_from(d@, before as nat, kd, lv).0);
+            assert(error_view(error) == walk_own(d@, walk_step(b@, view)).2);
+            let r0 = open_from(d@, before as nat, kd, lv).0;
+            if error is Some {
+                assert(acc + r0 =~= plains_view(packets@));
+            } else {
+                assert(plains_view(packets@) + r.0 =~= acc + r0);
+            }
         }
     }
     let reset_tail = reset_candidate(d, first_dropped);
     let packets = packets.into_vec();
-    let r = Rx { packets, error, reset_tail };
+    let r = Rx { packets, error, reset_tail, end: off };
     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
     (r, Ghost(work))
 }
@@ -2156,7 +2164,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
 #[cfg(feature = "test-support")]
 impl core::fmt::Debug for Rx {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error)
+        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error).field("end", &self.end)
             .field("reset_tail", &self.reset_tail.is_some().then_some("redacted")).finish()
     }
 }

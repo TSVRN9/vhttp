@@ -822,6 +822,15 @@ impl Connection {
         Connection::n9_from(Connection { chal_used: 0, ..o }, c, rand)
     }
 
+    /// `n9_from` over one pass of a datagram: the first starts the count afresh.
+    pub(super) open(super) spec fn n9_in(o: Connection, c: Connection, rand: Seq<u8>, first: bool) -> bool {
+        if first {
+            Connection::n9_op(o, c, rand)
+        } else {
+            Connection::n9_from(o, c, rand)
+        }
+    }
+
     /// Nothing drawn.
     pub(super) proof fn lemma_n9_kept_from(o: Connection, c: Connection, rand: Seq<u8>)
         requires
@@ -893,12 +902,12 @@ impl Connection {
         }
     }
 
-    /// `lemma_issued_by_fields` for a call that starts its count of challenge slices afresh.
-    pub(super) proof fn lemma_op_fields(c0: Connection, c1: Connection, rand: Seq<u8>)
+    /// `lemma_issued_by_fields` for one pass over a datagram.
+    pub(super) proof fn lemma_op_fields(c0: Connection, c1: Connection, rand: Seq<u8>, first: bool)
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_op(c0, c1, rand),
+            Connection::n9_in(c0, c1, rand, first),
             c1.out_log() == c0.out_log(),
             c1.written_same(c0),
             c1.local_tp == c0.local_tp,
@@ -907,7 +916,7 @@ impl Connection {
             peer_tp_stands(c0.view_spec(), c1.view_spec()),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
-            conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
+            crate::api_spec::conn_paths::conn_chals_in(c0.view_spec(), c1.view_spec(), rand, first),
             conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
     {
         c0.lemma_cids_inv();
@@ -915,8 +924,9 @@ impl Connection {
         super::bridge::lemma_bridge_out_log();
         Connection::lemma_crypto_step(c0, c1);
         reveal(parts::wf_parts);
-        if chals_same(c0.paths, c1.paths) && c1.chal_used == 0 {
-            lemma_chals_kept(c0.paths, c1.paths, rand, 0);
+        let u = if first { 0 } else { c0.chal_used };
+        if chals_same(c0.paths, c1.paths) && c1.chal_used == u {
+            lemma_chals_kept(c0.paths, c1.paths, rand, u as int);
         }
     }
 

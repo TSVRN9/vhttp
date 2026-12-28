@@ -15,7 +15,10 @@ use super::conn_vocab::*;
 use super::h3s_compose::*;
 use super::h3s_view::SpecH3Server;
 use super::p4d::*;
+use super::passes::*;
 use super::pipe_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::conn::conn_inv;
 use crate::aead::{SpecKeyPair, SpecKeys, MAX_UDP_PAYLOAD};
 use crate::cid::LOCAL_CID_LEN;
 use crate::codes::*;
@@ -256,8 +259,8 @@ pub open spec fn rfc_unprotect_kp(
 //# integrity limit for the selected AEAD, the endpoint MUST immediately
 //# close the connection with a connection error of type
 //# AEAD_LIMIT_REACHED and not process any more packets.
-/// `open_from` with the key phase: the packets of `d` from `off`, the last error, and the key phase and count after
-/// the walk. Past the integrity limit the walk stops: no packet after the one that passed it is opened.
+/// `open_from` with the key phase: the packets of `d` from `off` up to the first in error, that error, the key phase and count after
+/// the walk, and where it ended. Past the integrity limit the walk stops: no packet after the one that passed it is opened.
 pub open spec fn open_from_kp(
     d: Seq<u8>,
     off: nat,
@@ -268,17 +271,19 @@ pub open spec fn open_from_kp(
     nn: SpecKeyPair,
     now: u64,
     pto: u64,
-) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat)
+) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat, nat)
     decreases d.len() - off,
 {
     if off >= d.len() || rx_over(kp, f) {
-        (Seq::empty(), None, kp, f)
+        (Seq::empty(), None, kp, f, d.len())
     } else {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
         let (p, n, e) = walk_own(d, walk_step(b, u.0));
         if n == 0 || off + n > d.len() {
-            (Seq::empty(), e, u.1, u.2)
+            (Seq::empty(), e, u.1, u.2, d.len())
+        } else if e is Some {
+            (Seq::empty(), e, u.1, u.2, off + n)
         } else {
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             (
@@ -286,9 +291,10 @@ pub open spec fn open_from_kp(
                     Some(q) => seq![q] + r.0,
                     None => r.0,
                 },
-                last_error(e, r.1),
+                r.1,
                 r.2,
                 r.3,
+                r.4,
             )
         }
     }
@@ -308,7 +314,7 @@ pub open spec fn rfc_open_datagram_kp(
     pto: u64,
 ) -> (SpecRx, Option<SpecKeyPhase>, nat) {
     if d.len() > MAX_UDP_PAYLOAD {
-        (SpecRx { packets: Seq::empty(), error: None, reset_tail: None }, kp, f)
+        (SpecRx { packets: Seq::empty(), error: None, reset_tail: None, end: d.len() }, kp, f)
     } else {
         let r = open_from_kp(d, 0, keys, kp, f, largest, nn, now, pto);
         (
@@ -329,6 +335,7 @@ pub open spec fn rfc_open_datagram_kp(
                 } else {
                     None
                 },
+                end: r.4,
             },
             r.2,
             r.3,
@@ -350,25 +357,26 @@ pub open spec fn rx_of_kp(
     rfc_open_datagram_kp(d, rx_keys(keys, opens_1rtt(c)), kp, f, largest3(c), nn, now, c.v_pto_spec())
 }
 
-/// The accepting datagram's authentication failures (Initial keys only, nothing received before; RFC 9001 §6.6
-/// counts them: they are the connection's).
+/// The accepting datagram's authentication failures (Initial keys only, nothing received before) in its first pass, up to the first packet in error;
+/// `accept_mid` counts on from there.
 #[verifier::opaque]
 pub open spec fn accept_failed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>) -> nat {
     rfc_open_datagram_kp(d, rx_keys(keys, false), None, 0, seq![None, None, None], keys[0]->Some_0, 0, 0).2
 }
 
-/// `pipe_receive_step` on an opened datagram `rx` (its body with `rx_of` factored out; fill P4D-PIPE proves
-/// `pipe_receive_step(c0, keys, ..) <==> pipe_receive_rx(c0, rx_of(c0, keys, d), ..)`).
+/// The datagram `w.d`, opened up to its first packet in error as `rx`, received by the connection `c0` (`pipe_mid`), which is then `c2`; the key phase and the
+/// failures went from `kp` and `f`, after that walk, to `kp1` and `f1`.
 pub open spec fn pipe_receive_rx(
+    w: PassCx,
     c0: SpecConn,
     rx: SpecRx,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
     c2: SpecConn,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 ) -> bool {
-    d.len() <= usize::MAX && exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2)
+    w.d.len() <= usize::MAX && exists|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1)
 }
 
 /// `refeed_step` with the key phase: the 1-RTT packet opened under it (the key phase steps on every 1-RTT packet
@@ -423,10 +431,8 @@ pub open spec fn h3s_step_receive_kp(
     f1: nat,
 ) -> bool {
     let o = rx_of_kp(old.conn, keys, kp, f, nn, d, now);
-    &&& pipe_receive_rx(old.conn, o.0, d, path, now, rand, new.conn)
+    &&& pipe_receive_rx(pass_cx(old.conn, keys, nn, d, path, now, rand), old.conn, o.0, o.1, o.2, new.conn, kp1, f1)
     &&& h3s_conn_only(old, new)
-    &&& kp1 == o.1
-    &&& f1 == o.2
 }
 
 /// `h3s_step_refeed` with the key phase (`H3sKpApi::refeed_kp`).
@@ -744,7 +750,7 @@ proof fn lemma_unprotect_at_kp_bounds(
 
 /// A packet `rfc_unprotect_kp` opens carries at most the bytes it consumes, as CRYPTO data and as load
 /// (`crypto_count.rs`'s `lemma_unprotect_crypto`/`_load` with the key phase).
-proof fn lemma_unprotect_kp_bounds(
+pub(super) proof fn lemma_unprotect_kp_bounds(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
     kp: Option<SpecKeyPhase>,
@@ -757,6 +763,7 @@ proof fn lemma_unprotect_kp_bounds(
     ensures
         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).0 matches Ok((Some(p), n)) ==> frames_crypto(p.frames)
             <= n && plain_load(p) <= n,
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
     lemma_header_bounds(b);
     if b.len() <= MAX_UDP_PAYLOAD {
@@ -805,8 +812,8 @@ proof fn lemma_unprotect_kp_bounds(
     }
 }
 
-/// The packets `open_from_kp` opens from `off` on carry at most the bytes from `off` on, as CRYPTO data and as load.
-proof fn lemma_open_from_kp_bounds(
+/// The packets `open_from_kp` opens from `off` on carry at most the bytes it walked, as CRYPTO data and as load.
+pub(crate) proof fn lemma_open_from_kp_bounds(
     d: Seq<u8>,
     off: nat,
     keys: Seq<Option<SpecKeyPair>>,
@@ -818,15 +825,12 @@ proof fn lemma_open_from_kp_bounds(
     pto: u64,
 )
     ensures
-        plains_crypto(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
-            d.len() - off
-        } else {
-            0
-        }),
-        plains_load(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
-            d.len() - off
-        } else {
-            0
+        ({
+            let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
+            &&& off < d.len() ==> off < r.4 <= d.len() && plains_crypto(r.0) <= r.4 - off && plains_load(r.0) <= r.4 - off
+            &&& off >= d.len() ==> plains_crypto(r.0) == 0 && plains_load(r.0) == 0 && r.4 == d.len()
+            &&& off < d.len() ==> r.3 <= f + (r.4 - off)
+            &&& off >= d.len() ==> r.3 == f
         }),
     decreases d.len() - off,
 {
@@ -835,6 +839,7 @@ proof fn lemma_open_from_kp_bounds(
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
         let (p, n, _) = walk_own(d, walk_step(b, u.0));
+        lemma_unprotect_kp_bounds(b, keys, kp, f, largest, nn, now, pto);
         if !(n == 0 || off + n > d.len()) {
             lemma_open_from_kp_bounds(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
@@ -892,7 +897,7 @@ pub proof fn lemma_open_datagram_kp_load(
 
 /// With no key phase, `rfc_unprotect_kp` is `rfc_unprotect`, adds at most one failure, and reads none of the key
 /// phase's inputs (`nn`, `now`, `pto`).
-proof fn lemma_unprotect_kp_none(
+pub(super) proof fn lemma_unprotect_kp_none(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
     f: nat,
@@ -943,6 +948,7 @@ pub(super) proof fn lemma_open_from_kp_none(
         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).0 == open_from(d, off, keys, largest).0,
         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).1 == open_from(d, off, keys, largest).1,
         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).2 is None,
+        open_from_kp(d, off, keys, None, f, largest, nn, now, pto).4 == open_from(d, off, keys, largest).2,
     decreases d.len() - off,
 {
     if off < d.len() {
@@ -1077,19 +1083,24 @@ pub proof fn lemma_rx_kp_none(
     );
 }
 
-/// `pipe_receive_step` is `pipe_receive_rx` on the datagram `rx_of` opens.
-pub proof fn lemma_pipe_rx(
-    c0: SpecConn,
-    keys: Seq<Option<SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-    c2: SpecConn,
-)
+/// `pipe_receive_step` from the passes run with no key phase, whatever `nn` and `pto` they were given (`w2`).
+pub proof fn lemma_pipe_none(w2: PassCx, c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        pipe_receive_rx(w2, c0, rx_of(c0, keys, w2.d), None, 0, c2, kp1, f1),
+        w2.keys == rx_keys(keys, opens_1rtt(c0)),
+        w2.largest == largest3(c0),
     ensures
-        pipe_receive_step(c0, keys, d, path, now, rand, c2) <==> pipe_receive_rx(c0, rx_of(c0, keys, d), d, path, now, rand, c2),
+        pipe_receive_step(c0, keys, w2.d, w2.path, w2.now, w2.rand, c2),
 {
+    hide(passes);
+    hide(rfc_open_datagram);
+    hide(conn_inv);
+    let w = pass_cx(c0, keys, w2.nn, w2.d, w2.path, w2.now, w2.rand);
+    let rx = rx_of(c0, keys, w2.d);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w2, c0, rx, None, 0, m, c1, c2, kp1, f1);
+    lemma_passes_none(w2, w, m, rx.end, 0, c1, kp1, f1);
+    assert(pipe_mid(w, c0, rx, None, 0, m, c1, c2, kp1, f1));
+    assert(pipe_receive_rx(w, c0, rx, None, 0, c2, kp1, f1));
     reveal(pipe_receive_step);
 }
 

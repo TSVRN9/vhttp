@@ -29,7 +29,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, has_short, v_rec_backlog};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -348,6 +348,9 @@ pub trait ConnApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
+    /// The bytes the streams that a datagram may still open can ask for: once for all its passes.
+    spec fn mem_due(&self) -> nat;
+
     /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for. The clauses
     /// below hold under it, so they say nothing of an implementation where it is false.
     spec fn capped() -> bool;
@@ -433,7 +436,7 @@ pub trait ConnApi: Sized {
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
         ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
+            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
             final(self).wf(),
             conn_step_on_datagram(
                 old(self).view(),
@@ -447,6 +450,42 @@ pub trait ConnApi: Sized {
             ),
             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
+            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
+            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
+            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+    ;
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+    //# The receiver of coalesced QUIC packets MUST
+    //# individually process each QUIC packet and separately acknowledge
+    //# them, as if they were received as the payload of different UDP
+    //# datagrams.
+    /// `on_datagram` for packets of the same datagram behind one in error that did not end the connection (`api_spec::passes`): the
+    /// datagram is not counted again, its time and random input are those of its first pass.
+    fn on_more(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            mid_dgram(old(self).view(), path, now),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
+            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + old(self).mem_due() + m_c_load() * plains_load(plains_view(packets@))
+                + crate::ask::m_cid() + crate::ask::m_new_path(),
+            final(self).wf(),
+            conn_step_pass(old(self).view(), final(self).view(), path, datagram_len, plains_view(packets@), error_view(error), now, rand@, false),
+            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
+            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
     ;
 

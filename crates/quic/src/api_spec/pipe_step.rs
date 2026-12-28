@@ -9,7 +9,13 @@ use super::conn_step::*;
 use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
+use super::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use super::p4d_pipe::{accept_failed, pipe_receive_rx};
+use super::passes::*;
 use crate::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+#[cfg(verus_keep_ghost)]
+use crate::api::conn::conn_inv;
 use crate::cid::LOCAL_CID_LEN;
 use crate::datagram::{PathId, SpecPlain};
 use crate::codes::{MAX_CID_LEN, MIN_INITIAL_DATAGRAM};
@@ -24,6 +30,8 @@ use crate::pipeline::rx_keys;
 use crate::protect::SpecRx;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::protect::rfc_open_datagram;
+#[cfg(verus_keep_ghost)]
+use super::p4d_pipe::rfc_unprotect_kp;
 use crate::tp::TransportParams;
 
 verus! {
@@ -67,26 +75,39 @@ pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>) 
     rfc_open_datagram(d, rx_keys(keys, opens_1rtt(c)), largest3(c))
 }
 
-/// `pipeline::receive`'s middle state `c1`: after `on_datagram`, before the reset tail.
+/// What the passes over the datagram `d` that found the connection as `c0` read (`super::passes`): the keys `rx_of` opens with, the packet
+/// numbers and the probe timeout as they were then. `nn` is read only with a key phase.
+pub open spec fn pass_cx(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> PassCx {
+    PassCx { d, path, keys: rx_keys(keys, opens_1rtt(c0)), largest: largest3(c0), nn, now, pto: c0.v_pto_spec(), rand }
+}
+
+/// `pipeline::receive`'s middle states: `m` after `on_datagram`'s pass over the packets of the datagram up to the first in error, `c1` after the passes over
+/// those behind it, before the reset tail. `kp` and `f` are the key phase and the failures after the first walk, `kp1` and `f1` after the last pass.
 pub open spec fn pipe_mid(
+    w: PassCx,
     c0: SpecConn,
     rx: SpecRx,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    m: SpecConn,
     c1: SpecConn,
     c2: SpecConn,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
 ) -> bool {
-    &&& conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    &&& conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand)
+    &&& conn_inv(m)
+    &&& passes(w, m, rx.end, kp, f, c1, kp1, f1)
+    &&& conn_inv(c1)
     &&& match rx.reset_tail {
-        Some(t) => conn_step_on_reset_candidate(c1, c2, t, now),
+        Some(t) => conn_step_on_reset_candidate(c1, c2, t, w.now),
         None => c2 == c1,
     }
 }
 
 /// `pipeline::receive(c, d, path, now, rand, keys)`: every packet of the opened datagram to `on_datagram` (counted
-/// on its path even with none, RFC 9000 §8.1), then a reset tail to `on_reset_candidate` (§10.3.1).
+/// on its path even with none, RFC 9000 §8.1), those behind one in error by a pass each (§12.2), then a reset tail to
+/// `on_reset_candidate` (§10.3.1). No datagram has as many packets as the integrity limit has failures, so they count from 0 here.
 #[verifier::opaque]
 pub open spec fn pipe_receive_step(
     c0: SpecConn,
@@ -97,7 +118,7 @@ pub open spec fn pipe_receive_step(
     rand: Seq<u8>,
     c2: SpecConn,
 ) -> bool {
-    d.len() <= usize::MAX && exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx_of(c0, keys, d), d, path, now, rand, c1, c2)
+    exists|nn: SpecKeyPair, kp1: Option<SpecKeyPhase>, f1: nat| #[trigger] pipe_receive_rx(pass_cx(c0, keys, nn, d, path, now, rand), c0, rx_of(c0, keys, d), None, 0, c2, kp1, f1)
 }
 
 pub open spec fn header_dcid(h: SpecHeader) -> Seq<u8> {
@@ -146,7 +167,8 @@ pub open spec fn refeed_step(
 
 /// `pipeline::accept_datagram(d, path, now, rand, local_tp, keys)`: a client Initial whose first packet (or error
 /// header) carries the first header's DCID, accepted by `Connection::accept`, then the whole datagram to
-/// `on_datagram`. `c0` is the accepted connection before its first datagram.
+/// `on_datagram`, and the packets behind one in error by a pass each. `c0` is the accepted connection before its first datagram, `f` the number of
+/// packets that failed authentication (RFC 9001 §6.6 counts them: they are the connection's).
 pub open spec fn accept_mid(
     d: Seq<u8>,
     path: PathId,
@@ -156,6 +178,7 @@ pub open spec fn accept_mid(
     keys: Seq<Option<SpecKeyPair>>,
     c0: SpecConn,
     c: SpecConn,
+    f: nat,
 ) -> bool {
     let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
     let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
@@ -165,7 +188,71 @@ pub open spec fn accept_mid(
     // N9 (SCT-R10): the accepted connection's CID state (`ConnApi::accept`).
     &&& crate::conn::conn_accept_cids(p, rand, c0)
     &&& c0.v_phase_spec() is Open
-    &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    // `nn` is read only with a key phase, and there is none here (`lemma_passes_none`).
+    &&& exists|m: SpecConn, k: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+        && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f)
+    &&& conn_inv(c)
+}
+
+/// `pass_cx` of the accepting datagram: the Initial keys only, nothing received before; no key phase, so its inputs are not read.
+pub open spec fn accept_cx(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair) -> PassCx {
+    PassCx { d, path, keys: rx_keys(keys, false), largest: seq![None, None, None], nn, now, pto: 0, rand }
+}
+
+/// The connection `c` that `accept_datagram` returned, and the packets that failed authentication by then.
+#[verifier::opaque]
+pub open spec fn accept_counted(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    local_tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>,
+    c: SpecConn,
+    f: nat,
+) -> bool {
+    exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c, f)
+}
+
+/// The first walk counts a failure for no more than each byte it walked, and each pass behind it likewise.
+proof fn lemma_accept_passes_le(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, m: SpecConn, c: SpecConn, k: Option<SpecKeyPhase>, f: nat)
+    requires
+        passes(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]).end, None, accept_failed(d, keys), c, k, f),
+        keys.len() == 3,
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        f <= d.len(),
+{
+    hide(rfc_unprotect_kp);
+    reveal(accept_failed);
+    let nn0 = keys[0]->Some_0;
+    let gk = rx_keys(keys, false);
+    let none = seq![None, None, None];
+    crate::api_spec::passes::lemma_first_none(d, gk, none);
+    crate::api_spec::p4d_pipe::lemma_open_from_kp_bounds(d, 0, gk, None, 0, none, nn0, 0, 0);
+    crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d, gk, 0, none, nn0, 0, 0);
+    crate::api_spec::passes::lemma_passes_failed(accept_cx(d, path, now, rand, keys, nn), m, rfc_open_datagram(d, gk, none).end, None, accept_failed(d, keys), c, k, f);
+}
+
+/// A datagram counts no more failures than it has bytes.
+pub proof fn lemma_accept_counted_le(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>, c: SpecConn, f: nat)
+    requires
+        accept_counted(d, path, now, rand, tp, keys, c, f),
+        keys.len() == 3,
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        f <= d.len(),
+{
+    hide(passes);
+    hide(conn_step_accept);
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram);
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c, f);
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+    let (m, k, nn) = choose|m: SpecConn, k: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+        && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
+    lemma_accept_passes_le(d, path, now, rand, keys, nn, m, c, k, f);
 }
 
 /// The packet a connection was accepted for passes its gate: the connection takes it, or closes for it.
@@ -271,7 +358,7 @@ pub proof fn lemma_accept_first(d: Seq<u8>, tp: TransportParams, keys: Seq<Optio
     reveal(allowed_accept_err);
 }
 
-/// What `accept_datagram` returned: no connection, for one of `allowed_accept_err`'s reasons, or one reached by `accept_mid`.
+/// What `accept_datagram` returned: no connection, for one of `allowed_accept_err`'s reasons, or one reached by `accept_mid` (`accept_counted`).
 #[verifier::opaque]
 pub open spec fn accept_datagram_step(
     d: Seq<u8>,
@@ -283,7 +370,7 @@ pub open spec fn accept_datagram_step(
     r: Option<SpecConn>,
 ) -> bool {
     match r {
-        Some(c) => exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c),
+        Some(c) => exists|f: nat| #[trigger] accept_counted(d, path, now, rand, local_tp, keys, c, f),
         None => allowed_accept_err(d, local_tp, keys),
     }
 }
@@ -318,7 +405,9 @@ pub proof fn lemma_accept_opened(
     hide(crate::conn::conn_accept_cids);
     assert(rx_keys(keys, false) =~= keys);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c);
+    let f = choose|f: nat| #[trigger] accept_counted(d, path, now, rand, tp, keys, c, f);
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c, f);
 }
 
 } // verus!

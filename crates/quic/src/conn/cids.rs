@@ -1051,6 +1051,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).chal_used == old(self).chal_used,
             Connection::probes_kept(*old(self), *final(self)),

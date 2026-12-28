@@ -12,7 +12,9 @@ use byteq::capvec::CapVec;
 use crate::aead::*;
 use crate::api::p4d::*;
 use crate::api_spec::p4d::*;
+use crate::api_spec::opened::*;
 use crate::api_spec::p4d_pipe::*;
+use crate::api_spec::passes::*;
 use crate::cid::LOCAL_CID_LEN;
 use crate::codes::*;
 use crate::conn::*;
@@ -207,7 +209,7 @@ fn unprotect_at_kp(
         ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@) && pkt.len() >= 21,
         old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
         old(b).n() - final(b).n() <= c_open_pkt(pkt.len() as nat),
 {
@@ -313,7 +315,7 @@ fn unprotect_kp(
         b.len() > 0 ==> 0 < rl.1 <= b.len(),
         rl.1 < b.len() ==> *final(kp) == *old(kp),
         rl.0 matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
-        rl.0 matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        rl.0 matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@) && rl.1 >= 21,
         old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
         rl.0 matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -423,7 +425,7 @@ impl KpWalk {
         rfc_open_datagram_kp(self.d, self.keys, self.kp, self.f, self.largest, self.nn, self.now, self.pto)
     }
 
-    spec fn from(self, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat) {
+    spec fn from(self, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat, nat) {
         open_from_kp(self.d, off, self.keys, kp, f, self.largest, self.nn, self.now, self.pto)
     }
 
@@ -441,12 +443,17 @@ impl KpWalk {
         }
     }
 
-    /// The walk is at `off` with the packets `ps`, the error `e` so far, the key phase `kp` and the count `f`: what is left of it is the walk from there.
+    /// The walk is at `off` with the packets `ps`, the key phase `kp` and the count `f`: what is left of it is the walk from there, or nothing if `e` ended it.
     #[verifier::opaque]
     spec fn at(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool) -> bool {
         let r = self.from(off, kp, f);
         &&& self.d.len() <= MAX_UDP_PAYLOAD
-        &&& self.from(0, self.kp, self.f) == (ps + r.0, last_error(e, r.1), r.2, r.3)
+        &&& self.from(0, self.kp, self.f) == if e is Some {
+            (ps, e, kp, f, off)
+        } else {
+            (ps + r.0, r.1, r.2, r.3, r.4)
+        }
+        &&& e is Some ==> off > 0
         &&& off == 0 ==> !dropped && kp == self.kp && f == self.f
         &&& off > 0 ==> !rx_over(self.kp, self.f) && dropped == (self.one(0, self.kp, self.f).0 matches Ok((None, _)))
     }
@@ -463,9 +470,9 @@ impl KpWalk {
         assert(Seq::<SpecPlain>::empty() + r.0 =~= r.0);
     }
 
-    proof fn lemma_step(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
+    proof fn lemma_step(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
         requires
-            self.at(ps, e, off, kp, f, dropped),
+            self.at(ps, None, off, kp, f, dropped),
             off < self.d.len(),
             !rx_over(kp, f),
         ensures
@@ -477,7 +484,7 @@ impl KpWalk {
                         Some(q) => ps.push(q),
                         None => ps,
                     },
-                    last_error(e, x),
+                    x,
                     off + n,
                     u.1,
                     u.2,
@@ -503,9 +510,9 @@ impl KpWalk {
     proof fn lemma_end(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
         requires
             self.at(ps, e, off, kp, f, dropped),
-            off >= self.d.len() || rx_over(kp, f),
+            off >= self.d.len() || rx_over(kp, f) || e is Some,
         ensures
-            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped) }, kp, f),
+            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped), end: if e is Some { off } else { self.d.len() } }, kp, f),
     {
         hide(rfc_unprotect_kp);
         reveal(KpWalk::at);
@@ -546,7 +553,10 @@ pub fn open_datagram_kp_b(
         old(bud).n() >= x_open_work(d@.len()),
     ensures
         sized() ==> final(bud).asked() <= old(bud).asked() + m_open(d@.len()),
+        // What is left is for the further passes over the datagram (`open_next_b`).
+        sized() && d@.len() <= MAX_UDP_PAYLOAD ==> final(bud).asked() <= old(bud).asked() + 112 * (d@.len() / 21 + 1) + 240 * r.end,
         opt_kp_wf(*final(kp)),
+        r.end < d.len() ==> *final(kp) == *old(kp),
         (r@, opt_kp_view(*final(kp)), *final(f) as nat) == rfc_open_datagram_kp(
             d@,
             keys.deep_view(),
@@ -563,6 +573,8 @@ pub fn open_datagram_kp_b(
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
+        // The walk costs by what it went over, so a pass behind it has the rest.
+        old(bud).n() - final(bud).n() <= c_open_byte() * r.end + 1,
 {
     hide(rfc_unprotect_kp);
     let ghost kd = keys.deep_view();
@@ -572,7 +584,7 @@ pub fn open_datagram_kp_b(
     let ghost n0 = bud.n();
     let ghost w = KpWalk { d: d@, keys: kd, kp: kv0, f: f0, largest: lv, nn: nn@, now, pto };
     if d.len() > MAX_UDP_PAYLOAD {
-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
+        let r = Rx { packets: Vec::new(), error: None, reset_tail: None, end: d.len() };
         assert(r@.packets =~= Seq::<SpecPlain>::empty());
         return r;
     }
@@ -590,7 +602,7 @@ pub fn open_datagram_kp_b(
         w.lemma_start();
         assert(plains_view(packets@) =~= Seq::<SpecPlain>::empty());
     }
-    while off < d.len() && !over(*f, kpf)
+    while off < d.len() && error.is_none() && !over(*f, kpf)
         invariant
             sized() ==> bud.asked() <= old(bud).asked() + 112 * (d.len() / 21 + 1) + 240 * off,
             off <= d.len() <= MAX_UDP_PAYLOAD,
@@ -626,7 +638,7 @@ pub fn open_datagram_kp_b(
     {
         proof {
             lemma_rx_over_sat(kv0, *f as nat, kpf);
-            w.lemma_step(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
+            w.lemma_step(plains_view(packets@), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
         }
         let rest = slice_subrange(d, off, d.len());
         assert(rest@ =~= d@.skip(off as int));
@@ -653,20 +665,144 @@ pub fn open_datagram_kp_b(
         if off == 0 && matches!(res, Ok((None, _))) {
             first_dropped = true;
         }
-        keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error);
+        error = keep_own(d, off, Ghost(rest@), res, &mut packets);
         assert(len < rest@.len() ==> *kp == kpe);
         assert(off + len < d.len() ==> *kp == k0);
         off = off + len;
     }
     let reset_tail = reset_tail_of(d, first_dropped);
     let packets = packets.into_vec();
-    let r = Rx { packets, error, reset_tail };
+    let end = if error.is_some() { off } else { d.len() };
+    let r = Rx { packets, error, reset_tail, end };
     proof {
         lemma_rx_over_sat(kv0, *f as nat, kpf);
         w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
         assert(r@ == w.result().0);
     }
     r
+}
+
+/// What the passes over a datagram read (`api_spec::passes::PassCx`).
+pub struct RxArgs<'a> {
+    pub d: &'a [u8],
+    pub path: PathId,
+    pub keys: [Option<&'a KeyPair>; 3],
+    pub largest: [Option<u64>; 3],
+    pub nn: &'a KeyPair,
+    pub now: u64,
+    pub pto: u64,
+    pub rand: &'a [u8; RAND_LEN],
+}
+
+impl<'a> RxArgs<'a> {
+    pub open spec fn cx(&self) -> PassCx {
+        PassCx {
+            d: self.d@,
+            path: self.path,
+            keys: self.keys.deep_view(),
+            largest: self.largest@,
+            nn: self.nn@,
+            now: self.now,
+            pto: self.pto,
+            rand: self.rand@,
+        }
+    }
+}
+
+/// `rx_over`: the integrity limit is passed (RFC 9001 §6.6).
+pub(crate) fn past_limit(kp: &Option<KeyPhase>, f: u64) -> (r: bool)
+    requires
+        opt_kp_wf(*kp),
+    ensures
+        r == rx_over(opt_kp_view(*kp), f as nat),
+{
+    let kpf = kp_failed(kp);
+    proof {
+        lemma_rx_over_sat(opt_kp_view(*kp), f as nat, kpf);
+    }
+    over(f, kpf)
+}
+
+/// The packet at `off` of the datagram, for a further pass (`open_next_kp`): it, or its error, and where the next begins.
+#[verifier::spinoff_prover]
+pub fn open_next_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<PlainPacket>, Option<(u64, PlainPacket)>, usize))
+    requires
+        packet_at(w.d@, off as nat),
+        w.d@.len() <= MAX_UDP_PAYLOAD,
+        opt_kp_wf(*old(kp)),
+        opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@),
+        !rx_over(opt_kp_view(*old(kp)), *old(f) as nat),
+        old(bud).n() >= x_open_work((w.d@.len() - off) as nat),
+    ensures
+        opt_kp_wf(*final(kp)),
+        off < r.2 <= w.d@.len(),
+        r.2 < w.d@.len() ==> *final(kp) == *old(kp),
+        (plains_view(r.0@), error_view(r.1), opt_kp_view(*final(kp)), *final(f) as nat, r.2 as nat) == open_next_kp(w.cx(), off as nat, opt_kp_view(*old(kp)), *old(f) as nat),
+        forall|i: int| 0 <= i < r.0@.len() ==> plain_wf(#[trigger] r.0@[i]@),
+        r.1 matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.0@.len() > 0 || r.1 is Some ==> r.2 - off >= 21,
+        sized() ==> final(bud).asked() <= old(bud).asked() + 240 * (r.2 - off) + if r.0@.len() > 0 { 112nat } else { 0nat },
+        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 1,
+{
+    hide(rfc_unprotect_kp);
+    let ghost (kv, f0) = (opt_kp_view(*kp), *f as nat);
+    let rest = slice_subrange(w.d, off, w.d.len());
+    proof {
+        assert(rest@ =~= w.d@.skip(off as int));
+        lemma_past_first(w.d@, off as nat);
+        lemma_packet_slots(1);
+    }
+    let (res, len) = unprotect_kp(rest, &w.keys, &w.largest, kp, f, w.nn, w.now, w.pto, Tracked(bud));
+    proof {
+        assert(off == 0 ==> rest@ =~= w.d@);
+        lemma_unprotect_kp_id(rest@, w.keys.deep_view(), kv, f0, w.largest@, w.nn@, w.now, w.pto);
+    }
+    let end = off + len;
+    match res {
+        Err(e) => {
+            let none: Vec<PlainPacket> = Vec::new();
+            assert(plains_view(none@) =~= Seq::<SpecPlain>::empty());
+            if to_first(w.d, off, e.1.dcid.as_slice()) {
+                return (none, Some(e), end);
+            }
+            (none, None, end)
+        },
+        Ok((Some(q), _)) => {
+            if to_first(w.d, off, q.dcid.as_slice()) {
+                let mut packets: CapVec<PlainPacket> = CapVec::new(1);
+                proof {
+                    bud.ask(byteq::capvec::slot_bytes::<PlainPacket>());
+                }
+                packets.push(q);
+                let packets = packets.into_vec();
+                assert(plains_view(packets@) =~= seq![q@]);
+                return (packets, None, end);
+            }
+            let none: Vec<PlainPacket> = Vec::new();
+            assert(plains_view(none@) =~= Seq::<SpecPlain>::empty());
+            (none, None, end)
+        },
+        Ok((None, _)) => {
+            let none: Vec<PlainPacket> = Vec::new();
+            assert(plains_view(none@) =~= Seq::<SpecPlain>::empty());
+            (none, None, end)
+        },
+    }
+}
+
+/// Behind the first packet of a datagram there is one only if that one has a Length field.
+proof fn lemma_past_first(d: Seq<u8>, off: nat)
+    requires
+        packet_at(d, off),
+    ensures
+        off > 0 ==> goes_on(d),
+{
+    if off > 0 {
+        assert(nth_off(d, 0) == 0);
+        lemma_next_at(d, 0, off);
+        assert(d.skip(0) =~= d);
+        reveal(goes_on);
+    }
 }
 
 /// `over`'s reading of `rx_over`: the saturated count decides the comparison.

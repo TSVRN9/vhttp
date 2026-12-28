@@ -115,6 +115,7 @@ pub mod idq;
 pub mod smallq;
 pub mod lifecycle;
 pub mod mem;
+pub mod passes;
 pub mod path;
 pub mod payload;
 pub mod pipeline;

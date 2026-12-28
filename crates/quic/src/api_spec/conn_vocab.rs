@@ -1209,7 +1209,7 @@ impl SpecConn {
 
     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
     pub closed spec fn v_rx_paths(&self, old: SpecConn, len: nat, rand: Seq<u8>) -> RxPaths {
-        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand }
+        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)

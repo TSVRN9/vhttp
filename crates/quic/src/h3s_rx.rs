@@ -39,7 +39,18 @@ use crate::conn::RAND_LEN;
 use byteq::budget::{tick, Budget};
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::p4d_pipe::{lemma_pipe_rx, pipe_receive_rx};
+use crate::api_spec::p4d_pipe::*;
+use crate::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::passes::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use crate::api::p4d::*;
+use crate::aead::PacketKeys;
+use crate::key_phase::KeyPhase;
+use crate::passes::*;
+use crate::protect_kp::{open_datagram_kp_b, RxArgs};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::*;
 #[cfg(verus_keep_ghost)]
@@ -176,37 +187,95 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
         old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     let k1 = one_rtt_only(keys);
-    open_gen(conn, d, &k1, Tracked(b))
+    open_gen(conn, d, &k1, Tracked(b)).0
 }
 
-/// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
-fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+/// `open_datagram_b`, asking only for what it walks, so that the further passes over the datagram may ask for the rest.
+#[verifier::spinoff_prover]
+pub(crate) fn open_none(d: &[u8], gk: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+    requires
+        old(b).n() >= x_open_datagram(d@.len()),
+    ensures
+        sized() ==> final(b).asked() + 250 * (d@.len() - rx.end) <= old(b).asked() + m_open(d@.len()),
+        first_ok(d@, rx@),
+        rx@ == rfc_open_datagram(d@, gk.deep_view(), largest@),
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
+        old(b).n() - final(b).n() <= crate::protect::x_open_work(d@.len()),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(first_ok);
+    proof {
+        lemma_first_none(d@, gk.deep_view(), largest@);
+    }
+    if d.len() > crate::aead::MAX_UDP_PAYLOAD {
+        let rx = open_datagram_b(d, gk, largest, Tracked(b));
+        proof {
+            reveal(first_ok);
+        }
+        return rx;
+    }
+    let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+    // Not read: there is no key phase.
+    let nn = KeyPair { rx: z, tx: z };
+    let mut kp: Option<KeyPhase> = None;
+    let mut f: u64 = 0;
+    let rx = open_datagram_kp_b(d, gk, &mut kp, &mut f, largest, &nn, 0, 0, Tracked(b));
+    proof {
+        crate::api_spec::p4d_pipe::lemma_open_datagram_kp_none(d@, gk.deep_view(), 0, largest@, nn@, 0, 0);
+    }
+    rx
+}
+
+/// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `opens_1rtt`; and those keys and the packet
+/// numbers it was opened with.
+#[verifier::spinoff_prover]
+fn open_gen<'a, C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<&'a KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, [Option<&'a KeyPair>; 3], [Option<u64>; 3]))
     requires
         conn.wf(),
         // five conn reads, and the datagram's opening (AEAD-COST)
         old(b).n() >= 5 * x_conn(0) + x_open_datagram(d@.len()),
     ensures
-        sized() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()),
-        rx@ == rx_of(conn.view(), keys.deep_view(), d@),
-        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        // What is left is for the further passes over the datagram.
+        sized() ==> final(b).asked() + 250 * (d@.len() - r.0.end) <= old(b).asked() + m_open(d@.len()),
+        first_ok(d@, r.0@),
+        r.0@ == rx_of(conn.view(), keys.deep_view(), d@),
+        r.1.deep_view() == rx_keys(keys.deep_view(), opens_1rtt(conn.view())),
+        r.2@ == largest3(conn.view()),
+        forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
+        r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= 5 * x_conn(0) + x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
+    hide(first_ok);
+    let largest = largest_gen(conn, Tracked(b));
+    let complete = conn.handshake_complete(Tracked(b));
+    let ph = conn.phase(Tracked(b));
+    let open = matches!(ph, Phase::Open);
+    let gk = gate_keys(keys, complete && open);
+    let rx = open_none(d, &gk, &largest, Tracked(b));
+    (rx, gk, largest)
+}
+
+/// The largest packet number received in each space (apart for the rlimit).
+fn largest_gen<C: ConnApi>(conn: &C, Tracked(b): Tracked<&mut Budget>) -> (r: [Option<u64>; 3])
+    requires
+        conn.wf(),
+        old(b).n() >= 3 * x_conn(0),
+    ensures
+        r@ == largest3(conn.view()),
+        final(b).asked() <= old(b).asked(),
+        old(b).n() - final(b).n() <= 3 * x_conn(0),
+{
     let largest = [
         conn.largest_pn(PacketKind::Initial, Tracked(b)),
         conn.largest_pn(PacketKind::Handshake, Tracked(b)),
         conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
     ];
-    let complete = conn.handshake_complete(Tracked(b));
-    let ph = conn.phase(Tracked(b));
-    let open = matches!(ph, Phase::Open);
-    let gk = gate_keys(keys, complete && open);
-    let rx = open_datagram_b(d, &gk, &largest, Tracked(b));
-    proof {
-        assert(largest@ =~= largest3(conn.view()));
-    }
-    rx
+    assert(largest@ =~= largest3(conn.view()));
+    largest
 }
 
 /// The opened packets fit the connection's CRYPTO room and `on_datagram`'s cost for a `d`-byte datagram.
@@ -228,7 +297,25 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
     ;
 }
 
+/// No key phase is well formed, and views as none. Its own query: in a caller's it costs millions.
+proof fn lemma_no_phase(kp: Option<KeyPhase>)
+    requires
+        kp is None,
+    ensures
+        opt_kp_wf(kp),
+        opt_kp_view(kp) is None,
+{
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub(crate) proof fn lemma_conn_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            self.conn.wf(),
+    {
+    }
+
     /// The packets of a datagram of `len` bytes to the connection.
     #[verifier::spinoff_prover]
     fn rx_packets(
@@ -288,43 +375,109 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
 
-    /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, its reset tail to `on_reset_candidate`.
-    pub(crate) fn receive_rx(
+    /// The opened packets of a datagram to the connection, and those behind one in error by the passes behind (`passes::run_passes`).
+    #[verifier::spinoff_prover]
+    fn rx_passes(
         &mut self,
-        rx: Rx,
-        d: &[u8],
-        path: PathId,
-        now: u64,
-        rand: &[u8; RAND_LEN],
+        w: &RxArgs,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        end: usize,
+        kp: &mut Option<KeyPhase>,
+        f: &mut u64,
+        Ghost(rx): Ghost<SpecRx>,
         Tracked(b): Tracked<&mut Budget>,
-    )
+    ) -> (m: Ghost<SpecConn>)
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < packets.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            rx.packets == plains_view(packets@) && rx.error == error_view(error) && rx.end == end,
+            first_ok(w.d@, rx),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            opt_kp_wf(*old(kp)),
+            end < w.d.len() ==> (opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@)),
+            old(b).n() >= x_conn(plains_load(rx.packets)) + x_passes((w.d@.len() - end) as nat),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx.packets)) + m_passes((w.d@.len() - end) as nat),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            opt_kp_wf(*final(kp)),
+            conn_step_on_datagram(old(self).view().conn, m@, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@),
+            conn_inv(m@),
+            conn_inv(final(self).view().conn),
+            passes(w.cx(), m@, end as nat, opt_kp_view(*old(kp)), *old(f) as nat, final(self).view().conn, opt_kp_view(*final(kp)), *final(f) as nat),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_conn(plains_load(rx.packets)) + x_passes((w.d@.len() - end) as nat),
+    {
+        hide(passes);
+        let ghost c0 = self.conn.view();
+        proof {
+            lemma_first_fits(c0, w.d@, rx);
+        }
+        self.conn.on_datagram(w.path, w.d.len(), packets, error, w.now, w.rand, Tracked(b));
+        let ghost m = self.conn.view();
+        proof {
+            self.conn.lemma_wf();
+            lemma_pass_room(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true, (w.d@.len() - end) as nat);
+        }
+        if end < w.d.len() {
+            run_passes(&mut self.conn, w, end, kp, f, Tracked(b));
+        } else {
+            proof {
+                lemma_passes_over(w.cx(), m, end as nat, opt_kp_view(*kp), *f as nat);
+            }
+        }
+        proof {
+            self.conn.lemma_wf();
+            lemma_pass_moved(c0, m, w.path, w.d@.len() as usize, rx.packets, rx.error, w.now, w.rand@, true);
+            lemma_passes_moved(c0, w.cx(), m, end as nat, opt_kp_view(*old(kp)), *old(f) as nat, self.conn.view(), opt_kp_view(*kp), *f as nat);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c0);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(self.conn.view());
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+        }
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        Ghost(m)
+    }
+
+    /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, the packets behind one in error by a pass each, its reset tail to
+    /// `on_reset_candidate`.
+    pub(crate) fn receive_rx(&mut self, w: &RxArgs, rx: Rx, kp: &mut Option<KeyPhase>, f: &mut u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-            v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            first_ok(w.d@, rx@),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            opt_kp_wf(*old(kp)),
+            rx.end < w.d.len() ==> (opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@)),
+            old(b).n() >= x_received(w.d@.len()),
         ensures
-            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx@.packets)) + m_c_small(),
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(w.d@.len()) + 250 * (w.d@.len() - rx.end) + m_c_small(),
             final(self).wf(),
             old(self).live() ==> final(self).live(),
-            pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
+            opt_kp_wf(*final(kp)),
+            pipe_receive_rx(w.cx(), old(self).view().conn, rx@, opt_kp_view(*old(kp)), *old(f) as nat, final(self).view().conn, opt_kp_view(*final(kp)), *final(f) as nat),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            old(b).n() - final(b).n() <= x_received(w.d@.len()),
     {
+        hide(passes);
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
-        let Rx { packets, error, reset_tail } = rx;
+        let ghost (k0, f0) = (opt_kp_view(*kp), *f as nat);
+        let Rx { packets, error, reset_tail, end } = rx;
         proof {
             assert(plains_view(packets@) == rxv.packets);
+            lemma_received_cost(w.d@.len(), end as nat, plains_load(rxv.packets));
         }
-        self.rx_packets(packets, error, d.len(), path, now, rand, Tracked(b));
+        let m = self.rx_passes(w, packets, error, end, kp, f, Ghost(rxv), Tracked(b));
         let ghost c1 = self.conn.view();
         if let Some(tail) = reset_tail {
-            self.reset_rx(&tail, now, Tracked(b));
+            self.reset_rx(&tail, w.now, Tracked(b));
         }
         proof {
-            assert(pipe_mid(c0, rxv, d@, path, now, rand@, c1, self.conn.view()));
+            assert(pipe_mid(w.cx(), c0, rxv, k0, f0, m@, c1, self.conn.view(), opt_kp_view(*kp), *f as nat));
         }
     }
 
@@ -397,20 +550,68 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_h3s_cost_values();
         }
         let ghost v0 = self.view();
-        let rx = open_gen(&self.conn, d, &lend_keys(keys), Tracked(b));
-        let ghost c0 = self.conn.view();
+        self.receive_none(d, path, now, rand, keys, Tracked(b));
         proof {
-            let ks = rx_keys(keys.deep_view(), opens_1rtt(c0));
-            lemma_open_datagram_load(d@, ks, largest3(c0));
-            lemma_open_datagram_crypto(d@, ks, largest3(c0));
-            reveal(rx_of);
-            lemma_load_le(plains_load(rx@.packets), d@.len());
-            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
-        }
-        self.receive_rx(rx, d, path, now, rand, Tracked(b));
-        proof {
-            lemma_pipe_rx(c0, keys.deep_view(), d@, path, now, rand@, self.conn.view());
             lemma_h3s_composes_receive(v0, keys.deep_view(), d@, path, now, rand@, self.view());
+        }
+    }
+
+    /// `receive_rx` with no key phase: the failures and the phase it ends with. Its own query, without what the caller knows of the opening.
+    #[verifier::spinoff_prover]
+    fn receive_walked_none(&mut self, w: &RxArgs, rx: Rx, Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<Option<SpecKeyPhase>>, Ghost<nat>))
+        requires
+            old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            first_ok(w.d@, rx@),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            old(b).n() >= x_received(w.d@.len()),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(w.d@.len()) + 250 * (w.d@.len() - rx.end) + m_c_small(),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            pipe_receive_rx(w.cx(), old(self).view().conn, rx@, None, 0, final(self).view().conn, r.0@, r.1@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_received(w.d@.len()),
+    {
+        let mut kp: Option<KeyPhase> = None;
+        let mut f: u64 = 0;
+        proof {
+            lemma_no_phase(kp);
+        }
+        self.receive_rx(w, rx, &mut kp, &mut f, Tracked(b));
+        (Ghost(opt_kp_view(kp)), Ghost(f as nat))
+    }
+
+    /// `receive` on the connection: `receive_kp` with no key phase.
+    #[verifier::spinoff_prover]
+    fn receive_none(&mut self, d: &[u8], path: PathId, now: u64, rand: &[u8; RAND_LEN], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
+            old(b).n() >= x_opened_received(d@.len()),
+        ensures
+            sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            pipe_receive_step(old(self).view().conn, keys.deep_view(), d@, path, now, rand@, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_opened_received(d@.len()),
+    {
+        proof {
+            self.lemma_conn_wf();
+            lemma_conn_cost_values();
+            lemma_received_cost(d@.len(), d@.len(), 0);
+        }
+        let ghost c0 = self.conn.view();
+        let (rx, gk, largest) = open_gen(&self.conn, d, &lend_keys(keys), Tracked(b));
+        let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+        // With no key phase neither these nor the probe timeout is read (`lemma_pipe_none`).
+        let nn = KeyPair { rx: z, tx: z };
+        let w = RxArgs { d, path, keys: gk, largest, nn: &nn, now, pto: 0, rand };
+        let (Ghost(kp1), Ghost(f1)) = self.receive_walked_none(&w, rx, Tracked(b));
+        proof {
+            lemma_pipe_none(w.cx(), c0, keys.deep_view(), self.conn.view(), kp1, f1);
         }
     }
 

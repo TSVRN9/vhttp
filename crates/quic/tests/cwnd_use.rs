@@ -24,7 +24,7 @@ fn ack(pn: u64) -> Frame {
 fn accepted() -> Connection {
     let first = || ini(0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     c
 }
 
@@ -70,14 +70,14 @@ fn long_loss(between: bool) -> Connection {
     let mut c = accepted();
     write(&mut c, PacketKind::Initial, 50);
     drain(&mut c, 0);
-    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![ini(1, vec![ack(0)])], None, 100 * MS, &rnd(2), true, Tracked::assume_new());
     pump(&mut c);
     write(&mut c, PacketKind::Handshake, 50);
     assert_eq!(eliciting(&drain(&mut c, 110 * MS)), [PacketKind::Handshake]);
     if between {
         write(&mut c, PacketKind::Initial, 50);
         let i = drain(&mut c, 600 * MS).iter().find(|p| p.0 == PacketKind::Initial).unwrap().1;
-        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(i)])], None, 700 * MS, &rnd(2), Tracked::assume_new());
+        c.on_datagram_b(0, 1200, vec![ini(2, vec![ack(i)])], None, 700 * MS, &rnd(2), true, Tracked::assume_new());
         pump(&mut c);
     }
     let mut last = 0;
@@ -86,7 +86,7 @@ fn long_loss(between: bool) -> Connection {
         last = drain(&mut c, at * MS).last().unwrap().1;
     }
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), ..ini(0, vec![ack(last)]) };
-    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![hs], None, 1300 * MS, &rnd(2), true, Tracked::assume_new());
     assert_eq!(c.phase(), Phase::Open);
     c
 }
@@ -143,7 +143,7 @@ fn only_a_filled_window_grows() {
     let (mut now, mut pn, mut most) = (1300 * MS, 7, n);
     for i in 1..4 {
         now += 100 * MS;
-        c.on_datagram_b(0, 1200, vec![hs(i, pn, pn - 3)], None, now, &rnd(2), Tracked::assume_new());
+        c.on_datagram_b(0, 1200, vec![hs(i, pn, pn - 3)], None, now, &rnd(2), true, Tracked::assume_new());
         assert_eq!(c.phase(), Phase::Open);
         pump(&mut c);
         let (m, last) = fill(&mut c, now);

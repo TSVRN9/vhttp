@@ -29,7 +29,29 @@ use crate::h3s_kp::open_accept;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::accept_failed;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::p4d::SpecKeyPhase;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::passes::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::pipe_step::{accept_counted, accept_cx};
+#[cfg(verus_keep_ghost)]
+use crate::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use crate::api::p4d::opt_kp_view;
+use crate::protect_kp::RxArgs;
+use crate::passes::*;
+use crate::key_phase::KeyPhase;
+#[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
+use crate::pipeline::gate_keys;
+use crate::protect::lend_keys;
+use crate::aead::PacketKeys;
+use crate::datagram::PlainPacket;
+use crate::protect::SpecRx;
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::trans::v_crypto_room;
 use crate::protect::*;
 use crate::header::*;
 #[cfg(verus_keep_ghost)]
@@ -1052,14 +1074,15 @@ pub fn accept_conn<C: ConnApi>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Option<(C, u64)>)
     requires
-        // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
-        old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
+        // the connection's construction, and its first datagram: opening (AEAD-COST) and passes together
+        old(b).n() >= x_conn(d@.len() as nat) + x_received(d@.len()),
     ensures
         sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_open(d@.len()) + d@.len() + m_c_accept(d@.len()) + m_c_datagram(d@.len()),
+        // `n`: the datagram's packets that failed authentication, in all its passes (RFC 9001 §6.6).
         r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
-            && n as nat == accept_failed(d@, keys.deep_view()),
+            && accept_counted(d@, path, now, rand@, *tp, keys.deep_view(), c.view(), n as nat),
         r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
-        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
+        old(b).n() - final(b).n() <= x_conn(d@.len() as nat) + x_received(d@.len()),
 {
     hide(rfc_open_datagram);
     proof {
@@ -1110,7 +1133,7 @@ pub fn accept_conn<C: ConnApi>(
     let ghost c0v = conn0.view();
     let mut conn = conn0;
     let ghost rxv = rx@;
-    let Rx { packets, error, reset_tail } = rx;
+    let Rx { packets, error, reset_tail, end } = rx;
     proof {
         lemma_conn_cost_values();
         assert(plains_view(packets@) == rxv.packets);
@@ -1121,14 +1144,96 @@ pub fn accept_conn<C: ConnApi>(
                 x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@)) + 0x4_0000,
                 x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
         // FLOOR-R3: a fresh connection holds nothing.
-        lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
+        lemma_v_room_fresh(c0v, crate::aead::MAX_UDP_PAYLOAD as nat);
     }
-    conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
     proof {
-        assert(accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0v, conn.view()));
+        lemma_first_fits(c0v, d@, rxv);
+        lemma_received_cost(d@.len(), end as nat, plains_load(plains_view(packets@)));
+    }
+    let f = accept_passes(&mut conn, d, path, now, rand, keys, packets, error, end, failed, Ghost(rxv), Tracked(b));
+    proof {
+        assert(accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0v, conn.view(), f as nat));
+        assert(accept_counted(d@, path, now, rand@, *tp, keys.deep_view(), conn.view(), f as nat)) by {
+            reveal(accept_counted);
+        }
         reveal(accept_datagram_step);
     }
-    Some((conn, failed))
+    Some((conn, f))
+}
+
+/// The accepting datagram to the connection made for it: the packets up to the first in error, then those behind it, a pass each (RFC 9000 §12.2),
+/// the failures counted on from the first walk's.
+#[verifier::spinoff_prover]
+fn accept_passes<C: ConnApi>(
+    conn: &mut C,
+    d: &[u8],
+    path: PathId,
+    now: u64,
+    rand: &[u8; RAND_LEN],
+    keys: &[Option<KeyPair>; 3],
+    packets: Vec<PlainPacket>,
+    error: Option<(u64, PlainPacket)>,
+    end: usize,
+    failed: u64,
+    Ghost(rx): Ghost<SpecRx>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (f: u64)
+    requires
+        old(conn).wf(),
+        d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
+        forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+        error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.packets == plains_view(packets@) && rx.error == error_view(error) && rx.end == end,
+        first_ok(d@, rx),
+        v_crypto_room(old(conn).view(), crate::aead::MAX_UDP_PAYLOAD as nat),
+        failed as nat == accept_failed(d@, keys.deep_view()),
+        old(b).n() >= x_conn(plains_load(rx.packets)) + x_passes((d@.len() - end) as nat),
+    ensures
+        sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(rx.packets)) + m_passes((d@.len() - end) as nat),
+        final(conn).wf(),
+        exists|m: SpecConn, k: Option<SpecKeyPhase>, nn: crate::aead::SpecKeyPair|
+            conn_step_on_datagram(old(conn).view(), m, path, d@.len() as usize, rx.packets, rx.error, now, rand@) && conn_inv(m) && #[trigger] passes(
+                accept_cx(d@, path, now, rand@, keys.deep_view(), nn), m, rx.end, None, accept_failed(d@, keys.deep_view()), final(conn).view(), k, f as nat),
+        conn_inv(final(conn).view()),
+        old(b).n() - final(b).n() <= x_conn(plains_load(rx.packets)) + x_passes((d@.len() - end) as nat),
+{
+    hide(passes);
+    hide(first_ok);
+    let ghost c0 = conn.view();
+    proof {
+        lemma_first_fits(c0, d@, rx);
+    }
+    conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
+    let ghost m = conn.view();
+    proof {
+        conn.lemma_wf();
+        lemma_pass_room(c0, m, path, d@.len() as usize, rx.packets, rx.error, now, rand@, true, (d@.len() - end) as nat);
+    }
+    // No key phase, so its pair is not read.
+    let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+    let nn = KeyPair { rx: z, tx: z };
+    let w = RxArgs { d, path, keys: gate_keys(&lend_keys(keys), false), largest: [None, None, None], nn: &nn, now, pto: 0, rand };
+    let mut kp: Option<KeyPhase> = None;
+    let mut f: u64 = failed;
+    proof {
+        assert(w.largest@ =~= seq![None::<u64>, None, None]);
+        assert(w.cx() == accept_cx(d@, path, now, rand@, keys.deep_view(), nn@));
+    }
+    if end < d.len() {
+        proof {
+            reveal(first_ok);
+        }
+        run_passes(conn, &w, end, &mut kp, &mut f, Tracked(b));
+    } else {
+        proof {
+            lemma_passes_over(w.cx(), m, end as nat, None, failed as nat);
+        }
+    }
+    proof {
+        conn.lemma_wf();
+        assert(passes(accept_cx(d@, path, now, rand@, keys.deep_view(), nn@), m, rx.end, None, accept_failed(d@, keys.deep_view()), conn.view(), opt_kp_view(kp), f as nat));
+    }
+    f
 }
 
 /// `accept_datagram_step`'s witness for a connection.
@@ -1140,15 +1245,18 @@ proof fn lemma_accept_witness(
     tp: TransportParams,
     keys: Seq<Option<crate::aead::SpecKeyPair>>,
     c: SpecConn,
-) -> (c0: SpecConn)
+) -> (r: (SpecConn, nat))
     requires
         accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
     ensures
-        accept_mid(d, path, now, rand, tp, keys, c0, c),
+        accept_mid(d, path, now, rand, tp, keys, r.0, c, r.1),
 {
     hide(accept_mid);
     reveal(accept_datagram_step);
-    choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c)
+    let f = choose|f: nat| #[trigger] accept_counted(d, path, now, rand, tp, keys, c, f);
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c, f);
+    (c0, f)
 }
 
 /// The accepted connection of `accept_mid` has no streams and no events (H34F-R8).
@@ -1161,9 +1269,10 @@ proof fn lemma_accept_mid_fresh(
     keys: Seq<Option<crate::aead::SpecKeyPair>>,
     c0: SpecConn,
     c: SpecConn,
+    f: nat,
 )
     requires
-        accept_mid(d, path, now, rand, tp, keys, c0, c),
+        accept_mid(d, path, now, rand, tp, keys, c0, c, f),
     ensures
         c0.streams.streams is None && c0.streams.dead is None && c0.streams.events.len() == 0,
 {
@@ -1200,6 +1309,7 @@ proof fn lemma_held_fresh(h: SpecH3)
 }
 
 /// What `accept_mid` says of the connection's streams and log, for the glue: a step from `c0`, which had none.
+#[verifier::spinoff_prover]
 proof fn lemma_around_conn(
     d: Seq<u8>,
     path: PathId,
@@ -1209,9 +1319,10 @@ proof fn lemma_around_conn(
     keys: Seq<Option<crate::aead::SpecKeyPair>>,
     c0: SpecConn,
     c: SpecConn,
+    f: nat,
 )
     requires
-        accept_mid(d, path, now, rand, tp, keys, c0, c),
+        accept_mid(d, path, now, rand, tp, keys, c0, c, f),
         crate::conn::conn_peer_inv(c),
     ensures
         c0.streams.streams is None && c0.streams.events.len() == 0,
@@ -1220,9 +1331,90 @@ proof fn lemma_around_conn(
         resets_ok(c),
         forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c, gs),
 {
-    lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, c);
+    hide(accept_mid);
+    hide(passes_moved);
+    lemma_accept_resets(d, path, now, rand, tp, keys, c0, c, f);
+    lemma_accept_moved(d, path, now, rand, tp, keys, c0, c, f);
+    lemma_around_moved(c0, c);
+}
+
+/// The accepted connection before its first datagram has no streams and resets nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_resets(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c0: SpecConn,
+    c: SpecConn,
+    f: nat,
+)
+    requires
+        accept_mid(d, path, now, rand, tp, keys, c0, c, f),
+    ensures
+        c0.streams.streams is None && c0.streams.events.len() == 0,
+        resets_ok(c0),
+        forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c0, gs),
+{
+    hide(passes);
+    hide(conn_inv);
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram);
+    lemma_accept_mid_fresh(d, path, now, rand, tp, keys, c0, c, f);
     lemma_resets_init(c0);
+}
+
+/// The h3 glue's reading of what the passes moved.
+#[verifier::spinoff_prover]
+proof fn lemma_around_moved(c0: SpecConn, c: SpecConn)
+    requires
+        passes_moved(c0, c),
+        crate::conn::conn_peer_inv(c),
+        c0.streams.streams is None,
+        resets_ok(c0),
+        forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c0, gs),
+    ensures
+        h3s_rx_step(c0, c),
+        conn_tx_kept(c0, c),
+        resets_ok(c),
+        forall|gs: crate::h3s_why::Grounds| #[trigger] h3s_why(c, gs),
+{
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c0);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
     lemma_rx_step_of(c0, c);
+}
+
+/// What the passes of the accepting datagram move and keep.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_moved(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c0: SpecConn,
+    c: SpecConn,
+    f: nat,
+)
+    requires
+        accept_mid(d, path, now, rand, tp, keys, c0, c, f),
+    ensures
+        passes_moved(c0, c),
+{
+    hide(passes);
+    hide(conn_inv);
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram);
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+    let (m, k, nn) = choose|m: SpecConn, k: Option<SpecKeyPhase>, nn: crate::aead::SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+        && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
+    assert(c0.v_phase_spec() is Open);
+    reveal(conn_step_on_datagram);
+    lemma_pass_moved(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
+    lemma_passes_moved(c0, accept_cx(d, path, now, rand, keys, nn), m, rx.end, None, accept_failed(d, keys), c, k, f);
 }
 
 /// A connection one step from `c0`, which had no streams, and a new h3 are tied as the glue's `wf` has it.
@@ -1269,6 +1461,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         Ghost(tp): Ghost<TransportParams>,
         Ghost(keys): Ghost<Seq<Option<crate::aead::SpecKeyPair>>>,
         Ghost(c0): Ghost<SpecConn>,
+        Ghost(failed): Ghost<nat>,
     ) -> (s: Self)
         requires
             conn.wf(),
@@ -1276,7 +1469,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3_fresh(h3.view()),
             pend.wf(),
             pend.view().len() == 0,
-            accept_mid(d, path, now, rand, tp, keys, c0, conn.view()),
+            accept_mid(d, path, now, rand, tp, keys, c0, conn.view(), failed),
         ensures
             s.wf(),
             s.live(),
@@ -1304,7 +1497,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             crate::h3s_live::lemma_lag_short(s.pend.view());
             crate::h3s_live::lemma_live_is(cv, s.pend.view());
             s.conn.lemma_wf();
-            lemma_around_conn(d, path, now, rand, tp, keys, c0, cv);
+            lemma_around_conn(d, path, now, rand, tp, keys, c0, cv, failed);
             assert(h3s_tracks_none(s.h3.view()));
             assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
                 assert(!h3s_tracks(s.h3.view(), x));
@@ -1329,15 +1522,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() >= x_h3s_accept(d@.len() as nat),
         ensures
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_accept(d@.len()),
-            r matches Some((s, n)) ==> n as nat == accept_failed(d@, keys.deep_view()) && s.wf() && s.live() && h3s_fresh(s.view()) && accept_datagram_step(
-                d@,
-                path,
-                now,
-                rand@,
-                *tp,
-                keys.deep_view(),
-                Some(s.view().conn),
-            ),
+            r matches Some((s, n)) ==> accept_counted(d@, path, now, rand@, *tp, keys.deep_view(), s.view().conn, n as nat) && s.wf() && s.live() && h3s_fresh(s.view())
+                && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(s.view().conn)),
             r is None ==> accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), None),
             old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
     {
@@ -1363,8 +1549,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), 1);
         let pend = PendQ::new(Tracked(b));
         let ghost cv = conn.view();
-        let ghost c0 = lemma_accept_witness(d@, path, now, rand@, *tp, keys.deep_view(), cv);
-        let s = Self::around(conn, h3, pend, Ghost(d@), Ghost(path), Ghost(now), Ghost(rand@), Ghost(*tp), Ghost(keys.deep_view()), Ghost(c0));
+        let ghost (c0, gf) = lemma_accept_witness(d@, path, now, rand@, *tp, keys.deep_view(), cv);
+        let s = Self::around(conn, h3, pend, Ghost(d@), Ghost(path), Ghost(now), Ghost(rand@), Ghost(*tp), Ghost(keys.deep_view()), Ghost(c0), Ghost(gf));
         Some((s, failed))
     }
 }

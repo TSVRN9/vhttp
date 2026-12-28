@@ -21,7 +21,7 @@ fn pkt(kind: PacketKind, dcid: &[u8], pn: u64, frames: Vec<Frame>) -> PlainPacke
 fn completed() -> Connection {
     let first = || pkt(PacketKind::Initial, &S1, 0, vec![Frame::Crypto { offset: 0, data: vec![1; 100] }]);
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let mut tp = ptp();
     tp.initial_source_connection_id = Some(C1.to_vec());
     c.on_peer_params(&tp, 0);
@@ -48,7 +48,7 @@ fn acked(c: &mut Connection, pn: u64, of: u64, now: u64) {
     let f = Frame::Ack(AckFrame { largest: of, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     // The CID the server chose for itself, from `accept`'s randomness: it takes no 1-RTT packet to the client's `S1`.
     let p = pkt(PacketKind::OneRtt, &rnd(1)[..8], pn, vec![f]);
-    c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(3), true, Tracked::assume_new());
     for _ in 0..16 {
         c.backlog_step_b(0, Tracked::assume_new());
     }

@@ -13,6 +13,20 @@ use crate::conn::*;
 #[allow(unused_imports)]
 use crate::crypto_count::*;
 use crate::datagram::*;
+use crate::h3s_rx::open_none;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::passes::first_ok;
+#[cfg(verus_keep_ghost)]
+use crate::protect::SpecRx;
+#[cfg(verus_keep_ghost)]
+use crate::passes::x_passes;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::path_heard::tr_grew;
+#[cfg(verus_keep_ghost)]
+use crate::conn::recv_counted;
+#[cfg(verus_keep_ghost)]
+use crate::passes::{lemma_received_cost, m_passes};
+use crate::protect_kp::RxArgs;
 use crate::header::*;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
@@ -24,6 +38,15 @@ use byteq::budget::{tick, Budget};
 use wire::varint::*;
 
 verus! {
+
+/// The CRYPTO positions a datagram's passes may bring.
+pub open spec fn dgram_room(len: nat, rx: SpecRx) -> nat {
+    if len <= MAX_UDP_PAYLOAD {
+        (plains_crypto(rx.packets) + len - rx.end) as nat
+    } else {
+        0
+    }
+}
 
 /// The receive keys `open_datagram` gets: no 1-RTT keys before the handshake completes.
 pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<Option<SpecKeyPair>> {
@@ -140,6 +163,79 @@ fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
 // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ, T17-template): twins of the pipeline above, on conn's
 // `_b` twins. The old fns lost their last shipped caller (`crates/server`) at the shell cutover.
 
+/// The opened datagram to the connection: what the walk handed over, then a pass for each packet behind it (`api_spec::passes`).
+#[verifier::spinoff_prover]
+fn judge_opened_b(
+    c: &mut Connection,
+    d: &[u8],
+    path: PathId,
+    now: u64,
+    rand: &[u8; RAND_LEN],
+    gk: [Option<&KeyPair>; 3],
+    largest: [Option<u64>; 3],
+    rx: Rx,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(c).wf(),
+        old(c).settled(),
+        first_ok(d@, rx@),
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(c).crypto_room(dgram_room(d@.len(), rx@)),
+        old(bud).n() >= c_pipe(d@.len()) + x_passes(d@.len()),
+    ensures
+        crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 250 * (d@.len() - rx.end),
+        final(c).wf(),
+        final(c).settled(),
+        final(c).out_log() == old(c).out_log(),
+        old(c).has_path(path) && !(old(c).phase_spec() is Draining) && !(old(c).phase_spec() is Closed)
+            ==> recv_counted(old(c).amp_trace(path), final(c).amp_trace(path), d@.len()),
+        final(c).crypto_kept_g(*old(c), dgram_room(d@.len(), rx@)),
+        !(old(c).phase_spec() is Open) ==> final(c).crypto_kept(*old(c)),
+        old(bud).n() - final(bud).n() <= c_pipe(d@.len()) + x_passes(d@.len()),
+{
+    hide(first_ok);
+    let end = rx.end;
+    let ghost room = dgram_room(d@.len(), rx@);
+    let ghost g = plains_crypto(plains_view(rx.packets@));
+    let ghost ld = plains_load(plains_view(rx.packets@));
+    proof {
+        reveal(first_ok);
+        lemma_pipe_le(plains_view(rx.packets@), d@.len());
+        Connection::lemma_crypto_kept_g_refl(*c, 0);
+        Connection::lemma_room_kept(*c, *c, 0, g, room);
+        lemma_received_cost(d@.len(), end as nat, ld);
+        Connection::lemma_due_cap(*c);
+    }
+    let ghost (pk, er) = (rx.packets, rx.error);
+    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
+    let ghost ca = *c;
+    proof {
+        if !(old(c).phase_spec() is Open) {
+            Connection::lemma_crypto_kept_g_elim(ca, *old(c), g);
+        }
+        Connection::lemma_paths_grew(*old(c), ca, path, d.len(), pk, er, now, rand, true, path);
+        Connection::lemma_has_ever(*old(c), path);
+        Connection::lemma_room_kept(*old(c), ca, g, (d@.len() - end) as nat, room);
+        assert(x_passes((d@.len() - end) as nat) <= x_passes(d@.len()));
+    }
+    let z = PacketKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+    // Not read: there is no key phase.
+    let nn = KeyPair { rx: z, tx: z };
+    let w = RxArgs { d, path, keys: gk, largest, nn: &nn, now, pto: 0, rand };
+    c.behind_b(&w, end, Tracked(bud));
+    proof {
+        Connection::lemma_crypto_kept_g_trans(*old(c), ca, *c, g, (d@.len() - end) as nat);
+        Connection::lemma_crypto_kept_g_mono(*c, *old(c), (g + d@.len() - end) as nat, room);
+        if old(c).has_path(path) && !(old(c).phase_spec() is Draining) && !(old(c).phase_spec() is Closed) {
+            reveal(recv_counted);
+            let (t0, ta, t1) = (old(c).amp_trace(path), ca.amp_trace(path), c.amp_trace(path));
+            assert(t1.take(t0.len() + 1 as int) =~= ta.take(t0.len() + 1 as int));
+        }
+    }
+}
+
 /// `accept_datagram` on the budget. Its X is the old bound plus `Connection::accept_b`'s 2 (the two CRYPTO send
 /// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's, and its reset token and `x_rec_new()` (the
 /// budgeted chain's recovery, `RecSpaces::new_b`, QC-6a1).
@@ -154,7 +250,7 @@ pub fn accept_datagram_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Option<Connection>)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept() + x_passes(d@.len()),
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_open(d@.len()) + crate::api_spec::mem_ask::m_c_accept(d@.len()) + crate::api_spec::mem_ask::m_c_datagram(d@.len()) + 2 * d@.len() + crate::ask::m_cid(),
         r matches Some(c) ==> c.wf(),
@@ -171,9 +267,10 @@ pub fn accept_datagram_b(
         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept(),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + crate::conn::c_accept() + x_passes(d@.len()),
 {
     hide(rfc_open_datagram);
+    hide(first_ok);
     proof {
         lemma_open_header(d@.len());
     }
@@ -191,8 +288,12 @@ pub fn accept_datagram_b(
         Some(x) => x,
         None => return None,
     };
-    let rx = open_first_b(d, keys, Tracked(bud));
+    let none = [None, None, None];
+    let gk = gate_keys(&lend_keys(keys), false);
+    assert(none@ =~= seq![None::<u64>, None, None]);
+    let rx = open_none(d, &gk, &none, Tracked(bud));
     proof {
+        reveal(first_ok);
         lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
         lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
     }
@@ -215,15 +316,18 @@ pub fn accept_datagram_b(
         assert(c.odcid_spec() == dcid@);
     }
     let ghost c0 = c;
-    let ghost g = plains_crypto(plains_view(rx.packets@));
-    let ghost ld = plains_load(plains_view(rx.packets@));
+    let ghost room = dgram_room(d@.len(), rx@);
     proof {
-        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
+        reveal(first_ok);
         // FLOOR-R3: a fresh connection holds nothing, and the datagram's CRYPTO bytes fit a UDP payload.
         Connection::lemma_held_le_backlog(c0);
-        Connection::lemma_room_held(c0, g);
+        Connection::lemma_room_held(c0, room);
     }
-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
+    judge_opened_b(&mut c, d, path, now, rand, gk, none, rx, Tracked(bud));
+    proof {
+        Connection::lemma_crypto_kept_g_mono(c, c0, room, d.len() as nat);
+    }
+    let ghost g = d.len() as nat;
     proof {
         Connection::lemma_crypto_kept_g_elim(c, c0, g);
         Connection::lemma_held_le_backlog(c0);
@@ -248,7 +352,7 @@ pub fn receive_b(
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + x_passes(d@.len()),
     ensures
         crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + crate::api_spec::mem_ask::m_h3s_receive(d@.len()),
         final(c).wf(),
@@ -265,41 +369,35 @@ pub fn receive_b(
         // The pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d): `c_pipe(d)`, `c_unit() + 4` per byte of `d`
         // with the drops. The datagram's opening (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25 of
         // docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + x_passes(d@.len()),
 {
     hide(rfc_open_datagram);
-    let rx = open_for_b(c, d, &lend_keys(keys), Tracked(bud));
-    let ghost g = plains_crypto(plains_view(rx.packets@));
-    let ghost ld = plains_load(plains_view(rx.packets@));
+    hide(first_ok);
+    let largest = [
+        c.largest_pn(PacketKind::Initial),
+        c.largest_pn(PacketKind::Handshake),
+        c.largest_pn(PacketKind::OneRtt),
+    ];
+    let gk = gate_keys(&lend_keys(keys), c.handshake_complete() && matches!(c.phase(), Phase::Open));
+    let rx = open_none(d, &gk, &largest, Tracked(bud));
     proof {
-        lemma_open_datagram_crypto(
-            d@,
-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
-            seq![
-                c.recv(PacketKind::Initial).largest_spec(),
-                c.recv(PacketKind::Handshake).largest_spec(),
-                c.recv(PacketKind::OneRtt).largest_spec(),
-            ],
-        );
-        lemma_open_datagram_load(
-            d@,
-            rx_keys(keys.deep_view(), c.live(PacketKind::OneRtt) && c.phase_spec() is Open),
-            seq![
-                c.recv(PacketKind::Initial).largest_spec(),
-                c.recv(PacketKind::Handshake).largest_spec(),
-                c.recv(PacketKind::OneRtt).largest_spec(),
-            ],
-        );
-        lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
-        Connection::lemma_crypto_kept_g_refl(*c, 0);
-        Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
+        reveal(first_ok);
     }
-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
+    let ghost room = dgram_room(d@.len(), rx@);
+    let ghost end = rx.end;
+    proof {
+        reveal(first_ok);
+        Connection::lemma_crypto_kept_g_refl(*c, 0);
+        Connection::lemma_room_kept(*c, *c, 0, room, MAX_UDP_PAYLOAD as nat);
+    }
+    let tail = rx.reset_tail;
+    judge_opened_b(c, d, path, now, rand, gk, largest, rx, Tracked(bud));
+    let ghost g = room;
     let ghost c1 = *c;
     proof {
         Connection::lemma_crypto_kept_refl(c1);
     }
-    if let Some(tail) = rx.reset_tail {
+    if let Some(tail) = tail {
         proof {
             // `PeerCids::matches_reset`: the tokens in a row, 16 bytes each, and a flag for each.
             bud.ask(17 * crate::cid::PEER_CID_CAP as nat);
@@ -419,7 +517,7 @@ pub fn refeed_one_rtt_b(
             Connection::lemma_crypto_kept_g_refl(*c, 0);
             Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
         }
-        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
+        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, true, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);
         }

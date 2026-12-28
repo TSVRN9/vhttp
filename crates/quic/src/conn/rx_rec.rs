@@ -420,10 +420,10 @@ pub proof fn lemma_recorded_among(
 
 impl Connection {
     /// `on_datagram` processes a Handshake packet only if the datagram has one (RFC 9001 §4.9.1).
-    pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, len: nat, rand: Seq<u8>)
+    pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, w: RxPaths)
         requires
             Connection::dgram_out(o, c),
-            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), c.rx_paths(o, len, rand)),
+            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), w),
             exists|took: Seq<bool>, e: Option<(u64, SpecPlain)>| took.len() == packets.len() && #[trigger] c.dgram_in(o, packets, took, e),
         ensures
             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), packets),
@@ -438,7 +438,7 @@ impl Connection {
                     assert(c.recv(PacketKind::Handshake).received_pns().contains(pn)
                         && !o.recv(PacketKind::Handshake).received_pns().contains(pn));
                     lemma_recorded_among(o.rec_st(), c.rec_st(), path, packets, now, tp, c.rx_rec_req(o, path),
-                        c.rx_paths(o, len, rand), PacketKind::Handshake, pn);
+                        w, PacketKind::Handshake, pn);
                 }
             }
         }
@@ -584,7 +584,7 @@ pub proof fn lemma_rx_rec_steps_quiet(
 impl Connection {
     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
     pub open(super) spec fn rx_paths(&self, old: Connection, len: nat, rand: Seq<u8>) -> RxPaths {
-        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand }
+        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand, first: true }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
@@ -625,11 +625,28 @@ pub struct RxPaths {
     pub hs: PathId,
     pub len: nat,
     pub rand: Seq<u8>,
+    /// This is the datagram's first pass, which counts its bytes (RFC 9000 §8.1); a further one (`api_spec::passes`) counts them only on a
+    /// path it adds.
+    pub first: bool,
+}
+
+/// One of `ps` is a 1-RTT packet.
+pub open spec fn has_short(ps: Seq<SpecPlain>) -> bool {
+    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt
+}
+
+/// `w` for the datagram's first pass, or for a further one.
+pub open spec fn paths_in(w: RxPaths, first: bool) -> RxPaths {
+    if first {
+        w
+    } else {
+        RxPaths { first: false, ..w }
+    }
 }
 
 /// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
 pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
-    &&& crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
+    &&& crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, w.first)
     // RFC 9000 §9.4: what is reset is the state of a path whose trace says why.
     &&& crate::api_spec::path_reset::resets_traced(w.a, w.b, evs, packets)
 }
