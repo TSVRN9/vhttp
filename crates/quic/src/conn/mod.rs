@@ -2155,7 +2155,7 @@ impl Connection {
             c0.wf_pieces(),
             c0.peer_tp is None,
             c1.peer_tp is Some,
-            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.send_reset(id)) && (forall|id: u64|
+            c1.streams matches Some(s) && (forall|id: u64| !#[trigger] s.let_go(id)) && (forall|id: u64|
                 #[trigger] s.tx_flight(id) == Set::<(u64, u64)>::empty()),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),

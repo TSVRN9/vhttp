@@ -255,6 +255,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).reset_pending(j) == old(self).reset_pending(j),
             forall|j: u64| #[trigger] final(self).stop_pending(j) == old(self).stop_pending(j),
     {
+        hide(Streams::let_go);
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost a = self.entries@;

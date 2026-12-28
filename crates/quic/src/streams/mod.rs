@@ -3834,6 +3834,7 @@ impl Streams {
             forall|id: u64| !#[trigger] r.is_removed(id),
             // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).
             forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0,
+            forall|id: u64| !#[trigger] r.let_go(id),
             forall|id: u64| !#[trigger] r.send_reset(id),
             forall|id: u64| #[trigger] r.reset_rec(id) is None,
             // QS-4b: no send-side history yet.
