@@ -408,6 +408,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::rewrite_nth Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_path Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_stale Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::strand_active Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::walk_stale Unsupported
 none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
@@ -438,6 +439,7 @@ none quic::conn::rec_room::rs_relose Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::admit_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::close_gated_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::close_on_error Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::gate_packet Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_arrived_b Unsupported
@@ -463,6 +465,7 @@ none quic::conn::rx_frames::<impl quic::conn::Connection>::on_crypto_frame_b Uns
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_new_cid_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_retire_frame Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::on_stream_frame_b Unsupported
+none quic::conn::rx_frames::<impl quic::conn::Connection>::restale_cids Unsupported
 none quic::conn::rx_frames::<impl quic::conn::Connection>::store_crypto_b Unsupported
 none quic::conn::rx_gone::<impl quic::conn::Connection>::drop_initial_b Unsupported
 none quic::conn::rx_gone::<impl quic::conn::Connection>::end_gated_b Unsupported
@@ -608,6 +611,7 @@ none quic::h3s_held::held_remove Unsupported
 none quic::h3s_held::held_take Unsupported
 none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
+none quic::h3s_send::queue_goaway Unresolved
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
 none quic::key_phase::seal_into Unsupported
@@ -643,6 +647,7 @@ none quic::protect_kp::open_1rtt_kp Unsupported
 none quic::protect_kp::open_datagram_kp_b Unsupported
 none quic::protect_kp::protect_datagram_kp_b Unresolved
 none quic::protect_kp::protect_kept_kp_c Unsupported
+none quic::protect_kp::protect_kept_one_c Unresolved
 none quic::protect_kp::protect_some_kp Unresolved
 none quic::protect_kp::unprotect_at_kp Unsupported
 none quic::protect_kp::unprotect_kp Unsupported
