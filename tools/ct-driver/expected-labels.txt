@@ -1,3 +1,4 @@
+checked byteq::room::zeros_in secret= ret=p
 checked byteq::wipe::wipe128 secret=a ret=p
 checked byteq::wipe::wipe16 secret=a ret=p
 checked byteq::wipe::wipe176 secret=a ret=p
@@ -146,3 +147,4 @@ checked crypto::siphash::sip_round_exec secret=s ret=s
 checked crypto::siphash::siphash24_16 secret=key,m ret=s
 checked crypto::siphash::token_key secret=key,t ret=s
 checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
