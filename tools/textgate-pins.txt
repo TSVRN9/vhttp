@@ -1533,6 +1533,7 @@ mod crates/shell/src/lib.rs pub turn_lives ;
 mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub assembly ;
 mod crates/shell/src/lib.rs pub shut_owes ;
+mod crates/shell/src/lib.rs pub rest_credit ;
 mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub drain_told ;
 mod crates/shell/src/lib.rs pub soon ;

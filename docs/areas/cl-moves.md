@@ -34,6 +34,15 @@ Proved too, of an open connection, queued or not (`uses_rest::settled_duty`): no
 the handshake's packets is owed. The output of every clock read is flushed (`settled::clocked_ok`), and `resting::lemma_control_at` needs of a slot only that
 HTTP/3 was fed (`pumped`), not that nothing is queued.
 
+Proved of an open connection that is not queued, its client not moved (`uses_rest::settled_duty`, `rest_credit::lemma_credit_done`), of a server with
+`params_ok`: no credit to send (`Data`, `StreamData`, `Streams`) at any clock read. `rest_held` says it of a wait; a slot with no work left is as a wait finds it.
+
+Not proved, and not true as `lives_asleep` states it, of a queued connection (read, not machine-checked): credit is given as data is read (RFC 9000 §4.2,
+`RecvCredit::on_consumed`), a pump reads 4096 bytes, and `owes_data` looks at what was received. A client that sends all it may at once is read over several
+turns, and at the clock reads between, the master owes MAX_DATA while `moves::keeps` allows a backlog only for `Tls`, `Read`, `Fin`, `Reply`. The same for a
+record of a lost packet that loss recovery has not handed on. To close: `keeps` takes credit of a queued connection, and `theorem_moves` bounds it
+(`rounds` gives `Data` and `Streams` one round: 1024 turns, too few if the pumps before the data is read are over five).
+
 Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
 none of its end.
 

@@ -2,7 +2,8 @@
 //! owes no `Tls`, `Read`, `Fin` or `Reply` duty, and one in the backlog has such a duty in hand (`lemma_lives_asleep`). So the premise
 //! left of `lives_asleep` (`lives_asleep_rest`) says of those four only what a connection that is no longer open owes, and shows no end.
 //! An open connection owes no `Control` duty at any clock read either, nor, once the handshake is complete, CRYPTO data or a probe of the
-//! handshake's packets (`settled_duty`, from `resting::lemma_control_at`).
+//! handshake's packets (`settled_duty`, from `resting::lemma_control_at`). One not in the backlog whose client has not moved owes no
+//! credit to send (`rest_credit`).
 //! The connection not in the backlog has no work left (`units::units_inv`): TLS and HTTP/3 have all that came (`used`), no request waits
 //! for its answer (`requests`), and a response owed and not written is one for which the master asks none (`not_cut`) or waits behind
 //! another (`held_back`).
@@ -31,6 +32,7 @@ use crate::cut_run::{cut, lemma_cut, lemma_cut_lives};
 use crate::home_begun::{begun_as, control_begun, lemma_begun_at, lemma_crypto_free};
 use crate::home_rtt::tps_as;
 use crate::resting::{lemma_control_at, lemma_run_len, lemma_tps_back};
+use crate::rest_credit::{credit_quiet, lemma_credit_done};
 use crate::slept::lemma_whole_tick;
 use crate::woven::{lemma_wholes_upto, whole, whole_of, wholes};
 use crate::lives::led;
@@ -46,9 +48,12 @@ use quictls::rested::{lemma_all_used, pumped};
 verus! {
 
 /// What the flushed output of a clock read settles already, of an open connection: HTTP/3's control stream is written, and once the
-/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed.
-pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
-    d is Control || (until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d))
+/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed; and of one not in the backlog (`queued`)
+/// whose client has not moved, no credit to send (`rest_credit`).
+pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, queued: bool, d: Duty) -> bool {
+    ||| d is Control
+    ||| until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d)
+    ||| !queued && credit_quiet(h, cfg, l, n, d)
 }
 
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
@@ -59,7 +64,7 @@ pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
-        &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, l, n, d)) && #[trigger] owing(
+        &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, l, n, v.backlog.contains(c), d)) && #[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
@@ -67,7 +72,7 @@ pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
 }
 
 /// A connection with no work left and nothing wrong with it is idle (`used::idle`).
-proof fn lemma_no_work(q: SpecQuicServer)
+pub proof fn lemma_no_work(q: SpecQuicServer)
     requires
         slot_sound(q),
         pumped(q.h3s),
@@ -237,7 +242,7 @@ pub proof fn lemma_unqueued_used(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 
 /// The whole life's acts before the clock read right after view `k` of the run are those it had at view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
+pub proof fn lemma_acts_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -291,11 +296,15 @@ proof fn lemma_settled_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         reads_at(t.r, k),
         leads(t.run, t.units, t.at[k], c, j),
         t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        settled_duty(h, cfg, ms[j], pos(t.r, k), d),
+        settled_duty(h, cfg, ms[j], pos(t.r, k), t.r.views[k].backlog.contains(c), d),
     ensures
         !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
 {
     hide(server_ok_run);
+    if d is Data || d is StreamData || d is Streams {
+        lemma_credit_done(t, h, cfg, ls, ms, j, c, k, d);
+        return;
+    }
     let (v, n, i) = (t.r.views[k], pos(t.r, k), t.at[k]);
     let (run, units, len) = (t.run, t.units, t.units.len() as int);
     lemma_view_at(t, h, cfg, ls, ms, j, c, k);
@@ -363,7 +372,7 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
         leads(t.run, t.units, t.at[k], c, j),
         owing(h, cfg, ls[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
-        !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ls[j], pos(t.r, k), d)) ==> keeps(
+        !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ls[j], pos(t.r, k), t.r.views[k].backlog.contains(c), d)) ==> keeps(
             t.r.views[k], c, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open || end_shown(t.r.views[k].slots[c].q.h3s.conn),
 {
@@ -392,7 +401,7 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     let v = t.r.views[k];
     let q = v.slots[c].q;
     lemma_rest_here(t, h, cfg, ms, c, j, k, d);
-    if q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ms[j], pos(t.r, k), d) {
+    if q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ms[j], pos(t.r, k), v.backlog.contains(c), d) {
         lemma_settled_done(t, h, cfg, ls, ms, j, c, k, d);
     }
     if uses(d) {
