@@ -624,7 +624,36 @@ proof fn lemma_tries_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<
     }
 }
 
-/// So a generation that the master asks for is one the server has to try, or is left behind.
+/// `must_try` of a 1-RTT packet, from its two halves.
+proof fn lemma_must_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
+    requires
+        kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, c, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
+        until_tick(l, tick_of(h, at)) is Some,
+        (g == gen_used(c) && !shown_before(h, cfg, l, c, at, g + 1)) || (g == gen_used(c) + 1 && may_update(c, gen_used(c), pn)) || (g + 1 == gen_used(c)
+            && !shown_before(h, cfg, l, c, at, g + 1)) || (gen_used(at_read(h, l, at)) < gen_used(c) && (g == gen_used(at_read(h, l, at)) + 1 || ((g
+            == gen_used(at_read(h, l, at)) || g + 1 == gen_used(at_read(h, l, at))) && !shown_before(h, cfg, l, c, at, g + 1)))),
+    ensures
+        must_try(h, cfg, l, c, at, off, g, PacketKind::OneRtt, pn),
+{
+    hide(keys_of);
+    hide(kp_bit);
+    hide(shown_before);
+    hide(may_update);
+    hide(at_read);
+    reveal(must_try);
+}
+
+/// And of any other packet it asks nothing.
+proof fn lemma_must_other(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind, pn: u64)
+    requires
+        !(k is OneRtt),
+    ensures
+        must_try(h, cfg, l, c, at, off, g, k, pn),
+{
+    reveal(must_try);
+}
+
+/// So a generation that the master asks for is one the server has to try.
 #[verifier::spinoff_prover]
 proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, m: int, e: int)
     requires
@@ -644,7 +673,6 @@ proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
     hide(shown_before);
     hide(tries_gen);
     hide(may_update);
-    reveal(must_try);
     let k = p.kind;
     if k is OneRtt {
         let (c, a, u) = (l.acts.take(m), at_read(h, z, at), at_read(h, l, at));
@@ -662,6 +690,9 @@ proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
             assert(c[i] == l.acts[i]);
         }
         lemma_tries_must(h, cfg, l, z, c, u, a, at, g, p.pn);
+        lemma_must_of(h, cfg, l, c, at, off, g, p.pn);
+    } else {
+        lemma_must_other(h, cfg, l, l.acts.take(m), at, off, g, k, p.pn);
     }
 }
 
