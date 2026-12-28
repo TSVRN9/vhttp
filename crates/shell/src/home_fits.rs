@@ -169,7 +169,7 @@ pub proof fn lemma_probes_on(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
 }
 
 /// Where the steps so far are no acts, a transmit's acts are its datagrams.
-proof fn lemma_weave_puts(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_weave_puts(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
         polls_on(r, o),
@@ -497,11 +497,10 @@ pub proof fn lemma_owed_woven(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq
 
 /// While no lost packet waits for the controller, the acts keep none from it.
 #[verifier::spinoff_prover]
-proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int)
     requires
         agrees(a, r, i),
         all_judged(h, a),
-        queue_told(a, r.at(i)),
         !lost_pending(r.at(i).v),
         forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == given_up(r.at(i), k),
     ensures
@@ -523,7 +522,9 @@ proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
                 reveal(agrees);
             }
             let n = choose|n: int| 0 <= n < w.len() && (#[trigger] w[n]).space == sp(k) && w[n].r.pn == pn && live(s.v, w[n]);
-            assert(told_as(a, w[n]));
+            assert(waits(a, w[n])) by {
+                reveal(agrees);
+            }
             lemma_waiting_in(s.v.backlog, n);
             assert(is_acked(a, k, pn));
             let z = choose|z: int| 0 <= z < a.len() && ((#[trigger] a[z]) matches Act::Acked { k: k2, pn: n, .. } && k2 == k && n == pn);
@@ -703,7 +704,7 @@ proof fn lemma_sent_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: Ac
 }
 
 /// Datagrams leave the keys as they are.
-proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: Seq<Act>, k: PacketKind)
+pub proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: Seq<Act>, k: PacketKind)
     requires
         forall|i: int| 0 <= i < zs.len() ==> (#[trigger] zs[i]) is Sent,
     ensures
@@ -728,7 +729,7 @@ proof fn lemma_sent_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, zs: 
 }
 
 /// Polls give no space up.
-proof fn lemma_polls_keys(r: LdRun, o: int, j: int, k: PacketKind)
+pub proof fn lemma_polls_keys(r: LdRun, o: int, j: int, k: PacketKind)
     requires
         ld_ok(r),
         polls_on(r, o),

@@ -2159,6 +2159,16 @@ impl Connection {
                 s0.paths.lemma_wf();
                 self.paths.lemma_wf();
                 assert(s0.paths.index_spec(q) is Some);
+                assert(crate::path::takes(s0.paths.path(q), data) && self.paths.state_spec(q) is Validated);
+                assert forall|p: PathId| #[trigger] self.paths.has(p) && crate::path::answers(self.paths.path(p), data) implies crate::path::out_too(s0.paths, p, data) by {
+                    if p != q {
+                        assert(self.paths.path(p) == s0.paths.path(p));
+                        assert(s0.paths.has(p) && crate::path::answers(s0.paths.path(p), data));
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    } else {
+                        assert(crate::path::answers(s0.paths.path(q), data));
+                    }
+                }
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
                     if p != q {
                         assert(self.paths.path(p) == s0.paths.path(p));

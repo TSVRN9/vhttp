@@ -1,5 +1,5 @@
-//! The burst limit over a run (RFC 9002 §7.7; master clause B7): of a life whose client stayed at one address, the acts count no more of a burst
-//! than the connection does (`spent_by`), at every view and before every datagram, so `home_fits::act_fits` has the limit too.
+//! The burst limit over a run (RFC 9002 §7.7; master clause B7): the acts of a life count no more of a burst than its connection does
+//! (`spent_by`), at every view and before every datagram, wherever the client is, so `home_fits::act_fits` and `paths_burst` have the limit.
 //! Outside a transmit the acts only lower their count, and where the connection starts its own again there is an act that starts theirs: the packet
 //! taken, the loss or the PTO of the timer, or what gave the packet number space up.
 #![allow(unused_imports)]
@@ -20,22 +20,25 @@ use crate::home_end::lemma_put_all_sent;
 use crate::home_fired::lemma_heard_ran;
 use crate::home_fits::*;
 use crate::home_full::*;
-use crate::home_pto::{lemma_seen_all, seen_all};
 use crate::home_room::lemma_has_rs;
-use crate::home_rtt::*;
+use crate::home_rtt::{lemma_cfg_upto, lemma_next_pathed, lemma_same_who, tps_as};
+#[cfg(verus_keep_ghost)]
+use crate::pathed::{last_opened, lemma_last_opened, lemma_turned_last, lemma_turned_strip, on_road, pathed, road, turned};
 use crate::home_unit::*;
 use crate::home_used::lemma_some_opened;
 use crate::judged_run::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::recs::{flights, flown, tied};
-use crate::strip::is_rec;
+use crate::strip::{is_rec, lemma_blind_tls};
 use crate::theorem::*;
 use crate::woven::*;
 use crate::woven::step_acts;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_after::lemma_step_at;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::BURST;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fits::*;
 #[cfg(verus_keep_ghost)]
@@ -447,6 +450,168 @@ proof fn lemma_spent_still(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Ma
 // The datagrams of a transmit
 // =====================================================================================================================
 
+/// One step of a poll, on whatever path: a packet that is no probe is counted, within the limit.
+#[verifier::spinoff_prover]
+proof fn lemma_poll_count(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        poll_act(act),
+    ensures
+        a.v.burst_sent <= b.v.burst_sent,
+        (act matches LdAct::Sent { r, probe, .. } && !probe) ==> b.v.burst_sent == a.v.burst_sent + (act->Sent_r).size && ((act->Sent_r).size > 0
+            ==> a.v.burst_sent + (act->Sent_r).size <= BURST),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// The steps of polls lower no count of a burst, and each packet that is no probe is counted: `quic::api_spec::ld_fits::lemma_polls_spent`
+/// of a connection of several paths.
+pub proof fn lemma_polls_count(r: LdRun, o: int, p: int, j: int)
+    requires
+        ld_ok(r),
+        polls_on(r, o),
+        0 <= o <= p <= j <= r.steps.len(),
+    ensures
+        r.at(p).v.burst_sent <= r.at(j).v.burst_sent,
+        unprobing(r, p, j) ==> r.at(p).v.burst_sent + sent_bytes(r, p, j) <= r.at(j).v.burst_sent,
+    decreases j - p,
+{
+    if p < j {
+        lemma_polls_count(r, o, p, j - 1);
+        lemma_step_at(r, j - 1);
+        assert(poll_act(r.steps[j - 1].act)) by {
+            reveal(polls_on);
+        }
+        lemma_poll_count(r.at(j - 1), r.steps[j - 1].act, r.at(j));
+        if unprobing(r, p, j) {
+            reveal(unprobing);
+            assert(unprobing(r, p, j - 1));
+        }
+    }
+}
+
+/// The packets that the steps `p` to `u` sent, none a probe, the last with bytes, fit together in the burst limit as step `p` found it.
+pub proof fn lemma_burst_room(r: LdRun, o: int, p: int, u: int)
+    requires
+        ld_ok(r),
+        polls_on(r, o),
+        unprobing(r, p, u + 1),
+        0 <= o <= p <= u < r.steps.len(),
+        r.steps[u].act matches LdAct::Sent { r, .. } && r.size > 0,
+    ensures
+        r.at(p).v.burst_sent + sent_bytes(r, p, u + 1) <= BURST,
+{
+    assert(unprobing(r, p, u) && !(r.steps[u].act->Sent_probe)) by {
+        reveal(unprobing);
+    }
+    lemma_polls_count(r, o, p, u);
+    lemma_step_at(r, u);
+    assert(poll_act(r.steps[u].act)) by {
+        reveal(polls_on);
+    }
+    lemma_poll_count(r.at(u), r.steps[u].act, r.at(u + 1));
+}
+
+// =====================================================================================================================
+// The act that says where the connection is
+// =====================================================================================================================
+
+/// `pathed` puts in an act that counts nothing and lets no probe go.
+proof fn lemma_turned_counts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        probes(h, turned(a, i, to)) == probes(h, a),
+        burst(h, cfg, l, turned(a, i, to), false) == burst(h, cfg, l, a, false),
+    decreases a.len(),
+{
+    let t = turned(a, i, to);
+    lemma_turned_last(a, i, to);
+    if i == a.len() {
+        assert(t.drop_last() =~= a);
+    } else {
+        let (d, c) = (a.drop_last(), turned(a.drop_last(), i, to));
+        lemma_turned_counts(h, cfg, l, d, i, to);
+        assert(t.drop_last() =~= c);
+        lemma_turned_strip(a, i, to);
+        lemma_turned_strip(d, i, to);
+        lemma_blind_tls(h, cfg, l, l, t);
+        lemma_blind_tls(h, cfg, l, l, a);
+        lemma_blind_tls(h, cfg, l, l, c);
+        lemma_blind_tls(h, cfg, l, l, d);
+        assert(completes(h, cfg, l, t) == completes(h, cfg, l, a)) by {
+            reveal(completes);
+        }
+    }
+}
+
+/// ... so the acts count as much of a burst with it, and let as many probes go.
+pub proof fn lemma_turned_burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        probes(h, turned(a, i, to)) == probes(h, a),
+        burst(h, cfg, l, turned(a, i, to), false) == burst(h, cfg, l, a, false),
+{
+    lemma_turned_counts(h, cfg, l, a, i, to);
+}
+
+/// The probes let go of the acts as `whole_next` keeps them.
+pub proof fn lemma_roaded(h: Seq<Ev>, old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, n: int)
+    requires
+        0 <= n,
+    ensures
+        probes(h, roaded(old, new, c, a, n)) == probes(h, a),
+{
+    if on_road(old, new, c) {
+        reveal(pathed);
+        lemma_last_opened(a, n);
+        let i = last_opened(a, n);
+        if i > 0 {
+            lemma_turned_probes(h, a, i, road(new, c));
+        }
+    }
+}
+
+proof fn lemma_turned_probes(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        probes(h, turned(a, i, to)) == probes(h, a),
+    decreases a.len(),
+{
+    let t = turned(a, i, to);
+    lemma_turned_last(a, i, to);
+    if i == a.len() {
+        assert(t.drop_last() =~= a);
+    } else {
+        lemma_turned_probes(h, a.drop_last(), i, to);
+        assert(t.drop_last() =~= turned(a.drop_last(), i, to));
+    }
+}
+
+/// ... and what they count of a burst.
+proof fn lemma_roaded_burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, n: int)
+    requires
+        0 <= n,
+    ensures
+        burst(h, cfg, l, roaded(old, new, c, a, n), false) == burst(h, cfg, l, a, false),
+{
+    if on_road(old, new, c) {
+        reveal(pathed);
+        lemma_last_opened(a, n);
+        let i = last_opened(a, n);
+        if i > 0 {
+            lemma_turned_burst(h, cfg, l, a, i, road(new, c));
+        }
+    }
+}
+
+// =====================================================================================================================
+// The datagrams, continued
+// =====================================================================================================================
+
 /// One datagram more: a probe counts in neither, any other in both.
 #[verifier::spinoff_prover]
 proof fn lemma_spent_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, a: Seq<Act>)
@@ -454,7 +619,6 @@ proof fn lemma_spent_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
         polls_on(r, o),
-        homed(r, 0),
         0 <= n < xs.len(),
         xs[n] is Sent,
         owed_by(h, a, r.at(stop(r, true, o, xs, n))),
@@ -470,7 +634,7 @@ proof fn lemma_spent_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
         reveal(starts_at);
     }
     assert(put(a, xs[n]).drop_last() =~= a);
-    lemma_polls_spent(r, o, p, q);
+    lemma_polls_count(r, o, p, q);
     if probes(h, a) == 0 || !can_probe(ps) {
         if flying(ps).len() == 0 {
             lemma_ps_len(h[xs[n]->Sent_at as int], ps);
@@ -480,8 +644,8 @@ proof fn lemma_spent_put(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
             if !unprobing(r, p, u + 1) {
                 lemma_probe_let(h, r, o, b, xs, m, n, u);
             }
-            lemma_polls_spent(r, o, p, u + 1);
-            lemma_polls_spent(r, o, u + 1, q);
+            lemma_polls_count(r, o, p, u + 1);
+            lemma_polls_count(r, o, u + 1, q);
         }
     }
 }
@@ -493,7 +657,6 @@ pub proof fn lemma_spent_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
         polls_on(r, o),
-        homed(r, 0),
         0 <= n <= xs.len(),
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
         owed_by(h, b, r.at(o)),
@@ -509,7 +672,7 @@ pub proof fn lemma_spent_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o
     }
     let j = stop(r, true, o, xs, n);
     if n == 0 {
-        lemma_polls_spent(r, o, o, j);
+        lemma_polls_count(r, o, o, j);
         lemma_run_restart(r, m, o, j);
         lemma_burst_falls(h, cfg, l, b, run_acts(r, m, o, j));
     } else {
@@ -534,7 +697,6 @@ proof fn lemma_spent_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: in
         starts_at(h, r, true, o, b, xs, m),
         even(h, r, o, b),
         polls_on(r, o),
-        homed(r, 0),
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
         owed_by(h, b, r.at(o)),
         spent_by(h, cfg, l, b, r.at(o)),
@@ -548,7 +710,7 @@ proof fn lemma_spent_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: in
     assert(ld_ok(r) && 0 <= o) by {
         reveal(starts_at);
     }
-    lemma_polls_spent(r, o, i, k);
+    lemma_polls_count(r, o, i, k);
     lemma_run_restart(r, m, i, k);
     lemma_burst_falls(h, cfg, l, weave(r, m, true, o, b, xs, n), run_acts(r, m, i, k));
 }
@@ -636,29 +798,56 @@ spec fn keys_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -
     forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == given_up(s, k)
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_view_keys(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+/// The acts as `whole_next` keeps them give up the spaces that the woven ones do.
+proof fn lemma_roaded_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, new: SpecServer, c: ConnId, a: Seq<Act>, n: int)
     requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        tps_as(led_of(run, units, k).0, ls),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        0 <= n,
     ensures
-        keys_as(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld.now_state()),
+        forall|s: LdState| #[trigger] keys_as(h, cfg, l, roaded(old, new, c, a, n), s) ==> keys_as(h, cfg, l, a, s),
 {
-    hide(server_ok_run);
-    hide(tps_as);
-    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
-    let j = led_of(run, units, k).0.who[c];
+    let g = roaded(old, new, c, a, n);
+    assert forall|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) == discarded(h, cfg, l, g, k) by {
+        if on_road(old, new, c) {
+            reveal(pathed);
+            lemma_last_opened(a, n);
+            let i = last_opened(a, n);
+            if i > 0 {
+                lemma_turned_discarded(h, cfg, l, a, i, road(new, c), k);
+            }
+        }
+    }
     reveal(keys_as);
-    lemma_seen_keys(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x);
+}
+
+/// `pathed`'s act gives no space up.
+proof fn lemma_turned_discarded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, to: Addr, k: PacketKind)
+    requires
+        0 <= i <= a.len(),
+    ensures
+        discarded(h, cfg, l, turned(a, i, to), k) == discarded(h, cfg, l, a, k),
+{
+    let t = turned(a, i, to);
+    lemma_turned_last(a, i, to);
+    lemma_turned_strip(a, i, to);
+    if k is Initial {
+        if discarded(h, cfg, l, a, k) {
+            let x = choose|x: int| 0 <= x < a.len() && ((#[trigger] a[x]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(t[if x < i { x } else { x + 1 }] == a[x]);
+        }
+        if discarded(h, cfg, l, t, k) {
+            let y = choose|y: int| 0 <= y < t.len() && ((#[trigger] t[y]) matches Act::Opened { p, .. } && p.kind is Handshake);
+            assert(y != i);
+            assert(a[if y < i { y } else { y - 1 }] == t[y]);
+        }
+    } else if k is Handshake {
+        lemma_blind_tls(h, cfg, l, l, t);
+        lemma_blind_tls(h, cfg, l, l, a);
+    }
 }
 
 /// A transmit of the slot's own.
 #[verifier::spinoff_prover]
-proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -666,8 +855,6 @@ proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         units[i] matches Unit::Transmit { slot, .. } && slot == c,
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
         spent_by(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state()),
     ensures
         spent_by(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q.h3s.conn.ld.now_state()),
@@ -676,8 +863,7 @@ proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_step(h, cfg, run, units, i, c, x);
-    lemma_view_stayed(h, cfg, ls, run, units, i + 1, c, x);
+    lemma_open_any(h, cfg, run, units, i, c);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
@@ -686,11 +872,9 @@ proof fn lemma_spent_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
         assert(xs[v] == w2.ls[j].acts[w.ls[j].acts.len() + v]);
     }
     lemma_open_polled(h, cfg, run, units, i, c);
-    lemma_owed_upto(h, cfg, run, units, i, c, x);
-    assert(homed(r, 0)) by {
-        reveal(stayed_by);
-    }
+    lemma_owed_upto(h, cfg, run, units, i, c);
     lemma_spent_woven(h, cfg, ls[j], r, o, b, xs, m);
+    lemma_roaded_burst(h, cfg, ls[j], old, new, c, woven(r, m, true, o, b, xs), b.len() as int);
 }
 
 /// ... of a unit of the run.
@@ -733,7 +917,7 @@ proof fn lemma_other_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// Any other unit.
 #[verifier::spinoff_prover]
-proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -741,8 +925,6 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         !(units[i] matches Unit::Transmit { slot, .. } && slot == c),
         led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Open && run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
         spent_by(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state()),
     ensures
         spent_by(h, cfg, ls[led_of(run, units, i + 1).0.who[c]], whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], run[i + 1].slots[c].q.h3s.conn.ld.now_state()),
@@ -751,7 +933,7 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     let (old, u, new) = (run[i], units[i], run[i + 1]);
     let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
     let j = w.who[c];
-    lemma_open_step(h, cfg, run, units, i, c, x);
+    lemma_open_any(h, cfg, run, units, i, c);
     let (r, m) = (new.slots[c].q.h3s.conn.ld, new.slots[c].addrs);
     let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
     let (b, xs) = (fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
@@ -770,20 +952,25 @@ proof fn lemma_spent_other(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         by {
         reveal(renewed_for);
     }
-    lemma_view_keys(h, cfg, ls, run, units, i, c, x);
-    lemma_view_keys(h, cfg, ls, run, units, i + 1, c, x);
+    lemma_home_tally(h, cfg, ls, run, units, i, c);
+    lemma_home_tally(h, cfg, ls, run, units, i + 1, c);
+    assert(keys_as(h, cfg, ls[j], b, r.at(o)) && keys_as(h, cfg, ls[j], whole_of(run, units, i + 1)[j], r.now_state())) by {
+        reveal(keys_as);
+    }
+    let g = woven(r, m, u is Transmit, o, b, xs);
+    lemma_roaded_keys(h, cfg, ls[j], old, new, c, g, b.len() as int);
     lemma_spent_still(h, cfg, ls[j], r, m, u is Transmit, o, b, xs, m);
+    lemma_roaded_burst(h, cfg, ls[j], old, new, c, g, b.len() as int);
 }
 
 /// ... and one that the unit made: it has sent nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
         !led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
         run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
     ensures
         burst(h, cfg, l, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], false) == 0,
 {
@@ -797,7 +984,7 @@ proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     lemma_led_heard(h, cfg, run, units, i);
     lemma_led_heard(h, cfg, run, units, i + 1);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
-    lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
+    lemma_next_pathed(h, old, u, new, w, w2, fs, c);
     assert(j >= w.ls.len() && j < w2.ls.len()) by {
         lemma_leads(old, u, new, w, w2, h, c);
         reveal(unit_at);
@@ -810,18 +997,18 @@ proof fn lemma_spent_born(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecSer
     let o = if old.slots.contains_key(c) { old.slots[c].q.h3s.conn.ld.steps.len() as int } else { 0 };
     let zs = lemma_woven_tail(h, r, m, u is Transmit, o, Seq::empty(), w2.ls[j].acts.skip(0), m);
     lemma_burst_falls(h, cfg, l, Seq::empty(), zs);
+    lemma_roaded_burst(h, cfg, l, old, new, c, woven(r, m, u is Transmit, o, Seq::empty(), w2.ls[j].acts.skip(0)), 0);
 }
 
-/// At every view, the acts of a life that stayed count no more of a burst than its connection.
+/// At every view, the acts of a life count no more of a burst than its open connection, wherever its client is.
 #[verifier::spinoff_prover]
-pub proof fn lemma_spent_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_spent_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         spent_by(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld.now_state()),
     decreases k,
@@ -830,16 +1017,16 @@ pub proof fn lemma_spent_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     if k > 0 {
         let i = k - 1;
         if led_of(run, units, i).0.who.contains_key(c) {
-            lemma_open_step(h, cfg, run, units, i, c, x);
-            lemma_stay_on(h, cfg, ls, run, units, i, led_of(run, units, i).0.who[c], x);
-            lemma_spent_upto(h, cfg, ls, run, units, i, c, x);
+            lemma_open_any(h, cfg, run, units, i, c);
+            lemma_tps_back(h, cfg, ls, run, units, i);
+            lemma_spent_upto(h, cfg, ls, run, units, i, c);
             if units[i] is Transmit && units[i]->Transmit_slot == c {
-                lemma_spent_sent(h, cfg, ls, run, units, i, c, x);
+                lemma_spent_sent(h, cfg, ls, run, units, i, c);
             } else {
-                lemma_spent_other(h, cfg, ls, run, units, i, c, x);
+                lemma_spent_other(h, cfg, ls, run, units, i, c);
             }
         } else {
-            lemma_spent_born(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c, x);
+            lemma_spent_born(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, i, c);
         }
     }
 }

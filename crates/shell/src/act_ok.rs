@@ -17,6 +17,8 @@ use crate::lives::ticks_ok;
 #[allow(unused_imports)]
 use crate::master::*;
 #[allow(unused_imports)]
+use crate::paths_home::{burst_fits, lost_counted};
+#[allow(unused_imports)]
 use crate::outs::all_fresh;
 #[allow(unused_imports)]
 use crate::rested::*;
@@ -144,7 +146,16 @@ pub open spec fn persists_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
     forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, i, j)
 }
 
-/// Of where the datagram `h[at]` goes, and of its window and the burst limit, what is not proved (carryover mm-persist-all, mm-path-window,
+/// What is proved of every life at the datagram `h[at]`, however often its client moved: the burst limit (`paths_burst`), and that the
+/// controller has taken every loss, unless the datagram may take of the records kept for probes (`paths_kept`).
+spec fn paths_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+    weighs_any(h, at, ps) ==> {
+        &&& burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+        &&& none_kept(h, cfg, l, a) || takes_reserve(ps) || probes(h, a) > 0 && can_probe(ps)
+    }
+}
+
+/// Of where the datagram `h[at]` goes and of its window, what is not proved (carryover mm-persist-all, mm-path-window,
 /// mm-rec-paths).
 #[verifier::opaque]
 pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
@@ -158,11 +169,13 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     } else {
         // mm-rec-paths
         &&& to == current_path(h, cfg, l, a) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
-        &&& weighs_any(h, at, ps) ==> losses_counted(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(
+        &&& weighs_any(h, at, ps) ==> (losses_counted(h, cfg, l, a) || !takes_reserve(ps) && persists_counted(h, cfg, l, a)) && flight_bytes(
             h,
+            cfg,
+            l,
             a,
-        ) > 0 && can_probe(ps)
-        &&& weighs_any(h, at, ps) ==> burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST || probes(h, a) > 0 && can_probe(ps)
+            to,
+        ) + ps_flight(ps) <= cc(h, a, to).cwnd || probes(h, a) > 0 && can_probe(ps)
     }
 }
 
@@ -264,7 +277,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
-    &&& refused_live(h, cfg, l)
+    &&& refused_live(h, cfg, l) && burst_fits(h, cfg, l) && lost_counted(h, cfg, l)
     &&& crate::quits_told::quits_told(h, cfg, l)
 }
 
@@ -924,6 +937,7 @@ proof fn lemma_window_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     requires
         window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
+        paths_here(h, cfg, l, a, at, ps),
     ensures
         window_fine(h, cfg, l, a, at, ps),
 {
@@ -967,6 +981,7 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
         dgram_had(h, cfg, l, a, at, ps, gens),
         dgram_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
+        paths_here(h, cfg, l, a, at, ps),
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -1563,7 +1578,11 @@ proof fn lemma_window_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         l.acts[n] is Sent,
     ensures
         window_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at as int, l.acts[n]->Sent_ps),
+        paths_here(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_at as int, l.acts[n]->Sent_ps),
 {
+    assert(burst_fits(h, cfg, l) && lost_counted(h, cfg, l)) by {
+        reveal(life_had);
+    }
     assert(dgrams_from(h, cfg, l) && windows_fit(h, cfg, l) && (l.acts[0] is Opened || l.acts[0] is Refused)) by {
         reveal(life_had);
     }
@@ -1877,6 +1896,23 @@ proof fn lemma_story_windows(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     reveal(windows_fit);
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_story_paths(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+    requires
+        accounted_by(h, cfg, y),
+        0 <= j < y.whole().len(),
+    ensures
+        burst_fits(h, cfg, y.whole()[j]),
+        lost_counted(h, cfg, y.whole()[j]),
+{
+    reveal(accounted_by);
+    assert(y.ls.len() == y.whole().len()) by {
+        reveal(same_lives);
+    }
+    crate::paths_burst::lemma_burst_end(h, cfg, y.run, y.units, y.ls, j);
+    crate::paths_kept::lemma_kept_end(h, cfg, y.run, y.units, y.ls, j);
+}
+
 /// The whole lives of a story that accounts for the history have all that the arms use.
 #[verifier::spinoff_prover]
 pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
@@ -1892,6 +1928,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     lemma_story_windows(h, cfg, y, j);
     lemma_story_first(h, cfg, y, j);
     lemma_story_begun(h, cfg, y, j);
+    lemma_story_paths(h, cfg, y, j);
     reveal(accounted_by);
     let (l, m) = (y.ls[j], y.whole()[j]);
     assert(same_life(l, m)) by {
