@@ -248,6 +248,7 @@ pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         !rests(h, cfg, l),
 {
     hide(debt);
+    hide(rests);
     let (g, a, d) = (h.take(at), l.acts.take(i), Duty::Echo(n, x));
     assert(owes(g, cfg, l, a, until, d));
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
