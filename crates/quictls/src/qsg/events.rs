@@ -798,6 +798,7 @@ proof fn lemma_kp_wrote(s: SpecQuicServer, v0: SpecQuicServer, v1: SpecQuicServe
         v1.h3s.conn.v_pns_keyed(v0.h3s.conn),
         v1.h3s.conn.rx_log == v0.h3s.conn.rx_log,
         v1.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+        v1.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
         quic::conn::conn_close_kept(v0.h3s.conn, v1.h3s.conn),
         v1.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         e is Sent,

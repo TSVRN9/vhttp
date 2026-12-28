@@ -257,6 +257,7 @@ pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
         c.v_keyed_same(o),
         !(o.v_phase_spec() is Open) ==> c.v_close_spec() == o.v_close_spec(),
         !(o.v_phase_spec() is Open) ==> quic::conn::log_grown(o.v_out_log(), c.v_out_log()),
+        c.hs.local_tp == o.hs.local_tp,
     ensures
         taken_same(c, log),
 {

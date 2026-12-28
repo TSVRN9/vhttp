@@ -450,6 +450,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec()
     &&& quic::conn::conn_close_kept(v0.h3s.conn, w.h3s.conn)
     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
+    &&& w.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v_fed_kept(w.h3s.conn, v0.h3s.conn)
     &&& w.h3s.conn.now == v0.h3s.conn.now
@@ -1222,6 +1223,7 @@ proof fn lemma_failed_step(v0: SpecQuicServer, vf: SpecQuicServer, v: SpecQuicSe
         v.h3s.conn.v_live(PacketKind::Initial) ==> v0.h3s.conn.v_live(PacketKind::Initial),
         v.h3s.conn.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
+        v.h3s.conn.hs.local_tp == v0.h3s.conn.hs.local_tp,
         !(v.h3s.conn.v_phase_spec() is Open),
         !(v0.h3s.conn.v_phase_spec() is Open) ==> v.h3s.conn.v_close_spec() == v0.h3s.conn.v_close_spec(),
     ensures

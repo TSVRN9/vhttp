@@ -1176,7 +1176,6 @@ pub proof fn lemma_unfold_v_pns_keyed(this: SpecConn, o: SpecConn)
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
-            &&& this.hs.local_tp == o.hs.local_tp
             &&& this.hs.ids@.odcid == o.hs.ids@.odcid && this.hs.ids@.client_scid == o.hs.ids@.client_scid
             &&& this.spaces.recv_i.received_pns() == o.spaces.recv_i.received_pns()
             &&& this.spaces.recv_h.received_pns() == o.spaces.recv_h.received_pns()
