@@ -18,6 +18,8 @@ use super::qs_kp::*;
 #[cfg(verus_keep_ghost)]
 use super::qs_link::rx_pkts;
 #[cfg(verus_keep_ghost)]
+use super::qs_met::walk_offs;
+#[cfg(verus_keep_ghost)]
 use super::qs_step::receive_step;
 use super::qs_taken::*;
 use super::qs_view::*;
@@ -89,9 +91,28 @@ pub open spec fn drops_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
     &&& took.len() == ps.len()
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
+    // while the handshake's keys are there, each entry names the place where the walk found its packet
+    &&& places_by(o, n, d, now, took)
     &&& forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] ==> dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& error_dropped(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, error_by(o, d, now), took)
     &&& whole_by(o, d, now)
+}
+
+/// The log goes on from `o` to `n` by entries that name the places of the marked packets, unless `o` has only 1-RTT keys left.
+///
+/// The second pass, which TLS completes on the datagram, has only those, and its packet is the last of its datagram.
+#[verifier::opaque]
+pub open spec fn places_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, took: Seq<bool>) -> bool {
+    d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> (got_places(o.log) + marked_off(walk_offs(o, d, now),
+        took)).is_prefix_of(got_places(n.log))
+}
+
+/// The pipeline's pass of `receive` over an open connection: the log went on by the packets it took, each at the walk's place.
+#[verifier::opaque]
+pub open spec fn rx_placed(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> bool {
+    let rx = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
+    o.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> exists|c1: SpecConn| #[trigger] pipe_mid(o.h3s.conn, rx, d, path, now, rand, c1, n.h3s.conn) && placed_told(
+        o.h3s.conn, c1, path, d.len() as usize, now, rx.packets, rx.error, walk_offs(o, d, now), o.log, n.log)
 }
 
 /// The packet in error `e`, judged after `ps`, left the connection open for a reason to drop it.
@@ -123,8 +144,34 @@ pub proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyP
     ensures
         dropped_all(c, n, path, len, now, ps, e, took),
 {
-    lemma_walk_wf(d, ks, kp, largest3(c), ps, e);
     let took = crate::qsg::logrx::lemma_rx_took(c, n, path, len, ps, e, now, rand);
+    lemma_dgram_drops_of(c, n, ks, kp, d, path, len, now, rand, ps, e, took);
+    took
+}
+
+/// The same of the `took` that the step is known to have marked.
+pub proof fn lemma_dgram_drops_of(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyPair>>, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, d: Seq<u8>, path: PathId,
+    len: usize, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        rec_tied(c) && recs_plain(c),
+        c.v_phase_spec() is Open,
+        walk_ok(d, ks, kp, largest3(c), ps, e),
+        conn_step_on_datagram(c, n, path, len, ps, e, now, rand),
+        quic::rfc_conn::conn_took_logged(c, n, path, len, now, ps, e, took),
+    ensures
+        dropped_all(c, n, path, len, now, ps, e, took),
+{
+    lemma_walk_wf(d, ks, kp, largest3(c), ps, e);
+    assert(took.len() == ps.len()) by {
+        reveal(quic::rfc_conn::conn_took_logged);
+        reveal(quic::conn::conn_marked);
+    }
+    assert(n.rx_log == c.rx_log + marked_pkts(path, rx_time(c, now), c.out_log.len(), ps, took)) by {
+        reveal(quic::rfc_conn::conn_took_logged);
+    }
+    assert(quic::conn::conn_marked(c, n, path, len, ps, e, took)) by {
+        reveal(quic::rfc_conn::conn_took_logged);
+    }
     assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c, n, path, len, rx_time(c, now), ps, took, i) by {
         lemma_dropped_why(c, n, path, len, rx_time(c, now), ps, e, took, i);
     }
@@ -133,7 +180,6 @@ pub proof fn lemma_dgram_drops(c: SpecConn, n: SpecConn, ks: Seq<Option<SpecKeyP
             lemma_error_why(c, n, path, len, rx_time(c, now), ps, code, h, took);
         }
     }
-    took
 }
 
 /// A reason stays one while no connection that has ended opens again.
@@ -198,21 +244,46 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         o.h3s.conn.v_phase_spec() is Open,
         rx_logged(o, s1, d),
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        rx_placed(o, s1, d, path, now, rand),
     ensures
         dropped_all(o.h3s.conn, s1.h3s.conn, path, d.len() as usize, now, opened_by(o, d, now), error_by(o, d, now), took),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> got_places(s1.log) == got_places(o.log) + marked_off(walk_offs(o, d, now), took),
+        places_by(o, s1, d, now, took),
         o.keys.len() == 3,
 {
     let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
     let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
-    let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
     assert(o.keys.len() == 3 && rec_tied(c0) && recs_plain(c0)) by {
         reveal(rx_logged);
         reveal(recs_told);
     }
     lemma_walk_by(o, d, now);
-    lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
-    let took = lemma_dgram_drops(c0, c1, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c0)), o.kp, d, path, d.len() as usize, now, rand, opened_by(o, d, now), error_by(o, d, now));
-    lemma_drop_later(c0, c1, c2, path, d.len() as usize, rx_time(c0, now), opened_by(o, d, now), error_by(o, d, now), took);
+    let ks = rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c0));
+    let (ps, e, len) = (opened_by(o, d, now), error_by(o, d, now), d.len() as usize);
+    let took = if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        reveal(rx_placed);
+        let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2) && placed_told(c0, c1, path, len, now,
+            rx.packets, rx.error, walk_offs(o, d, now), o.log, s1.log);
+        reveal(placed_told);
+        let took = choose|took: Seq<bool>| #[trigger] quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, rx.packets, rx.error,
+            took) && got_places(s1.log) == got_places(o.log) + marked_off(walk_offs(o, d, now), took);
+        lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
+        lemma_dgram_drops_of(c0, c1, ks, o.kp, d, path, len, now, rand, ps, e, took);
+        lemma_drop_later(c0, c1, c2, path, len, rx_time(c0, now), ps, e, took);
+        took
+    } else {
+        let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
+        lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
+        let took = lemma_dgram_drops(c0, c1, ks, o.kp, d, path, len, now, rand, ps, e);
+        lemma_drop_later(c0, c1, c2, path, len, rx_time(c0, now), ps, e, took);
+        took
+    };
+    assert(places_by(o, s1, d, now, took)) by {
+        reveal(places_by);
+        if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+            assert(got_places(s1.log).is_prefix_of(got_places(s1.log)));
+        }
+    }
     took
 }
 
@@ -280,6 +351,21 @@ proof fn lemma_after_phase(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     lemma_open_before(s3c.h3s.conn, new.h3s.conn, Seq::empty());
 }
 
+pub(super) proof fn lemma_places_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        log_ext(a, b),
+    ensures
+        got_places(a).is_prefix_of(got_places(b)),
+    decreases b.len(),
+{
+    reveal(log_ext);
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        lemma_places_ext(a, b.drop_last());
+    }
+}
+
 pub(super) proof fn lemma_pkts_ext(a: Seq<TlsCall>, b: Seq<TlsCall>)
     requires
         log_ext(a, b),
@@ -326,6 +412,7 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
         o.keys.len() == 3,
         log_ext(m.log, n.log),
         n.h3s.conn.v_phase_spec() is Open ==> m.h3s.conn.v_phase_spec() is Open,
+        places_by(o, m, d, now, took),
     ensures
         drops_by(o, n, d, path, now, took),
 {
@@ -333,6 +420,10 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
     lemma_drop_later(c, m.h3s.conn, n.h3s.conn, path, len, rx_time(c, now), ps, error_by(o, d, now), took);
     lemma_whole_by(o, d, now);
     lemma_pkts_ext(m.log, n.log);
+    lemma_places_ext(m.log, n.log);
+    assert(places_by(o, n, d, now, took)) by {
+        reveal(places_by);
+    }
     lemma_marked(path, rx_time(c, now), c.out_log.len(), ps, took);
     assert(got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took)) by {
         reveal(rx_logged);
