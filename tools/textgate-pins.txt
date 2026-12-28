@@ -1609,6 +1609,8 @@ mod crates/shell/src/lib.rs pub units_g ;
 mod crates/shell/src/lib.rs pub waits ;
 mod crates/shell/src/lib.rs pub wake ;
 mod crates/shell/src/lib.rs pub wire ;
+mod crates/shell/src/lib.rs pub order ;
+mod crates/shell/src/lib.rs pub course ;
 mod crates/shell/src/lib.rs pub drawn ;
 mod crates/shell/src/lib.rs pub exact ;
 mod crates/shell/src/lib.rs pub h3_told ;

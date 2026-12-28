@@ -71,7 +71,7 @@ pub open spec fn did(a: Seq<Did>, c: Call, sig: i32) -> Seq<Did> {
 }
 
 /// The call an event of the history stands for, when it is recorded as soon as that call has returned.
-pub open spec fn listed(e: Ev) -> Option<Did> {
+pub open spec fn as_did(e: Ev) -> Option<Did> {
     match e {
         Ev::Clock { read, .. } => Some(Did::Read(read)),
         Ev::Rand { bytes } => Some(Did::Drew(bytes)),
@@ -104,7 +104,7 @@ pub open spec fn follows(m: Seq<Did>, h: Seq<Ev>, w: Seq<Came>) -> bool
         match m.last() {
             Did::Told => follows(m.drop_last(), h, w),
             Did::Came(x) => w == seq![x] && follows(m.drop_last(), h, Seq::empty()),
-            d => h.len() > 0 && listed(h.last()) == Some(d) && follows(m.drop_last(), h.drop_last(), w),
+            d => h.len() > 0 && as_did(h.last()) == Some(d) && follows(m.drop_last(), h.drop_last(), w),
         }
     }
 }
@@ -265,11 +265,11 @@ pub proof fn lemma_follows_came(m: Seq<Did>, h: Seq<Ev>, x: Came)
 pub proof fn lemma_follows_both(m: Seq<Did>, h: Seq<Ev>, w: Seq<Came>, e: Ev)
     requires
         follows(m, h, w),
-        listed(e) is Some,
+        as_did(e) is Some,
     ensures
-        follows(m.push(listed(e)->0), h.push(e), w),
+        follows(m.push(as_did(e)->0), h.push(e), w),
 {
-    let d = listed(e)->0;
+    let d = as_did(e)->0;
     reveal_with_fuel(follows, 2);
     assert(m.push(d).drop_last() =~= m);
     assert(h.push(e).drop_last() =~= h);
