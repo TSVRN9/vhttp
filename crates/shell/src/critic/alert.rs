@@ -894,6 +894,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, 4, #[trigger] ps[j]),
         a.len() > 0 && a[0] is Opened && ev_peer(h[a[0]->Opened_at]) == ev_peer(h[4]),
         current_path(h, cfg, l, a) == ev_peer(h[4]),
+        !must_leave(h, cfg, l, a, ev_peer(h[4])),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
         amp_ok(h, cfg, l, a, 4),
@@ -949,6 +950,10 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
     lemma_alert_one(h, cfg, l, ps);
     lemma_alert_from(h, a, from);
     assert(their_tp(tls(h, cfg, l, a).1) == quic::tp::spec_default_tp());
+    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Sent) by {
+        assert(i == 0 || i == 1);
+    }
+    crate::critic::clauses::lemma_unsent_not_left(h, cfg, l, a, from);
     lemma_sent_parts(h, cfg, l, a, ps, gens);
 }
 

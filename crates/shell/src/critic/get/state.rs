@@ -90,19 +90,50 @@ pub proof fn lemma_tls(r: Run, n: nat)
         lemma_upto(r, m);
         lemma_tls(r, m);
         if m == 1 || m == 5 {
-            lemma_draws(r);
-            reveal(tls_good);
-            assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
-            if m == 1 {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
-            } else {
-                lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, n), r.pool2, r.s1, r.e1, r.s2, r.e2);
-            }
+            lemma_tls_drawn(r, m);
         } else {
-            lemma_each(m as int);
-            lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, n));
+            lemma_tls_resting(r, m);
         }
     }
+}
+
+/// TLS takes a message at acts 1 and 5.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_drawn(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        tls_good(r),
+        m == 1 || m == 5,
+        upto(r, m + 1).drop_last() == upto(r, m),
+        upto(r, m + 1).last() == act(r, m as int),
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    lemma_draws(r);
+    reveal(tls_good);
+    assert(Seq::<SpecTlsEvent>::empty() + r.e1 =~= r.e1);
+    if m == 1 {
+        lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, m + 1), r.pool1, tls_new(), Seq::empty(), r.s1, r.e1);
+    } else {
+        lemma_tls_takes(hist(r), r.cfg, life(r), upto(r, m + 1), r.pool2, r.s1, r.e1, r.s2, r.e2);
+    }
+}
+
+/// At the other acts it rests.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_resting(r: Run, m: nat)
+    requires
+        within(r, m + 1),
+        !(m == 1 || m == 5),
+        upto(r, m + 1).drop_last() == upto(r, m),
+        upto(r, m + 1).last() == act(r, m as int),
+        tls(hist(r), r.cfg, life(r), upto(r, m)) == tls_at(r, m),
+    ensures
+        tls(hist(r), r.cfg, life(r), upto(r, m + 1)) == tls_at(r, m + 1),
+{
+    lemma_each(m as int);
+    lemma_tls_rests(hist(r), r.cfg, life(r), upto(r, m + 1));
 }
 
 /// The handshake is complete from the sixth act on.

@@ -1067,7 +1067,7 @@ proof fn lemma_again_wired(r: Run)
 #[verifier::opaque]
 pub open spec fn probe_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
-    &&& current_path(h, cfg, l, a) == to && validated(h, a, to) && probes(h, a) > 0
+    &&& current_path(h, cfg, l, a) == to && validated(h, a, to) && probes(h, a) > 0 && !must_leave(h, cfg, l, a, to)
     &&& at_home(h, a, to)
 }
 
@@ -1112,6 +1112,9 @@ proof fn lemma_again_open(r: Run)
     lemma_tail_probes(r, 19);
     assert(upto(r, 19)[0] == act(r, 0));
     assert(ev_peer(hist(r)[3 + z(r)]) == r.from);
+    assert(upto(r, 19)[4] == act(r, 4));
+    assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
+    crate::critic::clauses::lemma_shaken_not_left(hist(r), r.cfg, life(r), upto(r, 19), r.from, 4);
     reveal(probe_open);
 }
 

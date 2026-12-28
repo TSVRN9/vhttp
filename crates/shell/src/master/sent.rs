@@ -512,7 +512,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (Section 8.2) to verify the peer's ownership of the address if
     //# validation is not already underway.
     // "if": one that closes for the packet that would have moved it permits none (`stays_to_close`)
-    &&& to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
+    // nor on a path whose validation has surely failed (§9.3.2, quoted at `went_back`)
+    &&& to == current_path(h, cfg, l, a) && !must_leave(h, cfg, l, a, to) || stays_to_close(h, cfg, l, a, to, ps) || forall|i: int| 0 <= i < ps.len() ==> probing((#[trigger] ps[i]).frames)
     &&& amp_ok(h, cfg, l, a, at)
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7
     //# An endpoint MUST NOT send a packet if it would cause bytes_in_flight

@@ -49,10 +49,8 @@ verus! {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
 //# An endpoint only changes the address to which it sends packets in
 //# response to the highest-numbered non-probing packet.
-/// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's; and
-/// once validating that one failed, the last validated. An address that was validated is no new one: that a challenge there has no answer (the client
-/// had left when it went out, §9.3.3, and came back) takes the connection away only if it was the check that the path carries 1200 bytes
-/// (`path_failed`). Where it cannot go there, `Act::Path` says where it is.
+/// The path the connection is on: the address the newest 1-RTT packet came from (RFC 9000 §9.3), else the first's. Where it cannot go
+/// there, or went back once validating that one failed, `Act::Path` says where it is (`path_ok`): no clock moves it.
 pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Addr
     decreases a.len(), 1nat, 0nat, 0nat,
 {
@@ -65,30 +63,52 @@ pub open spec fn current_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             ) => ev_peer(h[at]),
             Act::Refused { at, .. } if a.len() == 1 => ev_peer(h[at]),
             Act::Path { to } => to,
-            _ => {
-                let x = current_path(h, cfg, l, a.drop_last());
-                if path_failed(h, cfg, l, a, x) {
-                    match last_valid(h, cfg, l, a, a.len()) {
-                        Some(y) => y,
-                        None => x,
-                    }
-                } else {
-                    x
-                }
-            },
+            _ => current_path(h, cfg, l, a.drop_last()),
         }
     }
 }
 
-/// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
-/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+/// The connection goes on on the path to `to`: for the packet just opened (`moved_off`), or because validating the path it was on failed
+/// (`went_back`).
 #[verifier::opaque]
 pub open spec fn path_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    moved_off(h, cfg, l, a, to) || went_back(h, cfg, l, a, to)
+}
+
+/// The packet just opened would have the connection on a path that it cannot use: it stays where it was; or, if it cannot use that one
+/// either (the packet retired the ID it had there, say), it goes on at an address that was validated.
+pub open spec fn moved_off(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
     let x = current_path(h, cfg, l, a);
     let was = current_path(h, cfg, l, a.drop_last());
     &&& a.len() > 1 && a.last() is Opened && to != x
     &&& unusable(h, cfg, l, a, x)
     &&& to == was || validated(h, a, to) && unusable(h, cfg, l, a, was)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# Endpoints SHOULD abandon path validation based on a timer.
+/// The server's timer found the validation of its path failed (at a clock read), and it goes back (`reverts_to`).
+pub open spec fn went_back(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    let x = current_path(h, cfg, l, a);
+    &&& a.len() > 0 && a.last() is Tick && to != x
+    &&& path_failed(h, cfg, l, a, x)
+    &&& reverts_to(h, cfg, l, a, to)
+}
+
+/// `to` was validated, the server cannot have given it up (`path_lost`), and every address validated after it may have failed: it is the last
+/// validated one of those that the server may still hold.
+pub open spec fn reverts_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr) -> bool {
+    exists|n: nat| n <= a.len() && #[trigger] newly_valid(h, a, n, to) && !path_lost(h, cfg, l, a, to)
+        && forall|m: nat, z: Addr| n < m <= a.len() && #[trigger] newly_valid(h, a, m, z) ==> path_failed(h, cfg, l, a, z)
+}
+
+/// The server must have left `x`: the validation failed by any round trip it may go by, and there is an address to go back to (§9.3.2).
+pub open spec fn must_leave(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    path_lost(h, cfg, l, a, x) && last_valid(h, cfg, l, a, a.len()) is Some
 }
 
 /// The connection can send nothing of use to `x`.
@@ -139,13 +159,13 @@ pub open spec fn carried_full(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
 
 pub open spec fn small_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
     &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && ev_data(h[a[n]->Sent_at]).len() >= 1200
-    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+    &&& may_be_over(h, cfg, l, a, n, x)
 }
 
 /// The address validated last by the first `n` acts, given up since or not: a client that is gone answers no challenge, neither where it went nor
-/// where it was (§9.3.3), and the server reverts all the same. Not one that is `path_failed`: it carries no 1200 bytes, or was forgotten.
+/// where it was (§9.3.3), and the server reverts all the same. Not one that may be `path_failed`: it may carry no 1200 bytes, or was forgotten.
 pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> Option<Addr>
-    decreases a.len(), 0nat, n, 1nat,
+    decreases n,
 {
     if n == 0 || n > a.len() {
         None
@@ -488,16 +508,9 @@ pub open spec fn came_after(h: Seq<Ev>, a: Seq<Act>, n: int, i: int, x: Addr) ->
     &&& challenged(h, a.take(i), n, x, true)
 }
 
-/// A challenge to `x` waits for its answer, neither `missing` nor given up.
+/// A challenge to `x` may wait for its answer still, neither `missing` nor over by every round trip the server may go by (`waits_by`).
 pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && time_of(h, a) < waits_until(
-        h,
-        cfg,
-        l,
-        a.take(n),
-        ev_now(h[a[n]->Sent_at]),
-        x,
-    ) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && !must_be_over(h, cfg, l, a, n, x) && exists|j: int| 0 <= j < a[n]->Sent_ps.len() && !missing(h, a, (#[trigger] a[n]->Sent_ps[j]).kind, a[n]->Sent_ps[j].pn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.3
@@ -790,39 +803,64 @@ pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
-//# Endpoints SHOULD abandon path validation based on a timer.
-/// How long the answer to a challenge sent to `x` at time `t`, after `q`, is waited for: three PTOs, of the current path or
-/// of `x` as it was, whichever is longer.
-pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, t: u64, x: Addr) -> int
-    decreases q.len(), 3nat, 0nat, 0nat,
-{
+//# A value of
+//# three times the larger of the current PTO or the PTO for the new path
+//# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+/// The least the answer to a challenge sent to `x` at time `t` is waited for, by the round trips after `q`: three PTOs, of the current path
+/// or of `x`, whichever is longer.
+pub open spec fn waits_until(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, t: u64, x: Addr) -> int {
     let p = 3 * rtt_base(rtt(h, cfg, l, q, x), their_mad(tls(h, cfg, l, q).1), PacketKind::OneRtt);
     t + if p < three_ptos(h, cfg, l, q) { three_ptos(h, cfg, l, q) } else { p }
 }
 
-/// A challenge sent to `x` stayed without its answer for that long; none sent to it since was answered, and the client
-/// did not go on using `x`.
-pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
-    decreases a.len(), 0nat, 0nat, 0nat,
-{
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
-        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
-        &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
-    }
+/// The most: three PTOs of the longest path that the client was on (`longest_ptos`), and no less than `waits_until`.
+pub open spec fn waits_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, t: u64, x: Addr) -> int {
+    let p = t + longest_ptos(h, cfg, l, q, q.len());
+    if p < waits_until(h, cfg, l, q, t, x) { waits_until(h, cfg, l, q, t, x) } else { p }
+}
+
+/// The wait for the challenge that act `n` sent `x` may be over: it was so at some point since, by the round trips then. A server looks at its
+/// timers when it likes, and what it found over stays so, whatever the round trip becomes.
+pub open spec fn may_be_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    exists|m: int| n < m <= a.len() && #[trigger] waits_until(h, cfg, l, a.take(m), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a.take(m))
+}
+
+/// It is over, whichever of its round trips the server goes by.
+pub open spec fn must_be_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    waits_by(h, cfg, l, a, ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
+}
+
+/// The challenge that act `n` sent `x` may have had no answer in time: none sent since was answered, and the client was not heard on `x`
+/// when the wait was surely over.
+pub open spec fn timed_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& challenged(h, a, n, x, false) && may_be_over(h, cfg, l, a, n, x)
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !(came_from(h, a, i, x, 0) && must_be_over(h, cfg, l, a.take(i + 1), n, x))
+}
+
+/// It has had none, surely: the wait is over (`must_be_over`), and the client was not heard on `x` when it might have been.
+pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& 0 <= n < a.len() && challenged(h, a, n, x, false) && must_be_over(h, cfg, l, a, n, x)
+    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !(came_from(h, a, i, x, 0) && may_be_over(h, cfg, l, a.take(i + 1), n, x))
+}
+
+/// A challenge sent to `x` may have stayed without its answer for too long (`timed_out`).
+pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && timed_out(h, cfg, l, a, n, x)
 }
 
 /// `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
 /// carries 1200 bytes (§14.2, as in `too_small`).
-pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
-    decreases a.len(), 0nat, 0nat, 0nat,
-{
+pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
     exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
-        let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
-        &&& t <= time_of(h, a)
-        &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)
+        &&& timed_out(h, cfg, l, a, n, x)
         &&& !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= MIN_INITIAL_DATAGRAM
     }
+}
+
+/// `path_failed`, surely (`out_of_time`).
+pub open spec fn path_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    exists|n: int| #[trigger] out_of_time(h, cfg, l, a, n, x) && (!validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len()
+        >= MIN_INITIAL_DATAGRAM)
 }
 
 /// Act `i` opened a 1-RTT packet from `x`, no probe, at time `t` or later.

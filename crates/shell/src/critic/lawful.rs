@@ -370,6 +370,8 @@ pub proof fn lemma_stays_behind_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         cid_for(h, a, c, x),
         forall|y: Addr| #[trigger] addrs(h, a).contains(y) && y != x ==> !without_id(h, a, y),
         !too_small(h, cfg, l, a, x),
+        // not the server's timer going back (`went_back`)
+        a.last() is Tick ==> !path_failed(h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -401,6 +403,8 @@ pub proof fn lemma_goes_astray_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         a.len() > 0,
         to != current_path(h, cfg, l, a.drop_last()),
         !unusable(h, cfg, l, a, current_path(h, cfg, l, a.drop_last())),
+        // not the server's timer going back (`went_back`)
+        a.last() is Tick ==> !path_failed(h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -422,10 +426,12 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     assert(carried_full(h, a, x));
 }
 
-/// A connection goes to another path when a packet opened, and at no other moment.
+/// A connection goes to another path when a packet opened, or when a validation failed (`went_back`), and at no other moment.
 pub proof fn lemma_path_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         a.len() > 0 && !(a.last() is Opened),
+        // not the server's timer going back (`went_back`)
+        a.last() is Tick ==> !path_failed(h, cfg, l, a, current_path(h, cfg, l, a)),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {

@@ -94,7 +94,7 @@ pub open spec fn pathless(ps: Seq<SpecOutPacket>) -> bool {
 #[verifier::opaque]
 pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, to: Addr) -> bool {
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to)
-    &&& current_path(h, cfg, l, a) == to
+    &&& current_path(h, cfg, l, a) == to && !must_leave(h, cfg, l, a, to)
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200 && bytes_for(h, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
     &&& burst(h, a, false) + 1200 <= BURST
@@ -1334,6 +1334,14 @@ proof fn lemma_path_open(r: Run, n: nat)
     lemma_none_lost(hist(r), r.cfg, life(r), upto(r, n));
     assert(upto(r, n)[0] == act(r, 0));
     assert(ev_peer(hist(r)[3 + z(r)]) == r.from);
+    if n == 2 {
+        assert(upto(r, n)[1] == act(r, 1));
+        crate::critic::clauses::lemma_unsent_not_left(hist(r), r.cfg, life(r), upto(r, n), r.from);
+    } else {
+        assert(upto(r, n)[4] == act(r, 4));
+        assert(hist(r)[7 + z(r)] == event(r, 7 + z(r)));
+        crate::critic::clauses::lemma_shaken_not_left(hist(r), r.cfg, life(r), upto(r, n), r.from, 4);
+    }
     reveal(path_open);
 }
 

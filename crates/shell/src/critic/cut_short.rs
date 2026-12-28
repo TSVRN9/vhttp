@@ -287,7 +287,6 @@ pub proof fn lemma_come_back_leaves_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
-    lemma_stays_valid(h, cfg, l, a, x);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
@@ -296,18 +295,6 @@ pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     ensures
         path_failed(h, cfg, l, a, x) ==> given_up(h, cfg, l, a, x) && (!validated(h, a, x) || !carried_full(h, a, x)),
 {
-}
-
-proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
-    requires
-        a.len() > 0,
-        a.last() is Tick,
-        current_path(h, cfg, l, a.drop_last()) == x,
-        validated(h, a, x) && carried_full(h, a, x),
-    ensures
-        current_path(h, cfg, l, a) == x,
-{
-    lemma_failed_is_given_up(h, cfg, l, a, x);
 }
 
 /// The near case: `x` was never validated, or did not carry the 1200 bytes of the challenge, which is out of time. A server that goes on there is refused, for the
@@ -327,9 +314,70 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         !act_ok(h, cfg, l, a, Act::Path { to: x }),
 {
     lemma_out_of_time(h, cfg, l, a, n, x);
-    lemma_leaves(h, cfg, l, a, x);
-    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+    lemma_lost_send_rejects(h, cfg, l, a, at, ps, gens, k);
     lemma_path_at_tick_rejects(h, cfg, l, a, x);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
+//# A value of
+//# three times the larger of the current PTO or the PTO for the new path
+//# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
+/// Row mm-path-backoff (mended): no challenge to `x` is out of time by the longest round trip yet, whatever it was when they were sent (an
+/// acknowledgement of what went elsewhere made one longer), so our connection may still wait, on `x`: the acts have it there, and do not
+/// say that it must have left.
+pub proof fn lemma_waits_by_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> time_of(h, a) < waits_by(h, cfg, l, a, ev_now(h[a[n]->Sent_at]), x),
+    ensures
+        current_path(h, cfg, l, a) == x,
+        !must_leave(h, cfg, l, a, x),
+{
+}
+
+/// The near case: the server does not go back on its timer while the wait for no challenge to its path may be over, by any round trip it had.
+pub proof fn lemma_goes_back_early_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        forall|n: int| 0 <= n < a.len() ==> !#[trigger] may_be_over(h, cfg, l, a, n, current_path(h, cfg, l, a)),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+}
+
+/// The near case: nor does it go back to an address that was never validated (§9.3.2: the last validated one).
+pub proof fn lemma_goes_back_unvalidated_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        forall|n: nat| n <= a.len() ==> !#[trigger] newly_valid(h, a, n, to),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Path { to }),
+{
+    reveal(path_ok);
+}
+
+/// What `out_of_time` has surely had, `timed_out` may have had.
+proof fn lemma_must_is_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        out_of_time(h, cfg, l, a, n, x),
+    ensures
+        timed_out(h, cfg, l, a, n, x),
+{
+    assert(a.take(a.len() as int) =~= a);
+    assert(may_be_over(h, cfg, l, a, n, x));
+    assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !(came_from(h, a, i, x, 0) && must_be_over(h, cfg, l, a.take(i + 1), n, x)) by {
+        let b = a.take(i + 1);
+        if must_be_over(h, cfg, l, b, n, x) {
+            assert(b.take(i + 1) =~= b);
+            assert(b[n] == a[n]);
+            assert(may_be_over(h, cfg, l, b, n, x));
+        }
+    }
 }
 
 /// A validation that is `out_of_time` failed.
@@ -338,24 +386,82 @@ proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
         out_of_time(h, cfg, l, a, n, x),
     ensures
         given_up(h, cfg, l, a, x),
-        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x),
+        !validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len() >= 1200 ==> path_failed(h, cfg, l, a, x) && path_lost(h, cfg, l, a, x),
 {
+    lemma_must_is_may(h, cfg, l, a, n, x);
     assert(challenged(h, a, n, x, false));
 }
 
-/// Where the acts have the connection once validating the address `x` it was at failed.
-proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+/// The server may go back to what `last_valid` names once validating the address `x` it is at failed, and there the acts then have it.
+proof fn lemma_leaves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr)
     requires
         a.len() > 0,
         a.last() is Tick,
-        current_path(h, cfg, l, a.drop_last()) == x,
+        current_path(h, cfg, l, a) == x,
+        x != y,
         path_failed(h, cfg, l, a, x),
+        last_valid(h, cfg, l, a, a.len()) == Some(y),
     ensures
-        current_path(h, cfg, l, a) == (match last_valid(h, cfg, l, a, a.len()) {
-            Some(y) => y,
-            None => x,
-        }),
+        act_ok(h, cfg, l, a, Act::Path { to: y }),
+        current_path(h, cfg, l, a.push(Act::Path { to: y })) == y,
 {
+    lemma_last_reverts(h, cfg, l, a, y, a.len());
+    let n = choose|n: nat| n <= a.len() && #[trigger] newly_valid(h, a, n, y) && !path_failed(h, cfg, l, a, y) && forall|m: nat, z: Addr|
+        n < m <= a.len() && #[trigger] newly_valid(h, a, m, z) ==> path_failed(h, cfg, l, a, z);
+    lemma_lost_is_failed(h, cfg, l, a, y);
+    assert(newly_valid(h, a, n, y));
+    assert(reverts_to(h, cfg, l, a, y));
+    assert(path_ok(h, cfg, l, a, y)) by {
+        reveal(path_ok);
+    }
+    assert(a.push(Act::Path { to: y }).drop_last() =~= a);
+}
+
+proof fn lemma_last_reverts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, k: nat)
+    requires
+        k <= a.len(),
+        last_valid(h, cfg, l, a, k) == Some(y),
+    ensures
+        exists|n: nat| n <= k && #[trigger] newly_valid(h, a, n, y) && !path_failed(h, cfg, l, a, y) && forall|m: nat, z: Addr|
+            n < m <= k && #[trigger] newly_valid(h, a, m, z) ==> path_failed(h, cfg, l, a, z),
+    decreases k,
+{
+    if exists|x: Addr| #[trigger] newly_valid(h, a, k, x) && !path_failed(h, cfg, l, a, x) {
+        assert(newly_valid(h, a, k, y));
+    } else {
+        lemma_last_reverts(h, cfg, l, a, y, (k - 1) as nat);
+        let n = choose|n: nat| n <= k - 1 && #[trigger] newly_valid(h, a, n, y) && !path_failed(h, cfg, l, a, y) && forall|m: nat, z: Addr|
+            n < m <= k - 1 && #[trigger] newly_valid(h, a, m, z) ==> path_failed(h, cfg, l, a, z);
+        assert(newly_valid(h, a, n, y));
+    }
+}
+
+/// A path that is surely lost may have failed.
+proof fn lemma_lost_is_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    ensures
+        path_lost(h, cfg, l, a, x) ==> path_failed(h, cfg, l, a, x),
+{
+    if path_lost(h, cfg, l, a, x) {
+        let n = choose|n: int| #[trigger] out_of_time(h, cfg, l, a, n, x) && (!validated(h, a, x) || !carried_full(h, a, x) && ev_data(h[a[n]->Sent_at]).len()
+            >= 1200);
+        lemma_must_is_may(h, cfg, l, a, n, x);
+        assert(challenged(h, a, n, x, false));
+    }
+}
+
+/// What is sent on a path that the server must have left, more than a close.
+proof fn lemma_lost_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        ev_peer(h[at]) == current_path(h, cfg, l, a),
+        must_leave(h, cfg, l, a, ev_peer(h[at])),
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    assert(!stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps)) by {
+        reveal(stays_to_close);
+    }
+    crate::critic::clauses::lemma_lost_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
 /// What is sent to an address that the acts do not have the connection at.
@@ -370,11 +476,12 @@ proof fn lemma_elsewhere_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     crate::critic::clauses::lemma_off_path_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
-/// An `Act::Path` comes only right after a packet.
+/// No `Act::Path` says at a clock read that the connection is where it was.
 proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     requires
         a.len() > 0,
         a.last() is Tick,
+        to == current_path(h, cfg, l, a),
     ensures
         !act_ok(h, cfg, l, a, Act::Path { to }),
 {
@@ -387,7 +494,7 @@ proof fn lemma_path_at_tick_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 //# address when validation of a new peer address fails.
 /// The client left `x`, the one address that was validated, for `y`. Its response there was lost, and it is heard no more: neither the
 /// challenge to `y` (act `n`) nor that to `x`, which it had left (act `m`, §9.3.3), was answered in time. The server goes back to `x`, which carried
-/// 1200 bytes: that is where the connection is, and a server that goes on at `y` is refused.
+/// 1200 bytes: the acts say so (`Act::Path`), that is where the connection is then, and a server that goes on at `y` is refused.
 pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
     requires
         0 < a.len(),
@@ -406,7 +513,9 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
         0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
     ensures
         given_up(h, cfg, l, a, x),
-        current_path(h, cfg, l, a) == x,
+        act_ok(h, cfg, l, a, Act::Path { to: x }),
+        current_path(h, cfg, l, a.push(Act::Path { to: x })) == x,
+        must_leave(h, cfg, l, a, y),
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
     lemma_out_of_time(h, cfg, l, a, m, x);
@@ -414,15 +523,8 @@ pub proof fn lemma_on_after_failing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_failed_is_given_up(h, cfg, l, a, x);
     let i = choose|i: nat| i <= a.len() && #[trigger] newly_valid(h, a, i, x);
     lemma_last_is(h, cfg, l, a, x, a.len(), i);
-    lemma_leaves(h, cfg, l, a, y);
-    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
-}
-
-/// The challenge that act `n` sent to `x` had no answer in time, and the client did not go on at `x` after that.
-pub open spec fn out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& 0 <= n < a.len() && challenged(h, a, n, x, false)
-    &&& waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x) <= time_of(h, a)
-    &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x))
+    lemma_leaves(h, cfg, l, a, y, x);
+    lemma_lost_send_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
 /// The one address that was validated, by act `i - 1`, is the last.
@@ -465,6 +567,16 @@ pub proof fn lemma_lawful_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         lemma_close_stays(h, cfg, l, a, current_path(h, cfg, l, a.take(i)), ps, i, j, c);
     }
     lemma_lawful_stop(h, cfg, l, a, i);
+    lemma_lawful_wait(h, cfg, l, a);
+}
+
+proof fn lemma_lawful_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) {
+    if a.len() > 0 && a.last() is Tick {
+        let x = current_path(h, cfg, l, a.drop_last());
+        if forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> time_of(h, a) < waits_by(h, cfg, l, a, ev_now(h[a[n]->Sent_at]), x) {
+            lemma_waits_by_now(h, cfg, l, a, x);
+        }
+    }
 }
 
 proof fn lemma_lawful_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) {
