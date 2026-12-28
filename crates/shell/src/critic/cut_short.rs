@@ -361,21 +361,35 @@ pub proof fn lemma_goes_back_unvalidated_rejects(h: Seq<Ev>, cfg: SpecConfig, l:
     reveal(path_ok);
 }
 
+/// A wait that must be over may be.
+proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
+    requires
+        0 <= n < a.len(),
+        must_be_over(h, cfg, l, a, n, x),
+    ensures
+        may_be_over(h, cfg, l, a, n, x),
+{
+    hide(tls);
+    assert(a.take(a.len() as int) =~= a);
+}
+
 /// What `out_of_time` has surely had, `timed_out` may have had.
+#[verifier::spinoff_prover]
 proof fn lemma_must_is_may(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
         out_of_time(h, cfg, l, a, n, x),
     ensures
         timed_out(h, cfg, l, a, n, x),
 {
-    assert(a.take(a.len() as int) =~= a);
-    assert(may_be_over(h, cfg, l, a, n, x));
+    hide(must_be_over);
+    hide(may_be_over);
+    hide(challenged);
+    hide(came_from);
+    lemma_over(h, cfg, l, a, n, x);
     assert forall|i: int| n < i < a.len() implies !#[trigger] challenged(h, a, i, x, true) && !(came_from(h, a, i, x, 0) && must_be_over(h, cfg, l, a.take(i + 1), n, x)) by {
         let b = a.take(i + 1);
         if must_be_over(h, cfg, l, b, n, x) {
-            assert(b.take(i + 1) =~= b);
-            assert(b[n] == a[n]);
-            assert(may_be_over(h, cfg, l, b, n, x));
+            lemma_over(h, cfg, l, b, n, x);
         }
     }
 }
