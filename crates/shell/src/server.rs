@@ -219,7 +219,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 secret bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// a random pool whose first 16 secret bytes key the route table's reset token index (design §9.4, fill QR-2) and whose next
     /// 32 are the Retry token key (`initial_ok`) and the 16 after those the static key of the stateless reset tokens
     /// (`unmatched_ok`). The history records both:
     /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
