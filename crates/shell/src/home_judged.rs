@@ -1023,10 +1023,6 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {
-    hide(linked);
-    hide(lotted);
-    hide(stamps);
-    hide(judged_all);
     hide(step_acts);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
