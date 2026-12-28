@@ -15,6 +15,12 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 ## Left
 
+- **An end that TLS made** (a handshake that fails: no packet-driven ground, and TLS was called after the last packet, often in the first datagram).
+  `gone_kept` and `gone_took` both ask that nothing was heard after the last live act, and `took_last` that the connection was there before. Needed:
+  quictls `lemma_one_heard` (qsg/heard_one.rs) for a call that ran TLS, and the PTO it left by the parameters TLS had then (`ended_by`, qsg/cuts.rs).
+- **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
+  `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
+  unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
 - A close of ours to a client that had not proved its address, or after something else had ended the connection.
 - A close that really was held back from a client that had not proved its address: `shut_unsaid`'s three-PTO wait and `!close_fits`.
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
