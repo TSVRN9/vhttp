@@ -10,9 +10,9 @@ demands the HelloRetryRequest. The premise is wrong. `quictls` test `curl_ch_two
 
 **Class.** C1 (a document claims more than is proved).
 
-**Fix.** No code of the server changed. `params_first` stays a premise, and its comment says which lives break it; `home_excepted::lemma_named_upto` lifts `lemma_judged_named` to a run with it as a premise.
-Open (docs/areas/cl-persist.md): whether a pair can be excused by `mad_anew` in such a life.
+**Fix.** No code of the server changed. The premise is now `mad_held`: the client's `max_ack_delay` was not raised after a pair was judged (`home_excepted::lemma_counted_upto`), which `params_first` implies and so does a
+delay of at most 25 ms. Open (docs/areas/cl-persist.md): in such a life with a greater delay the server judges by another delay than RFC 9002 B.8.
 
-**Catch.** `lemma_named_upto`'s ensures names `params_first`, so it cannot be dropped without a proof. A higher catch is the proof of the premise's replacement, which is the open item.
+**Catch.** `lemma_counted_upto`'s ensures names `mad_held`, so it cannot be dropped without a proof. A higher catch is that proof, which needs the server to judge by the delay held at declaration.
 
 **Evidence.** The test above passes: the server's one packet carries the HelloRetryRequest and the only keys are Initial's.

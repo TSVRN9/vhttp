@@ -14,38 +14,50 @@ between the two `Lost` acts. RFC 9002 B.8 judges the packets of one OnPacketsLos
 it at the pump that judges (`Pump_mad`), so the clause and the server agree. The two readings differ only if the value changes between a loss
 and its judgment: a pair needs an RTT sample before it, so the client's parameters were in before the loss. That is an argument, not a proof.
 
-## Step 2: row mm-persist-all (WIP, not Ready; `window_left` is unchanged)
-mm-persist-all.patch is applied, with its four failures against this tree fixed: `home_lasting::lemma_calm_floors` asks for `lossless`,
-`home_timed::lemma_timed_cat` for `0 <= i`, `lemma_quiet_timed` routes by `shell_route`, and `home_judged` speaks of `seen_in_run` (pairs
-lost with only losses between). Critic `critic::rtt::lemma_one_frame_counted_between_rejects` covers the second arm.
+## Step 2: row mm-persist-all (WIP; `window_left` is unchanged)
+`home_judged::judged_all` is of each prefix of a life's acts that judged a pair (`seen_in_run`: lost with only losses between), by what
+that prefix held. The pair is persisted; or its space was given up; or an ACK frame of the prefix named a number between (which
+`persistent_judged` refuses, so this is empty once the acts skip no number); or the client's `max_ack_delay` is now greater than the
+prefix had (`mad_raised`); or it waits in the lost batch begun, shown by the prefix's delay and by the batch's own `acked_before` flags.
+A frame read after the judging act excuses nothing: the flags were set before the batch was declared, and a unit's ACK frames are read
+after the controller's steps that it follows (`home_judged::heard_to`, from `home_lasting::steps_no_ack`).
+
+**Proved** (`home_excepted::lemma_counted_upto`): at a view of a `server_ok_run`, of the open slot of a life whose client stayed, with no
+lost record waiting, every pair seen is persisted or of a space given up, given `mad_held`. `mad_held` holds where each ack-eliciting
+packet left after the client's parameters (`lemma_params_held`), and where the client's `max_ack_delay` is at most 25 ms
+(`lemma_small_held`). This ends the two earlier open items: the other `max_ack_delay` of a whole life, and naming over all the acts.
+
+**Open: the server judges by another delay than the RFC.** RFC 9002 B.8 judges in OnPacketsLost, by `max_ack_delay` as it is when the
+packets are declared lost. quic reads it at the pump that takes the batch's last record (`Pump_mad`); the statement reads it at the
+`Counted` of the pair's second packet. The shell takes a datagram between two backlog steps (`server.rs`, `dgrams_next`), so the client's
+parameters can arrive between the two readings. Read from the code, not shown by a test: the server answers with a HelloRetryRequest; the
+client acknowledges it (the RTT sample) and holds its second ClientHello while the server sends two more ack-eliciting Initial packets;
+they are lost and declared in one batch with a further record after them; the second ClientHello, with `max_ack_delay` above 25 ms, is
+processed after the pair is counted and before the batch's last. The server then finds no persistent congestion that the statement
+demands. Fix, not done: the batch keeps the delay held when it was declared (beside `est` and `floor` in `SpecRecBatch`, read by
+`pc_apply`), and the statement reads `their_mad` at the `Lost` acts. Both together: the delay only goes from the default to the client's,
+which may be smaller too, so either change alone leaves the gap the other way round.
 
 Left before `persists_counted` can leave `act_ok::window_left`:
-1. One step of a run carries `judged_at` (`home_judged::lemma_judged_step`, five seeds), and nothing calls it: still to write are the range,
-   the unit's weave and the life (`home_lasting::lemma_lasting_range`, `lemma_lasting_woven`, `lemma_unit_lasting`, `lemma_lasting_upto`).
-2. What `judged_all` excepts is to be disproved: the space given up, a number between the two named, another `max_ack_delay` (the mad
-   lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
-3. The second arm (`home_look`: a loss is the `loser` frame's whose pass made it, proved). A loss pass takes every due packet of its
-   space (`RecSpaces::on_lost_b` ensures `lost_cut`), so no cost bound splits a look. Left: carry that over the run, so that two `Lost` acts
-   of one `loser` with no clock read or packet between are of one step; and eviction. `free_room_b` can give up one packet, count it and
-   give up another in one poll; if both were also past the time threshold (a full table of 1024, a probe owed, an ACK since that left a loss
-   time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
-   shown by a test. A loss pass in place of an eviction would break `rs_freed` (a pass moves loss times and may empty a store). Planned
-   instead: one eviction takes the three oldest records of a store into one lost batch, before any pump, so one poll makes at most one
-   eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot. Waits for the discard fix, which is in the
-   same recovery proofs.
+1. The fix above (else `mad_held` stays a premise, which no caller can meet for every client).
+2. `persists_counted` has no given-up space: a pair of a discarded space whose batch `pc_due` refuses is excused here and demanded there
+   (see "Open: a discard with an ACK of another space").
+3. The second arm of `lost_together` (`home_look`: one look for losses, the controller's acts between) and eviction; only the first is
+   proved.
+4. `lemma_counted_upto` is at views. `window_left` asks at each datagram sent, a prefix within a unit's woven acts: `judged_at` is carried
+   there (`home_judged_life::lemma_judged_range`) but no lemma gives it at the `Sent` act, with `lemma_sent_open` and `lemma_no_wait`. A
+   probe may go while a batch waits, which `window_left` allows.
 
-## What `judged_all` leaves open at a datagram (`home_excepted`, branch cl-persist-excepted)
+The second arm's plan: a loss is the `loser` frame's whose pass made it (`home_look`, proved). A loss pass takes every due packet of its
+space (`RecSpaces::on_lost_b` ensures `lost_cut`), so no cost bound splits a look. Left: carry that over the run, so that two `Lost` acts
+of one `loser` with no clock read or packet between are of one step; and eviction. `free_room_b` can give up one packet, count it and
+give up another in one poll; if both were also past the time threshold (a full table of 1024, a probe owed, an ACK since that left a loss
+time, which passed before the timer ran), the arm calls them lost together and the server counts two batches. Read from the code, not
+shown by a test. A loss pass in place of an eviction would break `rs_freed` (a pass moves loss times and may empty a store). Planned
+instead: one eviction takes the three oldest records of a store into one lost batch, before any pump, so one poll makes at most one
+eviction, its `Lost` acts are contiguous (the first arm) and the server judges them as one lot.
 
-- Waiting batch: closed. A packet that is no probe goes only with no lost record waiting (`lemma_sent_open`), and a pair waits only in a lost
-  batch, so none does (`lemma_no_wait`, which still states only the weaker: its space given up). A probe may go while one waits; `window_left` allows that (`probes`, `can_probe`).
-- `mad_anew`: **open.** `lemma_mad_kept` disproves it given `params_first` (each ack-eliciting packet left after the client's parameters were
-  in), and `params_first` is false of a life asked to retry: the HelloRetryRequest is an ack-eliciting Initial packet that leaves before TLS
-  gives them (docs/rca/2026-12-28-params-after-a-retry.md). Its ACK is also an RTT sample before the parameters, so the argument of the ruling
-  above does not hold there either. Whether a pair judged can then be excused: a pair needs two ack-eliciting packets after that sample, so two
-  more probes in Initial while the second ClientHello is incomplete, then both lost and judged after it completed with another `max_ack_delay`
-  than 25 ms. Read from the code, not shown. Without a retry `params_first` is not proved: it needs that quic puts a PING only in a probe
-  (`tx_probe::frames_b`), which no ensures says as far as the shell. `lemma_params_stay` has that the parameters, once in, do not change.
-  `lemma_named_upto` is `lemma_judged_named` at a view of the run, `params_first` its premise.
+## Discards and names
 - Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
   one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
 - **Open: a discard with an ACK of another space.** A batch of a discarded space is judged only if no ACK frame of another space came
@@ -61,7 +73,5 @@ Left before `persists_counted` can leave `act_ok::window_left`:
   refused (`critic::rtt::lemma_one_frame_counted_between_rejects`). Before the ruling, quic did this and the statement refused it: pair at
   110 and 1150 ms, the server's ACK-only packet at 600 ms, 5988 bytes go if the client's ACK names it, 2397 if not.
 - **The number told between is one a frame names** (`shell/home_told.rs`): every number `ld_judged::told` holds is named by an ACK frame of
-  a packet the life opened (`told_by_acks`, in `lemma_judged_upto` beside `judged_at`), and no life skips a number (`lemma_gapless_upto`), so
-  `between(told(..))` is `named_between` (`lemma_between_named`, `home_excepted::lemma_judged_named`). **Open:** over all the acts, while
-  `persistent_judged` bars naming only in the prefix that judges. A frame read after the judging act satisfies the one and not the other;
-  closing it needs the history's steps tied to the woven acts that made them, up to each.
+  a packet the life opened (`lemma_told_upto`), and no life skips a number (`lemma_gapless_upto`), so a number heard between two packets
+  sent is one `named_between` has (`lemma_heard_named`).
