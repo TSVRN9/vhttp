@@ -219,6 +219,27 @@ pub proof fn lemma_counted_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     lemma_find_names(pkts(h, a), k, pn);
 }
 
+/// The controller takes a packet that nothing decided, of a space whose keys went.
+pub proof fn lemma_counted_undecided_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
+    requires
+        !is_acked(a, k, pn),
+        !is_lost(a, k, pn),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow }),
+{
+    lemma_find_names(pkts(h, a), k, pn);
+}
+
+/// The window grows for a packet of a space whose keys went (RFC 9002 §6.4).
+pub proof fn lemma_grows_gone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        discarded(h, cfg, l, a, k),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Counted { k, pn, grow: true }),
+{
+    lemma_find_names(pkts(h, a), k, pn);
+}
+
 /// A loss opens the window.
 pub proof fn lemma_loss_grows_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64)
     requires

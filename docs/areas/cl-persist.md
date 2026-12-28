@@ -33,17 +33,19 @@ Left before `persists_counted` can leave `act_ok::window_left`:
 
 ## What `judged_all` leaves open at a datagram (`home_excepted`, branch cl-persist-excepted)
 
-- Waiting batch: closed. A packet that is no probe goes only with no lost record waiting (`lemma_sent_open`), and then a pair waits only in a
-  stale batch, its space given up (`lemma_no_wait`). A probe may go while one waits; `window_left` allows that (`probes`, `can_probe`).
+- Waiting batch: closed. A packet that is no probe goes only with no lost record waiting (`lemma_sent_open`), and a pair waits only in a lost
+  batch, so none does (`lemma_no_wait`, which still states only the weaker: its space given up). A probe may go while one waits; `window_left` allows that (`probes`, `can_probe`).
 - `mad_anew`: `lemma_mad_kept`, given `params_first` (each ack-eliciting packet left after the client's parameters were in). `params_first` is
   not proved: of an Initial packet it needs that quic puts a PING only in a probe (`tx_probe::frames_b`), which no ensures says as far as the
   shell. `lemma_params_stay` has that the parameters, once in, do not change.
-- **Space given up: a server fault, not fixed.** The controller takes one record a pump, and counts persistent congestion at the batch's last
-  one. A datagram between two pumps can discard the space (the first Handshake packet: Initial; the handshake's end: Handshake); the rest of
-  the batch is stale then and `pc_all` never runs, though the acts have judged a pair whose two records were taken. Run on `quic::conn`
-  (Initial packets sent at 110, 1150, 1155 and 1300 ms, the last acknowledged at 1410 ms, then a Handshake packet of the client's after `k`
-  calls of `backlog_step`): with the acknowledged record, both of the pair and one more lost one taken (`k` = 4) the window is the minimum
-  2400; with `k` = 3 (the last lost one not taken) 5985 bytes go. RFC 9002 B.8 judges the lot when it is declared lost.
+- Space given up: mended (`docs/rca/2026-12-28-discard-dropped-losses.md`). The controller takes a discarded space's lost records still,
+  one a pump, judges at the batch's last, and nothing but a probe or an ACK goes before.
+- **Open: a discard with an ACK of another space.** A batch of a discarded space is judged only if no ACK frame of another space came
+  since it was declared (`pc_due`). The datagram that discards often carries one (the client's first Handshake packet acknowledges the
+  server's): the batch's losses then halve the window but declare no persistent congestion, where RFC 9002 B.8 judged the lot when it
+  declared it. The same conservatism as `pc_floor`'s. Mending it needs the judgment at declaration, or the frame's numbers kept.
+- **Open: `losses_counted` excuses a space discarded** (`uncounted`), whenever the loss was declared. `takeable` permits the take; no
+  clause demands it, and `persistent_judged` sees only what was taken.
 - **A number named between: ruled, on the RFC's side.** `persistent_judged` now also bars `named_between`: an ACK frame read named one of the
   packets `i` to `j`. RFC 9002 §7.6.2: "none of the packets sent between the send times of these two packets are acknowledged"; an ACK that
   names an ACK-only packet, or one already declared lost, acknowledges it though no `Acked` act says so. Only the demand narrows
