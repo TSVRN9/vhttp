@@ -1,5 +1,5 @@
 //! The history against the system calls: the datagrams a history records received and sent, its clock reads and its random
-//! pools (`got_of`, `sent_of`, `reads_of`, `pools_of`), and what the calls gave and took (`seen_by`), each in order. `Io` carries both through the turns (`carried`), so what
+//! pools (`got_of`, `sent_of`, `reads_of`, `pools_of`), and what the calls gave and took (`seen_by`), each in order and all in one order (`order`). `Io` carries both through the turns (`carried`), so what
 //! the theorem says of the history it says of the kernel's calls.
 use vstd::prelude::*;
 
@@ -9,6 +9,10 @@ use crate::compose::dispatch_hist;
 use crate::host::{joined, micros, random_calls, Strs};
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, SEC_LEN};
+#[allow(unused_imports)]
+use crate::order::Did;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::order::*;
 #[allow(unused_imports)]
 use crate::sockaddr::*;
 #[allow(unused_imports)]
@@ -281,9 +285,9 @@ pub broadcast proof fn lemma_asks_skip(l: Seq<Call>, c: Call)
     lemma_asks_push(l, c);
 }
 
-/// What the calls `l` moved, read and drew, and the times they asked.
-pub open spec fn seen_by(l: Seq<Call>) -> Seen {
-    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), asks: asks(l) }
+/// What the calls `l` moved, read and drew, the times they asked, and all of it in the order the calls were made. `sig` is the stop signals' descriptor.
+pub open spec fn seen_by(l: Seq<Call>, sig: i32) -> Seen {
+    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), asks: asks(l), acts: acts(l, sig) }
 }
 
 /// One more event.
@@ -447,6 +451,7 @@ pub broadcast group group_wire {
     lemma_pools_skip,
     lemma_reads_clock,
     lemma_asks_skip,
+    lemma_acts_push,
     lemma_sent_push,
     lemma_got_push,
     lemma_sends_push,
@@ -454,26 +459,32 @@ pub broadcast group group_wire {
 }
 
 /// What went through an `Io`: the datagrams each way, the clock's values, the random pools and the times it was asked for a
-/// datagram, each in order.
+/// datagram, each in order; and `acts`, all of them but the asks in the one order they were done in, with the operator's stop.
 pub ghost struct Seen {
     pub sent: Seq<Went>,
     pub got: Seq<Came>,
     pub reads: Seq<u64>,
     pub pools: Seq<Seq<u8>>,
     pub asks: Seq<Ask>,
+    pub acts: Seq<Did>,
+}
+
+/// Datagrams sent, as acts.
+pub open spec fn wents(s: Seq<Went>) -> Seq<Did> {
+    s.map_values(|x: Went| Did::Went(x))
 }
 
 impl Seen {
     pub open spec fn none() -> Seen {
-        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), asks: Seq::empty() }
+        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), asks: Seq::empty(), acts: Seq::empty() }
     }
 
     pub open spec fn went(self, x: Went) -> Seen {
-        Seen { sent: self.sent.push(x), ..self }
+        Seen { sent: self.sent.push(x), acts: self.acts.push(Did::Went(x)), ..self }
     }
 
     pub open spec fn came(self, x: Came) -> Seen {
-        Seen { got: self.got.push(x), ..self }
+        Seen { got: self.got.push(x), acts: self.acts.push(Did::Came(x)), ..self }
     }
 
     pub open spec fn asked(self, a: Ask) -> Seen {
@@ -481,26 +492,71 @@ impl Seen {
     }
 
     pub open spec fn read(self, t: u64) -> Seen {
-        Seen { reads: self.reads.push(t), ..self }
+        Seen { reads: self.reads.push(t), acts: self.acts.push(Did::Read(t)), ..self }
     }
 
     pub open spec fn drew(self, p: Seq<u8>) -> Seen {
-        Seen { pools: self.pools.push(p), ..self }
+        Seen { pools: self.pools.push(p), acts: self.acts.push(Did::Drew(p)), ..self }
+    }
+
+    /// The operator asked for the stop now, if `t`.
+    pub open spec fn told(self, t: bool) -> Seen {
+        if t {
+            Seen { acts: self.acts.push(Did::Told), ..self }
+        } else {
+            self
+        }
+    }
+
+    /// The operator asked for the stop.
+    pub open spec fn stop_told(self) -> bool {
+        self.acts.contains(Did::Told)
+    }
+
+    /// The first thing since `old` is that the operator asked for the stop.
+    pub open spec fn rang(self, old: Seen) -> bool {
+        self.acts.len() > old.acts.len() && self.acts[old.acts.len() as int] is Told
     }
 
     /// Only datagrams were sent since `old`.
     pub open spec fn only_sent(self, old: Seen) -> bool {
-        self == (Seen { sent: self.sent, ..old })
+        &&& self == (Seen { sent: self.sent, acts: self.acts, ..old })
+        &&& old.sent.len() <= self.sent.len() && self.sent.take(old.sent.len() as int) == old.sent
+        &&& self.acts == old.acts + wents(self.sent.skip(old.sent.len() as int))
     }
 }
 
-/// What went through is what the history `h` lists, with `w` received since and not yet in it.
+/// Nothing was sent.
+pub proof fn lemma_only_none(a: Seen)
+    ensures
+        a.only_sent(a),
+{
+    assert(a.sent.take(a.sent.len() as int) =~= a.sent);
+    assert(a.acts + wents(a.sent.skip(a.sent.len() as int)) =~= a.acts);
+}
+
+/// One more datagram sent.
+pub proof fn lemma_only_push(a: Seen, b: Seen, x: Went)
+    requires
+        b.only_sent(a),
+    ensures
+        b.went(x).only_sent(a),
+{
+    let (c, n) = (b.went(x), a.sent.len() as int);
+    assert(c.sent.take(n) =~= b.sent.take(n));
+    assert(c.sent.skip(n) =~= b.sent.skip(n).push(x));
+    assert(wents(c.sent.skip(n)) =~= wents(b.sent.skip(n)).push(Did::Went(x)));
+    assert(c.acts =~= a.acts + wents(c.sent.skip(n)));
+}
+
+/// What went through is what the history `h` lists, in the one order it was done in (`order::follows`), with `w` received since and not yet in it.
 #[verifier::opaque]
 pub open spec fn tallies(io: Seen, h: Seq<Ev>, w: Seq<Came>) -> bool {
     &&& io.sent == sent_of(h)
     &&& io.got == got_of(h) + w
     &&& io.reads == reads_of(h)
     &&& io.pools == pools_of(h)
+    &&& follows(io.acts, h, w)
 }
 
 /// The event `e` on both sides: `b` is `a` with it.
@@ -509,6 +565,7 @@ pub open spec fn seen_with(a: Seen, e: Ev, b: Seen) -> bool {
         Ev::Sent { .. } | Ev::Recv { .. } => false,
         Ev::Clock { read, .. } => b == a.read(read),
         Ev::Rand { bytes } => b == a.drew(bytes),
+        Ev::Stop => b == a && a.stop_told(),
         _ => b == a,
     }
 }
@@ -525,6 +582,89 @@ pub proof fn lemma_tally_seen(a: Seen, h: Seq<Ev>, e: Ev, b: Seen)
     lemma_got_push(h, e);
     lemma_reads_push(h, e);
     lemma_pools_push(h, e);
+    assert forall|w: Seq<Came>| #[trigger] tallies(a, h, w) implies tallies(b, h.push(e), w) by {
+        if listed(e) is Some {
+            lemma_follows_both(a.acts, h, w, e);
+        } else {
+            lemma_follows_event(a.acts, h, w, e);
+        }
+    }
+}
+
+/// One ask of the socket by a server that held nothing: the operator's stop, if `t`, and the datagram that came, if one did.
+pub proof fn lemma_tally_asked(a: Seen, h: Seq<Ev>, t: bool, x: Option<Came>, q: Ask)
+    requires
+        tallies(a, h, Seq::empty()),
+    ensures
+        x matches Some(x) ==> tallies(a.told(t).came(x).asked(q), h, seq![x]),
+        x is None ==> tallies(a.told(t).asked(q), h, Seq::empty()),
+{
+    reveal(tallies);
+    let none = Seq::<Came>::empty();
+    if t {
+        lemma_follows_told(a.acts, h, none);
+    }
+    if let Some(x) = x {
+        lemma_follows_came(a.told(t).acts, h, x);
+        assert(a.got.push(x) =~= got_of(h) + seq![x]);
+    }
+}
+
+/// The datagrams `h` records sent from place `n` on.
+pub open spec fn sent_from(h: Seq<Ev>, n: int) -> Seq<Went> {
+    Seq::new((h.len() - n) as nat, |i: int| went(h[n + i]->Sent_to, h[n + i]->Sent_bytes, h[n + i]->Sent_ok))
+}
+
+/// A history that ends in datagrams sent, against acts that do.
+proof fn lemma_follows_sent(m: Seq<Did>, h: Seq<Ev>, n: int, w: Seq<Came>)
+    requires
+        0 <= n <= h.len(),
+        forall|i: int| n <= i < h.len() ==> #[trigger] h[i] is Sent,
+    ensures
+        sent_of(h) == sent_of(h.take(n)) + sent_from(h, n),
+        follows(m, h.take(n), w) ==> follows(m + wents(sent_from(h, n)), h, w),
+    decreases h.len() - n,
+{
+    if n == h.len() {
+        assert(h.take(n) =~= h);
+        assert(sent_of(h) + sent_from(h, n) =~= sent_of(h));
+        assert(m + wents(sent_from(h, n)) =~= m);
+    } else {
+        let g = h.drop_last();
+        let e = h.last();
+        assert(e == h[h.len() - 1]);
+        assert(g.take(n) =~= h.take(n));
+        assert(g.push(e) =~= h);
+        lemma_follows_sent(m, g, n, w);
+        lemma_sent_push(g, e);
+        let x = went(e->Sent_to, e->Sent_bytes, e->Sent_ok);
+        assert(sent_from(h, n) =~= sent_from(g, n).push(x));
+        assert(sent_of(h.take(n)) + sent_from(h, n) =~= (sent_of(h.take(n)) + sent_from(g, n)).push(x));
+        assert(m + wents(sent_from(h, n)) =~= (m + wents(sent_from(g, n))).push(Did::Went(x)));
+        if follows(m, h.take(n), w) {
+            lemma_follows_both(m + wents(sent_from(g, n)), g, w, e);
+        }
+    }
+}
+
+/// The acts of `b`, which only sent since `a`, and a history that records what it sent.
+proof fn lemma_order_sent(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>)
+    requires
+        a.sent == sent_of(h0),
+        b.sent == sent_of(h1),
+        b.only_sent(a),
+        h0.len() <= h1.len(),
+        h1.take(h0.len() as int) == h0,
+        forall|i: int| h0.len() <= i < h1.len() ==> #[trigger] h1[i] is Sent,
+    ensures
+        forall|w: Seq<Came>| follows(a.acts, h0, w) ==> #[trigger] follows(b.acts, h1, w),
+{
+    let n = h0.len() as int;
+    lemma_follows_sent(a.acts, h1, n, Seq::empty());
+    assert(b.sent.skip(a.sent.len() as int) =~= sent_from(h1, n));
+    assert forall|w: Seq<Came>| follows(a.acts, h0, w) implies #[trigger] follows(b.acts, h1, w) by {
+        lemma_follows_sent(a.acts, h1, n, w);
+    }
 }
 
 /// Datagrams sent, all of them recorded.
@@ -541,6 +681,9 @@ pub proof fn lemma_tally_sent(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>)
     reveal(tallies);
     lemma_got_none(h1, h0.len() as int);
     lemma_seen_none(h1, h0.len() as int);
+    if a.sent == sent_of(h0) {
+        lemma_order_sent(a, b, h0, h1);
+    }
 }
 
 /// The datagram that waited is in the history now, with what was sent for it.
@@ -566,6 +709,10 @@ pub proof fn lemma_tally_taken(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>, now: 
     lemma_reads_push(h0, e);
     lemma_pools_push(h0, e);
     assert(got_of(h0) + seq![came(from, d)] =~= got_of(h1) + Seq::<Came>::empty());
+    lemma_sent_push(h0, e);
+    lemma_follows_taken(a.acts, h0, e);
+    assert(h1.take(n + 1) =~= m);
+    lemma_order_sent(a, b, m, h1);
 }
 
 /// Events that are neither clock reads nor pools leave both as they are.
@@ -663,6 +810,13 @@ pub proof fn lemma_tally_boot(a: Ev, b: Ev, p: Seq<u8>)
     reveal(reads_of);
     reveal(pools_of);
     assert(Seq::<Came>::empty() + Seq::<Came>::empty() =~= Seq::<Came>::empty());
+    let none = Seq::<Did>::empty();
+    assert(follows(none, e, Seq::empty())) by {
+        reveal(follows);
+    }
+    lemma_follows_event(none, e, Seq::empty(), a);
+    lemma_follows_event(none, e.push(a), Seq::empty(), b);
+    lemma_follows_both(none, e.push(a).push(b), Seq::empty(), Ev::Rand { bytes: p });
 }
 
 /// A call that is none of a turn's: no datagram, clock read, wait or draw.
@@ -671,11 +825,11 @@ pub open spec fn still(c: Call) -> bool {
 }
 
 /// Calls of start-up alone.
-pub proof fn lemma_no_wire(l: Seq<Call>)
+pub proof fn lemma_no_wire(l: Seq<Call>, sig: i32)
     requires
         forall|i: int| 0 <= i < l.len() ==> #[trigger] still(l[i]),
     ensures
-        seen_by(l) == Seen::none(),
+        seen_by(l, sig) == Seen::none(),
     decreases l.len(),
 {
     reveal(sends);
@@ -683,6 +837,7 @@ pub proof fn lemma_no_wire(l: Seq<Call>)
     reveal(reads);
     reveal(pools);
     reveal(asks);
+    lemma_acts_still(l, sig);
     if l.len() > 0 {
         assert(l.last() == l[l.len() - 1]);
         assert forall|i: int| 0 <= i < l.drop_last().len() implies #[trigger] still(l.drop_last()[i]) by {
@@ -690,7 +845,7 @@ pub proof fn lemma_no_wire(l: Seq<Call>)
         }
         assert(still(l[l.len() - 1]));
         assert(!drawn(l));
-        lemma_no_wire(l.drop_last());
+        lemma_no_wire(l.drop_last(), sig);
     }
 }
 

@@ -1,5 +1,6 @@
 //! The IO boundary (design §5.2). `shell::host::Host` implements it over the system calls, and says of each method which
-//! calls it made; a test implements it without any. No method has a requires; the ensures
+//! calls it made; a test implements it without any. `recv` and `send` ask that
+//! the server be on course (`crate::course`), so that the master statement holds of a server that never ends; the ensures
 //! say that the process stays the one that began and that `seen` lists its datagrams, clock reads, pools and waits, and nothing of the values
 //! returned but that a datagram fits the buffer, so the turn holds for any of them; every fact the theorem needs is enforced
 //! in verified code (`turn` clamps the clock, `recv`'s length is checked against the buffer, every `Io` call is
@@ -7,6 +8,8 @@
 //! reach verified state.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::course::{most_sent, on_course, underway};
 #[cfg(verus_keep_ghost)]
 use crate::host::Began;
 #[cfg(verus_keep_ghost)]
@@ -88,14 +91,16 @@ pub trait Io {
     /// The one method that waits: one datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
     /// its length and sender; `None` when nothing arrived.
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
+        requires
+            on_course(old(self).origin(), old(self).seen()),
         ensures
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
-            // it asked once, and says so
-            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().came(
+            // it asked once, and says so; the operator may have asked for the stop, before the datagram was taken from the socket
+            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().told(final(self).seen().rang(old(self).seen())).came(
                 came(from, final(buf)@.take(len as int)),
             ).asked(final(self).seen().asks.last()),
-            r is None ==> final(self).seen() == old(self).seen().asked(final(self).seen().asks.last()),
+            r is None ==> final(self).seen() == old(self).seen().told(final(self).seen().rang(old(self).seen())).asked(final(self).seen().asks.last()),
             final(self).seen().asks.last().got == (r is Some),
             final(self).seen().asks.last().after == old(self).seen().reads.len(),
             wait_until matches Some(t) ==> final(self).seen().asks.last().by_time(t),
@@ -103,6 +108,8 @@ pub trait Io {
 
     /// Sends `d` to `to`; the result is recorded and trusted for nothing: a failed send is a lost datagram.
     fn send(&mut self, d: &[u8], to: Addr) -> (r: bool)
+        requires
+            underway(old(self).origin(), old(self).seen(), (most_sent() - 1) as nat),
         ensures
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
@@ -133,7 +140,7 @@ pub trait Io {
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
             final(self).seen() == old(self).seen(),
-            r ==> final(self).asked(),
+            r ==> final(self).asked() && final(self).seen().stop_told(),
     ;
 
     /// From now on no `recv` waits past `t` (µs on `clock`'s scale).

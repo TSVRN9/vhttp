@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL, SEC_LEN};
 use crate::server::{Server, ServerConfig};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::{dropped::theorem_ended_dropped, master::master, server::steady};
 use crate::sockaddr::*;
 use crate::sys::*;
 use crate::theorem::{Addr, MAX_RECV};
@@ -14,8 +16,14 @@ use crate::turns::Turns;
 use crate::turns::{asked, lemma_asked_more};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::order::{acts, lemma_acts_asked, lemma_acts_drawn, lemma_acts_wait, told_by};
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::course::{before_wait, course_of, lemma_course};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::turns::stop_seen;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit};
+use crate::theorem::{all_ended, server_ok, server_ok_run, Ev, SpecConfig, SpecServer, Unit};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::assembly::mastered;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -25,7 +33,7 @@ use crate::master::Res;
 #[allow(unused_imports)]
 use crate::story::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::fair::{asides_apart, asides_few, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, run_at, run_in, sched_real, socket_asked, theorem_timers, timers_looked, woven, Run};
+use crate::fair::{asides_apart, asides_few, asks_of, backlog_served, lemma_apart_new, lemma_run_in, placed, just_booted, run_at, run_in, run_new, sched_real, socket_asked, theorem_fair, theorem_timers, timers_looked, woven, Run};
 #[cfg(verus_keep_ghost)]
 use crate::waits::{few_asides, no_wait_over, theorem_few_asides, theorem_waits};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
@@ -247,10 +255,11 @@ impl Began {
 /// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
 /// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
 /// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing. It
-/// ended because a stop signal came (`asked`). While it runs, `run`'s loop holds the rest at the end of every turn.
+/// ended because a stop signal came (`asked`), with every connection ended (`all_ended`). While it runs, the same holds at every wait
+/// (`crate::course`).
 /// The datagrams `recvmsg` gave and `sendmsg` took, the times `clock_gettime` read and the bytes `getrandom` drew are
-/// (`seen_by`), each in order, those of a history the server theorem holds of (`server_ok`, for a server with that
-/// configuration's certificates); at most one datagram, the last, came too late to be in it. Every one in it was taken up by
+/// (`seen_by`), in the one order the calls were made (`order::follows`), those of a history the server theorem holds of (`server_ok`, for a server with that
+/// configuration's certificates), whose stop comes after the signal was seen; at most one datagram, the last, came too late to be in it. Every one in it was taken up by
 /// the connection it names or has a stated reason that it was not, and every one sent has its cause (`datagrams_ok`).
 pub open spec fn served(l: Seq<Call>) -> bool {
     exists|b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>| #[trigger]
@@ -260,27 +269,30 @@ pub open spec fn served(l: Seq<Call>) -> bool {
 pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>) -> bool {
     &&& b.ok(sock, sig) && b.loaded
     &&& turned(b.log(), l, sock) && asked(l, sig)
-    &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
-    &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
-    &&& tallies(seen_by(l), h, w) && w.len() <= 1
-    &&& turns_fair(l, h, cfg)
-    &&& mastered_by(l, h, cfg)
+    // what holds of it while it runs: the history lists the calls, in order, and the server theorem and the master statement hold of it
+    &&& course_of(b, seen_by(l, sig), h, cfg, w)
+    &&& master_ended(asks(l), h, cfg)
 }
 
-/// The master statement (`master::master`) of a server with history `h` whose turns waited as the calls `l` say, but for what
+/// `mastered_by` of a server that has ended: at the last view of its run it was asked to stop, and no connection is left open.
+pub open spec fn master_ended(l: Seq<Ask>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+    exists|r: Run, next: bool, y: Story, x: Res| #[trigger] master_of(r, next, y, x, l, h, cfg) && all_ended(y.run.last())
+}
+
+/// The master statement (`master::master`) of a server with history `h` whose turns asked the socket as `l` says (`wire::asks`), but for what
 /// `assembly::unproved` names. `x` is what it measured of itself, which no call shows: `Server::turn` says it of the server's own.
-pub open spec fn mastered_by(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+pub open spec fn mastered_by(l: Seq<Ask>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, y: Story, x: Res| #[trigger] master_of(r, next, y, x, l, h, cfg)
 }
 
-pub open spec fn master_of(r: Run, next: bool, y: Story, x: Res, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+pub open spec fn master_of(r: Run, next: bool, y: Story, x: Res, l: Seq<Ask>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& accounted_by(h, cfg, y) && y.run.len() > 0
     &&& run_at(r, y.run.last(), next) && woven(r, y.run, y.units)
-    &&& asks_of(r.ts) == asks(l) && asides_few(r.ts)
+    &&& asks_of(r.ts) == l && asides_few(r.ts)
     &&& mastered(r, h, cfg, y, x)
 }
 
-/// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
+/// Clause E6 over the asks `l` (`wire::asks`) of a server with history `h`: a run `server_ok` holds of, and its turns since boot
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
 /// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
 /// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
@@ -297,27 +309,27 @@ pub open spec fn master_of(r: Run, next: bool, y: Story, x: Res, l: Seq<Call>, h
 /// At every view each connection is as a transmit poll left it that found nothing to send, a step of the same run (`flushed`).
 /// So none holds output it may send, and no wait lasts past a deadline of any (`settled::settled`: clauses E1 and E3).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
-pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+pub open spec fn turns_fair(l: Seq<Ask>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
         turns_of(r, next, run, units, l, h, cfg)
 }
 
-pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
+pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Ask>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& server_ok_run(h, cfg, run, units) && run.len() > 0
     &&& run_at(r, run.last(), next) && woven(r, run, units) && run_in(r, h)
-    &&& asks_of(r.ts) == asks(l) && placed(r)
+    &&& asks_of(r.ts) == l && placed(r)
     &&& backlog_served(r) && socket_asked(r) && timers_looked(r) && no_wait_over(r) && few_asides(r) && asides_few(r.ts)
     &&& crate::dropped::ended_dropped(r)
     &&& crate::settled::settled(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
-proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
+pub proof fn lemma_turns_fair(l: Seq<Ask>, r: Run, v: SpecServer, next: bool)
     requires
         run_at(r, v, next),
         sched_real(r, v),
         placed(r),
-        asks_of(r.ts) == asks(l),
+        asks_of(r.ts) == l,
         backlog_served(r),
         crate::dropped::ended_dropped(r),
         socket_asked(r),
@@ -349,7 +361,7 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
     requires
         b.ok(sock, sig),
     ensures
-        seen_by(b.log()) == Seen::none(),
+        seen_by(b.log(), sig) == Seen::none(),
 {
     let l = b.log();
     assert forall|i: int| 0 <= i < l.len() implies #[trigger] still(l[i]) by {
@@ -357,7 +369,7 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
             assert(l[i] == b.calls[i - 1]);
         }
     }
-    lemma_no_wire(l);
+    lemma_no_wire(l, sig);
 }
 
 /// **The whole life of a process that did not serve** (exit code 1): it made start-up's calls up to the one that failed
@@ -1317,7 +1329,7 @@ impl<S: Sys> Io for Host<S> {
     }
 
     open spec fn seen(&self) -> Seen {
-        seen_by(self.t.log())
+        seen_by(self.t.log(), self.t.sig())
     }
 
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
@@ -1354,6 +1366,13 @@ impl<S: Sys> Io for Host<S> {
         };
         let ghost l1 = self.t.log();
         let ghost mut aq: Ask;
+        let ghost mut rung: bool;
+        proof {
+            if want is Some {
+                assert(l1.drop_last() =~= l0);
+            }
+            assert(before_wait(l1, timeout) == l0);
+        }
         let w = self.t.wait(timeout);
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
@@ -1366,7 +1385,12 @@ impl<S: Sys> Io for Host<S> {
             lemma_asks_push(l1, self.t.log().last());
             assert(reads(self.t.log()) == reads(l0));
             aq = asks(self.t.log()).last();
-            assert(seen_by(self.t.log()) == seen_by(l0).asked(aq));
+            rung = stop_seen(self.t.log().last(), self.t.sig());
+            if want is Some {
+                lemma_acts_wait(l0, l1.last()->Clock_r, self.t.log().last(), self.t.sig());
+            }
+            assert(acts(self.t.log(), self.t.sig()) == told_by(acts(l0, self.t.sig()), self.t.log().last(), self.t.sig()));
+            assert(seen_by(self.t.log(), self.t.sig()) == seen_by(l0, self.t.sig()).told(rung).asked(aq));
         }
         if w.0 <= 0 {
             return None;
@@ -1472,6 +1496,7 @@ impl<S: Sys> Io for Host<S> {
             assert(random_calls(l1, seq![g1]) =~= random_calls(l0, got));
             lemma_turned_trans(l0, l1, self.t.log(), sock);
             lemma_pools_drawn(l0, got);
+            lemma_acts_drawn(l0, got, self.t.sig());
         }
     }
 
@@ -1479,6 +1504,11 @@ impl<S: Sys> Io for Host<S> {
         ensures
             *final(self) == *old(self),
     {
+        proof {
+            if asked(self.t.log(), self.t.sig()) {
+                lemma_acts_asked(self.t.log(), self.t.sig());
+            }
+        }
         self.t.stopped()
     }
 
@@ -1640,6 +1670,22 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     serve_keyed(s, &mut key)
 }
 
+/// A server just booted is `steady`: its schedule has no turn yet.
+proof fn lemma_steady_new<'a>(s: Server<'a, ShippedUnits<'a>>)
+    requires
+        s.sched() == run_new(s.view(), s.next_spec()) && run_at(s.sched(), s.view(), s.next_spec()) && sched_real(s.sched(), s.view()),
+        server_ok(s.hist(), s.cfg_spec()),
+        master(s.hist(), s.cfg_spec(), s.story().whole(), s.res()),
+    ensures
+        steady(s),
+{
+    reveal(mastered);
+    reveal(run_at);
+    reveal(just_booted);
+    theorem_fair(s.sched());
+    theorem_ended_dropped(s.sched());
+}
+
 /// `program` with the key file's octets in the caller's `key`: zeroed whether start-up is refused, the loader refuses, or the
 /// server ran (tr-43).
 fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
@@ -1703,20 +1749,19 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
             let ghost cfg = s.cfg_spec();
             proof {
                 lemma_apart_new(s.view(), s.next_spec());
+                lemma_steady_new(s);
             }
             let end = crate::run(s, &mut io);
             let l = io.t.history();
             proof {
                 end.lemma_held_one();
-                lemma_turns_fair(l@, end.sched(), end.view(), end.next_spec());
-                lemma_datagrams(end.hist(), cfg);
-                assert(end.story().run.len() > 0) by {
-                    reveal(accounted_by);
-                }
                 assert(mastered(end.sched(), end.hist(), cfg, end.story(), end.res())) by {
                     reveal(mastered);
                 }
-                assert(master_of(end.sched(), end.next_spec(), end.story(), end.res(), l@, end.hist(), cfg));
+                lemma_course(
+                    io.t.began(), seen_by(l@, io.t.sig()), end.sched(), end.view(), end.next_spec(), end.story(), end.res(), end.held_spec(),
+                );
+                assert(master_of(end.sched(), end.next_spec(), end.story(), end.res(), asks(l@), end.hist(), cfg));
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
             }
             (0, l)

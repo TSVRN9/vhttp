@@ -5,10 +5,14 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::course::{before_wait, most_sent, on_course, underway};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::host::{lemma_turned_push, lemma_turned_refl, turn_call, turned};
 use crate::host::Began;
 use crate::sys::*;
 use crate::theorem::MAX_RECV;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::wire::seen_by;
 
 verus! {
 
@@ -187,7 +191,11 @@ impl<S: Sys> Turns<S> {
     }
 
     /// Waits for the socket and, until it was ready once, for the stop signals' descriptor (it stays ready).
+    /// **Every wait is asked for by a server on course** (`course::on_course`): all calls before it, with their results, are those of a history
+    /// that the master statement holds of, whether or not the process ever ends.
     pub fn wait(&mut self, timeout: Option<(i64, i64)>) -> (r: (i64, i16, i16))
+        requires
+            on_course(old(self).began(), seen_by(before_wait(old(self).log(), timeout), old(self).sig())),
         ensures
             final(self).same(old(self)),
             final(self).log() == old(self).log().push(
@@ -229,7 +237,11 @@ impl<S: Sys> Turns<S> {
         r
     }
 
+    /// **Every datagram is sent by a server on course** up to the end of its last turn, in the turn that followed it (`course::underway`). What
+    /// this datagram is, the history of the turn says, at its end: carryover wr-turn-in-progress.
     pub fn sendmsg(&mut self, d: &[u8], sa: &[u8; SA_MAX], sn: usize, ctl: &[u8; CTL_MAX], cn: usize) -> (r: i64)
+        requires
+            underway(old(self).began(), seen_by(old(self).log(), old(self).sig()), (most_sent() - 1) as nat),
         ensures
             final(self).same(old(self)),
             final(self).log() == old(self).log().push(

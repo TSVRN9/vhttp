@@ -383,6 +383,8 @@ pub mod units_g;
 pub mod waits;
 pub mod wake;
 pub mod wire;
+pub mod order;
+pub mod course;
 pub mod drawn;
 pub mod exact;
 pub mod h3_told;
@@ -520,6 +522,12 @@ proof fn lemma_turn_apart(r0: fair::Run, r1: fair::Run, due: bool)
 /// `exec_allows_no_decreases_clause` on `shell::run` alone (ctmir::e9::attrs_ok).
 #[verifier::exec_allows_no_decreases_clause]
 pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &mut I) -> (r: server::Server<'a, U>)
+    requires
+        // a server as `Server::boot` left it, with the `Io` it booted over: from here on it is on course at every call (`course`)
+        server::steady(s0),
+        server::carried(s0, *old(io)),
+        server::loaded_as(old(io).origin(), s0.cfg_spec()),
+        fair::asides_apart(s0.sched().ts) && fair::asides(s0.sched().ts) == 0,
     ensures
         io::kept(*old(io), *final(io)),
         r.cfg_spec() == s0.cfg_spec(),
@@ -554,6 +562,11 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
     loop
         invariant
             phase_ok(s.view(), p),
+            server::steady(s),
+            server::carried(s, *io),
+            server::loaded_as(io.origin(), s.cfg_spec()),
+            fair::asides_apart(s.sched().ts),
+            fair::asides(s0.sched().ts) == 0,
             io::kept(*old(io), *io),
             p is Serve || io.asked(),
             s.cfg_spec() == s0.cfg_spec(),
@@ -563,14 +576,13 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
     {
         let ghost v0 = s.view();
         let ghost r0 = s.sched();
+        s.stays_on(io);
         s = server::Server::turn(s, io);
         let ghost r1 = s.sched();
         proof {
             lemma_phase_kept(v0, s.view(), p);
             fair::lemma_asides_push(r0, r1, units::timer_due(v0, s.now_spec()));
-            if fair::asides_apart(s0.sched().ts) {
-                lemma_turn_apart(r0, r1, units::timer_due(v0, s.now_spec()));
-            }
+            lemma_turn_apart(r0, r1, units::timer_due(v0, s.now_spec()));
         }
         let ghost v1 = s.view();
         p = match p {
@@ -591,6 +603,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 Phase::Serve
             },
             Phase::Tell { c, until } => if c < MAX_CONNS as u64 {
+                s.stays_on(io);
                 s = server::Server::part(s, c, false, io);
                 proof {
                     lemma_phase_part(v1, s.view(), c, until, false);
@@ -614,6 +627,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 Phase::Drain { until }
             },
             Phase::End { c } => if c < MAX_CONNS as u64 {
+                s.stays_on(io);
                 s = server::Server::part(s, c, true, io);
                 proof {
                     lemma_phase_part(v1, s.view(), c, 0, true);
