@@ -71,6 +71,8 @@ fn pseudo_values() {
         ("GET", "?q"),
         ("GET", "https://a/"),
         ("GET", ""),
+        ("GET", "/a b?*"),
+        ("GET", "/x#frag"),
         ("OPTIONS", ""),
         ("OPTIONS", "**"),
         ("OPTIONS", "*/"),
@@ -86,7 +88,7 @@ fn pseudo_values() {
     ] {
         err(rq(m, p));
     }
-    for (m, p) in [("GET", "/"), ("GET", "/a b?*"), ("OPTIONS", "*"), ("OPTIONS", "/"), ("m-Search!", "//"), ("0", "/*")] {
+    for (m, p) in [("GET", "/"), ("GET", "/a?*"), ("OPTIONS", "*"), ("OPTIONS", "/"), ("m-Search!", "//"), ("0", "/*")] {
         assert!(validate_request(&rq(m, p)).0.is_ok(), "{m} {p}");
     }
 }
