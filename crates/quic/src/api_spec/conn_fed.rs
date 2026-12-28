@@ -447,7 +447,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
         len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
         !(a.v_phase_spec() is Open) ==> b.paths.paths.ids() == a.paths.paths.ids(),
-        a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+        first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
     ensures
         conn_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { len as nat } else { 0 }),
 {
@@ -491,13 +491,13 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     }
     assert(chals_fed(a, b)) by {
         reveal(crate::rfc_conn::conn_took_logged);
-        lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took);
+        lemma_chals_heard(a, b, evs, hs, cx, crate::rfc_conn::rx_time(a, now), a.out_log.len(), took, first);
     }
     super::conn_vocab::unfold::lemma_unfold_v_has_path(a, cx.path);
-    assert(super::conn_counted::counted_fed(a, b, Some(cx.path), len as nat)) by {
+    assert(super::conn_counted::counted_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { len as nat } else { 0 })) by {
         reveal(crate::rfc_conn::conn_took_logged);
         reveal(super::echoes::echoes_fed);
-        super::conn_counted::lemma_counted_heard(a, b, evs, hs, cx.path, cx, super::path_by::taken_set(cx.packets, took));
+        super::conn_counted::lemma_counted_heard(a, b, evs, hs, cx.path, cx, super::path_by::taken_set(cx.packets, took), first);
     }
     reveal(paths_heard);
     reveal(conn_fed);

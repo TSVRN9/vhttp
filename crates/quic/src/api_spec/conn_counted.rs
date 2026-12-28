@@ -78,15 +78,15 @@ pub proof fn lemma_counted_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Op
 
 /// A datagram received: the path was held, and `on_datagram` counted it, or it is new, and its history begins with the datagram.
 #[verifier::spinoff_prover]
-pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, by: PathId, cx: RxCx, src: ISet<crate::datagram::SpecPlain>)
+pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs: PathId, by: PathId, cx: RxCx, src: ISet<crate::datagram::SpecPlain>, first: bool)
     requires
-        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, true),
+        paths_heard(a.paths.paths, b.paths.paths, evs, hs, cx, first),
         super::path_by::paths_by(a.paths.paths, b.paths.paths, by, src),
         super::conn_paths::conn_paths_fresh(a, b),
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
-        a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+        first && a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
     ensures
-        counted_fed(a, b, Some(cx.path), cx.len),
+        counted_fed(a, b, Some(cx.path), if first || !a.paths.paths.ever(cx.path) { cx.len } else { 0 }),
 {
     reveal(counted_fed);
     let (p, q, x) = (a.paths.paths, b.paths.paths, cx.path);
@@ -95,7 +95,11 @@ pub proof fn lemma_counted_heard(a: SpecConn, b: SpecConn, evs: Seq<RxRecEv>, hs
     super::conn_vocab::unfold::lemma_unfold_v_amp_trace(b, x);
     if b.v_phase_spec() is Open && q.has(x) {
         let (t, u) = (tr(p, x), tr(q, x));
-        if p.has(x) {
+        if !first && p.ever(x) {
+            reveal(paths_heard);
+            assert(tr_grew(t, u));
+            lemma_sum_grew(t, u);
+        } else if p.has(x) {
             reveal(recv_counted);
             lemma_after(t, u, cx.len);
         } else {

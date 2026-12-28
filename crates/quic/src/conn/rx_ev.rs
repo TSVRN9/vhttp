@@ -473,6 +473,8 @@ impl Connection {
             0 <= j < cx.packets[i].frames.len(),
             cx.packets[i].frames[j] is NewConnectionId || cx.packets[i].frames[j] is RetireConnectionId,
             cx.packets[i].frames[j] is RetireConnectionId ==> b.paths.active_spec() == a.paths.active_spec(),
+            // Such a frame comes in a 1-RTT packet alone (RFC 9000 §12.4).
+            Connection::stays(a, b, cx),
         ensures
             Connection::dgram_frame(a, b),
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(a, b, e, cx, i, j, ok),

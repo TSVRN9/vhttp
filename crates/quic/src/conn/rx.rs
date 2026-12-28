@@ -1260,7 +1260,7 @@ impl Connection {
             m.out_log() == o.out_log(),
             m.crypto_kept_g(o, plains_crypto(crate::protect::plains_view(packets@))),
             !(o.phase_spec() is Open) ==> m.crypto_kept(o),
-            o.has_path(path) && !(o.phase_spec() is Draining) && !(o.phase_spec() is Closed) ==> recv_counted(o.amp_trace(path), m.amp_trace(path), len as nat),
+            first && o.has_path(path) && !(o.phase_spec() is Draining) && !(o.phase_spec() is Closed) ==> recv_counted(o.amp_trace(path), m.amp_trace(path), len as nat),
             packets@.len() == 0 && o.phase_spec() is Open ==> (error matches Some((_, h)) && o.gate_spec(path, len, &h) && o.has_path(path) ==> m.phase_spec() is Closing),
             packets@.len() == 0 && o.phase_spec() is Open ==> (!(error matches Some((_, h)) && o.gate_spec(path, len, &h)) ==> m.phase_spec() is Open),
             m.now == crate::api_spec::ld_run::clamped(now, o.now),
@@ -4125,7 +4125,11 @@ impl Connection {
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
                 let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
                 proof { assert(old(self).paths.wf() && self.paths.wf()) by { reveal(parts::wf_parts); } }
-                proof { Connection::lemma_frame_cid(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                proof {
+                    assert(cx.packets[i].kind is OneRtt);
+                    assert(has_short(cx.packets));
+                    Connection::lemma_frame_cid(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@));
+                }
                 proof { super::rx_frames::lemma_verdict_cid(lim, old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, r); }
                 r
             },
