@@ -345,9 +345,27 @@ pub open spec fn m_c_load() -> nat {
     0xA00
 }
 
-/// Every record acknowledged or lost at once: `MAX_RECORDS` = 1024 of at most 16 frames, 512 for each.
+/// Every record acknowledged or lost at once: `MAX_RECORDS` = 1024 of at most 16 frames, 512 for each. What emptying
+/// loss recovery's queue asks (`ConnApi::count_record`); `on_datagram` only queues them.
 pub open spec fn m_c_records() -> nat {
     0x80_0000
+}
+
+/// What a record's processing asks, for each of the two units of weight it drops: `MAX_REC_FRAMES` = 16 frames of at most
+/// 512, halved. At most `2 * MAX_RECORDS` units: `m_c_records`.
+pub open spec fn m_c_weight() -> nat {
+    0x1000
+}
+
+/// `m_c_weight` pays `frame_ask` for each frame of a record.
+pub proof fn lemma_weight_ask()
+    requires
+        sized(),
+    ensures
+        crate::conn::rec_ask() <= 2 * m_c_weight(),
+        2 * crate::api::recovery::MAX_RECORDS * m_c_weight() <= m_c_records(),
+{
+    lemma_sized();
 }
 
 /// `accept` on a first datagram of `d` bytes: the connection made. It processes nothing (`ConnApi::accept`): the datagram goes to
@@ -358,7 +376,7 @@ pub open spec fn m_c_accept(d: nat) -> nat {
 
 /// `on_datagram` on packets of load `l`: the streams they open, the records they acknowledge, and `m_c_load` for each unit.
 pub open spec fn m_c_datagram(l: nat) -> nat {
-    0x4_0000 + m_c_records() + m_c_load() * l
+    0x4_0000 + m_c_load() * l
 }
 
 /// `on_timeout`: six nodes of records marked lost, an ACK's list, two connection IDs.

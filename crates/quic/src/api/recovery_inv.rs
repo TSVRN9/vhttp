@@ -1465,6 +1465,52 @@ pub proof fn lemma_weight_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: 
     }
 }
 
+/// A pump step that reports a record drops its two: what the handlers of the record ask for is paid by the weight.
+pub proof fn lemma_weight_report(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        rec_step_pump(v, w, mad, now),
+        pump_report(v) is Some,
+    ensures
+        rec_weight(w) + 2 <= rec_weight(v),
+{
+    let b = v.backlog[0];
+    let gens = v.space_gen;
+    let b2 = SpecRecBatch { next: b.next + 1, ..b };
+    assert(v.teardown == 0 && v.backlog.len() > 0 && b.gen == gens[b.space as int]);
+    assert(b.space < 3 && b.next < b.records.len());
+    let x = if b.next + 1 >= b.records.len() { b } else { b2 };
+    lemma_left_step(b, 0);
+    lemma_sums_front(v.backlog, b2, gens, b.space, 0);
+    assert(w.space_gen == gens);
+    assert(w.teardown == v.teardown);
+    if b.next + 1 >= b.records.len() {
+        assert(w.backlog == v.backlog.skip(1));
+        assert(stale_left(w) == stale_left_s(v.backlog.skip(1), gens));
+    } else {
+        assert(w.backlog == v.backlog.update(0, b2));
+    }
+    lemma_sums_front(v.backlog, b, gens, b.space, 0);
+    let k = kind_of(b.space as int);
+    assert(sp(k) == b.space as int);
+    assert(bl_count(v, k) == bl_count_s(v.backlog, gens, b.space));
+    assert(bl_count(v, k) <= v.space_count[b.space as int]);
+    assert(left_of(b).len() >= 1);
+    assert(v.space_count[b.space as int] > 0);
+    assert(w.space_count == v.space_count.update(b.space as int, (v.space_count[b.space as int] - 1) as nat));
+    lemma_sum3_dec(v.space_count, b.space as int);
+}
+
+/// The weight is at most twice the FIFO's capacity: `records_total` covers what it counts.
+pub proof fn lemma_weight_cap(v: SpecRecovery)
+    requires
+        rec_inv(v),
+    ensures
+        rec_weight(v) <= 2 * MAX_RECORDS,
+{
+}
+
 /// Batching an ACK's or a loss's records leaves `rec_weight` as it was: they stay counted (`space_count`) and the new
 /// batch is live.
 pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
