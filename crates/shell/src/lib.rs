@@ -90,6 +90,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -141,6 +142,8 @@ pub mod home_load;
 pub mod home_cc;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
+#[cfg(verus_keep_ghost)]
+pub mod ending_home;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
