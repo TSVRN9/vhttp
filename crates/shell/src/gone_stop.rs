@@ -160,6 +160,31 @@ proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// A stopping server's step leaves every life deaf: what the unit added hears nothing, nor does what the ghosts put beside it.
+#[verifier::spinoff_prover]
+proof fn lemma_part_deaf(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+        units[m] is Part,
+    ensures
+        ({
+            let (r, mid) = (led_of(run, units, m).0, crate::exact::moved_next(run[m], units[m], run[m + 1], led_of(run, units, m).0));
+            crate::calm::all_deaf(r.ls, mid.ls) && crate::calm::all_deaf(mid.ls, led_of(run, units, m + 1).0.ls)
+        }),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    lemma_led_told(h, cfg, run, units, m);
+    let (old, u, new, r) = (run[m], units[m], run[m + 1], led_of(run, units, m));
+    let at = crate::exact::place_of(run, units, m);
+    assert(led_of(run, units, m + 1) == led_next(old, u, new, at, r)) by {
+        reveal(led_of);
+    }
+    crate::calm::lemma_unit_deaf(old, u, new, r.0);
+    crate::calm::lemma_led_deaf(old, u, new, at, r);
+}
+
 /// A stopping server's step takes no packet: one that a life had after it, it had before.
 #[verifier::spinoff_prover]
 proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
@@ -182,17 +207,10 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     let a = led_of(run, units, i).0.ls[j].acts;
     assert(live_act(a[v]));
     lemma_ender_begins(h, cfg, run, units, m, i, c, v);
-    lemma_led_told(h, cfg, run, units, m);
-    let (old, u, new, r) = (run[m], units[m], run[m + 1], led_of(run, units, m));
-    let at = crate::exact::place_of(run, units, m);
-    assert(led_of(run, units, m + 1) == led_next(old, u, new, at, r)) by {
-        reveal(led_of);
-    }
     reveal(ender_life);
-    assert(world_ok(old, r.0) && unit_ok(old, u, new));
-    crate::calm::lemma_unit_deaf(old, u, new, r.0);
-    crate::calm::lemma_led_deaf(old, u, new, at, r);
-    let (x, y, z) = (r.0.ls[j], crate::exact::moved_next(old, u, new, r.0).ls[j], led_of(run, units, m + 1).0.ls[j]);
+    lemma_part_deaf(h, cfg, run, units, m);
+    let r = led_of(run, units, m).0;
+    let (x, y, z) = (r.ls[j], crate::exact::moved_next(run[m], units[m], run[m + 1], r).ls[j], led_of(run, units, m + 1).0.ls[j]);
     assert(crate::calm::deaf_on(x, y));
     assert(crate::calm::deaf_on(y, z));
     if v >= x.acts.len() {
