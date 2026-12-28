@@ -321,3 +321,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 ## From cl-witness4
 - **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
   `forall` over the events there ran five accepted histories over the cap.
+
+## From cl-lift2-moves
+- **What is proved of a wait from `at_rest` often holds at every clock read.** `view_sound` has `units::units_inv` at every view of the schedule: a connection that is not in the backlog has no `work_due`. So the facts of a wait (all fed, no
+  request unanswered) are facts of each open connection not queued (`uses_rest`), and the premise shrinks with no statement changed.

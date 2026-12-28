@@ -22,10 +22,16 @@ backlog turn would leave the slot unserved for ever while every other turn is go
 
 ## What the final assembly has to bring
 
-`theorem_moves` requires, and nobody ensures yet:
+`theorem_moves` requires `lives_asleep`: `asleep_ok` **at every clock read, not only when the server really slept** (a loaded server never sleeps), where what
+the backlog or a due timer has in hand is left out (`keeps`). `uses_rest::lemma_lives_asleep` (cl-lift2-moves) proves it from `uses_rest::lives_asleep_rest`,
+which is what `assembly::unproved` now asks.
 
-1. `lives_asleep` (session cl-owes3). It is `asleep_ok` **at every clock read, not only when the server really slept**: a loaded server never sleeps. For a connection in the backlog, or with its timer due, the duties of that kind are left out (`keeps`);
-   everything that is sent must still have gone.
+Proved, for any client: an open connection that is not queued owes no `Tls`, `Read`, `Fin` or `Reply` duty at any clock read. It has no work left
+(`units::units_inv`), so TLS and HTTP/3 have all that came and no request waits for its answer; a response owed and not written is one for which the master asks
+none (`not_cut::lemma_cut_excused`) or waits behind another (`held_back::lemma_ahead_clogs`). One that is queued has these in hand.
+
+Left in the premise (row moves-lift): what is sent, `Control` and what waits for time; and those four duties of a connection that is no longer open and shows
+none of its end.
 
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.
 
