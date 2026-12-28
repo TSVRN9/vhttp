@@ -19,3 +19,8 @@
 - `gen_held.rs`: between a turn's clock read and its datagram, a run induction. No unit there takes a datagram up (`calm.rs`), so no
   packet comes under keys past the next after the last used at the read, and a newer generation in use since is the server's own,
   begun with a packet sent under it (`held_kp`). The walk is by units and not a state invariant: a `Pump` can replay a kept datagram.
+
+## Near the cap
+
+`packets_left::lemma_one_met` takes up to 7.4M of 8M (seed 4), above the 7M the handover rule keeps to; split it at the next merge that
+adds to it.
