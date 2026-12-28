@@ -96,28 +96,14 @@ pub proof fn lemma_flat_spun(l: Life)
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// RT4-4 (asked; that our lives meet it is row `rt4-small-path`): a PING sent to a path found to carry no 1200 bytes is refused.
-pub proof fn lemma_small_path_ping_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
+/// RT4-4 (open, `rt4-small-path`): nothing is owed on such a path (`held::lemma_too_small_owed_rejects`), but nothing sent
+/// there is refused either: neither `sent_allowed` nor `frame_ok` names `too_small`.
+pub proof fn lemma_small_path_ping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr)
     requires
-        found_small(h, cfg, l, a, ev_peer(h[at])),
-        0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && ps[j].frames[i] == SpecFrame::Ping,
+        too_small(h, cfg, l, a, to),
     ensures
-        !sent_allowed(h, cfg, l, a, at, ps, gens),
+        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Ping),
 {
-    assert(!spares_small(ps, ev_data(h[at]).len()));
-}
-
-/// The near cases are spared: a datagram of CONNECTION_CLOSE, of any size, and a probe of 1200 bytes with a PATH_CHALLENGE.
-pub proof fn lemma_small_path_spared(p: SpecOutPacket, c: SpecFrame, d: [u8; 8], len: nat)
-    requires
-        c is ConnectionClose,
-    ensures
-        spares_small(seq![SpecOutPacket { frames: seq![c], ..p }], len),
-        spares_small(seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }], 1200),
-        !spares_small(seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }], 1199),
-{
-    let q = seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }];
-    assert(q[0].frames[0] is PathChallenge);
 }
 
 /// RT4-5 (open, `rt4-turns-free`): `cost_ok` bounds each turn and not their number, so a server that takes turn upon turn

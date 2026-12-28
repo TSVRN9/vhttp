@@ -98,7 +98,7 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{all_through, clocks, ev_peer, found_small, frames_in, high, one_rtt_at, times_in, was_replied, Act, Life, Res};
+use crate::master::{all_through, clocks, ev_peer, frames_in, high, one_rtt_at, times_in, too_small, was_replied, Act, Life, Res};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -191,11 +191,8 @@ pub proof fn lemma_open_findings(
     if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] {
         asked::lemma_ids_spin_apart(w.0, 0, seq![w.4], seq![0nat]);
     }
-    if h.len() > 0 && found_small(h, cfg, w.0, w.1, ev_peer(h[0])) && w.4.frames.len() > 0 && w.4.frames[0] == SpecFrame::Ping {
-        asked::lemma_small_path_ping_rejects(h, cfg, w.0, w.1, 0, seq![w.4], seq![0nat], 0, 0);
-    }
-    if w.4.frames.len() > 0 && w.4.frames[0] is ConnectionClose {
-        asked::lemma_small_path_spared(w.4, w.4.frames[0], arbitrary(), 0);
+    if too_small(h, cfg, w.0, w.1, from) {
+        asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
     }
     asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);

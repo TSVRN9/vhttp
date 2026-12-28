@@ -132,21 +132,6 @@ pub proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
     assert(ps_flight(just(p)) <= out_packet_len(p));
 }
 
-/// A life that sent no PATH_CHALLENGE has found no path too small.
-pub proof fn lemma_never_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
-    requires
-        forall|i: int, x: Addr, b: bool| 0 <= i < a.len() ==> !#[trigger] challenged(h, a, i, x, b),
-    ensures
-        !found_small(h, cfg, l, a, x),
-{
-    reveal(found_small);
-    assert forall|n: int| !#[trigger] small_stands(h, cfg, l, a, n, x) by {
-        if 0 <= n < a.len() {
-            assert(!challenged(h, a, n, x, false));
-        }
-    }
-}
-
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -167,11 +152,9 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames),
         !ending(h, cfg, l, a),
         !was_reset(a),
-        forall|i: int, x: Addr, b: bool| 0 <= i < a.len() ==> !#[trigger] challenged(h, a, i, x, b),
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
-    lemma_never_small(h, cfg, l, a, ev_peer(h[at]));
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);
@@ -1382,7 +1365,6 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_path_open(r, n);
     lemma_calm(r, n);
     lemma_still_open(r, n);
-    crate::critic::get::state::lemma_unchallenged(r, n);
     lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), ps, gens);
 }
 

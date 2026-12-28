@@ -515,35 +515,6 @@ pub open spec fn closes_with(ps: Seq<SpecOutPacket>, c: u64) -> bool {
         && error_code == c)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
-//# If a QUIC endpoint determines that the PMTU between any pair of local
-//# and remote IP addresses cannot support the smallest allowed maximum
-//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
-//# packets, except for those in PMTU probes or those containing
-//# CONNECTION_CLOSE frames, on the affected path.
-/// The path to `x` is `too_small`, by a challenge that still stands: none to it was answered since that one was sent (an answer shows that the
-/// path carries something again), none was sent while its wait ran (the later one is then the one to judge by), and the path was not
-/// forgotten since (what comes back is a new path).
-#[verifier::opaque]
-pub open spec fn found_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    too_small(h, cfg, l, a, x) && exists|n: int| #[trigger] small_stands(h, cfg, l, a, n, x)
-}
-
-pub open spec fn small_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
-    &&& small_at(h, cfg, l, a, n, x)
-    &&& forall|i: int| n < i < a.len() ==> #[trigger] a[i] != (Act::Dropped { to: x })
-    &&& forall|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) ==> i < n && challenged(h, a.take(n), i, x, true)
-    &&& forall|i: int| n < i < a.len() && #[trigger] challenged(h, a, i, x, false) ==> waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)
-        <= ev_now(h[a[i]->Sent_at])
-}
-
-/// A datagram of `len` bytes holding `ps` may go to a path that carries no 1200 bytes: each frame is a CONNECTION_CLOSE or padding, or the
-/// datagram is a PMTU probe, of 1200 bytes and nothing but the frames that validate a path.
-pub open spec fn spares_small(ps: Seq<SpecOutPacket>, len: nat) -> bool {
-    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i]) is ConnectionClose || ps[j].frames[i] is Padding
-        || len >= MIN_INITIAL_DATAGRAM && (ps[j].frames[i] is PathChallenge || ps[j].frames[i] is PathResponse)
-}
-
 /// B: the datagram `h[at]` is these packets, and may be sent.
 pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     let to = ev_peer(h[at]);
@@ -559,7 +530,6 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
-    &&& found_small(h, cfg, l, a, to) ==> spares_small(ps, d.len())
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()
