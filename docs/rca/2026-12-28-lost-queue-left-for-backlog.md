@@ -12,5 +12,5 @@
 - **Catch**: `server::transmit_touched` ensures `!v_has_records` of the connection at the transmit's first poll; a turn that skips the
   drain does not verify.
 - **Statement**: `lives_asleep_rest` still holds this as a premise (row moves-lost-queue stays open until `moves::keeps` and the premise are
-  narrowed).
+  narrowed). Left open: a record a transmit evicts from a full table waits until the next drain of its slot (docs/areas/cl-lostq.md).
 - **Evidence**: verification fails with the drain call removed from `transmit_touched` (the ensures has no other source).

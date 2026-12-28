@@ -13,8 +13,13 @@
 - `fair::work_end` also describes a drain without `due` before the transmit.
 
 ## Not done
-- No ensures says later polls of one transmit keep the queue empty.
-- `moves::keeps` and `lives_asleep_rest` are not narrowed yet.
+- A transmit can queue a record itself: a full table of packets sent evicts its oldest as a lost batch of one for an owed probe
+  (`recovery::spaces::evict_b`, `probe_owed` and `records_total + 3 > MAX_RECORDS`). That record waits, with the connection queued,
+  until the next drain of its slot. So "no record waits at a clock read" is not true of every run, and no ensures says that later polls
+  keep the queue empty. (A drain after the transmit too would close it, at the cost of a third drain a turn.)
+- `moves::keeps` and `lives_asleep_rest` are not narrowed. To narrow them: either that drain and the invariant "no slot holds a record
+  at a turn's end", or `keeps` counting a queued connection with records waiting (one backlog turn now takes all of them) with
+  `theorem_moves` showing the bytes go in that round.
 
 ## How others do it
 quiche (`recovery`, `on_ack_received` and `detect_and_remove_lost_packets`) processes every acknowledged and lost packet in one call, with
