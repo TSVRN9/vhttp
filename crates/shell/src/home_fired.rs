@@ -98,6 +98,7 @@ use vstd::arithmetic::power2::pow2;
 use crate::home_pto::*;
 use crate::woven::step_acts;
 use crate::late::*;
+use crate::probes::{lemma_fired_roomed, roomed};
 use crate::outs::*;
 use crate::recovered::*;
 use crate::ruling::*;
@@ -471,7 +472,8 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
         calm(o, r),
         hushed(r, o.steps.len() as int),
         lost_by(r, o.steps.len() as int, t),
-        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named),
+        forall|v: int| o.steps.len() <= v < r.steps.len() ==> !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named)
+            && !(r.steps[v].act is Evicted),
 {
     lemma_calm_timed(o, r, e, t);
     lemma_late_timed(o, r, e, t);
@@ -479,7 +481,7 @@ pub proof fn lemma_timer_acts(o: LdRun, r: LdRun, e: LdEnv, t: u64)
     reveal(LdRun::grew);
     reveal(hushed);
     assert forall|v: int| o.steps.len() <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sent) && !(r.steps[v].act is Named) && !(
-    r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
+    r.steps[v].act is Evicted) && !(r.steps[v].act is Sample) && !(r.steps[v].act is Reset) && !(r.steps[v].act is Acked) by {
         assert(quic::api_spec::ld_run::caused(LdCause::Timer { e, t }, r.steps[v].act));
     }
 }
@@ -593,6 +595,39 @@ proof fn lemma_paused_woven(r: LdRun, m: Map<PathId, Addr>, j: int, i: int, a: S
     lemma_run_cut(r, m, j, i, i);
 }
 
+/// A timer's steps keep what recovery owes waited for.
+proof fn lemma_paused_roomed(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: LdRun, p: LdRun, m: Map<PathId, Addr>, a: Seq<Act>)
+    requires
+        ld_ok(p),
+        p.grew(o),
+        forall|w: int| o.steps.len() <= w < p.steps.len() ==> !((#[trigger] p.steps[w]).act is Sent) && !(p.steps[w].act is Named) && !(p.steps[w].act is Evicted),
+        tied(sents(o.steps), flights(h, a), m),
+        all_judged(h, a),
+        agrees(a, o, o.steps.len() as int),
+        probes_waited(h, cfg, l, a, o.now_state()),
+        given_too(h, cfg, l, a, o.now_state()),
+        a.len() > 0,
+    ensures
+        roomed(h, cfg, l, p, m, false, o.steps.len() as int, a, Seq::empty()),
+{
+    let j = o.steps.len() as int;
+    lemma_agrees_grew(a, o, p);
+    lemma_unsent_steps(p, j, p.steps.len() as int);
+    assert(p.steps.take(p.steps.len() as int) =~= p.steps);
+    let fs = flights(h, a);
+    assert(fs.is_prefix_of(fs)) by {
+        assert(fs.take(fs.len() as int) =~= fs);
+    }
+    assert(sents(p.steps.take(j)).len() == fs.len()) by {
+        reveal(tied);
+    }
+    assert(sent_by(h, a, p, j, fs, m));
+    assert(p.at(j) == o.now_state()) by {
+        reveal(LdRun::grew);
+    }
+    lemma_fired_roomed(h, cfg, l, p, m, j, a, Seq::empty(), fs);
+}
+
 /// The round trip and the rest that `sync` says.
 #[verifier::spinoff_prover]
 proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int)
@@ -602,6 +637,8 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         s.q.h3s.conn.ld.steps.len() <= i <= n.q.h3s.conn.ld.steps.len(),
         tied(sents(s.q.h3s.conn.ld.steps), flights(h, a), n.addrs),
         one_addr(n.addrs, 0, x),
+        all_judged(h, a),
+        agrees(a, s.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int),
     ensures
         ({
             let b = a + run_acts(n.q.h3s.conn.ld, n.addrs, s.q.h3s.conn.ld.steps.len() as int, i);
@@ -639,6 +676,17 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(pkts(h, xs).len() == 0);
     }
     assert(flights(h, a) + flights(h, xs) =~= flights(h, a));
+    assert forall|w: int| j <= w < p.steps.len() implies !((#[trigger] p.steps[w]).act is Sent) && !(p.steps[w].act is Named) && !(p.steps[w].act is Evicted) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+    assert(probes_waited(h, cfg, l, a, o.now_state()) && given_too(h, cfg, l, a, o.now_state())) by {
+        reveal(home_slot);
+    }
+    assert(p.grew(o)) by {
+        reveal(LdRun::grew);
+        assert(p.steps.subrange(0, j) =~= o.steps);
+    }
+    lemma_paused_roomed(h, cfg, l, o, p, m, a);
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);
@@ -760,6 +808,9 @@ proof fn lemma_paused_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
     lemma_rec_pkts(h, a, ys);
     lemma_blind_tls(h, cfg, l, l, a);
     lemma_blind_tls(h, cfg, l, l, b);
+    assert(agrees(a, o, o.steps.len() as int)) by {
+        reveal(stands);
+    }
     lemma_paused_slot(h, cfg, l, s, n, a, t, x, e, i);
     lemma_paused_tally(h, cfg, l, s, n, a, t, x, e, i);
     assert(numbers_rise(h, Life { acts: b, ..l })) by {

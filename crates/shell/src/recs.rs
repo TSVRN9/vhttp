@@ -222,7 +222,7 @@ proof fn lemma_told_all(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, r: Ld
     reveal(closes_from);
 }
 
-proof fn lemma_acts_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_acts_on(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         acts_rec(h, a),
         h.is_prefix_of(h2),

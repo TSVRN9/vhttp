@@ -26,7 +26,15 @@ use quic::api_spec::ld_fold::{lemma_queue_step, waiting};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{first_lost, ld_ok, rfc_lost, sents};
 use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
-use quic::datagram::PathId;
+use quic::datagram::{PathId, SpecOutPacket};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_held::lemma_flying_has;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_sent::{elic, flying, in_flight};
+#[cfg(verus_keep_ghost)]
+use quic::frame::spec_frame_type;
+#[cfg(verus_keep_ghost)]
+use quic::payload::ack_eliciting;
 use quic::payload::PacketKind;
 
 verus! {
@@ -42,13 +50,28 @@ pub open spec fn room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool
 
 /// Every space that recovery says owes a probe, the acts `a` leave waiting for one.
 #[verifier::opaque]
-pub open spec fn probing(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
+pub open spec fn probes_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState) -> bool {
     forall|k: PacketKind| #[trigger] s.v.probes_owed[sp(k)] > 0 ==> unprobed(h, cfg, l, a, k)
 }
 
-/// No datagram sent among `ys`.
+/// No packet in flight is sent by the acts `ys`.
 pub open spec fn unsent_in(ys: Seq<Act>) -> bool {
-    forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Sent)
+    forall|i: int| 0 <= i < ys.len() ==> ((#[trigger] ys[i]) matches Act::Sent { ps, .. } ==> flying(ps).len() == 0)
+}
+
+/// A datagram that probes a space has a packet in flight.
+pub proof fn lemma_probe_flies(ps: Seq<SpecOutPacket>, k: PacketKind)
+    requires
+        probed_in(ps, k),
+    ensures
+        flying(ps).len() > 0,
+{
+    let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind == k && eliciting(ps[i].frames) && !path_probe(ps[i].frames);
+    assert(elic(ps[i])) by {
+        let f = choose|f: int| 0 <= f < ps[i].frames.len() && ack_eliciting(spec_frame_type(#[trigger] ps[i].frames[f]));
+    }
+    assert(in_flight(ps[i]));
+    let y = lemma_flying_has(ps, i);
 }
 
 pub proof fn lemma_unprobed_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, k: PacketKind)
@@ -64,12 +87,16 @@ pub proof fn lemma_unprobed_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     } else {
         let zs = ys.drop_last();
         assert(unsent_in(zs)) by {
-            assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Sent) by {
+            assert forall|i: int| 0 <= i < zs.len() implies ((#[trigger] zs[i]) matches Act::Sent { ps, .. } ==> flying(ps).len() == 0) by {
                 assert(zs[i] == ys[i]);
             }
         }
         lemma_unprobed_add(h, cfg, l, a, zs, k);
-        assert(!(ys[ys.len() - 1] is Sent));
+        if let Act::Sent { ps, .. } = ys[ys.len() - 1] {
+            if probed_in(ps, k) {
+                lemma_probe_flies(ps, k);
+            }
+        }
         assert((a + ys).drop_last() =~= a + zs);
         assert((a + ys).last() == ys.last());
     }
@@ -78,11 +105,11 @@ pub proof fn lemma_unprobed_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 pub proof fn lemma_probing_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState)
     requires
         unsent_in(ys),
-        probing(h, cfg, l, a, s),
+        probes_waited(h, cfg, l, a, s),
     ensures
-        probing(h, cfg, l, a + ys, s),
+        probes_waited(h, cfg, l, a + ys, s),
 {
-    reveal(probing);
+    reveal(probes_waited);
     assert forall|k: PacketKind| #[trigger] s.v.probes_owed[sp(k)] > 0 implies unprobed(h, cfg, l, a + ys, k) by {
         lemma_unprobed_add(h, cfg, l, a, ys, k);
     }
@@ -107,14 +134,14 @@ pub proof fn lemma_probing_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
         forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Pto),
-        probing(h, cfg, l, a, r.at(i)),
+        probes_waited(h, cfg, l, a, r.at(i)),
     ensures
-        probing(h, cfg, l, a, r.at(j)),
+        probes_waited(h, cfg, l, a, r.at(j)),
     decreases j - i,
 {
     if i < j {
         lemma_probing_on(h, cfg, l, a, r, i, j - 1);
-        reveal(probing);
+        reveal(probes_waited);
         assert forall|k: PacketKind| #[trigger] r.at(j).v.probes_owed[sp(k)] > 0 implies unprobed(h, cfg, l, a, k) by {
             assert(!(r.steps[j - 1].act is Pto));
             lemma_owed(r, j - 1, sp(k));
@@ -129,7 +156,7 @@ pub proof fn lemma_evicted_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         ld_ok(r),
         0 <= v < r.steps.len(),
         r.steps[v].act is Evicted,
-        probing(h, cfg, l, a, r.at(v)),
+        probes_waited(h, cfg, l, a, r.at(v)),
         given_too(h, cfg, l, a, r.at(v)),
     ensures
         room(h, cfg, l, a),
@@ -145,7 +172,7 @@ pub proof fn lemma_evicted_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         PacketKind::OneRtt
     };
     assert(s.v.probes_owed[sp(k)] > 0);
-    reveal(probing);
+    reveal(probes_waited);
     assert(unprobed(h, cfg, l, a, k));
     reveal(given_too);
     if discarded(h, cfg, l, a, k) {
