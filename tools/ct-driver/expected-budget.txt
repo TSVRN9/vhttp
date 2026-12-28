@@ -401,6 +401,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsu
 none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
+none quic::conn::cids::<impl quic::conn::Connection>::rebound_holder Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
 none quic::conn::cids::<impl quic::conn::Connection>::rewrite_all Unsupported

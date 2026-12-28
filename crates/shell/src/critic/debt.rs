@@ -787,15 +787,10 @@ pub proof fn lemma_answered_since_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, 
 //# sent periodically until a matching PATH_RESPONSE frame is received
 //# or until there is no remaining need for liveness or path
 //# validation checking.
-/// Not excused: a challenge every packet of whose datagram was declared lost.
+/// Not excused: a challenge whose own packet was declared lost, whatever else of its datagram was not.
 pub proof fn lemma_lost_challenge_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, all: Seq<Act>)
     requires
-        forall|n: int, j: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && 0 <= j < a[n]->Sent_ps.len() ==> missing(
-            h,
-            all,
-            (#[trigger] a[n]->Sent_ps[j]).kind,
-            a[n]->Sent_ps[j].pn,
-        ),
+        forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> !asked_still(h, a, all, n, x),
     ensures
         !underway(h, cfg, l, a, all, x),
 {
