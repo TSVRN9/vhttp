@@ -114,3 +114,21 @@ fn the_path_left_is_challenged_though_never_validated() {
     t.send(1, other, vec![Frame::PathResponse(first)], 5_000);
     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }
+
+/// RFC 9000 §19.15: the same NEW_CONNECTION_ID may come again, and here it comes with Retire Prior To raised. The active path's ID is retired, and the
+/// only one left was used on the other path, which is not validated (§9.5): no validated address has an ID to send to it with, and the connection
+/// ends without a word (§10).
+#[test]
+fn a_repeat_that_retires_the_last_id_of_a_validated_path_ends_the_connection() {
+    let mut t = open();
+    t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
+    let other = t.ids[0].clone();
+    t.send(1, other, vec![Frame::Ping], 3_000);
+    assert_eq!(t.c.path_dcid(1), Some(D2.to_vec()));
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
+    assert_eq!(t.c.active_path(), 0);
+    t.send(0, L0.to_vec(), vec![new_cid(2, 2, D2)], 5_000);
+    assert_eq!(t.c.phase(), Phase::Closed);
+}

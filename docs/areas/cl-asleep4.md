@@ -39,6 +39,20 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 - The queued connection's duties that rest on records waiting in recovery's queue, and on the work left.
 - `shut_silent::unshown`.
 
+## `unshown`'s `told_retire` arm (row left open; no server bug shown)
+
+quic's silent end (`conn/cids.rs` `strand_active`) is reachable by legal frames: the client repeats a
+NEW_CONNECTION_ID it sent, with Retire Prior To raised, and the only ID left was used on a path not validated
+(`stranded.rs` `a_repeat_that_retires_the_last_id_of_a_validated_path_ends_the_connection`). Silence is right there:
+no validated path has an ID to send with (RFC 9000 §9.5, §10), and `master::no_path` says the same, so no fix.
+A new (not repeated) frame cannot strand: it brings an unused ID (read off the code, not proved).
+
+Dropping the arm needs `no_path` proved at that end. It does not follow as things are: an address the client proved
+and the server's bounded path table forgot may still have an ID of the statement's (`cid_for`), though the server has
+no path to it. A narrower arm ("the last packet's frame repeats a sequence number already received") is the next step;
+it needs quic to say that a connection closed by retiring had every entry used, and that its received IDs are frames of
+`rx_log`, carried through `quictls` and `shell::gone`.
+
 ## Checked
 
 Seed 0: the whole `shell` crate (before the `Challenge` step: its module and direct users); `quic` and `quictls` by changed module and direct users only. Tests of quic, quictls
