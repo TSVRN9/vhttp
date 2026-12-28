@@ -74,8 +74,8 @@ there to what the process has from the allocator, these steps are not proved:
 
 1. **That a site has its report, and of the right size** (row mem-ask-sites). The check says who asks. For the constructors that take a `Room` the report
    and its size are proved. At every other site (the `ask` lines) the report is an `ask` that a person puts beside the step.
-2. **The tables** for crypto and the fns whose signatures ct-check pins (rows mem-crypto-sizes, mem-crypto-table): read off the code, counted
-   by tests under an allocator that adds up.
+2. **The tables** for crypto and the fns whose signatures ct-check pins: since cl-memsizes each is a precondition on the `Room` its fn takes
+   (docs/areas/cl-memsizes.md).
 3. **The capacity std gives**: that `Vec::with_capacity(n)` and `from_elem` ask for `n` entries, and that a push below the capacity asks for nothing
    (row mem-with-cap for the long-lived ones). vstd says nothing of a capacity.
 4. **The `quiet` lines**: std's panics, `__rust_dealloc`, `process::exit`, `CStr::from_bytes_with_nul` and libc's calls are taken not to ask.
