@@ -70,6 +70,8 @@ pub mod ids_count;
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod amps_low;
+#[cfg(verus_keep_ghost)]
+pub mod amps_named;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
