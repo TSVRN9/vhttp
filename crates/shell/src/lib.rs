@@ -612,6 +612,7 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         let ghost h0 = s.hist();
         let ghost n0 = s.now_spec();
         let ghost y0 = s.story();
+        s.one_run();
         proof {
             // every client is told here: the mark
             if fresh && p is Tell && p->Tell_c == MAX_CONNS {

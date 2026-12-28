@@ -385,6 +385,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// that is the slot whose timer was served and it is due again, its timer is served again before the transmit. A draw
     /// whose two pools have a connection ID in common serves the timer alone. No requires: the type invariant carries `wf`
     /// and the run.
+    #[verifier::spinoff_prover]
     pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
         ensures
             kept(*old(io), *final(io)),
@@ -716,6 +717,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             woven(self.sched(), self.story().run, self.story().units),
             accounted_by(self.hist(), self.cfg_spec(), self.story()) && self.story().run.last() == self.view(),
+            self.story().run.len() > 0,
+            forall|c: ConnId| #[trigger] self.view().slots.contains_key(c) ==> c < MAX_CONNS,
             // the clock is the history's last read; and a server with no step aside was never asked to stop
             crate::master::clock_at_end(self.hist()) == self.now_spec() as nat,
             crate::fair::asides(self.sched().ts) == 0 ==> crate::master::asked_at(self.hist()) is None,
@@ -727,6 +730,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(self);
             self.u.lemma_wf();
+            assert(self.run@.len() > 0) by {
+                reveal(explained);
+            }
             lemma_story_told(self.u.view(), self.run@, self.units@, self.led@);
             crate::held::lemma_held_for(self.u.view(), self.run@, self.units@, self.led@, self.res());
             let v = self.u.view();
@@ -941,7 +947,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !u.stopping() || !u.holds(c) {
             proof {
                 sched2 = lemma_part_none(v0, run@, units@, led@, sched@, dgrams_next, u.mem_len(), u.tables_mem(), steps@, asked@, boot@);
-                assert(sched2.ts =~= sched@.ts.push(sched2.ts.last()));
+                assert(sched2.ts =~= sched@.ts.push(sched2.ts.last())) by {
+                    reveal(run_aside);
+                }
                 crate::served::lemma_asides_push(sched@.ts, sched2.ts.last());
             }
             return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, asked, boot, run, units, led, rx, held };
@@ -965,7 +973,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             sched2 = q;
             led4 = l;
             crate::served::lemma_aside_clock(v0.hist, v4.hist, v0.last_now, now);
-            assert(sched2.ts =~= sched@.ts.push(sched2.ts.last()));
+            assert(sched2.ts =~= sched@.ts.push(sched2.ts.last()) && sched2.ts.last().src is Aside) by {
+                reveal(run_aside);
+            }
             crate::served::lemma_asides_push(sched@.ts, sched2.ts.last());
         }
         Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), boot, run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
@@ -2776,6 +2786,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
 }
 
 /// `transmit` on the slot the unit touched, if any.
+#[verifier::spinoff_prover]
 fn transmit_touched<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     touched: Option<ConnId>,
@@ -3614,6 +3625,7 @@ proof fn lemma_work_quiet(
 }
 
 /// What `work_rest`'s transmit leaves of every slot and timer, and how many datagrams it sent (split off for the rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_rest_quiet(
     vt: SpecServer,
     v3: SpecServer,

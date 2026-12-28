@@ -372,11 +372,11 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
     assert forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() > 0 implies l.out.contains_key(id) && q.h3s.v_emitted(id).len() <= l.out[id].len() by {
         assert(out_of(q).contains_key(id));
     }
-    reveal(conn_replied);
-    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
     if q.h3s.v_emitted(3).len() > 0 {
         assert(out_of(q).contains_key(3) && out_of(q)[3] == q.h3s.v_emitted(3));
     }
+    reveal(conn_replied);
+    reveal(quic::api_spec::h3s_ensures::h3s_own_at);
     assert forall|j: u64| j % 4 != 0 && j != 3 implies (#[trigger] q.h3s.v_emitted(j)).len() == 0 by {
         assert((q.h3s.emitted)(j).len() == 0);
     }
