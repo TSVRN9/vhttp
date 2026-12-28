@@ -561,7 +561,8 @@ pub open spec fn roomy_run(r: Run) -> bool {
 #[verifier::opaque]
 pub open spec fn http_good(r: Run) -> bool {
     &&& reply_to(r.cfg, r.req) matches Some(x) && h3::conn::spec_responses::response_wire(r.resp, x)
-    &&& !(h3::request::rfc_request_stream(r.req, true).1 matches Some(h3::request::ReqError::Connection(_)))
+    // and reads it to its end with no error (RFC 9114 §4.1.2: a malformed one gets no response of the application's)
+    &&& h3::request::rfc_request_stream(r.req, true).1 is None
 }
 
 } // verus!

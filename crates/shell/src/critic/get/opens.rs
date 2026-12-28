@@ -722,7 +722,7 @@ proof fn lemma_let_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act
         a.len() > 0 && !(a.last() is Gone),
         x is Tls || x is Reply,
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
-        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
+        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && may_reply(h, a, id),
     ensures
         act_fine(h, cfg, l, a, x),
 {
@@ -777,7 +777,27 @@ pub proof fn lemma_reply_act(r: Run)
         lemma_each(i);
     }
     lemma_no_error_known(r);
+    lemma_request_sound(r);
     lemma_let_act(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11));
+}
+
+/// The request read by then has no error.
+#[verifier::spinoff_prover]
+proof fn lemma_request_sound(r: Run)
+    requires
+        good_run(r),
+    ensures
+        unspoilt(hist(r), upto(r, 11), 0),
+{
+    hide(read_bytes);
+    hide(h3::request::rfc_request_stream);
+    reveal(unspoilt);
+    lemma_read(r, 11);
+    assert(h3_read(upto(r, 11), 0) == read_at(r, 11, 0));
+    assert(h3::request::rfc_request_stream(r.req, true).1 is None) by {
+        reveal(http_good);
+    }
+    reveal(stream_error);
 }
 
 /// Nothing of the request was read before the last clock read.
