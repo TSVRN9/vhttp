@@ -109,9 +109,8 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
         SpecFrame::ResetStream { stream_id, error_code, .. } => {
             // `cut_let`, of such a life, once each acknowledgment of the stream was taken in; `aborts_let` does not yet say that a
-            // reason read in the request is one to give up the answer too, nor that no H3_REQUEST_REJECTED follows a reply
+            // reason read in the request is one to give up the answer too
             &&& stays(h, l) && crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
-            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
             &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
         },
         // `aborts_let`
@@ -261,6 +260,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
     &&& crate::gone_idle::gone_timed(h, cfg, l)
     &&& refused_live(h, cfg, l)
+    &&& resets_unreplied(l)
 }
 
 // =====================================================================================================================
@@ -337,7 +337,7 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
         !(f is Stream),
         frame_left(h, cfg, l, a, s, k, pn, to, f),
         frame_had(h, cfg, l, a, s, k, pn, to, f),
-        f matches SpecFrame::ResetStream { stream_id, .. } ==> !all_through(h, a, stream_id),
+        f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> !all_through(h, a, stream_id) && (error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -362,6 +362,7 @@ proof fn lemma_frame_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
         frame_had(h, cfg, l, a, s, k, pn, to, f),
         stays(h, l) && f is Stream ==> !told_first(h, a, f),
         stays(h, l) ==> (f matches SpecFrame::ResetStream { stream_id, .. } ==> crate::cut_let::counted_on(h, a, stream_id) ==> !all_through(h, a, stream_id)),
+        f matches SpecFrame::ResetStream { stream_id, error_code, .. } ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id),
     ensures
         frame_fine(h, cfg, l, a, s, k, pn, to, f),
 {
@@ -578,6 +579,29 @@ proof fn lemma_cuts_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, j: int)
     }
 }
 
+/// `resets_unreplied`, of the datagram that act `n` is: no reply before it either.
+#[verifier::spinoff_prover]
+proof fn lemma_unreplied_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+    requires
+        life_had(h, cfg, l),
+        0 <= n < l.acts.len(),
+        l.acts[n] is Sent,
+    ensures
+        crate::master::unreplied(l.acts.take(n), l.acts[n]->Sent_ps),
+{
+    let (a, ps) = (l.acts.take(n), l.acts[n]->Sent_ps);
+    assert(resets_unreplied(l)) by {
+        reveal(life_had);
+    }
+    reveal(resets_unreplied);
+    reveal(crate::master::unreplied);
+    assert(crate::master::unreplied(l.acts, ps));
+    assert forall|y: u64| #[trigger] was_replied(a, y) implies was_replied(l.acts, y) by {
+        let i = choose|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id: y });
+        assert(l.acts[i] == a[i]);
+    }
+}
+
 /// The frames of packet `j`.
 #[verifier::opaque]
 spec fn frames_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int) -> bool {
@@ -593,6 +617,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
         packet_left(h, cfg, l, a, now, to, ps, gens, j),
         stays(h, l) ==> crate::hushed::hushed(h, a, ps),
         stays(h, l) ==> cuts_let(h, a, ps, j),
+        crate::master::unreplied(a, ps),
     ensures
         frames_fine(h, cfg, l, a, now, to, ps, j),
 {
@@ -605,6 +630,7 @@ proof fn lemma_frames_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now
             reveal(crate::hushed::hushed);
         }
         reveal(cuts_let);
+        reveal(crate::master::unreplied);
         lemma_frame_arm(h, cfg, l, a, sent_before(h, a, now, to, ps, j, i), ps[j].kind, ps[j].pn, to, ps[j].frames[i]);
     }
 }
@@ -872,6 +898,9 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         assert(packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
         if stays(h, l) {
             lemma_cuts_arm(h, cfg, l, n, j);
+        }
+        assert(crate::master::unreplied(a, ps)) by {
+            lemma_unreplied_at(h, cfg, l, n);
         }
         lemma_frames_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
         lemma_packet_arm(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens, j);
@@ -1963,6 +1992,8 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     crate::one_id::lemma_list_whole(h, cfg, l, m);
     crate::late_reply::lemma_replies_timely(h, cfg, y.run, y.units, y.ls, j);
     crate::late_reply::lemma_timely_whole(h, l, m);
+    crate::unreplied::lemma_lift_unreplied(h, cfg, y.run, y.units, y.ls, j);
+    crate::unreplied::lemma_unreplied_whole(h, cfg, l, m);
     assert(crate::gone_told::run_told(h, cfg, y.run, y.units, y.ls)) by {
         assert(run_ok(h, cfg, y.run, y.units)) by {
             reveal(server_ok_run);
