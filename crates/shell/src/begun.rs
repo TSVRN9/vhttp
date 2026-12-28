@@ -508,7 +508,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         let j = led_of(run, units, k).0.who[c];
         assert(alive(h, ls, at).contains(j));
         assert(remembered(h, ls, at));
-    } else if let SpecRoute::Reset(c) = shell_route(old, d, from) {
+    } else if let SpecRoute::Reset(c) = route_spec(old.route, d) {
         lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
     } else {
         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
