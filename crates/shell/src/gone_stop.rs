@@ -160,6 +160,71 @@ proof fn lemma_still_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// The acts a stopping server's step adds to a life are of no packet taken.
+#[verifier::spinoff_prover]
+proof fn lemma_part_adds_none(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+    requires
+        u is Part,
+        world_ok(old, r.0),
+        unit_ok(old, u, new),
+        0 <= j < r.0.ls.len(),
+    ensures
+        forall|v: int| r.0.ls[j].acts.len() <= v < led_next(old, u, new, at, r).0.ls[j].acts.len() ==> !crate::heard::is_rx(
+            #[trigger] led_next(old, u, new, at, r).0.ls[j].acts[v]),
+{
+    crate::calm::lemma_unit_deaf(old, u, new, r.0);
+    crate::calm::lemma_led_deaf(old, u, new, at, r);
+    let (x, y, z) = (r.0.ls[j], crate::exact::moved_next(old, u, new, r.0).ls[j], led_next(old, u, new, at, r).0.ls[j]);
+    assert(crate::calm::deaf_on(x, y));
+    assert(crate::calm::deaf_on(y, z));
+    assert forall|v: int| x.acts.len() <= v < z.acts.len() implies !crate::heard::is_rx(#[trigger] z.acts[v]) by {
+        if v < y.acts.len() {
+            assert(z.acts[v] == y.acts[v]);
+        }
+    }
+}
+
+/// The lives after unit `m` are its step from those before it.
+proof fn lemma_step_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= m < units.len(),
+    ensures
+        led_of(run, units, m + 1) == led_next(run[m], units[m], run[m + 1], crate::exact::place_of(run, units, m), led_of(run, units, m)),
+        world_ok(run[m], led_of(run, units, m).0),
+        unit_ok(run[m], units[m], run[m + 1]),
+{
+    hide(server_ok_run);
+    lemma_led_told(h, cfg, run, units, m);
+}
+
+/// The life of the connection that unit ended has act `v` of view `i`'s right after it.
+#[verifier::spinoff_prover]
+proof fn lemma_ender_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        ({
+            let a = led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts;
+            0 <= v < a.len() && a[v] is Opened
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, i).0.who[c];
+            let z = led_of(run, units, m + 1).0.ls[j];
+            &&& 0 <= j < led_of(run, units, m).0.ls.len()
+            &&& v < z.acts.len() && z.acts[v] == led_of(run, units, i).0.ls[j].acts[v]
+        }),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    assert(live_act(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts[v]));
+    lemma_ender_begins(h, cfg, run, units, m, i, c, v);
+    reveal(ender_life);
+}
+
 /// A stopping server's step takes no packet: one that a life had after it, it had before.
 #[verifier::spinoff_prover]
 proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, v: int)
@@ -181,25 +246,12 @@ proof fn lemma_part_hears_nothing(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     let j = led_of(run, units, i).0.who[c];
     let a = led_of(run, units, i).0.ls[j].acts;
     assert(live_act(a[v]));
-    lemma_ender_begins(h, cfg, run, units, m, i, c, v);
-    lemma_led_told(h, cfg, run, units, m);
-    let (old, u, new, r) = (run[m], units[m], run[m + 1], led_of(run, units, m));
-    let at = crate::exact::place_of(run, units, m);
-    assert(led_of(run, units, m + 1) == led_next(old, u, new, at, r)) by {
-        reveal(led_of);
-    }
-    reveal(ender_life);
-    assert(world_ok(old, r.0) && unit_ok(old, u, new));
-    crate::calm::lemma_unit_deaf(old, u, new, r.0);
-    crate::calm::lemma_led_deaf(old, u, new, at, r);
-    let (x, y, z) = (r.0.ls[j], crate::exact::moved_next(old, u, new, r.0).ls[j], led_of(run, units, m + 1).0.ls[j]);
-    assert(crate::calm::deaf_on(x, y));
-    assert(crate::calm::deaf_on(y, z));
-    if v >= x.acts.len() {
-        assert(z.acts[v] == a[v]);
-        if v < y.acts.len() {
-            assert(z.acts[v] == y.acts[v]);
-        }
+    lemma_ender_at(h, cfg, run, units, m, i, c, v);
+    lemma_step_at(h, cfg, run, units, m);
+    let r = led_of(run, units, m);
+    lemma_part_adds_none(run[m], units[m], run[m + 1], crate::exact::place_of(run, units, m), r, j);
+    let z = led_of(run, units, m + 1).0.ls[j];
+    if v >= r.0.ls[j].acts.len() {
         assert(!crate::heard::is_rx(z.acts[v]));
     }
 }
