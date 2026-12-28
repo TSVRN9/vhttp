@@ -1,13 +1,17 @@
 //! RFC 9001 §6.1: which acknowledgment a key update waits for. Of every state a connection reaches (`conn_inv`), whatever became of it:
 //! each number that loss recovery's history has as a Largest Acknowledged is one that an ACK frame of a packet processed names
 //! (`named_told`). So while the connection is open the largest 1-RTT number acknowledged, which an update waits for, was named by
-//! such a frame, and a packet was sent under it (`theorem_acked_told_rfc9001_6_1`).
+//! such a frame, and a packet was sent under it (`theorem_acked_told_rfc9001_6_1`). Each number of a range that the history has as
+//! acknowledged (`Acked`) is one that such a frame acknowledges, too (RFC 9002 §7.6.2 asks what was acknowledged, not what was
+//! still outstanding: `theorem_range_told`).
 use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::ld_heard::{did_one, pumped};
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::sp;
 use super::ld_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::ack::ack_contains;
 use crate::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_ld_closed, conn_ld_completed, conn_ld_ok, conn_ld_pumped, conn_ld_sent, conn_ld_timed, conn_rec_same, ld_drops, ld_emptied, log_pns, pns_built, rxq_of};
@@ -15,7 +19,7 @@ use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use crate::rfc_conn::{conn_took_logged, conn_tied, ends_of, q_tied, rx_of};
+use crate::rfc_conn::{conn_took_logged, conn_tied, ends_of, q_tied, rx_of, rx_time};
 use vstd::prelude::*;
 
 verus! {
@@ -30,20 +34,36 @@ pub open spec fn named_in(l: Seq<RxPkt>, k: PacketKind, n: u64) -> bool {
     exists|j: int| 0 <= j < l.len() && names(#[trigger] l[j], k, n)
 }
 
-/// `named_in`, of what the step `act` names.
-pub open spec fn act_told(l: Seq<RxPkt>, act: LdAct) -> bool {
-    act matches LdAct::Named { k, largest } ==> named_in(l, k, largest)
+/// An ACK frame of the packet `x`, of space `k`, acknowledges `pn`.
+pub open spec fn acks(x: RxPkt, k: PacketKind, pn: u64) -> bool {
+    x.p.kind == k && exists|a: SpecAck| #[trigger] x.p.frames.contains(SpecFrame::Ack(a)) && ack_contains(a, pn)
 }
 
-/// Every Largest Acknowledged that loss recovery took is one of a packet processed.
+/// So does one of a packet of `l`.
+pub open spec fn acked_in(l: Seq<RxPkt>, k: PacketKind, pn: u64) -> bool {
+    exists|j: int| 0 <= j < l.len() && acks(#[trigger] l[j], k, pn)
+}
+
+/// `named_in`, of what the step `act` names, and `acked_in`, of the range it takes.
+pub open spec fn act_told(l: Seq<RxPkt>, act: LdAct) -> bool {
+    &&& act matches LdAct::Named { k, largest } ==> named_in(l, k, largest)
+    &&& act matches LdAct::Acked { k, lo, hi, .. } ==> forall|pn: u64| lo <= pn <= hi ==> #[trigger] acked_in(l, k, pn)
+}
+
+/// Every Largest Acknowledged and every acknowledged range that loss recovery took is of a packet processed.
 #[verifier::opaque]
 pub open spec fn named_told(v: SpecConn) -> bool {
     forall|i: int| 0 <= i < v.ld.steps.len() ==> act_told(v.rx_log, (#[trigger] v.ld.steps[i]).act)
 }
 
+/// No ACK frame's news: neither a Largest Acknowledged nor a range.
+pub open spec fn silent(act: LdAct) -> bool {
+    !(act is Named) && !(act is Acked)
+}
+
 /// From `o` to `n` nothing was named.
 pub open spec fn none_named(o: LdRun, n: LdRun) -> bool {
-    n.grew(o) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> !((#[trigger] n.steps[i]).act is Named)
+    n.grew(o) && forall|i: int| o.steps.len() <= i < n.steps.len() ==> silent((#[trigger] n.steps[i]).act)
 }
 
 /// No step yet.
@@ -59,7 +79,7 @@ pub proof fn lemma_told_new(v: SpecConn)
 /// Nothing named.
 pub proof fn lemma_told_none(v: SpecConn)
     requires
-        forall|i: int| 0 <= i < v.ld.steps.len() ==> !((#[trigger] v.ld.steps[i]).act is Named),
+        forall|i: int| 0 <= i < v.ld.steps.len() ==> silent((#[trigger] v.ld.steps[i]).act),
     ensures
         named_told(v),
 {
@@ -87,7 +107,7 @@ proof fn lemma_told_on(o: SpecConn, n: SpecConn)
 proof fn lemma_none_one(o: LdRun, n: LdRun, act: LdAct)
     requires
         did_one(o, n, act),
-        !(act is Named),
+        silent(act),
     ensures
         none_named(o, n),
 {
@@ -103,7 +123,7 @@ proof fn lemma_none_cat(a: LdRun, b: LdRun, c: LdRun)
         none_named(a, c),
 {
     lemma_grew_trans(a, b, c);
-    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies !((#[trigger] c.steps[i]).act is Named) by {
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies silent((#[trigger] c.steps[i]).act) by {
         if i < b.steps.len() {
             reveal(LdRun::grew);
             assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
@@ -206,19 +226,90 @@ pub proof fn lemma_told_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
             reveal(LdRun::grew);
             assert(n.ld.steps.subrange(0, o.ld.steps.len() as int)[i] == n.ld.steps[i]);
             assert(act_told(o.rx_log, o.ld.steps[i].act));
-            if let LdAct::Named { k, largest } = o.ld.steps[i].act {
-                let j = choose|j: int| 0 <= j < o.rx_log.len() && names(#[trigger] o.rx_log[j], k, largest);
-                assert(n.rx_log.subrange(0, o.rx_log.len() as int)[j] == n.rx_log[j]);
-                assert(names(n.rx_log[j], k, largest));
+            lemma_act_on(o.rx_log, n.rx_log, o.ld.steps[i].act);
+        } else {
+            if n.ld.steps[i].act is Named {
+                let (j, a) = super::ld_from::theorem_named_logged_rfc9001_6_1(o, n, path, len, now, ps, err, took, i);
+                assert(names(n.rx_log[j], n.rx_log[j].p.kind, a.largest));
             }
-        } else if n.ld.steps[i].act is Named {
-            let (j, a) = super::ld_from::theorem_named_logged_rfc9001_6_1(o, n, path, len, now, ps, err, took, i);
-            assert(names(n.rx_log[j], n.rx_log[j].p.kind, a.largest));
+            if let LdAct::Acked { k, lo, hi, .. } = n.ld.steps[i].act {
+                let (j, a) = lemma_range_logged(o, n, path, len, now, ps, err, took, i);
+                assert forall|pn: u64| lo <= pn <= hi implies #[trigger] acked_in(n.rx_log, k, pn) by {
+                    assert(acks(n.rx_log[j], k, pn));
+                }
+            }
         }
     }
 }
 
+/// What `l` told of a step, a longer log tells.
+proof fn lemma_act_on(l: Seq<RxPkt>, m: Seq<RxPkt>, act: LdAct)
+    requires
+        act_told(l, act),
+        l.is_prefix_of(m),
+    ensures
+        act_told(m, act),
+{
+    assert forall|j: int| 0 <= j < l.len() implies #[trigger] l[j] == m[j] by {
+        assert(m.subrange(0, l.len() as int)[j] == m[j]);
+    }
+    if let LdAct::Named { k, largest } = act {
+        let j = choose|j: int| 0 <= j < l.len() && names(#[trigger] l[j], k, largest);
+        assert(names(m[j], k, largest));
+    }
+    if let LdAct::Acked { k, lo, hi, .. } = act {
+        assert forall|pn: u64| lo <= pn <= hi implies #[trigger] acked_in(m, k, pn) by {
+            assert(acked_in(l, k, pn));
+            let j = choose|j: int| 0 <= j < l.len() && acks(#[trigger] l[j], k, pn);
+            assert(acks(m[j], k, pn));
+        }
+    }
+}
+
+/// The range step `i` that a datagram added to the history is an ACK frame's of a packet it added to `rx_log`.
+proof fn lemma_range_logged(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
+    took: Seq<bool>, i: int) -> (r: (int, SpecAck))
+    requires
+        conn_took_logged(old, new, path, len, now, ps, err, took),
+        old.ld.steps.len() <= i < new.ld.steps.len(),
+        new.ld.steps[i].act is Acked,
+    ensures
+        old.rx_log.len() <= r.0 < new.rx_log.len(),
+        new.rx_log[r.0].p.frames.contains(SpecFrame::Ack(r.1)),
+        new.rx_log[r.0].p.kind == new.ld.steps[i].act->Acked_k,
+        forall|pn: u64| new.ld.steps[i].act->Acked_lo <= pn <= new.ld.steps[i].act->Acked_hi ==> #[trigger] ack_contains(r.1, pn),
+{
+    reveal(conn_took_logged);
+    reveal(super::ld_from::ld_from);
+    let act = new.ld.steps[i].act;
+    let src = super::ld_from::took_set(ps, took);
+    assert(super::ld_from::act_from(act, src));
+    let p = choose|p: SpecPlain| #[trigger] src.contains(p) && super::ld_from::frame_did(p, act);
+    let a = choose|a: SpecAck| #[trigger] p.frames.contains(SpecFrame::Ack(a)) && (act == (LdAct::Named { k: p.kind, largest: a.largest })
+        || exists|now: u64, q: PathId, mad: u64| #[trigger] super::ld_run::caused(LdCause::Ack { k: p.kind, a, now, q, mad }, act));
+    let (t, q, mad) = choose|t: u64, q: PathId, mad: u64| #[trigger] super::ld_run::caused(LdCause::Ack { k: p.kind, a, now: t, q, mad }, act);
+    reveal(super::ld_run::caused);
+    let k = super::ld_from::lemma_marked_logged(path, rx_time(old, now), old.out_log.len(), ps, took, p);
+    (old.rx_log.len() + k, a)
+}
+
+/// What a step makes of the largest number acknowledged of a space.
+proof fn lemma_la_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
+    requires
+        ld_step(a, act, b),
+        a.la.len() == 3 && a.next.len() == 3,
+        a.la[sp(k)] matches Some(z) ==> z < a.next[sp(k)],
+    ensures
+        b.la[sp(k)] matches Some(z) ==> z < b.next[sp(k)],
+        b.la[sp(k)] == match act {
+            LdAct::Named { k: k2, largest } if k2 == k && (a.la[sp(k)] matches Some(z) ==> z <= largest) => Some(largest),
+            _ => a.la[sp(k)],
+        },
+{
+}
+
 /// The largest number acknowledged in space `k` after `n` steps is one of them's, and below the next number.
+#[verifier::spinoff_prover]
 proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
     requires
         ld_ok(r),
@@ -231,17 +322,24 @@ proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
         r.at(n).la.len() == 3 && r.at(n).next.len() == 3,
     decreases n,
 {
+    hide(ld_step);
     if n == 0 {
-        assert(false);
+        assert(false) by {
+            reveal(ld_ok);
+        }
         0
     } else {
         lemma_shape(r, n - 1);
         lemma_shape(r, n);
-        reveal(ld_ok);
+        super::ld_after::lemma_step_at(r, n - 1);
         let (a, act, b) = (r.at(n - 1), r.steps[n - 1].act, r.at(n));
-        assert(ld_step(a, act, b));
+        let i = if a.la[sp(k)] is Some {
+            lemma_la_named(r, k, n - 1)
+        } else {
+            0
+        };
+        lemma_la_step(a, act, b, k);
         if a.la[sp(k)] is Some {
-            let i = lemma_la_named(r, k, n - 1);
             match act {
                 LdAct::Named { k: k2, largest } if k2 == k && a.la[sp(k)]->0 <= largest => n - 1,
                 _ => i,
@@ -258,13 +356,8 @@ pub proof fn lemma_shape(r: LdRun, n: int)
         0 <= n <= r.steps.len(),
     ensures
         r.at(n).la.len() == 3 && r.at(n).next.len() == 3,
-    decreases n,
 {
-    if n > 0 {
-        lemma_shape(r, n - 1);
-        reveal(ld_ok);
-        assert(ld_step(r.at(n - 1), r.steps[n - 1].act, r.steps[n - 1].to));
-    }
+    super::ld_after::lemma_three(r, n);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -323,6 +416,20 @@ pub proof fn lemma_acked_named(v: SpecConn, k: PacketKind, n: u64)
     assert(act_told(v.rx_log, v.ld.steps[i].act));
 }
 
+/// Each number of a range that loss recovery's history has as acknowledged is one that an ACK frame of a packet processed
+/// acknowledges, whatever became of the connection.
+pub proof fn theorem_range_told(v: SpecConn, i: int, pn: u64)
+    requires
+        named_told(v),
+        0 <= i < v.ld.steps.len(),
+        v.ld.steps[i].act matches LdAct::Acked { lo, hi, .. } && lo <= pn <= hi,
+    ensures
+        acked_in(v.rx_log, v.ld.steps[i].act->Acked_k, pn),
+{
+    reveal(named_told);
+    assert(act_told(v.rx_log, v.ld.steps[i].act));
+}
+
 /// The histories of the satisfiability witnesses (api_spec/conn_vocab/sat.rs): no ACK frame in them.
 pub open spec fn sat_run(r: LdRun) -> bool {
     r == sat_ld0() || r == sat_ld1() || r == sat_ld2() || r == sat_ldb() || r == sat_ld3() || r == sat_ldg()
@@ -362,6 +469,20 @@ pub proof fn lemma_untold_rejects(v: SpecConn, i: int, k: PacketKind, n: u64)
 {
     reveal(named_told);
     assert(!act_told(v.rx_log, v.ld.steps[i].act));
+}
+
+/// ... and a range with a number that no ACK frame of the log acknowledges.
+pub proof fn lemma_unranged_rejects(v: SpecConn, i: int, pn: u64)
+    requires
+        0 <= i < v.ld.steps.len(),
+        v.ld.steps[i].act matches LdAct::Acked { lo, hi, .. } && lo <= pn <= hi,
+        !acked_in(v.rx_log, v.ld.steps[i].act->Acked_k, pn),
+    ensures
+        !named_told(v),
+{
+    if named_told(v) {
+        theorem_range_told(v, i, pn);
+    }
 }
 
 } // verus!

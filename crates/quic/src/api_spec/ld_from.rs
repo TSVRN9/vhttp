@@ -219,7 +219,7 @@ pub proof fn lemma_from_named(o: LdRun, n: LdRun, src: ISet<SpecPlain>, i: int) 
 }
 
 /// A packet marked is in what the log grew by.
-proof fn lemma_marked_logged(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, p: SpecPlain) -> (k: int)
+pub proof fn lemma_marked_logged(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, p: SpecPlain) -> (k: int)
     requires
         took_set(ps, took).contains(p),
     ensures
