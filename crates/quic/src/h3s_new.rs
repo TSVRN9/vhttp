@@ -253,14 +253,18 @@ pub proof fn lemma_credit_is(c: SpecConn, t: Streams, id: u64)
     lemma_credits_limits(g, id, false, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni));
 }
 
-/// The client's credit has no room for the next byte of stream `j`, or no full piece is left of the connection's (RFC 9000 §4.1).
-pub open spec fn uncredited(c: SpecConn, j: u64) -> bool {
-    credit_on(c, j) <= high_in(c, j) || credit_all(c) - rfc_high_all(logs(c).2) < FLOOR
+/// The client's credit has no room for the next byte of stream `j` (RFC 9000 §4.1), or what is left of the connection's makes no full piece
+/// and a stream waits behind its short ones.
+pub open spec fn uncredited(v: SpecH3Server, j: u64) -> bool {
+    let c = v.conn;
+    ||| credit_on(c, j) <= high_in(c, j)
+    ||| credit_all(c) <= rfc_high_all(logs(c).2)
+    ||| exists|i: u64| #[trigger] pinched_by(v, i)
 }
 
 /// Stream `j` has bytes the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.
 pub open spec fn unpaid(v: SpecH3Server, j: u64) -> bool {
-    lofted(v.conn, j) || v.v_emitted(j).len() > high_in(v.conn, j) && uncredited(v.conn, j)
+    lofted(v.conn, j) || v.v_emitted(j).len() > high_in(v.conn, j) && uncredited(v, j)
 }
 
 /// Bytes in flight are lofted.
@@ -272,6 +276,28 @@ proof fn lemma_flies_lofted(c: SpecConn, id: u64, o: nat)
 {
 }
 
+/// Stream `j` waits behind its short pieces, and the connection's credit has no full piece left.
+proof fn lemma_pinched(v: SpecH3Server, t: Streams, j: u64)
+    requires
+        told_all(v.conn, t),
+        t.wf() && t.tx_clear(),
+        logged(v.conn),
+        h3s_bytes_ok(v),
+        forall|i: u64| #[trigger] v.v_emitted(i).len() <= VARINT_MAX,
+        credit_all(v.conn) - rfc_high_all(logs(v.conn).2) < FLOOR,
+        shorts_wait(t, j),
+    ensures
+        pinched_by(v, j),
+{
+    lemma_shorts_on(v.conn, t, j);
+    lemma_part_says(t, j);
+    lemma_ends_logged(v.conn, t, j);
+    assert(t.wrote(j).len() <= v.v_emitted(j).len()) by {
+        reveal(h3s_bytes_ok);
+        assert(h3s_bytes_on(v, j));
+    }
+}
+
 /// A stream with bytes written and not sent, and none in flight, is out of the client's credit: every other reason to wait has bytes of it in flight.
 #[verifier::spinoff_prover]
 proof fn lemma_holder_uncredited(v: SpecH3Server, t: Streams, id: u64)
@@ -280,14 +306,15 @@ proof fn lemma_holder_uncredited(v: SpecH3Server, t: Streams, id: u64)
         t.wf() && t.tx_clear(),
         logged(v.conn),
         h3s_bytes_ok(v),
+        forall|j: u64| #[trigger] v.v_emitted(j).len() <= VARINT_MAX,
         !t.send_reset(id),
         t.tx_part(id) is Some,
         t.ends_spec()[id] < t.wrote(id).len(),
     ensures
-        lofted(v.conn, id) || uncredited(v.conn, id),
+        lofted(v.conn, id) || uncredited(v, id),
 {
     let c = v.conn;
-    if !uncredited(c, id) {
+    if !uncredited(v, id) {
         lemma_credit_is(c, t, id);
         lemma_ends_logged(c, t, id);
         lemma_used_logged(c, t);
@@ -297,10 +324,11 @@ proof fn lemma_holder_uncredited(v: SpecH3Server, t: Streams, id: u64)
         if shorts_wait(t, id) && left_of(t, p) < FLOOR {
             lemma_shorts_on(c, t, id);
             lemma_flies_lofted(c, id, p.acked_point_spec() as nat);
-        } else {
-            assert(p.gaps_full(s) && p.acked_point_spec() < p.sent_end_spec());
+        } else if p.gaps_full(s) && p.acked_point_spec() < p.sent_end_spec() {
             lemma_base_on(c, t, id, p);
             lemma_flies_lofted(c, id, p.acked_point_spec() as nat);
+        } else {
+            lemma_pinched(v, t, j);
         }
     }
 }
@@ -587,14 +615,7 @@ proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
     } else if p.gaps_full(s) && p.acked_point_spec() < p.sent_end_spec() {
         lemma_gaps_on(c, t, id, p, s);
     } else {
-        lemma_shorts_on(c, t, j);
-        lemma_part_says(t, j);
-        lemma_ends_logged(c, t, j);
-        assert(t.wrote(j).len() <= v.v_emitted(j).len()) by {
-            reveal(h3s_bytes_ok);
-            assert(h3s_bytes_on(v, j));
-        }
-        assert(pinched_by(v, j));
+        lemma_pinched(v, t, j);
     }
 }
 

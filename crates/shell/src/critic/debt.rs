@@ -657,13 +657,13 @@ pub proof fn lemma_one_stream_holds_all_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// "Data Sent"), and counted as over.
 pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
-        forall|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) ==> !byte_reached(h, a, id, n),
+        forall|n: nat| #[trigger] ended_at(frames_out(h, a), id, n) ==> !byte_there(h, a, id, n),
         !reset_by(frames_out(h, a), id),
     ensures
         !stream_over(h, cfg, l, a, id),
 {
     let f = |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
-    assert(!reached_them(h, a, f));
+    assert(!reached_them(h, a, f) && !acked_late(h, a, f));
 }
 
 /// Also too strict: a stream all of whose response was acknowledged, which we then reset, was over though the reset was still on its way
@@ -671,7 +671,7 @@ pub proof fn lemma_unacked_stream_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 pub proof fn lemma_cut_on_way_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         reset_by(frames_out(h, a), id),
-        !reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+        !they_have(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
     ensures
         !stream_over(h, cfg, l, a, id),
 {

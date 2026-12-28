@@ -77,6 +77,8 @@ use quictls::api_spec::qs_heard::stashed;
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::SendError;
 use quic::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_view::SpecH3Server;
 
 
 use crate::home_rtt::*;
@@ -499,26 +501,52 @@ proof fn lemma_unsent_busy(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         id % 4 == 0 || id == 3,
         ls[led_of(run, units, k).0.who[c]].out.contains_key(id),
         high_in(run[k].slots[c].q.h3s.conn, id) < ls[led_of(run, units, k).0.who[c]].out[id].len(),
-        quic::h3s_new::uncredited(run[k].slots[c].q.h3s.conn, id),
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        quic::h3s_new::uncredited(run[k].slots[c].q.h3s, id),
     ensures
         busy(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
     hide(sent_all);
     let j = led_of(run, units, k).0.who[c];
-    let (l, a, v) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn);
+    let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     lemma_counts(h, cfg, ls, run, units, k, c, x, id);
-    lemma_unfunded_busy(h, cfg, l, a, v, id);
+    if exists|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i) {
+        let i = choose|i: u64| #[trigger] pinched_by(run[k].slots[c].q.h3s, i);
+        lemma_stuck(h, cfg, ls, run, units, k, c, x, i);
+    }
+    lemma_unfunded_busy(h, cfg, l, a, run[k].slots[c].q.h3s, id);
+}
+
+/// A stream that waits behind its short pieces is `stuck`.
+#[verifier::spinoff_prover]
+proof fn lemma_stuck(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, i: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        wrote_as(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
+        pinched_by(run[k].slots[c].q.h3s, i),
+    ensures
+        stuck(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], i),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (a, q) = (whole_of(run, units, k)[j], run[k].slots[c].q);
+    let (ps, o) = choose|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(q.h3s.conn, i, ps, o);
+    let s = lemma_shorts_run(h, cfg, ls, run, units, k, c, x, i, ps, o);
+    assert(short_run(h, a, i, s, o));
+    lemma_view_frames(h, cfg, run, units, k, c);
+    lemma_high(frames_out(h, a), i);
 }
 
 /// ... so its stream is `busy`: by itself, since with the run's facts beside it the query goes past the cap.
 #[verifier::spinoff_prover]
-proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecH3Server, id: u64)
     requires
-        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v.conn, id),
         quic::h3s_new::uncredited(v, id),
+        (exists|i: u64| #[trigger] pinched_by(v, i)) ==> exists|i: u64| #[trigger] stuck(h, l, a, i),
         id % 4 == 0 || id == 3,
         l.out.contains_key(id),
-        high_in(v, id) < l.out[id].len(),
+        high_in(v.conn, id) < l.out[id].len(),
     ensures
         busy(h, cfg, l, a, id),
 {
@@ -526,12 +554,13 @@ proof fn lemma_unfunded_busy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What the history says of the credit is what quic does.
-proof fn lemma_unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, id: u64)
+proof fn lemma_unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecH3Server, id: u64)
     requires
-        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v, id),
+        counts_as(tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a), v.conn, id),
         quic::h3s_new::uncredited(v, id),
+        (exists|i: u64| #[trigger] pinched_by(v, i)) ==> exists|i: u64| #[trigger] stuck(h, l, a, i),
     ensures
-        high(frames_out(h, a), id) == high_in(v, id),
+        high(frames_out(h, a), id) == high_in(v.conn, id),
         unfunded(h, cfg, l, a, id),
 {
     hide(tls);
@@ -589,12 +618,7 @@ proof fn lemma_why_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
         assert(queue_out(h, a, id, o));
     } else if exists|i: u64| #[trigger] pinched_by(q.h3s, i) {
         let i = choose|i: u64| #[trigger] pinched_by(q.h3s, i);
-        let (ps, o) = choose|ps: Seq<(u64, u64)>, o: nat| #[trigger] shorts_on(v, i, ps, o);
-        let s = lemma_shorts_run(h, cfg, ls, run, units, k, c, x, i, ps, o);
-        assert(short_run(h, a, i, s, o));
-        lemma_view_frames(h, cfg, run, units, k, c);
-        lemma_high(frames_out(h, a), i);
-        assert(stuck(h, l, a, i));
+        lemma_stuck(h, cfg, ls, run, units, k, c, x, i);
     } else {
         let js = choose|js: Seq<u64>| #[trigger] unpaid_all(q.h3s, js, id);
         assert forall|i: int| 0 <= i < js.len() implies busy(h, cfg, l, a, #[trigger] js[i]) by {

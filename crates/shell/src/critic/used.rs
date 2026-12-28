@@ -880,6 +880,11 @@ proof fn lemma_none_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: u64, id: u64)
             assert(i == 0 || i == 1);
         }
     }
+    assert forall|k: PacketKind, pn: u64| !#[trigger] ack_got(h, a, k, pn) by {
+        assert forall|i: int| 0 <= i < frames_in(h, a).len() implies !((#[trigger] frames_in(h, a)[i]).f is Ack) by {
+            assert(frames_in(h, a)[i].f == all_given_up(m).frames[i]);
+        }
+    }
     lemma_unacked_stream_not_over(h, cfg, l, a, id);
 }
 

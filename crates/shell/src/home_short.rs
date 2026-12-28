@@ -599,7 +599,7 @@ pub proof fn lemma_flies_way(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_carry_kept(h, cfg, ls[j], a, r, run[k].slots[c].addrs, x, g);
     let fo = frames_out(h, a);
-    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !missing(h, a, fo[i].k, fo[i].pn);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !is_acked(a, fo[i].k, fo[i].pn) && !is_lost(a, fo[i].k, fo[i].pn);
     let p = |y: Fr| covers(y, id, o);
     assert(p(fo[i]));
     if byte_reached(h, a, id, o) {

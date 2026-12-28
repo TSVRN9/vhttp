@@ -370,6 +370,238 @@ proof fn lemma_part_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
 }
 
+/// A frame that recovery holds or that was acknowledged is in a packet neither acknowledged nor lost, or was acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_stays_flies(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        stays(run[k].slots[c].q.h3s.conn.ld, g),
+    ensures
+        got_once(run[k].slots[c].q.h3s.conn, g) || flies_with(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], |y: Fr| desc_spec(y.f) == Some(g)),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+    if carry(r.now_state(), Claim::Is(g)) {
+        lemma_carry_kept(h, cfg, ls[j], whole_of(run, units, k)[j], r, run[k].slots[c].addrs, x, g);
+    }
+}
+
+/// What a packet on its way carries by its descriptor, it carries.
+proof fn lemma_flies_as(h: Seq<Ev>, a: Seq<Act>, g: RecFrame, p: spec_fn(Fr) -> bool)
+    requires
+        flies_with(h, a, |y: Fr| desc_spec(y.f) == Some(g)),
+        forall|i: int| 0 <= i < frames_out(h, a).len() && desc_spec((#[trigger] frames_out(h, a)[i]).f) == Some(g) ==> p(frames_out(h, a)[i]),
+    ensures
+        flies_with(h, a, p),
+{
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (|y: Fr| desc_spec(y.f) == Some(g))(#[trigger] fo[i]) && !is_acked(a, fo[i].k, fo[i].pn) && !is_lost(a, fo[i].k, fo[i].pn);
+    assert(p(fo[i]));
+}
+
+proof fn lemma_cut_flies(h: Seq<Ev>, a: Seq<Act>, v: SpecConn, id: u64, g: RecFrame)
+    requires
+        got_once(v, g) || flies_with(h, a, |y: Fr| desc_spec(y.f) == Some(g)),
+        g matches RecFrame::ResetStream { id: d, .. } && d == id,
+        !flies_with(h, a, |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+    ensures
+        sent_over(v, id),
+{
+    if !got_once(v, g) {
+        lemma_flies_as(h, a, g, |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+    }
+    assert(got_once(v, RecFrame::ResetStream { id, code: g->ResetStream_code, final_size: g->ResetStream_final_size }));
+}
+
+/// A frame with the end of stream `id` on its way carries the end of what was written.
+proof fn lemma_end_flies(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, id: u64, g: RecFrame)
+    requires
+        flies_with(h, a, |y: Fr| desc_spec(y.f) == Some(g)),
+        has_end(g, id),
+        bare(frames_out(h, a)) == logs(q.h3s.conn).2,
+        all_from(out_of(q), sent_log(q)),
+        q.h3s.v_emitted(id).len() > 0,
+    ensures
+        flies_with(h, a, |y: Fr| covers(y, id, q.h3s.v_emitted(id).len())),
+{
+    let (fo, v) = (frames_out(h, a), q.h3s.conn);
+    let p = |y: Fr| covers(y, id, q.h3s.v_emitted(id).len());
+    assert(v.v_out_log() == v.out_log) by {
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    }
+    lemma_out_of(q);
+    assert forall|n: int| 0 <= n < fo.len() && desc_spec((#[trigger] fo[n]).f) == Some(g) implies p(fo[n]) by {
+        assert(bare(fo)[n] == fo[n].f);
+        lemma_log_piece(out_of(q), v.out_log, n);
+    }
+    lemma_flies_as(h, a, g, p);
+}
+
+/// The slot's connection owes nothing, and has not given up its packets.
+#[verifier::spinoff_prover]
+proof fn lemma_view_clear(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+    ensures
+        clear(run[k].slots[c].q.h3s.conn),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.h3s.conn.ld.now_state().v.space_gen[2] == 0,
+{
+    hide(server_ok_run);
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    let _ = lemma_clear(cfg, run[k].slots[c].q);
+    reveal(crate::dropped::slot_sound);
+    reveal(given_up);
+}
+
+/// The client has our reset of the stream, by an acknowledgement in time or late.
+#[verifier::spinoff_prover]
+proof fn lemma_cut_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
+        they_have(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+    ensures
+        sent_over(run[k].slots[c].q.h3s.conn, id),
+{
+    hide(sent_all);
+    let (a, q) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    let p = |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
+    if reached_them(h, a, p) {
+        lemma_cut_reached(h, cfg, ls, run, units, k, c, x, id);
+    } else if cut_told(v, id) {
+        lemma_view_clear(h, cfg, ls, run, units, k, c, x);
+        let g = lemma_cut_stays(v, id);
+        lemma_stays_flies(h, cfg, ls, run, units, k, c, x, g);
+        lemma_cut_flies(h, a, v, id, g);
+    } else {
+        assert(bare(frames_out(h, a)) == logs(v).2) by {
+            reveal(sent_all);
+            lemma_view_frames(h, cfg, run, units, k, c);
+        }
+        lemma_bare_reset(frames_out(h, a), id);
+        assert(bare(frames_out(h, a)) =~= crate::h3_run::bare(frames_out(h, a)));
+        assert(cut_past(v, id));
+    }
+}
+
+/// ... and byte `o` of a stream we did not reset, whose `i`-th frame ends past it.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_late(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat, i: int)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        !reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
+        !flies_with(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], |y: Fr| covers(y, id, o)),
+        0 <= i < logs(run[k].slots[c].q.h3s.conn).2.len(),
+        quic::api_spec::grants::stream_of(logs(run[k].slots[c].q.h3s.conn).2[i]) == Some(id),
+        o < end_of(logs(run[k].slots[c].q.h3s.conn).2[i], id),
+    ensures
+        byte_heard(run[k].slots[c].q.h3s.conn, id, o),
+{
+    hide(sent_all);
+    let (a, q) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    lemma_view_clear(h, cfg, ls, run, units, k, c, x);
+    let g = lemma_byte_kept(v, id, i, o);
+    lemma_never_cut(h, cfg, ls, run, units, k, c, x, id);
+    lemma_stays_flies(h, cfg, ls, run, units, k, c, x, g);
+    if !got_once(v, g) {
+        lemma_flies_as(h, a, g, |y: Fr| covers(y, id, o));
+    }
+    lemma_got_bytes(v, g, id);
+    assert(has_byte(g, id, o));
+}
+
+/// Of a stream none of whose frames resets it the client was told no reset.
+#[verifier::spinoff_prover]
+proof fn lemma_never_cut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        !reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
+    ensures
+        !cut_told(run[k].slots[c].q.h3s.conn, id),
+{
+    hide(server_ok_run);
+    let (a, v) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn);
+    if cut_told(v, id) {
+        let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] says_told(v, RecFrame::ResetStream { id, code, final_size });
+        lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::ResetStream { id, code, final_size });
+        lemma_reset_kept(h, a, id, code, final_size);
+    }
+}
+
+/// ... and the end of one whose `i`-th frame ends where the response does.
+#[verifier::spinoff_prover]
+proof fn lemma_end_late(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, i: int)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        !reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
+        !flies_with(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], |y: Fr| covers(y, id, run[k].slots[c].q.h3s.v_emitted(id).len())),
+        all_from(out_of(run[k].slots[c].q), sent_log(run[k].slots[c].q)),
+        h3s_bytes_ok(run[k].slots[c].q.h3s),
+        !h3s_flush_due(run[k].slots[c].q.h3s),
+        id % 4 == 0,
+        !run[k].slots[c].q.h3s.parts.contains(id),
+        0 < run[k].slots[c].q.h3s.v_emitted(id).len() <= VARINT_MAX,
+        0 <= i < logs(run[k].slots[c].q.h3s.conn).2.len(),
+        quic::api_spec::grants::stream_of(logs(run[k].slots[c].q.h3s.conn).2[i]) == Some(id),
+        end_of(logs(run[k].slots[c].q.h3s.conn).2[i], id) == run[k].slots[c].q.h3s.v_emitted(id).len(),
+    ensures
+        exists|g: RecFrame| #[trigger] got_once(run[k].slots[c].q.h3s.conn, g) && has_end(g, id),
+{
+    hide(sent_all);
+    let (a, q) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
+    let v = q.h3s.conn;
+    let o = q.h3s.v_emitted(id).len();
+    lemma_view_clear(h, cfg, ls, run, units, k, c, x);
+    let g = lemma_last_kept(q.h3s, id, i);
+    lemma_never_cut(h, cfg, ls, run, units, k, c, x, id);
+    lemma_stays_flies(h, cfg, ls, run, units, k, c, x, g);
+    if !got_once(v, g) {
+        assert(bare(frames_out(h, a)) == logs(v).2) by {
+            reveal(sent_all);
+            lemma_view_frames(h, cfg, run, units, k, c);
+        }
+        lemma_end_flies(h, a, q, id, g);
+    }
+}
+
+/// The client has byte `o` of a stream we did not reset, or its end there; the stream's `i`-th frame ends with the response.
+#[verifier::spinoff_prover]
+proof fn lemma_part_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64, o: nat, i: int)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        !reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
+        byte_there(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
+        all_from(out_of(run[k].slots[c].q), sent_log(run[k].slots[c].q)),
+        h3s_bytes_ok(run[k].slots[c].q.h3s),
+        !h3s_flush_due(run[k].slots[c].q.h3s),
+        id % 4 == 0,
+        !run[k].slots[c].q.h3s.parts.contains(id),
+        0 < run[k].slots[c].q.h3s.v_emitted(id).len() <= VARINT_MAX,
+        o <= run[k].slots[c].q.h3s.v_emitted(id).len(),
+        0 <= i < logs(run[k].slots[c].q.h3s.conn).2.len(),
+        quic::api_spec::grants::stream_of(logs(run[k].slots[c].q.h3s.conn).2[i]) == Some(id),
+        end_of(logs(run[k].slots[c].q.h3s.conn).2[i], id) == run[k].slots[c].q.h3s.v_emitted(id).len(),
+    ensures
+        o < run[k].slots[c].q.h3s.v_emitted(id).len() ==> byte_heard(run[k].slots[c].q.h3s.conn, id, o),
+        o == run[k].slots[c].q.h3s.v_emitted(id).len() ==> exists|g: RecFrame| #[trigger] got_once(run[k].slots[c].q.h3s.conn, g) && has_end(g, id),
+{
+    hide(sent_all);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    if byte_reached(h, a, id, o) {
+        lemma_part_reached(h, cfg, ls, run, units, k, c, x, id, o);
+    } else if o < run[k].slots[c].q.h3s.v_emitted(id).len() {
+        lemma_byte_late(h, cfg, ls, run, units, k, c, x, id, o, i);
+    } else {
+        lemma_end_late(h, cfg, ls, run, units, k, c, x, id, i);
+    }
+}
+
 /// The client acknowledged all of a stream we did not reset.
 #[verifier::spinoff_prover]
 proof fn lemma_end_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
@@ -377,7 +609,8 @@ proof fn lemma_end_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         waits_over(h, cfg, ls, run, units, k, c, x, m),
         id % 4 == 0,
         !reset_by(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id),
-        all_through(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+        exists|n: nat| #[trigger] ended_at(frames_out(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]), id, n) && forall|o: nat|
+            o <= n ==> #[trigger] byte_there(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id, o),
     ensures
         sent_over(run[k].slots[c].q.h3s.conn, id),
         out_done(run[k].slots[c].q.h3s, id),
@@ -392,14 +625,7 @@ proof fn lemma_end_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     let _ = lemma_slot_over(h, cfg, m, q);
     lemma_bare_reset(fo, id);
-    let cut = |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
-    assert(!reached_them(h, a, cut)) by {
-        if reached_them(h, a, cut) {
-            let i = choose|i: int| 0 <= i < fo.len() && cut(#[trigger] fo[i]) && is_acked(a, fo[i].k, fo[i].pn);
-            assert(reset_by(fo, id));
-        }
-    }
-    let n = choose|n: nat| #[trigger] ended_at(fo, id, n) && forall|o: nat| o <= n ==> #[trigger] byte_reached(h, a, id, o);
+    let n = choose|n: nat| #[trigger] ended_at(fo, id, n) && forall|o: nat| o <= n ==> #[trigger] byte_there(h, a, id, o);
     let i = choose|i: int| 0 <= i < fo.len() && ((#[trigger] fo[i]).f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && fin && offset
         + data.len() == n);
     assert(v.v_out_log() == v.out_log) by {
@@ -422,13 +648,13 @@ proof fn lemma_end_reached(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         }
     }
     quic::api_spec::grants::lemma_high_le(s, id, n);
-    assert(byte_reached(h, a, id, n));
-    lemma_part_reached(h, cfg, ls, run, units, k, c, x, id, n);
-    assert forall|o: nat| o < high_in(v, id) implies #[trigger] byte_heard(v, id, o) by {
-        assert(byte_reached(h, a, id, o));
-        lemma_part_reached(h, cfg, ls, run, units, k, c, x, id, o);
-    }
     crate::said::lemma_conn_fits(cfg, q.h3s);
+    assert(byte_there(h, a, id, n));
+    lemma_part_there(h, cfg, ls, run, units, k, c, x, id, n, i);
+    assert forall|o: nat| o < high_in(v, id) implies #[trigger] byte_heard(v, id, o) by {
+        assert(byte_there(h, a, id, o));
+        lemma_part_there(h, cfg, ls, run, units, k, c, x, id, o, i);
+    }
     assert(q.h3s.v_emitted(id).len() <= VARINT_MAX);
     assert(quic::api_spec::grants::stream_of(s[i]) == Some(id) && end_of(s[i], id) == n);
 }
@@ -454,6 +680,17 @@ proof fn lemma_none_asks(q: SpecQuicServer, id: u64)
     }
 }
 
+/// The client has no reset of a stream none of whose frames resets it.
+proof fn lemma_never_there(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        !reset_by(frames_out(h, a), id),
+    ensures
+        !they_have(h, a, |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id),
+{
+    let (fo, p) = (frames_out(h, a), |y: Fr| y.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id);
+    assert forall|i: int| 0 <= i < fo.len() implies !p(#[trigger] fo[i]) by {}
+}
+
 /// A request stream that is over has left.
 #[verifier::spinoff_prover]
 proof fn lemma_over_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
@@ -472,11 +709,12 @@ proof fn lemma_over_left(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     let c0 = lemma_slot_over(h, cfg, m, q);
     lemma_read_there(c0, q.h3s, frames_in(h, a), id);
     if reset_by(frames_out(h, a), id) {
-        lemma_cut_reached(h, cfg, ls, run, units, k, c, x, id);
+        lemma_cut_there(h, cfg, ls, run, units, k, c, x, id);
         if q.h3s.pending.len() > 0 {
             lemma_pending_clogs(h, cfg, ls, run, units, k, c, x, m);
         }
     } else {
+        lemma_never_there(h, a, id);
         lemma_end_reached(h, cfg, ls, run, units, k, c, x, m, id);
     }
     lemma_none_asks(q, id);

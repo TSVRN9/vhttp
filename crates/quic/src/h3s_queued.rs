@@ -98,7 +98,7 @@ pub proof fn lemma_stop_heard(c: SpecConn, id: u64)
 }
 
 /// A RESET_STREAM in the log is of a stream we reset.
-proof fn lemma_logged_cut(c: SpecConn, t: Streams, id: u64)
+pub(crate) proof fn lemma_logged_cut(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
         c.streams.streams == Some(t),
