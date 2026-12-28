@@ -1,8 +1,10 @@
-//! Two things `conn_step_on_datagram` owes, said of the relation itself: every server that meets it does them.
+//! Things `conn_step_on_datagram` owes, said of the relation itself: every server that meets it does them.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::conn_step::conn_step_on_datagram;
+#[cfg(verus_keep_ghost)]
+use super::conn_paths::{conn_probes_kept, path_unprobed};
 #[cfg(verus_keep_ghost)]
 use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
@@ -29,6 +31,26 @@ use crate::path::PathState;
 use crate::payload::PacketKind;
 
 verus! {
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# If an endpoint sends a datagram smaller than 1200 bytes, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// A datagram that leaves a path, active or not, newly without its second validation while a probe draw is left, is
+/// refused.
+pub proof fn lemma_unprobed_rejects(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>, q: PathId)
+    requires
+        path_unprobed(new.paths.paths, q),
+        !path_unprobed(old.paths.paths, q),
+        new.paths.chal_used < 2,
+    ensures
+        !conn_step_on_datagram(old, new, path, len, ps, error, now, rand),
+{
+    if conn_step_on_datagram(old, new, path, len, ps, error, now, rand) {
+        assert(conn_probes_kept(old, new));
+    }
+}
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14
 //# However, an endpoint MUST NOT close a connection

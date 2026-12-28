@@ -381,10 +381,48 @@ pub proof fn lemma_chals_push(a: crate::path::Paths, b: crate::path::Paths, rand
         forall|r: PathId| r != q ==> #[trigger] b.chals(r) == a.chals(r),
     ensures
         chals_from(a, b, rand, u, u + 1),
+        chals_all(a, b, u, u + 1),
 {
     reveal(chals_from);
     assert forall|r: PathId| a.chals(r).is_prefix_of(#[trigger] b.chals(r)) by {
         assert(b.chals(r).take(a.chals(r).len() as int) =~= a.chals(r));
+    }
+    assert forall|s: int| u <= s < u + 1 implies #[trigger] chal_at(a, b, s) by {
+        assert(b.chals(q)[a.chals(q).len() as int].0 == s);
+    }
+}
+
+/// Slice `s` was spent: a challenge started from `a` to `b` has it.
+pub open spec fn chal_at(a: crate::path::Paths, b: crate::path::Paths, s: int) -> bool {
+    exists|q: PathId, i: int| a.chals(q).len() <= i < b.chals(q).len() && (#[trigger] b.chals(q)[i]).0 == s
+}
+
+/// Each of the slices `u0..u1` started a challenge: the count of them is not ahead of the validations.
+pub open spec fn chals_all(a: crate::path::Paths, b: crate::path::Paths, u0: int, u1: int) -> bool {
+    forall|s: int| u0 <= s < u1 ==> #[trigger] chal_at(a, b, s)
+}
+
+/// `chals_all` composes, the logs growing.
+pub proof fn lemma_chals_all_trans(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, u0: int, u1: int, u2: int)
+    requires
+        chals_all(a, b, u0, u1),
+        chals_all(b, c, u1, u2),
+        forall|q: PathId| a.chals(q).is_prefix_of(#[trigger] b.chals(q)),
+        forall|q: PathId| b.chals(q).is_prefix_of(#[trigger] c.chals(q)),
+    ensures
+        chals_all(a, c, u0, u2),
+{
+    assert forall|s: int| u0 <= s < u2 implies #[trigger] chal_at(a, c, s) by {
+        if s < u1 {
+            assert(chal_at(a, b, s));
+            let (q, i) = choose|q: PathId, i: int| a.chals(q).len() <= i < b.chals(q).len() && (#[trigger] b.chals(q)[i]).0 == s;
+            assert(b.chals(q).is_prefix_of(c.chals(q)));
+            assert(c.chals(q)[i] == b.chals(q)[i]);
+        } else {
+            assert(chal_at(b, c, s));
+            let (q, i) = choose|q: PathId, i: int| b.chals(q).len() <= i < c.chals(q).len() && (#[trigger] c.chals(q)[i]).0 == s;
+            assert(a.chals(q).is_prefix_of(b.chals(q)));
+        }
     }
 }
 
@@ -767,6 +805,7 @@ impl Connection {
     pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
+        &&& chals_all(o.paths, c.paths, o.chal_used as int, c.chal_used as int)
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
@@ -809,6 +848,8 @@ impl Connection {
             lemma_chals_kept(b.paths, c.paths, rand, b.chal_used as int);
         }
         lemma_chals_trans(a.paths, b.paths, c.paths, rand, a.chal_used as int, b.chal_used as int, c.chal_used as int);
+        reveal(chals_from);
+        lemma_chals_all_trans(a.paths, b.paths, c.paths, a.chal_used as int, b.chal_used as int, c.chal_used as int);
         if Connection::n9_kept(a, b) {
             assert(issued_from(a.issued_g@, b.issued_g@, ks));
         }

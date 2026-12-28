@@ -392,6 +392,8 @@ impl Connection {
         requires
             Connection::rx_quiet(a, b),
             a.chal_used <= 2 ==> b.chal_used <= 2,
+            a.chal_used <= b.chal_used,
+            a.paths.wf() && b.paths.wf(),
             b.frames_kept_g(a, g),
             g == 0,
             !(cx.packets[i].frames[j] is Ack) && !(cx.packets[i].frames[j] is PathChallenge),
@@ -400,6 +402,7 @@ impl Connection {
             Connection::dgram_frame(a, b),
             Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
     {
+        Connection::lemma_probes_same(a, b);
         Connection::lemma_fixed_frame(a, b);
         Connection::lemma_still_quiet(a, b, cx.path, g);
         Connection::lemma_frame_still(a, b, cx, i, j, ok);
@@ -410,6 +413,8 @@ impl Connection {
         requires
             Connection::rx_quiet(a, b),
             a.chal_used <= 2 ==> b.chal_used <= 2,
+            a.chal_used <= b.chal_used,
+            a.paths.wf() && b.paths.wf(),
             b.frames_kept_g(a, data.len()),
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
@@ -419,6 +424,7 @@ impl Connection {
             Connection::dgram_frame(a, b),
             Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
     {
+        Connection::lemma_probes_same(a, b);
         Connection::lemma_fixed_frame(a, b);
         reveal(Connection::rx_frame_work);
         crate::api_spec::path_by::lemma_by_same(a.paths, b.paths, a.hs_path, iset![cx.packets[i]]);

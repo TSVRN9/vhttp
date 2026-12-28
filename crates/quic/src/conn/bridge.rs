@@ -2036,6 +2036,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
         conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
         conn_moved_asked(old.view_spec(), new.view_spec()),
+        conn_probes_kept(old.view_spec(), new.view_spec()),
         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
         crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
         crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
