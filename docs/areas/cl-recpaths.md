@@ -86,7 +86,8 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
 - `paths_fits::lemma_path_fits`: under `paths_from` (the unit's start, with `paths_told` at its view), a datagram of a transmit with a packet
   in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, has
   `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
+- `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram of data with a packet in flight has
+  `path_fits` after the acts before it), given `told_views`: `paths_told` of each open slot at each view. `lemma_path_fits` is called there.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
-  steps per path (`home_cc::lemma_window_weave` is path 0); (b) the run induction over every unit that gives the conjunct of each life and
-  wires it into `act_ok`, which waits for `paths_told` (step 4) and, for (a), for `queue_told` of a moved client (recpaths2); (c) `grows_met`.
-  `lemma_path_fits` has no caller until (b): `proof-callers` names it.
+  steps per path (`home_cc::lemma_window_weave` is path 0); (b) wiring `data_fits` into `act_ok` (`paths_here`), which waits for what proves
+  `told_views` (step 4); (c) `grows_met`. `lemma_data_fits_end` has no caller until (b): `proof-callers` names it.
