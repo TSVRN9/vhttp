@@ -772,6 +772,16 @@ pub proof fn lemma_left_outlived_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 {
 }
 
+/// Not excused: a challenge with no answer, `x` having answered a later one before it was left. That validation ended; nothing is
+/// underway, and `lemma_left_path_unasked_rejects` asks for a new one.
+pub proof fn lemma_answered_since_underway_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> exists|k: int| n < k < a.len() && #[trigger] challenged(h, a, k, x, true),
+    ensures
+        !underway(h, cfg, l, a, x),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
 //# To ensure that the path MTU is large enough, the endpoint
 //# MUST perform a second path validation by sending a PATH_CHALLENGE

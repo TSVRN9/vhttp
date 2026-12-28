@@ -509,9 +509,10 @@ pub open spec fn challenge_out(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 //# the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
 //# RECOMMENDED.
 /// A validation of `x` is underway: a challenge that went there has no answer, and it went less than three PTOs ago, the longest of the
-/// paths heard from or that of a new one. One whose packet was lost is underway still.
+/// paths heard from or that of a new one. One whose packet was lost is underway still; one with a later challenge there answered is
+/// not: `x` was validated since, and nothing is out.
 pub open spec fn underway(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && (forall|k: int| n < k < a.len() ==> !#[trigger] challenged(h, a, k, x, true)) && {
         let p = 3 * rtt_base(rtt_init(), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
         let q = longest_ptos(h, cfg, l, a, a.len());
         time_of(h, a) < ev_now(h[a[n]->Sent_at]) + if p < q { q } else { p as int }
