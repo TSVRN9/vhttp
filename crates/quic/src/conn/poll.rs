@@ -370,7 +370,7 @@ impl Connection {
         r
     }
 
-    /// `poll_cid_updates` by move (ConnApi's form): the routing updates, then the reset-token changes, in a `CapVec`
+    /// `poll_cid_updates` by move (ConnApi's form): the routing updates, then the reset token changes, in a `CapVec`
     /// of `cid_poll_bound` slots.
     pub fn poll_cid_updates_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires

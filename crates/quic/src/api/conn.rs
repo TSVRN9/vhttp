@@ -652,7 +652,7 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(old(self).view().v_events_spec().len()),
     ;
 
-    /// The routing updates queued, then the reset-token changes since the last poll, by move.
+    /// The routing updates queued, then the reset token changes since the last poll, by move.
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires
             old(self).wf(),

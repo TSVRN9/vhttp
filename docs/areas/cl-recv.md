@@ -114,6 +114,10 @@ Not said:
 
 And "names another" is the server's to fix (above).
 
+**The coordinator's plan for this premise (2026-12-28), where it stands.** R0 (resets3) and corners2 are merged. No server change or proof waits on a ruling in: R1 (the token table keyed by
+remote address and token, `reset_ok` and `held_to` at `ev_peer(h[at])`, row reset-token-addr) and the long header of R2. Held for the user, because each makes `master` excuse more and the task
+forbids that: R2c (the connection the header names no longer sees the datagram), R3 (`given_elsewhere`, `contradicts`), R4a (`reset_seen` judged at the datagram, not at the clock read), R5 (`was_over`).
+
 ## What `all_opened` and `errors_seen` needed
 
 `taken::drops_known` has, of each datagram for a connection there: every packet that opens is processed or dropped for a reason (`dropped_for`), one in error closes or is dropped for a reason, and what the walk

@@ -46,7 +46,7 @@ use super::conn_paths::conn_paths_kept;
 use super::conn_rx::{conn_rx_run, conn_turned};
 verus! {
 
-/// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
+/// Only the connection moved: h3, the pending queue, the write history and the reset ID set are as they were. Every
 /// connection call `H3ServerApi` forwards for the TLS glue (`crypto_read`, `crypto_write`, `on_peer_params`,
 /// `on_handshake_complete`, `on_tls_alert`, `poll_cid_updates`, `close`) is `conn_step_<op>(old.conn, new.conn, ..)`
 /// with this frame.
