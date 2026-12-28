@@ -1,21 +1,21 @@
 //! What is sent before the handshake is complete, at every clock read and not only at a wait: once the client's first Handshake packet
 //! discarded the Initial keys (`master::under_way`), an open connection whose client had not moved owes no probe of the Handshake space, and
-//! no byte of its CRYPTO data while loss recovery's queue is empty (`hs_settled`, `lemma_hs_done`). A turn polls each connection it touched
+//! no byte of its CRYPTO data that loss recovery does not keep back (`hs_settled`, `lemma_hs_done`). A turn polls each connection it touched
 //! until nothing more goes (`flushed::polls_end`) and reads the clock after that (`settled::clocked_ok`), so it holds of a connection in the
 //! backlog too.
 //!
-//! While that queue holds a packet found lost, no packet goes but a probe (`quic::api::recovery::cwnd_gate`, RFC 9002 §7.6.2). A turn takes a
-//! datagram or one step of the backlog, which frees one record, so a clock read may find it there: the byte lost is owed then, by the acts,
-//! and `moves::keeps` does not count it as in hand. So `lives_asleep_rest` still asks it there, and there it does not hold
-//! (docs/areas/cl-lift2-hs.md).
+//! What `byte_free` leaves out, `lives_asleep_rest` still asks for, and there it does not hold. A turn takes a datagram or one step of the
+//! backlog, which frees one record of loss recovery's queue, so a clock read may find the queue not empty. While it holds a packet found lost
+//! no packet goes but a probe (`quic::api::recovery::cwnd_gate`, RFC 9002 §7.6.2), nor while the table of packets is full (`rec_free`); and
+//! data that never went may wait behind short pieces whose acknowledgement is in the queue still (`byte_lets`). The acts say that such a byte
+//! is owed, and `moves::keeps` does not count what is sent as in hand (docs/areas/cl-lift2-hs.md, row moves-lift).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
 use crate::cut_run::{cut, lemma_cut, lemma_cut_lives};
 use crate::exact::*;
 use crate::flushed::{moves_one, poll_goes_on, polls_end, spent_at, work_ends, work_served};
-use crate::home_crypto::{crypto_rests, lemma_hs_paid, lemma_hs_quiet};
-use crate::home_fits::slot_done;
+use crate::home_crypto::{byte_lets, crypto_rests, lemma_byte_paid, lemma_byte_quiet, rec_free, rec_lets};
 use crate::home_road::slot_waits;
 use crate::home_rtt::{stayed, tps_as};
 use crate::lives::ticks_ok;
@@ -29,7 +29,7 @@ use crate::turn_lives::*;
 use crate::uses_rest::lemma_acts_now;
 use crate::wake::timer_of;
 use crate::woven::{whole, whole_of};
-use quic::api::recovery::rec_has_backlog;
+use quic::api_spec::conn_api::SpecRecovery;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -41,12 +41,17 @@ pub open spec fn unmoved(h: Seq<Ev>, l: Life, a: Seq<Act>, n: int) -> bool {
     exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
 }
 
+/// Of a CRYPTO byte: loss recovery does not keep it back (`rec_free`, `byte_lets`).
+pub open spec fn byte_free(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecRecovery, d: Duty) -> bool {
+    d matches Duty::Crypto(k, o) ==> rec_free(v) && byte_lets(h, cfg, l, a, v, k, o)
+}
+
 /// What the flushed output of a clock read settles of the handshake under way, of an open connection whose client had not moved: the probes of
 /// its packets, and their CRYPTO data unless loss recovery keeps it back.
 pub open spec fn hs_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, q: SpecQuicServer, d: Duty) -> bool {
-    until_tick(l, n) matches Some(a) && under_way(h.take(n), cfg, l, a, d) && unmoved(h, l, a, n) && (d is Crypto ==> !rec_has_backlog(
-        q.h3s.conn.ld.now_state().v,
-    ))
+    until_tick(l, n) matches Some(a) && under_way(h.take(n), cfg, l, a, d) && unmoved(h, l, a, n) && byte_free(
+        h.take(n), cfg, l, a, q.h3s.conn.ld.now_state().v, d,
+    )
 }
 
 /// The polls before view `n` ended before it, and so they did in the run cut there.
@@ -90,7 +95,6 @@ proof fn lemma_read_slot(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         slot_waits(run[i].slots[c].q),
         run[i].slots[c].q.h3s.conn.v_crypto_out(),
-        run[i].slots[c].q.h3s.conn.v_streams_out(),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
 {
     let q = run[i].slots[c].q;
@@ -154,10 +158,9 @@ proof fn lemma_hs_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         stayed(g, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
         slot_waits(run[i].slots[c].q),
         run[i].slots[c].q.h3s.conn.v_crypto_out(),
-        run[i].slots[c].q.h3s.conn.v_streams_out(),
         crate::dropped::slot_sound(run[i].slots[c].q),
         crate::slot_paths::slot_on_paths(run[i].slots[c]),
-        d is Crypto ==> !rec_has_backlog(run[i].slots[c].q.h3s.conn.ld.now_state().v),
+        byte_free(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], run[i].slots[c].q.h3s.conn.ld.now_state().v, d),
         under_way(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], d),
     ensures
         !owes(g, cfg, ms[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, d),
@@ -167,11 +170,11 @@ proof fn lemma_hs_cut(g: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
     let (l, a) = (ms[j], whole_of(run, units, i)[j]);
     match d {
         Duty::Crypto(k, o) => {
-            if may_go(g, cfg, l, a) {
+            if may_go(g, cfg, l, a) && k is Handshake {
                 assert(crypto_rests(g, cfg, ms, run, units, i, c, x));
-                lemma_hs_quiet(g, cfg, ms, run, units, i, c, x);
+                lemma_byte_quiet(g, cfg, ms, run, units, i, c, x, o);
             }
-            lemma_hs_paid(g, cfg, l, a, until, k, o);
+            lemma_byte_paid(g, cfg, l, a, until, k, o);
         },
         Duty::Probe(k, n) => {
             lemma_probe_kind(g, cfg, l, a, until, k, n);
@@ -211,7 +214,7 @@ proof fn lemma_hs_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
         crate::dropped::slot_sound(run[i].slots[c].q),
         under_way(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], d),
         unmoved(h, ms[j], whole_of(run, units, i)[j], run[i].hist.len() as int),
-        d is Crypto ==> !rec_has_backlog(run[i].slots[c].q.h3s.conn.ld.now_state().v),
+        byte_free(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], run[i].slots[c].q.h3s.conn.ld.now_state().v, d),
     ensures
         !owes(run[i].hist, cfg, ms[j], whole_of(run, units, i)[j], until, d),
 {

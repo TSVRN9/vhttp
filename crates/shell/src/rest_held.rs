@@ -144,6 +144,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
     if may_go(g, cfg, l, a) {
+        crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
