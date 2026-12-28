@@ -210,7 +210,7 @@ proof fn lemma_registered(o: SpecConn, n: SpecConn, a: Seq<RxPkt>)
             let e = q.entries();
             unfold::lemma_unfold_v_tokens_in_sync(n);
             assert(crate::cid::reset_match(e, t@));
-            let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && crate::cid::tok_is(e[i].2, t@);
+            let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 && crate::cid::tok_is(e[i].2, t@);
             q.lemma_wf();
             reveal(recorded_told);
             assert(q.received_cids().dom().contains(e[i].0));
@@ -232,7 +232,7 @@ pub proof fn lemma_matched_told(v: SpecConn, t: Seq<u8>)
     let q = v.cids.peer_cids;
     let e = q.entries();
     unfold::lemma_unfold_v_reset_matches(v, t);
-    let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && crate::cid::tok_is(e[i].2, t);
+    let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 && crate::cid::tok_is(e[i].2, t);
     q.lemma_wf();
     reveal(recorded_told);
     assert(q.received_cids().dom().contains(e[i].0));
@@ -262,7 +262,7 @@ pub proof fn lemma_held_given(v: SpecConn, t: Seq<u8>) -> (r: (int, int, u64, Se
     let q = v.cids.peer_cids;
     let e = q.entries();
     unfold::lemma_unfold_v_reset_matches(v, t);
-    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 && crate::cid::tok_is(e[k].2, t);
+    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 != 0 && crate::cid::tok_is(e[k].2, t);
     let (s, x) = (e[k].0, (e[k].1@, e[k].2));
     q.lemma_wf();
     assert(s >= q.largest_rpt_spec());
