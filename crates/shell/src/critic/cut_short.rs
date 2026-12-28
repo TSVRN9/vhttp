@@ -332,6 +332,26 @@ pub proof fn lemma_stays_on_failed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_path_at_tick_rejects(h, cfg, l, a, x);
 }
 
+/// Row mm-path-backoff: `x`'s challenge is out of time by the round trips when it was sent, but not by those of now (an acknowledgement of
+/// what went elsewhere made one longer), so our connection still waits, on `x`. The acts have left `x`, and what it sends there is refused.
+pub proof fn lemma_waits_by_now_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, n: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        a.len() > 0,
+        a.last() is Tick,
+        current_path(h, cfg, l, a.drop_last()) == x,
+        out_of_time(h, cfg, l, a, n, x),
+        !validated(h, a, x),
+        // the connection's own deadline has not come
+        time_of(h, a) < waits_until(h, cfg, l, a, ev_now(h[a[n]->Sent_at]), x),
+        last_valid(h, cfg, l, a, a.len()) == Some(y) && y != x,
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    lemma_stays_on_failed_rejects(h, cfg, l, a, x, y, n, at, ps, gens, k);
+}
+
 /// A validation that is `out_of_time` failed.
 proof fn lemma_out_of_time(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr)
     requires
