@@ -2797,6 +2797,64 @@ spec fn walk_said(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, rx
     &&& rx.end < w.d.len() ==> kp1 == v.kp
 }
 
+/// The first pass's ledger and those of the passes behind, for `lemma_walk_log`.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_tally(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, rx: quic::protect::SpecRx, m: SpecConn, c: SpecConn,
+    kp1: Option<SpecKeyPhase>, f: nat, kp2: Option<SpecKeyPhase>, f1: nat, foffs: Seq<nat>, stop: nat) -> (y: Tally)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        tp_logged(v.h3s.conn, v.log),
+        walk_said(v, ks, w, rx, kp1),
+        w.d.len() <= usize::MAX,
+        conn_step_on_datagram(v.h3s.conn, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand),
+        passes(w, m, rx.end, kp1, f, c, kp2, f1),
+        // where the first pass's packets lie
+        foffs.len() == rx.packets.len(),
+        opens_each(w.d, ks, v.kp, largest3(v.h3s.conn), rx.packets, foffs),
+    ensures
+        ({
+            let tk = marks_of(v.h3s.conn, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error);
+            let fm = flat_marks(w, m, rx.end, kp1, f, c, kp2, f1);
+            &&& walked(w.d, ks, v.kp, largest3(v.h3s.conn), kp2)
+            &&& acc(v, w.d, kp2, quic::api_spec::ld_run::clamped(w.now, v.h3s.conn.v_now_spec()), c, y)
+            &&& enters_first(v.h3s.conn, w.path, w.d.len() as usize, rx.packets, rx.error, v.log, y.g)
+            &&& tk.len() == rx.packets.len()
+            &&& fm.len() <= offs_from(w, rx.end, kp1, f).len()
+            &&& marked_off(y.offs, y.took) == marked_off(foffs, tk) + marked_off(offs_from(w, rx.end, kp1, f), fm)
+        }),
+{
+    hide(conn_step_pass);
+    hide(passes);
+    hide(marks_of);
+    hide(flat_marks);
+    hide(marked_off);
+    hide(offs_from);
+    reveal(walk_said);
+    let (c0, d) = (v.h3s.conn, w.d);
+    let (ps, e, len) = (rx.packets, rx.error, d.len() as usize);
+    assert(c0.v_phase_spec() is Open) by {
+        reveal(rx_ready);
+    }
+    if rx.end >= d.len() {
+        lemma_passes_ended(w, m, rx.end, kp1, f, c, kp2, f1);
+    } else {
+        lemma_walk_on(d, ks, v.kp, w.largest, kp1, kp2, dgram_gen(v, d), ps, e);
+    }
+    let t = quic::api_spec::ld_run::clamped(w.now, c0.v_now_spec());
+    lemma_acc_start(v, d, kp2, t);
+    let x = lemma_acc_pass(v, ks, d, kp2, t, c0, m, Tally { g: v.log, offs: Seq::empty(), ps: Seq::empty(), took: Seq::empty() }, w.path, len, w.now, w.rand, true,
+        foffs, ps, e);
+    let y = lemma_acc_passes(v, ks, w, kp2, t, m, rx.end, kp1, f, c, f1, x);
+    lemma_first_ext(c0, w.path, len, ps, e, v.log, x.g, y.g);
+    let tk = marks_of(c0, m, w.path, len, w.now, ps, e);
+    assert(tk.len() == ps.len()) by {
+        let _ = lemma_pass_facts(c0, m, w.path, len, ps, e, w.now, w.rand, true);
+    }
+    assert(x.offs =~= foffs && x.took =~= tk);
+    y
+}
+
 /// The log over a whole datagram: `on_datagram`'s pass over the walk's packets `rx`, from the open connection to `m`, then the passes
 /// behind them, to `c`.
 #[verifier::spinoff_prover]
@@ -2831,29 +2889,10 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
     hide(marked_off);
     hide(offs_from);
     reveal(walk_said);
-    let (c0, d) = (v.h3s.conn, w.d);
-    let (ps, e, len) = (rx.packets, rx.error, d.len() as usize);
-    assert(c0.v_phase_spec() is Open) by {
-        reveal(rx_ready);
-    }
-    if rx.end >= d.len() {
-        lemma_passes_ended(w, m, rx.end, kp1, f, c, kp2, f1);
-    } else {
-        lemma_walk_on(d, ks, v.kp, w.largest, kp1, kp2, dgram_gen(v, d), ps, e);
-    }
-    let t = quic::api_spec::ld_run::clamped(w.now, c0.v_now_spec());
-    lemma_acc_start(v, d, kp2, t);
-    let x = lemma_acc_pass(v, ks, d, kp2, t, c0, m, Tally { g: v.log, offs: Seq::empty(), ps: Seq::empty(), took: Seq::empty() }, w.path, len, w.now, w.rand, true,
-        foffs, ps, e);
-    let y = lemma_acc_passes(v, ks, w, kp2, t, m, rx.end, kp1, f, c, f1, x);
-    lemma_acc_logs(v, ks, d, kp2, t, c, y);
-    lemma_first_ext(c0, w.path, len, ps, e, v.log, x.g, y.g);
-    let tk = marks_of(c0, m, w.path, len, w.now, ps, e);
-    assert(tk.len() == ps.len()) by {
-        let _ = lemma_pass_facts(c0, m, w.path, len, ps, e, w.now, w.rand, true);
-    }
-    assert(x.offs =~= foffs && x.took =~= tk);
-    lemma_walk_named(v, d, kp2, t, w, rx, m, c, kp1, f, f1, foffs, stop, y);
+    let y = lemma_walk_tally(v, ks, w, rx, m, c, kp1, f, kp2, f1, foffs, stop);
+    let t = quic::api_spec::ld_run::clamped(w.now, v.h3s.conn.v_now_spec());
+    lemma_acc_logs(v, ks, w.d, kp2, t, c, y);
+    lemma_walk_named(v, w.d, kp2, t, w, rx, m, c, kp1, f, f1, foffs, stop, y);
     y.g
 }
 
