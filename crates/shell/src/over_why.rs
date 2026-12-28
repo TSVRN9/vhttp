@@ -475,7 +475,7 @@ proof fn lemma_held_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_shown_now(h, cfg, ls[j], a, b, at);
 }
 
-proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, b: Seq<Act>)
+pub proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, k: int, c: ConnId, b: Seq<Act>)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m < k <= units.len(),

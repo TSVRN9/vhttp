@@ -951,7 +951,7 @@ pub proof fn lemma_timer_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 
 /// ... and at the view it ran out in.
 #[verifier::spinoff_prover]
-proof fn lemma_timer_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
+pub proof fn lemma_timer_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         0 <= m < units.len(),
