@@ -149,6 +149,7 @@ pub mod paths_kept;
 pub mod paths_rtt;
 #[cfg(verus_keep_ghost)]
 pub mod paths_load;
+pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
 #[cfg(verus_keep_ghost)]
