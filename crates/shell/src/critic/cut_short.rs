@@ -436,6 +436,8 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
         last_valid(h, cfg, l, a, n) == Some(x),
     decreases n,
 {
+    reveal(heard_at);
+    reveal(validated_by);
     lemma_never_valid(h, a, x);
     if n > i {
         lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
@@ -497,6 +499,8 @@ pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConf
         current_path(h, cfg, l, a) == x,
         !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
 {
+    reveal(heard_at);
+    reveal(validated_by);
     lemma_out_of_time(h, cfg, l, a, m, z);
     lemma_failed_is_given_up(h, cfg, l, a, x);
     assert(heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x));
@@ -533,10 +537,30 @@ pub proof fn lemma_first_validation_alone_rejects(h: Seq<Ev>, cfg: SpecConfig, l
 {
     lemma_out_of_time(h, cfg, l, a, m, z);
     lemma_failed_is_given_up(h, cfg, l, a, y);
-    assert(validated_by(h, a, i, y) && !path_failed(h, cfg, l, a, y));
+    lemma_answered_last(h, cfg, l, a, y, i, c);
     lemma_last_heard(h, cfg, l, a, y, z, a.len(), i);
     lemma_leaves(h, cfg, l, a, z);
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// Act `i - 1` brought the answer to the challenge of act `c` to `y`, in a packet that only probed: `y` is the last address then.
+proof fn lemma_answered_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Addr, i: nat, c: int)
+    requires
+        0 < i <= a.len(),
+        0 <= c < i - 1 && challenged(h, a.take(i - 1), c, y, false) && challenged(h, a.take(i as int), c, y, true),
+        validated(h, a.take(i as int), y),
+        a[i - 1] matches Act::Opened { p, .. } && probing(p.frames),
+        forall|w: Addr| #[trigger] validated_by(h, a, i, w) ==> w == y,
+        !path_failed(h, cfg, l, a, y),
+    ensures
+        last_valid(h, cfg, l, a, i) == Some(y),
+{
+    assert(validated_by(h, a, i, y)) by {
+        reveal(validated_by);
+    }
+    assert forall|w: Addr| !#[trigger] heard_at(h, a, i, w) by {
+        reveal(heard_at);
+    }
 }
 
 /// The last address stays the last after act `n - 1`, if all that came since came from `z` and nothing was validated since.
@@ -552,6 +576,8 @@ proof fn lemma_last_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
         !validated(h, a.take(j as int), z),
     decreases j,
 {
+    reveal(heard_at);
+    reveal(validated_by);
     if j > n {
         lemma_last_heard(h, cfg, l, a, x, z, (j - 1) as nat, n);
         assert(!validated_by(h, a, j, z));

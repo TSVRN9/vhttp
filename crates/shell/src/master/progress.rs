@@ -161,6 +161,7 @@ pub open spec fn last_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 
 /// Act `n - 1` opened the client's newest 1-RTT packet, no probe, which came from `x`, an address validated by then; and the connection went on there
 /// (no `Act::Path` says that it could not).
+#[verifier::opaque]
 pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     &&& 0 < n <= a.len() && !(n < a.len() && a[n as int] is Path)
     &&& a[n - 1] matches Act::Opened { at, p, .. } && ev_peer(h[at]) == x && p.kind is OneRtt && !probing(p.frames) && largest_opened(
@@ -174,6 +175,7 @@ pub open spec fn heard_at(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
 //# Path validation succeeds when a PATH_RESPONSE frame is received that
 //# contains the data that was sent in a previous PATH_CHALLENGE frame.
 /// Act `n - 1` validated `x`, for the first time or once more: it brought the answer to a challenge there (§9.3.3 has a path that was left challenged).
+#[verifier::opaque]
 pub open spec fn validated_by(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> bool {
     ||| newly_valid(h, a, n, x)
     ||| 0 < n <= a.len() && validated(h, a.take(n as int), x) && exists|i: int| 0 <= i < n - 1 && #[trigger] challenged(h, a.take(n as int), i, x, true)
