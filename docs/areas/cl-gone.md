@@ -62,3 +62,15 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 - **A reset token.** `gone_kept` and `gone_took` set `token_came` aside. To narrow them to unreset connections, `lemma_end_late` needs a unit ended
   by `Act::Reset`, which is no `live_act`: a new lemma for the draining deadline of `on_reset_candidate`.
 
+
+## The first datagram: what the proof has to rest on (read, not yet written)
+
+The kept time is `kept_for` of the life's acts (`rtt` of its path, the client's `max_ack_delay`); the slot keeps `3 * v_pto_spec()`. For a slot
+that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot before the unit (`counts_seen`). A slot born closed has none:
+`home_rtt::home_at` speaks of open slots only. So, in order:
+
+1. quictls: after `accepted_ok` (`quic::api_spec::pipe_step::accept_mid`, then TLS's step and `settle`), loss recovery has no RTT sample (nothing
+   was sent) and `peer_tp` is what TLS learned. Nothing in `qsg/cuts.rs` or `heard_one.rs` covers accept; they begin from an open connection.
+2. shell: `home_slot`'s `sync` (or just `rtt` and `their_mad`) for that slot, whatever its phase (`home_new.rs` does it for one born open).
+3. shell: born-closed forms of `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late`, from `lemma_born_shut`.
+4. shell: the relation of the server's own lives for act 0, beside `gone_took` (which asks `0 < s`).
