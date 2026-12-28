@@ -835,7 +835,7 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         crate::api_spec::ld_run::lemma_dry_refl(r0.ld());
     }
     let k = PacketKind::OneRtt;
-    if !rs.store_empty_core(PacketKind::Initial) || !rs.store_empty_core(PacketKind::Handshake) || !rs.probe_state_core(k, 0).0 {
+    if !rs.store_empty_core(PacketKind::Initial) || !rs.store_empty_core(PacketKind::Handshake) || !rs.probe_state_core(k, 0, false).0 {
         return;
     }
     let was = match rs.rec().timer_core(k, q, 0).0 {

@@ -110,6 +110,24 @@ pub open spec fn descs(fs: Seq<SpecFrame>) -> Seq<RecFrame>
     }
 }
 
+/// The descriptors name HANDSHAKE_DONE where the frames do.
+pub proof fn lemma_descs_done(fs: Seq<SpecFrame>)
+    ensures
+        descs(fs).contains(RecFrame::HandshakeDone) == fs.contains(SpecFrame::HandshakeDone),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        let (g, x) = (fs.drop_last(), fs.last());
+        lemma_descs_done(g);
+        assert(fs =~= g.push(x));
+        vstd::seq_lib::lemma_seq_contains_after_push(g, x, SpecFrame::HandshakeDone);
+        if let Some(d) = desc_spec(x) {
+            vstd::seq_lib::lemma_seq_contains_after_push(descs(g), d, RecFrame::HandshakeDone);
+            assert((d == RecFrame::HandshakeDone) == (x == SpecFrame::HandshakeDone));
+        }
+    }
+}
+
 /// A frame's data fits a descriptor's 16-bit length.
 pub open spec fn frame_fits(f: SpecFrame) -> bool {
     match f {
