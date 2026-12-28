@@ -11,6 +11,7 @@ use crate::blind_gone::lemma_starts_take;
 use crate::blind_timely::lemma_blind_ending;
 use crate::client_reset::acts_reset;
 use crate::master::*;
+use crate::received::at_read;
 use crate::reset_out::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -19,11 +20,10 @@ verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, or another life was given
 /// the token too (the client's fault, §10.3.1), or the life was over when it came and by the end of that turn still is not `ending` (no close sent or
-/// taken, nothing that had to end it, no count used up), or the token is of no ID in use that its client gave without contradiction (§19.15) and that
-/// was not retired by the time the datagram was read.
+/// taken, nothing that had to end it, no count used up).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !names_nobody(h, ls, at) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m) && (was_over(h, cfg, ls[j], m, at)
-        && !ending(h, cfg, ls[j], in_turn(h, ls[j], at)) || !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])))
+    !names_nobody(h, ls, at) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m) && was_over(h, cfg, ls[j], m, at)
+        && !ending(h, cfg, ls[j], in_turn(h, ls[j], at))
 }
 
 pub proof fn lemma_clock_next(h: Seq<Ev>, at: int)
@@ -150,6 +150,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
         reset_heard(h, cfg, ls[j], at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
         !reset_corner(h, cfg, ls, at, j),
+        token_alone(h, at_read(h, ls[j], at), ev_data(h[at]), ev_peer(h[at])),
     ensures
         ending(h, cfg, m, in_turn(h, m, at)),
 {
@@ -158,7 +159,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_blind_ends(h, l, m);
     reveal(reset_heard);
     let n = choose|n: int| #[trigger]
-        there_by(h, l, at, n) && (was_over(h, cfg, l, n, at) || !token_alone(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
+        there_by(h, l, at, n) && (was_over(h, cfg, l, n, at) || !token_alone(h, at_read(h, l, at), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
     assert(there_by(h, l, at, n));
     if !reset_then(l, n, at) {
         // it was over, and outside the corners `ending`
@@ -179,6 +180,42 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
+/// The token is one for the life without loss recovery's acts if it is one for the life with them.
+#[verifier::spinoff_prover]
+proof fn lemma_token_blind(h: Seq<Ev>, l: Life, m: Life, at: int, d: Seq<u8>, to: Addr)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        until_tick(m, tick_of(h, at)) is Some,
+        is_new_reset_to(h, at_read(h, m, at), d, to),
+    ensures
+        token_alone(h, at_read(h, l, at), d, to),
+{
+    let t = tick_of(h, at);
+    crate::blind::lemma_until_value(h, l, m, t);
+    let (u, w) = (at_read(h, l, at), at_read(h, m, at));
+    let (x, y) = (until_tick(l, t)->0, until_tick(m, t)->0);
+    assert(u.drop_last() =~= x && w.drop_last() =~= y);
+    assert(strip(u) == strip(w));
+    assert(starts(u) && starts(w));
+    lemma_blind(h, u);
+    lemma_blind(h, w);
+    lemma_strip_len(u);
+    lemma_strip_len(w);
+    assert(first_scid(u) == first_scid(w)) by {
+        assert(blank(u[0]) == blank(w[0]));
+    }
+    let i = choose|i: int| #[trigger] new_token_at(h, w, d, to, i);
+    let f = frames_in(h, w)[i].f;
+    let c = f->NewConnectionId_cid;
+    let n = choose|n: int| 0 <= n < w.len() && #[trigger] sent_with(h, w[n], c, to);
+    let k = lemma_place(u, w, n);
+    assert(sent_with(h, u[k], c, to));
+    assert(new_token_at(h, u, d, to, i));
+    reveal(token_alone);
+}
+
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
@@ -193,7 +230,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         until_tick(ms[j], tick_of(h, at)) is Some && !gone_by(ms[j], at),
         !reset_corner(h, cfg, ls, at, j),
     ensures
-        forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
+        reset_seen(h, cfg, ms[j], at_read(h, ms[j], at), in_turn(h, ms[j], at), at),
 {
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
@@ -206,7 +243,10 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         reveal(all_resets_heard);
         assert(h[at] is Recv && ls[j] == ls[j]);
     }
-    lemma_one_heard(h, cfg, ls, ms[j], at, j);
+    if is_new_reset_to(h, at_read(h, ms[j], at), ev_data(h[at]), ev_peer(h[at])) {
+        lemma_token_blind(h, ls[j], ms[j], at, ev_data(h[at]), ev_peer(h[at]));
+        lemma_one_heard(h, cfg, ls, ms[j], at, j);
+    }
 }
 
 } // verus!

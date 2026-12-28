@@ -261,6 +261,46 @@ proof fn lemma_recorded(cs: Seq<u8>, g: Seq<SpecFrame>, i: int, s: u64, x: u64, 
     }
 }
 
+/// A connection ID that we said we retire is one a Retire Prior To of the client's named: the server retires none unasked.
+pub proof fn lemma_retired_told(v: SpecConn, s: u64)
+    requires
+        conn_inv(v),
+        v.v_phase_spec() is Open,
+        log_frames(v.out_log).contains(SpecFrame::RetireConnectionId(s)),
+    ensures
+        exists|i: int| 0 <= i < frames_of(rx_of(v.rx_log)).len() && ((#[trigger] frames_of(rx_of(v.rx_log))[i]) matches SpecFrame::NewConnectionId {
+            retire_prior_to,
+            ..
+        } && s < retire_prior_to),
+{
+    let (q, g, l) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
+    assert(rxq_of(v).peer_cids == q);
+    assert(peer_tied(ends_of(v).cs, rxq_of(v).cid_limit, g, q) && rets_tied(l, q)) by {
+        reveal(q_tied);
+    }
+    crate::rfc_cids::lemma_rets_told(ends_of(v).cs, rxq_of(v).cid_limit, g, l, q);
+    let x = choose|x: int| 0 <= x < l.len() && l[x] == SpecFrame::RetireConnectionId(s);
+    assert(l[x] is RetireConnectionId);
+    lemma_prior_named(g, s);
+}
+
+proof fn lemma_prior_named(g: Seq<SpecFrame>, s: u64)
+    requires
+        s < told_prior(g),
+    ensures
+        exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]) matches SpecFrame::NewConnectionId { retire_prior_to, .. } && s < retire_prior_to),
+    decreases g.len(),
+{
+    let d = g.drop_last();
+    if s < told_prior(d) {
+        lemma_prior_named(d, s);
+        let i = choose|i: int| 0 <= i < d.len() && ((#[trigger] d[i]) matches SpecFrame::NewConnectionId { retire_prior_to, .. } && s < retire_prior_to);
+        assert(g[i] == d[i]);
+    } else {
+        assert(g[g.len() - 1] == g.last());
+    }
+}
+
 // ---- What the statement refuses.
 
 /// The token of an ID that nothing was sent with: the server may not look for it.

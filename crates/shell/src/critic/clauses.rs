@@ -696,11 +696,39 @@ pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 /// The client's Stateless Reset, in a datagram no packet of which opened, is passed over (RFC 9000 §10.3.1).
 pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
-        is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
+        is_new_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
         forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at),
     ensures
         !reset_seen(h, cfg, l, a, b, at),
 {
+}
+
+/// What the excuse is for, and no more: where each frame that gave the token at the end of `h[at]` comes behind one that had given the same
+/// connection ID under another number (RFC 9000 §5.1: "MUST NOT be issued more than once"), the server may pass the datagram over. A new ID
+/// is refused (`lemma_reset_ignored_rejects`; `used::lemma_token_passed_over_rejects` is a history of one).
+pub proof fn lemma_given_again_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        forall|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches SpecFrame::NewConnectionId { reset_token, .. }
+            && reset_token == ev_data(h[at]).skip(ev_data(h[at]).len() - 16)) ==> exists|k: int|
+            0 <= k < i && ((#[trigger] frames_in(h, a)[k]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && seq != frames_in(h, a)[i].f->NewConnectionId_seq
+                && cid == frames_in(h, a)[i].f->NewConnectionId_cid),
+    ensures
+        reset_seen(h, cfg, l, a, b, at),
+{
+    let (d, to) = (ev_data(h[at]), ev_peer(h[at]));
+    assert forall|i: int| !#[trigger] new_token_at(h, a, d, to, i) by {
+        let g = frames_in(h, a);
+        if 0 <= i < g.len() && (g[i].f matches SpecFrame::NewConnectionId { reset_token, .. } && reset_token == d.skip(d.len() - 16)) {
+            let (s, c, t) = (g[i].f->NewConnectionId_seq, g[i].f->NewConnectionId_cid, g[i].f->reset_token);
+            let k = choose|k: int| 0 <= k < i && ((#[trigger] g[k]).f matches SpecFrame::NewConnectionId { seq, cid, .. } && seq != s && cid == c);
+            let p = crate::credit::bare(g).take(i);
+            let (s0, t0) = (g[k].f->NewConnectionId_seq, g[k].f->NewConnectionId_reset_token);
+            assert(p[k] == g[k].f);
+            assert(quic::rfc_cids::gives(p[k], s0, c, t0));
+            assert(quic::rfc_cids::gave(first_scid(a), p, s0, c, Some(t0)));
+            assert(quic::rfc_cids::contradicts(first_scid(a), p, s, c, t));
+        }
+    }
 }
 
 /// So the statement refuses the whole account: no connection opened a packet of that datagram.
@@ -708,7 +736,7 @@ pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     requires
         0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
         !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
-        is_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),
+        is_new_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),
         !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
         in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
         !opened_by_one(ls, at),

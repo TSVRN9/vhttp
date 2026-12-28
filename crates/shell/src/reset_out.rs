@@ -5,6 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
 use crate::credit::bare;
 use crate::dropped::{slot_sound, slots_sound};
 use crate::exact::*;
@@ -28,7 +29,6 @@ use quic::api_spec::conn_api::route_spec;
 use quic::cid::LOCAL_CID_LEN;
 use quic::frame::SpecFrame;
 use quic::h3s_event::AppEvent;
-use quic::rfc_cids::contradicts;
 use quic::rfc_conn::{frames_of as rx_specs, rx_of};
 use quic::rfc_resets::{reset_by as token_by, told_alone};
 use quic::rfc_tokens::has_token;
@@ -53,18 +53,10 @@ pub open spec fn there_by(h: Seq<Ev>, l: Life, at: int, m: int) -> bool {
 //# last 16 bytes of the datagram with all stateless reset tokens
 //# associated with the remote address on which the datagram was
 //# received.
-/// Frame `i` of those received in `a` gave the ID whose token ends `d`; we have sent to it, at `to`, and have not retired it; and no frame of the client's
-/// contradicts it.
-pub open spec fn token_at(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr, i: int) -> bool {
-    let g = frames_in(h, a);
-    0 <= i < g.len() && (g[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
-        && (exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to)) && !contradicts(first_scid(a), bare(g), seq, cid, reset_token))
-}
-
-/// Datagram `d` from `to` is a Stateless Reset for the life with the acts `a`.
+/// Datagram `d` from `to` is a Stateless Reset for the life with the acts `a` (`is_new_reset_to`).
 #[verifier::opaque]
 pub open spec fn token_alone(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
-    d.len() >= 21 && exists|i: int| #[trigger] token_at(h, a, d, to, i)
+    is_new_reset_to(h, a, d, to)
 }
 
 /// The first bytes of `h[at]` name no connection there.
@@ -92,11 +84,12 @@ pub open spec fn given_elsewhere(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> 
 //# If the last 16 bytes of the datagram are identical in value to a
 //# stateless reset token, the endpoint MUST enter the draining period
 //# and not send any further packets on this connection.
-/// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if the datagram is a Stateless Reset for it, that ended it.
+/// Life `l`, there when the turn of `h[at]` began and when it came, and not over: if by the acts it had then the datagram is a Stateless Reset for it,
+/// that ended it.
 #[verifier::opaque]
 pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
+        there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, at_read(h, l, at), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
 /// After its first `m` acts `l` was reset by `h[at]`.
@@ -147,14 +140,45 @@ proof fn lemma_no_times(fs: Seq<Fr>, f: SpecFrame, i: int)
     }
 }
 
+/// What the acts received have is no more for acts that receive nothing.
+proof fn lemma_quiet_frames(h: Seq<Ev>, a: Seq<Act>, u: Seq<Act>)
+    requires
+        u.len() > 0,
+        u.is_prefix_of(a),
+        forall|i: int| u.len() <= i < a.len() ==> !is_rx(#[trigger] a[i]),
+    ensures
+        frames_in(h, a) == frames_in(h, u),
+    decreases a.len(),
+{
+    if a.len() > u.len() {
+        let b = a.drop_last();
+        assert(!is_rx(a[a.len() - 1]));
+        assert forall|i: int| u.len() <= i < b.len() implies !is_rx(#[trigger] b[i]) by {
+            assert(b[i] == a[i]);
+        }
+        assert(u.is_prefix_of(b)) by {
+            assert(b.take(u.len() as int) =~= a.take(u.len() as int));
+        }
+        lemma_quiet_frames(h, b, u);
+        assert(frames_in(h, b) + Seq::<Fr>::empty() =~= frames_in(h, b));
+    } else {
+        assert(a =~= u);
+    }
+}
+
 /// What the acts have of the token the connection's logs have.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>, to: Addr)
+proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, u: Seq<Act>, q: SpecQuicServer, d: Seq<u8>, to: Addr)
     requires
         bare(frames_in(h, a)) == rx_specs(rx_of(q.h3s.conn.rx_log)),
         sents(a) == sent_log(q),
         quic::rfc_conn::ends_of(q.h3s.conn).cs == first_scid(a),
-        token_alone(h, a, d, to),
+        u.len() > 0,
+        u.is_prefix_of(a),
+        forall|i: int| u.len() <= i < a.len() ==> !is_rx(#[trigger] a[i]),
+        quic::api::conn::conn_inv(q.h3s.conn),
+        q.h3s.conn.v_phase_spec() is Open,
+        token_alone(h, u, d, to),
     ensures
         told_alone(q.h3s.conn, d.skip(d.len() - 16)),
 {
@@ -162,7 +186,9 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
     let (v, t, fs) = (q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
     let (g, out) = (rx_specs(rx_of(v.rx_log)), v.out_log);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
-    let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
+    lemma_quiet_frames(h, a, u);
+    assert(a[0] == u[0]);
+    let i = choose|i: int| #[trigger] new_token_at(h, u, d, to, i);
     let (s, c) = (fs[i].f->NewConnectionId_seq, fs[i].f->NewConnectionId_cid);
     assert(bare(fs)[i] == fs[i].f);
     crate::credit::lemma_out_log(h, a, out);
@@ -171,13 +197,16 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
     if quic::rfc_conn::log_frames(out).contains(f) {
         let k = choose|k: int| 0 <= k < bare(outs).len() && bare(outs)[k] == f;
         assert(outs[k].f == f);
-        lemma_no_times(outs, f, k);
-        assert(false);
+        quic::rfc_resets::lemma_retired_told(v, s);
+        let j = choose|j: int| 0 <= j < g.len() && ((#[trigger] g[j]) matches SpecFrame::NewConnectionId { retire_prior_to, .. } && s < retire_prior_to);
+        assert(bare(fs)[j] == fs[j].f);
+        assert(we_retired(h, u, s));
     }
+    let n = choose|n: int| 0 <= n < u.len() && #[trigger] sent_with(h, u[n], c, to);
+    assert(a[n] == u[n]);
+    let x = lemma_sent_log(a, n);
     crate::frame_ends::lemma_seqs(fs);
     assert(!told_to_retire(fs, s));
-    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], c, to);
-    let x = lemma_sent_log(a, n);
     assert(sent_log(q)[x] == out[x].packets);
     assert(quic::cid_went::gone_under(out, c));
     assert(token_by(g, out, i, s, c, t));
@@ -185,13 +214,16 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
 
 /// An open connection whose life the datagram is a reset for has registered the token.
 #[verifier::spinoff_prover]
-proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr)
+proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, u: Seq<Act>, s: SpecSlot, d: Seq<u8>, to: Addr)
     requires
         view_known(h, cfg, l, s),
         slot_sound(s.q),
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.v_conn_spec().v_tokens_in_sync(),
-        token_alone(h, l.acts, d, to),
+        u.len() > 0,
+        u.is_prefix_of(l.acts),
+        forall|i: int| u.len() <= i < l.acts.len() ==> !is_rx(#[trigger] l.acts[i]),
+        token_alone(h, u, d, to),
     ensures
         held_token(s.q, d.skip(d.len() - 16)),
 {
@@ -211,10 +243,10 @@ proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: 
         reveal(pkts_told);
         quictls::api_spec::qs_credit::lemma_rx_plain(q.h3s.conn.rx_log);
     }
-    lemma_acts_told(h, l.acts, q, d, to);
     assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
         reveal(slot_sound);
     }
+    lemma_acts_told(h, l.acts, u, q, d, to);
     let t = d.skip(d.len() - 16);
     quic::rfc_resets::lemma_told_matches(q.h3s.conn, t);
     lemma_match_held(q, t);
@@ -420,6 +452,9 @@ proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k].slots.contains_key(c),
         0 <= j < led_of(run, units, k).0.ls.len(),
         there_by(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
+        at_read(h, ls[j], at).len() > 0,
+        at_read(h, ls[j], at).is_prefix_of(led_of(run, units, k).0.ls[j].acts),
+        forall|i: int| at_read(h, ls[j], at).len() <= i < led_of(run, units, k).0.ls[j].acts.len() ==> !is_rx(#[trigger] led_of(run, units, k).0.ls[j].acts[i]),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
 {
     hide(server_ok_run);
@@ -605,7 +640,10 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
+        at_read(h, ls[j], at).len() > 0,
+        at_read(h, ls[j], at).is_prefix_of(led_of(run, units, k).0.ls[j].acts),
+        forall|i: int| at_read(h, ls[j], at).len() <= i < led_of(run, units, k).0.ls[j].acts.len() ==> !is_rx(#[trigger] led_of(run, units, k).0.ls[j].acts[i]),
+        token_alone(h, at_read(h, ls[j], at), ev_data(h[at]), ev_peer(h[at])),
     ensures
         given_elsewhere(h, ls, at, j) || reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
 {
@@ -618,7 +656,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         reveal(tokens_synced);
     }
     lemma_view_known(h, cfg, run, units, k, c);
-    lemma_token_held(h, cfg, led_of(run, units, k).0.ls[j], s.slots[c], d, ev_peer(h[at]));
+    lemma_token_held(h, cfg, led_of(run, units, k).0.ls[j], at_read(h, ls[j], at), s.slots[c], d, ev_peer(h[at]));
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     if !given_elsewhere(h, ls, at, j) {
         assert(d.len() >= 21) by {
@@ -676,7 +714,7 @@ proof fn lemma_one_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         let m = led_of(run, units, k).0.ls[j].acts.len() as int;
         if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
             crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
-        } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
+        } else if token_alone(h, at_read(h, ls[j], at), ev_data(h[at]), ev_peer(h[at])) {
             lemma_open_reset(h, cfg, run, units, ls, k, c, j, at);
         }
         assert(there_by(h, ls[j], at, m));

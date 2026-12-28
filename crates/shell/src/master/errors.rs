@@ -38,6 +38,10 @@ use tls::server::spec_on_crypto;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 
+#[cfg(verus_keep_ghost)]
+use crate::credit::bare;
+#[cfg(verus_keep_ghost)]
+use quic::rfc_cids::contradicts;
 verus! {
 
 /// The connection IDs the client has issued and we have neither been told to retire, by any frame, nor retired (`s`: the
@@ -714,6 +718,32 @@ pub open spec fn is_reset_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> b
     d.len() >= 21 && exists|i: int| 0 <= i < frames_in(h, a).len() && ((#[trigger] frames_in(h, a)[i]).f matches
         SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
         && exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1
+//# As a trivial example, this means the same connection
+//# ID MUST NOT be issued more than once on the same connection.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
+//# The same stateless reset token MUST NOT be used for multiple
+//# connection IDs.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// `is_reset_to` by a frame that gave the ID anew: no frame before it, nor the handshake, had given its number, its ID or its token with something
+/// else beside it. An ID that the client gave again under another number is the one it retired, and what we sent to it before counts for the
+/// frame that gave it then.
+pub open spec fn is_new_reset_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> bool {
+    d.len() >= 21 && exists|i: int| #[trigger] new_token_at(h, a, d, to, i)
+}
+
+/// Frame `i` of those received in `a` is such a one for the datagram `d`.
+pub open spec fn new_token_at(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr, i: int) -> bool {
+    let g = frames_in(h, a);
+    0 <= i < g.len() && (g[i].f matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && reset_token == d.skip(d.len() - 16) && !we_retired(h, a, seq)
+        && (exists|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to)) && !contradicts(first_scid(a), bare(g).take(i), seq, cid, reset_token))
 }
 
 /// Act `x` sent a packet with Destination Connection ID `cid` to `to`.

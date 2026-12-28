@@ -1132,9 +1132,9 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened.
+/// A stateless reset ends the connection, unless a packet of its datagram opened: one with the token of an ID given anew (`is_new_reset_to`).
 pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> ending(h, cfg, l, b) || exists|i: int|
+    is_new_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> ending(h, cfg, l, b) || exists|i: int|
         0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 

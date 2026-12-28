@@ -646,11 +646,12 @@ proof fn lemma_token_turn(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>
 proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>)
     requires
         z.len() >= 21,
+        c != seq![1u8],
     ensures
         ({
             let h = token_run(cfg, pool, from, d, w, z);
             let t = z.skip(z.len() - 16);
-            addrs(h, token_acts(c, t)).contains(from) && is_reset_to(h, token_life(c, t).acts, z, from)
+            addrs(h, token_acts(c, t)).contains(from) && is_new_reset_to(h, token_life(c, t).acts, z, from)
         }),
 {
     let h = token_run(cfg, pool, from, d, w, z);
@@ -667,12 +668,17 @@ proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u
     assert(frames_in(h, b)[0].f == gives_token(c, t).frames[0]);
     assert(times_in(frames_out(h, b), SpecFrame::RetireConnectionId(1)) == 0);
     assert(!we_retired(h, b, 1));
-    assert(is_reset_to(h, b, z, from)) by {
+    assert(is_new_reset_to(h, b, z, from)) by {
         let x = frames_in(h, b)[0].f;
         assert(x == SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: c, reset_token: t });
         assert(x->NewConnectionId_seq == 1 && x->NewConnectionId_cid == c && x->reset_token == z.skip(z.len() - 16));
         assert(1 < b.len() && sent_with(h, b[1], c, from));
         assert(z.len() >= 21);
+        // Nothing was given before it but the handshake's ID, another one with no token.
+        let before = crate::credit::bare(frames_in(h, b)).take(0);
+        assert(first_scid(b) == seq![1u8]);
+        assert(!quic::rfc_cids::contradicts(first_scid(b), before, 1, c, t));
+        assert(new_token_at(h, b, z, from, 0));
     }
 }
 
@@ -709,6 +715,7 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     requires
         cfg.params@.active_connection_id_limit >= 2,
         z.len() >= 21,
+        c != seq![1u8],
         !unlucky(token_run(cfg, pool, from, d, w, z), seq![token_life(c, z.skip(z.len() - 16))], 6),
     ensures
         ({

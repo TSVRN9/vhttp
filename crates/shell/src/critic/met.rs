@@ -470,6 +470,19 @@ pub proof fn lemma_passed_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, a
     }
 }
 
+/// The life was there with the acts it had at the read.
+proof fn lemma_read_there(h: Seq<Ev>, l: Life, at: int)
+    requires
+        until_tick(l, tick_of(h, at)) is Some,
+    ensures
+        crate::reset_out::there_by(h, l, at, crate::received::at_read(h, l, at).len() as int),
+        l.acts.take(crate::received::at_read(h, l, at).len() as int) == crate::received::at_read(h, l, at),
+{
+    let t = tick_of(h, at);
+    let e = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: t });
+    assert(crate::received::at_read(h, l, at) =~= l.acts.take(e + 1));
+}
+
 proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int)
     requires
         1 <= at < h.len() && h[at] is Recv,
@@ -488,8 +501,13 @@ proof fn lemma_reset_unheard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         reveal(crate::reset_out::all_resets_heard);
     }
     reveal(crate::reset_out::reset_heard);
+    let u = crate::received::at_read(h, l, at);
+    let n = u.len() as int;
+    lemma_read_there(h, l, at);
+    assert(reset_passed(h, cfg, l, at, n));
+    assert(l.acts.take(n) == u);
     let m = choose|m: int| #[trigger]
-        crate::reset_out::there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !crate::reset_out::token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+        crate::reset_out::there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !crate::reset_out::token_alone(h, u, ev_data(h[at]), ev_peer(h[at]))
             || crate::reset_out::reset_then(l, m, at));
     assert(reset_passed(h, cfg, l, at, m));
 }
