@@ -346,4 +346,64 @@ pub(in crate::recovery::state) fn lag_told(slots: &mut [PathSlot; MAX_PATHS], n:
     }
 }
 
+/// The slots `s2`, folded over the last record of a batch `b`, once it is retired (`new`): persistent congestion judged by its
+/// max_ack_delay `mad` (`s3`) if it is a lost one of a live space (`pc`), every fold empty again, and the change `b` carried told.
+pub open spec fn slots_retired(s2: Seq<PathSlot>, s3: Seq<PathSlot>, new: Seq<PathSlot>, n: int, pc: bool, mad: u64, b: Batch) -> bool {
+    &&& (!pc ==> s3 == s2)
+    &&& (pc ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
+                let o = s2[m];
+                let x = #[trigger] s3[m];
+                let hit = m < n && o.run@.best > dur_of(o.lag, mad);
+                &&& x.id == o.id
+                &&& x.run == o.run
+                &&& x.lag == o.lag
+                &&& x.bytes@ == o.bytes@
+                &&& x.touched@ == o.touched@
+                &&& x.cc@ == if hit {
+                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+                } else {
+                    o.cc@
+                }
+                &&& x.rtt@ == if hit {
+                    SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+                } else {
+                    o.rtt@
+                }
+            })
+    &&& (forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] new[m], s3[m]))
+    &&& (forall|m: int| 0 <= m < n ==> (#[trigger] new[m]).run@ == run_empty())
+    &&& (forall|m: int| 0 <= m < n ==> (#[trigger] new[m]).lag == if b.upd == m && b.upd_epoch == s2[m].cc@.epoch { b.upd_lag } else { s2[m].lag })
+}
+
+pub(in crate::recovery::state) fn retire_slots(
+    slots: &mut [PathSlot; MAX_PATHS],
+    n: usize,
+    pc: bool,
+    mad: u64,
+    upd: u8,
+    lag: u64,
+    epoch: u32,
+    Ghost(f): Ghost<Batch>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (s3: Ghost<Seq<PathSlot>>)
+    requires
+        n <= MAX_PATHS,
+        f.upd == upd && f.upd_lag == lag && f.upd_epoch == epoch,
+        old(b).n() >= 2 * MAX_PATHS,
+    ensures
+        s3@.len() == MAX_PATHS,
+        slots_retired(old(slots)@, s3@, final(slots)@, n as int, pc, mad, f),
+        old(b).n() - final(b).n() <= 2 * MAX_PATHS,
+        final(b).asked() <= old(b).asked(),
+{
+    if pc {
+        pc_all(slots, n, mad, Tracked(b));
+    }
+    let ghost s3 = slots@;
+    reset_runs(slots, n, Tracked(b));
+    // The next batch was made after the RTT sample whose change this one carried.
+    lag_told(slots, n, upd, lag, epoch);
+    Ghost(s3)
+}
+
 } // verus!

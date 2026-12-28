@@ -503,30 +503,7 @@ impl Recovery {
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
             }),
             forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records, bv.floor),
-            !(live && bv.lost) ==> s3 == s2,
-            (live && bv.lost) ==> forall|m: int| 0 <= m < MAX_PATHS ==> {
-                let o = s2[m];
-                let x = #[trigger] s3[m];
-                let hit = m < old.n && o.run@.best > dur_of(o.lag, mad);
-                &&& x.id == o.id
-                &&& x.run == o.run
-                &&& x.lag == o.lag
-                &&& x.bytes@ == o.bytes@
-                &&& x.touched@ == o.touched@
-                &&& x.cc@ == if hit {
-                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
-                } else {
-                    o.cc@
-                }
-                &&& x.rtt@ == if hit {
-                    SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
-                } else {
-                    o.rtt@
-                }
-            },
-            forall|m: int| 0 <= m < MAX_PATHS ==> same_proj(#[trigger] new.slots@[m], s3[m]),
-            forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).run@ == run_empty(),
-            forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).lag == if old.at(0).upd == m && old.at(0).upd_epoch == old.slots@[m].cc@.epoch { old.at(0).upd_lag } else { old.slots@[m].lag },
+            slots_retired(s2, s3, new.slots@, old.n as int, live && bv.lost, mad, old.at(0)),
         ensures
             new.wf_r(),
             rec_step_pump(old.v(), new.v(), now),
@@ -635,6 +612,7 @@ impl Recovery {
         hide(pc_fold);
         hide(dur_of);
         hide(rec_acct);
+        hide(slots_retired);
         let ghost o = old(self).v();
         let h = self.head;
         proof {
@@ -694,12 +672,8 @@ impl Recovery {
                     lemma_lost_front(old(self).backlog_v(), bv, old(self).space_gen@, i as nat);
                 }
                 self.lost_n[i] = self.lost_n[i] - 1;
-                pc_all(&mut self.slots, self.n, mad, Tracked(b));
             }
-            let ghost s3 = self.slots@;
-            reset_runs(&mut self.slots, self.n, Tracked(b));
-            // The next batch was made after the RTT sample whose change this one carried.
-            lag_told(&mut self.slots, self.n, upd, upd_lag, upd_epoch);
+            let Ghost(s3) = retire_slots(&mut self.slots, self.n, live && lost, mad, upd, upd_lag, upd_epoch, Ghost(fb), Tracked(b));
             proof {
                 assert(bv.records.take(bv.next + 1int) =~= bv.records);
                 Self::lemma_front_retired(old(self), self, mad, now, live, bv, r, s2, s3);
