@@ -30,3 +30,5 @@ cl-acts-paths: mm-path-act (1), (3), (5), mm-rec-paths. e5-deadlines: nobody.
    check `critic::get::lost::lemma_quiet_unspent`.
 2. Apply mm-path-room, verify, hand over; then recv2-merge, then mm-reset-through.
 3. Still owed to the coordinator: the narrowed MM clauses from cl-actok merged, and a reason for each new fn without a MIR step bound.
+4. Merge `phase-cl-acts-paths` at b2389c50c (Ready: 42b1c046f; not merged here): `master::underway` and `asked_still` changed, so did
+   quic `conn/cids.rs` and `conn/rx.rs`.
