@@ -1,5 +1,7 @@
 //! Once the acts judged two packets to show persistent congestion (`master::persistent_seen` by losses with only losses between, `seen_in_run`; RFC 9002 §7.6.2), the two wait in the lost batch that the
-//! controller has begun, and its last packet counts them (`judged_all`, by `ld_judged::theorem_judged`); but for what `excepted` names.
+//! controller has begun, and its last packet counts them (`judged_all`, as `ld_judged::theorem_judged` has it, by the flags of `theorem_flagged`); but
+//! for what `excepted` names. The invariant is of each prefix of the acts that judged a pair, by what that prefix held: the numbers its ACK
+//! frames named and the client's `max_ack_delay` then.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -10,6 +12,7 @@ use crate::home_lasting::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::{paid, timed_anew};
 use crate::home_lots::*;
+use crate::home_told::{ack_pkt, heard_ack};
 use crate::home_run::lemma_time_rec;
 use crate::master::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
@@ -72,6 +75,62 @@ pub open spec fn seen_in_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     exists|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, i, j)
 }
 
+/// Every number that the steps of `r` before `i` read as acknowledged, an ACK frame of the acts `a` names.
+#[verifier::opaque]
+pub open spec fn heard_to(a: Seq<Act>, r: LdRun, i: int) -> bool {
+    forall|v: int, k: PacketKind, pn: u64| v < i && #[trigger] names_at(r, v, k, pn) ==> heard_ack(a, k, pn)
+}
+
+pub proof fn lemma_heard_to_on(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int)
+    requires
+        heard_to(a, r, i),
+        j <= i,
+    ensures
+        heard_to(a + ys, r, j),
+{
+    reveal(heard_to);
+    assert forall|v: int, k: PacketKind, pn: u64| v < j && #[trigger] names_at(r, v, k, pn) implies heard_ack(a + ys, k, pn) by {
+        assert(heard_ack(a, k, pn));
+        lemma_heard_on(a, ys, k, pn);
+    }
+}
+
+proof fn lemma_heard_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
+    requires
+        heard_ack(a, k, pn),
+    ensures
+        heard_ack(a + ys, k, pn),
+{
+    let n = choose|n: int| 0 <= n < a.len() && (#[trigger] a[n] matches Act::Opened { p, .. } && ack_pkt(p, k, pn));
+    assert((a + ys)[n] == a[n]);
+}
+
+/// What the acts named of the steps of `e`, and no step after them acknowledged.
+pub proof fn lemma_heard_to(a: Seq<Act>, e: LdRun, r: LdRun, p: int)
+    requires
+        crate::home_told::told_by_acks(a, e),
+        r.grew(e),
+        steps_no_ack(r, e.steps.len() as int, p),
+    ensures
+        heard_to(a, r, p),
+{
+    reveal(heard_to);
+    reveal(crate::home_told::told_by_acks);
+    assert forall|v: int, k: PacketKind, pn: u64| v < p && #[trigger] names_at(r, v, k, pn) implies heard_ack(a, k, pn) by {
+        if v < e.steps.len() {
+            lemma_same_step(e, r, v);
+            assert(names_at(e, v, k, pn));
+        } else {
+            assert(!(r.steps[v].act is Acked));
+        }
+    }
+}
+
+/// An ACK frame of `b` named a number between those of packets `x` and `y`.
+pub open spec fn heard_between(b: Seq<Act>, x: Pkt, y: Pkt) -> bool {
+    exists|pn: u64| #[trigger] heard_ack(b, x.k, pn) && x.pn < pn < y.pn
+}
+
 /// Packets `x` and `y` are records `u` and `v` of the lost batch `b`, and show persistent congestion by its floor and its round trip.
 pub open spec fn shown_in(b: SpecRecBatch, x: Pkt, y: Pkt, mad: u64, u: int, v: int) -> bool {
     let (s, t) = (b.records[u], b.records[v]);
@@ -83,6 +142,7 @@ pub open spec fn shown_in(b: SpecRecBatch, x: Pkt, y: Pkt, mad: u64, u: int, v: 
     &&& t.path == 0 && t.ack_eliciting && !t.path_datagram && t.epoch == 0
     &&& b.floor < s.time
     &&& t.time - s.time > est_dur(b.est, 0, mad)
+    &&& forall|w: int| u < w <= v ==> !(#[trigger] b.records[w]).acked_before
 }
 
 /// ... sent after the path's first sample.
@@ -96,32 +156,39 @@ pub open spec fn awaited(r: LdRun, i: int, x: Pkt, y: Pkt, mad: u64) -> bool {
     q.len() > 0 && q[0].next > 0 && sampled_in(r, i, q[0], x, y, mad)
 }
 
-/// The client's `max_ack_delay` was another when packet `q` had been sent.
-pub open spec fn mad_anew(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: int) -> bool {
-    exists|n: int| 0 <= n <= a.len() && q < pkts(h, #[trigger] a.take(n)).len() && their_mad(tls(h, cfg, l, a.take(n)).1) != their_mad(tls(h, cfg, l, a).1)
+/// The client's `max_ack_delay` when the first `n` acts were done.
+pub open spec fn mad_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> u64 {
+    their_mad(tls(h, cfg, l, a.take(n)).1)
 }
 
-pub open spec fn excepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, p: int, q: int) -> bool {
+/// ... was less than it is after all of them: the client's parameters came since, with a greater one than the default.
+pub open spec fn mad_raised(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) -> bool {
+    their_mad(tls(h, cfg, l, a).1) > mad_then(h, cfg, l, a, n)
+}
+
+/// What excuses packets `p` and `q`, judged by the first `n` acts.
+pub open spec fn excepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, n: int, p: int, q: int) -> bool {
     let (x, y) = (pkts(h, a)[p], pkts(h, a)[q]);
     ||| given_up(r.at(i), x.k)
-    ||| between(told(r, i, x.k), x.pn, y.pn as int)
-    ||| mad_anew(h, cfg, l, a, q)
+    ||| heard_between(a.take(n), x, y)
+    ||| mad_raised(h, cfg, l, a, n)
 }
 
-pub open spec fn fated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, to: Addr, p: int, q: int, x: Addr) -> bool {
+pub open spec fn fated(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, n: int, to: Addr, p: int, q: int, x: Addr) -> bool {
     ||| persisted(h, a, to, p, q)
-    ||| excepted(h, cfg, l, a, r, i, p, q)
-    ||| to == x && awaited(r, i, pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a).1))
+    ||| excepted(h, cfg, l, a, r, i, n, p, q)
+    ||| to == x && awaited(r, i, pkts(h, a)[p], pkts(h, a)[q], mad_then(h, cfg, l, a, n))
 }
 
+/// Each pair that a prefix of the acts judged, by what that prefix held.
 #[verifier::opaque]
 pub open spec fn judged_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr) -> bool {
-    forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> fated(h, cfg, l, a, r, i, to, p, q, x)
+    forall|n: int, to: Addr, p: int, q: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q) ==> fated(h, cfg, l, a, r, i, n, to, p, q, x)
 }
 
 /// ... when the acts judged it.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, p: int, q: int)
+pub proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, p: int, q: int)
     requires
         judged_in_run(h, cfg, l, b, to, p, q),
     ensures
@@ -129,6 +196,7 @@ proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
         ({
             let (y, z) = (pkts(h, b)[p], pkts(h, b)[q]);
             &&& y.k == z.k && y.to == to && z.to == to && y.eliciting && z.eliciting && !y.probe && !z.probe
+            &&& !named_between(h, b, p, q)
             &&& is_lost(b, y.k, y.pn) && is_lost(b, z.k, z.pn) && !is_acked(b, y.k, y.pn) && !is_acked(b, z.k, z.pn)
             &&& rtt(h, cfg, l, b, to).first_sample_time matches Some(f) && f < y.time
             &&& z.time - y.time > pc_duration(est_of(b, z.k, z.pn), their_mad(tls(h, cfg, l, b).1))
@@ -145,6 +213,7 @@ proof fn lemma_judged_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, t
     hide(too_old);
     hide(time_of);
     hide(lost_together);
+    hide(named_between);
     hide(pkts);
     hide(is_acked);
     hide(is_lost);
@@ -196,77 +265,46 @@ proof fn lemma_persisted_more(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, to: Addr, p
     assert((a + ys).take(n) =~= a.take(n));
 }
 
-/// Another `max_ack_delay` after `a` than after `a + ys`, or before.
-proof fn lemma_mad_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, q: int)
+/// A greater `max_ack_delay` than a prefix had stays.
+proof fn lemma_raised_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, n: int)
     requires
-        0 <= q < pkts(h, a).len(),
-        mad_anew(h, cfg, l, a, q) || their_mad(tls(h, cfg, l, a).1) != their_mad(tls(h, cfg, l, a + ys).1),
+        0 <= n <= a.len(),
+        mad_raised(h, cfg, l, a, n),
     ensures
-        mad_anew(h, cfg, l, a + ys, q),
+        mad_raised(h, cfg, l, a + ys, n),
 {
     hide(tls);
-    hide(their_mad);
-    let b = a + ys;
-    assert(b.take(a.len() as int) =~= a);
-    if their_mad(tls(h, cfg, l, a).1) == their_mad(tls(h, cfg, l, b).1) {
-        let n = choose|n: int| 0 <= n <= a.len() && q < pkts(h, #[trigger] a.take(n)).len() && their_mad(tls(h, cfg, l, a.take(n)).1) != their_mad(
-            tls(h, cfg, l, a).1,
-        );
-        assert(b.take(n) =~= a.take(n));
+    let b = a.take(n);
+    assert((a + ys).take(n) =~= b);
+    assert(b + a.skip(n) =~= a);
+    if peer_params(tls(h, cfg, l, b).1) is Some {
+        crate::home_excepted::lemma_params_stay(h, cfg, l, b, a.skip(n));
+    } else if peer_params(tls(h, cfg, l, a).1) is Some {
+        crate::home_excepted::lemma_params_stay(h, cfg, l, a, ys);
     }
 }
 
-/// A pair seen after more acts was seen before, or one of the new acts counted a packet of it.
+/// What a step leaves: a space given up, a number named, a greater delay.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_split(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, to: Addr, p: int, q: int)
-    requires
-        seen_in_run(h, cfg, l, a + ys, to, p, q),
-    ensures
-        seen_in_run(h, cfg, l, a, to, p, q) || exists|e: int| 0 <= e < ys.len() && (#[trigger] ys[e]) is Counted && judged_in_run(
-            h,
-            cfg,
-            l,
-            a + ys.take(e + 1),
-            to,
-            p,
-            q,
-        ),
-{
-    hide(persistent_loss);
-    let b = a + ys;
-    let n = choose|n: int| 0 < n <= b.len() && #[trigger] judged_in_run(h, cfg, l, b.take(n), to, p, q);
-    if n <= a.len() {
-        assert(b.take(n) =~= a.take(n));
-    } else {
-        let e = n - a.len() - 1;
-        assert(b.take(n) =~= a + ys.take(e + 1));
-        assert(b.take(n).last() == ys[e]);
-    }
-}
-
-/// What a step leaves: a space given up, a number named.
-#[verifier::spinoff_prover]
-proof fn lemma_excepted_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, p: int, q: int)
+proof fn lemma_excepted_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, n: int, p: int, q: int)
     requires
         ld_ok(r),
         0 <= i <= j <= i + 1,
         j <= r.steps.len(),
+        0 <= n <= a.len(),
         0 <= p < q < pkts(h, a).len(),
-        excepted(h, cfg, l, a, r, i, p, q),
+        excepted(h, cfg, l, a, r, i, n, p, q),
     ensures
-        excepted(h, cfg, l, a + ys, r, j, p, q),
+        excepted(h, cfg, l, a + ys, r, j, n, p, q),
 {
     hide(tls);
-    hide(mad_anew);
     let x = pkts(h, a)[p];
     crate::judged_run::lemma_pkts_cat(h, a, ys);
     assert(pkts(h, a + ys)[p] == x && pkts(h, a + ys)[q] == pkts(h, a)[q]);
+    assert((a + ys).take(n) =~= a.take(n));
     lemma_gone_range(r, i, j, x.k);
-    if i < j {
-        lemma_told_more(r, i, x.k);
-    }
-    if mad_anew(h, cfg, l, a, q) {
-        lemma_mad_more(h, cfg, l, a, ys, q);
+    if mad_raised(h, cfg, l, a, n) {
+        lemma_raised_more(h, cfg, l, a, ys, n);
     }
 }
 
@@ -289,46 +327,47 @@ proof fn lemma_front_kept(r: LdRun, i: int)
     }
 }
 
-/// The controller judges a pair by a packet of the two's space.
-#[verifier::spinoff_prover]
-proof fn lemma_judged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, ys: Seq<Act>, to: Addr, p: int, q: int)
-    requires
-        judged_in_run(h, cfg, l, c, to, p, q),
-    ensures
-        0 <= p < q < pkts(h, c + ys).len(),
-        c.len() > 0 && (c.last() matches Act::Counted { k, .. } && k == pkts(h, c + ys)[p].k),
-{
-    hide(judged_in_run);
-    lemma_judged_facts(h, cfg, l, c, to, p, q);
-    crate::judged_run::lemma_pkts_cat(h, c, ys);
-}
-
 /// A pair that the controller judges by a packet of a space given up is excepted: its keys went.
 #[verifier::spinoff_prover]
-proof fn lemma_judged_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, to: Addr, p: int, q: int)
+proof fn lemma_judged_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, n: int, to: Addr, p: int, q: int)
     requires
         ld_ok(r),
         0 <= i <= j <= i + 1,
         j <= r.steps.len(),
-        forall|n: int| 0 <= n < ys.len() ==> ((#[trigger] ys[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
-        seen_in_run(h, cfg, l, a + ys, to, p, q),
-        !seen_in_run(h, cfg, l, a, to, p, q),
+        forall|e: int| 0 <= e < ys.len() ==> ((#[trigger] ys[e]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
+        a.len() < n <= (a + ys).len(),
+        judged_in_run(h, cfg, l, (a + ys).take(n), to, p, q),
     ensures
-        excepted(h, cfg, l, a + ys, r, j, p, q),
+        0 <= p < q < pkts(h, a + ys).len(),
+        excepted(h, cfg, l, a + ys, r, j, n, p, q),
 {
-    hide(seen_in_run);
     hide(judged_in_run);
     hide(tls);
-    hide(mad_anew);
     hide(pkts);
-    lemma_seen_split(h, cfg, l, a, ys, to, p, q);
-    let e = choose|e: int| 0 <= e < ys.len() && (#[trigger] ys[e]) is Counted && judged_in_run(h, cfg, l, a + ys.take(e + 1), to, p, q);
-    let c = a + ys.take(e + 1);
-    let rest = ys.skip(e + 1);
-    lemma_judged_by(h, cfg, l, c, rest, to, p, q);
-    assert(c + rest =~= a + ys);
-    assert(c.last() == ys[e]);
+    let c = (a + ys).take(n);
+    lemma_judged_facts(h, cfg, l, c, to, p, q);
+    assert(c + (a + ys).skip(n) =~= a + ys);
+    crate::judged_run::lemma_pkts_cat(h, c, (a + ys).skip(n));
+    assert(pkts(h, c)[p] == pkts(h, a + ys)[p]);
+    assert(c.last() == ys[n - a.len() - 1]);
     lemma_gone_range(r, i, j, pkts(h, a + ys)[p].k);
+}
+
+/// A pair that a prefix of `a` judged is of packets of `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_prefix_pair(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, to: Addr, p: int, q: int)
+    requires
+        0 < n <= a.len(),
+        judged_in_run(h, cfg, l, a.take(n), to, p, q),
+    ensures
+        0 <= p < q < pkts(h, a).len(),
+        seen_in_run(h, cfg, l, a, to, p, q),
+{
+    hide(judged_in_run);
+    let b = a.take(n);
+    lemma_judged_facts(h, cfg, l, b, to, p, q);
+    assert(b + a.skip(n) =~= a);
+    crate::judged_run::lemma_pkts_cat(h, b, a.skip(n));
 }
 
 /// Acts that count nothing of a space in use, with a step that takes nothing of one, or none.
@@ -346,7 +385,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         judged_all(h, cfg, l, a + ys, r, j, x),
 {
-    hide(seen_in_run);
+    hide(judged_in_run);
     hide(persisted);
     hide(excepted);
     hide(shown_in);
@@ -354,32 +393,31 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     hide(their_mad);
     reveal(judged_all);
     let b = a + ys;
-    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, j, to, p, q, x) by {
-        if !seen_in_run(h, cfg, l, a, to, p, q) {
-            lemma_judged_gone(h, cfg, l, a, ys, r, i, j, to, p, q);
+    assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= b.len() && #[trigger] judged_in_run(h, cfg, l, b.take(n), to, p, q) implies fated(h, cfg, l, b, r, j, n, to, p, q, x) by {
+        if n > a.len() {
+            lemma_judged_gone(h, cfg, l, a, ys, r, i, j, n, to, p, q);
         } else {
+            assert(b.take(n) =~= a.take(n));
+            lemma_prefix_pair(h, cfg, l, a, n, to, p, q);
             lemma_seen_lost(h, cfg, l, a, to, p, q);
             crate::judged_run::lemma_pkts_cat(h, a, ys);
             assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
+            assert(mad_then(h, cfg, l, b, n) == mad_then(h, cfg, l, a, n));
+            assert(fated(h, cfg, l, a, r, i, n, to, p, q, x));
             if persisted(h, a, to, p, q) {
                 lemma_persisted_more(h, a, ys, to, p, q);
-            } else if excepted(h, cfg, l, a, r, i, p, q) {
-                lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
-            } else if their_mad(tls(h, cfg, l, a).1) != their_mad(tls(h, cfg, l, b).1) {
-                lemma_mad_more(h, cfg, l, a, ys, q);
-                assert(excepted(h, cfg, l, b, r, j, p, q)) by {
-                    reveal(excepted);
-                }
+            } else if excepted(h, cfg, l, a, r, i, n, p, q) {
+                lemma_excepted_more(h, cfg, l, a, ys, r, i, j, n, p, q);
             } else if i < j {
                 let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-                let mad = their_mad(tls(h, cfg, l, a).1);
+                let mad = mad_then(h, cfg, l, a, n);
                 let c = r.at(i).v.backlog[0];
                 if takes(r.at(i), r.steps[i].act).len() > 0 {
                     lemma_front_gone(r, i, y, z, mad);
-                    assert(excepted(h, cfg, l, a, r, i, p, q)) by {
+                    assert(excepted(h, cfg, l, a, r, i, n, p, q)) by {
                         reveal(excepted);
                     }
-                    lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
+                    lemma_excepted_more(h, cfg, l, a, ys, r, i, j, n, p, q);
                 } else {
                     lemma_front_kept(r, i);
                     lemma_first_kept(r, i, 0);
@@ -555,6 +593,8 @@ proof fn lemma_same_lot(a: Seq<Act>, r: LdRun, i: int, u: int, g: int, k: Packet
             &&& c.lost && in_order(c.records)
             &&& 0 <= y < c.records.len() && 0 <= z < c.records.len()
             &&& c.records[y] == r.at(g).fl[sp(k)][y] && c.records[z] == r.at(g).fl[sp(k)][z]
+            &&& c.records.len() <= r.at(g).fl[sp(k)].len()
+            &&& forall|w: int| 0 <= w < c.records.len() ==> #[trigger] c.records[w] == r.at(g).fl[sp(k)][w]
         }),
 {
     hide(pushed);
@@ -599,10 +639,12 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
         d matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
         r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(d), x).first_sample_time,
         judged_in_run(h, cfg, l, a.push(d), to, p, q),
+        heard_to(a, r, i),
     ensures
         to == x,
-        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a.push(d)).1), o.0, o.1),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[o.0].time,
+        0 <= o.0 < r.at(i).v.backlog[0].records.len(),
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a.push(d)).1), o.0, o.1) || heard_between(a.push(d), pkts(h, a)[p], pkts(h, a)[q]),
 {
     hide(judged_in_run);
     let b = a.push(d);
@@ -646,7 +688,55 @@ proof fn lemma_judged_new(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: 
     }
     lemma_floor_before(h, a, d, r, i, y);
     lemma_est_then(a, d, r, i, g, k, z1, their_mad(tls(h, cfg, l, b).1));
+    if exists|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before {
+        let w = choose|w: int| y1 < w <= z1 && (#[trigger] c.records[w]).acked_before;
+        lemma_flag_heard(a, d, r, i, g, k, y1, z1, w);
+    }
     (y1, z1)
+}
+
+/// A record of the batch that says it follows one acknowledged: a frame of the acts named a number before it.
+#[verifier::spinoff_prover]
+proof fn lemma_flag_heard(a: Seq<Act>, d: Act, r: LdRun, i: int, g: int, k: PacketKind, y: int, z: int, w: int)
+    requires
+        ld_ok(r),
+        0 <= g < i <= r.steps.len(),
+        heard_to(a, r, i),
+        r.at(i).v.backlog.len() > 0,
+        ({
+            let c = r.at(i).v.backlog[0];
+            &&& in_order(c.records)
+            &&& 0 <= y < w <= z < c.records.len()
+            &&& c.records.len() <= r.at(g).fl[sp(k)].len()
+            &&& forall|v: int| 0 <= v < c.records.len() ==> #[trigger] c.records[v] == r.at(g).fl[sp(k)][v]
+            &&& c.records[w].acked_before
+        }),
+    ensures
+        exists|pn: u64| #[trigger] heard_ack(a.push(d), k, pn) && r.at(i).v.backlog[0].records[y].pn < pn < r.at(i).v.backlog[0].records[z].pn,
+{
+    let c = r.at(i).v.backlog[0];
+    let s = r.at(g).fl[sp(k)];
+    theorem_flagged(r, g, k);
+    assert(c.records[w] == s[w] && c.records[w - 1] == s[w - 1]);
+    reveal(flagged);
+    assert(between(told(r, g, k), s[w - 1].pn, s[w].pn as int));
+    let pn = choose|pn: u64| #[trigger] told(r, g, k).contains(pn) && s[w - 1].pn < pn && pn < s[w].pn as int;
+    let v = choose|v: int| 0 <= v < g && #[trigger] names_at(r, v, k, pn);
+    assert(heard_ack(a, k, pn)) by {
+        reveal(heard_to);
+    }
+    assert(a + seq![d] =~= a.push(d));
+    lemma_heard_on(a, seq![d], k, pn);
+    assert(c.records[y].pn <= c.records[w - 1].pn) by {
+        if y < w - 1 {
+            assert(c.records[y].pn < c.records[w - 1].pn);
+        }
+    }
+    assert(c.records[w].pn <= c.records[z].pn) by {
+        if w < z {
+            assert(c.records[w].pn < c.records[z].pn);
+        }
+    }
 }
 
 /// The batch's floor is before a packet that no other space was acknowledged after.
@@ -737,9 +827,10 @@ proof fn lemma_one_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Ac
     (u, y1, z1)
 }
 
-/// The step that takes the last packet of the batch declares persistent congestion for the two.
+/// The step that takes the last packet of the batch declares persistent congestion for the two, also by a `max_ack_delay` no greater than
+/// the one they were shown by.
 #[verifier::spinoff_prover]
-proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64, u: int, v: int)
+proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64, then: u64, u: int, v: int)
     requires
         ld_ok(r),
         homed(r, 0),
@@ -747,48 +838,53 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64, u: int,
         0 <= i < r.steps.len(),
         takes_live(r.at(i), r.steps[i].act),
         r.steps[i].act->Pump_mad == mad,
+        mad <= then,
         r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
-        shown_in(r.at(i).v.backlog[0], y, z, mad, u, v),
+        shown_in(r.at(i).v.backlog[0], y, z, then, u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
-        !between(told(r, i, y.k), y.pn, z.pn as int),
     ensures
         declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0),
 {
-    hide(est_dur);
     lemma_unreset(r, 0, i + 1);
-    theorem_judged(r, i, 0, r.at(i + 1).v, y.k, u, v);
+    lemma_at(r, i);
+    let c = r.at(i).v.backlog[0];
+    let w = r.at(i + 1).v;
+    assert(est_dur(c.est, 0, mad) <= est_dur(c.est, 0, then));
+    let rt = pc_rtt(w.rtt[0], c.floor);
+    assert(c.records[u].time > rt.first_sample_time->0 && c.records[v].time > rt.first_sample_time->0);
+    assert(pc_eligible(c.records[u], 0, w.cc[0], rt) && pc_eligible(c.records[v], 0, w.cc[0], rt));
+    assert(forall|x: int| u < x <= v ==> !(#[trigger] c.records[x]).acked_before);
 }
 
 /// ... when the step takes its last packet.
 #[verifier::spinoff_prover]
-proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
+proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, then: u64, n: int, p: int, q: int, u: int, v: int)
     requires
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
         takes_live(r.at(i), r.steps[i].act),
-        !excepted(h, cfg, l, a, r, i, p, q),
-        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], mad, u, v),
+        0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
+        mad <= then,
+        mad_then(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), n) == then,
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], then, u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
         ({
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
-            &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& r.steps[i].act->Pump_mad == mad
             &&& pkts(h, a + ys) == pkts(h, a)
             &&& is_lost(a + ys, pkts(h, a)[p].k, pkts(h, a)[p].pn)
             &&& is_lost(a + ys, pkts(h, a)[q].k, pkts(h, a)[q].pn)
         }),
         r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
     ensures
-        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, x, p, q, x),
 {
     hide(tls);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let c = r.at(i).v.backlog[0];
     let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-    assert(!between(told(r, i, y.k), y.pn, z.pn as int)) by {
-        reveal(excepted);
-    }
-    lemma_ends_declared(r, i, y, z, mad, u, v);
+    lemma_ends_declared(r, i, y, z, mad, then, u, v);
     let f = lemma_declared_acts(r, i, m, x);
     assert(ys[1] == (Act::Persist { to: x }));
     lemma_both_persisted(h, a, ys, x, p, q);
@@ -796,25 +892,27 @@ proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
 
 /// ... when packets of it still wait.
 #[verifier::spinoff_prover]
-proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
+proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, then: u64, n: int, p: int, q: int, u: int, v: int)
     requires
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
         takes_live(r.at(i), r.steps[i].act),
-        !excepted(h, cfg, l, a, r, i, p, q),
-        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], mad, u, v),
+        0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
+        mad <= then,
+        mad_then(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), n) == then,
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], then, u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
         ({
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
-            &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& r.steps[i].act->Pump_mad == mad
             &&& pkts(h, a + ys) == pkts(h, a)
             &&& is_lost(a + ys, pkts(h, a)[p].k, pkts(h, a)[p].pn)
             &&& is_lost(a + ys, pkts(h, a)[q].k, pkts(h, a)[q].pn)
         }),
         r.at(i).v.backlog[0].next + 1 < r.at(i).v.backlog[0].records.len(),
     ensures
-        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, x, p, q, x),
 {
     hide(tls);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
@@ -824,43 +922,45 @@ proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     lemma_queue_moves(r.at(i), r.steps[i].act, r.at(i + 1));
     let d = r.at(i + 1).v.backlog[0];
     assert(d == (SpecRecBatch { next: c.next + 1, ..c }));
-    assert(shown_in(d, y, z, mad, u, v)) by {
+    assert(shown_in(d, y, z, then, u, v)) by {
         reveal(shown_in);
     }
-    assert(sampled_in(r, i + 1, d, y, z, mad));
+    assert(sampled_in(r, i + 1, d, y, z, then));
 }
 
 /// Of a pair that the batch begun shows.
 #[verifier::spinoff_prover]
-proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
+proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, then: u64, n: int, p: int, q: int, u: int, v: int)
     requires
         ld_ok(r) && homed(r, 0) && unreset(r),
         0 <= i < r.steps.len(),
         slot_addr(m, 0) == x,
         takes_live(r.at(i), r.steps[i].act),
-        !excepted(h, cfg, l, a, r, i, p, q),
-        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], mad, u, v),
+        0 <= n <= (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).len(),
+        mad <= then,
+        mad_then(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), n) == then,
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], then, u, v),
         r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
         ({
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
-            &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& r.steps[i].act->Pump_mad == mad
             &&& pkts(h, a + ys) == pkts(h, a)
             &&& is_lost(a + ys, pkts(h, a)[p].k, pkts(h, a)[p].pn)
             &&& is_lost(a + ys, pkts(h, a)[q].k, pkts(h, a)[q].pn)
         }),
     ensures
-        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, x, p, q, x),
 {
     if r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len() {
-        lemma_fated_last(h, cfg, l, a, r, i, m, x, mad, p, q, u, v);
+        lemma_fated_last(h, cfg, l, a, r, i, m, x, mad, then, n, p, q, u, v);
     } else {
-        lemma_fated_kept(h, cfg, l, a, r, i, m, x, mad, p, q, u, v);
+        lemma_fated_kept(h, cfg, l, a, r, i, m, x, mad, then, n, p, q, u, v);
     }
 }
 
 /// Of one pair, after a step that takes a packet of a space in use.
 #[verifier::spinoff_prover]
-proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, mad: u64, to: Addr, p: int, q: int)
+proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, mad: u64, n: int, to: Addr, p: int, q: int)
     requires
         beside(h, a, r, fs, m, x),
         0 <= i < r.steps.len(),
@@ -869,18 +969,22 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
         lotted(h, a, r, i),
         stamps(h, a, r, i),
         judged_all(h, cfg, l, a, r, i, x),
+        heard_to(a, r, i),
         slot_addr(m, 0) == x,
         takes_live(r.at(i), r.steps[i].act),
         ({
             let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
             &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a).1) == mad && their_mad(tls(h, cfg, l, a.push(ys[0])).1) == mad
             &&& r.at(i + 1).v.rtt[0].first_sample_time == rtt(h, cfg, l, a.push(ys[0]), x).first_sample_time
-            &&& seen_in_run(h, cfg, l, a + ys, to, p, q)
+            &&& their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& 0 < n <= (a + ys).len()
+            &&& judged_in_run(h, cfg, l, (a + ys).take(n), to, p, q)
         }),
     ensures
-        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, to, p, q, x),
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, n, to, p, q, x),
 {
-    hide(seen_in_run);
+    hide(judged_in_run);
+    hide(tls);
     let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
     let b = a + ys;
     let c = r.at(i).v.backlog[0];
@@ -892,33 +996,44 @@ proof fn lemma_fated_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
     let d = ys[0];
     assert(a + ys.take(1) =~= a.push(d));
     lemma_pkts_rec(h, a, ys);
-    lemma_seen_split(h, cfg, l, a, ys, to, p, q);
+    lemma_prefix_pair(h, cfg, l, b, n, to, p, q);
     lemma_seen_lost(h, cfg, l, b, to, p, q);
     let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-    let old = seen_in_run(h, cfg, l, a, to, p, q);
-    assert(old ==> fated(h, cfg, l, a, r, i, to, p, q, x)) by {
-        reveal(judged_all);
-    }
-    if old && persisted(h, a, to, p, q) {
-        lemma_persisted_more(h, a, ys, to, p, q);
-    } else if excepted(h, cfg, l, a, r, i, p, q) {
-        lemma_excepted_more(h, cfg, l, a, ys, r, i, i + 1, p, q);
-    } else if their_mad(tls(h, cfg, l, b).1) != mad {
-        lemma_mad_more(h, cfg, l, a, ys, q);
-        assert(excepted(h, cfg, l, b, r, i + 1, p, q)) by {
-            reveal(excepted);
+    if n <= a.len() {
+        assert(b.take(n) =~= a.take(n));
+        assert(mad_then(h, cfg, l, b, n) == mad_then(h, cfg, l, a, n));
+        lemma_prefix_pair(h, cfg, l, a, n, to, p, q);
+        assert(fated(h, cfg, l, a, r, i, n, to, p, q, x)) by {
+            reveal(judged_all);
+        }
+        let then = mad_then(h, cfg, l, a, n);
+        if persisted(h, a, to, p, q) {
+            lemma_persisted_more(h, a, ys, to, p, q);
+        } else if excepted(h, cfg, l, a, r, i, n, p, q) {
+            lemma_excepted_more(h, cfg, l, a, ys, r, i, i + 1, n, p, q);
+        } else if mad > then {
+            assert(mad_raised(h, cfg, l, b, n));
+        } else {
+            assert(awaited(r, i, y, z, then));
+            lemma_first_kept(r, i, 0);
+            let (u, v) = choose|u: int, v: int| #[trigger] shown_in(c, y, z, then, u, v) && (r.at(i).v.rtt[0].first_sample_time matches Some(f) && f < c.records[u].time);
+            lemma_fated_shown(h, cfg, l, a, r, i, m, x, mad, then, n, p, q, u, v);
         }
     } else {
-        let (u, v) = if old {
-            assert(awaited(r, i, y, z, mad));
-            lemma_first_kept(r, i, 0);
-            choose|u: int, v: int| #[trigger] shown_in(c, y, z, mad, u, v) && (r.at(i).v.rtt[0].first_sample_time matches Some(f) && f < c.records[u].time)
+        if n > a.len() + 1 {
+            assert(b.take(n).last() == ys[n - a.len() - 1]);
+            lemma_judged_facts(h, cfg, l, b.take(n), to, p, q);
+            assert(ys[n - a.len() - 1] is Persist);
+            assert(false);
+        }
+        assert(b.take(n) =~= a.push(d));
+        assert(mad_then(h, cfg, l, b, n) == mad);
+        let (u, v) = lemma_judged_new(h, cfg, l, a, d, r, i, fs, m, x, to, p, q);
+        if shown_in(c, y, z, mad, u, v) {
+            lemma_fated_shown(h, cfg, l, a, r, i, m, x, mad, mad, n, p, q, u, v);
         } else {
-            let n = choose|n: int| 0 <= n < ys.len() && (#[trigger] ys[n]) is Counted && judged_in_run(h, cfg, l, a + ys.take(n + 1), to, p, q);
-            assert(n == 0);
-            lemma_judged_new(h, cfg, l, a, d, r, i, fs, m, x, to, p, q)
-        };
-        lemma_fated_shown(h, cfg, l, a, r, i, m, x, mad, p, q, u, v);
+            assert(excepted(h, cfg, l, b, r, i + 1, n, p, q));
+        }
     }
 }
 
@@ -953,6 +1068,7 @@ pub proof fn lemma_judged_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         takes_live(r.at(i), r.steps[i].act),
         level(h, cfg, l, a, x, e, mad),
         ripe_in(r, i, i + 1, e, mad),
+        heard_to(a, r, i),
     ensures
         judged_all(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {
@@ -969,8 +1085,13 @@ pub proof fn lemma_judged_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     lemma_level_add(h, cfg, l, a, seq![d], x, e, mad);
     lemma_level_first(h, cfg, l, a, r, i, x, e, mad);
     lemma_level_first(h, cfg, l, g, r, i, x, e, mad);
-    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, i + 1, to, p, q, x) by {
-        lemma_fated_taken(h, cfg, l, a, r, i, fs, m, x, mad, to, p, q);
+    assert(their_mad(tls(h, cfg, l, b).1) == mad) by {
+        lemma_step_rec(r.at(i), r.steps[i].act, r.steps[i].to, m);
+        lemma_level_add(h, cfg, l, a, ys, x, e, mad);
+        lemma_level_first(h, cfg, l, b, r, i, x, e, mad);
+    }
+    assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= b.len() && #[trigger] judged_in_run(h, cfg, l, b.take(n), to, p, q) implies fated(h, cfg, l, b, r, i + 1, n, to, p, q, x) by {
+        lemma_fated_taken(h, cfg, l, a, r, i, fs, m, x, mad, n, to, p, q);
     }
     reveal(judged_all);
 }
@@ -1019,7 +1140,7 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         judged_at(h, cfg, l, a, r, i, x),
         slot_addr(m, 0) == x,
         crate::home_lots::on_time(r.steps[i].act, time_of(h, a)),
-        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
+        takes_live(r.at(i), r.steps[i].act) ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad) && heard_to(a, r, i),
     ensures
         judged_at(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x),
 {

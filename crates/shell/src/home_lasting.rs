@@ -1692,6 +1692,7 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
     ensures
         went_on(s, n, p),
         p <= nth_mark(n.q.h3s.conn.ld.steps, false, s.q.h3s.conn.ld.steps.len() as int, 0),
+        steps_no_ack(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, p),
 {
     let (e, r, b) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
     let i = s.q.log.len();
@@ -1702,6 +1703,12 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
     lemma_heard_floors(n.q, m, i, now);
     lemma_grew_trans(e, m, r);
     lemma_calm_ripe(e, m, r, mad);
+    lemma_calm_no_ack(e, m);
+    assert(steps_no_ack(r, e.steps.len() as int, m.steps.len() as int)) by {
+        assert forall|v: int| e.steps.len() <= v < m.steps.len() implies !((#[trigger] r.steps[v]).act is Acked) by {
+            lemma_same_step(m, r, v);
+        }
+    }
     m.steps.len() as int
 }
 
@@ -1995,6 +2002,8 @@ pub proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
             &&& lasting_from(h, cfg, l, r, u is Transmit, e.steps.len() as int, a, xs, x, p, e.now_state().v.rtt[0], ack_tp_in(old.slots[c].q.log).mad)
             &&& floors(r)
             &&& named_got(r.now_state(), new.slots[c].q.log)
+            // Up to where the controller may take a packet, no step of the unit read an ACK frame's numbers.
+            &&& steps_no_ack(r, e.steps.len() as int, p)
         }),
 {
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -2035,11 +2044,26 @@ pub proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: U
                 }
             }
         }
+        lemma_calm_no_ack(e, r);
         r.steps.len() as int
     };
     lemma_linked_on(a, e, r);
     reveal(lasting_from);
     p
+}
+
+/// No step of `r` from `i` to `j` acknowledges.
+pub open spec fn steps_no_ack(r: LdRun, i: int, j: int) -> bool {
+    forall|v: int| i <= v < j ==> !((#[trigger] r.steps[v]).act is Acked)
+}
+
+proof fn lemma_calm_no_ack(e: LdRun, r: LdRun)
+    requires
+        calm(e, r),
+    ensures
+        steps_no_ack(r, e.steps.len() as int, r.steps.len() as int),
+{
+    reveal(calm);
 }
 
 pub proof fn lemma_heard_grew(a: SpecQuicServer, b: SpecQuicServer, t: u64)

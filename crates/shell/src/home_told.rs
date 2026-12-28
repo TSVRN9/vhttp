@@ -1,6 +1,6 @@
 //! Every number that loss recovery's history read as acknowledged (`quic::api_spec::ld_judged::told`) is one that an ACK frame of a packet
 //! the life opened names (`told_by_acks`, `lemma_told_upto`). And a life skips no packet number (`lemma_gapless_upto`, RFC 9000 §12.3). So a
-//! number told between two packets sent is one of a packet between them that an ACK frame named (`lemma_between_named`,
+//! number told between two packets sent is one of a packet between them that an ACK frame named (`lemma_heard_named`,
 //! `master::named_between`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -32,7 +32,7 @@ use quic::api_spec::ld_frames::{ld_frame, ld_frames, ld_idle, of_kind};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_heard::{did_one, ld_ack, ld_acked};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_judged::{between, names_at, told};
+use quic::api_spec::ld_judged::names_at;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_path::calm;
 #[cfg(verus_keep_ghost)]
@@ -812,23 +812,22 @@ proof fn lemma_nums_longer(s: Seq<Pkt>, i: int, j: int, k: PacketKind)
     }
 }
 
-/// A number told between the numbers of two packets sent is that of a packet between them that an ACK frame named.
-pub proof fn lemma_between_named(h: Seq<Ev>, a: Seq<Act>, r: LdRun, n: int, k: PacketKind, p: int, q: int)
+/// A number between those of two packets that the acts `b` sent, which an ACK frame of `b` names, is that of a packet between them: `b` named it
+/// (`master::named_between`), where `b` begins acts that skip no number.
+pub proof fn lemma_heard_named(h: Seq<Ev>, b: Seq<Act>, rest: Seq<Act>, k: PacketKind, x: u64, p: int, q: int)
     requires
-        told_by_acks(a, r),
-        no_gap(pkts(h, a)),
-        0 <= p < q < pkts(h, a).len(),
-        pkts(h, a)[p].k == k && pkts(h, a)[q].k == k,
-        between(told(r, n, k), pkts(h, a)[p].pn, pkts(h, a)[q].pn as int),
+        heard_ack(b, k, x),
+        no_gap(pkts(h, b + rest)),
+        0 <= p < q < pkts(h, b).len(),
+        pkts(h, b)[p].k == k && pkts(h, b)[q].k == k,
+        pkts(h, b)[p].pn < x < pkts(h, b)[q].pn,
     ensures
-        named_between(h, a, p, q),
+        named_between(h, b, p, q),
 {
-    reveal(told_by_acks);
-    let s = pkts(h, a);
-    let x = choose|x: u64| #[trigger] told(r, n, k).contains(x) && s[p].pn < x && x < s[q].pn as int;
-    let v = choose|v: int| 0 <= v < n && #[trigger] names_at(r, v, k, x);
-    assert(heard_ack(a, k, x));
-    let f = lemma_heard_frames(h, a, k, x);
+    let s = pkts(h, b + rest);
+    crate::judged_run::lemma_pkts_cat(h, b, rest);
+    assert(s[p] == pkts(h, b)[p] && s[q] == pkts(h, b)[q]);
+    let f = lemma_heard_frames(h, b, k, x);
     lemma_num_of(s, p);
     lemma_num_of(s, q);
     let (cp, cq) = (nums(s.take(p), k).len() as int, nums(s.take(q), k).len() as int);
@@ -842,7 +841,8 @@ pub proof fn lemma_between_named(h: Seq<Ev>, a: Seq<Act>, r: LdRun, n: int, k: P
         lemma_nums_longer(s, q, i, k);
     }
     assert(p <= i <= q);
-    assert(names_pkt(frames_in(h, a)[f].f, frames_in(h, a)[f].k, s[i]));
+    assert(s[i] == pkts(h, b)[i]);
+    assert(names_pkt(frames_in(h, b)[f].f, frames_in(h, b)[f].k, pkts(h, b)[i]));
 }
 
 } // verus!

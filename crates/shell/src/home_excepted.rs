@@ -1,14 +1,14 @@
 //! What `home_judged::judged_all` leaves open where a datagram is sent (row mm-persist-all, docs/areas/cl-persist.md): a packet that is no
-//! probe goes only with no lost batch waiting (`lemma_sent_open`, `lemma_no_wait`), and the client's `max_ack_delay` has not changed if each ack-eliciting packet left after its transport parameters
-//! were in (`params_first`, `lemma_mad_kept`). The space given up stays, and so does a number named between the two, which some ACK frame of the
-//! acts names (`lemma_judged_open`, `lemma_judged_named`).
+//! probe goes only with no lost batch waiting (`lemma_sent_open`, `lemma_no_wait`), and a number that the judging prefix's ACK frames named
+//! stands between no pair it judged. What stays is the space given up, and a `max_ack_delay` raised after the judgment (`mad_held`),
+//! which `params_first` rules out (`lemma_params_held`), as does a client's `max_ack_delay` of at most 25 ms (`lemma_small_held`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::home_judged::{awaited, fated, judged_all, judged_in_run, lemma_seen_lost, mad_anew, seen_in_run};
+use crate::home_judged::{awaited, lemma_judged_facts, fated, heard_between, judged_all, judged_in_run, mad_raised, mad_then, seen_in_run};
 use crate::home_judged_life::{judged_by, lemma_judged_upto};
 use crate::home_rtt::{stayed, tps_as};
-use crate::home_told::{lemma_between_named, lemma_no_gap_upto, no_gap, told_by_acks};
+use crate::home_told::{heard_ack, lemma_heard_named, lemma_no_gap_upto, no_gap};
 use crate::exact::led_of;
 use crate::judged_run::lemma_pkts_cat;
 use crate::woven::whole_of;
@@ -23,8 +23,6 @@ use quic::api_spec::ld_fate::lemma_fit;
 use quic::api_spec::ld_run::ld_fit;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_gone::given_up;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_judged::{between, told};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_ok;
 #[cfg(verus_keep_ghost)]
@@ -154,176 +152,160 @@ pub open spec fn params_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     ) is Some
 }
 
-/// The second packet of a pair judged is an ack-eliciting one.
-#[verifier::spinoff_prover]
-proof fn lemma_judged_eliciting(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, p: int, q: int)
-    requires
-        judged_in_run(h, cfg, l, b, to, p, q),
-    ensures
-        0 <= q < pkts(h, b).len(),
-        pkts(h, b)[q].eliciting,
-{
-    hide(lost_together);
-    hide(tls);
-    hide(rtt);
-    hide(their_mad);
-    hide(est_of);
-    hide(too_old);
-    hide(pkts);
-    hide(is_lost);
-    hide(is_acked);
-    hide(is_counted);
-    hide(time_of);
-    hide(quic::api::recovery::pc_duration);
+/// No `max_ack_delay` was raised after a prefix of the acts judged a pair.
+pub open spec fn mad_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|n: int, to: Addr, p: int, q: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q) ==> !mad_raised(h, cfg, l, a, n)
 }
 
-/// ... and of a pair seen.
+/// Where each ack-eliciting packet left after the client's parameters were in, no `max_ack_delay` is raised after a pair is judged.
 #[verifier::spinoff_prover]
-proof fn lemma_seen_eliciting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: int, q: int)
-    requires
-        seen_in_run(h, cfg, l, a, to, p, q),
-    ensures
-        0 <= q < pkts(h, a).len(),
-        pkts(h, a)[q].eliciting,
-{
-    hide(judged_in_run);
-    hide(pkts);
-    let n = choose|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q);
-    let b = a.take(n);
-    lemma_judged_eliciting(h, cfg, l, b, to, p, q);
-    assert(b + a.skip(n) =~= a);
-    lemma_pkts_cat(h, b, a.skip(n));
-    assert(pkts(h, b)[q] == pkts(h, a)[q]);
-}
-
-/// No pair seen is excepted for another `max_ack_delay`.
-#[verifier::spinoff_prover]
-pub proof fn lemma_mad_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, p: int, q: int)
+pub proof fn lemma_params_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         params_first(h, cfg, l, a),
-        seen_in_run(h, cfg, l, a, to, p, q),
     ensures
-        !mad_anew(h, cfg, l, a, q),
+        mad_held(h, cfg, l, a),
 {
-    hide(seen_in_run);
+    hide(judged_in_run);
     hide(tls);
     hide(pkts);
     hide(peer_params);
-    lemma_seen_eliciting(h, cfg, l, a, to, p, q);
-    assert forall|n: int| 0 <= n <= a.len() && q < pkts(h, #[trigger] a.take(n)).len() implies their_mad(tls(h, cfg, l, a.take(n)).1) == their_mad(
-        tls(h, cfg, l, a).1,
-    ) by {
+    assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q) implies !mad_raised(h, cfg, l, a, n) by {
         let b = a.take(n);
-        assert(b + a.skip(n) =~= a);
-        lemma_pkts_cat(h, b, a.skip(n));
-        assert(pkts(h, b)[q] == pkts(h, a)[q]);
+        lemma_judged_facts(h, cfg, l, b, to, p, q);
         assert(pkts(h, b)[q].eliciting);
+        assert(b + a.skip(n) =~= a);
         lemma_params_stay(h, cfg, l, b, a.skip(n));
     }
 }
 
-/// With no lost record waiting, a pair that `judged_all` speaks of is persisted, or its space was given up, or a number between was named.
+/// ... nor where the client's `max_ack_delay` is no greater than the default of 25 ms (RFC 9000 §18.2).
 #[verifier::spinoff_prover]
-pub proof fn lemma_judged_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr)
+pub proof fn lemma_small_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        judged_all(h, cfg, l, a, r, i, x),
-        params_first(h, cfg, l, a),
-        ld_ok(r),
-        0 <= i <= r.steps.len(),
-        !lost_pending(r.at(i).v),
+        their_mad(tls(h, cfg, l, a).1) <= 25000,
     ensures
-        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> {
-            let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-            persisted(h, a, to, p, q) || given_up(r.at(i), y.k) || between(told(r, i, y.k), y.pn, z.pn as int)
-        },
+        mad_held(h, cfg, l, a),
 {
-    hide(seen_in_run);
-    hide(persisted);
-    hide(mad_anew);
-    hide(awaited);
-    hide(params_first);
+    hide(judged_in_run);
     hide(tls);
-    hide(pkts);
-    reveal(judged_all);
-    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies {
-        let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-        persisted(h, a, to, p, q) || given_up(r.at(i), y.k) || between(told(r, i, y.k), y.pn, z.pn as int)
-    } by {
-        assert(fated(h, cfg, l, a, r, i, to, p, q, x));
-        lemma_mad_kept(h, cfg, l, a, to, p, q);
-        let (y, z, mad) = (pkts(h, a)[p], pkts(h, a)[q], their_mad(tls(h, cfg, l, a).1));
-        if awaited(r, i, y, z, mad) {
-            lemma_no_wait(r, i, y, z, mad);
+    assert forall|n: int, to: Addr, p: int, q: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q) implies !mad_raised(h, cfg, l, a, n) by {
+        let b = a.take(n);
+        assert(b + a.skip(n) =~= a);
+        if peer_params(tls(h, cfg, l, b).1) is Some {
+            lemma_params_stay(h, cfg, l, b, a.skip(n));
         }
     }
 }
 
-/// ... and where the history read as acknowledged only what the acts' ACK frames name, and the acts skip no number (`home_told.rs`), a
-/// number between the two is one that such a frame named (`master::named_between`). Of all the acts `a`: the frame may have been read
-/// after the pair was judged.
+/// With no lost record waiting, a pair that a prefix of the acts judged is persisted, or its space was given up: what the prefix's ACK
+/// frames named does not stand between the two (`master::persistent_judged`), and the acts skip no number (`home_told.rs`).
 #[verifier::spinoff_prover]
-pub proof fn lemma_judged_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr)
+pub proof fn lemma_judged_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr)
     requires
         judged_all(h, cfg, l, a, r, i, x),
-        params_first(h, cfg, l, a),
+        mad_held(h, cfg, l, a),
         ld_ok(r),
         0 <= i <= r.steps.len(),
         !lost_pending(r.at(i).v),
-        told_by_acks(a, r),
         no_gap(pkts(h, a)),
     ensures
-        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> {
-            persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) || named_between(h, a, p, q)
-        },
+        forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) ==> persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k),
 {
-    hide(seen_in_run);
+    hide(judged_in_run);
     hide(persisted);
-    hide(params_first);
-    hide(named_between);
+    hide(tls);
     hide(pkts);
     hide(no_gap);
-    hide(between);
-    hide(told);
-    lemma_judged_open(h, cfg, l, a, r, i, x);
-    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies {
-        persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) || named_between(h, a, p, q)
-    } by {
-        lemma_seen_lost(h, cfg, l, a, to, p, q);
+    assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q) implies persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k) by {
+        let n = choose|n: int| 0 < n <= a.len() && #[trigger] judged_in_run(h, cfg, l, a.take(n), to, p, q);
+        lemma_counted_pair(h, cfg, l, a, r, i, x, n, to, p, q);
+    }
+}
+
+/// ... of one pair, judged by the first `n` acts.
+#[verifier::spinoff_prover]
+proof fn lemma_counted_pair(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, x: Addr, n: int, to: Addr, p: int, q: int)
+    requires
+        judged_all(h, cfg, l, a, r, i, x),
+        mad_held(h, cfg, l, a),
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        !lost_pending(r.at(i).v),
+        no_gap(pkts(h, a)),
+        0 < n <= a.len(),
+        judged_in_run(h, cfg, l, a.take(n), to, p, q),
+    ensures
+        persisted(h, a, to, p, q) || given_up(r.at(i), pkts(h, a)[p].k),
+{
+    hide(judged_in_run);
+    hide(persisted);
+    hide(mad_raised);
+    hide(mad_then);
+    hide(heard_between);
+    hide(tls);
+    hide(pkts);
+    hide(no_gap);
+    assert(fated(h, cfg, l, a, r, i, n, to, p, q, x)) by {
+        reveal(judged_all);
+    }
+    assert(!mad_raised(h, cfg, l, a, n));
+    lemma_judged_facts(h, cfg, l, a.take(n), to, p, q);
+    lemma_unnamed(h, a, n, p, q);
+    let (y, z, then) = (pkts(h, a)[p], pkts(h, a)[q], mad_then(h, cfg, l, a, n));
+    if awaited(r, i, y, z, then) {
+        lemma_no_wait(r, i, y, z, then);
+    }
+}
+
+/// Two packets of the first `n` acts that no ACK frame of those names a number between: none such is heard of them.
+#[verifier::spinoff_prover]
+proof fn lemma_unnamed(h: Seq<Ev>, a: Seq<Act>, n: int, p: int, q: int)
+    requires
+        0 <= n <= a.len(),
+        0 <= p < q < pkts(h, a.take(n)).len(),
+        pkts(h, a.take(n))[p].k == pkts(h, a.take(n))[q].k,
+        !named_between(h, a.take(n), p, q),
+        no_gap(pkts(h, a)),
+    ensures
+        !heard_between(a.take(n), pkts(h, a)[p], pkts(h, a)[q]),
+{
+    hide(pkts);
+    hide(named_between);
+    hide(no_gap);
+    let b = a.take(n);
+    assert(b + a.skip(n) =~= a);
+    lemma_pkts_cat(h, b, a.skip(n));
+    assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
+    if heard_between(b, pkts(h, a)[p], pkts(h, a)[q]) {
         let k = pkts(h, a)[p].k;
-        assert(pkts(h, a)[q].k == k);
-        if between(told(r, i, k), pkts(h, a)[p].pn, pkts(h, a)[q].pn as int) {
-            lemma_between_named(h, a, r, i, k, p, q);
-        }
+        let pn = choose|pn: u64| #[trigger] heard_ack(b, k, pn) && pkts(h, a)[p].pn < pn < pkts(h, a)[q].pn;
+        lemma_heard_named(h, b, a.skip(n), k, pn, p, q);
     }
 }
 
 /// What the open slot of a view owes of the pairs seen, its history `r` and its life's acts `a`.
-pub open spec fn named_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun) -> bool {
-    params_first(h, cfg, l, a) && !lost_pending(r.now_state().v) ==> forall|to: Addr, p: int, q: int| #[trigger]
-        seen_in_run(h, cfg, l, a, to, p, q) ==> {
-            persisted(h, a, to, p, q) || given_up(r.now_state(), pkts(h, a)[p].k) || named_between(h, a, p, q)
-        }
+pub open spec fn counted_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun) -> bool {
+    mad_held(h, cfg, l, a) && !lost_pending(r.now_state().v) ==> forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, a, to, p, q)
+        ==> persisted(h, a, to, p, q) || given_up(r.now_state(), pkts(h, a)[p].k)
 }
 
-/// `lemma_judged_named` at the history's own end, of what `lemma_judged_upto` gives.
+/// `lemma_judged_counted` at the history's own end, of what `lemma_judged_upto` gives.
 #[verifier::spinoff_prover]
-proof fn lemma_named_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, x: Addr)
+proof fn lemma_counted_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, x: Addr)
     requires
         judged_by(h, cfg, l, a, r, x),
-        told_by_acks(a, r),
         no_gap(pkts(h, a)),
     ensures
-        named_open(h, cfg, l, a, r),
+        counted_open(h, cfg, l, a, r),
 {
-    hide(params_first);
+    hide(mad_held);
     hide(seen_in_run);
     hide(persisted);
-    hide(named_between);
     hide(pkts);
     hide(no_gap);
     assert(ld_ok(r) && judged_all(h, cfg, l, a, r, r.steps.len() as int, x));
-    if params_first(h, cfg, l, a) && !lost_pending(r.now_state().v) {
-        lemma_judged_named(h, cfg, l, a, r, r.steps.len() as int, x);
+    if mad_held(h, cfg, l, a) && !lost_pending(r.now_state().v) {
+        lemma_judged_counted(h, cfg, l, a, r, r.steps.len() as int, x);
     }
 }
 
@@ -340,7 +322,6 @@ proof fn lemma_slot_judged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     ensures
         judged_by(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn.ld, x),
-        told_by_acks(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld),
 {
     hide(server_ok_run);
     let w = led_of(run, units, k).0;
@@ -348,11 +329,11 @@ proof fn lemma_slot_judged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_judged_upto(h, cfg, w.ls, run, units, k, w.who[c], x);
 }
 
-/// `lemma_judged_named` over a run: at a view, of the open slot of a life whose client stayed, with no lost record waiting in it.
-/// `params_first` stays a premise, and a life that was asked to retry breaks it: the HelloRetryRequest is an ack-eliciting Initial packet
-/// that leaves before TLS gives the client's parameters (RFC 8446 §4.1.4; docs/rca/2026-12-28-params-after-a-retry.md).
+/// Row mm-persist-all over a run: at a view, of the open slot of a life whose client stayed, with no lost record waiting in it, every pair
+/// seen is persisted or of a space given up. `mad_held` stays a premise: a life that was asked to retry may break it, its client's parameters
+/// coming between a pair's judgment and the end of its lost batch with a `max_ack_delay` above the default (docs/areas/cl-persist.md).
 #[verifier::spinoff_prover]
-pub proof fn lemma_named_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_counted_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -361,7 +342,7 @@ pub proof fn lemma_named_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
-        named_open(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+        counted_open(h, cfg, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
             run[k].slots[c].q.h3s.conn.ld),
 {
     hide(server_ok_run);
@@ -370,7 +351,7 @@ pub proof fn lemma_named_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     let (l, a, r) = (w.ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld);
     lemma_slot_judged(h, cfg, run, units, k, c, x);
     lemma_no_gap_upto(h, cfg, run, units, k, j);
-    lemma_named_now(h, cfg, l, a, r, x);
+    lemma_counted_now(h, cfg, l, a, r, x);
 }
 
 } // verus!
