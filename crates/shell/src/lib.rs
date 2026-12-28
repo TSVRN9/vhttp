@@ -155,6 +155,9 @@ pub mod paths_calm;
 pub mod paths_fated;
 #[cfg(verus_keep_ghost)]
 pub mod paths_walk;
+pub mod paths_pto;
+#[cfg(verus_keep_ghost)]
+pub mod paths_lasting;
 #[cfg(verus_keep_ghost)]
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
