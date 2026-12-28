@@ -239,6 +239,9 @@ pub open spec fn conn_step_counted(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.streams.events == old.streams.events
     &&& (new.streams.streams is Some) == (old.streams.streams is Some)
+    // RFC 9002 §6.2: a record processed arms no timer, and leaves the probe timeout.
+    &&& forall|t: u64| #[trigger] old.v_timers_later(t) ==> new.v_timers_later(t)
+    &&& new.v_pto_spec() == old.v_pto_spec()
     // RFC 9000 §13.3: the record's report, as `conn_step_backlog_step` has it.
     &&& done_kept(old.v_done_state(), new.v_done_state())
     &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))
