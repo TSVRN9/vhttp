@@ -1050,7 +1050,7 @@ proof fn lemma_unit_come(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
             reveal(unit_at);
             reveal(moved_next);
         }
-        match route_spec(old.route, d) {
+        match crate::theorem::shell_route(old, d, from) {
             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
                 lemma_delivered_come(h, cfg, old, u, new, w, w2, c);
             },
@@ -1094,7 +1094,7 @@ proof fn lemma_moved_plain(old: SpecServer, u: Unit, new: SpecServer, w: World, 
         let (o, z) = (old.slots[e].q.log, new.slots[e].q.log);
         lemma_log_at(z, o.len() as int, z.len() as int, stash_ix(old.hist, w.owner, w.who[e], old.slots[e]), draw_ix(old.hist), w.ls[w.who[e]].acts.len());
     } else if let Unit::Datagram { d, .. } = u {
-        if let SpecRoute::Existing(e) = route_spec(old.route, d) {
+        if let SpecRoute::Existing(e) = crate::theorem::shell_route(old, d, u->Datagram_from) {
             let (o, z) = (old.slots[e].q.log, new.slots[e].q.log);
             lemma_log_at(z, o.len() as int, z.len() as int, old.hist.len() as int, draw_ix(old.hist), w.ls[w.who[e]].acts.len());
         }
@@ -1180,7 +1180,7 @@ proof fn lemma_born_acts(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
 {
     reveal(moved_next);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
-    assert(u is Datagram && new.slots != old.slots && route_spec(old.route, d) is NewInitial);
+    assert(u is Datagram && new.slots != old.slots && crate::theorem::shell_route(old, d, from) is NewInitial);
     assert(dispatch_ok(old, d, from, now, rnd, new));
     assert(initial_ok(old, d, from, now, rnd, new));
     assert(accepted(old, d, from, now, rnd, new));
