@@ -20,4 +20,5 @@ had the rule (`all_through` in `frame_ok`), and its proof found the bug (row mm-
 Tests: `reset_dropped_once_all_acknowledged`, `reset_kept_while_something_is_missing` (crates/quic/tests/send_stream.rs).
 
 **Statement.** `master::frame_ok`, `!all_through` of a RESET_STREAM, unchanged. It also refuses one polled between the arrival of an
-acknowledgment and the time loss recovery takes it in; that is the server's fault too (row mm-resent-acked), not yet fixed.
+acknowledgment and the time loss recovery takes it in; that was the server's fault too
+(docs/rca/2026-12-28-acknowledged-and-not-yet-counted.md).

@@ -12,6 +12,8 @@ time loss recovery takes it in is the server's fault, to be fixed in the server,
   `lemma_linked_upto` (every open connection's acts are linked to its recovery history, one-address or not), `lemma_hushed_upto` (and so is hushed
   every `Sent` act, of a connection that closed mid-transmit too).
 
-## Left
-`frame_left` still asks `!all_through` of STREAM and `counted_on` of RESET_STREAM. Both follow once no poll happens while an acknowledgment waits in
-recovery's queue. Session cl-lostq adds `has_records` / `count_record`; asked whether its drain empties the queue before every poll.
+- `frame_left` and `packet_left` are gone. A transmit unit says that loss recovery's queue of its connection is empty (`theorem::unit_turn`:
+  `queue_counted`); `linked` says that each 1-RTT packet taken from the queue is counted (`home_lasting::counts`), so each acknowledged one is
+  (`lemma_acked_counted`); frames of streams are in 1-RTT packets alone (`linked_all::lemma_streams_late`, from recovery's records and `all_low`).
+  Then `all_through` of a STREAM frame's stream gives `told_first` (`cut_let::lemma_stream_let`), and `counted_on` of a RESET_STREAM's holds.
+  Both rows are closed (docs/rca/2026-12-28-acknowledged-and-not-yet-counted.md).
