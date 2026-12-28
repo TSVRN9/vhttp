@@ -122,6 +122,20 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     reveal(call_over);
 }
 
+/// `transmit` calls no TLS: the log is as it was.
+pub proof fn lemma_transmit_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        new.log == old.log,
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    lemma_over_closed(i, m, now);
+}
+
 /// What a `transmit` that closes a connection for good, or starts to close it, was.
 #[verifier::spinoff_prover]
 pub proof fn lemma_dry_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)

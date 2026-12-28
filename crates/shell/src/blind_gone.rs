@@ -158,7 +158,7 @@ proof fn lemma_asks_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, i: int, d: Seq<u
     k
 }
 
-proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_asked_blind(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
         asked_path(h, a),
