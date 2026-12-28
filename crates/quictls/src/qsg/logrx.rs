@@ -5,12 +5,12 @@
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_drops::{placed_mid, rx_placed};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_taken::{born_cx, born_keys, born_largest, born_rx, born_took, born_walked, marked_off};
+use crate::api_spec::qs_taken::{born_all, born_cx, born_keys, born_largest, born_rx, born_took, born_walked, marked_off};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_acts::got_places;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::passes_flat::{first_places, flat_marks, lemma_first_places, lemma_listed_same, lemma_pipe_told, listed_offs, marks_of, marks_ok, next_state,
-    offs_from, pipe_marks, pipe_told};
+use quic::api_spec::passes_flat::{first_places, flat_marks, lemma_first_places, lemma_listed_is, lemma_listed_same, lemma_pipe_told, listed_offs, marks_of, marks_ok, next_state,
+    offs_from, pipe_marks, pipe_told, in_turns};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::walk_order::{placed, walk_placed};
 use vstd::prelude::*;
@@ -2583,6 +2583,127 @@ proof fn lemma_walk_on(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, o: Option<SpecK
     reveal(walk_rests);
 }
 
+/// One pass's places, and then those of the passes behind it.
+proof fn lemma_pass_places(off: nat, here: Seq<nat>, rest: Seq<bool>, xo: Seq<nat>, xt: Seq<bool>, n: nat, tk: Seq<bool>, yo: Seq<nat>, yt: Seq<bool>,
+    zo: Seq<nat>, zt: Seq<bool>)
+    requires
+        xo.len() == xt.len(),
+        n <= 1,
+        tk.len() == n,
+        rest.len() <= here.len(),
+        yo == xo + if n > 0 { seq![off] } else { Seq::<nat>::empty() },
+        yt == xt + tk,
+        marked_off(zo, zt) == marked_off(yo, yt) + marked_off(here, rest),
+    ensures
+        marked_off(zo, zt) == marked_off(xo, xt) + marked_off(seq![off] + here, seq![n > 0 && tk[0]] + rest),
+        (seq![n > 0 && tk[0]] + rest).len() <= (seq![off] + here).len(),
+{
+    let mk = n > 0 && tk[0];
+    let poffs = if n > 0 { seq![off] } else { Seq::<nat>::empty() };
+    lemma_places_cat(seq![off], here, seq![mk], rest);
+    lemma_places_cat(xo, poffs, xt, tk);
+    assert(marked_off(seq![off], seq![mk]) == marked_off(poffs, tk)) by {
+        assert(seq![mk].drop_last() =~= Seq::<bool>::empty());
+        reveal_with_fuel(marked_off, 2);
+        if n > 0 {
+            assert(tk =~= seq![mk]);
+        } else {
+            assert(tk =~= Seq::<bool>::empty());
+        }
+    }
+    assert(marked_off(zo, zt) =~= marked_off(xo, xt) + marked_off(seq![off] + here, seq![mk] + rest));
+}
+
+proof fn lemma_acc_places(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, c: SpecConn, x: Tally)
+    requires
+        acc(v, d, kp2, t, c, x),
+    ensures
+        got_places(x.g) == got_places(v.log) + marked_off(x.offs, x.took),
+{
+    reveal(acc);
+}
+
+/// The places `lemma_walk_log`'s entries name are the listed ones that `pipe_marks` marks.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_named(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, w: PassCx, rx: quic::protect::SpecRx, m: SpecConn,
+    c: SpecConn, kp1: Option<SpecKeyPhase>, f: nat, f1: nat, foffs: Seq<nat>, stop: nat, y: Tally)
+    requires
+        acc(v, d, kp2, t, c, y),
+        d == w.d,
+        foffs.len() == rx.packets.len(),
+        ({
+            let tk = marks_of(v.h3s.conn, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error);
+            let fm = flat_marks(w, m, rx.end, kp1, f, c, kp2, f1);
+            &&& tk.len() == rx.packets.len()
+            &&& fm.len() <= offs_from(w, rx.end, kp1, f).len()
+            &&& marked_off(y.offs, y.took) == marked_off(foffs, tk) + marked_off(offs_from(w, rx.end, kp1, f), fm)
+        }),
+    ensures
+        got_places(y.g) == got_places(v.log) + marked_off((if rx.error is Some { foffs.push(stop) } else { foffs }) + (if rx.end < w.d.len() {
+            offs_from(w, rx.end, kp1, f)
+        } else {
+            Seq::empty()
+        }), pipe_marks(w, v.h3s.conn, m, c, rx, kp1, f, kp2, f1)),
+{
+    hide(marks_of);
+    hide(flat_marks);
+    hide(marked_off);
+    hide(offs_from);
+    let (c0, e) = (v.h3s.conn, rx.error);
+    let tk = marks_of(c0, m, w.path, w.d.len() as usize, w.now, rx.packets, e);
+    let fm = flat_marks(w, m, rx.end, kp1, f, c, kp2, f1);
+    let beyond = offs_from(w, rx.end, kp1, f);
+    lemma_beyond_end(w, m, c, rx.end, kp1, f, kp2, f1);
+    assert(pipe_marks(w, c0, m, c, rx, kp1, f, kp2, f1) == tk + (if e is Some { seq![false] } else { Seq::empty() }) + fm) by {
+        reveal(pipe_marks);
+    }
+    lemma_walk_places(foffs, stop, tk, e is Some, beyond, fm, y.offs, y.took);
+    lemma_acc_places(v, d, kp2, t, c, y);
+}
+
+/// No passes, no places and no marks, behind a datagram's end.
+proof fn lemma_beyond_end(w: PassCx, m: SpecConn, c: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, kp2: Option<SpecKeyPhase>, f1: nat)
+    ensures
+        off >= w.d.len() ==> offs_from(w, off, kp, f).len() == 0 && flat_marks(w, m, off, kp, f, c, kp2, f1).len() == 0,
+{
+    reveal_with_fuel(offs_from, 2);
+    reveal_with_fuel(flat_marks, 2);
+}
+
+/// The first pass's places, a header's in error, and those of the passes behind: what the log's entries name.
+proof fn lemma_walk_places(foffs: Seq<nat>, stop: nat, tk: Seq<bool>, err: bool, beyond: Seq<nat>, fm: Seq<bool>, yo: Seq<nat>, yt: Seq<bool>)
+    requires
+        foffs.len() == tk.len(),
+        fm.len() <= beyond.len(),
+        marked_off(yo, yt) == marked_off(foffs, tk) + marked_off(beyond, fm),
+    ensures
+        marked_off(yo, yt) == marked_off((if err { foffs.push(stop) } else { foffs }) + beyond, tk + (if err { seq![false] } else { Seq::empty() }) + fm),
+{
+    let head = if err { foffs.push(stop) } else { foffs };
+    let mk = tk + (if err { seq![false] } else { Seq::empty() });
+    assert(marked_off(head, mk) == marked_off(foffs, tk)) by {
+        if err {
+            lemma_places_cat(foffs, seq![stop], tk, seq![false]);
+            assert(foffs + seq![stop] =~= foffs.push(stop));
+            assert(seq![false].drop_last() =~= Seq::<bool>::empty());
+            reveal_with_fuel(marked_off, 2);
+            assert(marked_off(foffs, tk) + Seq::<nat>::empty() =~= marked_off(foffs, tk));
+        } else {
+            assert(mk =~= tk);
+        }
+    }
+    lemma_places_cat(head, beyond, mk, fm);
+}
+
+proof fn lemma_acc_len(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, c: SpecConn, x: Tally)
+    requires
+        acc(v, d, kp2, t, c, x),
+    ensures
+        x.offs.len() == x.took.len(),
+{
+    reveal(acc);
+}
+
 /// The passes from `off` on, to the last: the log goes on by theirs.
 #[verifier::spinoff_prover]
 proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, kp2: Option<SpecKeyPhase>, t: u64, m: SpecConn, off: nat,
@@ -2612,10 +2733,15 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
     hide(conn_step_pass);
     hide(conn_inv);
     hide(packet_at);
+    hide(marks_of);
+    hide(marked_off);
     let d = w.d;
     if !pass_due(w, m, off, kp, f) {
         lemma_ext_refl(x.g);
-        assert(marked_off(x.offs, x.took) + marked_off(offs_from(w, off, kp, f), Seq::<bool>::empty()) =~= marked_off(x.offs, x.took));
+        assert(marked_off(offs_from(w, off, kp, f), Seq::<bool>::empty()) =~= Seq::<nat>::empty()) by {
+            reveal(marked_off);
+        }
+        assert(marked_off(x.offs, x.took) + Seq::<nat>::empty() =~= marked_off(x.offs, x.took));
         x
     } else {
         lemma_open_next(w, off, kp, f);
@@ -2648,25 +2774,11 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
             assert(tk.len() == r.0.len()) by {
                 let _ = lemma_pass_facts(m, b, w.path, d.len() as usize, r.0, r.1, w.now, w.rand, false);
             }
-            let mk = r.0.len() > 0 && tk[0];
-            let here = offs_from(w, r.4, r.2, r.3);
             let rest = flat_marks(w, b, r.4, r.2, r.3, n, kp2, f1);
-            assert(flat_marks(w, m, off, kp, f, n, kp2, f1) == seq![mk] + rest);
-            assert(offs_from(w, off, kp, f) == seq![off] + here);
-            lemma_places_cat(seq![off], here, seq![mk], rest);
-            lemma_places_cat(x.offs, poffs, x.took, tk);
-            assert(marked_off(seq![off], seq![mk]) == marked_off(poffs, tk)) by {
-                assert(seq![mk].drop_last() =~= Seq::<bool>::empty());
-                reveal_with_fuel(marked_off, 2);
-                if r.0.len() > 0 {
-                    assert(tk =~= seq![mk]);
-                    assert(poffs =~= seq![off]);
-                } else {
-                    assert(tk =~= Seq::<bool>::empty());
-                }
-            }
-            assert(marked_off(z.offs, z.took) =~= marked_off(x.offs, x.took) + marked_off(offs_from(w, off, kp, f), flat_marks(w, m, off, kp, f, n,
-                kp2, f1)));
+            assert(flat_marks(w, m, off, kp, f, n, kp2, f1) == seq![r.0.len() > 0 && tk[0]] + rest);
+            assert(offs_from(w, off, kp, f) == seq![off] + offs_from(w, r.4, r.2, r.3));
+            lemma_acc_len(v, w.d, kp2, t, m, x);
+            lemma_pass_places(off, offs_from(w, r.4, r.2, r.3), rest, x.offs, x.took, r.0.len(), tk, y.offs, y.took, z.offs, z.took);
             z
         }
     }
@@ -2713,6 +2825,11 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
 {
     hide(conn_step_pass);
     hide(passes);
+    hide(marks_of);
+    hide(flat_marks);
+    hide(pipe_marks);
+    hide(marked_off);
+    hide(offs_from);
     reveal(walk_said);
     let (c0, d) = (v.h3s.conn, w.d);
     let (ps, e, len) = (rx.packets, rx.error, d.len() as usize);
@@ -2736,32 +2853,7 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
         let _ = lemma_pass_facts(c0, m, w.path, len, ps, e, w.now, w.rand, true);
     }
     assert(x.offs =~= foffs && x.took =~= tk);
-    let fm = flat_marks(w, m, rx.end, kp1, f, c, kp2, f1);
-    let flat = if rx.end < d.len() { fm } else { Seq::empty() };
-    let beyond = if rx.end < d.len() { offs_from(w, rx.end, kp1, f) } else { Seq::empty() };
-    let head = if e is Some { foffs.push(stop) } else { foffs };
-    let mk = tk + (if e is Some { seq![false] } else { Seq::empty() });
-    assert(pipe_marks(w, c0, m, c, rx, kp1, f, kp2, f1) == mk + flat);
-    assert(marked_off(head, mk) == marked_off(foffs, tk)) by {
-        if e is Some {
-            lemma_places_cat(foffs, seq![stop], tk, seq![false]);
-            assert(foffs + seq![stop] =~= foffs.push(stop));
-            assert(seq![false].drop_last() =~= Seq::<bool>::empty());
-            reveal_with_fuel(marked_off, 2);
-            assert(marked_off(foffs, tk) + Seq::<nat>::empty() =~= marked_off(foffs, tk));
-        } else {
-            assert(mk =~= tk);
-        }
-    }
-    lemma_places_cat(head, beyond, mk, flat);
-    assert(marked_off(beyond, flat) == marked_off(offs_from(w, rx.end, kp1, f), fm)) by {
-        if !(rx.end < d.len()) {
-            assert(offs_from(w, rx.end, kp1, f).len() == 0);
-            assert(fm.len() == 0);
-        }
-    }
-    assert(got_places(v.log) + (marked_off(foffs, tk) + marked_off(beyond, flat)) =~= (got_places(v.log) + marked_off(foffs, tk)) + marked_off(beyond,
-        flat));
+    lemma_walk_named(v, d, kp2, t, w, rx, m, c, kp1, f, f1, foffs, stop, y);
     y.g
 }
 
@@ -3197,6 +3289,46 @@ proof fn lemma_received_passes(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
     reveal(received_by);
 }
 
+/// The places that `receive`'s first pass is logged at: the walk's own; a datagram longer than there is one has none known, and any at
+/// which its packets open will do.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_places(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>) -> (r: (Seq<nat>, nat))
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+    ensures
+        ({
+            let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
+            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+            &&& r.0.len() == o.0.packets.len()
+            &&& opens_each(d, w.keys, v.kp, largest3(v.h3s.conn), o.0.packets, r.0)
+            &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> listed_offs(w, v.kp, v.failed_lh) == (if o.0.error is Some { r.0.push(r.1) } else { r.0 })
+                + (if o.0.end < d.len() { offs_from(w, o.0.end, o.1, o.2) } else { Seq::empty() })
+        }),
+{
+    hide(qsg_core_ok);
+    hide(kp_ok);
+    hide(conn_inv);
+    hide(listed_offs);
+    hide(offs_from);
+    hide(first_places);
+    let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
+    let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+    lemma_receive_walk(v, nn, d, path, now, rand);
+    lemma_pass_cx_at(v.h3s.conn, v.keys, nn, d, path, now, rand);
+    if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        lemma_first_places(w, v.kp, v.failed_lh);
+        let p = first_places(w, v.kp, o.0, rx_over(o.1, o.2));
+        lemma_placed_each(d, w.keys, v.kp, w.largest, o.0.packets, o.0.error, rx_over(o.1, o.2), p.0, p.1);
+        lemma_listed_is(w, v.kp, v.failed_lh, o.0, o.1, o.2);
+        p
+    } else {
+        (lemma_some_offs(d, w.keys, v.kp, w.largest, o.1, o.0.packets), 0nat)
+    }
+}
+
 /// `lemma_receive_log` of an open connection, up to the reset tail.
 #[verifier::spinoff_prover]
 proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
@@ -3225,7 +3357,6 @@ proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
                 m.failed_lh))
         }),
 {
-    hide(opened_at);
     hide(listed_offs);
     hide(pipe_marks);
     hide(rx_of_kp);
@@ -3240,20 +3371,8 @@ proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
     lemma_receive_walk(v, nn, d, path, now, rand);
     lemma_rx_ready(v);
     lemma_pass_cx_at(v.h3s.conn, v.keys, nn, d, path, now, rand);
-    // the walk's own places; a datagram longer than there is one has none known, and any at which its packets open will do
-    let (foffs, stop) = if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
-        lemma_first_places(w, v.kp, v.failed_lh);
-        let p = first_places(w, v.kp, o.0, rx_over(o.1, o.2));
-        lemma_placed_each(d, w.keys, v.kp, w.largest, o.0.packets, o.0.error, rx_over(o.1, o.2), p.0, p.1);
-        p
-    } else {
-        (lemma_some_offs(d, w.keys, v.kp, w.largest, o.1, o.0.packets), 0nat)
-    };
-    let b = lemma_walk_log(v, w.keys, w, o.0, mid, c1, o.1, o.2, m.kp, m.failed_lh, foffs, stop);
-    if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
-        reveal(listed_offs);
-    }
-    b
+    let (foffs, stop) = lemma_receive_places(v, nn, d, path, now, rand);
+    lemma_walk_log(v, w.keys, w, o.0, mid, c1, o.1, o.2, m.kp, m.failed_lh, foffs, stop)
 }
 
 /// ... and of one not open.
@@ -3325,6 +3444,47 @@ proof fn lemma_receive_tail(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
     }
 }
 
+/// `rx_placed` of the log whose entries are at the places the datagram lists.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_placed(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
+    mid: SpecConn, c1: SpecConn, b: Seq<TlsCall>)
+    requires
+        received_by(v, nn, d, path, now, rand, m, mid, c1),
+        nn == qs_nn(v),
+        v.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> ({
+            let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
+            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+            got_places(b) == got_places(v.log) + marked_off(listed_offs(w, v.kp, v.failed_lh), pipe_marks(w, v.h3s.conn, mid, c1, o.0, o.1, o.2, m.kp,
+                m.failed_lh))
+        }),
+    ensures
+        rx_placed(v, SpecQuicServer { log: b, ..m }, d, path, now, rand),
+{
+    hide(rfc_open_datagram_kp);
+    hide(listed_offs);
+    hide(pipe_marks);
+    hide(marked_off);
+    hide(pass_cx);
+    hide(crate::api_spec::qs_drops::cx_of);
+    hide(pipe_mid);
+    reveal(rx_placed);
+    if v.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        let n = SpecQuicServer { log: b, ..m };
+        let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+        reveal(received_by);
+        lemma_cx_listed(v, d, path, now, rand);
+        assert(placed_mid(v, n, d, path, now, rand, mid, c1, m.kp, m.failed_lh));
+    }
+}
+
+proof fn lemma_cx_listed(v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    ensures
+        crate::api_spec::qs_met::walk_offs(v, d, now) == listed_offs(pass_cx(v.h3s.conn, v.keys, qs_nn(v), d, path, now, rand), v.kp, v.failed_lh),
+{
+    hide(listed_offs);
+    lemma_listed_same(crate::api_spec::qs_drops::cx_of(v, d, now), pass_cx(v.h3s.conn, v.keys, qs_nn(v), d, path, now, rand), v.kp, v.failed_lh);
+}
+
 /// The log after `receive`'s pipeline.
 #[verifier::spinoff_prover]
 pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
@@ -3353,16 +3513,7 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         lemma_receive_shut(v, nn, d, path, now, rand, m, mid, c1)
     };
     lemma_receive_tail(v, nn, d, path, now, rand, m, mid, c1, b);
-    assert(rx_placed(v, SpecQuicServer { log: b, ..m }, d, path, now, rand)) by {
-        reveal(rx_placed);
-        if v.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
-            let n = SpecQuicServer { log: b, ..m };
-            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
-            reveal(received_by);
-            lemma_listed_same(crate::api_spec::qs_drops::cx_of(v, d, now), w, v.kp, v.failed_lh);
-            assert(placed_mid(v, n, d, path, now, rand, mid, c1, m.kp, m.failed_lh));
-        }
-    }
+    lemma_receive_placed(v, nn, d, path, now, rand, m, mid, c1, b);
     b
 }
 
@@ -3676,7 +3827,6 @@ proof fn lemma_said_of(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair
 {
     hide(quic::protect::rfc_open_datagram);
     hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
-    hide(quic::api_spec::passes::first_ok);
     let none3 = seq![None::<u64>, None, None];
     lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
     lemma_walk_opened(d, ks, None, 0, none3, nn, 0, 0);
@@ -3907,6 +4057,7 @@ proof fn lemma_accept_took(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
     ensures
         conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, accept_rx(d, k).packets, accept_rx(d, k).error, now, rand),
         passes(accept_cx(d, path, now, rand, k, x.nn), x.m, accept_rx(d, k).end, None, accept_failed(d, k), c, x.kp, x.f),
+        conn_inv(x.m),
 {
     hide(accept_rx);
     hide(accept_cx);
@@ -3927,6 +4078,7 @@ proof fn lemma_accept_gated(k: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathI
             let none3 = seq![None::<u64>, None, None];
             let rx = accept_rx(d, k);
             let w = accept_cx(d, path, now, rand, k, nn);
+            &&& rx == rfc_open_datagram(d, k, none3)
             &&& walk_ok(d, k, None, none3, rx.packets, rx.error)
             &&& opened_by(d, k, None, none3, None, rx.packets)
             &&& walked(d, k, None, none3, None)
@@ -3936,6 +4088,7 @@ proof fn lemma_accept_gated(k: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathI
 {
     reveal(accept_said);
     reveal(said_of);
+    reveal(accept_rx);
     assert(rx_keys(k, false) =~= k);
 }
 
@@ -3954,6 +4107,16 @@ spec fn run_walked(c0: SpecConn, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path:
     &&& passes(w, m, rx.end, None, failed, c, None, f)
 }
 
+/// ... and what the walk's inputs are.
+#[verifier::opaque]
+spec fn run_inputs(ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, rx: quic::protect::SpecRx, w: PassCx, m: SpecConn,
+    failed: nat) -> bool {
+    &&& conn_inv(m)
+    &&& w == accept_cx(d, path, now, rand, ks, ks[0]->Some_0)
+    &&& rx == rfc_open_datagram(d, ks, seq![None, None, None])
+    &&& failed == accept_failed(d, ks)
+}
+
 /// `accept_run`, over the keys as they are.
 #[verifier::spinoff_prover]
 proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -3963,12 +4126,8 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
         k.len() == 3 && k[2] is None,
         k[0] is Some,
     ensures
-        r.1 == accept_cx(d, path, now, rand, k, k[0]->Some_0),
-        r.0 == rfc_open_datagram(d, k, seq![None, None, None]),
-        r.2 == accept_failed(d, k),
-        conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, r.0.packets, r.0.error, now, rand),
-        passes(r.1, x.m, r.0.end, None, r.2, c, None, x.f),
         run_walked(x.c0, k, d, path, now, rand, r.0, r.1, x.m, c, r.2, x.f),
+        run_inputs(k, d, path, now, rand, r.0, r.1, x.m, r.2),
         conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(x.c0)),
         r.0.packets.len() > 0 && p == r.0.packets[0] || r.0.packets.len() == 0 && (r.0.error matches Some((_, h)) && p == h),
 {
@@ -3978,6 +4137,7 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
     hide(conn_step_on_datagram);
     hide(conn_step_accept);
     hide(passes);
+    hide(rfc_open_datagram);
     reveal(accept_run);
     let rx = accept_rx(d, k);
     let wx = accept_cx(d, path, now, rand, k, x.nn);
@@ -3985,12 +4145,12 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
     let failed = accept_failed(d, k);
     lemma_accept_took(d, path, now, rand, tp, k, c, x);
     lemma_accept_gated(k, d, path, now, rand, k[0]->Some_0);
-    lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
-    assert(rx == rfc_open_datagram(d, k, seq![None, None, None])) by {
-        reveal(accept_rx);
-        assert(rx_keys(k, false) =~= k);
+    assert(w == (PassCx { nn: w.nn, pto: w.pto, ..wx })) by {
+        reveal(accept_cx);
     }
+    lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
     reveal(run_walked);
+    reveal(run_inputs);
     (rx, w, failed)
 }
 
@@ -4030,6 +4190,33 @@ proof fn lemma_run_concluded(v: SpecQuicServer, c0: SpecConn, c: SpecConn, d: Se
     reveal(walk_rests);
 }
 
+/// `born_walked`, from what `born_took` asks.
+#[verifier::spinoff_prover]
+proof fn lemma_born_close(c0: SpecConn, c: SpecConn, b: Seq<TlsCall>, d: Seq<u8>, p: SpecPlain, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    took: Seq<bool>)
+    requires
+        born_rx(d).packets.len() > 0 || born_rx(d).error is Some,
+        born_all(d, path, now, rand).len() > 0 && p == born_all(d, path, now, rand)[0].0,
+        conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)),
+        crate::cids::initial_od(d) == Some(p.dcid),
+        c.v_client_scid_spec() == c0.v_client_scid_spec(),
+        pipe_told(c0, c, path, d.len() as usize, quic::rfc_conn::rx_time(c0, now), born_all(d, path, now, rand), took),
+        c.v_phase_spec() is Open ==> took.len() == born_all(d, path, now, rand).len(),
+        got_places(b) == marked_off(listed_offs(born_cx(d, path, now, rand), None, 0), took),
+    ensures
+        born_walked(c, b, d),
+{
+    hide(conn_step_accept);
+    hide(pipe_told);
+    hide(listed_offs);
+    hide(born_all);
+    hide(marked_off);
+    assert(born_took(c0, c, b, d, p, path, now, rand, tp, took)) by {
+        reveal(born_took);
+    }
+    reveal(born_walked);
+}
+
 /// What `born_walked` says of the accepting call, from the passes over its datagram and the places the log `b` names.
 #[verifier::spinoff_prover]
 proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -4047,11 +4234,8 @@ proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>
             &&& rx.packets.len() > 0 && p == rx.packets[0] || rx.packets.len() == 0 && (rx.error matches Some((_, h)) && p == h)
             &&& conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
             &&& passes(w, m, rx.end, None, failed, c, None, f1)
-            &&& got_places(b) == marked_off((if rx.error is Some {
-                first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).0.push(first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).1)
-            } else {
-                first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).0
-            }) + (if rx.end < d.len() { offs_from(w, rx.end, None, failed) } else { Seq::empty() }), pipe_marks(w, c0, m, c, rx, None, failed, None, f1))
+            &&& conn_inv(m)
+            &&& got_places(b) == marked_off(listed_offs(w, None, 0), pipe_marks(w, c0, m, c, rx, None, failed, None, f1))
         }),
     ensures
         born_walked(c, b, d),
@@ -4064,6 +4248,11 @@ proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>
     hide(pipe_told);
     hide(pipe_marks);
     hide(offs_from);
+    hide(first_places);
+    hide(listed_offs);
+    hide(flat_marks);
+    hide(marked_off);
+    hide(in_turns);
     hide(crate::keys::rfc_initial_keys);
     let k = born_keys(d);
     let w = born_cx(d, path, now, rand);
@@ -4082,13 +4271,191 @@ proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>
         reveal(born_rx);
         assert(born_largest() =~= seq![None::<u64>, None, None]);
     }
-    assert(got_places(b) == marked_off(listed_offs(w, None, 0), took)) by {
-        reveal(listed_offs);
+    let all = born_all(d, path, now, rand);
+    assert(all == in_turns(w, rx, None, failed));
+    assert(all.len() > 0 && p == all[0].0) by {
+        reveal(in_turns);
     }
-    assert(born_took(c0, c, b, d, p, path, now, rand, tp, took)) by {
-        reveal(born_took);
+    lemma_born_close(c0, c, b, d, p, path, now, rand, tp, took);
+}
+
+/// The places of the accepting datagram's first pass, and what it lists.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_places(d: Seq<u8>, w: PassCx, ks: Seq<Option<SpecKeyPair>>, rx: quic::protect::SpecRx, failed: nat) -> (q: (Seq<nat>, nat))
+    requires
+        ks.len() == 3 && ks[1] is None && ks[2] is None && ks[0] is Some,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        w.d == d,
+        w.keys == ks,
+        w.largest == seq![None::<u64>, None, None],
+        w == accept_cx(d, w.path, w.now, w.rand, ks, ks[0]->Some_0),
+        rx == rfc_open_datagram(d, ks, seq![None, None, None]),
+        failed == accept_failed(d, ks),
+    ensures
+        q.0.len() == rx.packets.len(),
+        opens_each(d, ks, None, w.largest, rx.packets, q.0),
+        listed_offs(w, None, 0) == (if rx.error is Some { q.0.push(q.1) } else { q.0 }) + (if rx.end < w.d.len() {
+            offs_from(w, rx.end, None, failed)
+        } else {
+            Seq::empty()
+        }),
+{
+    hide(listed_offs);
+    hide(offs_from);
+    hide(first_places);
+    hide(rfc_open_datagram);
+    assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
+    assert(rx_keys(ks, false) =~= ks);
+    crate::api_spec::qs_first::lemma_first_rx(w, ks);
+    lemma_first_places(w, None, 0);
+    let q = first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed));
+    lemma_placed_each(d, ks, None, w.largest, rx.packets, rx.error, rx_over(None::<SpecKeyPhase>, failed), q.0, q.1);
+    lemma_listed_is(w, None, 0, rx, None, failed);
+    q
+}
+
+/// The walk's log of the accepting datagram, and the places its entries name.
+#[verifier::spinoff_prover]
+proof fn lemma_run_entries(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, x: AcceptPath,
+    rx: quic::protect::SpecRx, w: PassCx, failed: nat) -> (r: (Seq<TlsCall>, (Seq<nat>, nat)))
+    requires
+        rx_ready(v),
+        keys_from(v, v.keys),
+        tp_logged(v.h3s.conn, v.log),
+        walk_said(v, v.keys, w, rx, None),
+        v.h3s.conn == x.c0,
+        v.keys == born_keys(d),
+        run_walked(x.c0, v.keys, d, path, now, rand, rx, w, x.m, c, failed, x.f),
+        run_inputs(v.keys, d, path, now, rand, rx, w, x.m, failed),
+        v.kp is None,
+        v.log.len() == 1,
+        largest3(x.c0) == seq![None::<u64>, None, None],
+        got_places(v.log) == Seq::<nat>::empty(),
+        crate::cids::initial_od(d) is Some,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+    ensures
+        logs(v, None, c, r.0, d),
+        rest_logged(None, None, c, v.log, r.0),
+        enters_first(v.h3s.conn, path, d.len() as usize, rx.packets, rx.error, v.log, r.0),
+        got_places(r.0) == marked_off(listed_offs(w, None, 0), pipe_marks(w, x.c0, x.m, c, rx, None, failed, None, x.f)),
+{
+    hide(passes);
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(pipe_marks);
+    hide(offs_from);
+    hide(marked_off);
+    hide(listed_offs);
+    hide(first_places);
+    hide(conn_inv);
+    hide(accept_cx);
+    let ks = v.keys;
+    lemma_run_facts(x.c0, x.m, c, d, path, now, rand, x.f, rx, w, failed, ks);
+    lemma_born_keys_shape(d);
+    let q = lemma_entry_places(d, w, ks, rx, failed);
+    assert(largest3(x.c0) == w.largest);
+    assert(v.h3s.conn == x.c0 && w.d == d && w.path == path && w.now == now && w.rand == rand);
+    let b = lemma_walk_listed(v, ks, w, rx, x.m, c, failed, x.f, q.0, q.1);
+    (b, q)
+}
+
+/// `lemma_walk_log` from the log with no places yet: the entries are at the places listed.
+#[verifier::spinoff_prover]
+proof fn lemma_walk_listed(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, rx: quic::protect::SpecRx, m: SpecConn, c: SpecConn,
+    failed: nat, f1: nat, foffs: Seq<nat>, stop: nat) -> (b: Seq<TlsCall>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        tp_logged(v.h3s.conn, v.log),
+        walk_said(v, ks, w, rx, None),
+        v.kp is None,
+        w.d.len() <= usize::MAX,
+        conn_step_on_datagram(v.h3s.conn, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand),
+        passes(w, m, rx.end, None, failed, c, None, f1),
+        foffs.len() == rx.packets.len(),
+        opens_each(w.d, ks, None, largest3(v.h3s.conn), rx.packets, foffs),
+        got_places(v.log) == Seq::<nat>::empty(),
+        listed_offs(w, None, 0) == (if rx.error is Some { foffs.push(stop) } else { foffs }) + (if rx.end < w.d.len() {
+            offs_from(w, rx.end, None, failed)
+        } else {
+            Seq::empty()
+        }),
+    ensures
+        logs(v, None, c, b, w.d),
+        rest_logged(None, None, c, v.log, b),
+        enters_first(v.h3s.conn, w.path, w.d.len() as usize, rx.packets, rx.error, v.log, b),
+        got_places(b) == marked_off(listed_offs(w, None, 0), pipe_marks(w, v.h3s.conn, m, c, rx, None, failed, None, f1)),
+{
+    hide(passes);
+    hide(conn_step_on_datagram);
+    hide(pipe_marks);
+    hide(offs_from);
+    hide(marked_off);
+    hide(listed_offs);
+    let b = lemma_walk_log(v, ks, w, rx, m, c, None, failed, None, f1, foffs, stop);
+    assert(got_places(b) =~= marked_off(listed_offs(w, None, 0), pipe_marks(w, v.h3s.conn, m, c, rx, None, failed, None, f1)));
+    b
+}
+
+proof fn lemma_born_keys_shape(d: Seq<u8>)
+    requires
+        crate::cids::initial_od(d) is Some,
+    ensures
+        born_keys(d).len() == 3 && born_keys(d)[1] is None && born_keys(d)[2] is None && born_keys(d)[0] is Some,
+{
+    reveal(born_keys);
+}
+
+/// The walk's opaque facts, spelled out.
+#[verifier::spinoff_prover]
+proof fn lemma_run_facts(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, f1: nat,
+    rx: quic::protect::SpecRx, w: PassCx, failed: nat, ks: Seq<Option<SpecKeyPair>>)
+    requires
+        run_walked(c0, ks, d, path, now, rand, rx, w, m, c, failed, f1),
+        run_inputs(ks, d, path, now, rand, rx, w, m, failed),
+    ensures
+        w == accept_cx(d, path, now, rand, ks, ks[0]->Some_0),
+        rx == rfc_open_datagram(d, ks, seq![None, None, None]),
+        failed == accept_failed(d, ks),
+        w.d == d && w.path == path && w.now == now && w.rand == rand && w.keys == ks && w.largest == seq![None::<u64>, None, None],
+        conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand),
+        passes(w, m, rx.end, None, failed, c, None, f1),
+        conn_inv(m),
+{
+    hide(passes);
+    hide(conn_step_on_datagram);
+    reveal(run_walked);
+    reveal(run_inputs);
+}
+
+/// `born_walked` of the accepting call, from the walk's opaque facts.
+#[verifier::spinoff_prover]
+proof fn lemma_run_born(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    p: SpecPlain, f1: nat, rx: quic::protect::SpecRx, w: PassCx, failed: nat, b: Seq<TlsCall>)
+    requires
+        run_walked(c0, born_keys(d), d, path, now, rand, rx, w, m, c, failed, f1),
+        run_inputs(born_keys(d), d, path, now, rand, rx, w, m, failed),
+        crate::cids::initial_od(d) is Some,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)),
+        crate::cids::initial_od(d) == Some(p.dcid),
+        rx.packets.len() > 0 && p == rx.packets[0] || rx.packets.len() == 0 && (rx.error matches Some((_, h)) && p == h),
+        got_places(b) == marked_off(listed_offs(w, None, 0), pipe_marks(w, c0, m, c, rx, None, failed, None, f1)),
+    ensures
+        born_walked(c, b, d),
+{
+    hide(passes);
+    hide(rfc_open_datagram);
+    hide(pipe_marks);
+    hide(listed_offs);
+    hide(marked_off);
+    reveal(run_walked);
+    reveal(run_inputs);
+    assert(w == born_cx(d, path, now, rand)) by {
+        reveal(born_cx);
     }
-    reveal(born_walked);
+    lemma_born_walked_by(c0, m, c, d, path, now, rand, tp, p, f1, b);
 }
 
 /// The packet `p` the connection `c0` was accepted for passes its gate.
@@ -4168,6 +4535,7 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
     x: AcceptPath, p: SpecPlain, rx: quic::protect::SpecRx, w: PassCx, failed: nat) -> (b: Seq<TlsCall>)
     requires
         run_walked(x.c0, v.keys, d, path, now, rand, rx, w, x.m, c, failed, x.f),
+        run_inputs(v.keys, d, path, now, rand, rx, w, x.m, failed),
         conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(x.c0)),
         rx.packets.len() > 0 && p == rx.packets[0] || rx.packets.len() == 0 && (rx.error matches Some((_, h)) && p == h),
         v.h3s.conn == x.c0,
@@ -4182,11 +4550,6 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
         v.keys == born_keys(d),
         got_places(v.log) == Seq::<nat>::empty(),
         crate::cids::initial_od(d) == Some(p.dcid),
-        w == born_cx(d, path, now, rand),
-        rx == rfc_open_datagram(d, v.keys, seq![None, None, None]),
-        failed == accept_failed(d, v.keys),
-        conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand),
-        passes(w, x.m, rx.end, None, failed, c, None, x.f),
     ensures
         born_walked(c, b, d),
         conn_ran(x.c0.ld, c, v.log, b),
@@ -4209,31 +4572,12 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
     hide(passes);
     hide(pipe_marks);
     hide(offs_from);
-    hide(rfc_open_datagram);
-    hide(rfc_open_datagram_kp);
-    hide(crate::keys::rfc_initial_keys);
     lemma_run_gate(x.c0, v.keys, d, path, now, rand, tp, p, rx, w, x.m, c, failed, x.f);
     lemma_run_said(v, c, d, path, now, rand, rx, w, x.m, failed, x.f);
     let ks = v.keys;
-    lemma_first_places(w, None, 0);
-    assert(rx_keys(ks, false) =~= ks);
-    assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
-    crate::api_spec::qs_first::lemma_first_rx(w, ks);
-    let q = first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed));
-    lemma_placed_each(d, ks, None, w.largest, rx.packets, rx.error, rx_over(None::<SpecKeyPhase>, failed), q.0, q.1);
-    assert(largest3(x.c0) == w.largest);
-    let b = lemma_walk_log(v, ks, w, rx, x.m, c, None, failed, None, x.f, q.0, q.1);
-    assert(got_places(v.log) + marked_off((if rx.error is Some { q.0.push(q.1) } else { q.0 }) + (if rx.end < w.d.len() {
-        offs_from(w, rx.end, None, failed)
-    } else {
-        Seq::empty()
-    }), pipe_marks(w, x.c0, x.m, c, rx, None, failed, None, x.f)) =~= marked_off((if rx.error is Some { q.0.push(q.1) } else { q.0 }) + (if rx.end
-        < w.d.len() {
-        offs_from(w, rx.end, None, failed)
-    } else {
-        Seq::empty()
-    }), pipe_marks(w, x.c0, x.m, c, rx, None, failed, None, x.f)));
-    lemma_born_walked_by(x.c0, x.m, c, d, path, now, rand, tp, p, x.f, b);
+    assert(walk_said(v, ks, w, rx, None) && keys_from(v, ks));
+    let (b, q) = lemma_run_entries(v, c, d, path, now, rand, x, rx, w, failed);
+    lemma_run_born(x.c0, x.m, c, d, path, now, rand, tp, p, x.f, rx, w, failed, b);
     lemma_run_concluded(v, x.c0, c, d, b, path, p, rx.packets, rx.error, dgram_gen(v, d));
     b
 }

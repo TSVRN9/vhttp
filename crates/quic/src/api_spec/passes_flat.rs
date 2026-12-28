@@ -132,6 +132,27 @@ pub proof fn lemma_listed_same(w: PassCx, w2: PassCx, kp: Option<SpecKeyPhase>, 
     }
 }
 
+/// `listed_offs`, of the first pass that gave `rx`, the key phase `kp1` and the failure count `failed`.
+pub proof fn lemma_listed_is(w: PassCx, kp: Option<SpecKeyPhase>, f: nat, rx: SpecRx, kp1: Option<SpecKeyPhase>, failed: nat)
+    requires
+        ({
+            let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+            r.0 == rx && r.1 == kp1 && r.2 == failed
+        }),
+    ensures
+        ({
+            let p = first_places(w, kp, rx, rx_over(kp1, failed));
+            listed_offs(w, kp, f) == (if rx.error is Some { p.0.push(p.1) } else { p.0 }) + (if rx.end < w.d.len() {
+                offs_from(w, rx.end, kp1, failed)
+            } else {
+                Seq::empty()
+            })
+        }),
+{
+    hide(rfc_open_datagram_kp);
+    hide(offs_from);
+}
+
 /// No packet of `all` opened whole: each is a header in error.
 pub open spec fn all_bad(all: Seq<(SpecPlain, bool)>) -> bool {
     forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i]).1
