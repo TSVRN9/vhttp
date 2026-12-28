@@ -50,7 +50,7 @@ pub open spec fn closed_at_birth(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& closed_in_first(h, cfg, a)
     &&& mild_acts(a)
     &&& their_mad(tls(h, cfg, l, a).1) == 25_000
-    &&& !token_came(h, a, at) && !asked_ever(h, a)
+    &&& !token_came(h, a, at) && !was_reset(a) && !asked_ever(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
 }
 

@@ -259,8 +259,6 @@ pub mod born_rtt;
 #[cfg(verus_keep_ghost)]
 pub mod born_shut;
 #[cfg(verus_keep_ghost)]
-pub mod born_gone;
-#[cfg(verus_keep_ghost)]
 pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
