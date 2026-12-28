@@ -32,7 +32,7 @@ pub open spec fn batch_known(v: SpecRecovery, m: Map<PathId, Addr>) -> bool {
     v.backlog.len() > 0 ==> forall|i: int| 0 <= i < v.backlog[0].records.len() ==> m.contains_key((#[trigger] v.backlog[0].records[i]).path)
 }
 
-proof fn lemma_own_slot(m: Map<PathId, Addr>, q: PathId)
+pub proof fn lemma_own_slot(m: Map<PathId, Addr>, q: PathId)
     requires
         addrs_apart(m),
         m.contains_key(q),
