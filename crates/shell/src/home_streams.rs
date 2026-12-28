@@ -243,7 +243,7 @@ proof fn lemma_life_in(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connection's transport parameters are the configuration's: `ts` are lives whose beginnings the history tells.
-proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_ours_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
         lives_told(h, cfg, ts),

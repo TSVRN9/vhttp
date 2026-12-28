@@ -221,7 +221,7 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
-        crate::settled::slot_flushed(run[k], c),
+        crate::settled::slot_sent(run[k], c),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -239,11 +239,11 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_cut_home(h, cfg, run, units, k, c, x);
     let q = run[k].slots[c].q;
     assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(run[k].slots[c].q)) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_sent);
     }
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
     assert(crate::home_road::slot_waits(q)) by {
-        reveal(crate::settled::slot_flushed);
+        reveal(crate::settled::slot_sent);
         reveal(crate::settled::owes_none);
         assert(crate::settled::owes_none(q));
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(q.h3s.conn);
@@ -432,9 +432,13 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let j = led_of(run, units, k).0.who[c];
     lemma_settled_at(h, cfg, run, units, ls, k, c, x);
     lemma_taken_at(h, cfg, run, units, k, c);
+    crate::settled::lemma_flushed_sent(run[k], c);
     lemma_probed_at(h, cfg, run, units, ls, k, c, x);
     crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x);
     if crate::settled::slot_waited(run[k], c, until) {
+        assert(quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@)) by {
+            reveal(crate::home_streams::fed);
+        }
         crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
     }
     crate::rest_echo::lemma_echo_quiet_at(h, cfg, run, units, ls, k, c, x);
@@ -468,6 +472,68 @@ pub proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     hide(server_ok_run);
     crate::home_streams::lemma_fed_at(h, cfg, run, units, ts, ls, k, c, x);
     lemma_rested_at(h, cfg, run, units, ls, k, c, x, until);
+}
+
+/// What of `lifted` rests on the output alone, not on the work left: the probes, the challenges, and what waits for time. So it is said of a
+/// connection in the backlog too.
+pub open spec fn sent_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    ||| d matches Duty::Probe(k, _) && k is OneRtt
+    ||| d is Probe && under_way(h, cfg, l, a, d)
+    ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
+    ||| d matches Duty::Wake(t) && timer_at(h, cfg, l, a, t)
+}
+
+/// `lemma_rested_told` of any slot, with work left or not, for the duties `sent_duty`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sent_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>, d: Duty)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_told(h, cfg, ts),
+        0 <= k < units.len(),
+        crate::settled::slot_sent(run[k], c),
+        tps_as(led_of(run, units, k).0, ts),
+        tps_as(led_of(run, units, k).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        d is Wake ==> crate::settled::slot_waited(run[k], c, until),
+        sent_duty(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], d),
+    ensures
+        !owes(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until, d),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (g, l, a, q) = (run[k].hist, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    assert(run[k].slots.contains_key(c) && crate::dropped::slot_sound(q)) by {
+        reveal(crate::settled::slot_sent);
+    }
+    match d {
+        Duty::Probe(kd, n) => {
+            lemma_probed_at(h, cfg, run, units, ls, k, c, x);
+            if kd is OneRtt {
+                lemma_probe_debt(g, cfg, l, a, until, n);
+            } else {
+                lemma_early_debt(g, cfg, l, a, until, kd, n);
+            }
+        },
+        Duty::Challenge(_) => {
+            crate::used::lemma_all_pumped(h, cfg, run, units, k);
+            assert(quictls::rested::pumped(q.h3s)) by {
+                reveal(crate::used::all_pumped);
+            }
+            let (r2, u2) = cut(run, units, k);
+            lemma_cut_home(h, cfg, run, units, k, c, x);
+            crate::home_begun::lemma_begun(g, cfg, ls, r2, u2, k, c, x);
+            crate::home_begun::lemma_begun_paid(g, cfg, l, a, until, d);
+        },
+        Duty::Wake(t) => {
+            crate::home_streams::lemma_ours_at(h, cfg, run, units, ts, ls, k, c, x);
+            crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
+            crate::home_wake::lemma_wake_paid(g, cfg, l, a, until, t);
+        },
+        _ => {},
+    }
 }
 
 #[verifier::spinoff_prover]

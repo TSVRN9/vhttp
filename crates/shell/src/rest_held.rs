@@ -145,6 +145,10 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_queue_empty(h, cfg, run, units, k, c);
     lemma_done_at(q, run[k], c);
     crate::slept::lemma_view_slot(h, cfg, run, units, k, c);
+    assert(quictls::rested::pumped(q.h3s)) by {
+        reveal(fed);
+        reveal(idle);
+    }
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
     if may_go(g, cfg, l, a) {

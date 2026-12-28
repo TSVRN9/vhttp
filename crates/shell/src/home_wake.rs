@@ -697,7 +697,7 @@ proof fn lemma_view_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
-        crate::home_streams::fed(cfg, run[k].slots[c].q),
+        quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@),
         ack_by(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], t),
         t < u64::MAX,
     ensures
@@ -713,9 +713,7 @@ proof fn lemma_view_acks(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         + cfg.params@.max_ack_delay * 1000;
     let m = lemma_view_unacked(h, cfg, ls, run, units, k, c, PacketKind::OneRtt, i);
     lemma_ack_part(s, c, until, m);
-    assert(v.hs.local_tp@.max_ack_delay == cfg.params@.max_ack_delay) by {
-        reveal(crate::home_streams::fed);
-    }
+    assert(v.hs.local_tp@.max_ack_delay == cfg.params@.max_ack_delay);
 }
 
 /// Of a Handshake packet, by the time it came.
@@ -797,7 +795,7 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        crate::home_streams::fed(cfg, run[k].slots[c].q),
+        quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@),
     ensures
         woken(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
 {
@@ -824,9 +822,6 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         } else if hs_ack_by(g, cfg, l, a, t) {
             lemma_view_hs_acks(g, cfg, ls, r2, u2, k, c, x, until, t);
         } else if idle_at(g, cfg, l, a, true) == Some(t) {
-            assert(quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@)) by {
-                reveal(crate::home_streams::fed);
-            }
             crate::home_idle::lemma_view_idle(g, cfg, ls, r2, u2, k, c, x, until, t);
         } else {
             lemma_slot_probe(g, cfg, l, a, run[k], c, until, x, t);
