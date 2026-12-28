@@ -46,8 +46,18 @@ A separate `ConnApi` op called after `on_datagram` moves it to the step clauses 
   active ID not pending is in a packet in flight, in one whose report waits, or was acknowledged.
 - Not looked into: `ISSUE_CAP_LIFETIME`, where `owes_id` counts the IDs in packets not lost and quic counts the ones issued.
 
-## A ruling that would avoid the server change (not taken)
+## The coordinator's ruling, and every other place to draw
 
-Excuse the server while the last draw for the connection was repeated, whether or not the client was heard from since. RFC 9000 §5.1.1 asks for
-the supply with a SHOULD, and the case needs a repeat of 8 random bytes or their token. It widens `id_draw_repeated`, so it is the coordinator's.
-The two lift items above would still be needed.
+Neither: no `on_datagram` clause is loosened and `id_draw_repeated` is not widened; draw somewhere else. The draw has to happen in the turn of the
+datagram: the wait after it already owes the ID. Read off the public statements; no site was tried in code:
+
+| Where | What it hits |
+|---|---|
+| `ConnApi::poll_transmit` (and `poll_cid_updates`) | takes no random bytes; `frame_poll_transmit` says `issued_g`, `ever_spec` and `cid_updates` are unchanged, `frame_poll_cid_updates` that `local_cids` and `issued_g` are |
+| `accept`, `on_handshake_complete` | take random bytes, but are not called after each datagram |
+| every other `ConnApi` op | takes no random bytes |
+| `ConnApi::on_timeout` after the datagram | the op itself fits (it draws on any open, complete connection, and says nothing of packets accepted), but nothing calls it then. A call in h3s breaks `h3s_on_datagram_mid` (the pump runs from the datagram's step); one in quictls or the shell's unit breaks `theorem::delivered` (the slot's state is `receive_step`'s), part of `Units::on_datagram`'s `dispatch_ok` |
+| a retry deadline in `next_timeout` | `next_timeout` answers later than `now` when `v_timers_later(now)`, so the deadline changes that definition; and a wait that ends at once still owes the ID |
+
+So the row stays open. One narrower question is left for the coordinator: whether `delivered` may say "`receive_step`, then `timeout_step`". Each
+step's clauses would hold as they do now; the unit's relation would record one step more, and the master proofs that read it would follow.
