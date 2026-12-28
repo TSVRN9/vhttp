@@ -37,5 +37,5 @@ Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with
 
 ## Left
 
-mm-reset-through, mm-path-room, mm-persist-all, mm-path-window (patches in docs/areas/cl-close-acts-wip/), then cl-actok's rest (MM-203, MM-198 second half,
-mm-resent-acked). `assembly::unproved` still has `acts_left`.
+Handed on: mm-reset-through and mm-resent-acked (resent), mm-rec-paths (recpaths), mm-path-act and mm-path-room (pathact), mm-quits-settled and mm-path-window
+(quits), mm-persist-all (rec2). Saved patches are in docs/areas/cl-close-acts-wip/. `assembly::unproved` still has `acts_left`.
