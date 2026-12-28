@@ -73,6 +73,9 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     let c = o.h3s.conn;
     &&& took.len() == ps.len() && 0 <= i < ps.len() && ps[i] == p && !took[i]
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
+    &&& app_after(o.log, n.log, marked(ps, took))
+    // with only 1-RTT keys left the walk opens nothing else
+    &&& o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& forall|j: int| 0 <= j < i ==> lies_before(o, d, off, #[trigger] ps[j])
     &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
@@ -310,6 +313,46 @@ proof fn lemma_offs_order(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat
     }
 }
 
+/// With only 1-RTT keys left the walk opens 1-RTT packets alone, and so is the one it keeps the error of.
+#[verifier::spinoff_prover]
+proof fn lemma_app_kinds(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat)
+    requires
+        walked(o, d, now, offs, stop),
+        o.keys.len() == 3,
+    ensures
+        o.keys[0] is None && o.keys[1] is None ==> {
+            &&& forall|j: int| 0 <= j < opened_by(o, d, now).len() ==> (#[trigger] opened_by(o, d, now)[j]).kind is OneRtt
+            &&& error_by(o, d, now) matches Some((_, h)) ==> h.kind is OneRtt
+        },
+{
+    hide(opened_at);
+    hide(refused_at);
+    if o.keys[0] is None && o.keys[1] is None {
+        let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+        let ps = opened_by(o, d, now);
+        assert forall|j: int| 0 <= j < ps.len() implies (#[trigger] ps[j]).kind is OneRtt by {
+            assert(opened_at(d, offs[j], ks, o.kp, lg, ps[j])) by {
+                reveal(walked);
+                reveal(walk_placed);
+                reveal(placed);
+            }
+            assert(ks[space_idx(ps[j].kind)] is Some) by {
+                reveal(opened_at);
+            }
+        }
+        if let Some((c, h)) = error_by(o, d, now) {
+            assert(refused_at(d, stop, ks, o.kp, lg, c, h)) by {
+                reveal(walked);
+                reveal(walk_placed);
+                reveal(stops_at);
+            }
+            assert(ks[space_idx(h.kind)] is Some) by {
+                reveal(refused_at);
+            }
+        }
+    }
+}
+
 /// With only 1-RTT keys left nothing was opened in front of another packet: what opens is the last.
 #[verifier::spinoff_prover]
 proof fn lemma_app_first(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat, i: int, y: nat)
@@ -391,6 +434,7 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
         }
         lemma_app_first(o, d, now, offs, stop, i, off);
     }
+    lemma_app_kinds(o, d, now, offs, stop);
     reveal(turn_lost);
 }
 
@@ -435,6 +479,8 @@ proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
         lemma_in_front(o, d, now, offs, stop, i, stop);
     }
     lemma_marked_more(ps, took, h);
+    lemma_three(o);
+    lemma_app_kinds(o, d, now, offs, stop);
     lemma_error_bare(o, d, now, offs, stop);
     lemma_all_first(o, d, now);
     lemma_offs_order(o, d, now, offs, stop, i, d.len());
