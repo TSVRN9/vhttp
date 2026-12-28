@@ -956,6 +956,7 @@ proof fn lemma_drained_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: C
         run[i].hist.is_prefix_of(run[i + 1].hist),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
         state_told(run[i].hist, run[i].last_now, drained(since_to(run, units, i, c, t, n)), run[i].slots[c].q.h3s.conn),
+        quictls::api_spec::qs_view::stash_on_path(run[i].slots[c].q),
     ensures
         state_told(run[i + 1].hist, run[i + 1].last_now, drained(since_to(run, units, i + 1, c, t, n)), run[i + 1].slots[c].q.h3s.conn),
 {
