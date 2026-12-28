@@ -1,6 +1,9 @@
-# cl-h3holes-echo: row rt4-rejected-echo (WIP)
+# cl-h3holes-echo: row rt4-rejected-echo (WIP, row open on the branch)
 
-The source so far is docs/areas/cl-h3holes-echo.wip.patch (git apply it; not landed because not all verified).
+**Done**, all in `cl-h3holes-echo.wip.patch`, not landed: the server answers STOP_SENDING(H3_REQUEST_REJECTED) with H3_REQUEST_CANCELLED (quic `stop_code`), `frame_ok` and the
+critics to match, the RCA and the row. The changed quic modules were reported verified on seed 0.
 
-All source, critics, RCA and the row are in the patch. Verified on seed 0: quic/stop_code, quic/streams::hist only; the test passes.
-Left: verify the other changed quic modules (streams, streams::recv, h3s_whyrun, h3s_fed, h3s_cut_off, api_spec::conn_vocab::critic), quictls/qsg::reads, shell/{master::sent, reads, critic::{asked, clauses, refusals}, critic}; cheap gates; cargo test.
+**Left.** quictls and shell are not verified with it; no cargo test or gates on the final text.
+
+**Next.** `git apply docs/areas/cl-h3holes-echo.wip.patch`, then `scripts/quick.sh` on quictls/qsg::reads and shell/{master::sent, reads, critic}, cargo test, the gates.
+It and the unwritten patch both touch `quic::h3s_whyrun`'s area: apply and land this one first, then merge the other by hand if it does not apply.

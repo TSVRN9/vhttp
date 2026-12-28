@@ -128,7 +128,7 @@ index 30f7eb38d..8d85fb92f 100644
          reveal(crate::h3s_ans::ans_ok);
          reveal(crate::h3s_fed::uni_said);
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
-index d60f3177a..db4e95723 100644
+index d60f3177a..8d5681657 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
 @@ -277,10 +277,11 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
@@ -144,6 +144,14 @@ index d60f3177a..db4e95723 100644
          assert(outs_view(outs@) =~= seq![outs@[0]@]);
          assert forall|x: u64| #[trigger] (g.emitted@.to)(x) == em_add(e0, 3, outs@[0]@->StreamWrite_data)(x) by {
              lemma_em_out(e0, outs@[0]@, x);
+@@ -602,6 +603,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+             lemma_pump_kept_refl(c0);
+             lemma_talked_refl(v0.emitted, v0.heard);
+             lemma_path_refl(v0.pending);
++            self.lemma_why_view();
+             crate::h3s_fed::lemma_held_on(v0, self.es@);
+             self.lemma_once_facts();
+         }
 diff --git a/crates/quic/src/h3s_fed.rs b/crates/quic/src/h3s_fed.rs
 index 01d68056d..c4aa4aa33 100644
 --- a/crates/quic/src/h3s_fed.rs
@@ -167,7 +175,7 @@ index 01d68056d..c4aa4aa33 100644
                  }
                  lemma_reset_rec(s, 3);
 diff --git a/crates/quic/src/h3s_glue.rs b/crates/quic/src/h3s_glue.rs
-index ce2faff4e..f1f823cad 100644
+index ce2faff4e..6d7704426 100644
 --- a/crates/quic/src/h3s_glue.rs
 +++ b/crates/quic/src/h3s_glue.rs
 @@ -202,6 +202,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -188,19 +196,37 @@ index ce2faff4e..f1f823cad 100644
          &&& self.h3.wf()
          &&& self.pend.wf()
          &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
-@@ -270,8 +272,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -257,6 +259,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+         crate::api_spec::h3s_view::pend_live(self.conn.view(), self.pend.view())
+     }
+ 
++    /// Each stream we reset or stopped reading has its reason in what the view shows.
++    pub proof fn lemma_why_view(&self)
++        requires
++            self.wf(),
++        ensures
++            h3s_why(self.view().conn, crate::h3s_why::why_of(self.view())),
++    {
++        self.conn.lemma_wf();
++        crate::h3s_rej::lemma_rej_unsaid(self.h3.view(), self.emitted@.to, self.heard@, self.emitted@.rej);
++        crate::h3s_why::lemma_why_goaway(self.conn.view(), crate::h3s_why::grounds(self.h3.view(), self.refused@, self.emitted@.rej), crate::h3s_why::why_of(self.view()));
++    }
++
+     pub proof fn lemma_wf(&self)
+         requires
+             self.wf(),
+@@ -270,8 +284,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
          self.conn.lemma_wf();
          self.h3.lemma_wf();
          crate::h3s_ans::lemma_ans_tops(self.view(), self.es@);
-+        crate::h3s_rej::lemma_rej_unsaid(self.h3.view(), self.emitted@.to, self.heard@, self.emitted@.rej);
-+        crate::h3s_why::lemma_why_goaway(self.conn.view(), crate::h3s_why::grounds(self.h3.view(), self.refused@, self.emitted@.rej), crate::h3s_why::why_of(self.view()));
++        self.lemma_why_view();
          lemma_h3s_mem_parts();
          lemma_held_max(self.held);
 +        crate::h3s_tx::lemma_tx_em(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), self.emitted@, self.view().em(), Seq::empty(), None);
          crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
          crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
          crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
-@@ -320,6 +325,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -320,6 +336,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
          self.h3.lemma_wf();
          lemma_h3s_mem_parts();
          lemma_held_max(self.held);
@@ -208,7 +234,7 @@ index ce2faff4e..f1f823cad 100644
          crate::h3s_tx::lemma_tx_bytes(self.view(), self.es@);
          crate::h3s_rxall::lemma_rx_view(self.view(), self.es@);
          crate::h3s_ans::lemma_ans_heard(self.view(), self.es@);
-@@ -1292,12 +1298,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -1292,12 +1309,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
              pend,
              es: Ghost(h3s_es_next(c0, cv, None)),
              heard: Ghost(|j: u64| Seq::<u8>::empty()),
