@@ -1041,7 +1041,8 @@ pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
 pub proof fn lemma_unfold_v_packet_said(this: SpecConn, o: SpecConn, p: SpecOutPacket)
     ensures
         this.v_packet_said(o, p) == ({
-            packet_says(p, this.v_recv(p.kind), this.now, this.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+            &&& packet_says(p, this.v_recv(p.kind), this.now, this.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+            &&& crate::api_spec::acks::pings_owed(p.frames, crate::api_spec::acks::owes_probe(o.ld, p.kind))
         }),
 {
 }

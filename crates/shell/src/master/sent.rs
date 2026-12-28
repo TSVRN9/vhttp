@@ -531,6 +531,8 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# non-ack-eliciting packet, even if there are packet gaps that precede
     //# the received packet.
     &&& some || ends || acks_news(a, ps)
+    // and it elicits by a PING alone only as a probe, or two that answer each other so never rest (`pings_due`)
+    &&& pings_due(a, ps)
     // D: once it is ending, only its close, and at most one if the client closed, but for an error that came first (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose

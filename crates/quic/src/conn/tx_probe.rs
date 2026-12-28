@@ -4,6 +4,8 @@
 //! sent; quinn and ngtcp2 add a PING to a probe with no data), then the space's other frames.
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::acks::pings_owed;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::{frame_push, lemma_sized, m_frames, scratch, sized, start};
 
 verus! {
@@ -42,7 +44,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         final(bud).asked() <= old(bud).asked() + scratch(1) + frame_push(),
         final(bud).n() == old(bud).n(),
         left == l,
-        tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, left as nat, room),
+        tx_led(frames_view(final(fs)@), k, old(fs)@.len() as int, left as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
         final(fs)@.len() == old(fs)@.len() + 1,
         frame_pieces(frames_view(final(fs)@)) == Multiset::<PieceKey>::empty(),
@@ -63,7 +65,7 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         wire::varint::lemma_serialize_bytes::<true>(crate::codes::FRAME_PING);
         assert(spec_frame_bytes(SpecFrame::Ping).len() == 1);
     }
-    let placed = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room), Tracked(bud));
+    let placed = place_led(Frame::Ping, &mut left, fs, Ghost(k), Ghost(old(fs)@.len() as int), Ghost(room), Tracked(bud));
     proof {
         assert(placed);
         lemma_ack_ok_extends(sf0, frames_view(fs@), r, k, room);
@@ -74,6 +76,25 @@ fn place_ping(fs: &mut Vec<Frame>, l: usize, k: PacketKind, Ghost(r): Ghost<Recv
         assert forall|i: int| 0 <= i < sf0.len() implies frames_view(fs@)[i] == #[trigger] sf0[i] by {}
     }
     left
+}
+
+/// What follows a packet's leading frames is no PING.
+proof fn lemma_pings_extend(a: Seq<SpecFrame>, b: Seq<SpecFrame>, k: PacketKind, room: nat, owed: bool)
+    requires
+        extends(a, b),
+        tx_frames(b, k, a.len() as int, 0, room),
+        pings_owed(a, owed),
+    ensures
+        pings_owed(b, owed),
+{
+    reveal(pings_owed);
+    if !owed {
+        assert forall|j: int| 0 <= j < b.len() implies !((#[trigger] b[j]) is Ping) by {
+            if j < a.len() {
+                assert(b[j] == a[j]);
+            }
+        }
+    }
 }
 
 impl Connection {
@@ -87,6 +108,11 @@ impl Connection {
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
+    }
+
+    /// `self` owes no probe that `o` does not.
+    pub open(super) spec fn probes_from(&self, o: Connection) -> bool {
+        forall|k: PacketKind| #[trigger] self.probe_owed_spec(k) ==> o.probe_owed_spec(k)
     }
 
     /// Space `k` owes a probe on the budgeted chain (`rs`'s `probes_owed`, D7).
@@ -311,13 +337,13 @@ impl Connection {
     fn ping_start(&self, k: PacketKind, room: usize, probe: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize, usize))
         requires
             self.wf(),
-            probe ==> room >= 1,
+            probe ==> room >= 1 && self.probe_owed_spec(k),
         ensures
             final(bud).asked() <= old(bud).asked() + start(),
             final(bud).n() == old(bud).n(),
             r.2 <= 1,
             r.2 <= r.0@.len(),
-            tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
+            tx_led(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
@@ -331,11 +357,13 @@ impl Connection {
             hd_ok(frames_view(r.0@), false),
             crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
+            pings_owed(frames_view(r.0@), self.probe_owed_spec(k)),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
             // ruling POLLC-R1: the ACK and the PING take at most `FULL_ACK_LEN + 1` bytes.
             r.1 + FULL_ACK_LEN + 1 >= room,
     {
+        proof { reveal(pings_owed); }
         if !probe {
             let (fs, left) = self.start_frames(k, room, now, Tracked(bud));
             proof {
@@ -378,10 +406,11 @@ impl Connection {
             final(self).now == old(self).now,
             r.1 <= 1,
             r.1 <= r.0@.len(),
-            tx_frames(frames_view(r.0@), k, r.1 as int, 0, room as nat),
+            tx_led(frames_view(r.0@), k, r.1 as int, 0, room as nat),
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             hd_ok(frames_view(r.0@), old(self).complete),
+            pings_owed(frames_view(r.0@), old(self).probe_owed_spec(k)),
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             frames_timed(frames_view(r.0@), old(self).recv(k).heard(), now, old(self).local_tp@.ack_delay_exponent),
             frames_written(old(self).streams, frames_view(r.0@)),
@@ -449,6 +478,7 @@ impl Connection {
                 lemma_tracks_from_empty(sf1, frames_view(fs@), pend_of(self.pend@, k));
                 lemma_ack_ok_extends(sf1, frames_view(fs@), old(self).recv(k), k, room as nat);
                 lemma_no_more_acks(sf1, frames_view(fs@), k, room as nat);
+                lemma_pings_extend(sf1, frames_view(fs@), k, room as nat, old(self).probe_owed_spec(k));
                 crate::api_spec::acks::lemma_timed_extends(sf1, frames_view(fs@), old(self).recv(k).heard(), now, old(self).local_tp@.ack_delay_exponent);
                 lemma_in_tail_lower(self.polled@, frames_view(fs@), sf1.len() as int, n as int);
                 if fs@.len() == sf1.len() {

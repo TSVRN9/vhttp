@@ -84,10 +84,24 @@ pub open spec fn fresh_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Sp
     fresh_ok(h, cfg, l, at, p)
 }
 
-/// The frames hold no path data.
+/// The frames hold no path data and are no PING.
 pub open spec fn pathless(ps: Seq<SpecOutPacket>) -> bool {
     forall|i: int, j: int| #![trigger ps[i].frames[j]]
-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !(ps[i].frames[j] is PathChallenge) && !(ps[i].frames[j] is PathResponse)
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !(ps[i].frames[j] is PathChallenge) && !(ps[i].frames[j] is PathResponse) && !(ps[i].frames[j]
+            is Ping)
+}
+
+/// So no probe need be due.
+pub proof fn lemma_pathless_due(a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        pathless(ps),
+    ensures
+        pings_due(a, ps),
+{
+    assert forall|j: int| 0 <= j < ps.len() && only_pings((#[trigger] ps[j]).frames) implies probe_due(a, ps[j].kind) by {
+        let i = choose|i: int| 0 <= i < ps[j].frames.len() && ack_eliciting(quic::frame::spec_frame_type(#[trigger] ps[j].frames[i]));
+        assert(ps[j].frames[i] is Ping);
+    }
 }
 
 /// The path to the client has room for a whole datagram.
@@ -155,6 +169,8 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
+    hide(pings_due);
+    lemma_pathless_due(a, ps);
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);

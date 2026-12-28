@@ -16,6 +16,10 @@ use quic::datagram::{SpecOutPacket, SpecPlain};
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::payload::ack_eliciting;
+#[cfg(verus_keep_ghost)]
+use quic::frame::spec_frame_type;
 
 verus! {
 
@@ -374,18 +378,150 @@ pub proof fn lemma_ack_short_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     lemma_ack_overslept_rejects(h, cfg, l, a, until, i);
 }
 
-/// What the statement says today of a server that puts ACK and PING in every reply: PING may go in any packet at any time, and a datagram with
-/// one elicits, so nothing opened has to ask for it. A peer that does the same then never lets the connection rest (RFC 9000 §13.2.1).
-pub proof fn lemma_ping_loop_accepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, p: SpecOutPacket, x: quic::ack::SpecAck)
+/// No probe of `k` is due when no probe timeout expired since act `n` sent an ack-eliciting packet of `k`, or since the beginning (`n < 0`).
+pub proof fn lemma_no_probe_due(a: Seq<Act>, k: PacketKind, n: int)
+    requires
+        n < a.len(),
+        n >= 0 ==> (a[n] matches Act::Sent { ps, .. } && probed_in(ps, k)),
+        forall|i: int| 0 <= i < a.len() && i > n ==> !((#[trigger] a[i]) is Pto),
+    ensures
+        !probe_due(a, k),
+    decreases a.len(),
+{
+    if a.len() > 0 && n < a.len() - 1 {
+        let b = a.drop_last();
+        assert(!(a[a.len() - 1] is Pto));
+        assert forall|i: int| 0 <= i < b.len() && i > n implies !((#[trigger] b[i]) is Pto) by {
+            assert(b[i] == a[i]);
+        }
+        lemma_no_probe_due(b, k, n);
+    }
+}
+
+/// Fixed (`lemma_ping_loop_rejects`, RFC 9000 §13.2.1): a server that puts a PING beside each ACK. Its last such packet of the space was act `n`,
+/// and no probe timeout expired since; whatever it opened since, ack-eliciting or not, the next one is refused. So of two peers that both do it
+/// one stops, and the connection rests.
+pub proof fn lemma_ping_loop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, x: quic::ack::SpecAck, n: int)
+    requires
+        0 <= j < ps.len(),
+        ps[j].frames == seq![SpecFrame::Ack(x), SpecFrame::Ping],
+        n < a.len(),
+        n >= 0 ==> (a[n] matches Act::Sent { ps: qs, .. } && probed_in(qs, ps[j].kind)),
+        forall|i: int| 0 <= i < a.len() && i > n ==> !((#[trigger] a[i]) is Pto),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+        !pings_kept(a.push(Act::Sent { at, ps, gens })),
+{
+    let fs = ps[j].frames;
+    lemma_no_probe_due(a, ps[j].kind, n);
+    assert(eliciting(fs)) by {
+        assert(fs[1] is Ping);
+    }
+    assert(only_pings(fs));
+    assert(!pings_due(a, ps));
+    let b = a.push(Act::Sent { at, ps, gens });
+    assert(!pings_kept(b)) by {
+        reveal(pings_kept);
+        assert(b[a.len() as int] == Act::Sent { at, ps, gens });
+        assert(b.take(a.len() as int) =~= a);
+    }
+}
+
+/// The bounds of that, on the same packet: it may go once a probe timeout expired, with packets opened since or none (`b`), and without
+/// one beside a frame that elicits by itself; once it went, the next is refused.
+pub proof fn lemma_ping_bounds_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, p: SpecOutPacket, q: SpecOutPacket, x: quic::ack::SpecAck,
+    m: u64, at: int, gens: Seq<nat>)
+    requires
+        p.frames == seq![SpecFrame::Ack(x), SpecFrame::Ping],
+        q.frames == seq![SpecFrame::Ack(x), SpecFrame::Ping, SpecFrame::MaxData(m)],
+        forall|i: int| 0 <= i < b.len() ==> (#[trigger] b[i]) is Opened,
+    ensures
+        ({
+            let c = a.push(Act::Pto { k }) + b;
+            let d = c.push(Act::Sent { at, ps: seq![p], gens });
+            &&& pings_due(c, seq![p])
+            &&& pings_due(a, seq![q])
+            &&& !pings_due(d, seq![p])
+            &&& !sent_allowed(h, cfg, l, d, at, seq![p], gens)
+        }),
+    decreases b.len(),
+{
+    let c = a.push(Act::Pto { k }) + b;
+    let d = c.push(Act::Sent { at, ps: seq![p], gens });
+    if b.len() == 0 {
+        assert(c =~= a.push(Act::Pto { k }));
+    } else {
+        let b2 = b.drop_last();
+        assert forall|i: int| 0 <= i < b2.len() implies (#[trigger] b2[i]) is Opened by {
+            assert(b2[i] == b[i]);
+        }
+        lemma_ping_bounds_rejects(h, cfg, l, a, b2, k, p, q, x, m, at, gens);
+        let c2 = a.push(Act::Pto { k }) + b2;
+        assert(c.drop_last() =~= c2);
+        assert(c.last() == b[b.len() - 1]);
+        lemma_one_ping(p, x);
+        assert(only_pings(seq![p][0].frames));
+        assert(probe_due(c2, p.kind));
+    }
+    assert(!only_pings(q.frames)) by {
+        assert(q.frames[2] == SpecFrame::MaxData(m));
+        assert(ack_eliciting(spec_frame_type(q.frames[2])));
+    }
+    lemma_one_ping(p, x);
+    assert(d.drop_last() =~= c);
+    assert(probed_in(seq![p], p.kind)) by {
+        assert(seq![p][0].frames[1] is Ping);
+    }
+    assert(!probe_due(d, p.kind));
+    assert(only_pings(seq![p][0].frames));
+}
+
+proof fn lemma_one_ping(p: SpecOutPacket, x: quic::ack::SpecAck)
     requires
         p.frames == seq![SpecFrame::Ack(x), SpecFrame::Ping],
     ensures
-        frame_ok(h, cfg, l, a, s, p.kind, pn, to, p.frames[1]),
-        !elicits_none(seq![p]),
-        can_probe(seq![p]),
+        only_pings(p.frames),
 {
     assert(p.frames[1] is Ping);
-    assert(eliciting(seq![p][0].frames));
+    assert(ack_eliciting(spec_frame_type(p.frames[1])));
+}
+
+/// An accepted life is within the clause.
+pub proof fn lemma_life_pings(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        life_ok(h, cfg, l),
+    ensures
+        pings_kept(l.acts),
+{
+    hide(act_ok);
+    reveal(pings_kept);
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> pings_due(l.acts.take(n), ps)) by {
+        lemma_act_pings(h, cfg, l, l.acts.take(n), l.acts[n]);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_act_pings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+    requires
+        act_ok(h, cfg, l, a, x),
+    ensures
+        x matches Act::Sent { ps, .. } ==> pings_due(a, ps),
+{
+    hide(pings_due);
+    if let Act::Sent { at, ps, gens } = x {
+        assert(sent_allowed(h, cfg, l, a, at, ps, gens));
+        lemma_allowed_pings(h, cfg, l, a, at, ps, gens);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_allowed_pings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        sent_allowed(h, cfg, l, a, at, ps, gens),
+    ensures
+        pings_due(a, ps),
+{
+    hide(pings_due);
 }
 
 } // verus!

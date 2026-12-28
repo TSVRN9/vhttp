@@ -36,7 +36,13 @@ use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::sents;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::acks::owes_probe;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::unfired;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sent::sent_more;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pinged::probes_paid;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
@@ -492,6 +498,43 @@ pub proof fn lemma_rec_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServ
             quic::api_spec::ld_run::lemma_grew_trans(old.h3s.conn.ld, m.ld, c.ld);
         }
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# In
+//# that case, an endpoint MUST NOT send an ack-eliciting frame in all
+//# packets that would otherwise be non-ack-eliciting, to avoid an
+//# infinite feedback loop of acknowledgments.
+/// One `transmit`: each PING of the datagram it returns is a probe owed when it began, by a connection open then, and what a connection still
+/// open owes after it, it owed before, and no probe of a space of which the datagram has an ack-eliciting packet that does more than validate a path.
+pub proof fn lemma_ping_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+        old.h3s.conn.v_phase_spec() is Open ==> rec_at(old.h3s.conn, now),
+    ensures
+        ({
+            let (a, b, ps) = (old.h3s.conn, new.h3s.conn, last_dgram(new).packets);
+            &&& p is Some ==> forall|i: int, j: int|
+                0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && #[trigger] ps[i].frames[j] is Ping ==> a.v_phase_spec() is Open && owes_probe(a.ld, ps[i].kind)
+            &&& b.v_phase_spec() is Open ==> {
+                &&& a.v_phase_spec() is Open && b.ld.grew(a.ld) && unfired(b.ld, a.ld.steps.len() as int)
+                &&& forall|k: PacketKind| #[trigger] owes_probe(b.ld, k) ==> owes_probe(a.ld, k)
+                &&& p is Some ==> probes_paid(b.ld, ps)
+            }
+        }),
+{
+    hide(conn_step_poll_transmit);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    let (a, b) = (m.h3s.conn, new.h3s.conn);
+    assert(a.v_phase_spec() is Open ==> a == old.h3s.conn);
+    lemma_polled_last(a, b, now, dg);
+    quic::api_spec::pinged::lemma_poll_pings(a, b, now, dg);
 }
 
 /// A call that sends nothing leaves the history's steps, and sends none.

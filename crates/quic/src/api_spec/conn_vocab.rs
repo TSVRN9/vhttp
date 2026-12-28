@@ -879,9 +879,11 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
-    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`), and that it has a PING only for
+    /// a probe that `o` owes.
     pub closed spec fn v_packet_said(&self, o: SpecConn, p: SpecOutPacket) -> bool {
-        packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+        &&& packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+        &&& crate::api_spec::acks::pings_owed(p.frames, crate::api_spec::acks::owes_probe(o.ld, p.kind))
     }
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200

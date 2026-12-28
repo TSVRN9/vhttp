@@ -252,7 +252,7 @@ proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     }
 }
 
-proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_put_all_sent(b: Seq<Act>, xs: Seq<Act>)
     requires
         forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
     ensures
@@ -368,7 +368,7 @@ proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// The acts of a transmit unit.
-proof fn lemma_transmit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
+pub proof fn lemma_transmit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -395,6 +395,39 @@ proof fn lemma_transmit_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
     lemma_sent_slot(run[i], units[i], run[i + 1], w);
     lemma_sent_world(run[i], units[i], run[i + 1], w, j);
+}
+
+/// ... of the life it sends for: the datagrams that the history has from it.
+pub proof fn lemma_sent_added(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] is Transmit,
+    ensures
+        ({
+            let (old, new, c) = (run[i], run[i + 1], units[i]->Transmit_slot);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            w2.ls[w.who[c]].acts == w.ls[w.who[c]].acts + sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old,
+                c, units[i]->Transmit_now, new))
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let c = u->Transmit_slot;
+    let v = acts_next(old, u, new, w);
+    assert(acts_as(w2, v)) by {
+        reveal(led_next);
+    }
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new) && world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_sent_slot(old, u, new, w);
+    assert(v == sent_next(old, new, w, c, u->Transmit_now)) by {
+        reveal(moved_next);
+        reveal(acts_next);
+    }
 }
 
 /// A transmit unit, of the worlds.
@@ -1306,6 +1339,7 @@ pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies gone_took(h, cfg, ms[j]) by {
         lemma_took_end(h, cfg, run, units, ls, j, x);
     }
+    crate::pinged::lemma_pings_end(h, cfg, run, units, ls);
 }
 
 } // verus!

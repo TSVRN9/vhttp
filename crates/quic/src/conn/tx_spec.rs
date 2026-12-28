@@ -755,6 +755,13 @@ pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
 /// The frames so far: sendable in space `k`, ack-eliciting from `base` on, and with `left` bytes
 /// still within `room`.
 pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
+    &&& tx_led(sf, k, base, left, room)
+    // Nor a PING among those: a probe's goes in before them (`place_ping`), and nothing else sends one.
+    &&& forall|i: int| base <= i < sf.len() ==> !(#[trigger] sf[i] is Ping)
+}
+
+/// The same of a packet that a probe's PING may lead.
+pub(super) open spec fn tx_led(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
     &&& tx_sized(sf, k, base, left, room)
     &&& data_frames(sf)
 }
@@ -913,6 +920,7 @@ pub(super) proof fn lemma_room(p: SpecOutPacket, room: nat, hdr: nat)
 pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKind, base: int, left: nat, room: nat, left2: nat)
     requires
         tx_frames(sf, k, base, left, room),
+        !(f is Ping),
         frame_wf(f),
         frame_permitted(spec_frame_type(f), k),
         ack_eliciting(spec_frame_type(f)),
@@ -922,6 +930,23 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         left2 + spec_frame_bytes(f).len() <= left,
     ensures
         tx_frames(sf.push(f), k, base, left2, room),
+        extends(sf, sf.push(f)),
+{
+    lemma_led_push(sf, f, k, base, left, room, left2);
+}
+
+pub(super) proof fn lemma_led_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKind, base: int, left: nat, room: nat, left2: nat)
+    requires
+        tx_led(sf, k, base, left, room),
+        frame_wf(f),
+        frame_permitted(spec_frame_type(f), k),
+        ack_eliciting(spec_frame_type(f)),
+        !(f is PathChallenge) && !(f is PathResponse),
+        k is OneRtt ==> !(f is Crypto),
+        sf.len() < crate::sent::MAX_REC_FRAMES,
+        left2 + spec_frame_bytes(f).len() <= left,
+    ensures
+        tx_led(sf.push(f), k, base, left2, room),
         extends(sf, sf.push(f)),
 {
     lemma_frames_bytes_push(sf, f);
@@ -1113,6 +1138,14 @@ pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>
             lemma_polled_eliciting(s0, v1[i]);
         }
     }
+    assert forall|i: int| base <= i < v1.len() implies !(#[trigger] v1[i] is Ping) by {
+        if i < n {
+            assert(v1[i] == v0[i]);
+        } else {
+            assert(v1[i] == vn[i - n]);
+            assert(polled_rule(s0, new[i - n]@));
+        }
+    }
     assert forall|i: int| 0 <= i < v0.len() implies #[trigger] v1[i] == v0[i] by {}
 }
 
@@ -1243,7 +1276,7 @@ pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r
     requires
         ack_ok(a, r),
         extends(a, b),
-        tx_frames(b, k, a.len() as int, 0, room),
+        tx_led(b, k, a.len() as int, 0, room),
     ensures
         ack_ok(b, r),
 {
@@ -1508,7 +1541,7 @@ pub(super) fn push_crypto(
     }
 }
 
-/// Appends `f` if its encoding fits.
+/// Appends `f`, which is no PING, if its encoding fits.
 pub(super) fn try_place(
     f: Frame,
     left: &mut usize,
@@ -1520,6 +1553,7 @@ pub(super) fn try_place(
 ) -> (placed: bool)
     requires
         tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
+        !(f@ is Ping),
         frame_wf(f@),
         frame_permitted(spec_frame_type(f@), k),
         ack_eliciting(spec_frame_type(f@)),
@@ -1530,6 +1564,48 @@ pub(super) fn try_place(
         final(bud).asked() <= old(bud).asked() + scratch(spec_frame_bytes(f@).len()) + frame_push(),
         final(bud).n() == old(bud).n(),
         tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+        !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
+        placed ==> final(fs)@.len() == old(fs)@.len() + 1 && final(fs)@.last()@ == f@,
+        placed ==> *final(left) + spec_frame_bytes(f@).len() == *old(left),
+        // QC6CUT5-R1: a frame within the cap and the room is placed.
+        old(fs)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(left) ==> placed,
+{
+    let placed = place_led(f, left, fs, Ghost(k), Ghost(base), Ghost(room), Tracked(bud));
+    proof {
+        let (v0, v1) = (frames_view(old(fs)@), frames_view(fs@));
+        assert forall|i: int| base <= i < v1.len() implies !(#[trigger] v1[i] is Ping) by {
+            if i < v0.len() {
+                assert(v1[i] == v0[i]);
+            }
+        }
+    }
+    placed
+}
+
+/// Appends `f` if its encoding fits.
+pub(super) fn place_led(
+    f: Frame,
+    left: &mut usize,
+    fs: &mut Vec<Frame>,
+    Ghost(k): Ghost<PacketKind>,
+    Ghost(base): Ghost<int>,
+    Ghost(room): Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (placed: bool)
+    requires
+        tx_led(frames_view(old(fs)@), k, base, *old(left) as nat, room),
+        frame_wf(f@),
+        frame_permitted(spec_frame_type(f@), k),
+        ack_eliciting(spec_frame_type(f@)),
+        !(f@ is PathChallenge) && !(f@ is PathResponse),
+        piece_of(f@) is None,
+        k is OneRtt ==> !(f@ is Crypto),
+    ensures
+        final(bud).asked() <= old(bud).asked() + scratch(spec_frame_bytes(f@).len()) + frame_push(),
+        final(bud).n() == old(bud).n(),
+        tx_led(frames_view(final(fs)@), k, base, *final(left) as nat, room),
         extends(frames_view(old(fs)@), frames_view(final(fs)@)),
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
         !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
@@ -1554,7 +1630,7 @@ pub(super) fn try_place(
     *left = *left - n;
     proof {
         assert(frames_view(fs@) =~= sf.push(g));
-        lemma_tx_push(sf, g, k, base, left0, room, *left as nat);
+        lemma_led_push(sf, g, k, base, left0, room, *left as nat);
         lemma_pieces_push_none(sf, g);
     }
     true
@@ -1672,7 +1748,7 @@ pub(super) proof fn lemma_path_frame_len(f: SpecFrame)
 }
 
 /// `spec_frame_bytes` of a CRYPTO frame.
-pub(super) proof fn lemma_crypto_len(off: u64, d: Seq<u8>)
+pub(crate) proof fn lemma_crypto_len(off: u64, d: Seq<u8>)
     requires
         off + d.len() <= VARINT_MAX,
     ensures
