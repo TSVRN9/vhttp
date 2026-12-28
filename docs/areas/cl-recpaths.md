@@ -86,3 +86,15 @@ the current path, provided two things that are not checked: the server's 3·PTO 
    (`p < MAX_PATHS`), which `paths_home::paths_told` now asks.
 5. Every proof that no life has `Dropped`: `act_ok`, `amps`, `home*`, `kept_paths`, `room_told`, `placed`, `opened_from`, `heard_out`,
    `packets_left`, `woven`.
+
+### After the coordinator's design (keep the slot, reuse its `PathId`), 2026-12-28
+
+- **Done**: the server's give-up time (point 1 of the two unchecked). docs/rca/2026-12-28-challenge-given-up-early.md.
+- **Point 2 fails**: `expire_paths` runs only from `on_timeout`. A datagram taken at or after a challenge's time, before the timer, finds it
+  still out; `master::came_from` then holds (the path is not `path_failed`, `current_path` stays on it) while the timer later abandons it
+  and falls back. If that repeats, a ninth challenge ends on a path `current_path` still names, which `drop_ok` forbids: a run left. A fix
+  to try: expire paths before a datagram's packets are taken. Not built, no test yet.
+- **Forgetting in recovery needs a ledger change**: `master::flies` leaves out packets from before the drop, but `master::settled` still has
+  them acknowledged or lost, so their records must stay; recovery's `bytes_in_flight` is by invariant the sum of the records' sizes
+  (`api/recovery.rs`, P-acct). So forgetting must set those records' sizes to 0 and start a new epoch (no `LdAct` does that), and
+  `shell::recs::tied` (a record has its packet's size) must except them.
