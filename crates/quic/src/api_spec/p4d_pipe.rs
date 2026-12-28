@@ -812,6 +812,17 @@ pub(super) proof fn lemma_unprotect_kp_bounds(
     }
 }
 
+/// A datagram's walk counts no more failures than the bytes it walked. Generic in the keys and the packet numbers: its own query.
+pub proof fn lemma_walk_failed_bound(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64)
+    requires
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        rfc_open_datagram_kp(d, keys, None, 0, largest, nn, now, pto).2 <= rfc_open_datagram_kp(d, keys, None, 0, largest, nn, now, pto).0.end,
+        rfc_open_datagram_kp(d, keys, None, 0, largest, nn, now, pto).0.end <= d.len(),
+{
+    lemma_open_from_kp_bounds(d, 0, keys, None, 0, largest, nn, now, pto);
+}
+
 /// The packets `open_from_kp` opens from `off` on carry at most the bytes it walked, as CRYPTO data and as load.
 pub(crate) proof fn lemma_open_from_kp_bounds(
     d: Seq<u8>,

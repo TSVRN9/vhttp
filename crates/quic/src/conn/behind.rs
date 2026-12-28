@@ -32,11 +32,43 @@ use crate::passes::{lemma_pass_cost, m_passes};
 #[cfg(verus_keep_ghost)]
 use crate::protect::{error_view, plains_view};
 use crate::protect_kp::{open_next_b, past_limit, RxArgs};
+#[cfg(verus_keep_ghost)]
+use crate::protect::c_open_byte;
 use byteq::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use wire::varint::VARINT_MAX;
 
 verus! {
+
+/// `open_next_b` on a packet with no key phase, and what a pass reads of it: the opening's own query, apart from the connection.
+#[verifier::spinoff_prover]
+fn open_one_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u64, Tracked(bud): Tracked<&mut Budget>)
+    -> (r: (Vec<PlainPacket>, Option<(u64, PlainPacket)>, usize))
+    requires
+        off < w.d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
+        packet_at(w.d@, off as nat),
+        *old(kp) is None,
+        !rx_over(None, *old(f) as nat),
+        old(bud).n() >= crate::protect::x_open_work((w.d@.len() - off) as nat),
+    ensures
+        off < r.2 <= w.d@.len(),
+        r.2 < w.d@.len() ==> packet_at(w.d@, r.2 as nat) && *final(kp) is None,
+        has_short(plains_view(r.0@)) ==> r.2 == w.d@.len(),
+        plains_load(plains_view(r.0@)) <= r.2 - off,
+        plains_crypto(plains_view(r.0@)) <= r.2 - off,
+        forall|i: int| 0 <= i < r.0@.len() ==> plain_wf(#[trigger] r.0@[i]@),
+        r.1 matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.0@.len() > 0 || r.1 is Some ==> r.2 - off >= 21,
+        sized() ==> final(bud).asked() <= old(bud).asked() + 240 * (r.2 - off) + if r.0@.len() > 0 { 112nat } else { 0nat },
+        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 1,
+{
+    let ghost f0 = *f as nat;
+    let r = open_next_b(w, off, kp, f, Tracked(bud));
+    proof {
+        lemma_open_next(w.cx(), off as nat, None, f0);
+    }
+    r
+}
 
 impl Connection {
     /// Path `q` was, or is, one of the connection's: its trace is kept.
@@ -94,11 +126,6 @@ impl Connection {
             sized() ==> final(bud).asked() + final(self).open_ask() + m_passes((w.d@.len() - end) as nat) <= old(bud).asked() + old(self).open_ask() + m_passes((w.d@.len() - off) as nat),
             old(bud).n() - final(bud).n() + x_passes((w.d@.len() - end) as nat) <= x_passes((w.d@.len() - off) as nat),
     {
-        hide(packet_at);
-        hide(Connection::mid);
-        hide(Connection::wf);
-        hide(rx_over);
-        hide(open_next_kp);
         let ghost n = (w.d@.len() - off) as nat;
         let ghost before = *self;
         proof {
@@ -106,11 +133,9 @@ impl Connection {
             lemma_pass_cost(n, n, 0);
             Connection::lemma_crypto_kept_refl(*self);
         }
-        let ghost f0 = *f as nat;
-        let (packets, error, end) = open_next_b(w, off, kp, f, Tracked(bud));
+        let (packets, error, end) = open_one_b(w, off, kp, f, Tracked(bud));
         let ghost ps = plains_view(packets@);
         proof {
-            lemma_open_next(w.cx(), off as nat, None, f0);
             lemma_pass_cost(n, (end - off) as nat, plains_load(ps));
         }
         if packets.len() > 0 || error.is_some() {
