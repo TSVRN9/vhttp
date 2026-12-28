@@ -324,6 +324,17 @@ pub proof fn lemma_off_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 {
 }
 
+/// What is sent on a path that the server must have left.
+pub proof fn lemma_lost_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        must_leave(h, cfg, l, a, ev_peer(h[at])),
+        !stays_to_close(h, cfg, l, a, ev_peer(h[at]), ps),
+        0 <= k < ps.len() && !probing(ps[k].frames),
+    ensures
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
+{
+}
+
 /// A datagram goes past the congestion window, with no probe due (RFC 9002 §7).
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
