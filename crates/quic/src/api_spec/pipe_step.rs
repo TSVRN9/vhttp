@@ -288,4 +288,37 @@ pub open spec fn accept_datagram_step(
     }
 }
 
+/// What opens a connection (catalog C10): `accept_datagram` makes one only for a datagram of 1200 bytes or more whose
+/// first packet opens as an Initial for the connection ID, of 8 to 20 bytes, of its long header.
+pub proof fn lemma_accept_opened(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>,
+    c: SpecConn,
+)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+        keys.len() == 3 && keys[2] is None,
+    ensures
+        ({
+            let rx = rfc_open_datagram(d, keys, seq![None, None, None]);  // rfc-quantity: seq!: the largest packet number received in each space, none before the first datagram (RFC 9000 §17.1)
+            let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+            &&& d.len() as usize >= MIN_INITIAL_DATAGRAM
+            &&& rx.packets.len() > 0 || rx.error is Some
+            &&& p.kind is Initial && 8 <= p.dcid.len() <= MAX_CID_LEN
+            &&& rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && p.dcid == dcid
+        }),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_long_header);
+    hide(conn_step_on_datagram);
+    hide(crate::conn::conn_accept_cids);
+    assert(rx_keys(keys, false) =~= keys);
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c);
+}
+
 } // verus!

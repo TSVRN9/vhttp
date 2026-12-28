@@ -29,6 +29,9 @@ pub mod crowd;
 pub mod dropped;
 pub mod ended;
 pub mod fair;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gated;
 pub mod flushed;
 pub mod handler;
 pub mod fed;
