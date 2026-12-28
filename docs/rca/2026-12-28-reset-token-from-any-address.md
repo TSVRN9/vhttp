@@ -24,6 +24,10 @@ Found by two audits reading the code; reproduced by a test.
   longer ignored. It does not reach the four cases above.
 - **Tests of what is not fixed** (`crates/shell/tests/respond_g.rs`, `#[ignore]`, both fail when run): `a_reset_token_counts_only_where_its_id_was_sent` (the first ID's token, from the second path,
   drains the connection) and `two_clients_with_one_token_are_each_reset_at_their_own_address` (the first client's reset is answered: the table gives the token to the other).
-- **For the fix** (read off the code, not proved): the addresses need no record of the shell's own. A datagram of the connection's `out_log` names its path, and `theorem::path_of` never changes or
-  drops a path's address, so a mark per peer ID of the paths it went out on (`cid::PeerEntry`'s last field, a `bool` now) says the addresses; `on_reset_candidate` then needs the datagram's path,
-  from `pipeline::receive` and from the shell's token route.
+- **For the fix**. Done: each peer ID is marked with the path slots it was sent on (`cid::PeerEntry`, `cid::sent_on`), and the mark is tied to the send log path by path (`parts::wf_went`,
+  `rfc_resets::used_sent`, `cid_went::log_marked`). Nothing reads the slots yet: a token is still matched at any path. Left, in this order:
+  - the shell's link from a datagram of `out_log` to an address: `sents(acts)` ties only the packets, and `amps::sent_held` says only that the address is some path's. It needs to be said of the
+    datagram's own path (`amps::lemma_polled_on` has that path), and kept by every step that leaves `out_log` as it was;
+  - `PeerCids::matches_reset` and `on_reset_candidate` by the datagram's path (`pipeline::receive_b` and the shell's token route have it), and the clauses that say a matching token drains
+    (`quictls::resets`, `shell::reset_out`, `own_reset`) said of that path;
+  - then `reset_ok` and `held_to` at `ev_peer`. A slot is one address only while no path is evicted (`api_spec::evict`): the eviction must clear the slot's bit (row sc-cf-path-evict).
