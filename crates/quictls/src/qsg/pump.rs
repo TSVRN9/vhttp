@@ -926,6 +926,7 @@ proof fn lemma_pump_refed_steps(v0: SpecQuicServer, vf: SpecQuicServer, va: Spec
         v0.h3s.conn.v_phase_spec() is Open,
         refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), s2b),
         qs_aead_close(vf, va, now),
+        v0.h3s.conn.v_pto_spec() >= quic::api::recovery::K_GRANULARITY_US,
     ensures
         pump_refeed(v0, va, now, r),
         pump_refeed_post(was, v0, now, r, s2b, vf, va),
@@ -988,6 +989,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
         exists|w: SpecQuicServer| #[trigger]
             refeed_post(SpecQuicServer { stash: None, ..v0 }, vf, d, p, now, r, d.len(), w),
         qs_aead_close(vf, va, now),
+        v0.h3s.conn.v_pto_spec() >= quic::api::recovery::K_GRANULARITY_US,
         h3_load_ok(va.h3s.h3),
         conn_inv(va.h3s.conn),
         v_loads_ok(vf.h3s.conn),
@@ -1423,6 +1425,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_receive_mono(d@.len(), 65_535);
             lemma_refeed_cost_le(d@.len());
+            quic::api_spec::walk_held::lemma_pto_floor(v0.h3s.conn);
         }
         self.refeed(d, p, now, r, d.len(), Tracked(b));
         let ghost vf = self.view();

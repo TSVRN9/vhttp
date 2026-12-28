@@ -23,11 +23,6 @@ use crate::walk_own::*;
 
 verus! {
 
-/// A packet opened under the current keys of `k`.
-pub open spec fn shown_under(k: SpecKeyPhase) -> bool {
-    exists|pn: u64| #[trigger] k.rx.contains((pn, k.gen))
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
 //# An endpoint MUST retain old keys until it has successfully
 //# unprotected a packet sent using the new keys.  An endpoint SHOULD
@@ -37,14 +32,15 @@ pub open spec fn shown_under(k: SpecKeyPhase) -> bool {
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
 /// From the key phase `a` to `b`, at the time `now`, nothing took the keys before the current ones away. An update leaves the replaced keys
-/// held. The time until which they are held stands, or is set now, to at least three times `w` from now, with a packet opened under the
-/// current keys.
+/// held. The time until which they are held stands, or is set now, to at least three times `w` from now, with the first packet opened under
+/// the current keys. The lowest number under these is that of a packet opened.
 pub open spec fn held_on(a: SpecKeyPhase, b: SpecKeyPhase, now: u64, w: u64) -> bool {
     &&& b.gen >= a.gen
     &&& forall|z: (u64, nat)| #[trigger] a.rx.contains(z) ==> b.rx.contains(z)
     &&& if b.gen == a.gen { a.prev_rx is Some ==> b.prev_rx is Some } else { b.prev_rx is Some }
     &&& b.gen == a.gen && a.first_rx is Some ==> b.first_rx is Some && b.prev_until == a.prev_until
-    &&& b.first_rx is Some && !(b.gen == a.gen && a.first_rx is Some) ==> shown_under(b) && b.prev_until >= pto3_after(now, w)
+    &&& b.first_rx is Some && !(b.gen == a.gen && a.first_rx is Some) ==> b.prev_until >= pto3_after(now, w)
+    &&& b.first_rx matches Some(f) ==> b.rx.contains((f, b.gen)) || b.gen == a.gen && b.first_rx == a.first_rx
 }
 
 pub proof fn lemma_held_refl(a: SpecKeyPhase, now: u64, w: u64)
@@ -60,9 +56,10 @@ pub proof fn lemma_held_trans(a: SpecKeyPhase, b: SpecKeyPhase, c: SpecKeyPhase,
     ensures
         held_on(a, c, now, w),
 {
-    if shown_under(b) && c.gen == b.gen {
-        let pn = choose|pn: u64| #[trigger] b.rx.contains((pn, b.gen));
-        assert(c.rx.contains((pn, c.gen)));
+    if let Some(f) = c.first_rx {
+        if b.rx.contains((f, b.gen)) && c.gen == b.gen {
+            assert(c.rx.contains((f, c.gen)));
+        }
     }
 }
 
@@ -102,19 +99,27 @@ proof fn lemma_next_held(k: SpecKeyPhase, r: Option<(u64, Result<Seq<crate::fram
     }
 }
 
+/// `held_on`, of a connection that has its 1-RTT keys; one without gets none.
+pub open spec fn held_both(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: u64, w: u64) -> bool {
+    match a {
+        Some(k) => b matches Some(n) && held_on(k, n, now, w),
+        None => b is None,
+    }
+}
+
 /// One packet of a datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_one_held(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair,
+proof fn lemma_one_held(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair,
     now: u64, pto: u64)
     ensures
-        rfc_unprotect_kp(b, keys, Some(k), f, largest, nn, now, pto).1 matches Some(n) && held_on(k, n, now, pto),
+        held_both(kp, rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, now, pto),
 {
     hide(rfc_open);
     hide(rfc_open_1rtt);
     hide(kp_rx_next);
     hide(held_on);
-    lemma_held_refl(k, now, pto);
-    if let Some(p) = keys[2] {
+    if let Some(k) = kp {
+        lemma_held_refl(k, now, pto);
         if let Some(SpecHeader::Short { pn_offset, .. }) = rfc_header(b, LOCAL_CID_LEN as nat) {
             lemma_next_held(k, rfc_open_1rtt(b, pn_offset, k, largest[2]), nn, now, pto);
         }
@@ -122,40 +127,46 @@ proof fn lemma_one_held(b: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPh
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_walk_held(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, f: nat, largest: Seq<Option<u64>>,
+proof fn lemma_walk_held(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
     nn: SpecKeyPair, now: u64, pto: u64)
     ensures
-        open_from_kp(d, off, keys, Some(k), f, largest, nn, now, pto).2 matches Some(n) && held_on(k, n, now, pto),
+        held_both(kp, open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).2, now, pto),
     decreases d.len() - off,
 {
     hide(rfc_unprotect_kp);
     hide(held_on);
     hide(rx_over);
-    lemma_held_refl(k, now, pto);
-    if off < d.len() && !rx_over(Some(k), f) {
+    if let Some(k) = kp {
+        lemma_held_refl(k, now, pto);
+    }
+    if off < d.len() && !rx_over(kp, f) {
         let b = d.skip(off as int);
-        let u = rfc_unprotect_kp(b, keys, Some(k), f, largest, nn, now, pto);
-        lemma_one_held(b, keys, k, f, largest, nn, now, pto);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        lemma_one_held(b, keys, kp, f, largest, nn, now, pto);
         let n = walk_own(d, walk_step(b, u.0)).1;
         if n > 0 && off + n <= d.len() {
-            lemma_walk_held(d, off + n, keys, u.1->Some_0, u.2, largest, nn, now, pto);
+            lemma_walk_held(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
-            lemma_held_trans(k, u.1->Some_0, r.2->Some_0, now, pto);
+            if let Some(k) = kp {
+                lemma_held_trans(k, u.1->Some_0, r.2->Some_0, now, pto);
+            }
         }
     }
 }
 
 /// What the datagram `d` does to the key phase of the connection `c`, whose probe timeout is `c.v_pto_spec()`.
-pub proof fn lemma_rx_held(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, f: nat, nn: SpecKeyPair, d: Seq<u8>, now: u64)
+pub proof fn lemma_rx_held(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, now: u64)
     ensures
-        rx_of_kp(c, keys, Some(k), f, nn, d, now).1 matches Some(n) && held_on(k, n, now, c.v_pto_spec()),
+        held_both(kp, rx_of_kp(c, keys, kp, f, nn, d, now).1, now, c.v_pto_spec()),
 {
     hide(open_from_kp);
     hide(rfc_unprotect_kp);
     hide(held_on);
     let (ks, lg, pto) = (rx_keys(keys, opens_1rtt(c)), largest3(c), c.v_pto_spec());
-    lemma_held_refl(k, now, pto);
-    lemma_walk_held(d, 0, ks, k, f, lg, nn, now, pto);
+    if let Some(k) = kp {
+        lemma_held_refl(k, now, pto);
+    }
+    lemma_walk_held(d, 0, ks, kp, f, lg, nn, now, pto);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1

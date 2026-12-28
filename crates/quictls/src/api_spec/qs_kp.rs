@@ -608,6 +608,8 @@ pub open spec fn pump_refeed_kp(
     s3c: SpecQuicServer,
 ) -> bool {
     if refed {
+        // the connection's probe timeout, by which a phase of the stash's packet is timed (RFC 9001 §6.5)
+        &&& s2.h3s.conn.v_pto_spec() >= quic::api::recovery::K_GRANULARITY_US
         &&& h3s_step_refeed_kp(
             s2.h3s,
             s2.keys,
