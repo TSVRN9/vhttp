@@ -7,7 +7,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::born_shut::closed_at_birth;
-use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last};
+use crate::blind_gone::{lemma_moved, lemma_rest_last};
 use crate::gone_home::lemma_unretired;
 use crate::gone_pn::{gone_else_dry, lemma_gone_how_dry, lemma_rest_dry, lemma_rest_is_spent};
 use crate::blind_rest::{alike, lemma_folds};
@@ -41,14 +41,15 @@ use quic::route::ConnId;
 verus! {
 
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
-/// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was ended neither by a
+/// time, or a close that may not have gone (to a client that never proved its address), and it was ended neither by a
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it),
 /// nor by a handshake TLS failed (`closed_by_tls`) or the first packet of its first datagram (`closed_at_birth`), and it was no close the
 /// amplification limit held back (`closed_held`) (carryover e5-deadlines). The reasons are
-/// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none.
+/// `gone_pn`'s: numbers used up are `master::spent`, and the client's asking us to retire connection IDs is none. A path that failed is
+/// none either: a connection to one address never asks it (`gone_unasked`).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| (gone_else_dry(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+    ||| gone_else_dry(h, cfg, l, a, at) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
         && !closed_by_stop(h, cfg, l, a, at) && !closed_by_tls(h, cfg, l, a, at) && !closed_held(h, cfg, l, a, at)
         && !closed_at_birth(h, cfg, l, a, at)
 }
@@ -613,7 +614,6 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
         !gone_else_dry(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
-        !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
 {
@@ -625,6 +625,8 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let at = run[i].hist.len() as int;
     lemma_unretired(h, cfg, run, units, ts, ls, j, x, i, c);
     lemma_gone_how_dry(h, cfg, run, units, ts, i, c);
+    // its one path was never asked, so none failed
+    crate::gone_unasked::lemma_unfailed(h, cfg, run, units, ts, j, x);
     if gone_else_dry(h, cfg, l, a, at) {
         lemma_rest_dry(h, cfg, l, m, a, g, at);
         assert(false);
@@ -632,9 +634,6 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         // its numbers closed it: the clause's own ground
         lemma_rest_is_spent(h, cfg, l, m, a, g);
         assert(gone_ok(h, cfg, m, g));
-    } else if failed_shut(h, cfg, l, a) {
-        lemma_rest_failed(h, cfg, l, m, a, g);
-        assert(false);
     } else if moved_about(h, l) {
         lemma_moved(h, l, m);
         assert(false);
