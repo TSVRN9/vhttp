@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 562a2eaf4..b3d35945b 100644
+index 969c2c6ae..4ef7cfbfd 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -788,7 +788,7 @@ impl Connection {
+@@ -820,7 +820,7 @@ impl Connection {
                  assert(none@.take(0) =~= Seq::<u8>::empty());
              }
              proof { bud.ask(0); }  // no reason phrase, so no byte
