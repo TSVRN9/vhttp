@@ -250,7 +250,7 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
             lemma_reset_heard(h, cfg, ys, ms, at, j);
-            assert(reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
+            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
         }
     }
 }

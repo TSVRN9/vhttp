@@ -1,7 +1,8 @@
 //! The client's Stateless Reset to the connection that the datagram's first bytes name (RFC 9000 §10.3.1): it names no other connection there, and no
-//! key of the life opens any packet of it, whatever their headers (`own_unread`). Then the walk opens nothing and the reset token at its end drains
-//! the connection, by `receive` where the table still leads the ID there, by the token's route where it does not. `reset_out.rs` has the datagram
-//! that names no connection. docs/areas/cl-recv.md.
+//! key of the life makes an error of any packet of it, whatever their headers, or opens one as a 1-RTT packet (`own_errless`). Then the walk finds no
+//! error, and where the connection processes no packet of it the reset token at its end drains the connection, by `receive` where the table still
+//! leads the ID there, by the token's route where it does not. Where no key opens any packet of it (`own_unread`) none is processed. `reset_out.rs`
+//! has the datagram that names no connection. docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -37,7 +38,9 @@ use quictls::api_spec::qs_view::SpecRand;
 use crate::why_run::first_rx;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
-use quictls::api_spec::qs_opens::{opens_ready, shut_at};
+use quictls::api_spec::qs_opens::{errless_at, opens_ready, shut_at};
+use crate::met_run;
+use quictls::api_spec::qs_acts::got_pkts;
 use quictls::api_spec::qs_tls::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -67,6 +70,43 @@ pub open spec fn shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<
         a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _))
 }
 
+/// No key that life `l` has after the acts `a`, and may use, makes a connection error of the packet at `off` of `d`, and none of 1-RTT opens it:
+/// it may open as an Initial or a Handshake packet, a repeated one say, or not at all.
+pub open spec fn clean(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
+    forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) ==> ((#[trigger] unprotected(h, cfg, l,
+        a, d, off, k, g, largest_opened(a, k))) matches Ok((q, _)) && (k is OneRtt ==> q is None))
+}
+
+/// The same of every packet of `d`.
+#[verifier::opaque]
+pub open spec fn errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>) -> bool {
+    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
+    &&& forall|off: nat| packet_at(d, off) ==> #[trigger] clean(h, cfg, l, a, d, off)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# Endpoints MAY skip this check if any
+//# packet from a datagram is successfully processed.
+/// `h[at]` names at most life `j`, whose keys make no error of it.
+pub open spec fn own_errless(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
+    &&& names_no_other(h, ls, at, j)
+    &&& forall|m: int| #[trigger] there_by(h, ls[j], at, m) ==> errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at]))
+}
+
+/// What no key opens, no key makes an error of.
+pub proof fn lemma_unread_errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>)
+    requires
+        unread(h, cfg, l, a, d),
+    ensures
+        errless(h, cfg, l, a, d),
+{
+    reveal(unread);
+    reveal(errless);
+    assert forall|off: nat| packet_at(d, off) implies #[trigger] clean(h, cfg, l, a, d, off) by {
+        assert(shut(h, cfg, l, a, d, off));
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
@@ -86,11 +126,14 @@ pub open spec fn own_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> boo
         brought(h, l, at, m, e)) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
 }
 
-/// Every datagram of the history that its life cannot decrypt and no other life is named by.
+/// Every datagram of the history that its life cannot decrypt and no other life is named by; and every one that its life's keys make no error of,
+/// but for one that the server opened a packet of.
 #[verifier::opaque]
 pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_unread(h, cfg, ls, at, j)
+    &&& forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_unread(h, cfg, ls, at, j)
         ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at)
+    &&& forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_errless(h, cfg, ls, at, j)
+        ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)
 }
 
 // ---- the connection ------------------------------------------------------------------------------------------------------
@@ -129,6 +172,40 @@ proof fn lemma_log_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls
     assert(unprotected(h, cfg, l, l.acts, d, off, k, g, largest_opened(l.acts, k)) matches Ok((None, _)));
 }
 
+/// No key of the log in use makes an error of what no key of the acts does.
+#[verifier::spinoff_prover]
+proof fn lemma_log_errless(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls::glue::TlsCall>, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
+    key: quic::aead::SpecKeyPair)
+    requires
+        told_by(h, cfg.chains, l, log),
+        log.len() > 0,
+        key_is(log, k, g, key),
+        !gone(cfg.chains, l.tp, log, k),
+        k is OneRtt ==> done_at(cfg.chains, l.tp, log),
+        packet_at(d, off),
+        errless(h, cfg, l, l.acts, d),
+    ensures
+        unprotected_at(d, off, k, key, largest_got(log, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None),
+{
+    hide(keys_of);
+    hide(key_is);
+    assert(keys_of(h, cfg, l, l.acts, k, g) == Some(key)) by {
+        reveal(told_by);
+        assert(log.take(log.len() as int) =~= log);
+        crate::heard_fold::lemma_keys(h, cfg, l, l.acts, log, log.len() as int, k, g, key);
+    }
+    assert(norm(raw(h, l.acts)) == norm(log)) by {
+        reveal(told_by);
+    }
+    lemma_in_use(h, cfg, l, l.acts, log, k);
+    assert(clean(h, cfg, l, l.acts, d, off)) by {
+        reveal(errless);
+    }
+    let x = quic::conn::space_idx(k);
+    assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, l.acts, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { Some(key) } else { None }));
+    assert(unprotected(h, cfg, l, l.acts, d, off, k, g, largest_opened(l.acts, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None));
+}
+
 /// Keys the log has in use, the acts have not discarded.
 #[verifier::spinoff_prover]
 proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<quictls::glue::TlsCall>, k: PacketKind)
@@ -154,7 +231,8 @@ proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<
     }
 }
 
-/// An open connection that the life cannot decrypt `d` for, and that looks for its last 16 bytes, opens nothing of it and has its token in hand.
+/// An open connection whose life's keys make no error of `d`, and that looks for its last 16 bytes, finds none in it and has its token in hand; and
+/// where no key opens any packet of it, it opens nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr, now: u64)
     requires
@@ -163,14 +241,14 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, d, to),
-        unread(h, cfg, l, l.acts, d),
+        errless(h, cfg, l, l.acts, d),
     ensures
         quic::api::conn::conn_inv(s.q.h3s.conn),
         d.len() >= 21,
         ({
             let q = s.q;
             let rx = quic::api_spec::p4d_pipe::rx_of_kp(q.h3s.conn, q.keys, q.kp, q.failed_lh, quictls::api_spec::qs_kp::qs_nn(q), d, now).0;
-            &&& rx.packets.len() == 0
+            &&& unread(h, cfg, l, l.acts, d) ==> rx.packets.len() == 0
             &&& rx.error is None
             &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
         }),
@@ -189,8 +267,62 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
         reveal(slot_sound);
     }
     assert(d.len() <= quic::aead::MAX_UDP_PAYLOAD) by {
-        reveal(unread);
+        reveal(errless);
     }
+    assert(quictls::api_spec::qs_view::qs_keys_discarded(q)) by {
+        reveal(slot_sound);
+    }
+    lemma_errless_walk(h, cfg, l, s, d, now);
+    if unread(h, cfg, l, l.acts, d) {
+        lemma_unread_walk(h, cfg, l, s, d, now);
+    }
+    lemma_token_held(h, cfg, l, s, d, to);
+    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
+    lemma_held_match(q, d.skip(d.len() - 16));
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_errless_walk(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, now: u64)
+    requires
+        view_known(h, cfg, l, s),
+        opens_ready(s.q),
+        quictls::api_spec::qs_view::qs_keys_discarded(s.q),
+        !quic::api_spec::p4d_pipe::rx_over(s.q.kp, s.q.failed_lh),
+        21 <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        errless(h, cfg, l, l.acts, d),
+    ensures
+        ({
+            let rx = quic::api_spec::p4d_pipe::rx_of_kp(s.q.h3s.conn, s.q.keys, s.q.kp, s.q.failed_lh, quictls::api_spec::qs_kp::qs_nn(s.q), d, now).0;
+            &&& rx.error is None
+            &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
+        }),
+{
+    let q = s.q;
+    assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] errless_at(q, d, off) by {
+        reveal(errless_at);
+        assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
+            && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies (unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((x, _))
+            && (k is OneRtt ==> x is None)) by {
+            lemma_errless_log(h, cfg, l, s, d, off, k, g, key);
+        }
+    }
+    quictls::api_spec::qs_opens::lemma_errless_dropped(q, d, now);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_unread_walk(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, now: u64)
+    requires
+        view_known(h, cfg, l, s),
+        opens_ready(s.q),
+        quictls::api_spec::qs_view::qs_keys_discarded(s.q),
+        !quic::api_spec::p4d_pipe::rx_over(s.q.kp, s.q.failed_lh),
+        21 <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        unread(h, cfg, l, l.acts, d),
+    ensures
+        quic::api_spec::p4d_pipe::rx_of_kp(s.q.h3s.conn, s.q.keys, s.q.kp, s.q.failed_lh, quictls::api_spec::qs_kp::qs_nn(s.q), d, now).0.packets.len()
+            == 0,
+{
+    let q = s.q;
     assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] shut_at(q, d, off) by {
         reveal(shut_at);
         assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
@@ -199,13 +331,30 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
             lemma_unread_log(h, cfg, l, s, d, off, k, g, key);
         }
     }
-    assert(quictls::api_spec::qs_view::qs_keys_discarded(q)) by {
-        reveal(slot_sound);
-    }
     quictls::api_spec::qs_opens::lemma_unopened_dropped(q, d, now);
-    lemma_token_held(h, cfg, l, s, d, to);
-    assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
-    lemma_held_match(q, d.skip(d.len() - 16));
+}
+
+proof fn lemma_errless_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
+    key: quic::aead::SpecKeyPair)
+    requires
+        view_known(h, cfg, l, s),
+        key_is(s.q.log, k, g, key),
+        !gone(s.q.tls.cfg, s.q.tls.tp, s.q.log, k),
+        k is OneRtt ==> done_at(s.q.tls.cfg, s.q.tls.tp, s.q.log),
+        quic::api_spec::opened::packet_at(d, off),
+        errless(h, cfg, l, l.acts, d),
+    ensures
+        unprotected_at(d, off, k, key, largest_got(s.q.log, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None),
+{
+    hide(key_is);
+    assert(s.q.log.len() > 0 && told_by(h, cfg.chains, l, s.q.log)) by {
+        reveal(view_known);
+        reveal(first_rx);
+    }
+    assert(s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp) by {
+        reveal(view_known);
+    }
+    lemma_log_errless(h, cfg, l, s.q.log, d, off, k, g, key);
 }
 
 proof fn lemma_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
@@ -244,7 +393,7 @@ proof fn lemma_unread_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: 
     lemma_log_unread(h, cfg, l, s.q.log, d, off, k, g, key);
 }
 
-/// `receive` of it resets the connection.
+/// `receive` of it resets the connection, unless the connection processes a packet of it, which it does of none that no key opens.
 #[verifier::spinoff_prover]
 proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c: ConnId, old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
     rnd: SpecRand, new: SpecServer)
@@ -255,11 +404,11 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
         s.q.h3s.conn.v_phase_spec() is Open,
         s.q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, d, from),
-        unread(h, cfg, l, l.acts, d),
+        errless(h, cfg, l, l.acts, d),
         delivered(old, c, d, from, now, rnd, new),
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(s.q), new.slots[c].q),
+        reset_now(Some(s.q), new.slots[c].q) || !unread(h, cfg, l, l.acts, d) && new.slots[c].q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len(),
 {
     let q = s.q;
     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>| path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
@@ -268,7 +417,21 @@ proof fn lemma_receive_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, c:
     quictls::resets::lemma_receive_resets(q, d, path, now, rnd, new.slots[c].q, ev);
 }
 
-/// The unit that took it up reset the connection that the ID or the token leads to.
+/// The unit took the datagram up and reset the connection of slot `c`.
+#[verifier::opaque]
+spec fn unit_reset(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    &&& reset_now(Some(old.slots[c].q), new.slots[c].q)
+    &&& new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv
+}
+
+/// The unit gave the datagram to the connection of slot `c`, which processed a packet of it.
+#[verifier::opaque]
+spec fn unit_processed(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
+    &&& route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c)
+    &&& new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len()
+}
+
+/// The unit that took it up reset the connection that the ID or the token leads to, or `receive` processed a packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
@@ -280,20 +443,22 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
         old.slots[c].q.v_conn_spec().v_tokens_in_sync(),
         token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
-        unread(h, cfg, l, l.acts, u->Datagram_d),
+        errless(h, cfg, l, l.acts, u->Datagram_d),
         route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
         holds_addr(old.slots[c], u->Datagram_from),
         !shut_out(old.slots[c], u->Datagram_from),
     ensures
         new.slots.contains_key(c),
-        reset_now(Some(old.slots[c].q), new.slots[c].q),
-        new.hist.len() == old.hist.len() + 1 && new.hist.last() is Recv,
+        unit_reset(old, new, c) || !unread(h, cfg, l, l.acts, u->Datagram_d) && unit_processed(old, u, new, c),
 {
+    reveal(unit_reset);
+    reveal(unit_processed);
     let (d, from, t, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, t, rnd, new));
     lemma_shut_to(h, cfg, l, old.slots[c], d, from, t);
     if route_spec(old.route, d) == SpecRoute::Existing(c) {
         lemma_receive_own(h, cfg, l, old.slots[c], c, old, d, from, t, rnd, new);
+
     } else {
         assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
         lemma_reset_unit(old, u, new, c, t);
@@ -428,7 +593,15 @@ proof fn lemma_own_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_then_on(r2.0.ls[j], ls[j], r.0.ls[j].acts.len() as int, old.hist.len() as int);
 }
 
-/// The connection was open, and the datagram a reset for it that it cannot decrypt.
+/// What the datagram's turn did to life `j`, which had done the acts `l.acts`: it ended it, or, where some key of it opens a packet, the server
+/// opened one of it.
+#[verifier::opaque]
+spec fn turn_took(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Life, at: int, j: int) -> bool {
+    reset_then(ls[j], l.acts.len() as int, at) || !unread(h, cfg, l, l.acts, ev_data(h[at])) && opened_by_one(ls, at)
+}
+
+/// The connection was open, and the datagram a reset for it that its keys make no error of: it ended the connection, or the server processed a
+/// packet of it.
 #[verifier::spinoff_prover]
 proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
     requires
@@ -447,12 +620,13 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         run[k].slots.contains_key(c),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
+        j < ls.len(),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
-        unread(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
         !shut_out(run[k].slots[c], ev_peer(h[at])),
     ensures
-        given_elsewhere(h, ls, at, j) || reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, at),
+        given_elsewhere(h, ls, at, j) || turn_took(h, cfg, ls, led_of(run, units, k).0.ls[j], at, j),
 {
     hide(server_ok_run);
     let (s, d, from) = (run[k], ev_data(h[at]), ev_peer(h[at]));
@@ -466,14 +640,355 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_token_held(h, cfg, l, s.slots[c], d, from);
     lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
     if !given_elsewhere(h, ls, at, j) {
-        assert(d.len() >= 21) by {
-            reveal(token_alone);
-        }
-        lemma_own_route(h, cfg, run, units, ls, k, c, j, at);
-        crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, d, from);
-        lemma_own_unit(h, cfg, l, s, units[k], run[k + 1], c);
-        lemma_own_led(h, cfg, run, units, ls, k, c, j);
+        lemma_open_led(h, cfg, run, units, ls, k, c, j, at);
     }
+}
+
+/// The token leading to it alone.
+#[verifier::spinoff_prover]
+proof fn lemma_open_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        at == run[k].hist.len(),
+        run[k].cfg == cfg,
+        at < h.len(),
+        units[k]->Datagram_d == ev_data(h[at]),
+        units[k]->Datagram_from == ev_peer(h[at]),
+        names_no_other(h, ls, at, j),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        j < ls.len(),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
+        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        !shut_out(run[k].slots[c], ev_peer(h[at])),
+        unit_ok(run[k], units[k], run[k + 1]),
+        view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]),
+        slot_sound(run[k].slots[c].q),
+        run[k].slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        !given_elsewhere(h, ls, at, j),
+    ensures
+        turn_took(h, cfg, ls, led_of(run, units, k).0.ls[j], at, j),
+{
+    hide(run_ok);
+    hide(server_ok_run);
+    let (d, from) = (ev_data(h[at]), ev_peer(h[at]));
+    let l = led_of(run, units, k).0.ls[j];
+    lemma_token_held(h, cfg, l, run[k].slots[c], d, from);
+    lemma_led_or_twice(h, cfg, run, units, ls, k, c, j, at);
+    assert(d.len() >= 21) by {
+        reveal(token_alone);
+    }
+    lemma_own_route(h, cfg, run, units, ls, k, c, j, at);
+    crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, d, from);
+    // `lemma_open_unit`'s preconditions, each first: the call alone runs the solver past its limit.
+    assert(server_ok_run(h, cfg, run, units));
+    assert(run_ok(h, cfg, run, units));
+    assert(lives_are(run, units, ls));
+    assert(0 <= k < units.len());
+    assert(at == run[k].hist.len());
+    assert(at < h.len());
+    assert(units[k] is Datagram);
+    assert(units[k]->Datagram_d == ev_data(h[at]));
+    assert(units[k]->Datagram_from == ev_peer(h[at]));
+    assert(run[k].slots.contains_key(c));
+    assert(led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j);
+    assert(0 <= j < led_of(run, units, k).0.ls.len());
+    assert(j < ls.len());
+    assert(unit_ok(run[k], units[k], run[k + 1]));
+    assert(view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]));
+    assert(slot_sound(run[k].slots[c].q));
+    assert(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open);
+    assert(run[k].slots[c].q.v_conn_spec().v_tokens_in_sync());
+    assert(token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])));
+    assert(errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])));
+    assert(route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c));
+    assert(holds_addr(run[k].slots[c], ev_peer(h[at])));
+    assert(!shut_out(run[k].slots[c], ev_peer(h[at])));
+    lemma_open_unit(h, cfg, run, units, ls, k, c, j, at);
+}
+
+/// The unit that took it up, the table leading it to the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_open_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        at < h.len(),
+        units[k]->Datagram_d == ev_data(h[at]),
+        units[k]->Datagram_from == ev_peer(h[at]),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        j < ls.len(),
+        unit_ok(run[k], units[k], run[k + 1]),
+        view_known(h, cfg, led_of(run, units, k).0.ls[j], run[k].slots[c]),
+        slot_sound(run[k].slots[c].q),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.v_conn_spec().v_tokens_in_sync(),
+        token_alone(h, led_of(run, units, k).0.ls[j].acts, ev_data(h[at]), ev_peer(h[at])),
+        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+        route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
+        holds_addr(run[k].slots[c], ev_peer(h[at])),
+        !shut_out(run[k].slots[c], ev_peer(h[at])),
+    ensures
+        turn_took(h, cfg, ls, led_of(run, units, k).0.ls[j], at, j),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    reveal(turn_took);
+    let (s, l) = (run[k], led_of(run, units, k).0.ls[j]);
+    lemma_own_unit(h, cfg, l, s, units[k], run[k + 1], c);
+    if unit_reset(s, run[k + 1], c) {
+        lemma_dgram_unit(units[k]);
+        lemma_open_reset(h, cfg, run, units, ls, k, c, j);
+    } else {
+        lemma_open_taken(h, cfg, run, units, ls, k, c, j, at);
+    }
+}
+
+/// A datagram's unit is neither of these.
+proof fn lemma_dgram_unit(u: Unit)
+    requires
+        u is Datagram,
+    ensures
+        !(u is Transmit || u is Observe),
+{
+}
+
+/// The unit reset it.
+#[verifier::spinoff_prover]
+proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        !(units[k] is Transmit || units[k] is Observe),
+        run[k].slots.contains_key(c),
+        run[k + 1].slots.contains_key(c),
+        unit_reset(run[k], run[k + 1], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+    ensures
+        reset_then(ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    reveal(unit_reset);
+    lemma_own_led(h, cfg, run, units, ls, k, c, j);
+}
+
+/// The datagram was given to the open connection of slot `c` (`met_run::gave_to`).
+#[verifier::spinoff_prover]
+proof fn lemma_gave_to(old: SpecServer, u: Unit, c: ConnId)
+    requires
+        u is Datagram,
+        route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c),
+        old.slots.contains_key(c),
+        !shut_out(old.slots[c], u->Datagram_from),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        met_run::gave_to(old, u, c),
+{
+}
+
+/// `receive` processed a packet of it.
+#[verifier::spinoff_prover]
+proof fn lemma_open_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        at == run[k].hist.len(),
+        unit_processed(run[k], units[k], run[k + 1], c),
+        !shut_out(run[k].slots[c], units[k]->Datagram_from),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        run[k + 1].slots.contains_key(c),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(opened_by_one);
+    reveal(unit_processed);
+    lemma_gave_to(run[k], units[k], c);
+    lemma_own_taken(h, cfg, run, units, ls, k, c, j, at);
+}
+
+/// The server processed a packet of the datagram: the life has its act.
+#[verifier::spinoff_prover]
+proof fn lemma_own_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        met_run::gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        run[k + 1].slots.contains_key(c),
+        run[k + 1].slots[c].q.h3s.conn.rx_log.len() > run[k].slots[c].q.h3s.conn.rx_log.len(),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(opened_by_one);
+    lemma_opened_then(h, cfg, run, units, k, c, j, at);
+    lemma_opened_later(h, cfg, run, units, ls, k + 1, j, at);
+}
+
+/// The unit's packet is an act of the life after it.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        at == run[k].hist.len(),
+        met_run::gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        run[k + 1].slots.contains_key(c),
+        run[k + 1].slots[c].q.h3s.conn.rx_log.len() > run[k].slots[c].q.h3s.conn.rx_log.len(),
+    ensures
+        j < led_of(run, units, k + 1).0.ls.len(),
+        opened_in_life(led_of(run, units, k + 1).0.ls[j], at),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (q, n) = (run[k].slots[c].q, run[k + 1].slots[c].q);
+    let (l, m) = (led_of(run, units, k).0.ls[j], led_of(run, units, k + 1).0.ls[j]);
+    lemma_own_acts(h, cfg, run, units, k, c, j);
+    lemma_rx_both(h, cfg, run, units, k, c);
+    lemma_opened_by(l, m, q.log, n.log, at, draw_ix(run[k].hist));
+}
+
+/// Life `z` opened a packet of `h[at]`.
+spec fn opened_in_life(z: Life, at: int) -> bool {
+    exists|i: int| 0 <= i < z.acts.len() && ((#[trigger] z.acts[i]) matches Act::Opened { at: n, .. } && n == at)
+}
+
+/// What a life did, it did: a packet opened then is one some life of the run opened.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k <= units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        opened_in_life(led_of(run, units, k).0.ls[j], at),
+    ensures
+        opened_by_one(ls, at),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    let m = led_of(run, units, k).0.ls[j];
+    lemma_lives_then(h, cfg, run, units, ls, k, j);
+    let i = choose|i: int| 0 <= i < m.acts.len() && ((#[trigger] m.acts[i]) matches Act::Opened { at: n, .. } && n == at);
+    assert(ls[j].acts.take(m.acts.len() as int)[i] == ls[j].acts[i]);
+    assert(ls[j].acts[i] == m.acts[i]);
+}
+
+/// The life after the unit has what the connection logged in it.
+#[verifier::spinoff_prover]
+proof fn lemma_own_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        met_run::gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+    ensures
+        run[k].slots[c].q.log.is_prefix_of(run[k + 1].slots[c].q.log),
+        j < led_of(run, units, k + 1).0.ls.len(),
+        led_of(run, units, k + 1).0.who.contains_key(c) && led_of(run, units, k + 1).0.who[c] == j,
+        (led_of(run, units, k).0.ls[j].acts + heard_more(led_of(run, units, k).0.ls[j], run[k].slots[c].q.log, run[k + 1].slots[c].q.log,
+            run[k].hist.len() as int, draw_ix(run[k].hist))).is_prefix_of(led_of(run, units, k + 1).0.ls[j].acts),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    assert(unit_ok(old, u, new));
+    lemma_led_step(h, cfg, run, units, k);
+    met_run::lemma_given_step(old, u, new, c);
+    lemma_acts_kept(h, cfg, run, units, k, c, j);
+}
+
+/// The unit kept the slot's life its own.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_kept(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int)
+    requires
+        0 <= k < units.len(),
+        unit_step(run[k], units[k], run[k + 1]),
+        world_ok(run[k], led_of(run, units, k).0),
+        met_run::gave_to(run[k], units[k], c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        0 <= j < led_of(run, units, k).0.ls.len(),
+    ensures
+        j < led_of(run, units, k + 1).0.ls.len(),
+        (led_of(run, units, k).0.ls[j].acts + heard_more(led_of(run, units, k).0.ls[j], run[k].slots[c].q.log, run[k + 1].slots[c].q.log,
+            run[k].hist.len() as int, draw_ix(run[k].hist))).is_prefix_of(led_of(run, units, k + 1).0.ls[j].acts),
+{
+    met_run::lemma_unit_acts(run[k], units[k], run[k + 1], place_of(run, units, k), led_of(run, units, k), c);
+}
+
+/// The connection's record of the packets it processed is the log's, before the unit and after it.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_both(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        led_of(run, units, k + 1).0.who.contains_key(c),
+    ensures
+        run[k].slots[c].q.h3s.conn.rx_log.len() == got_pkts(run[k].slots[c].q.log).len(),
+        run[k + 1].slots[c].q.h3s.conn.rx_log.len() == got_pkts(run[k + 1].slots[c].q.log).len(),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(got_pkts);
+    crate::gone_kept::lemma_rx_view(h, cfg, run, units, k, c);
+    crate::gone_kept::lemma_rx_view(h, cfg, run, units, k + 1, c);
+}
+
+/// More packets in the log after the step: an act of the life says one was opened at `at`.
+#[verifier::spinoff_prover]
+proof fn lemma_opened_by(l: Life, m: Life, a: Seq<quictls::glue::TlsCall>, b: Seq<quictls::glue::TlsCall>, at: int, r: int)
+    requires
+        a.is_prefix_of(b),
+        got_pkts(b).len() > got_pkts(a).len(),
+        (l.acts + heard_more(l, a, b, at, r)).is_prefix_of(m.acts),
+    ensures
+        opened_in_life(m, at),
+{
+    hide(got_pkts);
+    hide(heard_more);
+    let p = got_pkts(b)[got_pkts(a).len() as int];
+    assert(got_pkts(b).skip(got_pkts(a).len() as int)[0] == p);
+    assert(m.acts.is_prefix_of(m.acts));
+    met_run::lemma_entered_act(l, a, b, m, m, at, r, p);
+    let i = choose|i: int| l.acts.len() <= i < m.acts.len() && ((#[trigger] m.acts[i]) matches Act::Opened { at: n, p: x, .. } && n == at && x == p);
+    assert(m.acts[i] is Opened);
 }
 
 /// The server shut the datagram out: the life takes none from there.
@@ -570,9 +1085,10 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         1 <= at < h.len(),
         h[at] is Recv,
         0 <= j < ls.len(),
-        own_unread(h, cfg, ls, at, j),
+        own_errless(h, cfg, ls, at, j),
     ensures
-        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at),
+        unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || !own_unread(h, cfg, ls, at, j)
+            && opened_by_one(ls, at),
 {
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
@@ -590,6 +1106,9 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         let m = w.ls[j].acts.len() as int;
         assert(there_by(h, ls[j], at, m));
         lemma_same_reads(h, cfg, run, units, ls, k, j, at, m);
+        if unread(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])) {
+            lemma_same_unread(h, cfg, run, units, ls, k, j, at, m);
+        }
         if !(s.slots[c].q.h3s.conn.v_phase_spec() is Open) {
             crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
         } else if token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])) {
@@ -604,6 +1123,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
                 }
             } else {
                 lemma_open_own(h, cfg, run, units, ls, k, c, j, at);
+                reveal(turn_took);
             }
         }
     }
@@ -613,6 +1133,27 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 /// What the acts and the unread say at the view.
 #[verifier::spinoff_prover]
 proof fn lemma_same_reads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        0 <= k < units.len(),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        j < ls.len(),
+        m == led_of(run, units, k).0.ls[j].acts.len(),
+        ls[j].acts.take(m) == led_of(run, units, k).0.ls[j].acts,
+        errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])),
+    ensures
+        errless(h, cfg, led_of(run, units, k).0.ls[j], led_of(run, units, k).0.ls[j].acts, ev_data(h[at])),
+{
+    hide(server_ok_run);
+    let (l, z, d) = (led_of(run, units, k).0.ls[j], ls[j], ev_data(h[at]));
+    lemma_lives_then(h, cfg, run, units, ls, k, j);
+    assert(l.odcid == z.odcid && l.tp == z.tp);
+    lemma_errless_life(h, cfg, z, l, l.acts, d);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_same_unread(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -665,6 +1206,43 @@ proof fn lemma_shut_same(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<A
         unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _)) by {
         assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, z, a, k));
         assert(unprotected(h, cfg, z, a, d, off, k, g, largest_opened(a, k)) matches Ok((None, _)));
+        assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
+    }
+}
+
+/// The same of what a life's keys make no error of.
+#[verifier::spinoff_prover]
+proof fn lemma_errless_life(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>)
+    requires
+        errless(h, cfg, z, a, d),
+        l.tp == z.tp && l.odcid == z.odcid,
+    ensures
+        errless(h, cfg, l, a, d),
+{
+    reveal(errless);
+    assert forall|off: nat| packet_at(d, off) implies #[trigger] clean(h, cfg, l, a, d, off) by {
+        assert(clean(h, cfg, z, a, d, off));
+        lemma_clean_same(h, cfg, z, l, a, d, off);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_clean_same(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat)
+    requires
+        clean(h, cfg, z, a, d, off),
+        l.tp == z.tp && l.odcid == z.odcid,
+    ensures
+        clean(h, cfg, l, a, d, off),
+{
+    hide(tls);
+    hide(keys_of);
+    hide(quic::protect::rfc_unprotect);
+    crate::sealed::lemma_keys_life(h, cfg, z, l, a);
+    crate::sealed::lemma_tls_life(h, cfg, z, l, a);
+    assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies ((#[trigger]
+        unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((q, _)) && (k is OneRtt ==> q is None)) by {
+        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, z, a, k));
+        assert(unprotected(h, cfg, z, a, d, off, k, g, largest_opened(a, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None));
         assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
     }
 }
@@ -728,6 +1306,13 @@ pub proof fn lemma_all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<Sp
     reveal(all_own_resets_heard);
     assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_unread(h, cfg, ls, at, j)
         implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) by {
+        assert forall|m: int| #[trigger] there_by(h, ls[j], at, m) implies errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at])) by {
+            lemma_unread_errless(h, cfg, ls[j], ls[j].acts.take(m), ev_data(h[at]));
+        }
+        lemma_one_own(h, cfg, run, units, ls, at, j);
+    }
+    assert forall|at: int, j: int| #![trigger h[at], ls[j]] 1 <= at < h.len() && h[at] is Recv && 0 <= j < ls.len() && own_errless(h, cfg, ls, at, j)
+        implies unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at) by {
         lemma_one_own(h, cfg, run, units, ls, at, j);
     }
 }

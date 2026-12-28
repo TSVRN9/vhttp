@@ -20,12 +20,12 @@ use crate::theorem::*;
 verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or a key
-/// of the life opens one of its packets (`own_unread`), or another life was given
+/// of the life makes an error of one of its packets or opens one as a 1-RTT packet (`own_errless`), or another life was given
 /// the token too (the client's fault, §10.3.1), or by the time the datagram came (`had_by`) the token was of no ID in use that its client gave
 /// without contradiction (§19.15): retired since the turn's clock read, or contradicted. A connection that was over is no corner: `reset_seen`
 /// lets it off (`over_by`).
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
-    !(names_nobody(h, ls, at) || own_unread(h, cfg, ls, at, j)) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m)
+    !(names_nobody(h, ls, at) || own_errless(h, cfg, ls, at, j)) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m)
         && had_by(ls[j], at, m) && !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at]))
 }
 
@@ -217,6 +217,28 @@ proof fn lemma_reset_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, 
     lemma_reset_ends(h, cfg, m, at, k);
 }
 
+/// A packet that a life opened, it opened with loss recovery's acts among its own.
+#[verifier::spinoff_prover]
+proof fn lemma_same_opened(ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        opened_by_one(ls, at),
+    ensures
+        opened_by_one(ms, at),
+{
+    let (j, i) = choose|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && (ls[j].acts[i] matches Act::Opened { at: n, .. }
+        && n == at);
+    assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(strip(ls[j].acts) == strip(ms[j].acts)) by {
+        reveal(same_life);
+    }
+    let k = lemma_act_in(ls[j].acts, ms[j].acts, i);
+    assert(blank(ms[j].acts[k]) == blank(ls[j].acts[i]));
+    assert(ms[j].acts[k] matches Act::Opened { at: n, .. } && n == at);
+}
+
 /// **`reset_seen` of every life but in the corners**: `ms` are the lives `ls` with loss recovery's acts among them.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int, j: int)
@@ -234,7 +256,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         ticks_ok(h, ls[j]),
         !reset_corner(h, cfg, ls, at, j),
     ensures
-        forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
+        opened_by_one(ms, at) || forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
 {
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);
@@ -250,11 +272,15 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         }
         lemma_one_heard(h, cfg, ls, ms[j], at, j);
     } else {
-        assert(own_heard(h, cfg, ls[j], at)) by {
+        assert(own_heard(h, cfg, ls[j], at) || opened_by_one(ls, at)) by {
             reveal(all_own_resets_heard);
             assert(h[at] is Recv && ls[j] == ls[j]);
         }
-        lemma_own_met(h, cfg, ls, ms[j], at, j);
+        if own_heard(h, cfg, ls[j], at) {
+            lemma_own_met(h, cfg, ls, ms[j], at, j);
+        } else {
+            lemma_same_opened(ls, ms, at);
+        }
     }
 }
 
