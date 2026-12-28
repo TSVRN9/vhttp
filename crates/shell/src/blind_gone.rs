@@ -46,7 +46,7 @@ pub proof fn lemma_blind_works(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         times_up(h, cfg, l, a),
