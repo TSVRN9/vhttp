@@ -1391,6 +1391,7 @@ proof fn lemma_sat_trs(z: SpecConn)
     ensures
         crate::api_spec::conn_fed::trs_lawful(z),
         crate::api_spec::road::road_ok(z),
+        crate::api_spec::home_ids::home_ok(z),
 {
     use crate::amp::{amp_ok, lemma_amp_push, recv_sum, sent_sum};
     use crate::api_spec::path_run::run_may;
@@ -1414,6 +1415,18 @@ proof fn lemma_sat_trs(z: SpecConn)
     assert(run_may(t2));
     assert(run_may(t3));
     let t = z.paths.paths.path(0).amp_trace;
+    assert(crate::api_spec::home_ids::home_ok(z)) by {
+        use crate::api_spec::home_ids::{home_ok, hs_in, lemma_hs_push};
+        reveal(home_ok);
+        lemma_hs_push(t0, AmpEv::Recv(400));
+        lemma_hs_push(t1, AmpEv::Sent(1200));
+        lemma_hs_push(t2, AmpEv::Recv(1200));
+        assert(!hs_in(t0));
+        assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
+        assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
+            assert(z.paths.paths.ids().contains(q));
+        }
+    }
     assert(t =~= t0 || t =~= t1 || t =~= t2 || t =~= t3);
     assert forall|q: u64| amp_ok(#[trigger] crate::api_spec::path_heard::tr(z.paths.paths, q)) && run_may(crate::api_spec::path_heard::tr(z.paths.paths, q)) by {
         if z.paths.paths.has(q) {

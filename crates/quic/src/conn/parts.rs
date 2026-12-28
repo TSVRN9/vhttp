@@ -226,7 +226,8 @@ pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths
 
 /// §9.5 over the history of sends: the paths that ever held one CID, issued once by the peer, are joined
 /// by the peer's own reuse of ours (`cid_joined`), the handshake path was given the client's Source Connection ID, and
-/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`).
+/// while the connection may send (not `closed`) every DCID in use is in its path's history (`hist_open`), and the IDs of the
+/// handshake's path stay with proven paths (`home_ids`).
 #[verifier::opaque]
 pub(crate) open spec fn wf_hist(
     paths: Paths,
@@ -238,7 +239,7 @@ pub(crate) open spec fn wf_hist(
 ) -> bool {
     &&& crate::api_spec::cid_hist::cid_held(paths, hs_path, client_scid)
     &&& forall|c: Seq<u8>| c.len() > 0 && crate::api_spec::cid_hist::cid_once(received, c) ==> #[trigger] crate::api_spec::cid_hist::cid_joined(paths, c)
-    &&& !closed ==> super::hist::hist_open(paths, entries, received)
+    &&& !closed ==> super::hist::hist_open(paths, entries, received) && crate::api_spec::home_ids::home_ids(paths, entries, received, hs_path)
 }
 
 /// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).

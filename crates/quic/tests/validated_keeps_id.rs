@@ -76,7 +76,6 @@ fn open() -> Client {
 /// Three probe timeouts of a path with no round trip known: 3 x (333 + 4 x 166.5 + 25) ms.
 const THREE: u64 = 3 * (333_000 + 4 * 166_500 + 25_000);
 
-
 fn spare(seq: u64, retire_prior_to: u64, x: u8) -> Frame {
     Frame::NewConnectionId { seq, retire_prior_to, cid: vec![x; 8], reset_token: [x; 16] }
 }
@@ -122,5 +121,39 @@ fn the_other_path_takes_an_unused_id() {
     t.send(1, &id, vec![Frame::Ping], 200 * MS);
     assert_eq!((t.c.active_path(), t.c.path_dcid(0), t.c.path_dcid(1)), (1, Some(C1.to_vec()), Some(vec![0xd1; 8])));
     t.wait(100 * MS + 2 * THREE);
+    assert_eq!((t.c.phase(), t.c.active_path()), (Phase::Open, 0));
+}
+
+/// The client retires both IDs in use and gives one: the validated path takes it, not the path in use, which nobody answers on.
+#[test]
+fn the_validated_path_takes_the_only_new_id() {
+    let mut t = open();
+    t.send(0, &L0, vec![spare(1, 0, 0xd1)], 30 * MS);
+    let id = t.ids[0].clone();
+    t.send(1, &id, vec![Frame::Ping], 100 * MS);
+    assert_eq!((t.c.active_path(), t.c.path_dcid(0), t.c.path_dcid(1)), (1, Some(C1.to_vec()), Some(vec![0xd1; 8])));
+    t.send(1, &id, vec![spare(2, 2, 0xd2)], 200 * MS);
+    let after = (t.c.path_dcid(0), t.c.path_dcid(1));
+    t.wait(100 * MS + 2 * THREE);
+    assert_eq!(t.c.phase(), Phase::Open, "closed with path 0 validated: the IDs were {after:?}");
+    assert_eq!((after, t.c.active_path()), ((Some(vec![0xd2; 8]), None), 0));
+}
+
+/// The last validated path has no ID and none is unused: the server goes back to the one validated before it, which has one.
+#[test]
+fn an_older_validated_path_with_an_id_is_gone_back_to() {
+    let mut t = open();
+    t.send(1, &L0, vec![Frame::Ping], 100 * MS);
+    let data = t.out.iter().filter(|o| o.1 == 1).flat_map(|o| o.3.iter()).find_map(|f| match f {
+        Frame::PathChallenge(d) => Some(*d),
+        _ => None,
+    });
+    let id = t.ids[0].clone();
+    t.send(0, &id, vec![Frame::Ping], 200 * MS);
+    t.send(0, &id, vec![Frame::PathResponse(data.expect("path 1 is challenged"))], 210 * MS);
+    assert_eq!((t.c.path_state(1), t.c.path_dcid(1)), (Some(PathState::Validated), None));
+    t.send(2, &id, vec![Frame::Ping], 300 * MS);
+    assert_eq!((t.c.active_path(), t.c.path_dcid(0), t.c.path_dcid(2)), (2, Some(C1.to_vec()), Some(C1.to_vec())));
+    t.wait(300 * MS + 2 * THREE);
     assert_eq!((t.c.phase(), t.c.active_path()), (Phase::Open, 0));
 }

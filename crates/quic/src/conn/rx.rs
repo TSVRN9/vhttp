@@ -808,6 +808,8 @@ impl Connection {
             o.wf(),
             o.paths.has(id),
             !(e is Sent),
+            // The handshake's validation comes while its path is the only one.
+            e is Validated ==> id == o.hs_path && !o.complete,
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             self.paths.amp_trace(id) == o.paths.amp_trace(id).push(e),
@@ -834,6 +836,18 @@ impl Connection {
         assert(t.push(e).drop_last() =~= t);
         assert(o.paths.has(id));
         self.lemma_path_edit(o, id);
+        assert(super::hist::proof_kept(o.paths, self.paths, o.hs_path)) by {
+            o.paths.lemma_wf();
+            if e is Validated {
+                assert(o.wf_solo());
+                reveal(parts::wf_solo);
+                assert forall|q: PathId| #[trigger] o.paths.has(q) implies q == o.hs_path by {
+                    let i = choose|i: int| 0 <= i < o.paths.ids().len() && o.paths.ids()[i] == q;
+                    assert(o.paths.ids()[i] == q);
+                }
+            }
+            super::hist::lemma_proof_event(o.paths, self.paths, id, e, o.hs_path);
+        }
         self.lemma_dcids_same(o, id);
         if self.rs == o.rs && self.recv_h == o.recv_h {
             Connection::lemma_validated_grew(o.paths, self.paths, id);
@@ -925,6 +939,7 @@ impl Connection {
         requires
             o.wf_dcids(),
             o.wf_hist(),
+            super::hist::proof_kept(o.paths, self.paths, o.hs_path) && o.paths.has(o.hs_path),
             kept(o.paths, self.paths, id),
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
@@ -3008,6 +3023,8 @@ impl Connection {
     pub(super) fn validate_hs_path_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            // A Handshake packet was processed, so the handshake is not complete.
+            old(self).live(PacketKind::Handshake),
             old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
@@ -3218,6 +3235,7 @@ impl Connection {
             Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
             assert(self.peer_tp == old(self).peer_tp) by { reveal(Connection::dgram_frame); }
             Connection::lemma_idle_one(*old(self), *self, k, pn);
+            self.lemma_home_ids();
             Connection::lemma_packet_took(*old(self), s1, *self, path, cx.packets[i]);
             assert(self.records_only(*old(self), true, k, pn)) by { reveal(Connection::records_only); }
         }
@@ -3290,7 +3308,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
-            final(bud).asked() <= old(bud).asked() + 2 * crate::ask::m_cid() + crate::conn::m_pns(),
+            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)
@@ -3461,7 +3479,7 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_record(k),
         ensures
-            final(bud).asked() <= old(bud).asked() + 4 * crate::ask::m_cid() + crate::conn::m_pns(),
+            final(bud).asked() <= old(bud).asked() + 6 * crate::ask::m_cid() + crate::conn::m_pns(),
             paths_took(old(self).paths, final(self).paths, old(self).hs_path, path, Seq::empty()),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)

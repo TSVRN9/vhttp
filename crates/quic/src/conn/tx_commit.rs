@@ -466,6 +466,8 @@ impl Connection {
                 super::hist::lemma_dgram_kept(o.paths, self.paths, q, self.out_log@[i]);
             }
         }
+        assert(o.paths.wf() && o.paths.has(o.hs_path)) by { reveal(parts::wf_parts); }
+        super::hist::lemma_proof_event(o.paths, self.paths, q, AmpEv::Sent(out_datagram_len(d)), o.hs_path);
         self.lemma_dcids_same(o, q);
     }
 

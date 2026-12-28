@@ -26,6 +26,8 @@ use quic::api_spec::conn_fed::conn_fed;
 use quic::api_spec::conn_paths::*;
 use quic::api_spec::conn_view::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::home_ids::home_ids;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::followed::{highest, rx_followed};
 use quic::api_spec::ld_run::LdRun;
 use quic::datagram::{PathId, SpecPlain};
@@ -55,6 +57,13 @@ pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
     &&& exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x
     &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p) && (
     s.q.h3s.conn.cids.peer_cids.zero_len_spec() ==> has_dcid(s.q.h3s.conn.paths.paths, p))
+    // and the server took no ID from the handshake's path for one that has proved nothing (RFC 9000 §9.3.2)
+    &&& home_ids(
+        s.q.h3s.conn.paths.paths,
+        s.q.h3s.conn.cids.peer_cids.entries(),
+        s.q.h3s.conn.cids.peer_cids.received_cids(),
+        s.q.h3s.conn.hs.hs_path,
+    )
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
@@ -536,7 +545,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
             assert(plains(b)[i].kind == PacketKind::OneRtt);
         }
     }
-    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids.zero_len_spec())) by {
+    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids, q.hs.hs_path)) by {
         reveal(rx_followed);
     }
     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));

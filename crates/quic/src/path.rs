@@ -281,6 +281,11 @@ pub open spec fn usable(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_failed
 }
 
+/// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
+pub open spec fn proven(p: SpecPath) -> bool {
+    p.state is Validated && p.mtu_ok
+}
+
 /// An expiring challenge on this path was an MTU probe.
 pub open spec fn mtu_fail(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_ok
@@ -759,6 +764,74 @@ impl Paths {
         assert forall|q: PathId| self.last_validated_spec() is None && #[trigger] self.has(q) implies !usable(self.path(q)) by {
             assert(!self.hist_spec().contains(q));
         }
+    }
+
+    /// `last_homed`'s loop: the entries from `n` on have no connection ID.
+    proof fn lemma_homed(&self, n: int)
+        requires
+            self.wf(),
+            0 <= n <= self.hist_spec().len(),
+            forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
+        ensures
+            crate::api_spec::p10a::homed_target(self.hist_spec(), *self) == crate::api_spec::p10a::homed_target(self.hist_spec().take(n), *self),
+        decreases self.hist_spec().len() - n,
+    {
+        let h = self.hist_spec();
+        if n < h.len() {
+            self.lemma_homed(n + 1);
+            let t = h.take(n + 1);
+            assert(t.drop_last() =~= h.take(n));
+            assert(t.last() == h[n]);
+            assert(self.path(h[n]).dcid is None);
+        } else {
+            assert(h.take(n) =~= h);
+        }
+    }
+
+    /// The most recent usable path that has a connection ID to send under.
+    pub fn last_homed(&self) -> (r: Option<PathId>)
+        requires
+            self.wf(),
+        ensures
+            r == crate::api_spec::p10a::homed_target(self.hist_spec(), *self),
+            r matches Some(q) ==> self.has(q) && usable(self.path(q)) && self.path(q).dcid is Some,
+            r is None ==> forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) ==> self.path(q).dcid is None,
+    {
+        proof { self.lemma_wf(); }
+        let mut n = self.nh;
+        while n > 0
+            invariant
+                self.wf(),
+                n <= self.nh,
+                self.nh <= MAX_PATHS,
+                forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
+            decreases n,
+        {
+            let q = self.hist[n - 1];
+            proof {
+                self.lemma_wf();
+                assert(self.hist_spec()[n - 1] == q);
+                assert(self.hist_spec().contains(q));
+            }
+            if self.dcid(q).is_some() {
+                proof {
+                    self.lemma_homed(n as int);
+                    let t = self.hist_spec().take(n as int);
+                    assert(t.last() == q);
+                }
+                return Some(q);
+            }
+            n -= 1;
+        }
+        proof {
+            self.lemma_homed(0);
+            assert forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) implies self.path(q).dcid is None by {
+                assert(self.hist_spec().contains(q));
+                let k = choose|k: int| 0 <= k < self.hist_spec().len() && self.hist_spec()[k] == q;
+                assert(self.path(self.hist_spec()[k]).dcid is None);
+            }
+        }
+        None
     }
 
     /// The invariant, as the rest of the crate sees it.
