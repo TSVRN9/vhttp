@@ -1380,6 +1380,60 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     /// A Closed connection's CRYPTO stores and its Initial and Handshake send contexts to their teardown slots
     /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op unless Closed.
     #[verifier::spinoff_prover]
+    /// Whether loss recovery has a record still to process (`H3ServerApi::has_records`).
+    pub fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= quic::api::cost::x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(0),
+            r == quic::conn::v_has_records(self.view().v_conn_spec()),
+    {
+        proof {
+            self.s.lemma_wf();
+        }
+        self.s.has_records(Tracked(b))
+    }
+
+    /// One record of loss recovery's queue (`H3ServerApi::count_record`), then the key slots' sync.
+    #[verifier::spinoff_prover]
+    pub fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= crate::api::x_qs_count(),
+        ensures
+            final(self).wf(),
+            crate::api::qs_count_step(old(self).view(), final(self).view()),
+            v_rec_measure(old(self).view().v_conn_spec()) <= 2 * quic::api::recovery::MAX_RECORDS,
+            old(b).n() - final(b).n() <= crate::api::x_qs_count(),
+            sized() && S::capped() ==> final(b).asked() + quic::api_spec::mem_ask::m_c_weight() * v_rec_measure(
+                final(self).view().v_conn_spec()) <= old(b).asked() + quic::api_spec::mem_ask::m_c_weight() * v_rec_measure(
+                old(self).view().v_conn_spec()),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        self.s.count_record(Tracked(b));
+        let ghost c2 = self.s.view().conn;
+        proof {
+            self.s.lemma_wf();
+            assert(c2.v_crypto_kept(v0.h3s.conn));
+            assert(c2.v_phase_spec() == v0.h3s.conn.v_phase_spec());
+            assert(c2.v_live(PacketKind::OneRtt) == v0.h3s.conn.v_live(PacketKind::OneRtt));
+            lemma_tp_kept_of(c2, v0.h3s.conn);
+            lemma_told_all(v0, self.view());
+        }
+        let ghost h2 = self.s.view();
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            assert(self.view().h3s == h2);
+            self.s.lemma_wf();
+        }
+    }
+
     pub fn retire(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),

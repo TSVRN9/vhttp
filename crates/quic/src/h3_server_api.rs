@@ -999,10 +999,10 @@ pub trait H3ServerApi: Sized {
     fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
-            old(b).n() >= x_h3s_call(self.mem_len()),
+            old(b).n() >= crate::api::cost::x_conn(0),
         ensures
             final(b).asked() <= old(b).asked(),
-            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            old(b).n() - final(b).n() <= crate::api::cost::x_conn(0),
             r == crate::conn::v_has_records(self.view().conn),
     ;
 
