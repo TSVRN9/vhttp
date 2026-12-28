@@ -244,7 +244,7 @@ pub proof fn lemma_renewed_sent(n: LdRun, i: int)
 }
 
 /// One event takes the history on.
-proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+pub proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
     requires
         rx_rec_ev_ok(o, n, e, path, packets, now, tp),
     ensures
@@ -261,7 +261,7 @@ proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Se
             }
         },
         RxRecEv::DiscardInitial(i) => super::ld_heard::lemma_heard_one_grew(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
-        RxRecEv::Ack(i, j) => {
+        RxRecEv::Ack(i, j, _) => {
             let f = rx_frame(packets, i, j)->0;
             super::ld_after::lemma_frame_grew(o.ld, n.ld, (packets[i as int].kind, f), now, tp);
         },

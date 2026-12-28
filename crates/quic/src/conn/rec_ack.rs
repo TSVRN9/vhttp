@@ -140,6 +140,8 @@ pub fn rs_on_ack(
         res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
         // And those it obliges.
         res is Ok ==> crate::api_spec::ld_heard::ld_ran(old(r).ld(), final(r).ld(), k, a@, now, tp),
+        // RFC 9002 §6.1.2: the loss pass is by the `active` path's time threshold.
+        res is Ok ==> crate::api_spec::ack_path::passes_on(final(r).ld().steps, old(r).ld().steps.len() as int, active),
         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
 {
     hide(lt_ok);
@@ -224,7 +226,7 @@ proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: Packet
         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
         forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     let c = LdCause::Ack { k, a, now, q: active, mad: tp.mad };
     lemma_batches_rtt(r1.view(), r.view(), k, a, 0);
@@ -267,7 +269,7 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
                 && o.store(k).ents()[i].1.path == q && o.store(k).ents()[i].1.epoch == e,
         sample is None ==> forall|i: int| 0 <= i < o.store(k).ents().len() ==> #[trigger] o.store(k).ents()[i].0 != a.largest,
     ensures
-        rs_acked(o, r, k, a, now, tp),
+        rs_acked(o, r, k, a, now, active, tp),
 {
     lemma_batches_rtt(r1.view(), r2.view(), k, a, cnt);
     lemma_after_lt(o, r1, r2, r, k);
@@ -313,7 +315,7 @@ pub open spec fn rs_ranged(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketK
 }
 
 /// What `rs_on_ack` says of an ACK frame `a` of space `k` taken at `now`, beside what it keeps.
-pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
+pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, active: PathId, tp: AckTp) -> bool {
     &&& forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec()
     &&& lt_ok(o) ==> lt_ok(r)
     &&& rec_ack_step(o.view(), r.view(), k, a, now, tp)
@@ -321,6 +323,31 @@ pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck,
     &&& ack_exact(o, r, k, a)
     &&& crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, tp.mad)
     &&& crate::api_spec::ld_heard::ld_ran(o.ld(), r.ld(), k, a, now, tp)
+    &&& crate::api_spec::ack_path::passes_on(r.ld().steps, o.ld().steps.len() as int, active)
+}
+
+/// The frame's steps, its name and what it causes, pass no other path than `q`.
+proof fn lemma_ack_passes(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: crate::ack::SpecAck, now: u64, q: PathId, mad: u64)
+    requires
+        crate::api_spec::ld_heard::did_one(o, m, LdAct::Named { k, largest: a.largest }),
+        ld_by(m, n, LdCause::Ack { k, a, now, q, mad }),
+    ensures
+        crate::api_spec::ack_path::passes_on(n.steps, o.steps.len() as int, q),
+{
+    reveal(crate::api_spec::ack_path::passes_on);
+    reveal(ld_by);
+    reveal(LdRun::grew);
+    assert forall|x: int| o.steps.len() <= x < n.steps.len() implies match (#[trigger] n.steps[x]).act {
+        LdAct::Lost { q: q2, .. } => q2 == q,
+        LdAct::LossTime { q: q2, .. } => q2 == q,
+        _ => true,
+    } by {
+        if x == o.steps.len() {
+            assert(n.steps.subrange(0, m.steps.len() as int)[x] == m.steps[x]);
+        } else {
+            assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[x].act));
+        }
+    }
 }
 
 proof fn lemma_no_batch(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a: crate::ack::SpecAck)
@@ -466,10 +493,13 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
         ack_exact(o, r, k, a),
     ensures
         crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, mad),
+        crate::api_spec::ack_path::passes_on(r.ld().steps, o.ld().steps.len() as int, q),
 {
     reveal(ack_exact);
     let c = LdCause::Ack { k, a, now, q, mad };
     lemma_by_trans(r1.ld(), r2.ld(), r.ld(), c);
+    r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
+    lemma_ack_passes(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
     r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
     r.lemma_fl(k);
     let s = r.store(k).ents();
@@ -1603,6 +1633,8 @@ impl Connection {
             r is Ok ==> ack_exact(old(self).rs, final(self).rs, k, a@),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
+            // RFC 9002 §6.1.2: the loss pass is by the active path's time threshold.
+            r is Ok ==> crate::api_spec::ack_path::passes_on(final(self).ld_run().steps, old(self).ld_run().steps.len() as int, path_slot(old(self).paths.active_spec())),
     {
         let ghost c0 = *self;
         proof {

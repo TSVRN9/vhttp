@@ -271,6 +271,7 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
+            f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); }
@@ -426,6 +427,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::n9_from(*old(self), *final(self), rand@),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(allowed_conn_frame_err); }
         proof { reveal(parts::wf_parts); reveal(Connection::frame_judged); reveal(super::frame_stop::given_by); reveal(frame_stop); reveal(frame_moves); reveal(Connection::moved_cids); }

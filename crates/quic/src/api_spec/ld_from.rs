@@ -77,7 +77,7 @@ pub proof fn lemma_from_cat(a: LdRun, b: LdRun, c: LdRun, s1: ISet<SpecPlain>, s
 
 /// An event that is no ACK frame's, or one of packet `i`.
 pub open spec fn ev_of(e: RxRecEv, i: int) -> bool {
-    e matches RxRecEv::Ack(x, _) ==> x == i
+    e matches RxRecEv::Ack(x, _, _) ==> x == i
 }
 
 pub proof fn lemma_from_one(o: LdRun, n: LdRun, act: LdAct, src: ISet<SpecPlain>)
@@ -101,7 +101,7 @@ proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: IS
         ld_from(o.ld, n.ld, src),
 {
     match e {
-        RxRecEv::Ack(x, j) => {
+        RxRecEv::Ack(x, j, _) => {
             reveal(ld_ack);
             reveal(ld_by);
             reveal(ld_from);

@@ -661,7 +661,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
                 &&& #[trigger] ps[i].kind == k
                 &&& ps[i].pn == pn
                 &&& forall|j: int| 0 <= j < ps[i].frames.len() && #[trigger] ps[i].frames[j] is Ack
-                    ==> evs.contains(crate::conn::RxRecEv::Ack(i as nat, j as nat))
+                    ==> exists|q: u64| #[trigger] evs.contains(crate::conn::RxRecEv::Ack(i as nat, j as nat, q))
                 &&& evs.contains(crate::conn::RxRecEv::Burst(i as nat))
             } by {
             assert(ps[0].kind == k && ps[0].pn == pn);
