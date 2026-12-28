@@ -2827,7 +2827,12 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
-        &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+        //# If the last 16 bytes of the datagram are identical in value to a
+        //# stateless reset token, the endpoint MUST enter the draining period
+        //# and not send any further packets on this connection.
+        // A closing connection too: it would else go on sending its CONNECTION_CLOSE.
+        &&& old.reset_matches(tail@) && (old.phase_spec() is Open || old.phase_spec() is Closing) ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
         &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()

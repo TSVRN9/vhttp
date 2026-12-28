@@ -312,6 +312,8 @@ pub proof fn lemma_reset_drained(old: SpecQuicServer, tail: Seq<u8>, now: u64, n
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, Some(tail)),
         old.h3s.conn.v_phase_spec() is Open && old.h3s.conn.v_reset_matches(tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
+        // A closing connection stops sending too (RFC 9000 §10.3.1).
+        old.h3s.conn.v_phase_spec() is Closing && old.h3s.conn.v_reset_matches(tail) ==> new.h3s.conn.v_phase_spec() is Draining,
         // Said of the logs: no token of an ID in use is passed over.
         conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && told_alone(old.h3s.conn, tail) ==> !(new.h3s.conn.v_phase_spec() is Open),
 {

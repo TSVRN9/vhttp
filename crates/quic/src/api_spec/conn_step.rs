@@ -759,7 +759,12 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& new.v_out_log() == old.v_out_log()
     // The clock is the call's, a match or none: a close that HTTP/3 makes after it starts its period then (§10.2).
     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
-    &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# If the last 16 bytes of the datagram are identical in value to a
+    //# stateless reset token, the endpoint MUST enter the draining period
+    //# and not send any further packets on this connection.
+    // A closing connection too: it would else go on sending its CONNECTION_CLOSE.
+    &&& old.v_reset_matches(tail) && (old.v_phase_spec() is Open || old.v_phase_spec() is Closing) ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
     &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()

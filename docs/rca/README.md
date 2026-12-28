@@ -48,6 +48,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
 - `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
 - `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refused: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6).
+- `2026-12-28-reset-while-closing.md`: the reset clause asked only an open connection to drain; a closing one could keep sending (C6).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).

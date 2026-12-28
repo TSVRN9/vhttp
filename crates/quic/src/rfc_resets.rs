@@ -246,6 +246,17 @@ pub proof fn lemma_unused_rejects(g: Seq<SpecFrame>, log: Seq<SpecOutDatagram>, 
 {
 }
 
+/// A closing connection given a token it looks for that stays closing, and would send its CONNECTION_CLOSE again.
+pub proof fn lemma_closing_reset_rejects(old: SpecConn, new: SpecConn, t: Seq<u8>, now: u64)
+    requires
+        old.v_reset_matches(t),
+        old.v_phase_spec() is Closing,
+        new.v_phase_spec() is Closing,
+    ensures
+        !crate::api_spec::conn_step::conn_step_on_reset_candidate(old, new, t, now),
+{
+}
+
 /// The token of an ID the client told us to retire.
 pub proof fn lemma_retired_rejects(g: Seq<SpecFrame>, log: Seq<SpecOutDatagram>, i: int, s: u64, c: Seq<u8>, t: Seq<u8>)
     requires

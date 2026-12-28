@@ -174,7 +174,8 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches(tail@) && (old(self).phase_spec() is Open || old(self).phase_spec() is Closing)
+                ==> final(self).phase_spec() is Draining,
             old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
@@ -215,7 +216,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).phase_spec() is Open || old(self).phase_spec() is Closing ==> final(self).phase_spec() is Draining,
             !(final(self).phase_spec() is Open),
             final(self).phase_spec() is Closed ==> old(self).phase_spec() is Closed,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
