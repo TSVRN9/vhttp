@@ -32,3 +32,6 @@ cl-acts-paths: mm-path-act (1), (3), (5), mm-rec-paths. e5-deadlines: nobody.
 3. Still owed to the coordinator: the narrowed MM clauses from cl-actok merged, and a reason for each new fn without a MIR step bound.
 4. Merge `phase-cl-acts-paths` at b2389c50c (Ready: 42b1c046f; not merged here): `master::underway` and `asked_still` changed, so did
    quic `conn/cids.rs` and `conn/rx.rs`.
+5. Merge `phase-cl-actok` at b1f7b435c, not its tip (from cl-actok: MM-198 (a), the MM-202 clause, `space_done`; checked by module only). The commits
+   after it are MM-203, unfinished (`sized_since.rs` fails). mm-resent-acked is open again as a server bug on the same send path as
+   mm-reset-through. cl-actok does not take e5-deadlines.
