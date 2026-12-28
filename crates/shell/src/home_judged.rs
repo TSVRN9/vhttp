@@ -675,6 +675,77 @@ proof fn lemma_ends_declared(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64, u: int,
     theorem_judged(r, i, 0, r.at(i + 1).v, y.k, u, v);
 }
 
+/// ... when the step takes its last packet.
+#[verifier::spinoff_prover]
+proof fn lemma_fated_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
+    requires
+        ld_ok(r) && homed(r, 0) && unreset(r),
+        0 <= i < r.steps.len(),
+        slot_addr(m, 0) == x,
+        takes_live(r.at(i), r.steps[i].act),
+        !excepted(h, cfg, l, a, r, i, p, q),
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], mad, u, v),
+        r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
+        ({
+            let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& pkts(h, a + ys) == pkts(h, a)
+            &&& is_lost(a + ys, pkts(h, a)[p].k, pkts(h, a)[p].pn)
+            &&& is_lost(a + ys, pkts(h, a)[q].k, pkts(h, a)[q].pn)
+        }),
+        r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len(),
+    ensures
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
+{
+    hide(tls);
+    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+    let c = r.at(i).v.backlog[0];
+    let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
+    assert(!between(told(r, i, y.k), y.pn, z.pn as int)) by {
+        reveal(excepted);
+    }
+    lemma_ends_declared(r, i, y, z, mad, u, v);
+    let f = lemma_declared_acts(r, i, m, x);
+    assert(ys[1] == (Act::Persist { to: x }));
+    lemma_both_persisted(h, a, ys, x, p, q);
+}
+
+/// ... when packets of it still wait.
+#[verifier::spinoff_prover]
+proof fn lemma_fated_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
+    requires
+        ld_ok(r) && homed(r, 0) && unreset(r),
+        0 <= i < r.steps.len(),
+        slot_addr(m, 0) == x,
+        takes_live(r.at(i), r.steps[i].act),
+        !excepted(h, cfg, l, a, r, i, p, q),
+        shown_in(r.at(i).v.backlog[0], pkts(h, a)[p], pkts(h, a)[q], mad, u, v),
+        r.at(i + 1).v.rtt[0].first_sample_time matches Some(f) && f < r.at(i).v.backlog[0].records[u].time,
+        ({
+            let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            &&& r.steps[i].act->Pump_mad == mad && their_mad(tls(h, cfg, l, a + ys).1) == mad
+            &&& pkts(h, a + ys) == pkts(h, a)
+            &&& is_lost(a + ys, pkts(h, a)[p].k, pkts(h, a)[p].pn)
+            &&& is_lost(a + ys, pkts(h, a)[q].k, pkts(h, a)[q].pn)
+        }),
+        r.at(i).v.backlog[0].next + 1 < r.at(i).v.backlog[0].records.len(),
+    ensures
+        fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
+{
+    hide(tls);
+    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+    let c = r.at(i).v.backlog[0];
+    let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
+    lemma_at(r, i);
+    lemma_queue_moves(r.at(i), r.steps[i].act, r.at(i + 1));
+    let d = r.at(i + 1).v.backlog[0];
+    assert(d == (SpecRecBatch { next: c.next + 1, ..c }));
+    assert(shown_in(d, y, z, mad, u, v)) by {
+        reveal(shown_in);
+    }
+    assert(sampled_in(r, i + 1, d, y, z, mad));
+}
+
 /// Of a pair that the batch begun shows.
 #[verifier::spinoff_prover]
 proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr, mad: u64, p: int, q: int, u: int, v: int)
@@ -696,27 +767,10 @@ proof fn lemma_fated_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
     ensures
         fated(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1, x, p, q, x),
 {
-    hide(tls);
-    let ys = step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
-    let c = r.at(i).v.backlog[0];
-    let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-    if c.next + 1 >= c.records.len() {
-        assert(!between(told(r, i, y.k), y.pn, z.pn as int)) by {
-            reveal(excepted);
-        }
-        lemma_ends_declared(r, i, y, z, mad, u, v);
-        let f = lemma_declared_acts(r, i, m, x);
-        assert(ys[1] == (Act::Persist { to: x }));
-        lemma_both_persisted(h, a, ys, x, p, q);
+    if r.at(i).v.backlog[0].next + 1 >= r.at(i).v.backlog[0].records.len() {
+        lemma_fated_last(h, cfg, l, a, r, i, m, x, mad, p, q, u, v);
     } else {
-        lemma_at(r, i);
-        lemma_queue_moves(r.at(i), r.steps[i].act, r.at(i + 1));
-        let d = r.at(i + 1).v.backlog[0];
-        assert(d == (SpecRecBatch { next: c.next + 1, ..c }));
-        assert(shown_in(d, y, z, mad, u, v)) by {
-            reveal(shown_in);
-        }
-        assert(sampled_in(r, i + 1, d, y, z, mad));
+        lemma_fated_kept(h, cfg, l, a, r, i, m, x, mad, p, q, u, v);
     }
 }
 

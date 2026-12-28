@@ -185,6 +185,7 @@ pub proof fn lemma_three(r: LdRun, i: int)
         r.at(i).fl.len() == 3 && r.at(i).la.len() == 3 && r.at(i).next.len() == 3 && r.at(i).mark.len() == 3,
     decreases i,
 {
+    hide(ld_step);
     if i > 0 {
         lemma_three(r, i - 1);
         lemma_step_at(r, i - 1);
