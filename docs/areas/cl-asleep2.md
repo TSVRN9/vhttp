@@ -35,3 +35,5 @@ therefore on a history without it.
 
 Handed over at 794dfb118 (was eaf6956e9 on phase-cl-asleep2, before its attribution lines were stripped): quic, quictls and shell whole on seed 0, the changed modules on seeds 1 to 4, cargo test, the cheap gates.
 Not run: ct-check (the exec code changed is what the merged branches bring), interop, mutant runs.
+
+phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the same checks and h3 whole on seed 0.
