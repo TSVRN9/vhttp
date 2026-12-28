@@ -1909,6 +1909,19 @@ pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
 {
 }
 
+/// `v_rx_moved_ok`'s body.
+pub proof fn lemma_unfold_v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>)
+    ensures
+        v_rx_moved_ok(o, n, i, j, path, packets) == ({
+            &&& n.v == o.v
+            &&& n.ld == o.ld
+            &&& i < packets.len()
+            &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
+                || j == rx_frames_len(packets, i) + 2
+        }),
+{
+}
+
 /// `v_same_dcid`'s body.
 pub proof fn lemma_unfold_v_same_dcid(d: SpecOutDatagram)
     ensures

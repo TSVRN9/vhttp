@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_rx_moved_ok, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -1595,6 +1595,16 @@ pub(super) proof fn lemma_bridge_responses_echoed()
 {
     assert forall|cn: Connection, o: Connection, d: SpecOutDatagram| #![trigger cn.view_spec().v_responses_echoed(o.view_spec(), d)] #![trigger cn.responses_echoed(o, d)] cn.view_spec().v_responses_echoed(o.view_spec(), d) == cn.responses_echoed(o, d) by {
         lemma_unfold_v_responses_echoed(cn.view_spec(), o.view_spec(), d);
+    }
+}
+
+/// `v_rx_moved_ok` is `rx_moved_ok` on the view.
+pub(super) proof fn lemma_bridge_rx_moved_ok()
+    ensures
+        forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets),
+{
+    assert forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets) by {
+        lemma_unfold_v_rx_moved_ok(o, n, i, j, path, packets);
     }
 }
 
