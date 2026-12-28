@@ -75,4 +75,4 @@ Not done. A smaller cut of the parent's design (all errors handed over, one chos
 3. Delete `errors_answered` (`lemma_errors_all`, `lemma_unproved_boot`, `critic/premises.rs`, docs). Arms W, G and O are close-opened's and are
    needed first too.
 
-**Next step:** `git apply --3way docs/areas/cl-close-errors-wip/arm-e-quic.patch`, then make `quic/h3s_rx` and `quic/h3s_kp` verify.
+**Next step:** `git apply --3way --exclude=docs/areas/cl-close-errors.md docs/areas/cl-close-errors-wip/arm-e-quic.patch`, then make `quic/h3s_rx` and `quic/h3s_kp` verify.
