@@ -53,7 +53,10 @@ pub proof fn lemma_probe_kept_past_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         }
         assert(!waits_probe(h, d, j));
     }
-    assert(waiting(h, a) == 0);
+    assert(waiting(h, a) == 0) by {
+        reveal(waiting);
+    }
+    assert(probes(h, c) == 1 && probes(h, d) == 1);
 }
 
 /// The same, while another space still waits: the allowance held for its probe carries nothing but that.
@@ -97,8 +100,12 @@ pub proof fn lemma_owed_probe_after_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, b:
     lemma_waits(h, cfg, l, b, k);
     assert(waits_probe(h, c, k) && unprobed(h, cfg, l, c, k));
     assert(waits_probe(h, a, k) && unprobed(h, cfg, l, a, k));
-    assert(probes(h, b) == 2 && probes(h, c) == 2);
-    assert(waiting(h, a) >= 1);
+    assert(probes(h, b) == 2);
+    assert(probes(h, c) == 2);
+    assert(waiting(h, a) >= 1) by {
+        reveal(waiting);
+    }
+    assert(probes(h, a) >= 1);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4

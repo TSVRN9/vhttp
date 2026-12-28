@@ -692,6 +692,7 @@ pub open spec fn waits_probe(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool
 }
 
 /// How many spaces wait for their probe (`waits_probe`).
+#[verifier::opaque]
 pub open spec fn waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
     (if waits_probe(h, a, PacketKind::Initial) { 1nat } else { 0 }) + (if waits_probe(h, a, PacketKind::Handshake) { 1nat } else { 0 }) + (
     if waits_probe(h, a, PacketKind::OneRtt) { 1nat } else { 0 })
