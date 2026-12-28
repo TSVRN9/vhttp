@@ -33,20 +33,26 @@ verus! {
 // The corners
 // =====================================================================================================================
 
+/// An act of `b` from the `e`th on opened a packet in front of `off` of `h[at]`, or of an earlier datagram.
+pub open spec fn opened_later(b: Seq<Act>, e: int, at: int, off: nat) -> bool {
+    exists|i: int| e <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } && (m < at || m == at && o < off))
+}
+
 /// The number of the packet `p` at `off` of `h[at]` was refused at its turn, `x` acts into the life, for a full record, and by the offsets in the acts it was not
-/// its turn, which the master asks for.
-pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, x: int) -> bool {
+/// its turn, which the master asks for. For a packet not in error the datagram's own `e` acts are in order: only an act after them can be out of it.
+pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, x: int, e: int) -> bool {
     &&& first_turn(l, ev_data(h[at]), judged_after(ev_data(h[at]), off, bad), x)
     &&& full_record(h, l.acts.take(x), PacketKind::Initial, p.pn)
     &&& !in_order_at(in_turn(h, l, at), x, at, off)
+    &&& bad || opened_later(in_turn(h, l, at), e, at, off)
 }
 
 /// Where nothing is proved of the packet at `off` of `h[at]`, that opens as `p` or is in error (`bad`), for life `l`, which `h[at]` began and which did its first `e` acts with it:
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
-/// - its number was refused out of order (`full_oddly`).
+/// - its number was refused out of order (`full_oddly`): it is in error, or an act after the datagram's opened a packet in front of it.
 pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, e: int) -> bool {
     ||| bad && first_behind(ev_data(h[at]), off)
-    ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x)
+    ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x, e)
 }
 
 /// The corners of a packet of generation `g` for the life `l` that `h[at]` began, by its acts without loss recovery's.
@@ -244,6 +250,30 @@ proof fn lemma_was_act(l: Life, c: Seq<Act>, b: Seq<Act>, at: int, e: int, p: Sp
 // One packet
 // =====================================================================================================================
 
+/// The datagram's acts are in order at a packet of it that its turn divides them by, so the turn's are if none after them opened a packet in front.
+#[verifier::spinoff_prover]
+proof fn lemma_in_order(h: Seq<Ev>, l: Life, at: int, off: nat, x: int, e: int)
+    requires
+        birth_acts(l, at, e),
+        0 <= x <= e,
+        cut_places(l, x, e, off),
+        !opened_later(in_turn(h, l, at), e, at, off),
+    ensures
+        in_order_at(in_turn(h, l, at), x, at, off),
+{
+    lemma_birth_in(h, l, at, e);
+    let b = in_turn(h, l, at);
+    assert forall|i: int| 0 <= i < x implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m < at || m == at && o < off) by {
+        assert(b[i] == l.acts[i]);
+    }
+    assert forall|i: int| x <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: m, off: o, .. } ==> m > at || m == at && o >= off) by {
+        assert(b[i] == l.acts[i]);
+        if i >= e && b[i] is Opened && (b[i]->Opened_at < at || b[i]->Opened_at == at && b[i]->Opened_off < off) {
+            assert(opened_later(b, e, at, off));
+        }
+    }
+}
+
 /// Outside the corners the answer is an act, or a number refused in order.
 #[verifier::spinoff_prover]
 proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> (r: (int, int))
@@ -279,8 +309,11 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
     } else {
         let y = judged_after(d, off, bad);
         let x = choose|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, y, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
-            h, l.acts.take(x), PacketKind::Initial, p.pn));
-        assert(!full_oddly(h, l, at, off, p, bad, x));
+            h, l.acts.take(x), PacketKind::Initial, p.pn)) && cut_places(l, x, e, y);
+        assert(!full_oddly(h, l, at, off, p, bad, x, e));
+        if !bad && full_record(h, l.acts.take(x), PacketKind::Initial, p.pn) {
+            lemma_in_order(h, l, at, off, x, e);
+        }
         (e, x)
     }
 }

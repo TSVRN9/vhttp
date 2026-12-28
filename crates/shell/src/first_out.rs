@@ -23,7 +23,7 @@ use crate::record::*;
 use crate::taken::{lemma_added, lemma_prefix};
 use crate::theorem::*;
 use crate::why_run::{first_rx, led_ok};
-use crate::whys::{lemma_act_got, rx_same_pkts};
+use crate::whys::{lemma_act_got, lemma_places_len, rx_same_pkts};
 use crate::wrote::*;
 use quic::api_spec::conn_view::RxPkt;
 use quic::api_spec::refusals::refused_for;
@@ -53,8 +53,15 @@ pub open spec fn first_turn(l: Life, d: Seq<u8>, off: nat, x: int) -> bool {
     forall|i: int| 0 <= i < x ==> ((#[trigger] l.acts[i]) matches Act::Opened { p, .. } ==> first_front(d, off, p))
 }
 
+/// Of the first `e` acts of `l`, those before act `x` opened packets that lie in front of `off`, and those from `x` on none that does.
+pub open spec fn cut_places(l: Life, x: int, e: int, off: nat) -> bool {
+    &&& forall|i: int| 0 <= i < x ==> ((#[trigger] l.acts[i]) matches Act::Opened { off: o, .. } ==> o < off)
+    &&& forall|i: int| x <= i < e ==> ((#[trigger] l.acts[i]) matches Act::Opened { off: o, .. } ==> off <= o)
+}
+
 /// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error
 /// (`bad`), and so is one behind it; or when its turn came, for one in error after all others of the datagram, its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
+/// At that turn the datagram's acts divide by where their packets lie (`cut_places`).
 pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| p.dcid != l.odcid
     ||| p.scid != first_scid(l.acts)
@@ -64,7 +71,7 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
         l.acts.take(x),
         PacketKind::Initial,
         p.pn,
-    ))
+    )) && cut_places(l, x, e, judged_after(d, off, bad))
 }
 
 /// Each packet of the datagram `h[at]` that began life `l`, an Initial to the ID the life has for the client's first choice: an act, or a reason why not; or what it brought ended the
@@ -161,6 +168,59 @@ proof fn lemma_first_act(m: Life, z: Life, log: Seq<TlsCall>, at: int, r: int, s
     lemma_entered_act(l, a, log, m, z, at, r, p);
 }
 
+/// More acts took no fewer packets.
+proof fn lemma_got_mono(h: Seq<Ev>, b: Seq<Act>, x: int, y: int)
+    requires
+        0 <= x <= y <= b.len(),
+    ensures
+        got_pkts(raw(h, b.take(x))).len() <= got_pkts(raw(h, b.take(y))).len(),
+    decreases y,
+{
+    if x < y {
+        lemma_got_mono(h, b, x, y - 1);
+        let c = b.take(y);
+        assert(c.drop_last() =~= b.take(y - 1));
+        assert(raw(h, c).drop_last() =~= raw(h, c.drop_last()));
+    }
+}
+
+/// Where the packets of the acts lie, by the log's places: the first `n` in front of `off`, the rest not.
+proof fn lemma_cut_places(h: Seq<Ev>, m: Seq<Act>, z: Life, x: int, off: nat, places: Seq<nat>, n: int)
+    requires
+        m.is_prefix_of(z.acts),
+        0 <= x <= m.len(),
+        got_places(raw(h, m)) == places,
+        got_pkts(raw(h, m.take(x))).len() == n,
+        forall|g: int| 0 <= g < n ==> #[trigger] places[g] < off,
+        forall|g: int| n <= g < places.len() ==> off <= #[trigger] places[g],
+    ensures
+        cut_places(z, x, m.len() as int, off),
+{
+    let e = m.len() as int;
+    assert(m.take(e) =~= m);
+    assert forall|i: int| 0 <= i < x implies ((#[trigger] z.acts[i]) matches Act::Opened { off: o, .. } ==> o < off) by {
+        assert(z.acts[i] == m[i]);
+        if m[i] is Opened {
+            lemma_act_got(h, m, i, x);
+            lemma_act_got(h, m, i, e);
+            let g = got_pkts(raw(h, m.take(i))).len() as int;
+            assert(g < n);
+            assert(places[g] < off);
+        }
+    }
+    assert forall|i: int| x <= i < e implies ((#[trigger] z.acts[i]) matches Act::Opened { off: o, .. } ==> off <= o) by {
+        assert(z.acts[i] == m[i]);
+        if m[i] is Opened {
+            lemma_act_got(h, m, i, e);
+            lemma_got_mono(h, m, x, i);
+            lemma_places_len(raw(h, m));
+            let g = got_pkts(raw(h, m.take(i))).len() as int;
+            assert(n <= g < places.len());
+            assert(off <= places[g]);
+        }
+    }
+}
+
 /// The acts done when the turn of a packet came whose number was refused.
 proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq<u8>, off: nat, pn: u64, rx: Seq<RxPkt>) -> (x: int)
     requires
@@ -169,8 +229,10 @@ proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq
         m.acts.is_prefix_of(z.acts),
         forall|i: int| 0 <= i < m.acts.len() ==> !((#[trigger] m.acts[i]) is Sent),
         first_refused(q.log, d, off, pn, rx),
+        got_places(raw(h, m.acts)) == got_places(q.log),
     ensures
         0 <= x <= m.acts.len(),
+        cut_places(z, x, m.acts.len() as int, off),
         first_turn(z, d, off, x),
         was_opened(z.acts.take(x), PacketKind::Initial, pn) || full_record(h, z.acts.take(x), PacketKind::Initial, pn),
 {
@@ -187,6 +249,8 @@ proof fn lemma_first_cut(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: Seq
         }
     }
     assert(took(h, a, rx));
+    assert(got_pkts(raw(h, a)).len() == rx.len());
+    lemma_cut_places(h, m.acts, z, x, off, got_places(q.log), rx.len() as int);
     assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) is Sent) by {
         assert(a[i] == m.acts[i]);
     }
@@ -219,6 +283,7 @@ proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: 
         initial_od(d) == Some(z.odcid),
         first_scid(z.acts) == scid_of(q.log),
         first_why(q.log, d, off, p, bad),
+        got_places(raw(h, m.acts)) == got_places(q.log),
     ensures
         first_reason(h, z, d, m.acts.len() as int, off, p, bad),
 {
@@ -258,7 +323,7 @@ proof fn lemma_first_packets(h: Seq<Ev>, cfg: SpecConfig, s: SpecSlot, m: Life, 
         reveal(view_known);
         reveal(first_rx);
     }
-    assert(took(h, m.acts, q.h3s.conn.rx_log) && rx_same_pkts(q)) by {
+    assert(took(h, m.acts, q.h3s.conn.rx_log) && rx_same_pkts(q) && got_places(raw(h, m.acts)) == got_places(q.log)) by {
         reveal(view_known);
         lemma_took_told(h, cfg, m, q);
     }

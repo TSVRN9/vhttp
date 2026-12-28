@@ -18,6 +18,14 @@ those before the dropped packet lie in front of it and those after it not, and t
 `shell` reads the first half: `whys::came_to` puts what the life had opened in front, and `packets_left::turned_oddly`'s ID-or-keys arm is left
 only for a packet in error (the premise `errors_answered`).
 
+## Done: the first datagram's packets, but for an act after the datagram's own
+
+The first datagram's log names the walk's places too (`qs_taken::born_offs`, kept in `born_logged` as `born_walked`), and
+`qs_first::first_refused` says of them that those of the packets processed before the refusal lie in front and those entered after do not.
+`first_out::first_reason` hands that over as `cut_places`. So for a packet not in error `first_met::full_oddly` holds only if an act from the
+`e`th on of the turn opened a packet in front of it (`first_met::opened_later`), where `e` is a count of the datagram's acts
+(`first_out::birth_acts`). A packet in error keeps the excuse as it was.
+
 ## Left
 
 `turned_oddly`'s full-record arm, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
@@ -31,7 +39,10 @@ only for a packet in error (the premise `errors_answered`).
    brought to the run that `story.rs` proves the clauses of, then to `packets_left::lemma_turned_there`.
    For (a)'s second pass, `places_by` gives `only_app` for the entries past the marked ones; that each lies at or behind the dropped packet
    needs that a 1-RTT entry is at the datagram's short header (`walk_gen::lemma_short_is_last`).
-2. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
+2. The first datagram: `first_met::opened_later`, a packet not in error. It goes with (b) of 1. The corner's `e` is any `birth_acts`, so
+   refuting the corner as written is not enough: put into `first_heard`'s `exists` (proved in `first_out::lemma_one_first`, over the run, where
+   the birth unit is the step `k`) that no act of `in_turn` from `e` on is an `Opened`, then `lemma_first_said` has it for the same `e` and
+   the `opened_later` disjunct goes.
 3. `left_behind` (row e4-gen-tried): given to the session gentried on 2026-12-28.
 
 ## Checked, at 2776fddd4 (with srv-int 24f43e318)
