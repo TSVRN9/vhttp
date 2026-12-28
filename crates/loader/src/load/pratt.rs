@@ -1980,6 +1980,59 @@ proof fn lemma_prod_end(pn: nat, t: nat, p: int, z: bool, ov: bool, accv: int, t
 {
 }
 
+/// One factor of `prod_eq`: `acc` becomes `acc` r^e in `w` octets, with its overflow and zero flags; `prev` is the
+/// product so far. The old buffer and the power's are zeroed.
+#[verifier::spinoff_prover]
+#[ct::secret(f, acc, z, ov)] #[ct::public(w)]
+fn prod_step(f: &Factor, acc: Vec<u8>, z: bool, ov: bool, w: usize, Ghost(prev): Ghost<nat>, Tracked(lv): Tracked<&mut Live>) -> (r: (Vec<u8>, bool, bool, Ghost<nat>))
+    requires
+        1 <= w <= 512,
+        f.r@.len() <= 512,
+        acc@.len() == w,
+        z == (prev == 0),
+        (!z && ov) ==> prev >= p256(w as nat),
+        !ov ==> os2ip(acc@) == prev,
+    ensures
+        r.0@.len() == w,
+        r.2 == (prev * npow(os2ip(f.r@), f.e as nat) == 0),
+        (!r.2 && r.1) ==> prev * npow(os2ip(f.r@), f.e as nat) >= p256(w as nat),
+        !r.1 ==> os2ip(r.0@) == prev * npow(os2ip(f.r@), f.e as nat),
+        r.3@ == c_prod_step(f.r@.len(), w as nat),
+        within(*old(lv), *final(lv), 0nat, 9_000nat),
+{
+    let ghost p = p256(w as nat);
+    proof {
+        lemma_p256(0);
+        lemma_p256(1);
+        if w > 1 {
+            lemma_pow_increases(256, 1, w as nat);
+        }
+        assert(p >= 256);
+    }
+    let (pw, pov, Ghost(w1)) = crate::load::fixw::pow_w(f.r.as_slice(), f.e, w, Tracked(lv));
+    let (pz, Ghost(w2)) = is_zero(pw.as_slice());
+    let zp = !pov & pz;
+    let (m, mov, Ghost(w3)) = crate::load::fixw::mul_w(acc.as_slice(), pw.as_slice(), Tracked(lv));
+    proof {
+        lemma_prod_step(
+            prev,
+            npow(os2ip(f.r@), f.e as nat),
+            p,
+            z,
+            ov,
+            os2ip(acc@) as int,
+            pov,
+            os2ip(pw@) as int,
+            zp,
+            mov,
+            os2ip(m@) as int,
+        );
+    }
+    let Ghost(z1) = drop_wiped(pw, Tracked(lv));
+    let Ghost(z2) = drop_wiped(acc, Tracked(lv));
+    (m, ov | pov | mov, z | zp, Ghost(1 + w1 + w2 + w3 + z1 + z2))
+}
+
 /// `prod_pow(fs_nat(..)) == os2ip(t)` over the factors `fs[f0..f1]`: each power r^e by `pow_w` and the product in
 /// `t`'s width with an overflow flag (any overflow is a product past t unless a factor is 0, flagged apart), so the
 /// work depends only on the lengths and the factor count.
@@ -2035,35 +2088,17 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(lv): Tracked<&
         decreases f1 - k,
     {
         let f = &fs[k];
-        let (pw, pov, Ghost(w1)) = crate::load::fixw::pow_w(f.r.as_slice(), f.e, w, Tracked(lv));
-        let (pz, Ghost(w2)) = is_zero(pw.as_slice());
-        let zp = !pov & pz;
-        let (m, mov, Ghost(w3)) = crate::load::fixw::mul_w(acc.as_slice(), pw.as_slice(), Tracked(lv));
+        let ghost i = (k - f0) as nat;
         proof {
-            let i = (k - f0) as nat;
             assert(fsn[i as int] == (os2ip(f.r@), f.e as nat));
             assert(prod_pre(fsn, i + 1) == prod_pre(fsn, i) * npow(fsn[i as int].0, fsn[i as int].1));
-            lemma_prod_step(
-                prod_pre(fsn, i),
-                npow(os2ip(f.r@), f.e as nat),
-                p,
-                z,
-                ov,
-                os2ip(acc@) as int,
-                pov,
-                os2ip(pw@) as int,
-                zp,
-                mov,
-                os2ip(m@) as int,
-            );
-            assert((k + 1 - f0) as nat == i + 1);
         }
-        let Ghost(z1) = drop_wiped(pw, Tracked(lv));
-        let Ghost(z2) = drop_wiped(acc, Tracked(lv));
+        let (m, nov, nz, Ghost(ws)) = prod_step(f, acc, z, ov, w, Ghost(prod_pre(fsn, i)), Tracked(lv));
         acc = m;
-        ov = ov | pov | mov;
-        z = z | zp;
+        ov = nov;
+        z = nz;
         proof {
+            assert((k + 1 - f0) as nat == i + 1);
             assert(r_lens(fs@)[k as int] == f.r@.len());
             assert(c_prod_loop(r_lens(fs@), w as nat, f0 as nat, (k + 1) as nat) == c_prod_loop(
                 r_lens(fs@),
@@ -2071,7 +2106,7 @@ fn prod_eq(fs: &[Factor], f0: usize, f1: usize, t: &[u8], Tracked(lv): Tracked<&
                 f0 as nat,
                 k as nat,
             ) + c_prod_step(f.r@.len(), w as nat));
-            work = work + 1 + w1 + w2 + w3 + z1 + z2;
+            work = work + ws;
         }
         k += 1;
     }

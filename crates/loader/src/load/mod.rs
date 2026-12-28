@@ -1262,6 +1262,55 @@ spec fn cert_of(c: Seq<u8>, lone: bool) -> Option<Seq<u8>> {
     }
 }
 
+/// `key_rsa_in`'s judgement: the certificate read, then `rsa_judged`. Nothing of the key is copied. An accepted key is
+/// what `spec_key` says of these parts. The work of the reading and of the judgement come apart, as `lemma_c_key_rsa`
+/// takes them.
+#[verifier::spinoff_prover]
+fn key_rsa_judge(
+    n: &Vec<u8>,
+    e: &Vec<u8>,
+    d: &Vec<u8>,
+    p: &Vec<u8>,
+    q: &Vec<u8>,
+    c: &Vec<u8>,
+    lone: bool,
+    Ghost(kd): Ghost<Seq<u8>>,
+    Tracked(lv): Tracked<&mut Live>,
+) -> (r: (Result<(), LoadErr>, Ghost<nat>, Ghost<nat>))
+    requires
+        sized(),
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n: n@, e: e@, d: d@, p: p@, q: q@ }),
+        n@.len() + e@.len() + d@.len() + p@.len() + q@.len() <= kd.len(),
+    ensures
+        match r.0 {
+            Ok(_) => part_lens(n@, e@, d@, p@, q@) && spec_key(kd, cert_of(c@, lone)) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>(
+                (SpecSigningKey::Rsa(SpecRsaKey(key_spec(n@, e@, d@, p@, q@))), SpecSpki::Rsa { n: n@, e: e@ }),
+            ),
+            Err(x) => allowed_key_err(kd, cert_of(c@, lone), x),
+        },
+        r.1@ <= 30 * opt_len(cert_of(c@, lone)),
+        r.2@ <= c_judged(kd.len(), opt_len(cert_of(c@, lone))),
+        within(*old(lv), *final(lv), 157 * c@.len() + 3 * kd.len() + 14_100, 157 * c@.len() + 3 * kd.len() + 14_100),
+{
+    reveal(spec_key);
+    if lone {
+        return (Err(LoadErr::KeyFile), Ghost(0), Ghost(0));
+    }
+    let (kcr, Ghost(w1)) = key_cert(c.as_slice(), Tracked(lv));
+    match kcr {
+        None => {
+            proof {
+                lemma_rsa_err_prim(kd, n@, e@, d@, p@, q@, c@);
+            }
+            (Err(LoadErr::RsaPrimality), Ghost(w1), Ghost(0))
+        },
+        Some(mut kcert) => {
+            let (j, Ghost(wj)) = rsa_judged(&mut kcert, n, e, d, p, q, Ghost(c@), Ghost(kd), Tracked(lv));
+            (j, Ghost(w1), Ghost(wj))
+        },
+    }
+}
+
 /// `key_x`'s RSA key: `key_cert`, the arithmetic, the Pratt certificates, the copies. `w0` is `pkcs8`'s work. `lone`: the key
 /// file holds no certificate, and `c` is not one. d, p and q are the caller's, and are zeroed however this ends: a key
 /// holds its own copies.
@@ -1295,32 +1344,8 @@ fn key_rsa_in(
         w0 + r.1@ <= c_key(kd.len() + opt_len(cert_of(c@, lone))),
         within(*old(lv), *final(lv), 157 * c@.len() + 5 * kd.len() + 14_100, 157 * c@.len() + 5 * kd.len() + 14_100),
 {
-    reveal(spec_key);
     let ghost cl = opt_len(cert_of(c@, lone));
-    let ghost (mut w1, mut wj): (nat, nat) = (0, 0);
-    let r = if lone {
-        Err(LoadErr::KeyFile)
-    } else {
-        let (kcr, Ghost(w)) = key_cert(c.as_slice(), Tracked(lv));
-        proof {
-            w1 = w;
-        }
-        match kcr {
-            None => {
-                proof {
-                    lemma_rsa_err_prim(kd, n@, e@, d@, p@, q@, c@);
-                }
-                Err(LoadErr::RsaPrimality)
-            },
-            Some(mut kcert) => {
-                let (j, Ghost(w)) = rsa_judged(&mut kcert, &n, &e, d, p, q, Ghost(c@), Ghost(kd), Tracked(lv));
-                proof {
-                    wj = w;
-                }
-                j
-            },
-        }
-    };
+    let (r, Ghost(w1), Ghost(wj)) = key_rsa_judge(&n, &e, d, p, q, c, lone, Ghost(kd), Tracked(lv));
     if let Err(x) = r {
         let Ghost(z0) = forget(d);
         let Ghost(z1) = forget(p);
