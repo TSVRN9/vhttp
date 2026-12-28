@@ -926,6 +926,9 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
         if passes > 0 {
             lemma_clog2((passes - 1) as nat, n as nat);
         }
+        // this sort's passes cost 2n, under the lemma's 3n
+        vstd::arithmetic::mul::lemma_mul_inequality(2, 3, (passes * n) as int);
+        assert(passes * (2 * n as nat) <= passes * (3 * n as nat)) by (nonlinear_arith);
         lemma_sort_cost_b(n as nat, passes, work);
     }
     (a, Ghost(work))
