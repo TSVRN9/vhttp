@@ -311,29 +311,38 @@ pub proof fn lemma_logs_gone(h: Seq<Ev>, a: Seq<Act>, at: int, c: SpecConn)
     requires
         logs_as(h, a, c),
         0 <= at <= h.len(),
-        closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || retire_end(c) || spent_all(c.out_log),
+        closed_sent(c) || peer_end(c) || token_end(h.take(at), c) || spent_all(c.out_log),
     ensures
         end_told(h, a, at),
 {
     reveal(logs_as);
     reveal(end_told);
-    let rx = c.rx_log;
     if closed_sent(c) {
         lemma_closed_told(h, a, c);
     } else if peer_end(c) {
         lemma_peer_told(h, a, c);
     } else if token_end(h.take(at), c) {
         lemma_token_told(h, a, at, c);
-    } else if retire_end(c) {
-        let n = lemma_last_took(h, a, rx);
-        let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
-        assert(a[n]->Opened_p.frames[i] is NewConnectionId);
-        assert(retires_at(a, n));
-        assert(told_retire(a));
     } else {
         lemma_unfold_v_out_log(c);
         lemma_spent_acts(h, a, c.out_log);
     }
+}
+
+/// So is the packet that had it retire connection IDs.
+pub proof fn lemma_retire_told(h: Seq<Ev>, a: Seq<Act>, c: SpecConn)
+    requires
+        logs_as(h, a, c),
+        retire_end(c),
+    ensures
+        told_retire(a),
+{
+    reveal(logs_as);
+    let rx = c.rx_log;
+    let n = lemma_last_took(h, a, rx);
+    let i = choose|i: int| 0 <= i < rx.last().p.frames.len() && quic::conn::retires(#[trigger] rx.last().p.frames[i]);
+    assert(a[n]->Opened_p.frames[i] is NewConnectionId);
+    assert(retires_at(a, n));
 }
 
 /// Acts that open nothing bring no frame.
@@ -1251,6 +1260,50 @@ proof fn lemma_addrs_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// A connection that holds two paths has a client whose datagrams came from two addresses, by then.
+#[verifier::spinoff_prover]
+pub proof fn lemma_roams_moved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.paths.paths.roams(),
+    ensures
+        moved_by(h, ls[led_of(run, units, k).0.who[c]], run[k].hist.len() as int),
+        moved_about(h, ls[led_of(run, units, k).0.who[c]]),
+{
+    hide(server_ok_run);
+    reveal(run_told);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    let j = w.who[c];
+    let v = s.slots[c].q.h3s.conn;
+    let g = v.paths.paths;
+    reveal(quic::path::Paths::roams);
+    let (p, q) = choose|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) && p != q;
+    let m = s.slots[c].addrs;
+    lemma_led_heard(h, cfg, run, units, k);
+    assert(s.slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+    }
+    lemma_slots_on_paths(h, cfg, run, units, k);
+    assert(slot_on_paths(s.slots[c]) && addrs_apart(m)) by {
+        reveal(slots_on_paths);
+    }
+    quic::api_spec::conn_paths::lemma_conn_paths(v);
+    assert(m.dom().contains(p) && m.dom().contains(q));
+    assert(m[p] != m[q]);
+    lemma_addrs_upto(h, cfg, run, units, k);
+    assert(came_from(h, w.owner, j, m[p]) && came_from(h, w.owner, j, m[q])) by {
+        reveal(addrs_came);
+    }
+    crate::attributed::lemma_for_upto(h, cfg, run, units, k, ls);
+    reveal(crate::attributed::all_for);
+    let a = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && 0 <= at < h.len() && h[at] is Recv && ev_peer(h[at]) == m[p];
+    let b = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && 0 <= at < h.len() && h[at] is Recv && ev_peer(h[at]) == m[q];
+    assert(came_for(h, ls[j], a) && came_for(h, ls[j], b));
+    assert(h[a] is Recv && h[b] is Recv);
+}
+
 // =====================================================================================================================
 // A close held back
 // =====================================================================================================================
@@ -1291,24 +1344,10 @@ proof fn lemma_held_view(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lemma_unproved(h, w.ls[j].acts, v.rx_log);
     } else {
         let (p, q) = choose|p: PathId, q: PathId| #[trigger] g.has(p) && #[trigger] g.has(q) && p != q;
-        let m = s.slots[c].addrs;
-        lemma_slots_on_paths(h, cfg, run, units, i);
-        assert(slot_on_paths(s.slots[c]) && addrs_apart(m)) by {
-            reveal(slots_on_paths);
+        assert(g.roams()) by {
+            reveal(quic::path::Paths::roams);
         }
-        quic::api_spec::conn_paths::lemma_conn_paths(v);
-        assert(m.dom().contains(p) && m.dom().contains(q));
-        assert(m[p] != m[q]);
-        lemma_addrs_upto(h, cfg, run, units, i);
-        assert(came_from(h, w.owner, j, m[p]) && came_from(h, w.owner, j, m[q])) by {
-            reveal(addrs_came);
-        }
-        crate::attributed::lemma_for_upto(h, cfg, run, units, i, ls);
-        reveal(crate::attributed::all_for);
-        let a = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && 0 <= at < h.len() && h[at] is Recv && ev_peer(h[at]) == m[p];
-        let b = choose|at: int| #[trigger] w.owner.contains_key(at) && w.owner[at] == j && 0 <= at < h.len() && h[at] is Recv && ev_peer(h[at]) == m[q];
-        assert(came_for(h, ls[j], a) && came_for(h, ls[j], b));
-        assert(h[a] is Recv && h[b] is Recv);
+        lemma_roams_moved(h, cfg, run, units, ls, i, c);
     }
 }
 
@@ -1523,6 +1562,8 @@ pub proof fn lemma_gone_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             }
             reveal(gone_else);
         }
+    } else if retire_end(q.h3s.conn) {
+        lemma_roams_moved(h, cfg, run, units, ls, i, c);
     } else {
         lemma_view_told(h, cfg, run, units, i, c);
         lemma_logs_as(h, s, w.ls[j], q);

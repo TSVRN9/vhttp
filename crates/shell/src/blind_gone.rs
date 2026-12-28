@@ -123,6 +123,23 @@ pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     assert(h[i] is Recv && h[n] is Recv);
 }
 
+proof fn lemma_moved_by(h: Seq<Ev>, l: Life, m: Life, at: int)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+        moved_by(h, l, at),
+    ensures
+        moved_by(h, m, at),
+{
+    let (i, n) = choose|i: int, n: int| #![trigger h[i], h[n]]
+        0 <= i < at && 0 <= n < at && i < h.len() && n < h.len() && h[i] is Recv && h[n] is Recv && came_for(h, l, i) && came_for(h, l, n)
+            && ev_peer(h[i]) != ev_peer(h[n]);
+    lemma_blind_came_same(h, l, m, i);
+    lemma_blind_came_same(h, l, m, n);
+    assert(h[i] is Recv && h[n] is Recv);
+}
+
 proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
@@ -196,9 +213,6 @@ pub proof fn lemma_rest_told(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     lemma_blind_closed(h, a);
     lemma_blind_closed(h, b);
     reveal(end_told);
-    if told_retire(a) {
-        lemma_retire_blind(a, b);
-    }
     if asked_path(h, a) {
         lemma_asked_blind(h, a, b);
     }
@@ -254,6 +268,9 @@ pub proof fn lemma_rest_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Se
     reveal(end_known);
     if end_told(h, a, at) {
         lemma_rest_told(h, a, b, at);
+    } else if told_retire(a) && moved_by(h, l, at) {
+        lemma_retire_blind(a, b);
+        lemma_moved_by(h, l, m, at);
     } else {
         let n = choose|n: int| #[trigger] end_shown(h, cfg, l, a, n);
         lemma_rest_shown(h, cfg, l, m, a, b, n);

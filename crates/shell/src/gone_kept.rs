@@ -494,6 +494,7 @@ pub open spec fn heard_at(old: SpecServer, u: Unit, w: World, c: ConnId) -> int 
 
 /// A unit that ended the connection and has no act that takes something in: the connection's log has none either, and all the unit's acts are
 /// datagrams sent, packets refused, and what HTTP/3 read and answered.
+#[verifier::spinoff_prover]
 proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         went_on(h, old, u, new, w, w2),
@@ -518,6 +519,7 @@ proof fn lemma_unit_deaf(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
     let xs = b.skip(a.len() as int);
     assert forall|v: int| 0 <= v < ys.len() implies !heard_act(#[trigger] ys[v]) by {
+        assert(xs == ys + ss && (ys + ss)[v] == ys[v]);
         assert(xs[v] == ys[v] && b[a.len() + v] == xs[v]);
     }
     if hears(old, u, new, c) {
@@ -929,7 +931,7 @@ pub proof fn lemma_kept_first(run: Seq<SpecServer>, units: Seq<Unit>, m: int, c:
         over_ok(run, units, m, c),
         over_ok(run, units, m + 1, c),
         ended_in(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn, run[m].last_now, times_out(run[m], units[m], run[m + 1], c)),
-        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn),
+        !quictls::resets::last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) || !run[m + 1].slots[c].q.h3s.conn.paths.paths.roams(),
     ensures
         state_told(run[m + 1].hist, run[m + 1].last_now, since_to(run, units, m + 1, c, Some(end_of(run, m, c)), None), run[m + 1].slots[c].q.h3s.conn),
 {

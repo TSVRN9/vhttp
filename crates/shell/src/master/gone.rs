@@ -59,7 +59,8 @@ pub open spec fn retires_at(a: Seq<Act>, n: int) -> bool {
     } && retire_prior_to > 0))
 }
 
-/// The last packet opened told us to retire connection IDs the client had given: it may have left us none to send with (RFC 9000 §5.1.2).
+/// The last packet opened told us to retire connection IDs the client had given: it may have left us none to send with (RFC 9000 §5.1.2),
+/// if the client had moved (`moved_by`). One that never did always leaves an ID: the frame that asks brings one that it does not retire (§19.15).
 pub open spec fn told_retire(a: Seq<Act>) -> bool {
     exists|n: int| #[trigger] retires_at(a, n) && forall|m: int| n < m < a.len() ==> !((#[trigger] a[m]) is Opened)
 }
@@ -120,13 +121,19 @@ pub open spec fn moved_about(h: Seq<Ev>, l: Life) -> bool {
             != ev_peer(h[n])
 }
 
-/// What the acts `a` or a datagram before `h[at]` say of the connection's end: an end closed it, or it was reset, or it had nothing to send with.
+/// ... and they had before `h[at]`.
+pub open spec fn moved_by(h: Seq<Ev>, l: Life, at: int) -> bool {
+    exists|m: int, n: int| #![trigger h[m], h[n]]
+        0 <= m < at && 0 <= n < at && m < h.len() && n < h.len() && h[m] is Recv && h[n] is Recv && came_for(h, l, m) && came_for(h, l, n)
+            && ev_peer(h[m]) != ev_peer(h[n])
+}
+
+/// What the acts `a` or a datagram before `h[at]` say of the connection's end: an end closed it, or it was reset, or it had no packet number left.
 #[verifier::opaque]
 pub open spec fn end_told(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     ||| closed_by_us(h, a) is Some
     ||| last_close(frames_in(h, a)) is Some
     ||| token_came(h, a, at)
-    ||| told_retire(a)
     // the numbers of a space, or what its key may seal, are used up
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_path(h, a)
@@ -141,7 +148,10 @@ pub open spec fn end_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 /// Why the connection was over when `h[at]` came, its life having done `a`: a server may not go deaf for no reason.
 #[verifier::opaque]
 pub open spec fn end_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
-    end_told(h, a, at) || exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
+    ||| end_told(h, a, at)
+    // the client had moved, and then had us retire the connection IDs it had given
+    ||| told_retire(a) && moved_by(h, l, at)
+    ||| exists|n: int| #[trigger] end_shown(h, cfg, l, a, n)
 }
 
 /// The grounds that are no time and no second address, for a drop at `h[at]` after the acts `a`.
@@ -258,22 +268,15 @@ pub open spec fn lasted_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
     ) == time_of(h, a.take(n))
 }
 
-/// The packet that act `x` opened tells us to retire connection IDs: it may leave us none to send with (RFC 9000 §5.1.2).
-pub open spec fn asks_retire(x: Act) -> bool {
-    exists|i: int| 0 <= i < x->Opened_p.frames.len() && ((#[trigger] x->Opened_p.frames[i]) matches SpecFrame::NewConnectionId { retire_prior_to, .. }
-        && retire_prior_to > 0)
-}
-
 /// The state of a connection to one address that did nothing after a packet it took goes only after three times its PTO, from that packet on, or from a
-/// later end that nothing heard brought; or for one of the reasons that `gone_kept` has; or at once, if the packet asked us to retire the
-/// connection IDs we had. What a connection does that ended for a later packet of a datagram, for what TLS made of one, or for the first
+/// later end that nothing heard brought; or for one of the reasons that `gone_kept` has. That the packet asked us to retire connection IDs is no
+/// reason: a client at one address always leaves one (`told_retire`). What a connection does that ended for a later packet of a datagram, for what TLS made of one, or for the first
 /// datagram of all, is not said here.
 pub open spec fn gone_took(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
         let a = l.acts.drop_last();
         forall|s: int| #[trigger] took_last(a, s) ==> {
             ||| lasted_for(h, cfg, l, a, s + 1)
-            ||| asks_retire(a[s])
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
             ||| token_came(h, a, at)

@@ -227,12 +227,13 @@ pub proof fn lemma_early_mover_rejects(h: Seq<Ev>, cfg: SpecConfig, y: Story, at
     }
 }
 
-/// After the acts `a`, the last of them an open connection's, nothing has ended it: nobody closed it, no reset came, its time is not up, it has numbers and
-/// connection IDs left, and the acts give no reason to close.
+/// After the acts `a`, the last of them an open connection's, nothing has ended it: nobody closed it, no reset came, its time is not up, it has numbers
+/// left, and connection IDs: the last packet had it retire none, or its client had not moved by then. And the acts give no reason to close.
 pub open spec fn no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& a.len() > 0 && crate::master::live_act(a.last()) && !crate::master::times_up(h, cfg, l, a)
     &&& forall|k: PacketKind, app: bool, c: u64| !#[trigger] crate::master::close_known(h, cfg, l, a, k, app, c)
     &&& !crate::master::end_told(h, a, at)
+    &&& !(crate::master::told_retire(a) && crate::master::moved_by(h, l, at))
 }
 
 /// That such a life takes nothing in any more is no excuse.
@@ -254,6 +255,34 @@ pub proof fn lemma_deaf_is_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int
             }
             assert(a.take(n) =~= a);
         }
+    }
+}
+
+/// Its client's datagrams, those before `h[at]`, came from `x`.
+pub open spec fn home_by(h: Seq<Ev>, l: Life, at: int, x: Addr) -> bool {
+    forall|e: int| 0 <= e < at && e < h.len() && (#[trigger] h[e]) is Recv && crate::master::came_for(h, l, e) ==> ev_peer(h[e]) == x
+}
+
+/// A server that goes silent after a packet that had it retire connection IDs, though its client had sent from one address alone: it has an ID left, as
+/// the frame that asked brought one (RFC 9000 §19.15), so that is no reason, wherever the client goes later. The near case: the client
+/// had sent from two addresses by then, and what it left may be used up on the other path (§9.5).
+pub proof fn lemma_retired_at_home_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int, x: Addr)
+    requires
+        0 < m <= l.acts.len(),
+        crate::master::told_retire(l.acts.take(m)),
+        crate::master::live_act(l.acts.take(m).last()) && !crate::master::times_up(h, cfg, l, l.acts.take(m)),
+        forall|k: PacketKind, app: bool, c: u64| !#[trigger] crate::master::close_known(h, cfg, l, l.acts.take(m), k, app, c),
+        !crate::master::end_told(h, l.acts.take(m), at),
+    ensures
+        home_by(h, l, at, x) ==> !crate::master::was_over(h, cfg, l, m, at),
+        crate::master::moved_by(h, l, at) ==> crate::master::end_known(h, cfg, l, l.acts.take(m), at),
+{
+    if home_by(h, l, at, x) {
+        assert(!crate::master::moved_by(h, l, at));
+        lemma_deaf_is_not_over(h, cfg, l, m, at);
+    }
+    if crate::master::moved_by(h, l, at) {
+        reveal(crate::master::end_known);
     }
 }
 

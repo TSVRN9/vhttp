@@ -28,7 +28,7 @@ The proof, from below:
 3. `gone_tied.rs`: a clock read finds a closing connection with its close sent or held back, and one that drains or is over sends nothing (`Else.mute`), so the close is of the turn that ended it (`lemma_tied`); `lemma_lift_kept` joins them.
 
 `gone_took`: the last thing an open connection did was to take a packet, the first that was processed of its datagram; and its state is gone. Then the same three PTOs passed since that packet, by the PTO that some first frames of
-it left (`ended_for`), and the first close went out then. A packet that has the client's connection IDs retired (`retire_prior_to` above 0) is excused: with the last of them gone there is nowhere to send, and the connection is over at once.
+it left (`ended_for`), and the first close went out then. A packet that has the client's connection IDs retired (`retire_prior_to` above 0) is no excuse: `gone_took` speaks of clients at one address, and those always leave an ID to send with (row e4-end-wide).
 
 1. quictls, `qsg/heard_one.rs`: the call that ended the connection and took one packet did the steps of its first frames and no other that a frame decides (`took_first`), and TLS and the client's parameters stand where they stood.
 2. `gone_took.rs`: what those frames made of the round trip is what the acts say of the packet cut there (`lemma_left`, `lemma_left_kept`).

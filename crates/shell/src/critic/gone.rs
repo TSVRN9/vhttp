@@ -18,11 +18,12 @@ use crate::theorem::*;
 verus! {
 
 /// After the acts `a`, the last of them an open connection's, none of the grounds: nobody closed it, its time is not up, its client is
-/// where it was and has shown that it is there, and it has packet numbers and connection IDs left.
+/// where it was and has shown that it is there, and it has packet numbers left. That it has connection IDs left follows, whatever the client
+/// had it retire: a client that never moved always leaves one (`lemma_retired_at_home_rejects`).
 pub open spec fn well_alive(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     &&& a.len() > 0 && live_act(a.last()) && !times_up(h, cfg, l, a)
     &&& closed_by_us(h, a) is None && last_close(frames_in(h, a)) is None
-    &&& !token_came(h, a, at) && !told_retire(a) && !asked_ever(h, a) && !asked_path(h, a)
+    &&& !token_came(h, a, at) && !asked_ever(h, a) && !asked_path(h, a)
     &&& forall|k: PacketKind| #[trigger] count_of(pkts(h, a), k) < spent_count(k)
     &&& !unproved(a) && !moved_about(h, l)
 }
@@ -380,9 +381,10 @@ pub open spec fn kept_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
     spoke_last(a, s) && none_lasts(h, cfg, l, a, s)
 }
 
-/// So it did after the last packet it took, by the period that begins there too; and the client did not have it retire a connection ID.
+/// So it did after the last packet it took, by the period that begins there too. Whether that packet had it retire connection IDs is
+/// no matter (row e4-end-wide).
 pub open spec fn took_short(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
-    &&& took_last(a, s) && !asks_retire(a[s])
+    &&& took_last(a, s)
     &&& time_of(h, a) < time_of(h, a.take(s + 1)) + ended_for(h, cfg, l, a.take(s + 1), false)
     &&& none_lasts(h, cfg, l, a, s)
 }

@@ -46,6 +46,8 @@ All of it is in `story::accounted_by`, of the history and its lives alone.
 
 - `was_over` has why the connection ended (`end_known`, `over_why.rs`). Without a reason it is true of any life at the end of the history, and a server that goes deaf passed.
 - A PATH_CHALLENGE of ours is a reason for an end only while no packet opened since had its answer (`master::asked_path`, `asked_from.rs`; row e4-end-wide has what is left).
+- That the client had us retire connection IDs is a reason only if its datagrams had come from two addresses by then (`told_retire` and `moved_by`; `critic::met::lemma_retired_at_home_rejects`). A client at one address always
+  leaves an ID: the frame that asks brings one it does not retire (RFC 9000 §19.15), and quic takes it for its one path (`conn_stranded` asks for two).
 - The connection's half for the first datagram is `quictls::api_spec::qs_first`: it follows from `accepted_ok` alone, no exec fn ensures more. `conn_step_accept` gained
   one clause: the packet number records of a new connection are what its empty logs say (`conn_accept_recs`).
 

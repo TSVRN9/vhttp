@@ -569,7 +569,13 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::taken::lemma_prefix(h, cfg, run, units, k);
     crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
     lemma_logs_as(h, s, l, q);
-    lemma_logs_gone(h, l.acts, s.hist.len() as int, q.h3s.conn);
+    let v = q.h3s.conn;
+    if closed_sent(v) || peer_end(v) || token_end(s.hist, v) || quic::api_spec::numbered::spent_all(v.out_log) {
+        lemma_logs_gone(h, l.acts, s.hist.len() as int, v);
+    } else {
+        crate::gone_told::lemma_retire_told(h, l.acts, v);
+        crate::gone_told::lemma_roams_moved(h, cfg, run, units, ls, k, c);
+    }
     reveal(end_known);
 }
 
