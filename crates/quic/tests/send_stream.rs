@@ -488,6 +488,7 @@ fn reset_kept_while_something_is_missing() {
 
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
+    s.flush();
     assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", false, 6)));
     assert!(s.on_stop_sending(5).0);
     s.on_data_acked(0, 6, false);
