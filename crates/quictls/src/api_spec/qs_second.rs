@@ -23,7 +23,7 @@ use super::qs_taken::*;
 use super::qs_view::*;
 use super::qs_where::*;
 use super::tls_broke::*;
-use crate::updates::kp_sum;
+use crate::updates::{kp_rx, kp_sum};
 use crate::why_known::*;
 use crate::glue::*;
 use crate::qsg::feds::*;
@@ -104,11 +104,11 @@ pub open spec fn no_app(log: Seq<crate::glue::TlsCall>) -> bool {
     forall|i: int| 0 <= i < got_pkts(log).len() ==> !((#[trigger] got_pkts(log)[i]).kind is OneRtt)
 }
 
-/// What `v` of `second_told` had then: no 1-RTT packet, the key phase the keys came with, and it stays within the integrity limit (RFC 9001 §6.6).
+/// What `v` of `second_told` had then: no 1-RTT packet, the key phase the keys came with and its record of packets, and it stays within the integrity limit (RFC 9001 §6.6).
 #[verifier::opaque]
 pub open spec fn second_had(old: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
     &&& no_app(v.log)
-    &&& v.kp is Some ==> kp_sum(v.kp).0 == kp_sum(old.kp).0 && (old.kp is Some || !installed(old.log, Level::OneRtt))
+    &&& v.kp is Some ==> kp_sum(v.kp).0 == kp_sum(old.kp).0 && kp_rx(v.kp) == kp_rx(old.kp) && (old.kp is Some || !installed(old.log, Level::OneRtt))
     &&& !past_limit(v, d, now)
 }
 
@@ -689,7 +689,7 @@ proof fn lemma_first_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
         s2.h3s.conn.rx_log == s1.h3s.conn.rx_log,
         s1.kp is Some ==> s2.kp is None || s2.kp == s1.kp,
-        s1.kp is None && s2.kp is Some ==> kp_sum(s2.kp).0 == 0 && !installed(s1.log, Level::OneRtt),
+        s1.kp is None && s2.kp is Some ==> kp_sum(s2.kp).0 == 0 && kp_rx(s2.kp) == Seq::<(u64, nat)>::empty() && !installed(s1.log, Level::OneRtt),
 {
     reveal(mids);
 }
@@ -707,7 +707,7 @@ proof fn lemma_had(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: S
         sound_here(s2),
     ensures
         no_app(s2.log),
-        s2.kp is Some ==> kp_sum(s2.kp).0 == kp_sum(old.kp).0 && (old.kp is Some || !installed(old.log, Level::OneRtt)),
+        s2.kp is Some ==> kp_sum(s2.kp).0 == kp_sum(old.kp).0 && kp_rx(s2.kp) == kp_rx(old.kp) && (old.kp is Some || !installed(old.log, Level::OneRtt)),
 {
     lemma_first_pass(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
     lemma_none_yet(old);
