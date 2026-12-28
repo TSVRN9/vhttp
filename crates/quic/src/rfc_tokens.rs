@@ -285,7 +285,7 @@ pub proof fn lemma_held_given(v: SpecConn, t: Seq<u8>) -> (r: (int, int, u64, Se
 
 /// Frame `j` of packet `i` received gave the ID `c`, as number `s`, with the token `t`; a datagram went under it, we sent no RETIRE_CONNECTION_ID for
 /// it, and no frame acted on for certain (`whole_log`) told us to.
-pub open spec fn held_by(v: SpecConn, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
+pub open spec fn token_held(v: SpecConn, i: int, j: int, s: u64, c: Seq<u8>, t: Seq<u8>) -> bool {
     &&& 0 <= i < v.rx_log.len() && 0 <= j < v.rx_log[i].p.frames.len()
     &&& v.rx_log[i].p.frames[j] matches SpecFrame::NewConnectionId { seq, cid, reset_token, .. } && seq == s && cid == c && reset_token == t
     &&& gone_under(v.out_log, c)
@@ -301,7 +301,7 @@ pub open spec fn held_by(v: SpecConn, i: int, j: int, s: u64, c: Seq<u8>, t: Seq
 /// The connection `v`, which has ended, had `t` for the token of such an ID when it did. All of it is of its logs, which stay.
 #[verifier::opaque]
 pub open spec fn held_told(v: SpecConn, t: Seq<u8>) -> bool {
-    exists|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_by(v, i, j, s, c, t)
+    exists|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] token_held(v, i, j, s, c, t)
 }
 
 /// A connection that has ended looks for no other token.
@@ -316,7 +316,7 @@ pub proof fn lemma_held_told(v: SpecConn, t: Seq<u8>)
         held_told(v, t),
 {
     let (i, j, s, c) = lemma_held_given(v, t);
-    assert(held_by(v, i, j, s, c, t));
+    assert(token_held(v, i, j, s, c, t));
     reveal(held_told);
 }
 
@@ -332,9 +332,9 @@ pub proof fn lemma_held_still(o: SpecConn, n: SpecConn, t: Seq<u8>)
         held_told(n, t),
 {
     reveal(held_told);
-    let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_by(o, i, j, s, c, t);
+    let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] token_held(o, i, j, s, c, t);
     assert(whole_log(n) == whole_log(o));
-    assert(held_by(n, i, j, s, c, t));
+    assert(token_held(n, i, j, s, c, t));
 }
 
 /// The token of an ID that nothing was sent with is none that is held.
@@ -342,7 +342,7 @@ pub proof fn lemma_held_unused_rejects(v: SpecConn, i: int, j: int, s: u64, c: S
     requires
         !gone_under(v.out_log, c),
     ensures
-        !held_by(v, i, j, s, c, t),
+        !token_held(v, i, j, s, c, t),
 {
 }
 

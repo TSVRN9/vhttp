@@ -35,7 +35,7 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::api_spec::qs_acts::got_pkts;
 use quictls::glue::TlsCall;
 use quic::datagram::SpecPlain;
-use quic::rfc_tokens::{held_by, held_told};
+use quic::rfc_tokens::{token_held, held_told};
 use quictls::resets::{fell, lemma_receive_drained, lemma_reset_drained, quiet, tail_of};
 use quictls::why_known::{lemma_fell_known, reason_by};
 
@@ -237,8 +237,8 @@ proof fn lemma_told_acts(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>)
     let (v, t, fs) = (q.h3s.conn, d.skip(d.len() - 16), frames_in(h, a));
     let (ps, out) = (rx_pkts(v), v.out_log);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
-    let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] held_by(v, i, j, s, c, t);
-    assert(held_by(v, i, j, s, c, t)) by {
+    let (i, j, s, c) = choose|i: int, j: int, s: u64, c: Seq<u8>| #[trigger] token_held(v, i, j, s, c, t);
+    assert(token_held(v, i, j, s, c, t)) by {
         reveal(held_told);
     }
     assert(ps[i] == v.rx_log[i].p);
