@@ -864,9 +864,7 @@ proof fn lemma_blind_seen(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>
     let (x, y) = (h3_seen(h, l, a), h3_seen(h, m, b));
     assert(x.req =~= y.req);
     assert(x.uni =~= y.uni);
-    assert(x.goaways == y.goaways) by {
-        assert(forall|n: nat| #[trigger] goaways_in(l, n) == goaways_in(m, n));
-    }
+    assert(x.goaways == y.goaways);
 }
 
 #[verifier::spinoff_prover]
