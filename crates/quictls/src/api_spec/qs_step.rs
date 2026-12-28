@@ -208,6 +208,8 @@ pub open spec fn transmit_step(
     // The packets the connection processed are those of its log.
     &&& crate::api_spec::qs_link::rx_pkts(new.v_conn_spec()) == got_pkts(new.log)
     // RFC 9002 §7.6.1: the max_ack_delay by which persistent congestion is judged is the one that its log tells.
+    // RFC 9001 §4.9: no space in use of an open connection had its keys discarded.
+    &&& super::qs_nums::live_ahead(old)
     &&& timer_told(old)
     // What each connection keeps, `new`'s `out_log` with the datagram in it among it.
     &&& both_kept(old.v_conn_spec(), new.v_conn_spec())

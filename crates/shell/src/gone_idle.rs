@@ -7,6 +7,7 @@ use vstd::prelude::*;
 
 use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_home, lemma_rest_last};
 use crate::gone_home::{gone_else_home, lemma_gone_how_home};
+use crate::gone_pn::{gone_else_dry, lemma_gone_how_dry, lemma_rest_dry, lemma_rest_is_spent};
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
@@ -35,12 +36,12 @@ use quic::route::ConnId;
 verus! {
 
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
-/// time (the client's asking us to retire connection IDs is none: `gone_home`), or a close that may not have gone (to a client that never proved
-/// its address, or on a path that failed), and it was ended neither by a
-/// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`; carryover e5-deadlines).
+/// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was ended neither by a
+/// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`; carryover e5-deadlines). A reason is one that both
+/// `gone_home` (the client's asking us to retire connection IDs is none) and `gone_pn` (numbers used up are `master::spent`) leave.
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| (gone_else_home(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+    ||| (gone_else_home(h, cfg, l, a, at) && gone_else_dry(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -602,7 +603,8 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        !gone_else_home(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !(gone_else_home(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at) && gone_else_dry(h, cfg, ls[j], ls[j].acts.drop_last(),
+            ls[j].acts.last()->Gone_at)),
         !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
@@ -614,9 +616,17 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
     let at = run[i].hist.len() as int;
     lemma_gone_how_home(h, cfg, run, units, ts, ls, j, x, i, c);
-    if gone_else_home(h, cfg, l, a, at) {
+    lemma_gone_how_dry(h, cfg, run, units, ts, i, c);
+    let home = gone_else_home(h, cfg, l, a, at);
+    let dry = gone_else_dry(h, cfg, l, a, at);
+    if home && dry {
         lemma_rest_home(h, cfg, l, m, a, g, at);
+        lemma_rest_dry(h, cfg, l, m, a, g, at);
         assert(false);
+    } else if !dry && spent(h, cfg, l, a) {
+        // its numbers closed it: the clause's own ground
+        lemma_rest_is_spent(h, cfg, l, m, a, g);
+        assert(gone_ok(h, cfg, m, g));
     } else if failed_shut(h, cfg, l, a) {
         lemma_rest_failed(h, cfg, l, m, a, g);
         assert(false);

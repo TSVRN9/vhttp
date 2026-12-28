@@ -23,6 +23,10 @@ apart: a repeat that raises Retire Prior To to the highest ID leaves that one, u
 
 See docs/areas/cl-goneids-pn.md.
 
+`gone_excused` asks `gone_home::gone_else_home(..) && gone_pn::gone_else_dry(..)`, so each proof covers its own negation. What that
+conjunction excuses and neither alone should: a life with a packet count at `spent_count` that had us retire IDs and shows no close of ours.
+Open: take `told_retire` out of `gone_pn`'s `told_end` for a connection with one path.
+
 ## What has and has not run (told_retire step)
 
 Checked per module (seed 0): the modules changed in quic, quictls and shell and their direct users. `cargo test -p quic -p quictls -p shell` passes.
