@@ -116,17 +116,18 @@ steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither 
 
 ## The walk (branch phase-cl-recpaths-walk)
 
-`paths_walk::lemma_tab_upto`: over the first `n` frames of a packet that confirms no address of the slot's table, every path keeps
-`mid_tab` (round trip as the acts have it, in flight what nothing decided). Its road hypothesis is on recovery's own run: every loss pass of
-the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves of the path active as the datagram arrived) and
-`m[w] == current_path(acts before the datagram)`. It relies on no `Dropped` act.
+`paths_walk::lemma_tab_upto`: over the first `n` frames of a packet, every path keeps `mid_tab` (round trip as the acts have it, in
+flight what nothing decided), a packet that confirms an address included. `of_tab` reads `too_old` by the acts up to frame `n`
+(`q.push(cut_to(o, n))`), and a record's epoch is no later than its path's. Its road hypothesis is on recovery's own run: every loss pass
+of the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves of the path active as the datagram arrived) and
+`m[w] == current_path(acts before the datagram)`. It relies on no `Dropped` act, and takes no new path (`no_path`).
+
+The other hypothesis is `paths_walk::frames_told`: `ld_frames::ld_frames`, and of each PATH_RESPONSE (`reset_told`) either recovery
+did nothing and no address of the table is confirmed, or it did `Reset { q: p }`, `m[p]` alone is confirmed by this frame and `p`'s
+epoch is below `u32::MAX`. The session of branch phase-cl-recpaths-reset is to prove it of a run; not proved.
 
 `paths_walk::lemma_tab_packet`: the same to the end of the packet's steps, with those after its last frame that decide nothing.
 
-For the confirming packet: `paths_fated::of_tab` compares a record's epoch with `too_old(h, q, x)` of the acts before the packet, which
-a `Reset` in the packet's frames makes false; it has to compare with `too_old` of `q.push(cut_to(o, n))`, and `lemma_tab_rtt`,
-`lemma_tab_aloft` and `lemma_tab_due` follow.
-
-Not done: the packet that confirms an address (its `Reset` step: `of_tab` and `mid_tab` need the epoch moved for that address); the
+Not done: the
 packet's steps before and after its frames; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 So `paths_told` at every view is not proved.
