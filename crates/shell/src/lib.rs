@@ -424,6 +424,8 @@ pub mod resets_left;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod over_why;
+#[cfg(verus_keep_ghost)]
+pub mod shut_ticks;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod opened_from;

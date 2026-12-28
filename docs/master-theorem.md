@@ -400,7 +400,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-179 past a clock of 2^62 microseconds a 1-RTT probe timeout passed before the handshake was complete | `pto_due`: `hs_complete` for 1-RTT at any clock (RFC 9002 §6.2.1) |
 | MM-187 credit for the connection was owed to a client that sent bytes past the end of a stream, which use none | `owes_data`: no stream passed its final size (RFC 9000 §4.5) |
 | MM-188 credit past 2^62-1, the largest a frame can say, was owed | `owes_data`, `owes_stream_data`: `n < VARINT_MAX` (RFC 9000 §16) |
-| MM-189 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11) |
+| MM-189 a packet refused behind one of the same datagram that breaks a rule of HTTP/3's was refused itself | `still_up`: judged where the datagram was taken up (RFC 9000 §11), but nothing is refused behind the client's own close (§10.2.2) |
 | MM-196 a close said again for a datagram to an ID the client had not been told was refused | `heard_since`: what the connection is attributed, `came_for` (RFC 9000 §10.2.1) |
 | MM-197 a server that had spent its burst on Handshake packets could not send once the handshake was complete, if the end of the client's Finished had waited in a buffer | `burst`: the `Tls` act that completes the handshake starts it again (`completes`, once in a connection: the Handshake keys go, RFC 9002 §6.4, RFC 9001 §4.9.2), and no other act of TLS's |
 | MM-198 packets under an ID that the client gave under two numbers were refused while the one was retired | `packet_allowed`, `cid_for`: `twice_given` (RFC 9000 §19.15, MAY) |

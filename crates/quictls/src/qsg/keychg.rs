@@ -275,6 +275,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             final(self).view().h3s.conn.v_phase_spec() is Closing,
+            done ==> final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
             old(b).n() - final(b).n() <= k_bytes(0) + (if done { k_bytes(2) } else { 0 }),
             sized() && S::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0) + (if done { m_h3s_complete() } else { 0 }),
@@ -364,6 +365,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
+            !ok && v_spec_key_events(tls_events(ev@)).1 ==> final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
                 &&& allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))

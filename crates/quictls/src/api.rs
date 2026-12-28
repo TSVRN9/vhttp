@@ -104,6 +104,8 @@ pub open spec fn qs_inv(v: SpecQuicServer) -> bool {
     &&& crate::api_spec::qs_ate::all_queued(v)
     // 1-RTT keys are live only once TLS answered that the handshake is complete.
     &&& crate::api_spec::qs_tls::done_told(v.h3s.conn, crate::api_spec::qs_tls::answers(v.log))
+    // And from then on for good.
+    &&& crate::api_spec::qs_tls::done_stays(v.h3s.conn, crate::api_spec::qs_tls::answers(v.log))
 }
 
 /// `poll_cid_updates() -> out`: today's ensures; the connection's step through `H3ServerApi`; only the glue and the
@@ -856,6 +858,11 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
     reveal(crate::api_spec::qs_gen::gen_ok);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
     reveal(crate::api_spec::qs_tls::done_told);
+    assert(crate::api_spec::qs_tls::done_stays(c, crate::api_spec::qs_tls::answers(r.log))) by {
+        reveal(crate::api_spec::qs_tls::done_stays);
+        reveal_with_fuel(crate::api_spec::qs_tls::answers, 2);
+        assert(crate::api_spec::qs_tls::answers(sat_log()) =~= Seq::empty());
+    }
     reveal(crate::api_spec::qs_keyed::keyed);
     quic::api_spec::p4d_order::lemma_logged_none(c.v_out_log(), None);
     r

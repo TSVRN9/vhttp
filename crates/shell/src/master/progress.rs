@@ -1336,7 +1336,8 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         //# A
         //# server SHOULD also send a CONNECTION_CLOSE frame in an Initial
         //# packet.
-        // in every space whose keys there are
+        // in every space whose keys there are: once the handshake was complete that is 1-RTT's, also where TLS refused a message since
+        // (RFC 9000 §10.2.3)
         Duty::Close(k) => must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && !close_in(a, k) && keys_of(
             h,
             cfg,
@@ -1344,7 +1345,7 @@ pub open spec fn debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             a,
             k,
             0,
-        ) is Some && !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)),
+        ) is Some && !space_done(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a) || tls_over(h, cfg, l, a)),
         // everything received is used: by TLS, by HTTP/3, by loss detection
         Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
         // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5; not so a critical stream that was whole when

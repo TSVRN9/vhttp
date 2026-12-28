@@ -105,7 +105,7 @@ proof fn lemma_last_at(fs: Seq<Fr>) -> (i: int)
 }
 
 /// No close behind the first `n`.
-proof fn lemma_last_take(fs: Seq<Fr>, n: int)
+pub proof fn lemma_last_take(fs: Seq<Fr>, n: int)
     requires
         0 <= n <= fs.len(),
         forall|j: int| n <= j < fs.len() ==> !((#[trigger] fs[j]).f is ConnectionClose),

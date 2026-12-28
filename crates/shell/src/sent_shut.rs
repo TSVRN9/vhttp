@@ -154,7 +154,7 @@ proof fn lemma_drained_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What the connection was when it gave the datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_poll_shut(o: SpecQuicServer, now: u64, q: SpecQuicServer, p: PathId, out: Seq<u8>)
+pub proof fn lemma_poll_shut(o: SpecQuicServer, now: u64, q: SpecQuicServer, p: PathId, out: Seq<u8>)
     requires
         transmit_step(o, now, q, Some(p), out),
     ensures

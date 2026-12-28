@@ -900,13 +900,19 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 //# sequence number is used for different connection IDs, the endpoint
 //# MAY treat that receipt as a connection error of type
 //# PROTOCOL_VIOLATION.
-/// The server closes for an error that it need not close for (`may_close`), and does nothing else from act `x` on, the next after `a`: it opens no
-/// packet, sends CONNECTION_CLOSE alone, and has no more to do with loss recovery. It read no further than that error, so
+/// The first `m` of the acts `a` gave a reason to close the connection, one that a CONNECTION_CLOSE of ours would carry (`close_known`), and from there
+/// on it did nothing that an open connection does.
+pub open spec fn shut_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int) -> bool {
+    0 <= m <= a.len() && !works_on(a, m) && exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(m), k, app, c)
+}
+
+/// The server closed for an error, be it one that it need not close for (`may_close`, `may_pass`), and does nothing else from act `x` on, the next
+/// after `a`: it opens no packet, sends CONNECTION_CLOSE alone, and has no more to do with loss recovery. It read no further than that error, so
 /// what an ACK frame behind it in the packet decided is not done.
 #[verifier::opaque]
 pub open spec fn shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps))
-    &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)
+    &&& exists|m: int| #[trigger] shut_from(h, cfg, l, a, m)
     &&& quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int)
 }
 
@@ -945,9 +951,9 @@ pub open spec fn closed_promptly(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 /// Nothing had ended the connection when the server took up the datagram of `x`, a packet it refuses after `a`: neither side had closed it,
 /// and nothing received by then had to. (Whether what came in that datagram's earlier packets breaks a rule of HTTP/3's, a server sees when
 /// it has read them: no RFC has it stop between two packets.) Nor has it closed since, or refused a packet: one is enough, for it ends the
-/// connection.
+/// connection. A CONNECTION_CLOSE of the client's in one of those packets ends all: nothing behind it is refused (RFC 9000 §10.2.2).
 pub open spec fn still_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
-    &&& closed_by_us(h, a) is None
+    &&& closed_by_us(h, a) is None && !closed_by_them(h, a)
     &&& forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused)
     &&& exists|n: int| 0 <= n <= a.len() && !must_close(h, cfg, l, #[trigger] a.take(n)) && !closed_by_them(h, a.take(n)) && at_once(a.push(x), n)
 }
