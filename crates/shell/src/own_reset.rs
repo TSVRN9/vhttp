@@ -1,7 +1,7 @@
-//! The client's Stateless Reset to the connection that the datagram's first bytes name (RFC 9000 §10.3.1): it names no other connection there, its
-//! header is short, and no 1-RTT key of the life opens it (`own_unread`). Then the walk opens nothing and the reset token at its end drains the
-//! connection, by `receive` where the table still leads the ID there, by the token's route where it does not. `reset_out.rs` has the datagram that
-//! names no connection. docs/areas/cl-recv.md.
+//! The client's Stateless Reset to the connection that the datagram's first bytes name (RFC 9000 §10.3.1): it names no other connection there, and no
+//! key of the life opens any packet of it, whatever their headers (`own_unread`). Then the walk opens nothing and the reset token at its end drains
+//! the connection, by `receive` where the table still leads the ID there, by the token's route where it does not. `reset_out.rs` has the datagram
+//! that names no connection. docs/areas/cl-recv.md.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -24,8 +24,11 @@ use crate::gone_told::run_told;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
-use quic::api_spec::opened::unprotected_at;
-use quic::header::{rfc_header, SpecHeader};
+use quic::api_spec::opened::{packet_at, unprotected_at};
+use crate::heard_fold::*;
+use crate::master::handshake::*;
+use crate::master::opened::*;
+use quictls::api_spec::qs_acts::{done_at, gone, was_got};
 use quic::payload::PacketKind;
 use quic::route::{find_key, ConnId, SpecRoute};
 use quictls::api_spec::qs_acts::{key_is, largest_got};
@@ -34,7 +37,8 @@ use quictls::api_spec::qs_view::SpecRand;
 use crate::why_run::first_rx;
 use quic::datagram::PathId;
 use quic::h3s_event::AppEvent;
-use quictls::api_spec::qs_opens::opens_ready;
+use quictls::api_spec::qs_opens::{opens_ready, shut_at};
+use quictls::api_spec::qs_tls::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
@@ -48,13 +52,19 @@ pub open spec fn names_no_other(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> b
         h, ls[i], x)
 }
 
-/// `d` has a short header, so that it is one packet, and no 1-RTT key that life `l` has after the acts `a` opens it, its number read against the
-/// largest opened (RFC 9001 §5.3, §5.4).
+/// No key that life `l` has after the acts `a`, and may use, opens any packet of `d`, the coalesced ones too: none of a discarded space, and of
+/// 1-RTT none before the handshake is complete (RFC 9001 §4.9, §5.7); of each, any generation, the number read against the largest opened (§5.3,
+/// §5.4).
 #[verifier::opaque]
 pub open spec fn unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>) -> bool {
     &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD
-    &&& rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::Short { .. })
-    &&& forall|g: nat| (#[trigger] unprotected(h, cfg, l, a, d, 0, PacketKind::OneRtt, g, largest_opened(a, PacketKind::OneRtt))) matches Ok((None, _))
+    &&& forall|off: nat| packet_at(d, off) ==> #[trigger] shut(h, cfg, l, a, d, off)
+}
+
+/// The same of the packet at `off` of `d`.
+pub open spec fn shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
+    forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) ==> (#[trigger] unprotected(h, cfg, l,
+        a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -83,29 +93,105 @@ pub open spec fn all_own_resets_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>
         ==> unlucky_turn(h, ls, at) || given_elsewhere(h, ls, at, j) || own_heard(h, cfg, ls[j], at)
 }
 
+/// A datagram with a short header is one packet, which the 1-RTT keys alone open: where none of them does, it is unread.
+#[verifier::spinoff_prover]
+pub proof fn lemma_short_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>)
+    requires
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
+        forall|g: nat| (#[trigger] unprotected(h, cfg, l, a, d, 0, PacketKind::OneRtt, g, largest_opened(a, PacketKind::OneRtt))) matches Ok((None, _)),
+    ensures
+        unread(h, cfg, l, a, d),
+{
+    hide(keys_of);
+    hide(quic::protect::rfc_open);
+    reveal(unread);
+    assert forall|off: nat| packet_at(d, off) implies #[trigger] shut(h, cfg, l, a, d, off) by {
+        let n = choose|n: nat| #[trigger] quic::api_spec::opened::nth_off(d, n) == off;
+        lemma_one_packet(d, n);
+        assert(d.skip(0) =~= d);
+        assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies (#[trigger]
+            unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _)) by {
+            if k is OneRtt {
+                assert(unprotected(h, cfg, l, a, d, 0, k, g, largest_opened(a, k)) matches Ok((None, _)));
+            }
+        }
+    }
+}
+
+proof fn lemma_one_packet(d: Seq<u8>, n: nat)
+    requires
+        quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Short { .. }),
+    ensures
+        quic::api_spec::opened::nth_off(d, n) == (if n == 0 { 0 } else { d.len() }),
+    decreases n,
+{
+    assert(d.skip(0) =~= d);
+    if n > 0 {
+        lemma_one_packet(d, (n - 1) as nat);
+        assert(d.skip(d.len() as int).len() == 0);
+    }
+}
+
 // ---- the connection ------------------------------------------------------------------------------------------------------
 
-/// No 1-RTT key of the log opens what no key of the acts opens.
+/// No key of the log in use opens what no key of the acts opens.
 #[verifier::spinoff_prover]
-proof fn lemma_log_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls::glue::TlsCall>, d: Seq<u8>, g: nat, key: quic::aead::SpecKeyPair)
+proof fn lemma_log_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<quictls::glue::TlsCall>, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
+    key: quic::aead::SpecKeyPair)
     requires
         told_by(h, cfg.chains, l, log),
         log.len() > 0,
-        key_is(log, PacketKind::OneRtt, g, key),
+        key_is(log, k, g, key),
+        !gone(cfg.chains, l.tp, log, k),
+        k is OneRtt ==> done_at(cfg.chains, l.tp, log),
+        packet_at(d, off),
         unread(h, cfg, l, l.acts, d),
     ensures
-        unprotected_at(d, 0, PacketKind::OneRtt, key, largest_got(log, PacketKind::OneRtt)) matches Ok((None, _)),
+        unprotected_at(d, off, k, key, largest_got(log, k)) matches Ok((None, _)),
 {
-    reveal(unread);
-    let k = PacketKind::OneRtt;
-    lemma_key_acts(h, cfg, l, log, g, key);
-    assert(largest_opened(l.acts, k) == largest_got(log, k)) by {
+    hide(keys_of);
+    hide(key_is);
+    assert(keys_of(h, cfg, l, l.acts, k, g) == Some(key)) by {
         reveal(told_by);
-        crate::opens_here::lemma_not_gone(h, cfg, l, l.acts, log, k);
+        assert(log.take(log.len() as int) =~= log);
+        crate::heard_fold::lemma_keys(h, cfg, l, l.acts, log, log.len() as int, k, g, key);
+    }
+    assert(norm(raw(h, l.acts)) == norm(log)) by {
+        reveal(told_by);
+    }
+    lemma_in_use(h, cfg, l, l.acts, log, k);
+    assert(shut(h, cfg, l, l.acts, d, off)) by {
+        reveal(unread);
     }
     let x = quic::conn::space_idx(k);
     assert(Seq::new(3, |i: int| if i == x { keys_of(h, cfg, l, l.acts, k, g) } else { None }) =~= Seq::new(3, |i: int| if i == x { Some(key) } else { None }));
-    assert(unprotected(h, cfg, l, l.acts, d, 0, k, g, largest_opened(l.acts, k)) matches Ok((None, _)));
+    assert(unprotected(h, cfg, l, l.acts, d, off, k, g, largest_opened(l.acts, k)) matches Ok((None, _)));
+}
+
+/// Keys the log has in use, the acts have not discarded.
+#[verifier::spinoff_prover]
+proof fn lemma_in_use(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<quictls::glue::TlsCall>, k: PacketKind)
+    requires
+        norm(raw(h, a)) == norm(y),
+        !gone(cfg.chains, l.tp, y, k),
+    ensures
+        !discarded(h, cfg, l, a, k),
+        hs_complete(h, cfg, l, a) == done_at(cfg.chains, l.tp, y),
+        largest_opened(a, k) == largest_got(y, k),
+{
+    lemma_tls_raw(h, cfg, l, a);
+    lemma_fold_same(cfg.chains, l.tp, raw(h, a), y);
+    lemma_largest_raw(h, a, k);
+    lemma_got_same(raw(h, a), y, k);
+    if k is Initial && discarded(h, cfg, l, a, k) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p, .. } && p.kind is Handshake);
+        let pn = a[i]->Opened_p.pn;
+        assert(was_opened(a, PacketKind::Handshake, pn));
+        lemma_opened_raw(h, a, PacketKind::Handshake, pn);
+        lemma_got_same(raw(h, a), y, PacketKind::Handshake);
+        assert(was_got(y, PacketKind::Handshake, pn));
+    }
 }
 
 /// An open connection that the life cannot decrypt `d` for, and that looks for its last 16 bytes, opens nothing of it and has its token in hand.
@@ -142,14 +228,20 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
     assert(!quic::api_spec::p4d_pipe::rx_over(q.kp, q.failed_lh)) by {
         reveal(slot_sound);
     }
-    assert forall|g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, PacketKind::OneRtt, g, key) implies unprotected_at(d, 0,
-        PacketKind::OneRtt, key, largest_got(q.log, PacketKind::OneRtt)) matches Ok((None, _)) by {
-        lemma_unread_log(h, cfg, l, s, d, g, key);
-    }
-    assert(quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat) matches Some(SpecHeader::Short { .. }) && d.len() <= quic::aead::MAX_UDP_PAYLOAD) by {
+    assert(d.len() <= quic::aead::MAX_UDP_PAYLOAD) by {
         reveal(unread);
     }
-    quictls::api_spec::qs_opens::lemma_short_dropped(q, d, now);
+    assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] shut_at(q, d, off) by {
+        assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
+            && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((None,
+            _)) by {
+            lemma_unread_log(h, cfg, l, s, d, off, k, g, key);
+        }
+    }
+    assert(quictls::api_spec::qs_view::qs_keys_discarded(q)) by {
+        reveal(slot_sound);
+    }
+    quictls::api_spec::qs_opens::lemma_unopened_dropped(q, d, now);
     lemma_token_held(h, cfg, l, s, d, to);
     assert(d.skip(d.len() - 16) =~= d.subrange(d.len() - 16, d.len() as int));
     lemma_held_match(q, d.skip(d.len() - 16));
@@ -168,19 +260,27 @@ proof fn lemma_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot)
     quictls::api_spec::qs_opens::lemma_opens_ready(s.q);
 }
 
-proof fn lemma_unread_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, g: nat, key: quic::aead::SpecKeyPair)
+proof fn lemma_unread_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
+    key: quic::aead::SpecKeyPair)
     requires
         view_known(h, cfg, l, s),
-        key_is(s.q.log, PacketKind::OneRtt, g, key),
+        key_is(s.q.log, k, g, key),
+        !gone(s.q.tls.cfg, s.q.tls.tp, s.q.log, k),
+        k is OneRtt ==> done_at(s.q.tls.cfg, s.q.tls.tp, s.q.log),
+        quic::api_spec::opened::packet_at(d, off),
         unread(h, cfg, l, l.acts, d),
     ensures
-        unprotected_at(d, 0, PacketKind::OneRtt, key, largest_got(s.q.log, PacketKind::OneRtt)) matches Ok((None, _)),
+        unprotected_at(d, off, k, key, largest_got(s.q.log, k)) matches Ok((None, _)),
 {
+    hide(key_is);
     assert(s.q.log.len() > 0 && told_by(h, cfg.chains, l, s.q.log)) by {
         reveal(view_known);
         reveal(first_rx);
     }
-    lemma_log_unread(h, cfg, l, s.q.log, d, g, key);
+    assert(s.q.tls.cfg == cfg.chains && s.q.tls.tp == l.tp) by {
+        reveal(view_known);
+    }
+    lemma_log_unread(h, cfg, l, s.q.log, d, off, k, g, key);
 }
 
 /// `receive` of it resets the connection.
@@ -564,13 +664,43 @@ proof fn lemma_same_reads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     let (l, z, d) = (led_of(run, units, k).0.ls[j], ls[j], ev_data(h[at]));
     lemma_lives_then(h, cfg, run, units, ls, k, j);
     assert(l.odcid == z.odcid && l.tp == z.tp);
-    let a = l.acts;
+    lemma_unread_life(h, cfg, z, l, l.acts, d);
+}
+
+/// Unread by one life, unread by any with the same parameters and first ID.
+#[verifier::spinoff_prover]
+proof fn lemma_unread_life(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>)
+    requires
+        unread(h, cfg, z, a, d),
+        l.tp == z.tp && l.odcid == z.odcid,
+    ensures
+        unread(h, cfg, l, a, d),
+{
     reveal(unread);
-    crate::sealed::lemma_keys_life(h, cfg, l, z, a);
-    let lg = largest_opened(a, PacketKind::OneRtt);
-    assert forall|g: nat| (#[trigger] unprotected(h, cfg, l, a, d, 0, PacketKind::OneRtt, g, lg)) matches Ok((None, _)) by {
-        assert(unprotected(h, cfg, z, a, d, 0, PacketKind::OneRtt, g, lg) matches Ok((None, _)));
-        assert(keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == keys_of(h, cfg, z, a, PacketKind::OneRtt, g));
+    assert forall|off: nat| packet_at(d, off) implies #[trigger] shut(h, cfg, l, a, d, off) by {
+        assert(shut(h, cfg, z, a, d, off));
+        lemma_shut_same(h, cfg, z, l, a, d, off);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_shut_same(h: Seq<Ev>, cfg: SpecConfig, z: Life, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat)
+    requires
+        shut(h, cfg, z, a, d, off),
+        l.tp == z.tp && l.odcid == z.odcid,
+    ensures
+        shut(h, cfg, l, a, d, off),
+{
+    hide(tls);
+    hide(keys_of);
+    hide(quic::protect::rfc_unprotect);
+    crate::sealed::lemma_keys_life(h, cfg, z, l, a);
+    crate::sealed::lemma_tls_life(h, cfg, z, l, a);
+    assert forall|k: PacketKind, g: nat| !discarded(h, cfg, l, a, k) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) implies (#[trigger]
+        unprotected(h, cfg, l, a, d, off, k, g, largest_opened(a, k))) matches Ok((None, _)) by {
+        assert(discarded(h, cfg, l, a, k) == discarded(h, cfg, z, a, k));
+        assert(unprotected(h, cfg, z, a, d, off, k, g, largest_opened(a, k)) matches Ok((None, _)));
+        assert(keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g));
     }
 }
 
