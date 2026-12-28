@@ -22,7 +22,7 @@ use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::assembly::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, held_for, key_drawn, master, mem_bounded, params_ok, peak_ok};
+use crate::master::{cost_ok, df_asked, held_for, key_drawn, master, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::mem_ask::sized;
 #[cfg(verus_keep_ghost)]
@@ -162,6 +162,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& flushed(self.run@, self.units@, self.run@.len() - 1)
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
         &&& key_drawn(self.u.view().hist, self.u.view().cfg)
+        &&& df_asked(self.u.view().hist)
     }
 
     pub closed spec fn view(&self) -> SpecServer {
@@ -264,6 +265,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& mem_bounded(s.res())
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec()) && params_wide(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
+                &&& df_asked(s.hist())
                 &&& cost_ok(s.hist(), s.res())
                 &&& peak_ok(s.hist(), s.res().asked)
                 &&& s.res().boot == final(lv).peak()
@@ -399,6 +401,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
@@ -577,6 +580,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
@@ -670,6 +674,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             flushed(run@, units@, run@.len() - 1),
             held matches Some((len, _)) ==> len <= MAX_RECV,
             key_drawn(u.view().hist, u.view().cfg),
+            df_asked(u.view().hist),
         ensures
             r.view() == u.view(),
             r.now_spec() == now,
@@ -768,6 +773,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // the master statement itself, but for what `assembly::unproved` names
             mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
             run_at(r.sched(), r.view(), r.next_spec()),
@@ -878,6 +884,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // the master statement itself, but for what `assembly::unproved` names
             mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
             rested(r.view()),
@@ -941,11 +948,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 /// The boot's draw holds the Retry key.
 proof fn lemma_key_boot(h: Seq<Ev>, cfg: SpecConfig)
     requires
-        h.len() == 3 && !(h[1] is Clock) && !(h[2] is Clock),
+        h.len() == 3 && h[1] == (Ev::DfRequested { ok: true }) && !(h[2] is Clock),
         h[2] matches Ev::Rand { bytes } && bytes.len() >= RAND_POOL && cfg.retry_key == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key
             == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64),
     ensures
         key_drawn(h, cfg),
+        df_asked(h),
 {
     reveal_with_fuel(crate::master::tick_of, 3);
     assert(crate::master::tick_of(h, 2) == 0);
@@ -955,13 +963,16 @@ proof fn lemma_key_boot(h: Seq<Ev>, cfg: SpecConfig)
 proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
     requires
         key_drawn(h, cfg),
+        df_asked(h),
         h.len() <= h2.len() && h2.take(h.len() as int) == h,
     ensures
         key_drawn(h2, cfg),
+        df_asked(h2),
 {
     let q = choose|q: int| 0 <= q < h.len() && crate::master::tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= RAND_POOL
         && cfg.retry_key == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64));
     assert(h2[q] == h[q]);
+    assert(h2[1] == h2.take(h.len() as int)[1]);
     lemma_tick_prefix(h, h2, q);
 }
 
@@ -1462,6 +1473,7 @@ proof fn lemma_part_none(
         mem <= MEM_TOTAL(),
         params_ok(v0.cfg) && params_wide(v0.cfg),
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         peak_ok(v0.hist, asked),
         boot <= BOOT_MEM(),
@@ -1522,6 +1534,7 @@ proof fn lemma_part_end(
         led_ok(run, units, led),
         v0.size <= n_max(),
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         peak_ok(v0.hist, asked),
         boot <= BOOT_MEM(),
@@ -1559,6 +1572,7 @@ proof fn lemma_part_end(
         run4.last() == v4,
         rested(v4),
         key_drawn(v4.hist, v4.cfg),
+        df_asked(v4.hist),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
         peak_ok(v4.hist, asked.push(more)),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked: asked.push(more), boot }),
@@ -1610,6 +1624,7 @@ proof fn lemma_turn_kept(
 )
     requires
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         told_kept(v0, v4),
         crate::dropped::slots_sound(v4),
         explained(v4, run4, units4),
@@ -1627,6 +1642,7 @@ proof fn lemma_turn_kept(
         v4.hist.len() >= v0.hist.len(),
         v4.hist.take(v0.hist.len() as int) == v0.hist,
         key_drawn(v4.hist, v0.cfg),
+        df_asked(v4.hist),
         ended_ok(v0, v4),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked, boot: 0 }),

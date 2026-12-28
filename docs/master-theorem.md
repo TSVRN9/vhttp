@@ -2,7 +2,7 @@
 
 `crates/shell/src/master.rs` states, in one open spec fn, what the shipped server does:
 
-    master(h, cfg, ls, r) = params_ok(cfg) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && held_for(ls, r) && cost_ok(h, r)
+    master(h, cfg, ls, r) = params_ok(cfg) && df_asked(h) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && held_for(ls, r) && cost_ok(h, r)
          && peak_ok(h, r.asked) && r.boot <= BOOT_MEM()
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
@@ -59,7 +59,7 @@ that `accounts` takes (`critic::premises`); of `lives_asleep` nothing is known p
 
 ## Ensured today
 
-By `boot` and by every turn, with no premise: all of `master` but `accounts`: `params_ok`, `key_drawn`, `mem_bounded`, `cost_ok`, `peak_ok`; `accounts_proved` and `recovery_proved` (`story::accounted_by`; docs/areas/cl-lift.md); and
+By `boot` and by every turn, with no premise: all of `master` but `accounts`: `params_ok`, `df_asked`, `key_drawn`, `mem_bounded`, `cost_ok`, `peak_ok`; `accounts_proved` and `recovery_proved` (`story::accounted_by`; docs/areas/cl-lift.md); and
 `accounted` (shell/outs.rs), which is what is proved of `accounts` so far: `one_clock`, and lives that every clock read ticks until they
 are over and that own every datagram sent but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's. Their
 `Sent` acts are, packet by packet, what a connection of a run of the server (`server_ok_run`) logged in the step that sent the
