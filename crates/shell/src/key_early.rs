@@ -539,17 +539,17 @@ pub proof fn lemma_early_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuicS
 // By the acts
 // =====================================================================================================================
 
-/// The first `t` entries of the connection's log are some first acts, and the packets taken by then the same (split from `lemma_came_acts`).
-proof fn lemma_came_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, t: nat) -> (s: nat)
+/// The place in the acts that the log's first `t` calls reach, and the largest packet number opened by then.
+proof fn lemma_seen_there(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, t: nat, k: PacketKind) -> (s: nat)
     requires
-        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
+        norm(raw(h, a)) == norm(log),
         t <= log.len(),
     ensures
         s <= a.len(),
-        largest_opened(a.take(s as int), PacketKind::OneRtt) == largest_got(log.take(t as int), PacketKind::OneRtt),
+        largest_opened(a.take(s as int), k) == largest_got(log.take(t as int), k),
 {
-    reveal(told_by);
-    let (k, x, y0) = (PacketKind::OneRtt, raw(h, a), log.take(t as int));
+    let x = raw(h, a);
+    let y0 = log.take(t as int);
     lemma_count_mono(log, t as int, log.len() as int);
     assert(log.take(log.len() as int) =~= log);
     lemma_norm_len(x);
@@ -562,21 +562,20 @@ proof fn lemma_came_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log:
     s as nat
 }
 
-/// The key the log has for a generation is the acts' (split from `lemma_came_acts`).
+/// ... the last step: the packet has a number, so it is `authentic`. Apart, as the whole failed on three seeds of five.
 #[verifier::spinoff_prover]
-proof fn lemma_came_key(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, g: nat, key: quic::aead::SpecKeyPair)
+proof fn lemma_came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, seen: nat, g: nat, pn: u64)
     requires
-        told_by(h, cfg.chains, Life { acts: a, ..l }, log),
-        key_is(log, PacketKind::OneRtt, g, key),
+        0 <= at < h.len() && h[at] is Recv,
+        ev_now(h[at]) <= time_of(h, a),
+        packet_at(ev_data(h[at]), off),
+        seen <= a.len(),
+        numbered(unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(seen as int), PacketKind::OneRtt)), pn),
     ensures
-        keys_of(h, cfg, l, a, PacketKind::OneRtt, g) == Some(key),
+        came_under(h, cfg, l, a, at, g, pn),
 {
-    reveal(told_by);
-    assert(log.take(log.len() as int) =~= log);
-    assert(log.len() > 0) by {
-        reveal(acts_ok);
-    }
-    lemma_keys(h, cfg, l, a, log, log.len() as int, PacketKind::OneRtt, g, key);
+    hide(unprotected);
+    assert(came_there(h, cfg, l, a, at, off, seen, g, pn));
 }
 
 /// A packet that came, as the connection's log has it, came by the acts.
@@ -589,30 +588,23 @@ proof fn lemma_came_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log:
     ensures
         came_under(h, cfg, l, a, at, g, pn),
 {
+    hide(unprotected);
     let (d, k) = (ev_data(h[at]), PacketKind::OneRtt);
+    assert(acts_ok(cfg.chains, l.tp, log) && l.odcid == odcid_of(log) && norm(raw(h, a)) == norm(log)) by {
+        reveal(told_by);
+    }
     reveal(came_as);
     let (off, t, key) = choose|off: nat, t: nat, key: quic::aead::SpecKeyPair| #[trigger] came_at(log, d, g, pn, off, t, key);
-    let s = lemma_came_seen(h, cfg, l, a, log, t);
-    lemma_came_key(h, cfg, l, a, log, g, key);
+    assert(numbered(quic::api_spec::opened::unprotected_at(d, off, k, key, largest_got(log.take(t as int), k)), pn));
+    let s = lemma_seen_there(h, a, log, t, k);
     lemma_packet_at(d, off);
+    assert(log.len() > 0) by {
+        reveal(acts_ok);
+    }
+    assert(log.take(log.len() as int) =~= log);
+    lemma_keys(h, cfg, l, a, log, log.len() as int, k, g, key);
     lemma_unprotect_same(h, cfg, l, a, d, off, k, g, largest_got(log.take(t as int), k), key);
-    lemma_came_there(h, cfg, l, a, at, off, s, g, pn, removed(log, d, off, t, k, key));
-}
-
-/// `came_there` from what the packet came to, whatever that is (split from `lemma_came_acts`).
-proof fn lemma_came_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, s: nat, g: nat, pn: u64,
-    r: Result<(Option<quic::datagram::SpecPlain>, nat), (u64, quic::datagram::SpecPlain)>)
-    requires
-        0 <= at < h.len() && h[at] is Recv,
-        ev_now(h[at]) <= time_of(h, a),
-        crate::master::packet_at(ev_data(h[at]), off),
-        s <= a.len(),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, PacketKind::OneRtt, g, largest_opened(a.take(s as int), PacketKind::OneRtt)) == r,
-        numbered(r, pn),
-    ensures
-        came_under(h, cfg, l, a, at, g, pn),
-{
-    assert(came_there(h, cfg, l, a, at, off, s, g, pn));
+    lemma_came_there(h, cfg, l, a, at, off, s, g, pn);
 }
 
 /// The reason in the log is one in the acts.

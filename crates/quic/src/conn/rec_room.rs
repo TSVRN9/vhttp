@@ -199,7 +199,7 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
         };
         if b.next + 1 >= b.records.len() && live && b.lost {
             let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
-            assert(w == pc_apply(done, b.records, b.floor, mad));
+            assert(w == pc_apply(done, b.records, b.floor, b.est, mad));
             assert forall|q: PathId| #[trigger] v.rtt.contains_key(q) implies w.rtt.contains_key(q) && w.rtt[q].smoothed
                 == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
                 assert(done.rtt == v.rtt);
@@ -264,7 +264,7 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         c1.rs.wf(),
         c0.peer_cids.wf(),
         c1 == (Connection { rs: c1.rs, ..c0 }),
-        crate::api_spec::ld_run::ld_roomed(c0.rs.ld(), c1.rs.ld()),
+        crate::api_spec::ld_run::ld_mute(c0.rs.ld(), c1.rs.ld()),
         crate::api_spec::ld_run::sents(c1.rs.ld().steps) == crate::api_spec::ld_run::sents(c0.rs.ld().steps),
         crate::api_spec::ld_heard::did_one(c1.rs.ld(), c2.rs.ld(), act),
         act is Pump,
@@ -286,7 +286,8 @@ proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: cr
         let (o0, g0) = (marks_out(c0.streams, c0.local_cids, c0.peer_cids), marks_got(c0.streams, c0.local_cids, c0.peer_cids));
         crate::api_spec::ld_set::lemma_set_unsent(r0.ld(), r1.ld(), o0, g0, o0, g0);
         let w0 = c0.peer_cids.retire_unacked_spec();
-        reveal(crate::api_spec::ld_run::ld_roomed);
+        reveal(crate::api_spec::ld_run::ld_dry);
+        reveal(crate::api_spec::ld_run::ld_unloaded);
         crate::api_spec::ld_set::lemma_waits_on(r0.ld(), r1.ld(), w0, c1.peer_cids.retire_unacked_spec());
         assert(crate::api_spec::ld_held::low(r1.ld().now_state())) by {
             reveal(crate::api_spec::ld_held::told_held);
@@ -341,7 +342,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::freed_part(o, c)
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
+        &&& crate::api_spec::ld_run::ld_room(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         // RFC 9000 §13.3: a frame lost with a record given up is owed again.
         &&& Connection::marked_held(o) ==> Connection::marked_held(c)
     }
@@ -384,7 +385,8 @@ impl Connection {
             final(bud).asked() <= old(bud).asked() + byteq::avl::node_bytes::<crate::sent::SentRecord>(),
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
-            crate::api_spec::ld_run::ld_roomed(old(self).rs.ld(), final(self).rs.ld()),
+            forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(self).rs.ld(), final(self).rs.ld(), mad),
+            crate::api_spec::ld_run::ld_unloaded(old(self).rs.ld(), final(self).rs.ld()),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
@@ -415,7 +417,11 @@ impl Connection {
         proof {
             lemma_freed_trans(c0.rs, evicted, self.rs);
             super::sizes::lemma_rs_sub_trans(c0.rs, evicted, self.rs);
-            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), evicted.ld(), self.rs.ld());
+            crate::api_spec::ld_run::lemma_unloaded_chain(c0.rs.ld(), evicted.ld(), self.rs.ld());
+            assert forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(c0.rs.ld(), self.rs.ld(), mad) by {
+                assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), evicted.ld(), mad) && crate::api_spec::ld_run::ld_room(evicted.ld(), self.rs.ld(), mad));
+                crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), evicted.ld(), self.rs.ld(), mad);
+            }
             super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
         }
@@ -453,29 +459,35 @@ impl Connection {
         let ghost c1 = *self;
         proof {
             assert(c1.settled());
-            if backlog {
-                crate::api_spec::ld_run::lemma_dry_refl(c0.rs.ld());
-                crate::api_spec::ld_run::lemma_dry_roomed(c0.rs.ld(), c0.rs.ld());
-            }
             Connection::lemma_rx_measure_le(c0, c1);
-            lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
+            if !backlog {
+                assert(c1.rs.ld().grew(c0.rs.ld())) by {
+                    reveal(crate::api_spec::ld_run::ld_room);
+                    assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), 0));
+                }
+                lemma_crypt_ran(c0.ctx_i, c0.ctx_h, c0.rs.ld(), c1.rs.ld());
+            }
         }
         self.pump_rec_b(Tracked(bud));
         proof {
             lemma_freed_trans(c0.rs, c1.rs, self.rs);
             let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().now_state().clock };
             crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
-            assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec())) by {
-                reveal(crate::api_spec::ld_run::ld_roomed);
-                reveal(crate::api_spec::ld_run::ld_sent);
+            assert(crate::api_spec::ld_run::crowded(c1.rs.ld().now_state())) by {
+                reveal(parts::wf_parts);
+                assert(c1.wf_parts());
+                c1.rs.lemma_wf();
+                c1.rs.lemma_ld_state();
             }
-            assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
+            assert(crate::api_spec::ld_run::ld_room(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
+            assert(crate::api_spec::ld_run::ld_room(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             assert(c1.rs.wf()) by { reveal(parts::wf_pn); }
             assert(c0.peer_cids.wf()) by { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             lemma_free_held(c0, c1, *self, act);
             Connection::lemma_quiet_trans(c0, c1, *self);
             super::lemma_rets_acked_same(c0.rs_view(), c0.peer_cids, c1.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, self.peer_cids);
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c1.rs.ld(), self.rs.ld(), c0.peer_mad_spec());
         }
     }
 
@@ -552,6 +564,8 @@ impl Connection {
             Connection::lemma_quiet_trans(c0, c2, *self);
             super::lemma_rets_acked_trans(c0.rs_view(), c1.rs_view(), c0.peer_cids, c1.peer_cids, c2.peer_cids);
             super::lemma_rets_acked_trans(c0.rs_view(), c2.rs_view(), c0.peer_cids, c2.peer_cids, self.peer_cids);
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c1.rs.ld(), c2.rs.ld(), c0.peer_mad_spec());
+            crate::api_spec::ld_run::lemma_room_chain(c0.rs.ld(), c2.rs.ld(), self.rs.ld(), c0.peer_mad_spec());
             c0.rs.lemma_wf();
             if self.room_short() {
                 assert(c2.room_short());
@@ -819,7 +833,8 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
-        crate::api_spec::ld_run::ld_roomed(old(rs).ld(), final(rs).ld()),
+        crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
+        forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(rs).ld(), final(rs).ld(), mad),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()) == rec_has_backlog(old(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
@@ -839,8 +854,10 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         rs.lemma_wf();
         lemma_freed_refl(r0);
         super::sizes::lemma_rs_sub_refl(r0);
-        crate::api_spec::ld_run::lemma_dry_refl(r0.ld());
-        crate::api_spec::ld_run::lemma_dry_roomed(r0.ld(), r0.ld());
+        crate::api_spec::ld_run::lemma_unloaded_refl(r0.ld());
+        assert forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(r0.ld(), r0.ld(), mad) by {
+            crate::api_spec::ld_run::lemma_room_refl(r0.ld(), mad);
+        }
     }
     let k = PacketKind::OneRtt;
     if !rs.store_empty_core(PacketKind::Initial) || !rs.store_empty_core(PacketKind::Handshake) || !rs.probe_state_core(k, 0, false).0 {
@@ -866,7 +883,6 @@ fn rs_relose(rs: &mut RecSpaces, q: PathId, Tracked(bud): Tracked<&mut Budget>)
         lemma_loss_only(r0.view(), rs.view());
         assert(loss_later(r0, *rs));
         super::sizes::lemma_rs_sub_eq(r0, *rs);
-        crate::api_spec::ld_run::lemma_dry_roomed(r0.ld(), rs.ld());
     }
 }
 
@@ -887,7 +903,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
-        crate::api_spec::ld_run::ld_roomed(old(rs).ld(), final(rs).ld()),
+        forall|mad: u64| #[trigger] crate::api_spec::ld_run::ld_room(old(rs).ld(), final(rs).ld(), mad),
+        crate::api_spec::ld_run::ld_unloaded(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),
@@ -926,6 +943,8 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     };
     rs.evict_b(k, Tracked(bud));
     proof {
+        r0.lemma_ld_state();
+        assert(crate::api_spec::ld_run::crowded(r0.ld().now_state()));
         rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
         let r1 = *rs;
         let r2 = *rs;

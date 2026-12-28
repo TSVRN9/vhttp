@@ -58,6 +58,6 @@ slot for some turns, and since cl-debt `debt` owes nothing of one that has `laps
 3. **Of the streams** (`Streams::wf`): what is not pending was told (`told.rs`), and what the client acknowledged the sending part knows.
 4. **Of the glue** (`h3s_held_ok`): what HTTP/3 wrote is in the stream, in the queue, or the stream was reset; what it read and did not
    answer it can still answer, or it asks for nothing, or was reset (`h3s_quits`, `open_fits` in `rx_h3`).
-5. **At rest**: a poll that returned no datagram, with room for a full one by the acts (`home_fits.rs`), leaves nothing pending (`tx_clear`).
+5. **At rest**: a poll that returned no datagram, with room for a full one by the acts (`home_owed.rs`), leaves nothing pending (`tx_clear`).
 
 A new duty needs its line in 1 and one of 2 to 4; 5 is there for all.

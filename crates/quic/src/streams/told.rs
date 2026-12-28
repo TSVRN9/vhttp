@@ -415,9 +415,9 @@ pub open spec fn told_same(s0: Streams, s1: Streams) -> bool {
     s1.marks_spec() == s0.marks_spec()
 }
 
-/// What the client acknowledged it did (RFC 9000 §13.3).
+/// What the client acknowledged it did (RFC 9000 §13.3), and no byte or end of a stream it did is forgotten.
 pub open spec fn got_kept(s0: Streams, s1: Streams) -> bool {
-    s0.marks_spec().got.subset_of(s1.marks_spec().got)
+    s0.marks_spec().got.subset_of(s1.marks_spec().got) && s0.marks_spec().heard.subset_of(s1.marks_spec().heard)
 }
 
 /// The client asked us to stop sending on `id` (RFC 9000 §3.5), and we did: our side is reset, unless the client had acknowledged all of it.

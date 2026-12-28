@@ -376,7 +376,6 @@ proof fn lemma_nameref(s: SecS, tok: Seq<u8>, x: u8, st: nat, k: nat, u: Seq<u8>
     ensures
         sec_inv(sec_tok(s, tok.push(x)), k, u),
 {
-    hide(spec_static_entry);
     hide(rfc_string);
     hide(rfc_prefix_int);
     hide(rfc_field_lines_bounded);
@@ -429,7 +428,6 @@ proof fn lemma_namelen(s: SecS, tok: Seq<u8>, x: u8, st: nat, k: nat, u: Seq<u8>
     ensures
         sec_inv(sec_tok(s, tok.push(x)), k, u),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_field_lines_bounded);
     let t = tok.push(x);
@@ -496,7 +494,6 @@ proof fn lemma_namestr(s: SecS, x: u8, st: nat, k: nat, u: Seq<u8>)
     ensures
         sec_inv(sec_str_byte(s, x), k, u),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_field_lines_bounded);
     let c = s.cur.drop_last();
@@ -559,7 +556,6 @@ proof fn lemma_vallen(s: SecS, tok: Seq<u8>, x: u8, st: nat, k: nat, u: Seq<u8>)
     ensures
         sec_inv(sec_tok(s, tok.push(x)), k, u),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_field_lines_bounded);
     hide(rfc_field_line);
@@ -634,7 +630,6 @@ proof fn lemma_valstr(s: SecS, x: u8, st: nat, k: nat, u: Seq<u8>)
     ensures
         sec_inv(sec_str_byte(s, x), k, u),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_field_lines_bounded);
     hide(rfc_field_line);
@@ -778,7 +773,6 @@ proof fn lemma_step_prefix(s: SecS, k: nat, u: Seq<u8>)
     ensures
         sec_inv(sec_step(s, u[k as int]), k + 1, u),
 {
-    hide(spec_static_entry);
     hide(rfc_prefix_int);
     hide(rfc_field_line);
     hide(rfc_string);

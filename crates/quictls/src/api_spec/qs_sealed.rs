@@ -65,9 +65,9 @@ pub open spec fn sealed_under(log: Seq<TlsCall>, ps: Seq<SpecOutPacket>, v: Spec
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
 //# After QUIC has completed a move to a new encryption level, packet
 //# protection keys for previous encryption levels can be discarded.
-/// Each packet of `ps` is of a level whose keys `v` still has in use, as its log tells (RFC 9001 §4.9).
+/// Each packet of `ps` is of a level whose keys `v` still has in use, as its log tells (RFC 9001 §4.9): of none that is `behind` it.
 pub open spec fn sealed_in_use(ps: Seq<SpecOutPacket>, v: SpecQuicServer) -> bool {
-    forall|i: int| 0 <= i < ps.len() ==> !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind)
+    forall|i: int| 0 <= i < ps.len() ==> !super::qs_nums::behind(v, (#[trigger] ps[i]).kind)
 }
 
 /// A 1-RTT packet is among `ps`.
@@ -377,13 +377,18 @@ proof fn lemma_held_used(v: SpecQuicServer, ps: Seq<SpecOutPacket>)
         ran_ok(v.log, v.tls),
         qs_complete_ok(v),
         qs_keys_discarded(v),
+        super::qs_tls::done_stays(v.h3s.conn, super::qs_tls::answers(v.log)),
     ensures
         sealed_in_use(ps, v),
 {
     hide(done_at);
+    reveal(super::qs_tls::done_stays);
+    assert(super::qs_tls::tls_fold(v.tls.cfg, v.tls.tp, v.log).1 == super::qs_tls::answers(v.log)) by {
+        reveal(ran_ok);
+    }
     reveal(taken_same);
     lemma_ran_done(v);
-    assert forall|i: int| 0 <= i < ps.len() implies !gone(v.tls.cfg, v.tls.tp, v.log, (#[trigger] ps[i]).kind) by {
+    assert forall|i: int| 0 <= i < ps.len() implies !super::qs_nums::behind(v, (#[trigger] ps[i]).kind) by {
         assert(v.keys[space_idx(ps[i].kind)] is Some);
     }
 }
@@ -396,6 +401,7 @@ pub proof fn lemma_tx_sealed_of(old: SpecQuicServer, now: u64, m: SpecQuicServer
         ran_ok(old.log, old.tls),
         qs_complete_ok(old),
         qs_keys_discarded(old),
+        super::qs_tls::done_stays(old.h3s.conn, super::qs_tls::answers(old.log)),
         qs_tx_kp(m, now, new, r, out),
         m.kp == qs_updated(old, now, r is Some).kp,
         m.keys == old.keys,

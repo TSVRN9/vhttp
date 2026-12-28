@@ -50,7 +50,7 @@ pub open spec fn frame_bytes() -> nat {
 }
 
 pub open spec fn fifo_slot_bytes() -> nat {
-    24
+    152
 }
 
 /// The FIFO's capacity: every batch holds a record, so at most `N` = `MAX_RECORDS` (`rec_inv`).
@@ -64,6 +64,9 @@ pub struct Batch {
     pub lost: bool,
     /// `pc_floor` when the batch was made.
     pub floor: u64,
+    /// Each slot's `est_base` when the batch was made.
+    pub bases: [u64; MAX_PATHS],
+    pub est: Ghost<Map<PathId, SpecPathRtt>>,
     pub recs: Ghost<Seq<SpecRecord>>,
     pub next: Ghost<nat>,
 }
@@ -73,7 +76,7 @@ impl SlotType for Batch {
 }
 
 pub open spec fn bview(b: Batch) -> SpecRecBatch {
-    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor }
+    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@, floor: b.floor, est: b.est@ }
 }
 
 /// A store or batch tree: a search tree of at most `N` exact records.
@@ -102,6 +105,38 @@ pub open spec fn rtt_key(f: Option<u64>) -> SpecPathRtt {
 
 pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>, floor: u64) -> SpecRun {
     pc_fold(pre, s.id, cc_key(s.cc@.epoch), rtt_key(pc_since(s.rtt@.first_sample_time, floor)))
+}
+
+/// The bases of the batch `b` are those of the first `n` slots, by its estimates, which are of no other path.
+#[verifier::opaque]
+pub open spec fn est_ok(b: Batch, s: Seq<PathSlot>, n: nat) -> bool {
+    &&& forall|m: int| 0 <= m < MAX_PATHS ==> #[trigger] b.bases@[m] == if m < n { est_base(b.est@, s[m].id) } else { u64::MAX }
+    &&& forall|q: PathId| #[trigger] b.est@.contains_key(q) ==> smap(s, n, f_rtt()).contains_key(q)
+}
+
+/// The slots' paths stay.
+pub proof fn lemma_est_kept(b: Batch, s: Seq<PathSlot>, z: Seq<PathSlot>, n: nat)
+    requires
+        est_ok(b, s, n),
+        distinct(s, n),
+        n <= MAX_PATHS,
+        s.len() == MAX_PATHS && z.len() == MAX_PATHS,
+        forall|m: int| 0 <= m < n ==> (#[trigger] z[m]).id == s[m].id,
+    ensures
+        est_ok(b, z, n),
+{
+    reveal(est_ok);
+    assert(distinct(z, n)) by {
+        assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] z[a]).id != (#[trigger] z[c]).id by {
+            assert(z[a].id == s[a].id && z[c].id == s[c].id);
+        }
+    }
+    assert forall|q: PathId| #[trigger] b.est@.contains_key(q) implies smap(z, n, f_rtt()).contains_key(q) by {
+        lemma_smap_total(s, n, f_rtt(), q);
+        lemma_smap_total(z, n, f_rtt(), q);
+        let m = choose|m: int| 0 <= m < n && (#[trigger] s[m]).id == q;
+        assert(z[m].id == q);
+    }
 }
 
 pub open spec fn blank_ok(b: Batch) -> bool {
@@ -205,6 +240,7 @@ impl Recovery {
         &&& self.space_gen[1] == 0 ==> self.td1 is None
         &&& self.space_gen[2] == 0 ==> self.td2 is None
         &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix(), self.front_floor())
+        &&& forall|j: int| 0 <= j < self.len ==> est_ok(#[trigger] self.at(j), self.slots@, self.n as nat)
         &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), self.space_gen@, i as nat)
     }
 
@@ -236,7 +272,7 @@ impl Recovery {
         ensures
             blank_ok(r),
     {
-        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, recs: Ghost(Seq::empty()), next: Ghost(0) }
+        Batch { tree: None, space: 0, gen: 0, lost: false, floor: 0, bases: [u64::MAX; MAX_PATHS], est: Ghost(Map::empty()), recs: Ghost(Seq::empty()), next: Ghost(0) }
     }
 
     pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)
@@ -419,6 +455,16 @@ impl Recovery {
         }
         tick(Tracked(b), 1);
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
+    }
+
+    /// How many batches the backlog holds, on no budget.
+    pub fn batches_core(&self) -> (r: usize)
+        requires
+            self.wf_r(),
+        ensures
+            r == self.v().backlog.len(),
+    {
+        self.len
     }
 
     /// `has_backlog` on no budget, for the connection's budget-free getter (CONN-IF; ruling QC6A2-R2's pattern: the
@@ -830,6 +876,9 @@ impl Recovery {
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
         }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            assert(new.at(j) == old.at(j));
+        }
         assert(new.backlog_v() =~= old.backlog_v());
     }
 
@@ -859,6 +908,10 @@ impl Recovery {
         }
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 0 <= j < new.len implies est_ok(#[trigger] new.at(j), new.slots@, new.n as nat) by {
+            assert(new.at(j) == old.at(j));
+            lemma_est_kept(old.at(j), old.slots@, new.slots@, old.n as nat);
         }
         assert(new.backlog_v() =~= old.backlog_v());
         assert(new.prefix() == old.prefix());
@@ -903,4 +956,4 @@ impl Recovery {
 // The sizes `node_bytes`, `frame_bytes` and `fifo_slot_bytes` state (T7), checked by rustc.
 const _: () = assert!(core::mem::size_of::<Node<SentRecord>>() == 104);
 const _: () = assert!(core::mem::size_of::<RecFrame>() == 32);
-const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 24);
+const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 152);

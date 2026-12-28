@@ -1,0 +1,1618 @@
+diff --git a/crates/quic/src/amp.rs b/crates/quic/src/amp.rs
+index 09b29bf33..38b856549 100644
+--- a/crates/quic/src/amp.rs
++++ b/crates/quic/src/amp.rs
+@@ -321,6 +321,16 @@ impl AmpBudget {
+         }
+     }
+ 
++    /// Nothing went to the address yet; asked while §8.1 limits what may.
++    pub fn unsent(&self) -> (b: bool)
++        requires
++            self.wf(),
++        ensures
++            self.budget_spec() < u64::MAX ==> b == (sent_sum(self.trace()) == 0),
++    {
++        self.sent == 0
++    }
++
+     /// How many more bytes may be sent now.
+     pub fn budget(&self) -> (b: u64)
+         requires
+diff --git a/crates/quic/src/api_spec/conn_counted.rs b/crates/quic/src/api_spec/conn_counted.rs
+index 5a6cfac0b..ed3b45bf8 100644
+--- a/crates/quic/src/api_spec/conn_counted.rs
++++ b/crates/quic/src/api_spec/conn_counted.rs
+@@ -7,7 +7,7 @@ use vstd::prelude::*;
+ use super::conn_step::conn_step_poll_transmit;
+ use super::conn_view::SpecConn;
+ use super::path_heard::{path_ev_ok, paths_heard, tr, tr_grew};
+-use crate::amp::{recv_sum, AmpEv};
++use crate::amp::{recv_sum, sent_sum, AmpEv};
+ #[cfg(verus_keep_ghost)]
+ use crate::conn::recv_counted;
+ use crate::conn::{RxCx, RxRecEv};
+@@ -132,7 +132,7 @@ proof fn lemma_after(t: Seq<AmpEv>, u: Seq<AmpEv>, n: nat)
+ //# unless the anti-amplification limit for the path does not permit
+ //# sending a datagram of this size.
+ /// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE is of an open connection, on a path it holds, and has 1200 bytes, or the path's history
+-/// has no room for them.
++/// has no room for them and nothing sent.
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutDatagram)
+     requires
+@@ -142,7 +142,7 @@ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
+     ensures
+         o.v_phase_spec() is Open,
+         o.paths.paths.has(d.path),
+-        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200),
++        out_datagram_len(d) == 1200 || crate::amp::lacks_room(tr(o.paths.paths, d.path), 1200) && sent_sum(tr(o.paths.paths, d.path)) == 0,
+ {
+     super::conn_fed::lemma_fed_poll(o, v, now, Some(d));
+     let (i, j) = choose|i: int, j: int|
+@@ -156,6 +156,7 @@ pub proof fn lemma_path_sized(o: SpecConn, v: SpecConn, now: u64, d: SpecOutData
+     super::conn_vocab::unfold::lemma_unfold_v_dcid_held(v, d.path, d.packets[i].dcid);
+     assert(o.paths.paths.has(d.path));
+     super::conn_vocab::unfold::lemma_unfold_v_budget_at(o, d.path);
++    super::conn_vocab::unfold::lemma_unfold_v_sent_at(o, d.path);
+     if out_datagram_len(d) != 1200 {
+         reveal(super::conn_fed::trs_lawful);
+         o.paths.paths.lemma_lacks_room(d.path, 1200);
+diff --git a/crates/quic/src/api_spec/conn_fed.rs b/crates/quic/src/api_spec/conn_fed.rs
+index b2df4adea..99e35a2b5 100644
+--- a/crates/quic/src/api_spec/conn_fed.rs
++++ b/crates/quic/src/api_spec/conn_fed.rs
+@@ -13,6 +13,7 @@ use super::conn_paths::conn_paths_within;
+ #[cfg(verus_keep_ghost)]
+ use super::path_by::path_held;
+ use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
++use super::hs_home::{hs_fed, lemma_hs_still, lemma_hs_took, lemma_hs_trans};
+ use super::path_run::{lemma_asked, run_may, starts_kept, val_may, val_run};
+ use super::pipe_step::pipe_mid;
+ use super::p4d_pipe::pipe_receive_rx;
+@@ -82,6 +83,8 @@ pub open spec fn conn_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat
+     &&& b.v_phase_spec() is Open ==> forall|i: PathId| #[trigger] b.paths.paths.has(i) && !a.paths.paths.has(i) ==> b.rx_log.len() > a.rx_log.len()
+     // a closing connection owes its close again only to bytes that came on a path it has (RFC 9000 §10.2.1)
+     &&& n == 0 || !(path matches Some(p) && b.paths.paths.has(p)) ==> crate::conn::conn_owed_kept(a, b)
++    // a Handshake packet came on the handshake's path, which stays (RFC 9000 §8.1, §9)
++    &&& hs_fed(a, b)
+ }
+ 
+ /// What backs `e` from `n` on backs it in the whole log.
+@@ -145,13 +148,14 @@ pub proof fn lemma_fed_kept(a: SpecConn, b: SpecConn, path: Option<PathId>, n: n
+         b.out_log == a.out_log,
+         b.rx_log == a.rx_log,
+         b.paths.paths == a.paths.paths,
+-        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
++        b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && b.hs.hs_path == a.hs.hs_path,
+         crate::conn::conn_owed_kept(a, b),
+         n == 0 || !(path matches Some(p) && b.paths.paths.has(p)),
+     ensures
+         conn_fed(a, b, path, n),
+ {
+     super::echoes::lemma_echoes_kept(a, b);
++    lemma_hs_still(a, b);
+     assert(super::conn_counted::counted_fed(a, b, path, n)) by {
+         reveal(super::conn_counted::counted_fed);
+     }
+@@ -213,6 +217,10 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
+     reveal(conn_fed);
+     lemma_chals_trans(a, b, c);
+     super::echoes::lemma_echoes_trans(a, b, c);
++    assert(hs_fed(a, c)) by {
++        reveal(super::echoes::echoes_fed);
++        lemma_hs_trans(a, b, c);
++    }
+     let (p, q, r) = (a.paths.paths, b.paths.paths, c.paths.paths);
+     let (la, lb, lc) = (a.rx_log, b.rx_log, c.rx_log);
+     assert(c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) by {
+@@ -291,6 +299,7 @@ pub proof fn lemma_fed_timeout(a: SpecConn, b: SpecConn, now: u64, rand: Seq<u8>
+         conn_fed(a, b, None, 0),
+ {
+     super::echoes::lemma_echoes_quiet(a, b);
++    lemma_hs_still(a, b);
+     reveal(conn_fed);
+     reveal(crate::conn::conn_rec_kept);
+     reveal(paths_step);
+@@ -408,6 +417,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
+         super::conn_paths::conn_paths_within(a, b, cx.path),
+         super::conn_paths::conn_paths_fresh(a, b),
+         super::echoes::echoes_fed(a, b),
++        b.hs.hs_path == a.hs.hs_path,
+         len == 0 || !a.v_has_path(cx.path) ==> crate::conn::conn_owed_kept(a, b),
+         b.v_phase_spec() is Open && b.paths.paths.has(cx.path) && !a.paths.paths.has(cx.path) ==> b.rx_log.len() > a.rx_log.len(),
+         a.v_has_path(cx.path) && a.v_phase_spec() is Open ==> crate::conn::recv_counted(a.v_amp_trace(cx.path), b.v_amp_trace(cx.path), cx.len),
+@@ -418,6 +428,7 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
+     let (la, lb) = (a.rx_log, b.rx_log);
+     crate::rfc_conn::lemma_took_held(a, b, cx.path, len, now, cx.packets, error, took);
+     crate::rfc_conn::lemma_took_rx(a, b, cx.path, len, now, cx.packets, error, took);
++    lemma_hs_took(a, b, cx.path, len, now, cx.packets, error, took);
+     assert forall|i: PathId, m: int| tr(p, i).len() <= m < tr(q, i).len() implies !of_send(#[trigger] tr(q, i)[m]) && backed(
+         lb.skip(la.len() as int),
+         i,
+@@ -507,7 +518,7 @@ pub open spec fn close_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagra
+ 
+ /// One poll's step: nothing was received, what went is in the log, the datagram's path has its PATH frames and its bytes, what it answered is owed no more, and no path came or went.
+ pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram>, now: u64) -> bool {
+-    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.rx_log == a.rx_log && b.out_log == (match r {
++    super::echoes::echoes_out(a, b, r) && close_polled(a, b, r) && (b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) && b.hs.hs_path == a.hs.hs_path && b.rx_log == a.rx_log && b.out_log == (match r {
+         Some(d) => a.out_log.push(d),
+         None => a.out_log,
+     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
+diff --git a/crates/quic/src/api_spec/conn_step.rs b/crates/quic/src/api_spec/conn_step.rs
+index 85cd096d4..1266497c9 100644
+--- a/crates/quic/src/api_spec/conn_step.rs
++++ b/crates/quic/src/api_spec/conn_step.rs
+@@ -1048,7 +1048,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
+     // §8.2.1: challenge data is what was drawn for the path.
+     &&& r matches Some(d) ==> old.v_challenges_recorded(d)
+     // P13.
+-    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path))
++    &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path), old.v_sent_at(d.path))
+     // P14.
+     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
+     // MC-18: a connection with nothing to send stays open, but for want of a packet number.
+diff --git a/crates/quic/src/api_spec/conn_vocab.rs b/crates/quic/src/api_spec/conn_vocab.rs
+index c75877191..a0327ac18 100644
+--- a/crates/quic/src/api_spec/conn_vocab.rs
++++ b/crates/quic/src/api_spec/conn_vocab.rs
+@@ -889,7 +889,8 @@ impl SpecConn {
+ 
+     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
+     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
+-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
++    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
++    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
+     pub closed spec fn v_path_fits(&self, q: PathId) -> bool {
+         match self.rs {
+             Some(v) => {
+@@ -901,6 +902,7 @@ impl SpecConn {
+                     room >= 1200
+                 } else {
+                     &&& !self.paths.paths.mtu_failed_spec(q)
++                    &&& crate::amp::sent_sum(self.paths.paths.amp_trace(q)) == 0
+                     &&& self.v_path_packet_len(q, 4) <= self.paths.paths.budget_spec(q)
+                     &&& self.v_path_packet_len(q, 4) <= room
+                 }
+@@ -1242,6 +1244,11 @@ impl SpecConn {
+         }
+     }
+ 
++    /// How many bytes were sent on path `q`.
++    pub closed spec fn v_sent_at(&self, q: PathId) -> nat {
++        crate::amp::sent_sum(self.paths.paths.amp_trace(q))
++    }
++
+     /// Some stream has bytes or the FIN left to deliver (D13).
+     pub closed spec fn v_stream_backlog(&self) -> bool {
+         match self.streams.streams {
+diff --git a/crates/quic/src/api_spec/conn_vocab/sat.rs b/crates/quic/src/api_spec/conn_vocab/sat.rs
+index 59051bfb8..7186f5d85 100644
+--- a/crates/quic/src/api_spec/conn_vocab/sat.rs
++++ b/crates/quic/src/api_spec/conn_vocab/sat.rs
+@@ -2943,7 +2943,7 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
+             &&& o.v_mtu_failed_at(d.path) ==> mtu_failed_frames(d)
+             &&& n.v_responses_echoed(o, d)
+             &&& o.v_challenges_recorded(d)
+-            &&& path_expanded(d, o.v_budget_at(d.path))
++            &&& path_expanded(d, o.v_budget_at(d.path), o.v_sent_at(d.path))
+             &&& n.v_dcid_unshared(d)
+             &&& done_sent(o.v_done_state(), n.v_done_state(), d)
+             &&& done_polled(o.rs, o.v_done_state(), n.v_done_state(), d)
+diff --git a/crates/quic/src/api_spec/conn_vocab/unfold.rs b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+index 5a8c2ca63..ce4428bf0 100644
+--- a/crates/quic/src/api_spec/conn_vocab/unfold.rs
++++ b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+@@ -1063,6 +1063,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
+                         room >= 1200
+                     } else {
+                         &&& !this.paths.paths.mtu_failed_spec(q)
++                        &&& crate::amp::sent_sum(this.paths.paths.amp_trace(q)) == 0
+                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
+                         &&& this.v_path_packet_len(q, 4) <= room
+                     }
+@@ -1509,6 +1510,15 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
+ {
+ }
+ 
++/// `v_sent_at`'s body.
++pub proof fn lemma_unfold_v_sent_at(this: SpecConn, q: PathId)
++    ensures
++        this.v_sent_at(q) == ({
++            crate::amp::sent_sum(this.paths.paths.amp_trace(q))
++        }),
++{
++}
++
+ /// `v_stream_backlog`'s body.
+ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
+     ensures
+diff --git a/crates/quic/src/api_spec/hs_home.rs b/crates/quic/src/api_spec/hs_home.rs
+new file mode 100644
+index 000000000..5ad1c3232
+--- /dev/null
++++ b/crates/quic/src/api_spec/hs_home.rs
+@@ -0,0 +1,147 @@
++//! RFC 9000 §8.1, §9: every Handshake packet processed came on the handshake's path, which the first one validated; and no step moves that
++//! path. `conn_fed` carries it (`hs_fed`), so the layers above can say that the address a Handshake packet came from is validated.
++use vstd::prelude::*;
++
++use super::conn_view::{RxPkt, SpecConn};
++#[cfg(verus_keep_ghost)]
++use super::path_heard::tr;
++#[cfg(verus_keep_ghost)]
++use super::road::road_ok;
++#[cfg(verus_keep_ghost)]
++use crate::amp::validated_in;
++use crate::datagram::{PathId, SpecPlain};
++use crate::payload::PacketKind;
++#[cfg(verus_keep_ghost)]
++use crate::rfc_conn::{conn_took_logged, marked_pkts, rx_time};
++
++verus! {
++
++/// `l` has a Handshake packet.
++pub open spec fn hs_in(l: Seq<RxPkt>) -> bool {
++    exists|k: int| 0 <= k < l.len() && (#[trigger] l[k]).p.kind is Handshake
++}
++
++/// From `a` to `b`, if it is still open, the handshake's path stayed, and each Handshake packet logged came on it.
++#[verifier::opaque]
++pub open spec fn hs_fed(a: SpecConn, b: SpecConn) -> bool {
++    b.v_phase_spec() is Open ==> {
++        &&& b.hs.hs_path == a.hs.hs_path
++        &&& forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake ==> b.rx_log[k].path == b.hs.hs_path
++    }
++}
++
++/// `hs_fed` refuses a Handshake packet of another path.
++pub proof fn lemma_hs_rejects(a: SpecConn, b: SpecConn, k: int)
++    requires
++        b.v_phase_spec() is Open,
++        a.rx_log.len() <= k < b.rx_log.len(),
++        b.rx_log[k].p.kind is Handshake,
++        b.rx_log[k].path != b.hs.hs_path,
++    ensures
++        !hs_fed(a, b),
++{
++    reveal(hs_fed);
++}
++
++/// Nothing logged.
++pub proof fn lemma_hs_still(a: SpecConn, b: SpecConn)
++    requires
++        b.rx_log.len() == a.rx_log.len(),
++        b.v_phase_spec() is Open ==> b.hs.hs_path == a.hs.hs_path,
++    ensures
++        hs_fed(a, b),
++{
++    reveal(hs_fed);
++}
++
++pub proof fn lemma_hs_trans(a: SpecConn, b: SpecConn, c: SpecConn)
++    requires
++        hs_fed(a, b),
++        hs_fed(b, c),
++        c.v_phase_spec() is Open ==> b.v_phase_spec() is Open,
++        b.rx_log.len() <= c.rx_log.len(),
++        c.rx_log.take(b.rx_log.len() as int) == b.rx_log,
++    ensures
++        hs_fed(a, c),
++{
++    reveal(hs_fed);
++    if c.v_phase_spec() is Open {
++        assert forall|k: int| a.rx_log.len() <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake implies c.rx_log[k].path == c.hs.hs_path by {
++            if k < b.rx_log.len() {
++                assert(c.rx_log.take(b.rx_log.len() as int)[k] == b.rx_log[k]);
++            }
++        }
++    }
++}
++
++/// A packet logged is one that `took` marks.
++proof fn lemma_marked_of(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, k: int) -> (i: int)
++    requires
++        0 <= k < marked_pkts(path, now, sent, ps, took).len(),
++    ensures
++        0 <= i < took.len(),
++        took[i],
++        marked_pkts(path, now, sent, ps, took)[k] == (RxPkt { path, now, sent, p: ps[i] }),
++    decreases took.len(),
++{
++    let t = took.drop_last();
++    if k < marked_pkts(path, now, sent, ps, t).len() {
++        let i = lemma_marked_of(path, now, sent, ps, t, k);
++        assert(took[i] == t[i]);
++        i
++    } else {
++        took.len() - 1
++    }
++}
++
++/// A datagram: the gate takes no Handshake packet of another path (`v_gate_spec`).
++#[verifier::spinoff_prover]
++pub proof fn lemma_hs_took(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
++    requires
++        conn_took_logged(a, b, path, len, now, ps, err, took),
++        b.hs.hs_path == a.hs.hs_path,
++    ensures
++        hs_fed(a, b),
++{
++    reveal(hs_fed);
++    crate::rfc_conn::lemma_took_rx(a, b, path, len, now, ps, err, took);
++    if b.v_phase_spec() is Open && a.v_phase_spec() is Open {
++        reveal(conn_took_logged);
++        let m = marked_pkts(path, rx_time(a, now), a.out_log.len(), ps, took);
++        assert forall|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p.kind is Handshake implies b.rx_log[k].path == b.hs.hs_path by {
++            assert(b.rx_log[k] == m[k - a.rx_log.len()]);
++            let i = lemma_marked_of(path, rx_time(a, now), a.out_log.len(), ps, took, k - a.rx_log.len());
++            reveal(crate::conn::conn_marked);
++            let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| crate::conn::conn_counted(a, path, len, v0)
++                && #[trigger] crate::conn::marks_from(v0, path, len, ps, n, v, b, err, took) && crate::conn::err_new(a, b, len, ps, n, err, took);
++            assert(i < n);
++            crate::conn::lemma_marks_first_fit(v0, path, len, ps[0].dcid, ps.take(n), took.take(n), v);
++            assert(took.take(n)[i] && ps.take(n)[i] == ps[i]);
++        }
++    }
++}
++
++//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
++//# Once an endpoint has successfully processed a Handshake packet from
++//# the peer, it can consider the peer address to have been validated.
++/// An open connection that processed a Handshake packet has the handshake's path validated.
++pub proof fn lemma_hs_valid(v: SpecConn)
++    requires
++        crate::api::conn::conn_inv(v),
++        v.v_phase_spec() is Open,
++        hs_in(v.rx_log),
++    ensures
++        validated_in(tr(v.paths.paths, v.hs.hs_path)),
++{
++    let k = choose|k: int| 0 <= k < v.rx_log.len() && (#[trigger] v.rx_log[k]).p.kind is Handshake;
++    assert(super::acks::got_tied(v)) by {
++        reveal(crate::rfc_conn::conn_tied);
++    }
++    super::acks::lemma_got_at(v, k);
++    super::conn_vocab::unfold::lemma_unfold_v_recv(v, PacketKind::Handshake);
++    assert(v.spaces.recv_h.received_pns().contains(v.rx_log[k].p.pn));
++    assert(road_ok(v));
++    reveal(road_ok);
++}
++
++} // verus!
+diff --git a/crates/quic/src/api_spec/mod.rs b/crates/quic/src/api_spec/mod.rs
+index 6e2aaa588..5d06b79b9 100644
+--- a/crates/quic/src/api_spec/mod.rs
++++ b/crates/quic/src/api_spec/mod.rs
+@@ -62,6 +62,7 @@ pub mod open_kinds;
+ pub mod ld_run;
+ pub mod ld_told;
+ pub mod held;
++pub mod hs_home;
+ pub mod numbered;
+ pub mod ld_held;
+ pub mod ld_set;
+diff --git a/crates/quic/src/conn/bridge.rs b/crates/quic/src/conn/bridge.rs
+index 74866b334..f0faea294 100644
+--- a/crates/quic/src/conn/bridge.rs
++++ b/crates/quic/src/conn/bridge.rs
+@@ -920,7 +920,6 @@ pub(super) proof fn lemma_bridge_dead_view()
+ }
+ 
+ /// `v_pto_spec` is `pto_spec` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_pto_spec()
+     ensures
+         forall|cn: Connection| #![trigger cn.view_spec().v_pto_spec()] #![trigger cn.pto_spec()] cn.view_spec().v_pto_spec() == cn.pto_spec(),
+@@ -932,7 +931,6 @@ pub(super) proof fn lemma_bridge_pto_spec()
+ }
+ 
+ /// `v_idle_term` is `idle_term` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_idle_term()
+     ensures
+         forall|cn: Connection| #![trigger cn.view_spec().v_idle_term()] #![trigger cn.idle_term()] cn.view_spec().v_idle_term() == cn.idle_term(),
+@@ -1147,7 +1145,6 @@ pub(super) proof fn lemma_bridge_hs_known_same()
+ }
+ 
+ /// `v_hs_term` is `hs_term` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_hs_term()
+     ensures
+         forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term(),
+@@ -1158,7 +1155,6 @@ pub(super) proof fn lemma_bridge_hs_term()
+ }
+ 
+ /// `v_rs_term` is `rs_term` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_rs_term()
+     ensures
+         forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k),
+@@ -1170,7 +1166,6 @@ pub(super) proof fn lemma_bridge_rs_term()
+ }
+ 
+ /// `v_timers_later` is `timers_later` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_timers_later()
+     ensures
+         forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now),
+@@ -1347,7 +1342,6 @@ pub(super) proof fn lemma_bridge_no_pn_for()
+ }
+ 
+ /// `v_now_spec` is `now_spec` on the view.
+-#[verifier::spinoff_prover]
+ pub(super) proof fn lemma_bridge_now_spec()
+     ensures
+         forall|cn: Connection| #![trigger cn.view_spec().v_now_spec()] #![trigger cn.now_spec()] cn.view_spec().v_now_spec() == cn.now_spec(),
+@@ -1652,6 +1646,16 @@ pub(super) proof fn lemma_bridge_send_room_spec()
+     }
+ }
+ 
++/// `v_sent_at` is `sent_at` on the view.
++pub(super) proof fn lemma_bridge_sent_at()
++    ensures
++        forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q),
++{
++    assert forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q) by {
++        lemma_unfold_v_sent_at(cn.view_spec(), q);
++    }
++}
++
+ /// `v_stream_backlog` is `stream_backlog` on the view.
+ pub(super) proof fn lemma_bridge_stream_backlog()
+     ensures
+@@ -2301,6 +2305,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
+     lemma_bridge_responses_echoed();
+     lemma_bridge_challenges_recorded();
+     lemma_bridge_budget_at();
++    lemma_bridge_sent_at();
+     lemma_bridge_dcid_unshared();
+     lemma_bridge_send_ends();
+     lemma_bridge_tx_pns_same();
+diff --git a/crates/quic/src/conn/frame_stop.rs b/crates/quic/src/conn/frame_stop.rs
+index 69b331fde..5e562b8bf 100644
+--- a/crates/quic/src/conn/frame_stop.rs
++++ b/crates/quic/src/conn/frame_stop.rs
+@@ -885,13 +885,16 @@ pub proof fn lemma_gate_first(c: SpecConn, path: PathId, len: usize, p: SpecPlai
+     lemma_unfold_v_gate_spec(c, path, len, p);
+ }
+ 
+-/// The packets a run marks fit the client's first, and the run keeps the client's IDs.
++/// The packets a run marks fit the client's first, a Handshake packet among them came on the handshake's path, and the run keeps the
++/// client's IDs and that path.
+ pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
+     requires
+         marks_run(v, path, len, first, ps, took, v2),
+     ensures
+         v2.hs.ids == v.hs.ids,
++        v2.hs.hs_path == v.hs.hs_path,
+         forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> first_fits(v, len, ps[i]),
++        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake ==> path == v.hs.hs_path,
+     decreases ps.len(),
+ {
+     reveal(marks_run);
+@@ -900,12 +903,19 @@ pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first:
+         let m = choose|m: SpecConn| marks_run(v, path, len, first, qs, t, m) && #[trigger] packet_runs(m, path, len, first, p, v2)
+             && took.last() == packet_taken(m, path, len, first, p);
+         lemma_marks_first_fit(v, path, len, first, qs, t, m);
+-        assert(v2.hs.ids == m.hs.ids) by {
++        assert(v2.hs.ids == m.hs.ids && v2.hs.hs_path == m.hs.hs_path) by {
+             reveal(packet_runs);
+             reveal(gate_moves);
+         }
+         if packet_taken(m, path, len, first, p) {
+             lemma_gate_first(m, path, len, p);
++            lemma_unfold_v_gate_spec(m, path, len, p);
++        }
++        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake implies path == v.hs.hs_path by {
++            if i < t.len() {
++                assert(t[i]);
++                assert(qs[i] == ps[i]);
++            }
+         }
+         assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies first_fits(v, len, ps[i]) by {
+             if i < t.len() {
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
+index 7c0c1be5f..49491600a 100644
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
+@@ -2436,7 +2436,7 @@ impl Connection {
+         // §8.2.1: challenge data is what was drawn for the path.
+         &&& r matches Some(d) ==> old.challenges_recorded(d@)
+         // P13.
+-        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
++        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path), old.sent_at(d@.path))
+         // P14.
+         &&& r matches Some(d) ==> new.dcid_unshared(d@)
+         // MC-18: a connection with nothing to send stays open, but for want of a packet number.
+diff --git a/crates/quic/src/conn/rec_room.rs b/crates/quic/src/conn/rec_room.rs
+index 178425c4d..5d915bf19 100644
+--- a/crates/quic/src/conn/rec_room.rs
++++ b/crates/quic/src/conn/rec_room.rs
+@@ -753,7 +753,7 @@ impl Connection {
+             assert(o.challenges_recorded(d@));
+             assert(o.phase_spec() is Closing ==> only_close(d@) && n.close_sent(o, out_datagram_len(d@)));
+             assert(o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@));
+-            assert(path_expanded(d@, o.budget_at(d@.path)));
++            assert(path_expanded(d@, o.budget_at(d@.path), o.sent_at(d@.path)));
+         }
+         assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
+         if o.phase_spec() is Open {
+diff --git a/crates/quic/src/conn/tx_build.rs b/crates/quic/src/conn/tx_build.rs
+index 8bd908c77..263162bd1 100644
+--- a/crates/quic/src/conn/tx_build.rs
++++ b/crates/quic/src/conn/tx_build.rs
+@@ -306,7 +306,8 @@ impl Connection {
+ 
+     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200
+     /// bytes, or where §8.1's budget is less the packet's own (at the longest packet number), within the budget, the
+-    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2).
++    /// congestion window and the burst limit. A path that failed its MTU check takes only the 1200 (§14.2), and so does one
++    /// something was sent on: its first datagram alone may be less (docs/rca/2026-12-28-late-path-response.md).
+     pub open(super) spec fn path_fits(&self, q: PathId) -> bool {
+         match self.rs_view() {
+             Some(v) => {
+@@ -318,6 +319,7 @@ impl Connection {
+                     room >= 1200
+                 } else {
+                     &&& !self.paths.mtu_failed_spec(q)
++                    &&& crate::amp::sent_sum(self.paths.amp_trace(q)) == 0
+                     &&& self.path_packet_len(q, 4) <= self.paths.budget_spec(q)
+                     &&& self.path_packet_len(q, 4) <= room
+                 }
+@@ -366,6 +368,7 @@ impl Connection {
+                 &&& padded == (self.paths.budget_spec(q) >= 1200)
+                 &&& !padded ==> self.path_packet_len(q, n as nat) <= self.paths.budget_spec(q)
+                 &&& self.paths.mtu_failed_spec(q) ==> padded
++                &&& !padded ==> self.sent_at(q) == 0
+                 &&& self.path_room(q, padded, n as nat)
+             },
+             old(bud).n() - final(bud).n() <= c_paths(),
+@@ -437,9 +440,11 @@ impl Connection {
+             let padded = b >= MIN_INITIAL_DATAGRAM as u64;
+             let frames: usize = resp + (if chal { 1 } else { 0 });
+             let len = 1 + dlen + pn_len as usize + 9 * frames + AEAD_TAG_LEN;
++            // Only the path's first datagram may be less than 1200 bytes: the client may have answered a challenge that went there
++            // too late for us, and count the address as validated (docs/rca/2026-12-28-late-path-response.md).
+             // P17: a failed path is Validated, so `padded` holds there short of 2^64 bytes sent. Nothing
+             // in `wf` says so, hence the guard.
+-            if !padded && (len as u64 > b || self.paths.mtu_failed(q)) {
++            if !padded && (len as u64 > b || self.paths.mtu_failed(q) || !self.paths.unsent(q)) {
+                 continue;
+             }
+             proof {
+@@ -926,6 +931,7 @@ impl Connection {
+             out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
+             out_datagram_len(d) <= MAX_DATAGRAM,
+             s0.paths.budget_spec(d.path) >= 1200 ==> out_datagram_len(d) == 1200,
++            s0.paths.budget_spec(d.path) >= 1200 || s0.sent_at(d.path) == 0,
+             self.sent(PacketKind::OneRtt).next_pn_spec() == w.pn + 1,
+             forall|k: PacketKind| !(k is OneRtt) ==> #[trigger] self.sent(k).next_pn_spec() == s0.sent(k).next_pn_spec(),
+             self.sent(PacketKind::OneRtt).largest_acked_spec() == s0.sent(PacketKind::OneRtt).largest_acked_spec(),
+@@ -1136,6 +1142,7 @@ impl Connection {
+             expand == (old(self).paths.budget_spec(q) >= 1200),
+             !expand ==> old(self).path_packet_len(q, pn_len as nat) <= old(self).paths.budget_spec(q),
+             old(self).paths.mtu_failed_spec(q) ==> expand,
++            !expand ==> old(self).sent_at(q) == 0,
+             old(self).path_room(q, expand, pn_len as nat),
+             old(bud).n() >= c_tx_com(),
+         ensures
+@@ -3221,7 +3228,7 @@ impl Connection {
+             r matches Some(d) ==> (o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
+             r matches Some(d) ==> final(self).responses_echoed(o, d@),
+             r matches Some(d) ==> o.challenges_recorded(d@),
+-            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
++            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path), o.sent_at(d@.path)),
+             r matches Some(d) ==> final(self).dcid_unshared(d@),
+             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+             final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
+@@ -3751,7 +3758,7 @@ impl Connection {
+             // §8.2.1: challenge data is what was drawn for the path.
+             r matches Some(d) ==> old(self).challenges_recorded(d@),
+             // P13.
+-            r matches Some(d) ==> path_expanded(d@, old(self).budget_at(d@.path)),
++            r matches Some(d) ==> path_expanded(d@, old(self).budget_at(d@.path), old(self).sent_at(d@.path)),
+             // P14.
+             r matches Some(d) ==> final(self).dcid_unshared(d@),
+             // MC-18: silent, but for want of a packet number.
+diff --git a/crates/quic/src/conn/tx_commit.rs b/crates/quic/src/conn/tx_commit.rs
+index bc9c62d02..43939e350 100644
+--- a/crates/quic/src/conn/tx_commit.rs
++++ b/crates/quic/src/conn/tx_commit.rs
+@@ -1184,6 +1184,11 @@ impl Connection {
+         self.paths.budget_spec(q)
+     }
+ 
++    /// How many bytes were sent on path `q`.
++    pub open(super) spec fn sent_at(&self, q: PathId) -> nat {
++        crate::amp::sent_sum(self.paths.amp_trace(q))
++    }
++
+     /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
+     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
+     /// of the challenges received on the path, so each echoes one challenge, once.
+@@ -1249,7 +1254,7 @@ impl Connection {
+     pub(super) open(super) spec fn path_rules(&self, o: Connection, d: SpecOutDatagram) -> bool {
+         &&& self.responses_echoed(o, d)
+         &&& o.challenges_recorded(d)
+-        &&& path_expanded(d, o.budget_at(d.path))
++        &&& path_expanded(d, o.budget_at(d.path), o.sent_at(d.path))
+         &&& self.dcid_unshared(d)
+     }
+ 
+diff --git a/crates/quic/src/conn/tx_spec.rs b/crates/quic/src/conn/tx_spec.rs
+index ad08ff46a..ef7ea7bd4 100644
+--- a/crates/quic/src/conn/tx_spec.rs
++++ b/crates/quic/src/conn/tx_spec.rs
+@@ -257,9 +257,10 @@ pub open spec fn carries_path_frame(d: SpecOutDatagram) -> bool {
+ }
+ 
+ /// P13 (§8.2.1, §8.2.2): such a datagram is 1200 bytes, unless the path's budget, `budget` before
+-/// this send, was under that.
+-pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
+-    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
++/// this send, was under that and it is the first on the path: `sent` bytes went there before. A later one waits for the budget
++/// (docs/rca/2026-12-28-late-path-response.md).
++pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64, sent: nat) -> bool {
++    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200 && sent == 0
+ }
+ 
+ /// No STREAM-layer frame: `Streams::poll_frames` is their only sender.
+diff --git a/crates/quic/src/path.rs b/crates/quic/src/path.rs
+index 179b7c2cd..45eb880c2 100644
+--- a/crates/quic/src/path.rs
++++ b/crates/quic/src/path.rs
+@@ -1557,6 +1557,21 @@ impl Paths {
+         }
+     }
+ 
++    /// Nothing was sent on path `id` yet; asked while §8.1 limits what may.
++    pub fn unsent(&self, id: PathId) -> (b: bool)
++        requires
++            self.wf(),
++            self.has(id),
++        ensures
++            self.budget_spec(id) < u64::MAX ==> b == (sent_sum(self.amp_trace(id)) == 0),
++    {
++        let i = self.find(id);
++        proof {
++            assert(path_wf(self.paths@[i as int]));
++        }
++        self.paths.index(i).amp.unsent()
++    }
++
+     /// How many bytes may be sent on path `id` now.
+     pub fn budget(&self, id: PathId) -> (b: u64)
+         requires
+diff --git a/crates/quic/tests/path_given_up.rs b/crates/quic/tests/path_given_up.rs
+index 18431df81..b6a874f88 100644
+--- a/crates/quic/tests/path_given_up.rs
++++ b/crates/quic/tests/path_given_up.rs
+@@ -22,11 +22,13 @@ struct Client {
+     pn: u64,
+     ids: Vec<Vec<u8>>,
+     out: Vec<Out>,
++    lens: Vec<usize>,
+ }
+ 
+ impl Client {
+     fn drain(&mut self, now: u64) {
+         while let Some(d) = self.c.poll_transmit_b(now, Tracked::assume_new()) {
++            self.lens.push(datagram_len(&d));
+             for p in d.packets {
+                 for f in p.frames.iter() {
+                     if let Frame::NewConnectionId { cid, .. } = f {
+@@ -39,9 +41,14 @@ impl Client {
+     }
+ 
+     fn send(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64) {
++        self.send_len(path, dcid, frames, now, 1200);
++    }
++
++    /// In a datagram of `len` bytes.
++    fn send_len(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64, len: usize) {
+         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
+         self.pn += 1;
+-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
++        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
+         assert_eq!(self.c.phase(), Phase::Open);
+         self.drain(now);
+     }
+@@ -91,7 +98,7 @@ fn open() -> Client {
+     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
+     c.on_peer_params(&ptp(), 10);
+     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
+-    let mut t = Client { c, pn: 0, ids: vec![], out: vec![] };
++    let mut t = Client { c, pn: 0, ids: vec![], out: vec![], lens: vec![] };
+     t.drain(20);
+     let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: vec![0xd1; 8], reset_token: [1; 16] };
+     t.send(0, &L0, vec![id], 30);
+@@ -201,3 +208,33 @@ fn a_lost_response_has_the_server_go_back() {
+     t.drain(2 * THREE);
+     assert_eq!(t.went(THREE, 3 * THREE), [0]);
+ }
++
++/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and answers it after
++/// the server gave the validation up (§8.2.4). It holds its address for validated, and a path datagram to it may be no smaller than 1200 bytes; the
++/// server still counts what it may send there. So nothing smaller follows the first: the echo of the client's own challenge waits for the
++/// client's next bytes, and then goes in full (docs/rca/2026-12-28-late-path-response.md).
++#[test]
++fn only_the_first_path_datagram_is_small() {
++    let mut t = open();
++    let id = t.ids[0].clone();
++    t.lens.clear();
++    let from = t.out.len();
++    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
++    let (_, _, x) = t.asked(1);
++    let path_frame = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_));
++    let small = |t: &Client, from: usize| -> Vec<usize> {
++        let lens = t.lens.iter().zip(&t.out[from..]);
++        lens.filter(|(n, o)| o.1 == 1 && **n < 1200 && o.3.iter().any(path_frame)).map(|(n, _)| *n).collect()
++    };
++    assert_eq!(small(&t, from).len(), 1);
++    t.wait(100 * MS + THREE);
++    let late = 100 * MS + THREE + MS;
++    t.send_len(1, &id, vec![Frame::PathResponse(x), Frame::PathChallenge([7; 8])], late, 60);
++    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
++    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
++    let echoed = |t: &Client| t.out.iter().any(|o| o.1 == 1 && o.3.contains(&Frame::PathResponse([7; 8])));
++    assert!(!echoed(&t));
++    t.send(1, &id, vec![Frame::Ping], late + MS);
++    assert!(echoed(&t));
++    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
++}
+diff --git a/crates/quictls/src/polled.rs b/crates/quictls/src/polled.rs
+index 27e15dcbe..ca8204f65 100644
+--- a/crates/quictls/src/polled.rs
++++ b/crates/quictls/src/polled.rs
+@@ -77,7 +77,8 @@ proof fn lemma_kp_poll(m: SpecQuicServer, now: u64, new: SpecQuicServer, path: P
+ }
+ 
+ /// A datagram sent with a PATH_CHALLENGE or a PATH_RESPONSE (RFC 9000 §8.2.1, §8.2.2): the connection was open and held its path, and the
+-/// datagram has 1200 bytes, or the path's history no room for them.
++/// datagram has 1200 bytes, or the path's history no room for them and nothing sent, and it is not the handshake's
++/// path with a Handshake packet processed.
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
+     requires
+@@ -86,7 +87,11 @@ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer
+     ensures
+         old.h3s.conn.v_phase_spec() is Open,
+         old.h3s.conn.paths.paths.has(path),
+-        out_datagram_len(last_dgram(new)) == 1200 || quic::amp::lacks_room(quic::api_spec::path_heard::tr(old.h3s.conn.paths.paths, path), 1200),
++        out_datagram_len(last_dgram(new)) == 1200 || {
++            let t = quic::api_spec::path_heard::tr(old.h3s.conn.paths.paths, path);
++            &&& quic::amp::lacks_room(t, 1200) && quic::amp::sent_sum(t) == 0
++            &&& !(path == old.h3s.conn.hs.hs_path && quic::api_spec::hs_home::hs_in(old.h3s.conn.rx_log))
++        },
+ {
+     let o = lemma_step_poll(old, now, new, path, out);
+     reveal(poll_gave);
+@@ -100,6 +105,27 @@ pub proof fn lemma_step_sized(old: SpecQuicServer, now: u64, new: SpecQuicServer
+         assert(false);
+     }
+     quic::api_spec::conn_counted::lemma_path_sized(o, new.h3s.conn, now, last_dgram(new));
++    if quic::api_spec::hs_home::hs_in(o.rx_log) {
++        assert(quic::api::conn::conn_inv(o)) by {
++            reveal(transmit_step);
++            reveal(both_kept);
++        }
++        quic::api_spec::hs_home::lemma_hs_valid(o);
++    }
++}
++
++/// No datagram is empty.
++pub proof fn lemma_step_some(old: SpecQuicServer, now: u64, new: SpecQuicServer, path: PathId, out: Seq<u8>)
++    requires
++        transmit_step(old, now, new, Some(path), out),
++    ensures
++        out_datagram_len(last_dgram(new)) > 0,
++{
++    let o = lemma_step_poll(old, now, new, path, out);
++    reveal(poll_gave);
++    let d = last_dgram(new);
++    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_transmit_ok(o, new.h3s.conn, d);
++    assert(d.packets.len() > 0);
+ }
+ 
+ /// A connection just closed sends nothing but its close.
+diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
+index b56bfc5ad..0bf595c93 100644
+--- a/crates/quictls/src/qsg/apply.rs
++++ b/crates/quictls/src/qsg/apply.rs
+@@ -101,6 +101,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
+@@ -131,6 +132,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
+@@ -160,6 +162,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
+diff --git a/crates/shell/src/act_ok.rs b/crates/shell/src/act_ok.rs
+index a72f6aff9..e23a5bdfe 100644
+--- a/crates/shell/src/act_ok.rs
++++ b/crates/shell/src/act_ok.rs
+@@ -151,21 +151,8 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
+     }
+ }
+ 
+-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room).
+-#[verifier::opaque]
+-pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+-    let to = ev_peer(h[at]);
+-    let now = ev_now(h[at]);
+-    let d = ev_data(h[at]);
+-    // mm-path-room
+-    &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !validated(h, a, to)
+-    &&& window_left(h, cfg, l, a, at, ps)
+-}
+-
+ pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
+-    &&& dgram_left(h, cfg, l, a, at, ps)
++    &&& window_left(h, cfg, l, a, at, ps)
+     &&& forall|j: int| 0 <= j < ps.len() ==> packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
+ }
+ 
+@@ -949,15 +936,12 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
+     requires
+         packets_fine(h, cfg, l, a, at, ps, gens),
+         dgram_had(h, cfg, l, a, at, ps, gens),
+-        dgram_left(h, cfg, l, a, at, ps),
++        window_left(h, cfg, l, a, at, ps),
+         window_had(h, cfg, l, a, at, ps),
+     ensures
+         sent_allowed(h, cfg, l, a, at, ps, gens),
+ {
+     lemma_plain_let(h, cfg, l, a, at, ps, gens);
+-    assert(window_left(h, cfg, l, a, at, ps)) by {
+-        reveal(dgram_left);
+-    }
+     lemma_window_let(h, cfg, l, a, at, ps);
+     lemma_size_let(h, cfg, l, a, at, ps, gens);
+     reveal(dgram_plain);
+@@ -971,7 +955,6 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
+ proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+     requires
+         dgram_had(h, cfg, l, a, at, ps, gens),
+-        dgram_left(h, cfg, l, a, at, ps),
+     ensures
+         (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+@@ -980,7 +963,6 @@ proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
+     reveal(dgram_had);
+     reveal(dgram_from);
+     reveal(crate::room_told::sized);
+-    reveal(dgram_left);
+ }
+ 
+ /// The client has used the address, in the master's words.
+diff --git a/crates/shell/src/amps.rs b/crates/shell/src/amps.rs
+index 014aceae6..69506a1ca 100644
+--- a/crates/shell/src/amps.rs
++++ b/crates/shell/src/amps.rs
+@@ -777,7 +777,7 @@ proof fn lemma_heard_acts_fed(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain
+         acts_fed(h, l.acts, l2.acts, q, q2, m2),
+         crate::opened_from::fresh_from(h, l.acts, l2.acts, q.h3s.conn, q2.h3s.conn, path, m2),
+ {
+-    crate::opened_from::lemma_fresh_heard(h, l.acts, l2.acts, q, q2, log, m2, path, at, r, k0);
++    crate::opened_from::lemma_fresh_heard(h, l.acts, l2.acts, q, q2, log, m2, path, len, at, r, k0);
+     let xs = log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
+     let (a, b) = (l.acts, l2.acts);
+     lemma_log_kinds(q2.log, log.len() as int, q2.log.len() as int, at, r, k0);
+@@ -958,6 +958,7 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
+         reveal(conn_fed);
+         quic::api_spec::conn_counted::lemma_counted_none(x, y, None);
+         quic::api_spec::chals_by::lemma_chals_still(x, y);
++        quic::api_spec::hs_home::lemma_hs_still(x, y);
+         assert(x.rx_log.take(x.rx_log.len() as int) =~= x.rx_log);
+     }
+     lemma_fed_trans(q.h3s.conn, x, y, None, 0, 0);
+diff --git a/crates/shell/src/opened_from.rs b/crates/shell/src/opened_from.rs
+index 80d534aaf..57d66b55e 100644
+--- a/crates/shell/src/opened_from.rs
++++ b/crates/shell/src/opened_from.rs
+@@ -5,7 +5,7 @@
+ #![allow(unused_imports)]
+ use vstd::prelude::*;
+ 
+-use crate::amps::{lemma_got_act, lemma_got_new, no_drop};
++use crate::amps::{hs_from, is_hs_from, lemma_got_act, lemma_got_new, no_drop};
+ use crate::exact::*;
+ use crate::heard::*;
+ use crate::heard_fold::*;
+@@ -17,6 +17,7 @@ use crate::recs::addrs_grew;
+ use crate::theorem::*;
+ use quic::api_spec::conn_fed::*;
+ use quic::api_spec::conn_view::SpecConn;
++use quic::api_spec::hs_home::{hs_fed, hs_in};
+ use quic::datagram::PathId;
+ use quic::path::MAX_PATHS;
+ use quictls::api_spec::qs_acts::{got_pkts, lemma_got_push};
+@@ -39,12 +40,30 @@ pub open spec fn addr_held(m: Map<PathId, Addr>, to: Addr) -> bool {
+     exists|p: PathId| #[trigger] m.contains_key(p) && m[p] == to
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
++//# Once an endpoint has successfully processed a Handshake packet from
++//# the peer, it can consider the peer address to have been validated.
++/// While `c` is open, every Handshake packet opened came from the address of the handshake's path, and `c` logged one.
++#[verifier::opaque]
++pub open spec fn hs_at_home(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
++    c.v_phase_spec() is Open ==> forall|to: Addr| #[trigger] hs_from(h, a, to) ==> m.contains_key(c.hs.hs_path) && m[c.hs.hs_path] == to && hs_in(c.rx_log)
++}
++
+ /// An open connection `c` with the addresses `m` holds no path, but its first, that no packet opened from; and every packet opened came from
+ /// an address held.
+ #[verifier::opaque]
+ pub open spec fn heard_from(h: Seq<Ev>, a: Seq<Act>, c: SpecConn, m: Map<PathId, Addr>) -> bool {
+     &&& c.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] c.paths.paths.has(p) && p != 0 ==> m.contains_key(p) && came(h, a, m[p])
+     &&& forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Opened ==> addr_held(m, ev_peer(h[a[i]->Opened_at]))
++    &&& hs_at_home(h, a, c, m)
++}
++
++/// A step's new Handshake packets are of its datagram's `path`, the handshake's.
++#[verifier::opaque]
++pub open spec fn hs_fresh(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c2: SpecConn, path: Option<PathId>) -> bool {
++    c2.v_phase_spec() is Open ==> forall|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake) ==> path == Some(
++        c2.hs.hs_path,
++    ) && hs_in(c2.rx_log)
+ }
+ 
+ /// What a step's new acts `a`..`b` say of its datagram's `path`.
+@@ -53,6 +72,72 @@ pub open spec fn fresh_from(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c
+     &&& a.is_prefix_of(b)
+     &&& c2.rx_log.len() > c.rx_log.len() ==> (path matches Some(p) && m2.contains_key(p) && came(h, b, m2[p]))
+     &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> (path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[b[i]->Opened_at]))
++    &&& hs_fresh(h, a, b, c2, path)
++}
++
++/// The log goes on: what it had, it has.
++proof fn lemma_in_more(c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat)
++    requires
++        conn_fed(c, c2, path, len),
++        hs_in(c.rx_log),
++    ensures
++        hs_in(c2.rx_log),
++{
++    reveal(conn_fed);
++    let k = choose|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake;
++    assert(c2.rx_log.take(c.rx_log.len() as int)[k] == c2.rx_log[k]);
++}
++
++/// A step that sends nothing keeps the Handshake packets where they came from.
++#[verifier::spinoff_prover]
++proof fn lemma_home_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c2: SpecConn, path: Option<PathId>, len: nat, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
++    requires
++        hs_at_home(h, a, c, m),
++        conn_fed(c, c2, path, len),
++        fresh_from(h, a, b, c, c2, path, m2),
++        addrs_grew(m, m2),
++    ensures
++        hs_at_home(h, b, c2, m2),
++{
++    reveal(hs_at_home);
++    reveal(fresh_from);
++    reveal(hs_fresh);
++    if c2.v_phase_spec() is Open {
++        assert(c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path) by {
++            reveal(conn_fed);
++            reveal(quic::api_spec::echoes::echoes_fed);
++            reveal(hs_fed);
++        }
++        assert forall|to: Addr| #[trigger] hs_from(h, b, to) implies m2.contains_key(c2.hs.hs_path) && m2[c2.hs.hs_path] == to && hs_in(c2.rx_log) by {
++            let i = choose|i: int| 0 <= i < b.len() && is_hs_from(h, #[trigger] b[i], to);
++            if i < a.len() {
++                assert(b[i] == a[i]);
++                assert(is_hs_from(h, a[i], to));
++                assert(hs_from(h, a, to));
++                lemma_in_more(c, c2, path, len);
++            } else {
++                assert(b[i] is Opened && path == Some(c2.hs.hs_path));
++            }
++        }
++    }
++}
++
++/// Nor does a datagram sent move them.
++pub proof fn lemma_home_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: SpecConn, m: Map<PathId, Addr>)
++    requires
++        hs_at_home(h, a, c, m),
++        x is Sent,
++        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path,
++        c2.rx_log == c.rx_log,
++    ensures
++        hs_at_home(h, a.push(x), c2, m),
++{
++    reveal(hs_at_home);
++    let b = a.push(x);
++    assert forall|to: Addr| #[trigger] hs_from(h, b, to) implies hs_from(h, a, to) by {
++        let i = choose|i: int| 0 <= i < b.len() && is_hs_from(h, #[trigger] b[i], to);
++        assert(is_hs_from(h, a[i], to));
++    }
+ }
+ 
+ pub proof fn lemma_from_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
+@@ -62,6 +147,7 @@ pub proof fn lemma_from_none(h: Seq<Ev>, c: SpecConn, m: Map<PathId, Addr>)
+         heard_from(h, Seq::empty(), c, m),
+ {
+     reveal(heard_from);
++    reveal(hs_at_home);
+     assert forall|p: PathId| #[trigger] c.paths.paths.has(p) implies p == 0 by {
+         assert(c.paths.paths.ever(p));
+     }
+@@ -89,6 +175,7 @@ pub proof fn lemma_from_fed(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn, c
+         heard_from(h, b, c2, m2),
+ {
+     reveal(heard_from);
++    lemma_home_fed(h, a, b, c, c2, path, len, m, m2);
+     reveal(fresh_from);
+     if c2.v_phase_spec() is Open {
+         assert(c.v_phase_spec() is Open) by {
+@@ -125,6 +212,7 @@ pub proof fn lemma_fresh_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, c: SpecConn,
+         fresh_from(h, a, b, c, c2, path, m2),
+ {
+     reveal(fresh_from);
++    reveal(hs_fresh);
+ }
+ 
+ /// A datagram sent.
+@@ -132,12 +220,14 @@ pub proof fn lemma_from_sent(h: Seq<Ev>, a: Seq<Act>, x: Act, c: SpecConn, c2: S
+     requires
+         heard_from(h, a, c, m),
+         x is Sent,
+-        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open,
++        c2.v_phase_spec() is Open ==> c.v_phase_spec() is Open && c2.hs.hs_path == c.hs.hs_path,
++        c2.rx_log == c.rx_log,
+         forall|p: PathId| #[trigger] c2.paths.paths.has(p) == c.paths.paths.has(p),
+     ensures
+         heard_from(h, a.push(x), c2, m),
+ {
+     reveal(heard_from);
++    lemma_home_sent(h, a, x, c, c2, m);
+     let b = a.push(x);
+     assert(a.is_prefix_of(b)) by {
+         assert(b.take(a.len() as int) =~= a);
+@@ -186,13 +276,71 @@ proof fn lemma_got_len(log: Seq<TlsCall>, n: int, k: int)
+     }
+ }
+ 
++/// A Handshake packet among the acts of the log's entries after the first `n` is one of the packets it took since.
++proof fn lemma_act_got(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat, i: int) -> (x: int)
++    requires
++        0 <= n,
++        k <= log.len(),
++        0 <= i < log_acts(log, n, k, at, r, m).len(),
++        log_acts(log, n, k, at, r, m)[i] is Opened,
++    ensures
++        n <= k,
++        got_pkts(log.take(n)).len() <= x < got_pkts(log.take(k)).len(),
++        got_pkts(log.take(k))[x] == log_acts(log, n, k, at, r, m)[i]->Opened_p,
++    decreases k,
++{
++    let xs = log_acts(log, n, k - 1, at, r, m);
++    assert(log.take(k).drop_last() =~= log.take(k - 1));
++    assert(log.take(k).last() == log[k - 1]);
++    if i < xs.len() {
++        lemma_act_got(log, n, k - 1, at, r, m, i)
++    } else {
++        lemma_got_len(log, n, k - 1);
++        got_pkts(log.take(k - 1)).len() as int
++    }
++}
++
++/// So the connection logged it, on the handshake's path.
++#[verifier::spinoff_prover]
++proof fn lemma_fresh_hs(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, path: Option<PathId>, len: nat,
++    at: int, r: int, k0: nat)
++    requires
++        rx_pkts(q.h3s.conn) == got_pkts(log),
++        rx_pkts(q2.h3s.conn) == got_pkts(q2.log),
++        log.is_prefix_of(q2.log),
++        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
++        b == a + log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0),
++    ensures
++        hs_fresh(h, a, b, q2.h3s.conn, path),
++{
++    reveal(hs_fresh);
++    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
++    let (n, k) = (log.len() as int, q2.log.len() as int);
++    let xs = log_acts(q2.log, n, k, at, r, k0);
++    assert(q2.log.take(n) =~= log && q2.log.take(k) =~= q2.log);
++    assert(c.rx_log.len() == got_pkts(log).len() && c2.rx_log.len() == got_pkts(q2.log).len());
++    if c2.v_phase_spec() is Open {
++        assert forall|i: int| a.len() <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { p, .. } && p.kind is Handshake) implies path == Some(
++            c2.hs.hs_path,
++        ) && hs_in(c2.rx_log) by {
++            assert(b[i] == xs[i - a.len()]);
++            let x = lemma_act_got(q2.log, n, k, at, r, k0, i - a.len());
++            assert(rx_pkts(c2)[x] == c2.rx_log[x].p);
++            assert(c2.rx_log[x].p.kind is Handshake);
++            reveal(conn_fed);
++            reveal(hs_fed);
++        }
++    }
++}
++
+ /// What a step heard, by the log.
+ pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, log: Seq<TlsCall>, m2: Map<PathId, Addr>, path: Option<PathId>,
+-    at: int, r: int, k0: nat)
++    len: nat, at: int, r: int, k0: nat)
+     requires
+         rx_pkts(q.h3s.conn) == got_pkts(log),
+         rx_pkts(q2.h3s.conn) == got_pkts(q2.log),
+         log.is_prefix_of(q2.log),
++        conn_fed(q.h3s.conn, q2.h3s.conn, path, len),
+         b == a + log_acts(q2.log, log.len() as int, q2.log.len() as int, at, r, k0),
+         ({
+             ||| path matches Some(p) && m2.contains_key(p) && m2[p] == ev_peer(h[at])
+@@ -218,6 +366,7 @@ pub proof fn lemma_fresh_heard(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, q: SpecQuic
+         assert(b[a.len() + i] == xs[i]);
+         assert(is_from(h, b[a.len() + i], m2[path->0]));
+     }
++    lemma_fresh_hs(h, a, b, q, q2, log, path, len, at, r, k0);
+     reveal(fresh_from);
+ }
+ 
+diff --git a/crates/shell/src/room_told.rs b/crates/shell/src/room_told.rs
+index 387926af7..8ef0eef5d 100644
+--- a/crates/shell/src/room_told.rs
++++ b/crates/shell/src/room_told.rs
+@@ -3,6 +3,10 @@
+ //! less than the bytes of the datagrams from the path's address of which the life opened a packet: a path's history begins with the
+ //! datagram whose packet added it, and counts every datagram the connection is given there since, opened or not (`path_room`). By induction
+ //! over the run (docs/areas/cl-actok.md).
++//!
++//! Nor is the address `validated` where one is smaller. quic sends it only as the first datagram of a path it did not validate: so no
++//! PATH_CHALLENGE went there that could have been answered, in time or late (docs/rca/2026-12-28-late-path-response.md), and no Handshake
++//! packet came from there, for one validates the path (`hs_at_home`).
+ #![allow(unused_imports)]
+ use vstd::prelude::*;
+ 
+@@ -51,12 +55,18 @@ verus! {
+ // The clause
+ // =====================================================================================================================
+ 
+-/// Of the packets `ps` of the datagram `h[at]`, sent after the acts `a`: with a path frame it is of full size, or has no room to be.
++/// Of the packets `ps` of the datagram `h[at]`, sent after the acts `a`: with a path frame it is of full size, or goes to an address not validated
++/// with no room for it to be.
+ #[verifier::opaque]
+ pub open spec fn sized(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
+     (exists|i: int, j: int| #![trigger ps[i].frames[j]]
+         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
+-        ==> ev_data(h[at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM || !full_fits(h, a, at as nat, ev_peer(h[at]))
++        ==> ev_data(h[at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM || !(validated(h, a, ev_peer(h[at])) || full_fits(
++            h,
++            a,
++            at as nat,
++            ev_peer(h[at]),
++        ))
+ }
+ 
+ pub open spec fn act_sized(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
+@@ -86,16 +96,96 @@ pub open spec fn sum_from(h: Seq<Ev>, o: Map<int, int>, j: int, f: int, n: int,
+     }
+ }
+ 
+-/// The history `t` of a path to `from` counts all that life `j` received from there since `h[f]`, of the `n` events so far, and all it sent
++/// The history `t` of a path to `from` counts all that life `j` received from there since `h[f]`, of the `n` events so far, and is all it sent
+ /// there; every packet from there that opened came since, and so did the datagram `d`, if it is kept.
+ pub open spec fn path_room(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, t: Seq<AmpEv>, from: Addr, d: Option<Seq<u8>>, f: int) -> bool {
+     &&& 0 <= f <= n
+     &&& sum_from(h, o, j, f, n, from) <= recv_sum(t)
+-    &&& sent_sum(t) <= bytes_to(h, a, from)
++    &&& sent_sum(t) == bytes_to(h, a, from)
+     &&& forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == from ==> f <= at)
+     &&& d matches Some(x) ==> exists|y: int| f <= y < n && #[trigger] held_at(h, o, j, x, y) && ev_peer(h[y]) == from
+ }
+ 
++/// No datagram sent is empty.
++#[verifier::opaque]
++pub open spec fn sends_some(h: Seq<Ev>, a: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0)
++}
++
++proof fn lemma_some_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
++    requires
++        sends_some(h, a),
++        a.is_prefix_of(b),
++        forall|i: int| a.len() <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0),
++    ensures
++        sends_some(h, b),
++{
++    reveal(sends_some);
++    assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0) by {
++        if i < a.len() {
++            assert(b[i] == a[i]);
++        }
++    }
++}
++
++proof fn lemma_frames_to(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
++    ensures
++        forall|z: int| 0 <= z < frames_of(now, to, ps).len() ==> (#[trigger] frames_of(now, to, ps)[z]).peer == to,
++    decreases ps.len(),
++{
++    if ps.len() > 0 {
++        lemma_frames_to(now, to, ps.drop_last());
++    }
++}
++
++/// Where no byte went, no frame did.
++#[verifier::spinoff_prover]
++proof fn lemma_none_out(h: Seq<Ev>, a: Seq<Act>, to: Addr)
++    requires
++        sends_some(h, a),
++        bytes_to(h, a, to) == 0,
++    ensures
++        forall|i: int| 0 <= i < frames_out(h, since_drop(a, to)).len() ==> (#[trigger] frames_out(h, since_drop(a, to))[i]).peer != to,
++    decreases a.len(),
++{
++    if a.len() > 0 {
++        let b = a.drop_last();
++        assert(sends_some(h, b)) by {
++            reveal(sends_some);
++            assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Sent { at, .. } ==> ev_data(h[at]).len() > 0) by {
++                assert(a[i] == b[i]);
++            }
++        }
++        lemma_none_out(h, b, to);
++        if a.last() != (Act::Dropped { to }) {
++            let s = since_drop(b, to);
++            assert(s.push(a.last()).drop_last() =~= s);
++            if let Act::Sent { at, ps, .. } = a.last() {
++                assert(ev_data(h[at]).len() > 0) by {
++                    reveal(sends_some);
++                    assert(a[a.len() - 1] is Sent);
++                }
++                lemma_frames_to(ev_now(h[at]), ev_peer(h[at]), ps);
++            }
++        }
++    }
++}
++
++/// So nothing sent there was answered; and with no Handshake packet from there either, the address is not validated.
++proof fn lemma_not_valid(h: Seq<Ev>, a: Seq<Act>, to: Addr)
++    requires
++        sends_some(h, a),
++        bytes_to(h, a, to) == 0,
++        !hs_from(h, a, to),
++    ensures
++        !validated(h, a, to),
++{
++    lemma_none_out(h, a, to);
++    assert forall|i: int| 0 <= i < a.len() implies !((#[trigger] a[i]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to) by {
++        assert(!is_hs_from(h, a[i], to));
++    }
++}
++
+ /// Every packet opened is of a datagram that life `j` received.
+ pub open spec fn acts_owned(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>) -> bool {
+     forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at, .. } ==> 0 <= at < n && h[at] is Recv && o.contains_key(at) && o[at] == j)
+@@ -117,6 +207,7 @@ pub open spec fn has_room_at(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Se
+ #[verifier::opaque]
+ pub open spec fn room_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
+     &&& acts_owned(h, o, j, n, a)
++    &&& sends_some(h, a)
+     &&& q.h3s.conn.v_phase_spec() is Open ==> forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) ==> has_room_at(h, o, j, n, a, q, m, p)
+ }
+ 
+@@ -288,6 +379,7 @@ proof fn lemma_room_quiet(h: Seq<Ev>, h0: Seq<Ev>, h1: Seq<Ev>, o: Map<int, int>
+         assert(h1[y] == h[y]);
+     }
+     lemma_owned_on(h, o, o2, j, n, n2, a, b, 0);
++    lemma_some_on(h, a, b);
+     if c2.v_phase_spec() is Open {
+         lemma_open_was(c, c2, None, 0);
+         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m, p) by {
+@@ -375,6 +467,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
+     requires
+         room_told(h, o, j, n, a, q, m),
+         heard_from(h, a, q.h3s.conn, m),
++        forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0,
+         conn_fed(q.h3s.conn, q2.h3s.conn, Some(path), len),
+         given(h, o, o2, j, n, n2, at, len),
+         read_at(h, o, j, n, n2, a, b, q, q2, m, m2, path, at),
+@@ -384,6 +477,7 @@ proof fn lemma_room_read(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int
+     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+     reveal(room_told);
+     lemma_owned_on(h, o, o2, j, n, n2, a, b, at);
++    lemma_some_on(h, a, b);
+     if c2.v_phase_spec() is Open {
+         lemma_open_was(c, c2, Some(path), len);
+         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o2, j, n2, b, q2, m2, p) by {
+@@ -446,6 +540,7 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
+     q2: SpecQuicServer, m: Map<PathId, Addr>, m2: Map<PathId, Addr>, path: PathId, len: nat, at: int, p: PathId)
+     requires
+         heard_from(h, a, q.h3s.conn, m),
++        forall|to: Addr| addr_free(m, to) ==> #[trigger] bytes_to(h, a, to) == 0,
+         q2.h3s.conn.v_phase_spec() is Open,
+         !q.h3s.conn.paths.paths.has(p),
+         q2.h3s.conn.paths.paths.has(p),
+@@ -466,6 +561,14 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
+         reveal(conn_fed);
+         reveal(counted_fed);
+     }
++    assert(bytes_to(h, b, m2[p]) == 0) by {
++        assert forall|r: PathId| #[trigger] m.contains_key(r) implies m[r] != m2[p] by {
++            assert(m2.contains_key(r) && m2[r] == m[r]);
++            assert(c.paths.paths.has(r));
++        }
++        assert(addr_free(m, m2[p]));
++        lemma_to_idle(h, a, b, m2[p]);
++    }
+     assert(n2 == n + 1);
+     assert(sum_from(h, o2, j, n, n2, m2[p]) == len) by {
+         assert(sum_from(h, o2, j, n, n, m2[p]) == 0);
+@@ -492,6 +595,35 @@ proof fn lemma_room_new(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int,
+     assert(path_room(h, o2, j, n2, b, u, m2[p], kept_on(q2, p), n));
+ }
+ 
++/// Where the Handshake packets came from, after a datagram sent.
++#[verifier::spinoff_prover]
++proof fn lemma_home_step(h: Seq<Ev>, a: Seq<Act>, x: Act, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64, p: PathId, out: Seq<u8>)
++    requires
++        hs_at_home(h, a, q.h3s.conn, m),
++        transmit_step(q, now, q2, Some(p), out),
++        x is Sent,
++    ensures
++        hs_at_home(h, a.push(x), q2.h3s.conn, m),
++{
++    let (z, r) = lemma_feds_transmit(q, now, q2, Some(p), out);
++    let (c, c2) = (q.h3s.conn, q2.h3s.conn);
++    assert(z.rx_log == c.rx_log) by {
++        reveal(conn_fed);
++        if z.rx_log.len() > c.rx_log.len() {
++            assert(None == Some(z.rx_log[c.rx_log.len() as int].path));
++        }
++        assert(z.rx_log.take(c.rx_log.len() as int) =~= z.rx_log);
++    }
++    if c2.v_phase_spec() is Open {
++        lemma_open_was(c, z, None, 0);
++        assert(z.hs.hs_path == c.hs.hs_path) by {
++            reveal(conn_fed);
++            reveal(quic::api_spec::hs_home::hs_fed);
++        }
++    }
++    lemma_home_sent(h, a, x, c, c2, m);
++}
++
+ /// One datagram sent: it has its size, and is counted.
+ #[verifier::spinoff_prover]
+ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
+@@ -503,11 +635,12 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
+         m.contains_key(p),
+         ev_peer(h[at]) == m[p],
+         addrs_apart(m),
++        hs_at_home(h, a, q.h3s.conn, m),
+         q.h3s.conn.rs is Some,
+     ensures
+         ({
+             let x = Act::Sent { at, ps: last_dgram(q2).packets, gens };
+-            room_told(h, o, j, n, a.push(x), q2, m) && act_sized(h, a, x)
++            room_told(h, o, j, n, a.push(x), q2, m) && act_sized(h, a, x) && hs_at_home(h, a.push(x), q2.h3s.conn, m)
+         }),
+ {
+     let dg = last_dgram(q2);
+@@ -518,12 +651,15 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
+     let (z, r) = lemma_feds_transmit(q, now, q2, Some(p), ev_data(h[at]));
+     lemma_transmit_rx(q, now, q2, Some(p), ev_data(h[at]));
+     lemma_poll_counts(z, c2, dg, c2.now);
++    lemma_home_step(h, a, x, q, q2, m, now, p, ev_data(h[at]));
++    quictls::polled::lemma_step_some(q, now, q2, p, ev_data(h[at]));
+     assert(b.drop_last() =~= a);
+     reveal(room_told);
+     assert(a.is_prefix_of(b)) by {
+         assert(b.take(a.len() as int) =~= a);
+     }
+     lemma_owned_on(h, o, o, j, n, n, a, b, 0);
++    lemma_some_on(h, a, b);
+     if c2.v_phase_spec() is Open {
+         lemma_open_was(c, z, None, 0);
+         assert forall|e: PathId| #[trigger] c2.paths.paths.has(e) implies has_room_at(h, o, j, n, b, q2, m, e) by {
+@@ -556,7 +692,10 @@ proof fn lemma_room_sized(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
+         room_told(h, o, j, n, a, q, m),
+         transmit_step(q, now, q2, Some(p), ev_data(h[at])),
+         0 <= n <= at < h.len(),
++        m.contains_key(p),
+         ev_peer(h[at]) == m[p],
++        addrs_apart(m),
++        hs_at_home(h, a, q.h3s.conn, m),
+     ensures
+         sized(h, a, at, last_dgram(q2).packets),
+ {
+@@ -571,6 +710,10 @@ proof fn lemma_room_sized(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
+         let f = choose|f: int| #[trigger] path_room(h, o, j, n, a, t, m[p], kept_on(q, p), f);
+         lemma_opened_least(h, o, j, n, a, m[p], f, at);
+         assert(!full_fits(h, a, at as nat, m[p]));
++        assert(!hs_from(h, a, m[p])) by {
++            reveal(hs_at_home);
++        }
++        lemma_not_valid(h, a, m[p]);
+     } else {
+         assert forall|i: int, k: int| #![trigger dg.packets[i].frames[k]]
+             0 <= i < dg.packets.len() && 0 <= k < dg.packets[i].frames.len() && (dg.packets[i].frames[k] is PathChallenge || dg.packets[i].frames[k]
+@@ -590,11 +733,13 @@ proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<
+         room_told(h, o, j, n, a, s0.q, s0.addrs),
+         s0.q.h3s.conn.rs is Some,
+         addrs_apart(s0.addrs),
++        hs_at_home(h, a, s0.q.h3s.conn, s0.addrs),
+         h1.is_prefix_of(h),
+         0 <= n && h1.len() == n + k,
+     ensures
+         room_told(h, o, j, n, a + sent_acts(n, s0.q, chain[i], i, gs), chain[i], s0.addrs),
+         chain[i].h3s.conn.rs is Some,
++        hs_at_home(h, a + sent_acts(n, s0.q, chain[i], i, gs), chain[i].h3s.conn, s0.addrs),
+         forall|x: int| 0 <= x < i ==> act_sized(h, a + sent_acts(n, s0.q, chain[i], i, gs).take(x), #[trigger] sent_acts(n, s0.q, chain[i], i, gs)[x]),
+     decreases i,
+ {
+@@ -677,6 +822,8 @@ proof fn lemma_room_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
+         rx_told(old.slots[c].q),
+         crate::amps::addrs_apart(old.slots[c].addrs),
+         heard_from(h, w.ls[w.who[c]].acts, old.slots[c].q.h3s.conn, old.slots[c].addrs),
++        hs_at_home(h, w.ls[w.who[c]].acts, old.slots[c].q.h3s.conn, old.slots[c].addrs),
++        forall|to: Addr| addr_free(old.slots[c].addrs, to) ==> #[trigger] bytes_to(h, w.ls[w.who[c]].acts, to) == 0,
+         stash_on_path(old.slots[c].q),
+         forall|p: PathId| #[trigger] old.slots[c].q.h3s.conn.paths.paths.has(p) == old.slots[c].addrs.contains_key(p),
+         stash_told(old.hist, w.owner, w.who[c], old.slots[c]),
+@@ -691,6 +838,7 @@ proof fn lemma_room_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, ne
+     reveal(rooms_told);
+     lemma_held_addr(old, c);
+     reveal(heard_ok);
++    reveal(heard_from);
+ }
+ 
+ /// The paths a connection holds are those its slot has an address for.
+@@ -969,7 +1117,7 @@ proof fn lemma_pump_plain(h: Seq<Ev>, l: Life, l2: Life, q: SpecQuicServer, q2:
+             assert(None == Some(q2.h3s.conn.rx_log[q.h3s.conn.rx_log.len() as int].path));
+         }
+     }
+-    lemma_fresh_heard(h, l.acts, l2.acts, q, q2, q.log, m, None, at, r, l.acts.len());
++    lemma_fresh_heard(h, l.acts, l2.acts, q, q2, q.log, m, None, 0, at, r, l.acts.len());
+     reveal(fresh_from);
+ }
+ 
+@@ -990,7 +1138,15 @@ proof fn lemma_born_here(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, d: Seq<u8
+     let c0 = lemma_feds_accept(d, 0, now, r, tp, q, ev);
+     lemma_accept_rx(d, 0, now, r, tp, q, ev);
+     lemma_log_at(q.log, 1, q.log.len() as int, n, rx, 0);
++    lemma_log_kinds(q.log, 1, q.log.len() as int, n, rx, 0);
+     reveal(room_told);
++    let e = Seq::<Act>::empty();
++    assert(e.is_prefix_of(a));
++    lemma_to_idle(h, e, a, from);
++    assert(sends_some(h, e)) by {
++        reveal(sends_some);
++    }
++    lemma_some_on(h, e, a);
+     let c2 = q.h3s.conn;
+     if c2.v_phase_spec() is Open {
+         assert forall|p: PathId| #[trigger] c2.paths.paths.has(p) implies has_room_at(h, o, j, n + 1, a, q, m, p) by {
+@@ -1450,6 +1606,9 @@ pub proof fn lemma_sized_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a:
+     lemma_opened_same(h, cfg, l, m, a, b, at as nat, to);
+     crate::blind::lemma_blind_to(h, a, to);
+     crate::blind::lemma_blind_to(h, b, to);
++    if validated(h, b, to) {
++        crate::blind::lemma_blind_valid(h, b, a, to);
++    }
+ }
+ 
+ } // verus!
+diff --git a/docs/areas/cl-actok.md b/docs/areas/cl-actok.md
+index 62c0b0a30..303efc26d 100644
+--- a/docs/areas/cl-actok.md
++++ b/docs/areas/cl-actok.md
+@@ -26,13 +26,13 @@
+ | home_lasting.rs | persistent congestion is counted once for two packets, from quic's `ld_anew::theorem_batch_unbroken` |
+ | home_fits.rs, fits_run.rs, stay_sent.rs | of a client that stays at one address: every datagram goes on the current path and fits its window and the burst limit, or is a probe |
+ | burst_run.rs (quic ld_marks.rs, quictls went.rs) | of such a client: the acts count no more of a burst than quic does (RFC 9002 §7.7), for where quic starts its count again an act starts theirs |
+-| room_told.rs (quic conn_counted.rs, quictls polled.rs) | a small datagram with a path frame goes only where quic's own count of the path has no room for 1200 bytes, and that count is no less than what came from the address in datagrams that opened (RFC 9000 §8.2.1) |
++| room_told.rs, opened_from.rs `hs_at_home` (quic conn_counted.rs, hs_home.rs, quictls polled.rs) | a small datagram with a path frame goes only where quic's own count of the path has no room for 1200 bytes, and that count is no less than what came from the address in datagrams that opened; and only as the first datagram of the path, so never to an address the acts call validated (RFC 9000 §8.2.1) |
+ | keys_live.rs (quictls tls_broke.rs `unbroken`) | a packet opened is of a space whose keys the packets before it left in use (RFC 9001 §4.9.1, §4.9.2, `keys_gone`, MM-195); of a packet refused: refused_when.rs |
+ | late_reply.rs (quic h3s_ans.rs, quictls talked.rs `began_one`) | no `Reply` comes for a request in whose bytes an earlier clock read had found a stream error (RFC 9114 §4.1.2, MM-193) |
+ | hushed.rs (quic ld_reported.rs) | of such a client: no STREAM frame begins with what an acknowledgment taken in had |
+ 
+ Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-197 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.
+ 
+-Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all, done but for its converse; mm-path-room, done where the acts have not validated the address (`full_fits`, docs/rca/2026-12-27-path-size-refused.md).
++Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all, done but for its converse; mm-path-room, closed: `full_fits` where the acts have not validated the address (docs/rca/2026-12-27-path-size-refused.md), and where they have, a fix of the server (docs/rca/2026-12-28-late-path-response.md; what waits for it: row late-answer-waits).
+ 
+-Rows: mm-path-window (since the path answers take of the probes' records), mm-reset-through, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: refusals-why, mm-late-reply, mm-close-road, audit-late-initial, mm-resent-acked, mm-dropped-act, mm-credit-opened, mm-burst-pump, mm-id-chain), mm-path-room, mm-quits-settled; of `Gone` e5-deadlines; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.
++Rows: mm-path-window (since the path answers take of the probes' records), mm-reset-through, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: refusals-why, mm-late-reply, mm-close-road, audit-late-initial, mm-resent-acked, mm-dropped-act, mm-credit-opened, mm-burst-pump, mm-id-chain, mm-path-room), late-answer-waits, mm-quits-settled; of `Gone` e5-deadlines; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 709112a09..b7f228b91 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -397,7 +397,8 @@ mm-id-twice	12	closed	fn:lemma_given_twice_rejects	docs/areas/cl-actok.md	Closed
+ mm-id-chain	12	closed	fn:shell::sent_ids::lemma_dgrams_under	docs/areas/cl-actok.md	RFC 9000 §9.5 (cl-actok): of `cid_for`, that an ID of the client's goes to a second address only where the client's own packets lead there. Closed: `same_id` is a chain of addresses, two neighbours each with packets under one ID of ours (ruled, MM-199, docs/rca/2026-12-27-ids-and-numbers-refused.md), and every datagram keeps it (`one_road::road_let`). quic's chain of paths (`cid_hist::cid_reuse_ok`) is tied to the packets processed by an event of a path's history for each ID of ours used on it (`AmpEv::Used`, `path_run::used_ids`), which `conn_fed` backs with a packet logged; `went.rs` has each datagram's address as that of its path in the log.
+ mm-credit-opened	12	closed	fn:lemma_credits_opened	docs/areas/cl-actok.md	Closed: a MAX_STREAM_DATA goes only for a stream that a STREAM or RESET_STREAM frame of the client is on (RFC 9000 §3.2, §19.10): quic owes a stream more credit only once bytes of it were read (`rfc_close::credit_asked`), and `credit_open.rs` has it of each frame sent.
+ mm-burst-pump	12	closed	fn:lemma_spent_upto	docs/areas/cl-actok.md	RFC 9002 §7.7 (cl-actok): `sent_allowed` holds a datagram to `burst(..) + ps_flight(ps) <= BURST`. quic starts its count again at a key discard too (`rec_step_discard`), and one such discard may come with no packet: `pump_feed` gives TLS at most `feed_max` bytes a call, so the end of the client's Finished may wait buffered, and the call that reads it completes the handshake and discards the Handshake space. Ruled (by message from another session, 2026-12-26; MM-197): `master::burst` starts again at the `Tls` act that completes the handshake too, and at no other act of TLS's (`master::completes`), for the packets of the Handshake space can be acknowledged no more and leave the bytes in flight (RFC 9002 §6.4, RFC 9001 §4.9.2). quic keeping its count there would be no fix: a spent count could stand with nothing in flight (`api::recovery::burst_ok`). Once per connection: `critic::timers::lemma_second_completion_rejects`; it happens: `critic::get::sends::lemma_completion_elsewhere_rejects`; what was refused: `lemma_burst_past_discard_rejects`; no wider: `lemma_burst_by_tls_rejects`. Closed (cl-actok): of a client that stays at one address the acts count no more of a burst than quic's `burst_sent`, at every view (`burst_run::lemma_spent_upto`) and before each datagram (`home_fits::fits_in`): quic opens an allowance only for a packet that it took, a loss or a PTO of the timer, or a space given up (`ld_marks::lemma_unrenewed_datagram`, quictls `heard_on`, `fired_right`), and each is an act that starts `burst` again. Of a client that moves it is row mm-rec-paths.
+-mm-path-room	12	open	-	docs/areas/cl-actok.md	RFC 9000 §8.2.1, §8.2.2 (cl-actok): `sent_allowed` asks that a datagram with a PATH_CHALLENGE or PATH_RESPONSE have 1200 bytes, unless the amplification limit does not let them go. Ruled and proved (2026-12-27, MM-203, `room_told::lemma_lift_sized`) where the address is not validated by the acts: a smaller one goes only if three times the bytes that came from there in datagrams that opened (`master::full_fits`) are not enough for 1200 more. Missing (`act_ok::dgram_left`): that every such datagram to an address the acts call validated (`master::validated`) has 1200 bytes. The acts take any PATH_RESPONSE with the data of a challenge sent there, and any Handshake packet from there; quic takes no response once it gave the validation up (its time, `val_expiry`, is over), and a Handshake packet validates only the path of the handshake (`hs_path`), so there quic still counts, and may send a small one. Ruled: validated only by a response in time. Missing for that: the time in the clause (three PTOs from the challenge, §8.2.4), quic's `Validated` from each response in that time, and the Handshake packet's path.
++mm-path-room	12	closed	fn:shell::room_told::lemma_lift_sized	docs/areas/cl-actok.md	RFC 9000 §8.2.1, §8.2.2 (cl-actok): `sent_allowed` asks that a datagram with a PATH_CHALLENGE or PATH_RESPONSE have 1200 bytes, unless the amplification limit does not let them go. Proved (2026-12-27, MM-203) where the address is not validated by the acts: a smaller one goes only if three times the bytes that came from there in datagrams that opened (`master::full_fits`) are not enough for 1200 more. Closed (2026-12-28, docs/rca/2026-12-28-late-path-response.md): none smaller goes to an address the acts call validated (`master::validated`), and `act_ok` leaves nothing of the size out. Not by a time in `validated`, as ruled first: it is narrower and would weaken `no_path` and `path_failed`. In the server: on a path not validated only the first datagram may be smaller than 1200 bytes, so no challenge went to the address before that an answer could be for, in time or late; and a Handshake packet comes only from the handshake's path, which it validates (`opened_from::hs_at_home`). What that delays: row late-answer-waits.
++late-answer-waits	12	open	-	docs/rca/2026-12-28-late-path-response.md	RFC 9000 §8.2.2, "An endpoint MUST NOT delay transmission of a packet containing a PATH_RESPONSE frame unless constrained by congestion control": on a path that quic did not validate, with less than 1200 bytes left of what §8.1 lets it send and something sent there already, `Connection::choose_path` holds PATH_CHALLENGE and PATH_RESPONSE back until the client's next bytes make room for 1200. Of a client that sends its own challenges in 1200 bytes (§8.2.1) no response waits. Two cases are left. (1) The client answered a challenge after quic gave the validation up (three probe timeouts, §8.2.4) or had replaced the challenge: the acts call the address validated (`master::validated`), so nothing in `master` excuses the wait; the echo duty of such a life is not proved (row mm-rec-paths). (2) The client moved to a path in a small datagram and is silent, and the first challenge there failed or was lost: the next one is not sent, has no timer of its own, and the server goes back to the path before only by what else it knows. Close: keep the data of the last few challenges of a path for longer than their time and take a late answer as a validation (a bounded store, with a clause for what falls out of it), and let a challenge held back start its three probe timeouts when it is owed.
+ mm-path-window	12	open	-	docs/areas/cl-actok.md	RFC 9002 §7, of `act_ok` for `Act::Sent` in the server's own lives: that a datagram with a packet that only validates a path (`home_fits::asks_path`) fits in the congestion window by the acts before it, and that no lost packet waited for the controller then (`act_ok::window_left`). Its burst limit is proved, and of every other datagram all three. Since such a packet takes of the records kept for probes (docs/rca/2026-12-27-response-behind-the-probe-reserve.md), it may follow, in one transmit, a poll that made room for a probe (at least 1022 of the 1024 records held, a probe owed): the packet given up there left the window, by quic's own count, which `gate_room` bounds the new one with. Close, for a life whose recovery acts stand at their places (`woven::weave`): `home_fits::lemma_mid_load` of that weave, not of the datagrams alone. For a connection that ends in that same transmit the acts leave recovery's steps out (`put_all`), so the given-up packet still counts there: its last acts must have them, too.
+ mm-quits-settled	12	open	-	docs/areas/cl-actok.md	RFC 9002 §5, §6 (cl-actok): `act_ok` lets an `Opened`, a `Tick` or a `Sent` come only when all that the last packet's ACK frames decided is done (`settled`) or the connection is `ending`. Proved of a client that stays at one address, but for the acts from which on the connection only closes (`act_ok::order_left`, `quits`). There the connection closed in the middle of the packet, so its recovery did not process the ACK frames; missing is that the acts are `ending` right after that packet. `gone_known` and `closes_known` have why each close went, `may_close` some reasons that `ending` does not know (the AEAD's limits, connection IDs, keys: also in row mm-ended-owes). The statement has the ruling asked for here (row mm-may-close-settled): `act_ok` takes `shuts` beside `settled` and `ending`, a clock read or a close after a reason of `may_close` with nothing but closing from there on, and `order_left` leaves that to prove as one of the three. Of a client that moves it is row mm-rec-paths.
+ mm-persist-all	12	open	-	docs/areas/cl-actok.md	RFC 9002 §7.6 (cl-actok): of `master::losses_counted`, asked before every datagram that counts, that each persistent congestion the acts show (`persistent_seen`) had its `Persist` (`act_ok::persists_counted`). Proved: that no lost packet is left out of the window (`home_fits::none_kept`), and that each `Persist` was due (`ld_persist::theorem_persistent`) and came once (`lasts_anew`). Ruled and done (2026-12-27): quic judges a lot by the round trip of the step that declared it, and the clause takes the same (`Act::Lost`'s `est`; docs/rca/2026-12-27-losses-judged-late.md). Missing: the converse of `theorem_persistent`, from quic's `pc_declared` over the batch taken last: that two `Lost` of one space with only losses between are of one lot (between two evictions the controller takes the first, for an eviction waits for an empty queue; between two losses by a packet there is a new acknowledgment), and the marks `floor` and `acked_before` against the times of the acts. A lot whose keys went before its end is not judged by quic, and the clause has to except it.
+diff --git a/docs/master-theorem.md b/docs/master-theorem.md
+index e2d4825a6..0a0852d1e 100644
+--- a/docs/master-theorem.md
++++ b/docs/master-theorem.md
+@@ -27,7 +27,7 @@ its timer is due and these serve all it owes; and a connection no longer open ow
+ 
+ | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
+ |---|---|---|---|
+-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
++| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
+ | `lives_asleep` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-loss-time-kept, echo-held-records |
+ | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
+ | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |
+diff --git a/docs/rca/2026-12-27-path-size-refused.md b/docs/rca/2026-12-27-path-size-refused.md
+index 19296444c..79b8f719f 100644
+--- a/docs/rca/2026-12-27-path-size-refused.md
++++ b/docs/rca/2026-12-27-path-size-refused.md
+@@ -7,4 +7,4 @@
+ - **Fix**: `full_fits` (MM-203), by a ruling: for this duty alone the clause counts the bytes from the address in datagrams of which a packet opened (`bytes_opened`). The upper bound on what is sent stays as it was (`bytes_from`).
+ - **Catch**: a proof: `room_told::lemma_lift_sized` derives it for every datagram of every life of a run, from quic's `conn_counted::lemma_path_sized` (a small path datagram goes only where the path's budget is short) and an induction over the run: a path's history counts
+   no less than those bytes (`room_told::path_room`).
+-- **Evidence**: `critic::fixed::lemma_small_challenge_rejects` still refuses a small challenge where a full one may go. Open: an address the acts call validated and quic does not (row mm-path-room).
++- **Evidence**: `critic::fixed::lemma_small_challenge_rejects` still refuses a small challenge where a full one may go. An address the acts call validated and quic does not: docs/rca/2026-12-28-late-path-response.md.
+diff --git a/docs/rca/2026-12-28-late-path-response.md b/docs/rca/2026-12-28-late-path-response.md
+new file mode 100644
+index 000000000..e72f95cf0
+--- /dev/null
++++ b/docs/rca/2026-12-28-late-path-response.md
+@@ -0,0 +1,13 @@
++# A small path datagram went to an address the client holds validated (cl-actok, 2026-12-28)
++
++- **Defect**: on a path not validated whose budget (§8.1) was under 1200 bytes the server sent every PATH_CHALLENGE and PATH_RESPONSE at once, in a datagram as small as the budget. RFC 9000 §8.2.1 and §8.2.2 want 1200 bytes "unless the anti-amplification limit does not permit" it, and
++  that limit is gone once the address is validated. A client whose PATH_RESPONSE came after the three probe timeouts of §8.2.4, or after a new challenge replaced the one it answers, has shown that it gets what goes there; the server had forgotten the challenge, still counted, and sent small.
++- **Escape**: quic says "1200 bytes, or its own budget is short", and its budget goes by its own `Validated`. The acts of a life go by the frames alone (`master::validated`), with no time. The row mm-path-room named the difference as open.
++- **Class**: C9: two layers with two notions of one fact.
++- **Not done**: a `validated` of the statement that asks for the response in time. It is narrower, and that weakens other clauses: `no_path` and `path_failed` (what excuses a server that waits, or leaves a path) would hold of more lives.
++- **Fix**: in the server, `Connection::choose_path`: only the first datagram of a path may be smaller than 1200 bytes. Once anything was sent on a path not validated, its PATH frames wait until the budget has 1200 bytes. The first challenge after a client's move still goes at once, whatever came.
++  So where a path datagram is small no PATH_CHALLENGE went to the address before, and there is nothing an answer could be for. A Handshake packet is taken only on the handshake's path, which it validates (`v_gate_spec`, `road_ok`).
++- **What it costs**: a second PATH frame on a path not validated (a new challenge after one that failed, a PATH_RESPONSE for a client that sends its own challenge in a small datagram, which §8.2.1 forbids it) waits for the client's next bytes, 400 in all for one full datagram. §8.2.2 says that a PATH_RESPONSE must not be
++  delayed but for congestion control: of a client that keeps §8.2.1 none is, since its challenge comes in 1200 bytes and gives the budget 3600. A server that keeps the data of every challenge it ever sent would validate late instead, without a bound on what it keeps. Row late-answer-waits.
++- **Catch**: a proof. quic: `conn_counted::lemma_path_sized` (a small path datagram is the first on its path), `hs_home::hs_fed` (each Handshake packet processed came on the handshake's path), `hs_home::lemma_hs_valid`. shell: `opened_from::hs_at_home`, `room_told::lemma_not_valid`, `room_told::lemma_lift_sized`.
++- **Evidence**: tests/path_given_up.rs `only_the_first_path_datagram_is_small`, which fails without the fix.
+diff --git a/docs/rca/README.md b/docs/rca/README.md
+index fc8867362..9f874ece0 100644
+--- a/docs/rca/README.md
++++ b/docs/rca/README.md
+@@ -186,6 +186,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
+ - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
+ - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
+ - `2026-12-27-path-size-refused.md`: a small datagram with a path frame was refused unless the most a server may count from the address had no room for 1200 bytes; a duty that a limit excuses goes by the least it must count (C12).
++- `2026-12-28-late-path-response.md`: a path not validated got every path frame at once, however small, also after the client had answered too late for quic; only the first may be small now (C9).
+ - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
+ - `2026-12-26-close-answers-any-name.md`: a close said again was allowed only for a datagram to an ID the client had been told, though the server may answer whatever it attributes to the connection (C12).
+ - `2026-12-27-empty-id-not-followed.md`: a client with the zero-length connection ID that moved got no path to be sent on: §9.5 was read of the empty ID too, and the clause for a move excused a missing ID whatever the reason; both now quote §5.1.1 (C12).
+diff --git a/tools/textgate-pins.txt b/tools/textgate-pins.txt
+index d381b6a99..27329cb82 100644
+--- a/tools/textgate-pins.txt
++++ b/tools/textgate-pins.txt
+@@ -636,6 +636,7 @@ mod crates/quic/src/api_spec/mod.rs pub open_kinds ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_run ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_told ;
+ mod crates/quic/src/api_spec/mod.rs pub held ;
++mod crates/quic/src/api_spec/mod.rs pub hs_home ;
+ mod crates/quic/src/api_spec/mod.rs pub numbered ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_held ;
+ mod crates/quic/src/api_spec/mod.rs pub ld_set ;

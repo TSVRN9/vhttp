@@ -3,7 +3,7 @@
 //! quictls says it of each transmit by the connection's log (`qs_nums::nums_told`); a life sent and received what the log has. `sealed`
 //! carries it over the run with the bytes.
 //!
-//! What `master::spent` has besides, that a number must not run 2^31 past the largest acknowledged one, is an open row (`cl-spent-ack`).
+//! What `master::spent` has besides, that four bytes tell the next number (`untold`), `sent_from` has.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -39,15 +39,6 @@ use quictls::qsg::sends::lemma_sent_transmit;
 use tls::flight::SpecTlsEvent;
 
 verus! {
-
-//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.2
-//# An endpoint MUST discard its Handshake keys when the TLS handshake is
-//# confirmed (Section 4.1.2).
-/// The connection is done with space `k`: its keys are `discarded`, or TLS said that the handshake was complete, which discards those of
-/// Initial and Handshake for good, also where TLS refused a later message (`discarded` reads TLS's state now).
-pub open spec fn space_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
-    discarded(h, cfg, l, a, k) || !(k is OneRtt) && tls(h, cfg, l, a).1.contains(SpecTlsEvent::Complete)
-}
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# If a key update is not possible or
@@ -112,6 +103,49 @@ proof fn lemma_behind_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q:
         }
         crate::heard_fold::lemma_gone_acts(h, cfg, l, a, q.log, k);
     }
+}
+
+/// The 1-RTT space can number a packet more: nothing is ever done with it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_one_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        told_by(h, cfg.chains, Life { acts: a, ..l }, q.log),
+        q.tls.cfg == cfg.chains,
+        q.tls.tp == l.tp,
+        nums_told(q),
+    ensures
+        !q.h3s.conn.v_no_pn(PacketKind::OneRtt),
+{
+    if q.h3s.conn.v_no_pn(PacketKind::OneRtt) {
+        reveal(nums_told);
+        lemma_behind_acts(h, cfg, l, a, q, PacketKind::OneRtt);
+    }
+}
+
+proof fn lemma_filter_count(s: Seq<Pkt>, f: spec_fn(Pkt) -> bool, k: PacketKind)
+    requires
+        forall|x: Pkt| #[trigger] f(x) ==> x.k == k,
+    ensures
+        s.filter(f).len() <= count_of(s, k),
+    decreases s.len(),
+{
+    reveal(Seq::filter);
+    if s.len() > 0 {
+        lemma_filter_count(s.drop_last(), f, k);
+    }
+}
+
+/// The Initial and the Handshake space end long before four bytes do not tell the next number (`pn_end`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_told_early(h: Seq<Ev>, a: Seq<Act>, k: PacketKind)
+    requires
+        nums(pkts(h, a), k).len() <= conf_limit(),
+    ensures
+        !untold(h, a, k),
+{
+    lemma_count_nums(pkts(h, a), k);
+    lemma_filter_count(pkts(h, a), |x: Pkt| x.k == k && !(top_named(frames_in(h, a), k) matches Some(n) && n >= x.pn), k);
+    vstd::arithmetic::power2::lemma2_to64();
 }
 
 /// `nums_told` by the acts.

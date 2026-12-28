@@ -302,6 +302,13 @@ pub open spec fn done_told(c: SpecConn, evs: Seq<SpecTlsEvent>) -> bool {
     c.v_live(PacketKind::OneRtt) ==> evs.contains(SpecTlsEvent::Complete)
 }
 
+/// The other way: once `Complete` was carried out the connection has its handshake behind it for good, also where TLS refused a message
+/// since: the Handshake keys do not come back (RFC 9001 §4.9.2).
+#[verifier::opaque]
+pub open spec fn done_stays(c: SpecConn, evs: Seq<SpecTlsEvent>) -> bool {
+    evs.contains(SpecTlsEvent::Complete) ==> c.v_live(PacketKind::OneRtt)
+}
+
 /// `told`, with the last answers after the first `m` events not yet carried out, and `gap` read at `gl` and not yet given
 /// to TLS.
 pub open spec fn told_upto(v: SpecQuicServer, gl: Level, gap: Seq<u8>, m: int) -> bool {
@@ -311,6 +318,7 @@ pub open spec fn told_upto(v: SpecQuicServer, gl: Level, gap: Seq<u8>, m: int) -
     &&& wrote_ok(v.h3s.conn, answers(v.log).take(m))
     &&& installs_told(v.log, answers(v.log))
     &&& done_told(v.h3s.conn, answers(v.log))
+    &&& done_stays(v.h3s.conn, answers(v.log).take(m))
 }
 
 /// The connection's handshake is the RFC's on the bytes the client sent.
@@ -713,10 +721,12 @@ pub proof fn lemma_told_kept(o: SpecQuicServer, n: SpecQuicServer, gl: Level, ga
         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
         n.h3s.conn.v_live(PacketKind::Handshake) ==> o.h3s.conn.v_live(PacketKind::Handshake),
         n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt) || answers(o.log).contains(SpecTlsEvent::Complete),
+        o.h3s.conn.v_live(PacketKind::OneRtt) ==> n.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
         told_upto(n, gl, gap, m),
 {
     reveal(done_told);
+    reveal(done_stays);
     lemma_arrived_kept(o.h3s.conn, n.h3s.conn, o.log, o.fed_i, o.fed_h, gl, gap);
     lemma_wrote_kept(o.h3s.conn, n.h3s.conn, answers(o.log).take(m));
 }
@@ -741,6 +751,7 @@ pub proof fn lemma_told_entry(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall, 
     reveal(arrived_ok);
     reveal(installs_told);
     let evs = answers(o.log);
+    assert(answers(n.log) =~= evs);
     assert forall|i: int, l: Level| #[trigger] installs(n.log, i, l) implies evs.contains(
         SpecTlsEvent::Secrets { level: l, client: n.log[i]->client, server: n.log[i]->server },
     ) by {
@@ -777,10 +788,12 @@ pub proof fn lemma_told_sent(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
 {
     let evs = answers(o.log);
     let (c, b) = (n.h3s.conn, o.h3s.conn);
-    assert(done_told(c, evs)) by {
+    assert(done_told(c, evs) && done_stays(c, evs.take(m + 1))) by {
         reveal(done_told);
+        reveal(done_stays);
         unfold::lemma_unfold_v_live(c, PacketKind::OneRtt);
         unfold::lemma_unfold_v_live(b, PacketKind::OneRtt);
+        lemma_done_next(evs, m);
     }
     lemma_arrived_kept(b, c, o.log, o.fed_i, o.fed_h, Level::Initial, Seq::empty());
     assert(evs.take(m + 1).drop_last() =~= evs.take(m));
@@ -808,16 +821,37 @@ proof fn lemma_prefix_more(a: Seq<u8>, b: Seq<u8>, d: Seq<u8>)
     assert((b + d).subrange(0, a.len() as int) =~= b.subrange(0, a.len() as int));
 }
 
+/// `Complete` is among the events up to `m` only if it was before, or is the last.
+proof fn lemma_done_next(evs: Seq<SpecTlsEvent>, m: int)
+    requires
+        0 <= m < evs.len(),
+    ensures
+        evs.take(m + 1).contains(SpecTlsEvent::Complete) ==> evs.take(m).contains(SpecTlsEvent::Complete) || evs[m] is Complete,
+{
+    let (a, b) = (evs.take(m), evs.take(m + 1));
+    if b.contains(SpecTlsEvent::Complete) {
+        let j = choose|j: int| 0 <= j < b.len() && b[j] == SpecTlsEvent::Complete;
+        if j < m {
+            assert(a[j] == b[j]);
+        }
+    }
+}
+
 /// Event `m` carried out, and it sent nothing.
 pub proof fn lemma_told_other(v: SpecQuicServer, m: int)
     requires
         told_upto(v, Level::Initial, Seq::empty(), m),
         m < answers(v.log).len(),
         !(answers(v.log)[m] is Send),
+        answers(v.log)[m] is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
         told_upto(v, Level::Initial, Seq::empty(), m + 1),
 {
     let evs = answers(v.log);
+    assert(done_stays(v.h3s.conn, evs.take(m + 1))) by {
+        reveal(done_stays);
+        lemma_done_next(evs, m);
+    }
     assert(evs.take(m + 1).drop_last() =~= evs.take(m));
     assert(evs.take(m + 1).last() == evs[m]);
     reveal(wrote_ok);
@@ -831,10 +865,19 @@ pub proof fn lemma_told_stop(v: SpecQuicServer, m: int)
     requires
         told_upto(v, Level::Initial, Seq::empty(), m),
         !(v.h3s.conn.v_phase_spec() is Open),
+        v.h3s.conn.v_live(PacketKind::OneRtt) || forall|j: int| m <= j < answers(v.log).len() ==> !(#[trigger] answers(v.log)[j] is Complete),
     ensures
         told(v),
 {
     let evs = answers(v.log);
+    assert(done_stays(v.h3s.conn, evs)) by {
+        reveal(done_stays);
+        if evs.contains(SpecTlsEvent::Complete) && !v.h3s.conn.v_live(PacketKind::OneRtt) {
+            let j = choose|j: int| 0 <= j < evs.len() && evs[j] == SpecTlsEvent::Complete;
+            assert(answers(v.log)[j] is Complete);
+            assert(evs.take(m)[j] == evs[j]);
+        }
+    }
     assert(evs.take(evs.len() as int) =~= evs);
     assert(evs =~= evs.take(m) + evs.skip(m));
     reveal(wrote_ok);
@@ -858,7 +901,7 @@ pub proof fn lemma_told_read(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         n.h3s.conn.v_live(PacketKind::Initial) ==> o.h3s.conn.v_live(PacketKind::Initial),
         n.h3s.conn.v_live(PacketKind::Handshake) ==> o.h3s.conn.v_live(PacketKind::Handshake),
-        n.h3s.conn.v_live(PacketKind::OneRtt) ==> o.h3s.conn.v_live(PacketKind::OneRtt),
+        n.h3s.conn.v_live(PacketKind::OneRtt) == o.h3s.conn.v_live(PacketKind::OneRtt),
         data.len() > 0 ==> o.h3s.conn.v_phase_spec() is Open,
         // The read begins where the last one ended.
         data.len() > 0 && !(l is OneRtt) ==> o.h3s.conn.v_crypto_base_spec(level_kind(l)) == o.v_fed_spec(l),
@@ -874,6 +917,7 @@ pub proof fn lemma_told_read(o: SpecQuicServer, n: SpecQuicServer, l: Level, dat
     lemma_arrived_kept(b, c, o.log, o.fed_i, o.fed_h, Level::Initial, Seq::empty());
     reveal(arrived_ok);
     reveal(done_told);
+    reveal(done_stays);
     let e = Seq::<u8>::empty();
     let (ri, rh) = (read_of(o.log, Level::Initial), read_of(o.log, Level::Handshake));
     assert(ri + e =~= ri && rh + e =~= rh);
@@ -919,6 +963,7 @@ pub proof fn lemma_told_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, cur:
     lemma_ran_fed(o.log, o.tls, l, cur, data, rand);
     let (a, b) = (answers(o.log), answers(n.log));
     assert(b.take(a.len() as int) =~= a.take(a.len() as int));
+    assert(done_stays(n.h3s.conn, b.take(a.len() as int)));
     assert(done_told(n.h3s.conn, b)) by {
         reveal(done_told);
         if a.contains(SpecTlsEvent::Complete) {
@@ -959,6 +1004,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
 {
     hide(hs_ran);
     reveal(done_told);
+    reveal(done_stays);
     let e = Seq::<SpecTlsEvent>::empty();
     assert(answers(v.log) =~= e && e.take(0) =~= e);
     assert(tls_fold(v.tls.cfg, v.tls.tp, v.log) == (hs_start(), e, None::<u64>));

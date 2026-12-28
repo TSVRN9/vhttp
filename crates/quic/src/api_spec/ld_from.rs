@@ -125,8 +125,8 @@ proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: IS
                 assert(frame_did(p, n.ld.steps[y].act));
             }
         },
-        // No recovery event: a PATH_CHALLENGE.
-        RxRecEv::Challenge(_, _) => lemma_from_refl(o.ld, src),
+        // No recovery event: a PATH_CHALLENGE, or a move of the connection.
+        RxRecEv::Challenge(_, _) | RxRecEv::Moved(_, _) => lemma_from_refl(o.ld, src),
         _ => lemma_from_one(o.ld, n.ld, n.ld.steps.last().act, src),
     }
 }

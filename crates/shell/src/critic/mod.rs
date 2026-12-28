@@ -29,6 +29,8 @@ pub mod ended;
 pub mod ends;
 pub mod exact;
 pub mod first;
+pub mod fits;
+
 pub mod timely;
 pub mod refused;
 pub mod fixed;
@@ -49,12 +51,13 @@ pub mod left;
 pub mod master_rejects;
 pub mod received;
 #[cfg(verus_keep_ghost)]
-pub mod met;
-#[cfg(verus_keep_ghost)]
 pub mod refusals;
+#[cfg(verus_keep_ghost)]
+pub mod met;
 pub mod master_runs;
 pub mod causes;
 pub mod credit;
+pub mod echoes;
 pub mod held_bytes;
 pub mod id_nums;
 pub mod numbers;
@@ -91,6 +94,7 @@ pub mod rests_sent;
 pub mod silences;
 pub mod rests_wake;
 pub mod slept;
+pub mod ids;
 pub mod stuck;
 pub mod theirs;
 pub mod timers;
@@ -174,7 +178,8 @@ pub proof fn lemma_open_findings(
         }
     }
     if get::run::roomy_run(r) && get::run::tls_good(r) && get::run::events_good(r) && !r.short && r.req == get::http::get_bytes() && r.resp
-        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
+        == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) && (get::run::lossy(r) ==> r.est
+        == crate::master::rtt(crate::critic::get::run::hist(r), r.cfg, get::run::life(r), get::run::upto(r, 17), r.from)) {
         get::built::lemma_good_get_page(r);
     }
     lemma_open_asked_findings(h, cfg, from, y.6, w);
@@ -186,7 +191,7 @@ pub proof fn lemma_open_findings(
     lemma_conn_findings_refused(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::asks_nothing(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
-        if now < u64::MAX && d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
+        if now < crate::io::CLOCK_END && d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && quic::stateless::rfc_reset_dcid(d) is None && frames::refusable(
             cfg,
             d,
             from,
@@ -212,16 +217,16 @@ pub proof fn lemma_open_findings(
 /// `lemma_open_findings` for a run's first datagram: the good runs that begin with it.
 #[verifier::spinoff_prover]
 proof fn lemma_open_first_findings(cfg: SpecConfig, now: u64, d: Seq<u8>, from: Addr, rand: Seq<u8>, later: u64) {
-    if d.len() == crate::io::RAND_DRAW && now < u64::MAX {
+    if d.len() == crate::io::RAND_DRAW && now < crate::io::CLOCK_END {
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
-    if now < u64::MAX {
+    if now < crate::io::CLOCK_END {
         master_runs::lemma_master_good_vn(cfg, now, d, from, true);
     }
-    if now < u64::MAX && rand.len() == crate::io::RAND_POOL && retry_run::first_initial(d, rand) {
+    if now < crate::io::CLOCK_END && rand.len() == crate::io::RAND_POOL && retry_run::first_initial(d, rand) {
         retry_run::lemma_master_good_retry(cfg, now, rand, from, true, d);
     }
-    if d.len() == 241 && now < u64::MAX {
+    if now < crate::io::CLOCK_END && d.len() == 241 {
         hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
         if rand.subrange(0, 8) != hello::a_dcid() {
             retry_run::lemma_a_is_first(d, rand);

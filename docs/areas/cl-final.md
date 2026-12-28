@@ -19,7 +19,8 @@ The premises and their rows: docs/master-theorem.md, "What is left".
 
 What the branches under way will change:
 
-- phase-cl-actok has `act_ok::lemma_lives_ok`: `life_ok` from `act_left` and `slept_well`. Put `act_left` of every act in the place of `acts_allowed` and derive that from it; `slept_well` is what `lemma_waits_fine` proves.
+- Done, phase-cl-actok: `acts_left` (each act is allowed, or has what its arm names as open) stands where `acts_allowed` did, and `act_ok::lemma_lives_ok` gives `life_ok` from it and from
+  `slept_well`, which `lemma_waits_fine` proves. Each row closed in `act_ok.rs` makes the premise smaller; nothing here changes.
 - phase-cl-recvfix is in. `resets_answered` asks only for the datagrams of `resets_left::reset_corner` now, and `given_answered` is proved (row e4-token-retired). `packets_opened` and
   `errors_answered` did not go, as this file once expected, but ask only for the packets of `packets_left::packet_corner` now (and of `first_met::first_corner`, of the datagram that begins a connection): `all_heard_out` says of each packet that
   opens that it is an act or why not, and where its reason is the master's too the clause is proved (`packets_left::lemma_packet_heard`). The corners are the reasons that are wider: docs/areas/cl-recv.md.

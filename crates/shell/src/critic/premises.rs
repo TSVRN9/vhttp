@@ -4,9 +4,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::assembly::{acts_allowed, came_well, errors_answered, packets_opened, resets_answered, then, there_for};
+use crate::act_ok::{act_fine, act_left, acts_left};
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::act_fine;
+use crate::assembly::{came_well, errors_answered, packets_opened, resets_answered, then, there_for};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::built::{lemma_good_get_wire, sized, wired_up};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +37,7 @@ verus! {
 /// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which three of
 /// them name their corners.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    &&& acts_allowed(h, cfg, ls)
+    &&& acts_left(h, cfg, ls)
     &&& packets_opened(h, cfg, ys, ls)
     &&& errors_answered(h, cfg, ys, ls)
     &&& resets_answered(h, cfg, ys, ls)
@@ -54,7 +54,7 @@ proof fn lemma_act_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
         life_fine(h, cfg, l),
         0 <= i < l.acts.len(),
     ensures
-        act_fine(h, cfg, l, l.acts.take(i), l.acts[i]),
+        act_fine(h, cfg, l, i),
 {
     reveal(life_fine);
     reveal(act_fine);
@@ -64,14 +64,12 @@ proof fn lemma_acts_allowed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] life_fine(h, cfg, ls[j]),
     ensures
-        acts_allowed(h, cfg, ls),
+        acts_left(h, cfg, ls),
 {
-    reveal(acts_allowed);
-    assert forall|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies act_ok(
-        h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]) by {
+    reveal(acts_left);
+    assert forall|j: int, n: int| 0 <= j < ls.len() && 0 <= n < ls[j].acts.len() implies act_fine(h, cfg, ls[j], n) || #[trigger] act_left(h, cfg, ls[j], n) by {
         assert(life_fine(h, cfg, ls[j]));
-        lemma_act_allowed(h, cfg, ls[j], i);
-        reveal(act_fine);
+        lemma_act_allowed(h, cfg, ls[j], n);
     }
 }
 
