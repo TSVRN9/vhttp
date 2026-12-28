@@ -1,6 +1,7 @@
-//! RFC 9001 §6.1, §6.6: the converse of `ld_told.rs`. While a connection is open, every ACK frame of a 1-RTT packet processed has had its
-//! Largest Acknowledged taken by loss recovery (`acks_named`), so the largest number acknowledged is no less than any that such a frame
-//! names (`theorem_acked_all_rfc9001_6_1`). A key update that waits for an acknowledgment so waits for one that has not come.
+//! RFC 9001 §6.1, §6.6: the converse of `ld_told.rs`. While a connection is open, every ACK frame of a packet processed has had its
+//! Largest Acknowledged taken by loss recovery (`acks_named`), so the largest number acknowledged in a space is no less than any that such
+//! a frame names (`theorem_acked_all_rfc9001_6_1`). A key update that waits for an acknowledgment so waits for one that has not come, and
+//! with `ld_told` the number a packet's own is encoded by (RFC 9000 §17.1) is the largest one named (`theorem_largest_told_rfc9000_17_1`).
 use super::conn_view::{RxPkt, SpecConn};
 use super::ld_after::{lemma_frame_grew, lemma_idle_grew};
 use super::ld_frames::{ld_frame, ld_frames, ld_idle, of_kind, taken_kinds};
@@ -22,13 +23,12 @@ pub open spec fn step_names(r: LdRun, k: PacketKind, n: u64) -> bool {
     exists|i: int| 0 <= i < r.steps.len() && (#[trigger] r.steps[i]).act == (LdAct::Named { k, largest: n })
 }
 
-/// Each ACK frame of the 1-RTT packets of `l` is one that `r` took.
+/// Each ACK frame of the packets of `l` is one that `r` took, in its packet's space.
 pub open spec fn all_named(l: Seq<RxPkt>, r: LdRun) -> bool {
-    forall|j: int, a: SpecAck| 0 <= j < l.len() && l[j].p.kind is OneRtt && #[trigger] l[j].p.frames.contains(SpecFrame::Ack(a)) ==> step_names(
-        r, PacketKind::OneRtt, a.largest)
+    forall|j: int, a: SpecAck| 0 <= j < l.len() && #[trigger] l[j].p.frames.contains(SpecFrame::Ack(a)) ==> step_names(r, l[j].p.kind, a.largest)
 }
 
-/// While the connection is open, loss recovery has taken every ACK frame of the 1-RTT packets processed.
+/// While the connection is open, loss recovery has taken every ACK frame of the packets processed.
 #[verifier::opaque]
 pub open spec fn acks_named(v: SpecConn) -> bool {
     v.v_phase_spec() is Open ==> all_named(v.rx_log, v.ld)
@@ -47,8 +47,8 @@ pub proof fn lemma_acked_new(v: SpecConn)
         acks_named(v),
 {
     reveal(acks_named);
-    assert forall|j: int, a: SpecAck| 0 <= j < v.rx_log.len() && v.rx_log[j].p.kind is OneRtt && #[trigger] v.rx_log[j].p.frames.contains(
-        SpecFrame::Ack(a)) implies step_names(v.ld, PacketKind::OneRtt, a.largest) by {
+    assert forall|j: int, a: SpecAck| 0 <= j < v.rx_log.len() && #[trigger] v.rx_log[j].p.frames.contains(SpecFrame::Ack(a)) implies step_names(
+        v.ld, v.rx_log[j].p.kind, a.largest) by {
         let i = choose|i: int| 0 <= i < v.rx_log[j].p.frames.len() && v.rx_log[j].p.frames[i] == SpecFrame::Ack(a);
         assert(!(v.rx_log[j].p.frames[i] is Ack));
     }
@@ -78,10 +78,10 @@ pub proof fn lemma_acked_kept(o: SpecConn, n: SpecConn)
 {
     reveal(acks_named);
     if n.v_phase_spec() is Open {
-        assert forall|j: int, a: SpecAck| 0 <= j < n.rx_log.len() && n.rx_log[j].p.kind is OneRtt && #[trigger] n.rx_log[j].p.frames.contains(
-            SpecFrame::Ack(a)) implies step_names(n.ld, PacketKind::OneRtt, a.largest) by {
+        assert forall|j: int, a: SpecAck| 0 <= j < n.rx_log.len() && #[trigger] n.rx_log[j].p.frames.contains(SpecFrame::Ack(a)) implies step_names(
+            n.ld, n.rx_log[j].p.kind, a.largest) by {
             assert(o.rx_log[j].p.frames.contains(SpecFrame::Ack(a)));
-            lemma_names_on(o.ld, n.ld, PacketKind::OneRtt, a.largest);
+            lemma_names_on(o.ld, n.ld, n.rx_log[j].p.kind, a.largest);
         }
     }
 }
@@ -145,15 +145,15 @@ pub proof fn lemma_acked_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usiz
 {
     reveal(acks_named);
     if n.v_phase_spec() is Open {
-        let k = PacketKind::OneRtt;
         let m = marked_pkts(path, rx_time(o, now), o.out_log.len(), ps, took);
         assert(n.ld.grew(o.ld) && n.rx_log == o.rx_log + m) by {
             reveal(conn_took_logged);
             reveal(super::ld_from::ld_from);
         }
         super::conn_vocab::unfold::lemma_unfold_v_dgram_took(n, o, path, ps, took);
-        assert forall|j: int, a: SpecAck| 0 <= j < n.rx_log.len() && n.rx_log[j].p.kind is OneRtt && #[trigger] n.rx_log[j].p.frames.contains(
-            SpecFrame::Ack(a)) implies step_names(n.ld, k, a.largest) by {
+        assert forall|j: int, a: SpecAck| 0 <= j < n.rx_log.len() && #[trigger] n.rx_log[j].p.frames.contains(SpecFrame::Ack(a)) implies step_names(
+            n.ld, n.rx_log[j].p.kind, a.largest) by {
+            let k = n.rx_log[j].p.kind;
             if j < o.rx_log.len() {
                 assert(o.rx_log[j].p.frames.contains(SpecFrame::Ack(a)));
                 lemma_names_on(o.ld, n.ld, k, a.largest);
@@ -225,14 +225,54 @@ pub proof fn theorem_acked_all_rfc9001_6_1(v: SpecConn, j: int, a: SpecAck)
     assert(v.ld.now_state().la[2] == v.spaces.sent_1.largest_acked);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+//# After an acknowledgment is received for a packet number space, the
+//# sender MUST use a packet number size able to represent more than
+//# twice as large a range as the difference between the largest
+//# acknowledged packet number and the packet number being sent.
+/// The largest number acknowledged in space `k`, by the packets processed: an ACK frame of one names it, and while the connection is open
+/// none names a larger one; so there is none only where no ACK frame came, or where the connection had closed.
+pub open spec fn largest_told(v: SpecConn, k: PacketKind) -> bool {
+    &&& v.v_sent(k).largest_acked_spec() matches Some(n) ==> super::ld_told::named_in(v.rx_log, k, n)
+    &&& v.v_phase_spec() is Open ==> forall|j: int, a: SpecAck| 0 <= j < v.rx_log.len() && v.rx_log[j].p.kind == k
+        && #[trigger] v.rx_log[j].p.frames.contains(SpecFrame::Ack(a)) ==> (v.v_sent(k).largest_acked_spec() matches Some(y) && a.largest <= y)
+}
+
+pub proof fn theorem_largest_told_rfc9000_17_1(v: SpecConn, k: PacketKind)
+    requires
+        super::ld_told::named_told(v),
+        acks_named(v),
+        conn_ld_ok(v),
+    ensures
+        largest_told(v, k),
+{
+    super::conn_vocab::unfold::lemma_unfold_v_sent(v, k);
+    reveal(conn_ld_ok);
+    let m = v.ld.steps.len() as int;
+    assert(v.ld.at(m).la[sp(k)] == v.v_sent(k).largest_acked_spec());
+    if v.v_sent(k).largest_acked_spec() matches Some(n) {
+        let i = super::ld_told::lemma_la_named(v.ld, k, m);
+        reveal(super::ld_told::named_told);
+        assert(super::ld_told::act_told(v.rx_log, v.ld.steps[i].act));
+    }
+    if v.v_phase_spec() is Open {
+        reveal(acks_named);
+        assert forall|j: int, a: SpecAck| 0 <= j < v.rx_log.len() && v.rx_log[j].p.kind == k && #[trigger] v.rx_log[j].p.frames.contains(
+            SpecFrame::Ack(a)) implies (v.v_sent(k).largest_acked_spec() matches Some(y) && a.largest <= y) by {
+            assert(step_names(v.ld, k, a.largest));
+            let i = choose|i: int| 0 <= i < v.ld.steps.len() && (#[trigger] v.ld.steps[i]).act == (LdAct::Named { k, largest: a.largest });
+            lemma_la_least(v.ld, k, i, m, a.largest);
+        }
+    }
+}
+
 /// What the invariant refuses: an ACK frame processed that loss recovery passed over.
 pub proof fn lemma_unnamed_rejects(v: SpecConn, j: int, a: SpecAck)
     requires
         v.v_phase_spec() is Open,
         0 <= j < v.rx_log.len(),
-        v.rx_log[j].p.kind is OneRtt,
         v.rx_log[j].p.frames.contains(SpecFrame::Ack(a)),
-        !step_names(v.ld, PacketKind::OneRtt, a.largest),
+        !step_names(v.ld, v.rx_log[j].p.kind, a.largest),
     ensures
         !acks_named(v),
 {

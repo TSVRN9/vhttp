@@ -330,7 +330,7 @@ pub proof fn lemma_mid_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 // A packet
 // =====================================================================================================================
 
-proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
+pub proof fn lemma_top_cat(fs: Seq<Fr>, gs: Seq<Fr>, k: PacketKind)
     ensures
         top_named(fs + gs, k) == top_of(top_named(fs, k), top_named(gs, k)),
     decreases gs.len(),

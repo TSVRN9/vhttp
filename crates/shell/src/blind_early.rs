@@ -9,7 +9,8 @@ use crate::blind_rest::*;
 use crate::client_reset::acts_reset;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
-use crate::spent::{dgrams_unspent, space_done, unspent};
+use crate::spent::{dgrams_unspent, late_ack, size_left, space_done, unspent};
+use quic::datagram::SpecOutPacket;
 use crate::strip::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -249,6 +250,26 @@ proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     crate::blind::lemma_blind_sealing(h, b, PacketKind::Handshake, 0);
 }
 
+proof fn lemma_sized(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        alike(l, m, a, b),
+        size_left(h, cfg, l, a, ps),
+    ensures
+        size_left(h, cfg, m, b, ps),
+{
+    hide(discarded);
+    lemma_folds(h, cfg, l, m, a, b);
+    lemma_blind(h, a);
+    lemma_blind(h, b);
+    reveal(size_left);
+    assert forall|k: PacketKind| #[trigger] past_four_bytes(h, b, k) implies space_done(h, cfg, m, b, k) || late_ack(h, b, ps, k) by {
+        assert(past_four_bytes(h, a, k));
+        if discarded(h, cfg, l, a, k) {
+            lemma_discarded(h, cfg, l, m, a, b, k);
+        }
+    }
+}
+
 pub proof fn lemma_rest_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -257,11 +278,13 @@ pub proof fn lemma_rest_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
         dgrams_unspent(h, cfg, m),
 {
     hide(unspent);
-    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) is Sent ==> unspent(h, cfg, m, m.acts.take(i))) by {
-        if m.acts[i] is Sent {
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> unspent(h, cfg, m, m.acts.take(i))
+        && size_left(h, cfg, m, m.acts.take(i), ps)) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
             let n = lemma_at(l, m, i);
             assert(l.acts[n] == m.acts[i]);
             lemma_unspent(h, cfg, l, m, l.acts.take(n), m.acts.take(i));
+            lemma_sized(h, cfg, l, m, l.acts.take(n), m.acts.take(i), ps);
         }
     }
 }

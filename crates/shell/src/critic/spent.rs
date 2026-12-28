@@ -11,6 +11,7 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::conf_limit;
 use quic::codes::PN_MAX;
+use quic::datagram::SpecOutPacket;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
@@ -22,10 +23,41 @@ proof fn lemma_act_silent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
         act_ok(h, cfg, l, a, x),
         x is Sent,
     ensures
+        !spent(h, cfg, l, a),
+{
+    hide(spent);
+}
+
+proof fn lemma_sized(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        !spent(h, cfg, l, a),
+    ensures
+        size_left(h, cfg, l, a, ps),
+{
+    hide(discarded);
+    reveal(size_left);
+    assert forall|k: PacketKind| #[trigger] past_four_bytes(h, a, k) implies space_done(h, cfg, l, a, k) || late_ack(h, a, ps, k) by {
+        assert(discarded(h, cfg, l, a, k));
+    }
+}
+
+proof fn lemma_not_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        !spent(h, cfg, l, a),
+    ensures
         unspent(h, cfg, l, a),
 {
     hide(discarded);
-    assert(!spent(h, cfg, l, a));
+}
+
+proof fn lemma_life_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int)
+    requires
+        life_ok(h, cfg, l),
+        0 <= i < l.acts.len(),
+    ensures
+        act_ok(h, cfg, l, l.acts.take(i), l.acts[i]),
+{
+    hide(act_ok);
 }
 
 /// The clause asks nothing `life_ok` does not.
@@ -36,10 +68,13 @@ pub proof fn lemma_life_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         dgrams_unspent(h, cfg, l),
 {
     hide(act_ok);
-    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) is Sent ==> unspent(h, cfg, l, l.acts.take(i))) by {
-        assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
-        if l.acts[i] is Sent {
+    assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> unspent(h, cfg, l, l.acts.take(i))
+        && size_left(h, cfg, l, l.acts.take(i), ps)) by {
+        lemma_life_act(h, cfg, l, i);
+        if let Act::Sent { ps, .. } = l.acts[i] {
             lemma_act_silent(h, cfg, l, l.acts.take(i), l.acts[i]);
+            lemma_not_spent(h, cfg, l, l.acts.take(i));
+            lemma_sized(h, cfg, l, l.acts.take(i), ps);
         }
     }
 }
@@ -69,6 +104,52 @@ pub proof fn lemma_numbers_out_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
         !accounts_proved(h, cfg, ls),
 {
     assert(!dgrams_unspent(h, cfg, ls[j]));
+}
+
+proof fn lemma_sizeless_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: PacketKind)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] is Sent,
+        past_four_bytes(h, ls[j].acts.take(i), k),
+        !space_done(h, cfg, ls[j], ls[j].acts.take(i), k),
+        !late_ack(h, ls[j].acts.take(i), ls[j].acts[i]->Sent_ps, k),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    reveal(size_left);
+    assert(!size_left(h, cfg, ls[j], ls[j].acts.take(i), ls[j].acts[i]->Sent_ps));
+    assert(!dgrams_unspent(h, cfg, ls[j]));
+}
+
+/// A datagram that is no close, when 2^31 - 1 packets of a space in use went since the largest one an ACK frame received names.
+pub proof fn lemma_sizeless_acked_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: PacketKind)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Sent { ps, .. } && !only_closes(ps),
+        !space_done(h, cfg, ls[j], ls[j].acts.take(i), k),
+        top_named(frames_in(h, ls[j].acts.take(i)), k) is Some,
+        sent_since_ack(h, ls[j].acts.take(i), k) == pow2(31) - 1,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_sizeless_rejects(h, cfg, ls, j, i, k);
+}
+
+/// Any datagram, a close too, when 2^32 packets of a space in use went and no ACK frame for it came.
+pub proof fn lemma_sizeless_unacked_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, k: PacketKind)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] is Sent,
+        !space_done(h, cfg, ls[j], ls[j].acts.take(i), k),
+        top_named(frames_in(h, ls[j].acts.take(i)), k) is None,
+        count_of(pkts(h, ls[j].acts.take(i)), k) == pow2(32),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    lemma_sizeless_rejects(h, cfg, ls, j, i, k);
 }
 
 /// `count_of` is the length of the list it counts.

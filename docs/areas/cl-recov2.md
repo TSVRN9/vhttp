@@ -7,7 +7,7 @@ Goes on from [cl-recov](cl-recov.md). Rows B6, B7, B8, D4 and D5 of [the master 
 | B6 the address a Handshake packet validates | settled by reading, below |
 | B6 over the lives | done: `amp_kept` in `accounts_proved` (`master/limits.rs`, `attributed.rs`, `critic/amp.rs`; docs/rca/2026-12-24-amp-count-refused.md), of the lives with recovery's acts too (`blind.rs`) |
 | B7, B8: `Acked`, `Counted`, `Lost`, `Persist` | open: pieces 1 to 3 of 4 done, below |
-| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Open: the arm on four-byte numbers (below; row cl-spent-ack) |
+| D4 | `room_kept`: no key seals past its limit, no 1-RTT packet goes when no number is left. Of a 1-RTT key it counts the datagrams that are as long as their packets (`wired`), which every one is (`wired_ok`). `dgrams_unspent` (cl-r9): nothing at all goes once such a key still in use or the 1-RTT numbers are spent. Nor once four bytes tell no number more (`size_left`), but for a close after an ACK that came too late to be read (below; row cl-spent-ack) |
 | D5 | done (cl-r9): `acts_reset` in `accounts_proved`, below; corners in row cl-reset-corners |
 
 ## B6: the address question
@@ -52,7 +52,7 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
      quictls's `acked.rs` keeps it between a connection's history and its log over every call; `acked_run.rs` reads the log's frames off the acts (`told_by`) and carries it over the weaving.
    - **Open**: that this frame is one of the last packet opened (`fated` asks that; `acked_by` has it of the latest frame, the weaving must keep it); `overtaken` of a lost one; `flight_bytes`, `cc`, `rtt`, `pto_at`; that nothing decided is left undone (`settled`).
 
-## D4: done but for one arm (cl-r9)
+## D4: done but for one case (cl-r9, cl-spent-ack)
 
 `sent_allowed` asks `!spent`: once an Initial or Handshake key not discarded sealed all it may, or the 1-RTT numbers are gone, or four bytes no longer tell a number, no datagram goes, of any kind.
 
@@ -62,7 +62,10 @@ The acts `Acked`, `Lost`, `Counted`, `Persist` are to be read off the steps of t
    complete one is so because TLS answered `Complete`. No new invariant for the second.
 3. **shell** (`spent.rs`, `dgrams_unspent` in `accounts_proved`). It is carried over the run with the bytes (`sealed::went_ok`), so no induction of its own. `space_done` is `discarded`, or TLS said `Complete`: `discarded` reads TLS's
    phase now, which a message after the handshake turns from complete to failed, though the Handshake keys stay discarded.
-4. **Left**: the arm on four-byte numbers (`past_four_bytes`: 2^31 - 1 packets past the largest acknowledged, or 2^32 with none acknowledged), row cl-spent-ack: quic's `largest_acked` read off the acts.
+4. **Four-byte numbers** (`past_four_bytes`: 2^31 - 1 packets past the largest acknowledged, or 2^32 with none acknowledged; `spent::size_left`). quic's `largest_acked` read off the acts, with no induction over the calls: `conn_inv` had
+   that each number recovery took is one an ACK frame processed names (`named_told`, of any phase), and that an open connection's recovery took every 1-RTT one (`acks_named`, now of every space). `nums_told` says both by the log's packets
+   (`largest_got`).
+5. **Left**: `late_ack`, a close sent after ACK frames that came too late to be processed, row cl-spent-ack: the statement reads them and the connection need not. For a ruling.
 
 ## D5: done (cl-r9)
 

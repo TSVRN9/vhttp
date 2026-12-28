@@ -264,6 +264,8 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
     crate::spent::lemma_chain_sent(old, c, now, new, chain, paths, l.acts, m);
     quictls::api_spec::qs_step::lemma_step_sealed(chain[m], now, chain[m + 1], paths[m], ev_data(h[n + m]));
     crate::spent::lemma_unspent(h, cfg, l, a, chain[m]);
+    crate::spent::lemma_shut_closes(chain[m], now, chain[m + 1], paths[m], ev_data(h[n + m]));
+    crate::spent::lemma_size_left(h, cfg, l, a, chain[m], xs[m]->Sent_ps);
 }
 
 // =====================================================================================================================
@@ -278,7 +280,7 @@ pub open spec fn lives_sealed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> boo
 
 /// What each datagram of a life has: its bytes, and that no space in use was spent (`spent`).
 pub open spec fn went_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    sealed_ok(h, cfg, l, a, at, ps, gens) && crate::spent::unspent(h, cfg, l, a)
+    sealed_ok(h, cfg, l, a, at, ps, gens) && crate::spent::unspent(h, cfg, l, a) && crate::spent::size_left(h, cfg, l, a, ps)
 }
 
 pub open spec fn dgrams_went(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
@@ -312,7 +314,7 @@ proof fn lemma_sealed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
         went_ok(h, cfg, m, a, at, ps, gens),
 {
     lemma_bytes_life(h, cfg, l, m, a, at, ps, gens);
-    lemma_unspent_life(h, cfg, l, m, a);
+    lemma_unspent_life(h, cfg, l, m, a, ps);
 }
 
 #[verifier::spinoff_prover]
@@ -330,16 +332,19 @@ proof fn lemma_bytes_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     lemma_led_life(h, cfg, l, m, a, ps, gens);
 }
 
-proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>)
+proof fn lemma_unspent_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>)
     requires
         crate::spent::unspent(h, cfg, l, a),
+        crate::spent::size_left(h, cfg, l, a, ps),
         m.tp == l.tp && m.odcid == l.odcid,
     ensures
         crate::spent::unspent(h, cfg, m, a),
+        crate::spent::size_left(h, cfg, m, a, ps),
 {
     hide(keys_of);
     lemma_keys_life(h, cfg, l, m, a);
     lemma_tls_life(h, cfg, l, m, a);
+    reveal(crate::spent::size_left);
 }
 
 proof fn lemma_led_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>)

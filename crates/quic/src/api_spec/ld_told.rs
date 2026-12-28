@@ -219,7 +219,7 @@ pub proof fn lemma_told_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize
 }
 
 /// The largest number acknowledged in space `k` after `n` steps is one of them's, and below the next number.
-proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
+pub proof fn lemma_la_named(r: LdRun, k: PacketKind, n: int) -> (i: int)
     requires
         ld_ok(r),
         0 <= n <= r.steps.len(),

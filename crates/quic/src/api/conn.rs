@@ -181,7 +181,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // ... and every byte of the handshake's CRYPTO data that counts as acknowledged was in a packet acknowledged (api_spec/conn_crypt.rs).
     &&& crate::api_spec::conn_crypt::conn_crypt(v)
     &&& crate::api_spec::conn_crypt::ctx_sound(v)
-    // RFC 9001 §6.1: and while it is open every ACK frame of a 1-RTT packet processed is among them (api_spec/ld_acked.rs).
+    // RFC 9001 §6.1: and while it is open every ACK frame of a packet processed is among them (api_spec/ld_acked.rs).
     &&& crate::api_spec::ld_acked::acks_named(v)
     // RFC 9000 §12.3: over every datagram ever sent, each space's packet numbers from 0 on, without a gap.
     &&& crate::api_spec::numbered::numbered(v)
