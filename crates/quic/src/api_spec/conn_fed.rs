@@ -431,6 +431,7 @@ proof fn lemma_mark_noted(t: Seq<AmpEv>, u: Seq<AmpEv>, now: u64, pto_us: u64)
 pub proof fn lemma_small_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>)
     requires
+        a.rs is Some,
         a.paths.paths.wf(),
         b.paths.paths.wf(),
         conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
