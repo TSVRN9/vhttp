@@ -115,8 +115,12 @@ pub open spec fn timed_by(a: SpecQuicServer, b: SpecQuicServer, e: LdEnv) -> boo
     &&& e.mad == ack_tp_in(b.log).mad
     &&& b.h3s.conn.ld.now_state().v.rtt.contains_key(e.active)
     &&& quic::conn::let_out(a.h3s.conn, e)
-    // RFC 9002 §7.7: a timer that did anything gave a new burst.
-    &&& b.h3s.conn.ld == a.h3s.conn.ld || b.h3s.conn.ld.now_state().v.burst_sent == 0
+    // RFC 9002 §7.7: a new burst iff a packet was declared lost or a PTO expired.
+    &&& b.h3s.conn.ld.now_state().v.burst_sent == if quic::api_spec::ld_late::gave_burst(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) {
+        0
+    } else {
+        a.h3s.conn.ld.now_state().v.burst_sent
+    }
 }
 
 /// From `a` to `b`, still open, a PTO expired only by the timer.

@@ -1210,7 +1210,7 @@ fn lost_w(
     delay: u64,
     Ghost(clock): Ghost<u64>,
     Tracked(bud): Tracked<&mut Budget>,
-)
+) -> (r: bool)
     requires
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
@@ -1218,6 +1218,8 @@ fn lost_w(
         old(st).largest_acked_spec() is Some,
         old(bud).n() >= c_st_lost() + x_rec(0),
     ensures
+        // Whether any was lost.
+        r == (final(st).ents().len() < old(st).ents().len()),
         final(rec).wf_r(),
         space_ok(final(rec).v(), *final(st), k, clock),
         backlog_by(final(rec).v(), clock),
@@ -1264,7 +1266,8 @@ fn lost_w(
         assert(Seq::<SpecRecord>::empty() + recs_view(ec) =~= recs_view(ec));
         st.lemma_wf();
     }
-    if lost.is_some() {
+    let any = lost.is_some();
+    if any {
         proof {
             lemma_seq_node(lost);
             lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
@@ -1285,6 +1288,7 @@ fn lost_w(
             assert(ec =~= e0);
         }
     }
+    any
 }
 
 /// QC6CUT6-R2: space `k`'s oldest record in flight evicted to the backlog as a lost batch of one (a full table frees
@@ -1896,6 +1900,19 @@ impl RecSpaces {
         reveal(RecSpaces::ld_did);
         lemma_facts_then(o.ld(), act, self.ld_state());
         assert(sents(o.ld().steps) + Seq::<(PacketKind, SpecRecord)>::empty() =~= sents(o.ld().steps));
+    }
+
+    /// Whether the steps since `a` gave a new burst allowance, `act` taken.
+    pub proof fn lemma_did_gave(&self, o: RecSpaces, act: LdAct, a: LdRun)
+        requires
+            self.ld_did(o, act),
+            o.ld().grew(a),
+        ensures
+            crate::api_spec::ld_late::gave_burst(self.ld(), a.steps.len() as int) == (crate::api_spec::ld_late::gave_burst(o.ld(), a.steps.len() as int)
+                || crate::api_spec::ld_late::gives_burst(act)),
+    {
+        reveal(RecSpaces::ld_did);
+        crate::api_spec::ld_late::lemma_gave_then(a, o.ld(), act, self.ld_state());
     }
 
     /// A step taken goes on from the run before it, as a poll's or as a call's that sends nothing.
@@ -2533,7 +2550,7 @@ impl RecSpaces {
     //# conditions:
     /// D6: the loss pass of space `k` at `now` with time threshold `delay` (its largest acknowledged known): the lost
     /// prefix moves to the backlog as one batch in O(log n), declared lost when `pump_b` reaches it (D18).
-    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Ghost(q): Ghost<PathId>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             old(self).store(k).largest_acked_spec() is Some,
@@ -2542,6 +2559,8 @@ impl RecSpaces {
             delay == loss_delay_spec(old(self).view().rtt[q]),
             old(bud).n() >= c_st_lost() + x_rec(0),
         ensures
+            // Whether any was declared lost.
+            r == (final(self).store(k).ents().len() < old(self).store(k).ents().len()),
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             epochs_kept(old(self).view(), final(self).view()),
@@ -2571,11 +2590,11 @@ impl RecSpaces {
         proof {
             self.lemma_wf();
         }
-        match k {
+        let any = match k {
             PacketKind::Initial => lost_w(&mut self.rec, &mut self.st_i, k, now, delay, Ghost(c), Tracked(bud)),
             PacketKind::Handshake => lost_w(&mut self.rec, &mut self.st_h, k, now, delay, Ghost(c), Tracked(bud)),
             PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, Ghost(c), Tracked(bud)),
-        }
+        };
         let ghost n = choose|n: int|
                 {
                     &&& #[trigger] lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, delay, n)
@@ -2605,6 +2624,7 @@ impl RecSpaces {
             self.lemma_ld_frame(p);
             self.lemma_did_pass(o, k, now, q, n);
         }
+        any
     }
 
     /// QC6CUT6-R2: space `k`'s oldest record evicted to the backlog as a lost batch of one (`evict_w`), in O(log n):
@@ -3110,7 +3130,7 @@ impl RecSpaces {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// OD3: a new burst allowance (an authenticated packet processed, or a due timer fired). O(1).
+    /// OD3: a new burst allowance (an authenticated packet processed, a loss declared by the timer, or a PTO expired). O(1).
     pub fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

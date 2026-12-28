@@ -233,6 +233,15 @@ proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
 }
 
 /// A probe.
+pub proof fn lemma_echo_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>)
+    requires
+        !spent(h, cfg, l, a),
+        may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+    ensures
+        able(h, cfg, l, a, Duty::Echo(n, x)),
+{
+}
+
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),

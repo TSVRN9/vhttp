@@ -512,7 +512,7 @@ pub open spec fn writes_kept(o: Option<Streams>, c: Option<Streams>) -> bool {
 //# any terminal state -- that is, after sending a RESET_STREAM frame.
 /// Master clause A, sent bytes: a STREAM frame `f` carries what the application wrote on its stream (`stream_from`), which
 /// is not reset; a RESET_STREAM frame carries the code its stream was reset with, a STOP_SENDING the code it was stopped
-/// with. We send no STREAM_DATA_BLOCKED.
+/// with. We send no STREAM_DATA_BLOCKED, and write PADDING as `SpecOutPacket::padding`, not as a frame.
 pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, fin } => match s {
@@ -523,7 +523,7 @@ pub open spec fn frame_written(s: Option<Streams>, f: SpecFrame) -> bool {
             Some(s0) => s0.reset_code(stream_id) == Some(error_code),
             None => false,
         },
-        SpecFrame::StreamDataBlocked { .. } => false,
+        SpecFrame::StreamDataBlocked { .. } | SpecFrame::Padding => false,
         SpecFrame::StopSending { stream_id, error_code } => match s {
             Some(s0) => s0.rx_spec(stream_id).stop == Some(error_code),
             None => false,
@@ -537,10 +537,10 @@ pub open spec fn frames_written(s: Option<Streams>, sf: Seq<SpecFrame>) -> bool 
     forall|i: int| 0 <= i < sf.len() ==> frame_written(s, #[trigger] sf[i])
 }
 
-/// `sf` holds none of the frames a sending part sends.
+/// `sf` holds none of the frames a sending part sends, and no PADDING.
 pub open spec fn no_stream(sf: Seq<SpecFrame>) -> bool {
     forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is Stream || sf[i] is ResetStream || sf[i] is StreamDataBlocked || sf[i]
-        is StopSending)
+        is StopSending || sf[i] is Padding)
 }
 
 /// `s` counts the bytes `f` sent (`Streams::ends_spec`), so that the client's credit covers them

@@ -64,7 +64,9 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
     let g = frames_in(h, a);
     let (_, ev, _) = tls(h, cfg, l, a);
     match f {
-        SpecFrame::Padding | SpecFrame::Ping => true,
+        SpecFrame::Ping => true,
+        // `pkt_of` counts the PADDING that `SpecOutPacket::padding` says; one listed as a frame would be in flight and not counted (`pads_counted`)
+        SpecFrame::Padding => false,
         // C: the messages TLS wrote for this level, at their offsets
         SpecFrame::Crypto { offset, data } => is_piece(data, tls_messages(ev, level_of(k)), offset),
         // A, within the client's limits
@@ -233,6 +235,20 @@ pub open spec fn dgram_caused(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -
 /// B10 of the ACK and RETIRE_CONNECTION_ID frames of a life, but for a 1-RTT ACK's delay.
 pub open spec fn causes_kept(h: Seq<Ev>, l: Life) -> bool {
     forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> dgram_caused(h, l.acts.take(n), ps))
+}
+
+/// No packet of `ps` has PADDING among its frames.
+pub open spec fn no_pad_frame(ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> !((#[trigger] ps[j].frames[i]) is Padding)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-2
+//# Packets are considered in flight when they are ack-eliciting or
+//# contain a PADDING frame
+/// All PADDING that a life sent is `SpecOutPacket::padding`, which `pkt_of` reads: so every packet in flight counts against the congestion window and the
+/// burst limit (RFC 9002 §7, §7.7). `frame_ok` asks it of each frame.
+pub open spec fn pads_counted(l: Life) -> bool {
+    forall|n: int| 0 <= n < l.acts.len() ==> ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> no_pad_frame(ps))
 }
 
 /// Frame `x` carries byte `o` of stream `id`, or its end, at `o`.
