@@ -2056,6 +2056,8 @@ spec fn accept_run(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: P
     &&& conn_step_on_datagram(r.0, c, path, d.len() as usize, r.2, r.3, now, rand)
     &&& walk_ok(d, rx_keys(k, false), None, seq![None::<u64>, None, None], r.2, r.3)
     &&& opened_by(d, rx_keys(k, false), None, seq![None::<u64>, None, None], None, r.2)
+    &&& r.2 == quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None::<u64>, None, None]).packets
+    &&& r.3 == quic::protect::rfc_open_datagram(d, rx_keys(k, false), seq![None::<u64>, None, None]).error
     // the packet accepted for is the first given
     &&& r.2.len() > 0 && r.1 == r.2[0] || r.2.len() == 0 && (r.3 matches Some((_, h)) && r.1 == h)
     &&& crate::cids::initial_od(d) == Some(r.1.dcid)
@@ -2104,6 +2106,7 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         first_entry(b, od),
         rest_logged(None, None, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
         streams_took_log(n.h3s.conn, b),
+        born_walked(n.h3s.conn, b, d),
         n.h3s.conn.v_client_scid_spec() == scid_of(b),
         taken_same(n.h3s.conn, b),
         c0.ld.steps.len() == 0,
@@ -2196,6 +2199,54 @@ proof fn lemma_accept_streams(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u
     reveal(streams_took_log);
 }
 
+/// The walk's places of the first datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_born_each(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (offs: Seq<nat>)
+    requires
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        ks == born_keys(d),
+        ps == quic::protect::rfc_open_datagram(d, ks, seq![None::<u64>, None, None]).packets,
+        e == quic::protect::rfc_open_datagram(d, ks, seq![None::<u64>, None, None]).error,
+    ensures
+        ps == born_rx(d).packets && e == born_rx(d).error,
+        offs == born_offs(d),
+        opens_each(d, ks, None, seq![None::<u64>, None, None], ps, offs),
+{
+    hide(opened_at);
+    hide(quic::protect::rfc_open_datagram);
+    lemma_born_walk(d);
+    reveal(born_rx);
+    assert(born_largest() =~= seq![None::<u64>, None, None]);
+    reveal(walk_placed);
+    reveal(placed);
+    reveal(opens_each);
+    born_offs(d)
+}
+
+/// What the accepting call logged, at those places.
+#[verifier::spinoff_prover]
+proof fn lemma_run_placed(c0: SpecConn, f: SpecPlain, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, a: Seq<TlsCall>,
+    b: Seq<TlsCall>)
+    requires
+        conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0)),
+        conn_step_on_datagram(c0, c, path, d.len() as usize, born_rx(d).packets, born_rx(d).error, now, rand),
+        born_rx(d).packets.len() > 0 && f == born_rx(d).packets[0] || born_rx(d).packets.len() == 0 && (born_rx(d).error matches Some((_, h)) && f == h),
+        crate::cids::initial_od(d) == Some(f.dcid),
+        placed_told(c0, c, path, d.len() as usize, now, born_rx(d).packets, born_rx(d).error, born_offs(d), a, b),
+        got_places(a) == Seq::<nat>::empty(),
+    ensures
+        born_walked(c, b, d),
+{
+    reveal(placed_told);
+    let took = choose|took: Seq<bool>| #[trigger] quic::rfc_conn::conn_took_logged(c0, c, path, d.len() as usize, now, born_rx(d).packets, born_rx(d).error, took)
+        && got_places(b) == got_places(a) + marked_off(born_offs(d), took);
+    assert(got_places(b) =~= marked_off(born_offs(d), took));
+    assert(born_took(c0, c, b, d, f, path, now, rand, tp, took)) by {
+        reveal(born_took);
+    }
+    reveal(born_walked);
+}
+
 /// `lemma_rx_log` of `accept_run`, from the glue `v` around the connection just accepted.
 #[verifier::spinoff_prover]
 proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -2208,9 +2259,12 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         rx_ready(v),
         largest3(r.0) == seq![None::<u64>, None, None],
         v.log.len() == 1,
+        got_places(v.log) == Seq::<nat>::empty(),
+        rx_keys(v.keys, false) == born_keys(d),
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         tp_logged(r.0, v.log),
     ensures
+        born_walked(c, b, d),
         conn_ran(r.0.ld, c, v.log, b),
         r.0.v_phase_spec() is Open,
         conn_cut(r.0, c, v.log, b),
@@ -2231,8 +2285,9 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
     }
     quic::api_spec::opened::lemma_walk_wf(d, rx_keys(v.keys, false), None, seq![None::<u64>, None, None], r.2, r.3);
     quic::api_spec::pipe_step::lemma_first_passes(r.1, d.len() as usize, path, now, rand, tp, r.0);
-    let offs = lemma_some_offs(d, rx_keys(v.keys, false), None, seq![None::<u64>, None, None], None, r.2);
+    let offs = lemma_born_each(d, rx_keys(v.keys, false), r.2, r.3);
     let b = lemma_rx_log(v, rx_keys(v.keys, false), d, offs, r.2, r.3, c, path, d.len() as usize, now, rand, None);
+    lemma_run_placed(r.0, r.1, c, d, path, now, rand, tp, v.log, b);
     reveal(first_entry);
     reveal(enters_first);
     assert(walk_rests(None, None, dgram_gen(v, d), r.2, r.3)) by {
@@ -2269,6 +2324,12 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     }
     lemma_run_ready(n, od, d, path, now, rand, tp, r);
     lemma_acts_born(n.tls.cfg, n.tls.tp, od);
+    assert(rx_keys(born(n, r.0, od).keys, false) =~= born_keys(d)) by {
+        reveal(born_keys);
+    }
+    assert(got_places(born(n, r.0, od).log) =~= Seq::<nat>::empty()) by {
+        reveal_with_fuel(got_places, 2);
+    }
     let b = lemma_run_log(born(n, r.0, od), c, d, path, now, rand, tp, r);
     lemma_accept_streams(n.keys, c, d, path, now, rand, tp, r, od, b);
     lemma_born_logged(n, r.0, od, d, b);
