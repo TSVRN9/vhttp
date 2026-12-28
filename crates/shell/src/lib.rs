@@ -144,6 +144,8 @@ pub mod home_end;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]
+pub mod ran_out;
+#[cfg(verus_keep_ghost)]
 pub mod home_fits;
 #[cfg(verus_keep_ghost)]
 pub mod fits_run;

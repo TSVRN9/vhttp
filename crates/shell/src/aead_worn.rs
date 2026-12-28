@@ -196,7 +196,7 @@ proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bo
 }
 
 /// The key phase that quictls closes for is the last one the acts sent in.
-proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+pub proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
     requires
         crate::gens::gens_told(h, a, p),
         p.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen),
@@ -813,7 +813,7 @@ pub proof fn lemma_worn_begun(old: SpecServer, u: Unit, new: SpecServer, c: Conn
 
 /// The states of a transmit unit.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, o: Map<int, int>, j: int, a: Seq<Act>, m: int)
+pub proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, o: Map<int, int>, j: int, a: Seq<Act>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         chain_of(old, c, now, new) == (chain, paths),

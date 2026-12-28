@@ -14,6 +14,10 @@ use crate::home_ack::*;
 use crate::home_cc::*;
 use crate::home_end::*;
 use crate::home_fits::*;
+use crate::ran_out::{cut_at, data_cut, sent_data};
+use crate::gens::chain_acts;
+use crate::strip::same_life;
+use crate::gone_told::run_told;
 use crate::rooms::rooms_between;
 use crate::recovered::chain_of;
 use crate::strip::strip;
@@ -1002,6 +1006,7 @@ proof fn lemma_fits_last(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }),
         0 <= led_of(run, units, i).0.who[c] < ls.len(),
         ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
+        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -1101,6 +1106,14 @@ proof fn lemma_fits_before(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
     }
     lemma_put_all_sent(b, xs.take(v));
     lemma_last_send(h, cfg, run, units, l, i, c, v);
+    if takes_reserve(xs[v]->Sent_ps) {
+        assert(cut_at(run, units, i, c)) by {
+            reveal(sent_data);
+        }
+        assert(ran_out(h, l)) by {
+            reveal(data_cut);
+        }
+    }
     lemma_fits_act(h, cfg, l, y.r, o, b, zs, y.addrs, x, v, b + xs.take(v));
 }
 
@@ -1121,7 +1134,8 @@ proof fn lemma_last_send(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
             let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            xs[v] is Sent && no_later_send(h, l, xs[v]->Sent_at as int)
+            &&& xs[v] is Sent && no_later_send(h, l, xs[v]->Sent_at as int)
+            &&& xs == chain_acts(run[i], c, units[i]->Transmit_now, run[i + 1])
         }),
 {
     hide(server_ok_run);
@@ -1300,6 +1314,7 @@ proof fn lemma_fits_shut(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
         0 <= led_of(run, units, i).0.who[c] < ls.len(),
         ls[led_of(run, units, i).0.who[c]].acts == whole_of(run, units, units.len() as int)[led_of(run, units, i).0.who[c]],
+        data_cut(h, run, units, ls[led_of(run, units, i).0.who[c]], led_of(run, units, i).0.who[c]),
     ensures
         all_fits(h, cfg, ls[led_of(run, units, i).0.who[c]], x, whole_of(run, units, i + 1)[led_of(run, units, i).0.who[c]]),
 {
@@ -1333,6 +1348,7 @@ proof fn lemma_fits_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         stayed(h, led_of(run, units, k).0, j, x),
         0 <= j < ls.len(),
         ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        data_cut(h, run, units, ls[j], j),
     ensures
         all_fits(h, cfg, ls[j], x, whole_of(run, units, k)[j]),
     decreases k,
@@ -1400,6 +1416,7 @@ proof fn lemma_led_none(run: Seq<SpecServer>, units: Seq<Unit>)
 pub proof fn lemma_fits_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
         lives_told(h, cfg, ls),
         same_lives(ls, whole(run, units, ls)),
@@ -1417,6 +1434,16 @@ pub proof fn lemma_fits_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
     assert(tps_as(led_of(run, units, n).0, ms));
     assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(run_told(h, cfg, run, units, ls)) by {
+        reveal(run_told);
+    }
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(life_timed(h, ls[j]) && life_timed(h, ms[j])) by {
+        reveal(accounts_woven);
+    }
+    crate::ran_out::lemma_data_cut(h, cfg, run, units, ls, ms[j], j);
     lemma_fits_upto(h, cfg, ms, run, units, n, j, x);
 }
 

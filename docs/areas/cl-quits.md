@@ -29,8 +29,13 @@ Step 1: `act_ok::window_left` now assumes the window only of a datagram that tak
 sends anything but CONNECTION_CLOSE (`home_fits::no_later_send`). A transmit's polls make room among the records only between
 datagrams (`rooms::lemma_unit_rooms`). Narrower; no premise or excuse added; no server fault found.
 
-Left: the transmit that ends its connection. `woven::whole_one` adds its acts without recovery's steps, so a packet given up in it
-still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
+Step 2: and only of a life that `home_fits::ran_out`: as many 1-RTT or other packets sealed as `ku_close_at`, or more received than
+`integ_limit`. A poll of an open connection that gives a datagram leaves it open (RFC 9000 §10), so a transmit that sent such a datagram
+and left the connection not open closed it for a limit (RFC 9001 §6.6), in a later poll of the same transmit (`ran_out::lemma_data_cut`).
+Narrower; no premise or excuse added.
+
+Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
+in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
 
 Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4. Highest:
 `recovered::lemma_recs_life` 90.2% of the rlimit (seed 4).
