@@ -41,3 +41,16 @@ Ways out, none built:
 1. Carry the whole life's full table with every such reason, as `shut_silent::over_moves` does for one chain. Many modules, two lives in each spec.
 2. An act the account writes into both kinds of life where the glue closed for a full table: the ground reads the act, so it carries over as the
    others do, and a proved clause (not `acts_allowed`, which is a premise) says the table was full there. Changes the statement's `Act`: needs a ruling.
+
+### Second gap (2026-12-29): a transmit cut by the table close has no window bound
+
+The integrator ruled the first gap: read the full table off the run, as a disjunct beside `close_known`. Not built. Reading the proofs for it showed
+a second one that the ruling does not reach.
+
+`qs_poll_close` can close at a later poll of the same transmit that sent a datagram which `takes_reserve` (that datagram took the last record, a
+PATH_RESPONSE still queued). `woven::whole_one` records no act of loss recovery for a unit that ends not open, so for such a datagram
+`fits_run` asks `ran_out::data_cut`, and `home_fits::fits_in` excuses it only if the life `ran_out` (packet numbers, AEAD). A full table is neither.
+`ran_out::lemma_cut_call` therefore does not prove; widening the excuse is not open. Ways, none tried:
+- `whole_one` records the recovery acts of the polls before a table close (proof only; `rooms`, `fits_run` and the weave lemmas assume the unit's
+  last state is open);
+- the glue does not close for the table in the call that sent such a datagram, and something else makes sure it still closes before the server sleeps.
