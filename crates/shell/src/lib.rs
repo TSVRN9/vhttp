@@ -273,6 +273,8 @@ pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
+pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
 pub mod quits_told;

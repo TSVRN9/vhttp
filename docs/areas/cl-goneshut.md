@@ -18,3 +18,8 @@ gives `lasted_at`. No statement of the master theorem changed and the server did
   unit closed. Still excused.
 - A close with any other code after a packet that did not end the connection (HTTP/3 or TLS found the error in what that packet brought, in the same
   unit): `lasted_at` needs the probe timeout the unit left after it heard the packet. Still excused.
+
+## Checked (item 1)
+
+At 660335fd8: the four shell modules, `shell/act_ok`, `h3/api_spec::{h3_codes,h3_refused,h3_unsaid}`, `quic/h3s_why`, `cargo test --workspace`, the cheap gates.
+`carryovers.sh` is red on docs/roadmap.md's `cl-asleep2` row, as it is at the base 739ca1465. Not run: seeds, ct-check, a whole crate.
