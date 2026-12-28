@@ -577,7 +577,7 @@ pub proof fn lemma_born_ran(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServe
 
 /// ... whose life begins with it, woven from its connection's whole history.
 #[verifier::spinoff_prover]
-proof fn lemma_born_woven(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_born_woven(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         seen_at(h, cfg, old, w, fs),

@@ -546,6 +546,9 @@ proof fn lemma_shut_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
         lemma_unfold_v_out_log(a);
         lemma_unfold_v_out_log(b);
         lemma_shut_same(a, b, t);
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
+        lemma_shut_same(a, b, t);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
         reveal(conn_shut);
@@ -593,6 +596,8 @@ pub proof fn lemma_still_ends(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     crate::closing::lemma_close_kept(old, new);
     if qs_end_step(old, new, t) {
     } else if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
@@ -626,6 +631,8 @@ pub proof fn lemma_still_open(old: SpecQuicServer, new: SpecQuicServer)
     lemma_unfold_v_phase_spec(a);
     lemma_unfold_v_phase_spec(b);
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) {
+    } else if crate::api::qs_count_step(old, new) {
+        crate::cids::lemma_issues_count(old, new);
     } else if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
@@ -655,6 +662,7 @@ pub open spec fn call_at(old: SpecQuicServer, new: SpecQuicServer, t: u64) -> bo
 pub open spec fn still_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out)
     ||| qs_retire_step(old, new)
+    ||| crate::api::qs_count_step(old, new)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev)
     ||| exists|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x)

@@ -841,8 +841,12 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         crate::api_spec::ids_held::lemma_allowed_new(zc.cids.local_cids, zc.hs.peer_tp);
         lemma_sat_held(z);
         lemma_sat_held(zc);
+        z.crypto.ctx_i.lemma_wf();
+        z.crypto.ctx_h.lemma_wf();
         crate::api_spec::conn_flown::lemma_flown_none(z);
         crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
+        zc.crypto.ctx_i.lemma_wf();
+        zc.crypto.ctx_h.lemma_wf();
         crate::api_spec::conn_flown::lemma_flown_none(zc);
         crate::api_spec::conn_crypt::lemma_crypt_none(zc.crypto.ctx_i, zc.crypto.ctx_h, zc.ld);
         crate::conn::lemma_cids_inv_polled(zc);
@@ -1522,6 +1526,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     if let Some(s) = z.streams.streams {
         s.lemma_grounded();
     }
+    z.crypto.ctx_i.lemma_wf();
+    z.crypto.ctx_h.lemma_wf();
     crate::api_spec::conn_flown::lemma_flown_none(z);
     crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
     reveal(crate::rfc_resets::used_sent);

@@ -170,6 +170,14 @@ pub proof fn lemma_live_retire(old: SpecQuicServer, new: SpecQuicServer)
 {
 }
 
+pub proof fn lemma_live_count(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        crate::api::qs_count_step(old, new),
+    ensures
+        live_kept(old, new),
+{
+}
+
 pub proof fn lemma_live_poll(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>)
     requires
         qs_poll_cids_step(old, new, out),

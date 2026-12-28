@@ -282,6 +282,15 @@ pub proof fn lemma_fed_trans(a: SpecConn, b: SpecConn, c: SpecConn, path: Option
     }
 }
 
+pub proof fn lemma_fed_counted(a: SpecConn, b: SpecConn)
+    requires
+        conn_step_counted(a, b),
+    ensures
+        conn_fed(a, b, None, 0),
+{
+    lemma_fed_kept(a, b, None, 0);
+}
+
 pub proof fn lemma_fed_backlog(a: SpecConn, b: SpecConn)
     requires
         conn_step_backlog_step(a, b),

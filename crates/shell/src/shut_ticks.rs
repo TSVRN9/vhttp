@@ -305,6 +305,7 @@ proof fn lemma_unit_unrec(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
+/// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
 #[verifier::spinoff_prover]
 proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
     requires

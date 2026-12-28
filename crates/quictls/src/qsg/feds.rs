@@ -494,7 +494,7 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
             new,
             ev,
             rb,
-        ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now),
+        ) || qs_goaway_step(old, new, ev) || qs_end_step(old, new, now) || crate::api::qs_count_step(old, new),
     ensures
         feds_on(old, new, None, 0),
 {
@@ -509,6 +509,9 @@ pub proof fn lemma_feds_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
             crate::closing::lemma_close_kept(old, new);
         }
         lemma_fed_kept(old.h3s.conn, new.h3s.conn, None, 0);
+    }
+    if crate::api::qs_count_step(old, new) {
+        quic::api_spec::conn_fed::lemma_fed_counted(old.h3s.conn, new.h3s.conn);
     }
 }
 

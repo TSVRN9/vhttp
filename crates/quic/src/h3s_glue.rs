@@ -550,6 +550,49 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
+    /// Whether loss recovery has a record still to process (`ConnApi::has_records`).
+    pub fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= x_conn(0),
+            r == crate::conn::v_has_records(self.view().conn),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.has_records(Tracked(b))
+    }
+
+    /// One record of loss recovery's queue processed (`ConnApi::count_record`): the connection's step, and nothing of h3's.
+    pub fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_bstep(),
+        ensures
+            sized() && C::capped() ==> final(b).asked() + m_c_weight() * crate::conn::v_rec_measure(final(self).view().conn) <= old(b).asked()
+                + m_c_weight() * crate::conn::v_rec_measure(old(self).view().conn),
+            final(self).wf(),
+            old(self).live() ==> final(self).live(),
+            conn_step_counted(old(self).view().conn, final(self).view().conn),
+            crate::conn::v_rec_measure(old(self).view().conn) <= 2 * crate::api::recovery::MAX_RECORDS,
+            crate::conn::v_has_records(old(self).view().conn) ==> crate::conn::v_rec_measure(final(self).view().conn)
+                < crate::conn::v_rec_measure(old(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_bstep(),
+    {
+        let ghost c0 = self.conn.view();
+        self.conn.count_record(Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+        }
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+    }
+
     pub fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
