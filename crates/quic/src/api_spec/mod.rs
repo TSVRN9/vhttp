@@ -92,6 +92,8 @@ pub mod ld_due;
 #[cfg(verus_keep_ghost)]
 pub mod ld_fits;
 #[cfg(verus_keep_ghost)]
+pub mod ld_fits_on;
+#[cfg(verus_keep_ghost)]
 pub mod ld_out;
 #[cfg(verus_keep_ghost)]
 pub mod ld_owed;
