@@ -39,7 +39,7 @@ bound on the backlog steps that takes (`rec_measure` falls with each). It is no 
   for the Handshake context, what `streams::told` has of a stream: each of the 4 places holds a piece that was sent as a frame (`cuts_said`), and a
   byte whose acknowledgement recovery reported is `ackd` (`tx_known`). `conn_crypt` has only the other direction (`low_heard`).
 - Crypto and Probe before the client's first Handshake packet, and an Initial ACK's wake and the Initial probe timeout: unchanged from
-  docs/areas/cl-shake.md. They need that a path counts at least `bytes_from`, and row owes-uncounted settled first.
+  docs/areas/cl-shake.md. They need that a path counts at least `bytes_from`; row owes-uncounted, which stood before it, is closed.
 
 ## Checked
 quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connection::rewrite_stale` 7,524,521 and

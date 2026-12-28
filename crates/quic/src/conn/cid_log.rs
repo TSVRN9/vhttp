@@ -636,6 +636,27 @@ pub proof fn lemma_cids_ran_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq
     }
 }
 
+/// Draws that are all IDs the connection issued before (`LocalCids::issue` refuses each) issue nothing.
+pub proof fn lemma_cids_ran_own(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_ran(a, b, ks),
+        forall|k: Seq<u8>| #[trigger] ks.contains(k) ==> a.cids.issued_g.contains(k),
+    ensures
+        conn_cids_ran(a, b, Seq::empty()),
+{
+    if conn_issued_by(a, b, ks) {
+        let (g0, g1) = (a.cids.issued_g, b.cids.issued_g);
+        if g0.len() < g1.len() {
+            let j = g0.len() as int;
+            assert(ks.contains(g1[j]));
+            let i = choose|i: int| 0 <= i < g0.len() && g0[i] == g1[j];
+            assert(g1[i] == g0[i]);
+            assert(false);
+        }
+        assert(conn_issued_by(a, b, Seq::empty()));
+    }
+}
+
 /// The consumer's form (the shell's `issues_from`): from a log without `Add`s, every `Add` left is one of `ks`, no two
 /// alike when `ks` has no repeats.
 pub open spec fn log_issues(l0: Seq<CidUpdate>, l1: Seq<CidUpdate>, ks: Seq<Seq<u8>>) -> bool {
