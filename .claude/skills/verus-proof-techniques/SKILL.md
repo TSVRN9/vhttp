@@ -684,3 +684,10 @@ it passed with one lemma for each source and the premises handed between them un
 - **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
   (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
 - **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
+
+## From cl-headroom
+- **A fn near the cap whose end branches on the whole state** (a queue update, a close, a per-packet `match`): give the branch an exec fn of its own with a contract over ghosts of the old state. Over `&mut` one field, not `&mut self`, when it can:
+  `quic::h3s_send::goaway` 75% to 39% with `queue_goaway(&mut PendQ, ..)` at 9%; `protect_kept_kp_c` 66% to 55% (`protect_kept_one_c` 17%); `conn::rx::on_gated_one_b` 96% to 40% (`close_gated_b`) (dev). A helper that closes needs the
+  section's quote above it, and the mutant row that names the close moves to it.
+- **One `=~=` over an accumulator in a loop** can be most of the fn: put it in a lemma over the sequences alone. `quic::protect::open_datagram_w`, `lemma_step_acc`: 100% to 22% (dev).
+- **Before splitting, try the cheap ones**: `spinoff_prover`; take out each `hide` and `reveal` in turn; drop a lemma call (`lemma_sat_released_terms` 80% to 34% with one call less). A `hide` of a spec nothing reaches crashes the whole crate run.

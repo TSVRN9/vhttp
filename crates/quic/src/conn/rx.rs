@@ -2872,6 +2872,11 @@ impl Connection {
         (true, Ghost(e_add))
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_gated_one_b`'s end when the packet failed or ended the connection: the close, then `end_gated_b` (split for the
     /// rlimit).
     #[verifier::spinoff_prover]
