@@ -118,6 +118,9 @@ impl Recovery {
             assert(seq(tree)[0] == seq(tree)[0]);
             assert(rec_matches(seq(tree)[0].1, recs@[0]));
         }
+        proof {
+            crate::sent_store::lemma_cost_h(byteq::avl::c_first(), byteq::avl::ht(tree));
+        }
         let sent0 = match byteq::avl::first_b(&tree, Tracked(b)) {
             Some((_, x)) => x.time,
             None => 0,
