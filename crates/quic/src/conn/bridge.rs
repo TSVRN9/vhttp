@@ -1652,6 +1652,7 @@ pub(super) proof fn lemma_bridge_stuck(cn: Connection)
     ensures
         cn.view_spec().v_phase_spec() == cn.phase_spec(),
         cn.view_spec().rs == Some(cn.rs.view()),
+        cn.view_spec().ld == cn.rs.ld(),
         cn.view_spec().paths.paths == cn.paths,
         forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q),
 {

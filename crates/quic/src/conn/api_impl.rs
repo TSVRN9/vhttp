@@ -196,6 +196,7 @@ impl ConnApi for Connection {
             if r is None && super::conn_table_stuck(self.view_spec()) {
                 let p = choose|p: PathId| #[trigger] super::owed_ch(self.view_spec(), p) > 0;
                 assert(super::owed_ch(o.view_spec(), p) > 0) by { reveal(crate::api_spec::echoes::echoes_out); }
+                Connection::lemma_counted(o);
                 assert(super::conn_table_stuck(o.view_spec()));
             }
             lemma_step_poll_transmit(o, *self, now, r);

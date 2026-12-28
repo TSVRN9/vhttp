@@ -5,6 +5,8 @@
 use super::*;
 use crate::api::recovery::MAX_RECORDS;
 #[cfg(verus_keep_ghost)]
+use crate::recovery::spaces::rec_exact;
+#[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_has_backlog;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::SpecRecovery;
@@ -108,14 +110,34 @@ impl Connection {
     }
 }
 
+/// Recovery's records are those of loss recovery's history, counted exactly (`rec_exact`).
+pub open spec fn table_counted(v: SpecConn) -> bool {
+    v.rs matches Some(r) && rec_exact(r) && r == v.ld.now_state().v
+}
+
 /// Open, every record of a packet in flight, and a PATH_RESPONSE queued on a path.
 pub open spec fn conn_table_stuck(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Open
+    &&& table_counted(v)
     &&& view_full(v)
     &&& exists|p: PathId| #[trigger] owed_ch(v, p) > 0
 }
 
 impl Connection {
+    /// A well-formed connection counts its table.
+    pub(super) proof fn lemma_counted(cn: Connection)
+        requires
+            cn.wf(),
+        ensures
+            table_counted(cn.view_spec()),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        super::bridge::lemma_bridge_stuck(cn);
+        cn.rs.lemma_wf();
+        cn.rs.lemma_ld_state();
+    }
+
     /// Whether the connection is `conn_table_stuck`: `MAX_PATHS` paths are looked at, no more.
     pub(super) fn table_stuck_b(&self) -> (r: bool)
         requires
@@ -128,6 +150,7 @@ impl Connection {
             reveal(parts::wf_parts);
             reveal(Connection::phase_spec);
             super::bridge::lemma_bridge_stuck(*self);
+            Connection::lemma_counted(*self);
             self.paths.lemma_wf();
         }
         if !matches!(self.lc.phase(), Phase::Open) || !self.rs.table_full_core() || self.rs.has_backlog_core() {
@@ -142,6 +165,7 @@ impl Connection {
                 self.phase_spec() is Open,
                 self.rs.view().records_total >= MAX_RECORDS,
                 !rec_has_backlog(self.rs.view()),
+                table_counted(self.view_spec()),
                 n == self.paths.ids().len(),
                 i <= n,
                 forall|j: int| 0 <= j < i ==> self.paths.path(#[trigger] self.paths.ids()[j]).responses.len() == 0,

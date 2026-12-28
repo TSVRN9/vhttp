@@ -46,7 +46,7 @@ pub proof fn lemma_reason_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         a[0] is Opened || a[0] is Refused,
         !(q.h3s.conn.v_phase_spec() is Open),
         q.h3s.conn.v_close_spec() matches Some((app, x, _)) && !app && x == c,
-        reason_by(false, q, c),
+        reason_by((false, false), q, c),
         c == KEY_UPDATE_ERROR ==> !refused_in(q.log, c),
         exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, l.tp, od, at),
     ensures
@@ -141,12 +141,12 @@ proof fn lemma_close_reasoned(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map
     let (app, c, why) = q.h3s.conn.v_close_spec()->0;
     assert(has_close(ps));
     let w = worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete);
-    assert(reasoned_by(w, q) && quictls::api_spec::qs_tls::ran_ok(q.log, q.tls)) by {
+    assert(reasoned_by((w, true), q) && quictls::api_spec::qs_tls::ran_ok(q.log, q.tls)) by {
         reveal(aead_so);
     }
     if !app && c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
         reveal(early_so);
-    } else if !app && !reason_by(false, q, c) {
+    } else if !app && !reason_by((false, false), q, c) {
         assert(norm(raw(h, a)) == norm(q.log) && q.tls.cfg == cfg.chains && q.tls.tp == l.tp) by {
             reveal(ground);
         }

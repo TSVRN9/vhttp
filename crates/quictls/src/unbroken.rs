@@ -234,7 +234,7 @@ proof fn lemma_lawful_on(o: SpecQuicServer, n: SpecQuicServer)
 /// A `transmit` processes no packet.
 proof fn lemma_sent_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
-        why_so(false, true, old),
+        why_so(false, (true, true), old),
         pkts_told(old),
         transmit_step(old, now, new, p, o),
     ensures
@@ -242,7 +242,7 @@ proof fn lemma_sent_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
         new.log == old.log,
         new.h3s.conn.rx_log == old.h3s.conn.rx_log,
 {
-    lemma_transmit_known(false, true, old, now, new, p, o);
+    lemma_transmit_known(false, (true, true), old, now, new, p, o);
     let (a, b) = (old.h3s.conn, new.h3s.conn);
     assert(rx_pkts(a).len() == rx_pkts(b).len()) by {
         reveal(transmit_step);
@@ -262,7 +262,7 @@ pub proof fn lemma_clean_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer
         clean(new),
 {
     lemma_plain_known(old);
-    lemma_transmit_known(false, true, old, now, new, p, o);
+    lemma_transmit_known(false, (true, true), old, now, new, p, o);
     // it processed no packet: it has those of its log, which is as it was
     let (a, b) = (old.h3s.conn, new.h3s.conn);
     assert(rx_pkts(a).len() == rx_pkts(b).len()) by {
@@ -277,7 +277,7 @@ proof fn lemma_plain_known(v: SpecQuicServer)
     requires
         why_told(v),
     ensures
-        why_so(false, true, v),
+        why_so(false, (true, true), v),
 {
     reveal(why_so);
 }
@@ -352,7 +352,7 @@ proof fn lemma_on_step(old: SpecQuicServer, new: SpecQuicServer)
 /// The calls that neither take a datagram, nor pump, nor send.
 proof fn lemma_rest_known(old: SpecQuicServer, new: SpecQuicServer)
     requires
-        why_so(false, true, old),
+        why_so(false, (true, true), old),
         ({
             ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev)
             ||| exists|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger] qs_reset_step(old, d, now, new, ev)

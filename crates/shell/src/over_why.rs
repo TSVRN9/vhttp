@@ -106,13 +106,13 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
     ensures
-        reasoned_by(worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q), q),
+        reasoned_by((worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q), true), q),
         worn_by(h, o, j, turn_end(h, l.acts) as int, l.acts, q) ==> may_close(h, cfg, ls[j], l.acts, false, AEAD_LIMIT_REACHED),
 {
     reveal(slot_said);
     let n = turn_end(h, l.acts) as int;
     lemma_pkts_more(h1, h, o, o, j, h1.len() as int, n);
-    assert(reasoned_by(worn_by(h1, o, j, h1.len() as int, l.acts, q), q)) by {
+    assert(reasoned_by((worn_by(h1, o, j, h1.len() as int, l.acts, q), true), q)) by {
         reveal(worn_told);
         reveal(why_so);
     }
@@ -141,7 +141,7 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         lemma_view_app(h, cfg, ls, o, j, h1, l, q, c);
     } else if c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
         lemma_view_early(h, cfg, ls, o, j, h1, l, q);
-    } else if reason_by(false, q, c) {
+    } else if reason_by((false, false), q, c) {
         lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
         assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused) && exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, z.tp, od, at)) by {
             reveal(slot_said);

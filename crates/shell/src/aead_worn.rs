@@ -95,7 +95,7 @@ pub open spec fn worn_told(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, q:
     &&& is_open(q) ==> reach(q) <= pkts_by(h, o, j, h.len() as int)
     &&& (q.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen))
     &&& all_in(q.kp, q.log)
-    &&& why_so(false, worn_by(h, o, j, h.len() as int, a, q), q)
+    &&& why_so(false, (worn_by(h, o, j, h.len() as int, a, q), true), q)
 }
 
 /// More owners, more events and a longer history only add.
@@ -252,11 +252,11 @@ proof fn lemma_worn_kept(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: S
 }
 
 /// One that is open has none to give.
-proof fn lemma_open_so(w: bool, p: SpecQuicServer)
+proof fn lemma_open_so(w: (bool, bool), p: SpecQuicServer)
     requires
         is_open(p),
     ensures
-        why_so(false, w, p),
+        why_so(false, (w, true), p),
 {
     reveal(why_so);
 }
@@ -275,30 +275,30 @@ proof fn lemma_quiet_why(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int,
         pkts_by(h, o, j, h.len() as int) + n <= pkts_by(h2, o2, j, h2.len() as int),
         unsent(a, b),
     ensures
-        why_so(false, worn_by(h2, o2, j, h2.len() as int, b, q), q),
+        why_so(false, (worn_by(h2, o2, j, h2.len() as int, b, q), true), q),
         is_open(q) ==> is_open(p) && reach(q) <= reach(p) + n,
         seals_none(p.kp, q.kp),
 {
     hide(called);
     let w2 = worn_by(h2, o2, j, h2.len() as int, b, q);
     if is_open(p) {
-        lemma_open_so(w2, p);
+        lemma_open_so((w2, true), p);
         if due_cause(p, q, n) {
             lemma_near(h, o, j, a, p, n, h2, o2, b, q);
         }
     } else {
         let w = worn_by(h, o, j, h.len() as int, a, p);
-        assert(why_so(false, w, p)) by {
+        assert(why_so(false, (w, true), p)) by {
             reveal(worn_told);
         }
-        lemma_why_more(false, w, true, p);
-        lemma_spend_step(true, p, q, n);
+        lemma_why_more(false, (w, true), (true, true), p);
+        lemma_spend_step((true, true), p, q, n);
         if w {
             lemma_worn_kept(h, o, j, a, p, h2, o2, b, q);
         }
-        lemma_why_more(false, w, w2, p);
+        lemma_why_more(false, (w, true), (w2, true), p);
     }
-    lemma_spend_step(w2, p, q, n);
+    lemma_spend_step((w2, true), p, q, n);
 }
 
 /// A call that sends nothing.
@@ -337,7 +337,7 @@ pub proof fn lemma_worn_same(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<
     if w {
         lemma_worn_kept(h, o, j, a, q, h2, o2, b, q);
     }
-    lemma_why_more(false, w, w2, q);
+    lemma_why_more(false, (w, true), (w2, true), q);
     if let Some(k) = q.kp {
         assert(a.is_prefix_of(b));
         lemma_sealed_grows(a, b, k.gen);
@@ -430,7 +430,7 @@ proof fn lemma_sent_why(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: Sp
         ({
             let (n, b) = (h.len() as int, a.push(sent_act(p, now, q, at)));
             let c = is_open(p) && tx_cause(p, qs_updated(p, now, true), q);
-            &&& why_so(false, worn_by(h, o, j, n, a, q), p) && why_so(false, worn_by(h, o, j, n, b, q), p)
+            &&& why_so(false, (worn_by(h, o, j, n, a, q), true), p) && why_so(false, (worn_by(h, o, j, n, b, q), true), p)
             &&& c ==> worn_by(h, o, j, n, a, q) && worn_by(h, o, j, n, b, q)
         }),
 {
@@ -441,8 +441,8 @@ proof fn lemma_sent_why(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: Sp
     let v = qs_updated(p, now, true);
     lemma_transmit_spent(p, now, q, Some(path), out);
     if is_open(p) {
-        lemma_open_so(wa, p);
-        lemma_open_so(wb, p);
+        lemma_open_so((wa, true), p);
+        lemma_open_so((wb, true), p);
         if tx_cause(p, v, q) && !failed_out(h, o, j, n, q.log) {
             reveal(worn_told);
             assert(gen_cause(p, q) && v.kp == p.kp);
@@ -450,14 +450,14 @@ proof fn lemma_sent_why(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: Sp
             lemma_stuck_sent(h, a, p, now, q, path, out, at, q.log, done);
         }
     } else {
-        assert(why_so(false, w, p)) by {
+        assert(why_so(false, (w, true), p)) by {
             reveal(worn_told);
         }
         if w && !failed_out(h, o, j, n, q.log) {
             lemma_stuck_sent(h, a, p, now, q, path, out, at, q.log, done);
         }
-        lemma_why_more(false, w, wa, p);
-        lemma_why_more(false, w, wb, p);
+        lemma_why_more(false, (w, true), (wa, true), p);
+        lemma_why_more(false, (w, true), (wb, true), p);
     }
 }
 
@@ -494,7 +494,7 @@ pub proof fn lemma_worn_sent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
         transmit_step(p, now, q, Some(path), out),
     ensures
         worn_told(h, o, j, a.push(sent_act(p, now, q, at)), q),
-        has_close(last_dgram(q).packets) ==> reasoned_by(worn_by(h, o, j, h.len() as int, a, q), q),
+        has_close(last_dgram(q).packets) ==> reasoned_by((worn_by(h, o, j, h.len() as int, a, q), true), q),
 {
     hide(qs_updated);
     hide(tx_cause);
@@ -502,11 +502,11 @@ pub proof fn lemma_worn_sent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
     let b = a.push(sent_act(p, now, q, at));
     let (wa, wb) = (worn_by(h, o, j, h.len() as int, a, q), worn_by(h, o, j, h.len() as int, b, q));
     lemma_sent_why(h, o, j, a, p, now, q, path, out, at);
-    lemma_transmit_known(false, wb, p, now, q, Some(path), out);
+    lemma_transmit_known(false, (wb, true), p, now, q, Some(path), out);
     if has_close(ps) {
         let (m, x) = choose|m: int, x: int| 0 <= m < ps.len() && 0 <= x < ps[m].frames.len() && #[trigger] ps[m].frames[x] is ConnectionClose;
         assert(last_dgram(q).packets[m].frames[x] is ConnectionClose);
-        lemma_close_by(wa, p, now, q, Some(path), out);
+        lemma_close_by((wa, true), p, now, q, Some(path), out);
     }
     lemma_transmit_spent(p, now, q, Some(path), out);
     reveal(worn_told);
@@ -527,7 +527,7 @@ pub proof fn lemma_worn_unsent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>
     assert(a.take(a.len() as int) =~= a);
     reveal(worn_told);
     if is_open(p) {
-        lemma_open_so(w2, p);
+        lemma_open_so((w2, true), p);
         if tx_cause(p, p, q) {
             lemma_near(h, o, j, a, p, 0, h, o, a, q);
         }
@@ -535,9 +535,9 @@ pub proof fn lemma_worn_unsent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>
         if w {
             lemma_worn_kept(h, o, j, a, p, h, o, a, q);
         }
-        lemma_why_more(false, w, w2, p);
+        lemma_why_more(false, (w, true), (w2, true), p);
     }
-    lemma_transmit_known(false, w2, p, now, q, None, out);
+    lemma_transmit_known(false, (w2, true), p, now, q, None, out);
 }
 
 /// A connection just accepted.
@@ -554,7 +554,7 @@ pub proof fn lemma_worn_born(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 {
     lemma_accept_known(d, 0, now, r, tp, q, ev);
     lemma_accept_spent(d, 0, now, r, tp, q, ev);
-    lemma_why_more(false, false, worn_by(h, o, j, h.len() as int, a, q), q);
+    lemma_why_more(false, (false, false), (worn_by(h, o, j, h.len() as int, a, q), true), q);
     reveal(worn_told);
 }
 
@@ -822,8 +822,8 @@ proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
         0 <= m <= new.hist.len() - old.hist.len(),
     ensures
         worn_told(old.hist, o, j, a + chain_acts(old, c, now, new).take(m), chain[m]),
-        m > 0 && has_close(chain_acts(old, c, now, new)[m - 1]->Sent_ps) ==> reasoned_by(worn_by(old.hist, o, j, old.hist.len() as int, a + chain_acts(
-            old, c, now, new).take(m - 1), chain[m]), chain[m]),
+        m > 0 && has_close(chain_acts(old, c, now, new)[m - 1]->Sent_ps) ==> reasoned_by((worn_by(old.hist, o, j, old.hist.len() as int, a + chain_acts(
+            old, c, now, new).take(m - 1), chain[m]), true), chain[m]),
     decreases m,
 {
     hide(worn_by);
@@ -844,26 +844,26 @@ proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
 
 /// What gives the reason gives it to the end of the unit.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_reasoned(w: bool, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, i: int)
+proof fn lemma_chain_reasoned(w: (bool, bool), old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
-        reasoned_by(w, chain[m]),
+        reasoned_by((w, true), chain[m]),
         0 <= m <= i <= new.hist.len() - old.hist.len() + 1,
     ensures
-        reasoned_by(w, chain[i]),
+        reasoned_by((w, true), chain[i]),
     decreases i,
 {
     if m < i {
         let k = new.hist.len() - old.hist.len();
-        lemma_chain_reasoned(w, old, c, now, new, chain, paths, m, i - 1);
-        assert(why_so(true, w, chain[i - 1])) by {
+        lemma_chain_reasoned((w, true), old, c, now, new, chain, paths, m, i - 1);
+        assert(why_so(true, (w, true), chain[i - 1])) by {
             reveal(why_so);
         }
         if i <= k {
             assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
-            lemma_transmit_known(true, w, chain[i - 1], now, chain[i], Some(paths[i - 1]), ev_data(new.hist[old.hist.len() + i - 1]));
+            lemma_transmit_known(true, (w, true), chain[i - 1], now, chain[i], Some(paths[i - 1]), ev_data(new.hist[old.hist.len() + i - 1]));
         } else if chain[k + 1] != chain[k] {
-            lemma_transmit_known(true, w, chain[k], now, chain[k + 1], None, Seq::empty());
+            lemma_transmit_known(true, (w, true), chain[k], now, chain[k + 1], None, Seq::empty());
         }
         reveal(why_so);
     }
@@ -924,7 +924,7 @@ pub proof fn lemma_worn_transmit(old: SpecServer, c: ConnId, now: u64, new: Spec
 /// that `o` gives its datagrams.
 #[verifier::opaque]
 pub open spec fn aead_so(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer) -> bool {
-    has_close(ps) ==> ran_ok(q.log, q.tls) && reasoned_by(worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete), q)
+    has_close(ps) ==> ran_ok(q.log, q.tls) && reasoned_by((worn_so(h, o, j, turn_end(h, a) as int, a, q.log, q.tls.hs.phase is Complete), true), q)
 }
 
 /// With more owners it stays so.
@@ -990,7 +990,7 @@ pub proof fn lemma_aead_unit(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, n
         lemma_chain_log(old, c, now, new, chain, paths, m + 1);
         lemma_chain_log(old, c, now, new, chain, paths, k + 1);
         let (w, q) = (worn_by(old.hist, o, j, n, b, chain[m + 1]), new.slots[c].q);
-        lemma_chain_reasoned(w, old, c, now, new, chain, paths, m + 1, k + 1);
+        lemma_chain_reasoned((w, true), old, c, now, new, chain, paths, m + 1, k + 1);
         assert(chain[k + 1] == q);
         assert(q.log == chain[m + 1].log && q.tls == chain[m + 1].tls);
         assert(w ==> worn_so(h, o2, j, turn_end(h, b) as int, b, q.log, q.tls.hs.phase is Complete));

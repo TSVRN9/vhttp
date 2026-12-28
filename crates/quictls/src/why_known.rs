@@ -43,41 +43,42 @@ pub open spec fn refused_in(log: Seq<TlsCall>, code: u64) -> bool {
 
 /// What `v` records gives a reason for a transport close with `code`.
 pub open spec fn reason_known(v: SpecQuicServer, code: u64) -> bool {
-    reason_by(true, v, code)
+    reason_by((true, true), v, code)
 }
 
-/// So too, where `w` is that the glue had a reason of its own to close before the poll (`qs_aead_close`): the AEAD's limits
+/// So too, where `w` says that the glue had a reason of its own to close before the poll (`qs_aead_close`): the AEAD's limits
 /// (RFC 9001 §6.6), or a full table of packets sent with a PATH_RESPONSE owed. The record has neither's counts any more.
-pub open spec fn reason_by(w: bool, v: SpecQuicServer, code: u64) -> bool {
+pub open spec fn reason_by(w: (bool, bool), v: SpecQuicServer, code: u64) -> bool {
     ||| frame_ended(v.h3s.conn)
     ||| refused_in(v.log, code)
     ||| closed_by_tls(v)
-    ||| w && (code == AEAD_LIMIT_REACHED || code == INTERNAL_ERROR)
+    ||| w.0 && code == AEAD_LIMIT_REACHED
+    ||| w.1 && code == INTERNAL_ERROR
 }
 
 /// `v` has ended, its close recorded, and the record gives the reason unless the close is the application's.
 pub open spec fn reasoned(v: SpecQuicServer) -> bool {
-    reasoned_by(true, v)
+    reasoned_by((true, true), v)
 }
 
-pub open spec fn reasoned_by(w: bool, v: SpecQuicServer) -> bool {
+pub open spec fn reasoned_by(w: (bool, bool), v: SpecQuicServer) -> bool {
     &&& !(v.h3s.conn.v_phase_spec() is Open)
     &&& v.h3s.conn.v_close_spec() matches Some((app, c, _)) && (app || reason_by(w, v, c))
 }
 
 /// If `v` is closing with a transport error, its record gives the reason; and it does if `b`, whatever became of `v` since.
 #[verifier::opaque]
-pub open spec fn why_so(b: bool, w: bool, v: SpecQuicServer) -> bool {
+pub open spec fn why_so(b: bool, w: (bool, bool), v: SpecQuicServer) -> bool {
     b || v.h3s.conn.v_phase_spec() is Closing ==> reasoned_by(w, v)
 }
 
 /// If `v` is closing with a transport error, its record gives the reason.
 pub open spec fn why_known(v: SpecQuicServer) -> bool {
-    why_so(false, true, v)
+    why_so(false, (true, true), v)
 }
 
 /// An ended connection whose log and TLS stay keeps the reason.
-proof fn lemma_ended_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
+proof fn lemma_ended_known(b: bool, w: (bool, bool), o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
         !(o.h3s.conn.v_phase_spec() is Open),
@@ -100,11 +101,11 @@ proof fn lemma_ended_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServe
 }
 
 /// A step that neither packets nor TLS closed.
-pub proof fn lemma_aside_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
+pub proof fn lemma_aside_known(b: bool, w: (bool, bool), o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
         aside_told(o, n),
-        closes_aead(o, n) ==> w,
+        closes_aead(o, n) ==> w.0,
     ensures
         why_so(b, w, n),
 {
@@ -117,7 +118,7 @@ pub proof fn lemma_aside_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicS
 }
 
 /// A datagram's packets.
-pub proof fn lemma_rx_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+pub proof fn lemma_rx_known(b: bool, w: (bool, bool), o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         why_so(b, w, o),
         rx_logged(o, n, d),
@@ -136,7 +137,7 @@ pub proof fn lemma_rx_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServ
 }
 
 /// What TLS does with the CRYPTO bytes.
-pub proof fn lemma_tls_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
+pub proof fn lemma_tls_known(b: bool, w: (bool, bool), o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
         tls_told(o, n),
@@ -185,7 +186,7 @@ pub proof fn lemma_settle_aside(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<Ap
 // ---- the calls -------------------------------------------------------------------------------------------------------
 
 /// The refeed, from `s2` to `s3c`.
-proof fn lemma_refed_known(b: bool, w: bool, s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
+proof fn lemma_refed_known(b: bool, w: (bool, bool), s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
     s3c: SpecQuicServer)
     requires
         why_so(b, w, s2),
@@ -195,7 +196,7 @@ proof fn lemma_refed_known(b: bool, w: bool, s2: SpecQuicServer, d: Seq<u8>, pat
         s2b.tls == s2.tls,
         tls_told(s2b, s3),
         qs_aead_close(s3, s3c, now),
-        is_open(s3) && qs_close_due(s3, now) ==> w,
+        is_open(s3) && qs_close_due(s3, now) ==> w.0,
     ensures
         why_so(b, w, s3c),
 {
@@ -207,11 +208,11 @@ proof fn lemma_refed_known(b: bool, w: bool, s2: SpecQuicServer, d: Seq<u8>, pat
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_receive_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+proof fn lemma_receive_known(b: bool, w: (bool, bool), old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, w, old),
         receive_step(old, d, path, now, r, new, ev),
-        is_open(old) && due_cause(old, new, pkts_from(d, 0)) ==> w,
+        is_open(old) && due_cause(old, new, pkts_from(d, 0)) ==> w.0,
     ensures
         why_so(b, w, new),
 {
@@ -235,7 +236,7 @@ proof fn lemma_receive_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>, 
 }
 
 /// The datagram kept for later says nothing of a close.
-proof fn lemma_stash_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServer)
+proof fn lemma_stash_known(b: bool, w: (bool, bool), o: SpecQuicServer, n: SpecQuicServer)
     requires
         why_so(b, w, o),
         n.h3s == o.h3s,
@@ -249,11 +250,11 @@ proof fn lemma_stash_known(b: bool, w: bool, o: SpecQuicServer, n: SpecQuicServe
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_pump_known(b: bool, w: bool, old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
+proof fn lemma_pump_known(b: bool, w: (bool, bool), old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     requires
         why_so(b, w, old),
         pump_step(old, now, r, new, ev, p),
-        is_open(old) && due_cause(old, new, 0) ==> w,
+        is_open(old) && due_cause(old, new, 0) ==> w.0,
     ensures
         why_so(b, w, new),
 {
@@ -307,13 +308,13 @@ pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
         why_told(q),
-        why_so(false, false, q),
+        why_so(false, (false, false), q),
 {
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<quic::aead::SpecKeyPair>>, c: quic::api_spec::conn_view::SpecConn, s1: SpecQuicServer,
         s2: SpecQuicServer| #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2);
     reveal(accept_mid_kp);
-    assert(why_so(false, false, s1)) by {
+    assert(why_so(false, (false, false), s1)) by {
         reveal(born_logged);
         reveal(closed_told);
         reveal(why_so);
@@ -326,14 +327,14 @@ pub proof fn lemma_accept_known(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
 }
 
 /// Every other call, once it is known to close for no transport error but the AEAD's.
-proof fn lemma_call_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicServer)
+proof fn lemma_call_known(b: bool, w: (bool, bool), old: SpecQuicServer, new: SpecQuicServer)
     requires
         why_so(b, w, old),
         conn_why_kept(old.h3s.conn, new.h3s.conn),
         log_grown(old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log()),
         new.log == old.log,
         new.tls == old.tls,
-        closes_aead(old, new) ==> w,
+        closes_aead(old, new) ==> w.0,
         old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(new.h3s.conn, false, AEAD_LIMIT_REACHED)
             || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
@@ -348,7 +349,7 @@ proof fn lemma_call_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicSe
     lemma_aside_known(b, w, old, new);
 }
 
-pub proof fn lemma_timeout_known(b: bool, w: bool, old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_timeout_known(b: bool, w: (bool, bool), old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, w, old),
         timeout_step(old, now, rand, new, ev),
@@ -364,7 +365,7 @@ pub proof fn lemma_timeout_known(b: bool, w: bool, old: SpecQuicServer, now: u64
     lemma_call_known(b, w, old, new);
 }
 
-pub proof fn lemma_reset_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+pub proof fn lemma_reset_known(b: bool, w: (bool, bool), old: SpecQuicServer, d: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         why_so(b, w, old),
         qs_reset_step(old, d, now, new, ev),
@@ -381,11 +382,12 @@ pub proof fn lemma_reset_known(b: bool, w: bool, old: SpecQuicServer, d: Seq<u8>
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_transmit_known(b: bool, w: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+pub proof fn lemma_transmit_known(b: bool, w: (bool, bool), old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(b, w, old),
         transmit_step(old, now, new, p, o),
-        is_open(old) && (tx_cause(old, qs_updated(old, now, p is Some), new) || conn_table_stuck(old.h3s.conn)) ==> w,
+        is_open(old) && tx_cause(old, qs_updated(old, now, p is Some), new) ==> w.0,
+        is_open(old) && conn_table_stuck(old.h3s.conn) ==> w.1,
     ensures
         why_so(b, w, new),
         end_kept(old, new),
@@ -418,7 +420,7 @@ pub open spec fn app_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 #[verifier::spinoff_prover]
-pub proof fn lemma_app_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicServer)
+pub proof fn lemma_app_known(b: bool, w: (bool, bool), old: SpecQuicServer, new: SpecQuicServer)
     requires
         why_so(b, w, old),
         app_call(old, new),
@@ -473,10 +475,11 @@ pub open spec fn one_call(old: SpecQuicServer, new: SpecQuicServer) -> bool {
 }
 
 /// More is known of the limits.
-pub proof fn lemma_why_more(b: bool, w: bool, w2: bool, v: SpecQuicServer)
+pub proof fn lemma_why_more(b: bool, w: (bool, bool), w2: (bool, bool), v: SpecQuicServer)
     requires
         why_so(b, w, v),
-        w ==> w2,
+        w.0 ==> w2.0,
+        w.1 ==> w2.1,
     ensures
         why_so(b, w2, v),
 {
@@ -495,11 +498,11 @@ pub open spec fn called(old: SpecQuicServer, new: SpecQuicServer, n: nat) -> boo
 
 /// Such a call: what it adds to the counts, and that it closed for the AEAD's limits only for `due_cause`.
 #[verifier::spinoff_prover]
-pub proof fn lemma_spend_step(w: bool, old: SpecQuicServer, new: SpecQuicServer, n: nat)
+pub proof fn lemma_spend_step(w: (bool, bool), old: SpecQuicServer, new: SpecQuicServer, n: nat)
     requires
         why_so(false, w, old),
         called(old, new, n),
-        is_open(old) && due_cause(old, new, n) ==> w,
+        is_open(old) && due_cause(old, new, n) ==> w.0,
     ensures
         why_so(false, w, new),
         is_open(new) ==> is_open(old) && reach(new) <= reach(old) + n,
@@ -715,10 +718,11 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
 }
 
 /// So too, by whether the AEAD's limits gave a reason to close (`tx_cause`).
-pub proof fn lemma_close_by(w: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+pub proof fn lemma_close_by(w: (bool, bool), old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(false, w, old),
-        is_open(old) && (tx_cause(old, qs_updated(old, now, p is Some), new) || conn_table_stuck(old.h3s.conn)) ==> w,
+        is_open(old) && tx_cause(old, qs_updated(old, now, p is Some), new) ==> w.0,
+        is_open(old) && conn_table_stuck(old.h3s.conn) ==> w.1,
         transmit_step(old, now, new, p, o),
         p is Some,
         !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
