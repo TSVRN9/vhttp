@@ -9,6 +9,10 @@ datagram's size is left in `act_ok`. The ruling and the fix: docs/rca/2026-12-28
 of a path not validated may be smaller than 1200 bytes, so no response can validate an address that a small one later goes to
 (RFC 9000 §8.2.1, §8.2.2 "unless the anti-amplification limit does not permit"). Row late-answer-waits has what that delays.
 
+Checked: before that merge (the patch on bd2e70884), seeds 0-4 of the changed `quic`, `quictls` and `shell` modules, and `quic` whole on seed 0
+(7801 verified, 7.39M at most). On 2c104ee84 (`phase-cl-acts2` at 4b9c0712e merged), seed 0 of the changed modules, `quictls` whole, `ct-check`
+and `cargo test` of the three crates. Not run: `shell` whole.
+
 ## mm-path-act: open
 
 Read, not started. What `path_ok` asks of the act that a run writes, and what stands in the way:
