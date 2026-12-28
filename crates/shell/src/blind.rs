@@ -1094,6 +1094,7 @@ pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
         answered(h, cfg, l, a, id) == answered(h, cfg, m, b, id),
         unspoilt(h, a, id) == unspoilt(h, b, id),
 {
+    reveal(unspoilt);
     lemma_blind_reads(a, id, Level::Initial);
     lemma_blind_reads(b, id, Level::Initial);
     assert(read_bytes(h, a, id) == read_bytes(h, b, id) && h3_read(a, id) == h3_read(b, id));

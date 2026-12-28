@@ -166,6 +166,7 @@ pub open spec fn stream_error(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
 /// The bytes read of request `id` hold no stream error, or their head is one HTTP/3 answers itself (CONNECT, a scheme that is not http's: `rfc_own_status`).
 /// That answer depends on the head alone, and the bytes behind it are dropped unread. Any other response is the application's, which is given no request
 /// whose stream is in error.
+#[verifier::opaque]
 pub open spec fn unspoilt(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
     !stream_error(h, a, id) || rfc_own_status(read_bytes(h, a, id)) is Some
 }

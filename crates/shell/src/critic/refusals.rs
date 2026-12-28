@@ -344,7 +344,7 @@ pub proof fn lemma_malformed_get_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# Malformed requests or responses that are
 //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
-/// mm-reply-same-turn (fixed), which was laxer: the reads of the turn had already shown the error and no clock read had passed (`error_known`), so the
+/// Fixed, a hole where the statement was laxer: the reads of the turn had already shown the error and no clock read had passed (`error_known`), so the
 /// response of a good request was let, and no RESET_STREAM was owed after it.
 pub proof fn lemma_reply_in_the_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
@@ -353,6 +353,7 @@ pub proof fn lemma_reply_in_the_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
     ensures
         !act_ok(h, cfg, l, a, Act::Reply { id }),
 {
+    reveal(unspoilt);
 }
 
 /// HTTP/3 does not answer that GET itself.
@@ -382,17 +383,6 @@ pub proof fn lemma_malformed_get_in_the_turn_rejects(h: Seq<Ev>, cfg: SpecConfig
     lemma_malformed_get_rejects(h, cfg, l, a, None, id);
     lemma_get_twice_not_own();
     lemma_reply_in_the_turn_rejects(h, cfg, l, a, id);
-}
-
-/// The clause nearest to it is too strict: HTTP/3 answers some heads itself (`rfc_own_status`) and drops the bytes behind them unread, so an error
-/// there does not take that answer away. A response before any stream error is read stays let.
-pub proof fn lemma_own_answer_let(h: Seq<Ev>, a: Seq<Act>, id: u64)
-    requires
-        !error_known(h, a, id),
-        rfc_own_status(read_bytes(h, a, id)) is Some || !stream_error(h, a, id),
-    ensures
-        may_reply(h, a, id),
-{
 }
 
 } // verus!

@@ -118,6 +118,7 @@ pub proof fn lemma_unspoilt_hist(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, id: u64)
     ensures
         unspoilt(h2, a, id) == unspoilt(h, a, id),
 {
+    reveal(unspoilt);
     lemma_same_bytes(h, h2, a, id);
     reveal(stream_error);
 }
@@ -275,6 +276,7 @@ proof fn lemma_reply_unspoilt(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
     ensures
         unspoilt(h, a, id),
 {
+    reveal(unspoilt);
     reveal(known);
     lemma_out_of(q);
     assert((q.h3s.emitted)(id).len() > 0);
