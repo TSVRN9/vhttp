@@ -360,6 +360,7 @@ pub proof fn lemma_initial_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 {
     hide(admitted_ok);
     hide(drew_at);
+    reveal(refused_sent);
 }
 
 proof fn lemma_datagram_hist(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)

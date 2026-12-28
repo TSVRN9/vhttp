@@ -29,7 +29,7 @@ to read. A GOAWAY of a declared length 2^30: it expects H3_EXCESSIVE_LOAD, we cl
 | P-256 and AES did 17 and 19 times the work needed: a crowd waits, the kernel drops its datagrams | fixed, docs/rca/2026-12-27-crypto-slow-as-proved.md; more in row clio-crypto-speed | a datagram the kernel drops is in no log; the cost bound was true and nobody held it against the job |
 | A crowd's first flights overflow the socket's default buffer | fixed (SO_RCVBUF), the same RCA | the same |
 | A client's fifth address is dropped for ever | 16 addresses now; the class is open, row sc-cf-path-evict; docs/rca/2026-12-27-rebound-client-shut-out.md | the clause was written from the table's size |
-| A client that is refused (table full, 64 handshakes, stopping) hears nothing and waits for its own timeout | open, row bind-maxconns | the statement says that a refusal sends nothing; §5.2.2 is a SHOULD |
+| A client that is refused (table full, 64 handshakes, stopping) hears nothing and waits for its own timeout | fixed since (row bind-maxconns, cl-dos) | the statement said that a refusal sends nothing; §5.2.2 is a SHOULD |
 | Sixteen connection IDs in a connection's life | open, row clio-cid-lifetime | the statement gives the number issued as the code has it; §5.1.1 is a SHOULD |
 
 ## Measured
@@ -46,7 +46,7 @@ Before: main at 2149674ea. After: b9b99dc3f. The same runs one after the other o
 | ngtcp2, an upload of 10 MB (answered 405, read to its end) | 11.6 s | 1.75 s (5.7 MB/s) |
 
 CPU for one handshake with a P-256 certificate and one request: 34 ms before, 2.9 ms after.
-The second left in the burst is the clients above 64 handshakes in progress, who are refused in silence and send their Initial again after a second (row bind-maxconns).
+The second left in the burst is the clients above 64 handshakes in progress, who were refused in silence and sent their Initial again after a second; they now get CONNECTION_REFUSED (cl-dos), which these runs do not measure.
 
 Memory (resident): 3.3 MB idle; 4 to 5 MB with one busy connection, an upload of 10 MB included; at most 29 MB with 50 connections and 41 MB with 100 (24 and 31 before: sixteen paths, and more requests in flight at a time). It levels off: ten rounds of 100
 connections with 3,000 requests each, then 100,000 requests on one connection, stay at that peak of 41 MB, 33 MB resident at the end.

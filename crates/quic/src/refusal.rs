@@ -19,6 +19,12 @@ use crate::payload::PacketKind;
 use crate::payload::spec_frames_bytes;
 #[cfg(verus_keep_ghost)]
 use crate::protect::protect_ok;
+#[cfg(verus_keep_ghost)]
+use crate::aead::SpecKeys;
+#[cfg(verus_keep_ghost)]
+use crate::header::{spec_long_first_byte, LongType};
+#[cfg(verus_keep_ghost)]
+use crate::protect::{lemma_protected_nibble, rfc_protect, spec_header_bytes};
 
 verus! {
 
@@ -83,6 +89,31 @@ pub proof fn lemma_refusal_packet(dcid: Seq<u8>, scid: Seq<u8>, code: u64)
     assert(spec_frames_bytes(p.frames).len() == 4);
 }
 
+/// Protected, it is an Initial packet by its first four bits: no Retry, whose byte starts `0xf`.
+pub proof fn lemma_refusal_first(dcid: Seq<u8>, scid: Seq<u8>, code: u64, k: SpecKeys)
+    requires
+        dcid.len() <= 20,
+        scid.len() <= 20,
+        code < 64,
+    ensures
+        rfc_protect(refusal_packet(dcid, scid, code), k).len() > 0,
+        rfc_protect(refusal_packet(dcid, scid, code), k)[0] & 0xf0u8 == 0xc0u8,
+{
+    let p = refusal_packet(dcid, scid, code);
+    lemma_refusal_packet(dcid, scid, code);
+    let h = spec_header_bytes(p);
+    let b = h[0];
+    assert(h.len() > 0 && b == spec_long_first_byte(LongType::Initial, 1));
+    assert(b == 0xc0u8) by {
+        assert(spec_long_first_byte(LongType::Initial, 1) == 0xc0u8) by (compute);
+    }
+    assert(b & 0x80u8 == 0x80u8 && b & 0xf0u8 == 0xc0u8) by (bit_vector)
+        requires
+            b == 0xc0u8,
+    ;
+    lemma_protected_nibble(p, k);
+}
+
 /// `refusal_packet`, built.
 pub fn refusal_out(dcid: Vec<u8>, scid: Vec<u8>, stale: bool) -> (p: OutPacket)
     requires
@@ -102,7 +133,7 @@ pub fn refusal_out(dcid: Vec<u8>, scid: Vec<u8>, stale: bool) -> (p: OutPacket)
         lemma_refusal_packet(dcid@, scid@, code);
     }
     let ghost (d0, s0) = (dcid@, scid@);
-    let mut frames: Vec<Frame> = Vec::with_capacity(1);
+    let mut frames: Vec<Frame> = Vec::new();
     frames.push(Frame::ConnectionClose { app: false, error_code: code, frame_type: 0, reason: Vec::new() });
     let p = OutPacket { kind: PacketKind::Initial, dcid: scid, scid: dcid, pn: 0, pn_len: 1, frames, padding: 0, spin: false };
     assert(p@.frames =~= refusal_packet(d0, s0, code).frames);

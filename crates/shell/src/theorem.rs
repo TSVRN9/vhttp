@@ -50,6 +50,8 @@ use quic::route::find_key;
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::refusal::refusal_of;
+#[cfg(verus_keep_ghost)]
+use quic::refusal::refusal_code;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
@@ -467,9 +469,11 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 /// Client Initial `d` answered with a close and no connection: no state kept, one datagram sent to `from`, the
 /// CONNECTION_CLOSE of `refusal_of` (INVALID_TOKEN for a token of ours that is no longer good, else CONNECTION_REFUSED),
 /// no longer than `d`.
+#[verifier::opaque]
 pub open spec fn refused_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& unissued(old, initial_of(d)->Some_0.0)
     &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
     &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
         d,
@@ -646,11 +650,80 @@ proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from:
 {
     hide(initial_adm);
     hide(token_of);
-    hide(refusal_of);
     hide(accept_refused);
     hide(accepted);
     hide(retry_sent);
     hide(allowed_refuse_err);
+    reveal(refused_sent);
+}
+
+/// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
+    requires
+        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+    ensures
+        initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
+        d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+{
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    assert(d.len() > 0 && d[0] & 0x80u8 != 0);
+    assert(h == quic::header::rfc_long_header(d));
+    quic::protect::lemma_header_bounds(d);
+    crate::units_g::routes::lemma_od_fresh(d, t);
+}
+
+/// A Retry is no refusing close: their first bytes differ.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        !refused_sent(old, d, from, now, new),
+{
+    hide(route_spec);
+    reveal(refused_sent);
+    lemma_initial_ids(d, old.route);
+    let (dcid, scid, _) = initial_of(d)->Some_0;
+    let e = (retry_stamp(now) + retry_ttl_us()) as u64;
+    let x = rfc_retry_packet(scid, retry_scid(rnd), retry_token(old.cfg.retry_key, e, from.b@, dcid), dcid);
+    assert(x[0] == 0xf0u8);
+    crate::refusal::lemma_rfc_refusal_first(dcid, scid, refusal_code(token_of(old, d, from, now) is Stale));
+    assert(0xf0u8 & 0xf0u8 != 0xc0u8) by (bit_vector);
+}
+
+/// A new connection's Retry goes to a datagram without a token of ours: every other answer of `initial_ok`'s is a close,
+/// which a Retry is not, or nothing, or a connection.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_token(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+        retry_sent(old, d, from, now, rnd, new),
+        !refused_sent(old, d, from, now, new),
+    ensures
+        token_of(old, d, from, now) is NotOurs,
+{
+    hide(accept_refused);
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(new.hist.len() == recv.len() + 1);
+}
+
+/// What became of a client's Initial (`initial_ok`): nothing, a connection, a close, or a Retry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_cases(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+    ensures
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }) && new.slots == old.slots && units_frame(old, new, None)
+            || accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) || retry_sent(old, d, from, now, rnd, new),
+        new.last_now == old.last_now,
+{
+    hide(accept_refused);
+    hide(initial_adm);
+    hide(token_of);
+    hide(allowed_refuse_err);
+    reveal(refused_sent);
 }
 
 /// No slot made: `admitted_ok`.
@@ -698,9 +771,9 @@ pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, 
     hide(token_of);
     hide(route_spec);
     hide(allowed_refuse_err);
-    hide(refusal_of);
     hide(dispatch_ok);
     hide(admitted_ok);
+    reveal(refused_sent);
     lemma_refused_initial(v0, s1, d, from, now, rnd);
     lemma_new_dispatch(v0, s1, d, from, now, rnd);
     lemma_refused_admitted(v0, s1);

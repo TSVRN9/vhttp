@@ -572,6 +572,7 @@ proof fn lemma_refuse_done(
         v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New
             && handshakes(v0).len() >= RETRY_THRESHOLD,
         v0.slots.dom().len() <= MAX_CONNS,
+        unissued(v0, ids.0),
         pkt == rfc_refusal(ids.0, ids.1, refusal_code(stale)),
         pkt.len() == 30 + ids.0.len() + ids.1.len(),
         s1 == (SpecServer {
@@ -583,7 +584,7 @@ proof fn lemma_refuse_done(
         admitted_ok(v0, s1),
 {
     hide(token_check);
-    hide(rfc_refusal);
+    reveal(refused_sent);
     lemma_refuse_pre(v0, d, from, now);
     let recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
     assert(s1.hist.take(recv.len() as int) =~= recv);
@@ -1189,7 +1190,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(b).asked() <= old(b).asked() + 0x8000,
     {
         hide(token_check);
-        hide(crate::refusal::rfc_refusal);
         hide(allowed_refuse_err);
         hide(route_spec);
         hide(dispatch_ok);
@@ -1208,6 +1208,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New && handshakes(v0).len() >= RETRY_THRESHOLD);
             assert(v0.slots.dom().len() <= MAX_CONNS);
             assert(pkt == rfc_refusal(ids.0, ids.1, refusal_code(stale)));
+            assert(unissued(v0, ids.0));
             assert(pkt.len() == 30 + ids.0.len() + ids.1.len());
             assert(r.2@[0] == (SpecServer { hist: v0.hist.push(Ev::Recv { now, from, bytes: d }).push(Ev::Sent { now, to: from, bytes: pkt, ok }), ..v0 }));
             lemma_refuse_done(v0, r.2@[0], d, from, now, rnd, stale, ids, pkt, ok);
@@ -1221,7 +1222,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         -> (r: UnitOut)
         requires
             old(self).inv(),
+            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
         ensures
+            unissued(old(self).v@, initial_of(d)->Some_0.0),
             final(self).inv(),
             final(self).v@ == (SpecServer {
                 hist: old(self).v@.hist.push(Ev::Recv { now, from, bytes: d }).push(
@@ -1243,6 +1246,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost v0 = self.v@;
         let ghost h;
         proof {
+            self.route.lemma_wf();
+            lemma_slots_at(v0);
+            self.lemma_slots_inv();
+            lemma_unissued::<S>(v0, d);
             h = lemma_refused_hist(v0.hist, Ev::Recv { now, from, bytes: d }, now, from, pkt, ok);
         }
         self.no_slot(Ghost(h))

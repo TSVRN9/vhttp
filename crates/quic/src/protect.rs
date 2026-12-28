@@ -1218,6 +1218,22 @@ proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys, kp: bool)
     lemma_hp_frame(w, o, mask);
 }
 
+/// Header protection leaves a long header's first four bits (RFC 9001 §5.4.1).
+pub proof fn lemma_protected_nibble(p: SpecOutPacket, k: SpecKeys)
+    requires
+        protect_ok(p),
+        !(p.kind is OneRtt),
+        spec_header_bytes(p).len() > 0,
+        spec_header_bytes(p)[0] & 0x80u8 == 0x80u8,
+    ensures
+        rfc_protect(p, k).len() > 0,
+        rfc_protect(p, k)[0] & 0xf0u8 == spec_header_bytes(p)[0] & 0xf0u8,
+{
+    lemma_protected_shape(p, k, false);
+    lemma_protected_prefix(p, k, false, Seq::empty());
+    lemma_protect_g(p, k, false);
+}
+
 pub(crate) proof fn lemma_header_long(b: Seq<u8>)
     requires
         b.len() > 0,

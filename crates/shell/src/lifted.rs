@@ -12,7 +12,9 @@ use crate::master::*;
 use crate::named::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
-use crate::taken::{lemma_added, sent_by};
+use crate::taken::{has_room, lemma_added, sent_by};
+#[cfg(verus_keep_ghost)]
+use crate::refusal::refusal_of;
 #[cfg(verus_keep_ghost)]
 use crate::gone_told::run_told;
 use crate::theorem::*;
@@ -285,6 +287,53 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
     lemma_retry_is(h, cfg, at, c, initial_of(d)->Some_0.1);
 }
 
+/// A refusing close.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, at: int)
+    requires
+        old.cfg == cfg,
+        old.hist.len() > 0 && old.hist[0] is Start,
+        answered(h, old, d, from, now, at),
+        route_spec(old.route, d) is NewInitial,
+        ev_data(h[at]) == refusal_of(d, token_of(old, d, from, now) is Stale),
+        unissued(old, initial_of(d)->Some_0.0),
+        ev_data(h[at]).len() <= d.len(),
+    ensures
+        close_bytes(h, cfg, at),
+        dcid_retried(h, at) == initial_of(d)->Some_0.0,
+        unissued(old, dcid_retried(h, at)),
+{
+    hide(route_spec);
+    reveal(close_bytes);
+    crate::theorem::lemma_initial_ids(d, old.route);
+    assert(token_in(h, cfg, at - 1) == token_of(old, d, from, now));
+}
+
+/// Its reason, in the run's words: `close_made`, for no ID that a connection there gave its client.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        answered_at(h, cfg, run, units, k, at),
+        closed_how(h, cfg, run[k], at),
+    ensures
+        close_made(h, cfg, ls, at),
+        forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at)),
+{
+    hide(server_ok_run);
+    reveal(close_made);
+    reveal(closed_how);
+    reveal(answered_at);
+    lemma_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+    if !(token_in(h, cfg, at - 1) is Stale) {
+        assert(unit_turn(run[k], units[k]));
+        crate::begun::lemma_no_room(h, cfg, run, units, ls, k);
+    }
+}
+
 /// A Stateless Reset.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_reset(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, at: int)
@@ -316,6 +365,12 @@ pub open spec fn answered_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     &&& h[at - 1] is Recv
 }
 
+/// `h[at]` refuses the datagram before it with a close that `old` had a reason for.
+#[verifier::opaque]
+pub open spec fn closed_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, at: int) -> bool {
+    close_bytes(h, cfg, at) && unissued(old, dcid_retried(h, at)) && (token_in(h, cfg, at - 1) is Stale || !has_room(old))
+}
+
 /// How `h[at]` was sent: by a connection, or as a Version Negotiation packet, or as a Retry or a Stateless Reset to a datagram that named
 /// no connection.
 #[verifier::opaque]
@@ -323,6 +378,7 @@ pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
     ||| answered_at(h, cfg, run, units, k, at) && retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) && retry_unheld(h, run[k], at)
+    ||| answered_at(h, cfg, run, units, k, at) && closed_how(h, cfg, run[k], at)
     ||| answered_at(h, cfg, run, units, k, at) && reset_answers(h, cfg, at) && unissued(run[k], rfc_reset_dcid(ev_data(h[at - 1]))->Some_0)
 }
 
@@ -351,7 +407,7 @@ proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
         h[at] is Sent,
     ensures
         answered(h, old, d, from, now, at),
-        versions_told(h, at) || retry_made(h, cfg, at) && unissued(old, dcid_retried(h, at)) && retry_unheld(h, old, at) || reset_answers(h, cfg, at) && unissued(
+        versions_told(h, at) || retry_made(h, cfg, at) && unissued(old, dcid_retried(h, at)) && retry_unheld(h, old, at) || closed_how(h, cfg, old, at) || reset_answers(h, cfg, at) && unissued(
             old,
             rfc_reset_dcid(d)->Some_0,
         ),
@@ -360,7 +416,15 @@ proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
     assert(new.hist[at] == h[at] && new.hist[at - 1] == h[at - 1]);
     match route_spec(old.route, d) {
         SpecRoute::VersionNegotiation(v) => lemma_lift_version(h, old, d, from, now, at),
-        SpecRoute::NewInitial => lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at),
+        SpecRoute::NewInitial => if crate::taken::refused_by(old, d, from, now, ev_data(h[at])) {
+            reveal(crate::taken::refused_by);
+            lemma_lift_refusal(h, cfg, old, d, from, now, rnd, at);
+            assert(closed_how(h, cfg, old, at)) by {
+                reveal(closed_how);
+            }
+        } else {
+            lemma_lift_retry(h, cfg, old, d, from, now, rnd, new, at)
+        },
         _ => lemma_lift_reset(h, cfg, old, d, from, now, rnd, at),
     }
 }
@@ -406,6 +470,7 @@ proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         lives_are(run, units, ls),
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         sent_how(h, cfg, run, units, ls, k, at),
+        run_ok(h, cfg, run, units),
     ensures
         sent_for(h, cfg, ls, at),
 {
@@ -415,6 +480,8 @@ proof fn lemma_lift_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     if sent_by_life(ls, at) || versions_told(h, at) {
     } else if retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) {
         lemma_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+    } else if closed_how(h, cfg, run[k], at) {
+        lemma_lift_closed(h, cfg, run, units, ls, k, at);
     } else {
         lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
         assert(stateless_reset(h, cfg, ls, at));
@@ -446,6 +513,26 @@ proof fn lemma_lift_apart_id(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
 }
 
+/// `retry_first` of a Retry.
+#[verifier::spinoff_prover]
+proof fn lemma_lift_first_retry(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        answered_at(h, cfg, run, units, k, at),
+        unissued(run[k], dcid_retried(h, at)),
+        retry_unheld(h, run[k], at),
+        retry_once(h, ls, at),
+    ensures
+        retry_first(h, cfg, ls, at),
+{
+    hide(server_ok_run);
+    reveal(answered_at);
+    crate::firsts::lemma_first_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
+    lemma_lift_apart_id(h, cfg, run, units, ls, k, at);
+}
+
 /// `retry_first`, of every datagram sent.
 #[verifier::spinoff_prover]
 proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
@@ -455,6 +542,7 @@ proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         sent_how(h, cfg, run, units, ls, k, at),
         !sent_by_life(ls, at) ==> retry_once(h, ls, at),
+        run_ok(h, cfg, run, units),
     ensures
         retry_first(h, cfg, ls, at),
 {
@@ -462,9 +550,10 @@ proof fn lemma_lift_first(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(sent_how);
     reveal(answered_at);
     if sent_by_life(ls, at) || versions_told(h, at) {
-    } else if retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) {
-        crate::firsts::lemma_first_unnamed(h, cfg, run, units, k, ls, dcid_retried(h, at));
-        lemma_lift_apart_id(h, cfg, run, units, ls, k, at);
+    } else if retry_made(h, cfg, at) && unissued(run[k], dcid_retried(h, at)) && retry_unheld(h, run[k], at) {
+        lemma_lift_first_retry(h, cfg, run, units, ls, k, at);
+    } else if closed_how(h, cfg, run[k], at) {
+        lemma_lift_closed(h, cfg, run, units, ls, k, at);
     } else {
         lemma_unnamed(h, cfg, run, units, k, ls, rfc_reset_dcid(ev_data(h[at - 1]))->Some_0);
         assert(stateless_reset(h, cfg, ls, at));

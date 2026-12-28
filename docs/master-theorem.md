@@ -442,8 +442,8 @@ Open:
 - MM-10: `Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements.
 - MM-15 (read): a datagram taken while a timer was due is held and in no event until its turn comes.
 - MM-90: the challenge to the path the client left: quic owes and sends it at every move; that no life sleeps on `owes_left` is proved only of a client that stayed at one address (E7).
-- MM-91's other half: RFC 9000 §8.1.2 says a server SHOULD close with INVALID_TOKEN on a token it knows to be bad; the statement asks for nothing, and
-  ours is silent, so that client waits until it gives up.
+- MM-91's other half: RFC 9000 §8.1.2 says a server SHOULD close with INVALID_TOKEN on a token it knows to be bad. Ours does (`refused_sent`), and the
+  statement accepts that close (`close_made`), but it does not ask for it: a server that drops the Initial meets the statement.
 - MM-62: what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved.
 - An ID we give up (`evict_cid`) leaves the server's count at once, the statement's when its RETIRE_CONNECTION_ID is sent: a
   client that sends one ID too many in between is not closed. To be closed in quic, by counting it until then.

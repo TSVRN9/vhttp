@@ -1203,8 +1203,11 @@ pub(crate) fn sha256_work(msg: &[u8]) -> (res: ([u8; 32], Ghost<nat>))
         res.0@ == spec_sha256(msg@),
         res.1@ == c_sha256(msg@.len()),
 {
-    assert(Seq::<u8>::empty() + msg@ =~= msg@);
-    sha256_cat(&[], msg)
+    // A local, not `&[]`: a promoted constant is a pointer into a static, which ct-check cannot follow once the
+    // message is secret (`site-global-pointer`).
+    let none = [0u8; 0];
+    assert(none@ + msg@ =~= msg@);
+    sha256_cat(&none, msg)
 }
 
 } // verus!
