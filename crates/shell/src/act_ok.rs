@@ -1582,7 +1582,7 @@ proof fn lemma_verdict_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         },
         Act::Lost { .. } => lemma_is_lost(h, cfg, l, n),
         Act::Counted { k, pn, grow } => {
-            assert(to_count(h, cfg, l, l.acts.take(n), k, pn));
+            assert(to_count(h, cfg, l, l.acts.take(n), k, pn, grow));
             if grow {
                 lemma_was_counted(h, cfg, l, n);
             } else {

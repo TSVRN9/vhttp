@@ -60,9 +60,9 @@ pub open spec fn lost_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         ==> none_kept(h, cfg, l, l.acts.take(i)) || takes_reserve(ps) || probes(h, l.acts.take(i)) > 0 && can_probe(ps))
 }
 
-/// The controller takes only a packet that left, counts, was decided, waits, and is of a space in use.
+/// The controller takes only a packet that left, counts, was decided and waits, and grows the window only for one of a space in use.
 pub open spec fn counts_right(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, .. } ==> to_count(h, cfg, l, l.acts.take(i), k, pn))
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Counted { k, pn, grow } ==> to_count(h, cfg, l, l.acts.take(i), k, pn, grow))
 }
 
 } // verus!
