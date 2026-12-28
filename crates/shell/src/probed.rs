@@ -93,7 +93,7 @@ proof fn lemma_persist_kinds(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: 
 }
 
 /// The acts of a step that lets no PTO expire.
-proof fn lemma_step_kinds(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
+pub proof fn lemma_step_kinds(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
         !(act is Pto),
     ensures

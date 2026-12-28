@@ -405,6 +405,7 @@ impl Connection {
                     lemma_told_one(c.recv(m), self.recv(m), m, v);
                 }
                 assert(frames_retire(v.frames, c.peer_cids)) by { reveal(frames_retire); }
+                assert(crate::api_spec::acks::pings_owed(v.frames, c.probe_owed_spec(v.kind))) by { reveal(crate::api_spec::acks::pings_owed); }
                 assert(c.packet_timed(v)) by { reveal(frames_timed); }
                 assert(c.phase_spec() == o.phase_spec());
                 assert forall|i: int| 0 <= i < j implies !(#[trigger] s.take(j as int)[i].kind is OneRtt) by {

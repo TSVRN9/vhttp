@@ -249,10 +249,10 @@ proof fn lemma_sat_crypto(z: SpecConn)
     }
 }
 
-/// The packet numbers sent, of a view that sent nothing, or `sat_ping`, rise.
+/// The packet numbers sent, of a view that sent nothing, or `sat_dgram`, rise.
 proof fn lemma_sat_pns(z: SpecConn)
     requires
-        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
+        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_dgram()] && z.spaces.sent_i.next_pn_spec() == 1,
     ensures
         forall|k: PacketKind| #[trigger] crate::conn::pns_ok(crate::conn::log_pns(z.out_log, k), z.v_sent(k).next_pn_spec()),
 {
@@ -262,7 +262,7 @@ proof fn lemma_sat_pns(z: SpecConn)
         reveal_with_fuel(crate::conn::packets_pns, 2);
         if z.out_log.len() > 0 {
             assert(z.out_log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
-            assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+            assert(sat_dgram().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
         }
     }
 }
@@ -286,7 +286,7 @@ proof fn lemma_sat_held(z: SpecConn)
 /// Nor is a number passed over.
 proof fn lemma_sat_numbered(z: SpecConn)
     requires
-        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
+        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_dgram()] && z.spaces.sent_i.next_pn_spec() == 1,
         z.spaces.sent_h.next_pn_spec() == 0,
         z.spaces.sent_1.next_pn_spec() == 0,
     ensures
@@ -299,16 +299,16 @@ proof fn lemma_sat_numbered(z: SpecConn)
         reveal_with_fuel(crate::conn::packets_pns, 2);
         if z.out_log.len() > 0 {
             assert(z.out_log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
-            assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+            assert(sat_dgram().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
         }
     }
 }
 
-/// `conn_inv`'s conjuncts over the packets sent and received, of a view that sent nothing, or `sat_ping`.
+/// `conn_inv`'s conjuncts over the packets sent and received, of a view that sent nothing, or `sat_dgram`.
 proof fn lemma_sat_quiet(z: SpecConn)
     requires
         sat_tops(z),
-        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
+        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_dgram()] && z.spaces.sent_i.next_pn_spec() == 1,
         z.spaces.sent_h.next_pn_spec() == 0,
         z.spaces.sent_1.next_pn_spec() == 0,
     ensures
@@ -341,7 +341,7 @@ proof fn lemma_sat_quiet(z: SpecConn)
         reveal_with_fuel(crate::conn::packets_pns, 2);
         if z.out_log.len() > 0 {
             assert(z.out_log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
-            assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+            assert(sat_dgram().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
         }
     }
     lemma_sat_log(z);
@@ -983,7 +983,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& !z.spaces.recv_1.is_duplicate_spec(0)
     &&& forall|pn: u64| !#[trigger] z.spaces.recv_i.is_duplicate_spec(pn)
     &&& w.pkt.dcid == z.hs.ids@.odcid
-    &&& z.cids.issued_g[0] == sat_ping().packets[0].scid
+    &&& z.cids.issued_g[0] == sat_dgram().packets[0].scid
     &&& z.cids.issued_g.len() > 0 && z.hs.local_tp@.initial_source_connection_id == Some(z.cids.issued_g[0])
 }
 
@@ -1002,7 +1002,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..w.zq.spaces },
         rs: Some(sat_v1()),
         ld: sat_ld1(),
-        out_log: seq![sat_ping()],
+        out_log: seq![sat_dgram()],
         lc: SpecLifecycle { idle: IdleTimer { last: w.zq.now, eliciting_since_rx: true }, ..w.zq.lc },
         ..w.zq
     }
@@ -1285,10 +1285,10 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
     lemma_tidy_on(p.s5, p.s6);
 }
 
-/// What `conn_inv` says of the datagrams sent, over none or `sat_ping`.
+/// What `conn_inv` says of the datagrams sent, over none or `sat_dgram`.
 proof fn lemma_sat_log(z: SpecConn)
     requires
-        z.out_log.len() == 0 || z.out_log == seq![sat_ping()],
+        z.out_log.len() == 0 || z.out_log == seq![sat_dgram()],
     ensures
         crate::api_spec::p6::resp_ratio_ok(z),
         crate::api_spec::cid_hist::cid_reuse_ok(z),
@@ -1300,22 +1300,23 @@ proof fn lemma_sat_log(z: SpecConn)
         reveal(crate::api_spec::p6::resp_ratio_ok);
         reveal(crate::api_spec::cid_hist::cid_reuse_ok);
     } else {
-        let d = sat_ping();
+        let d = sat_dgram();
         assert(z.out_log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
         assert(z.out_log.last() == d);
         assert(!crate::api_spec::p6::has_response(d));
         reveal(crate::api_spec::p6::resp_ratio_ok);
         reveal(crate::api_spec::cid_hist::cid_reuse_ok);
         reveal_with_fuel(crate::api_spec::p6::resp_count, 2);
+        lemma_sat_dgram_crypto(z.tls_out);
     }
     lemma_sat_sealed(z.out_log);
     lemma_sat_no_done(z.out_log, z.live.complete);
 }
 
-/// `sat_ping` has no HANDSHAKE_DONE frame.
+/// `sat_dgram` has no HANDSHAKE_DONE frame.
 proof fn lemma_sat_no_done(log: Seq<SpecOutDatagram>, done: bool)
     requires
-        log.len() == 0 || log == seq![sat_ping()],
+        log.len() == 0 || log == seq![sat_dgram()],
     ensures
         crate::api_spec::crypto_log::log_done(log, done),
 {
@@ -1326,7 +1327,7 @@ proof fn lemma_sat_no_done(log: Seq<SpecOutDatagram>, done: bool)
 /// One Initial packet is within the AEAD's limit.
 proof fn lemma_sat_sealed(log: Seq<SpecOutDatagram>)
     requires
-        log.len() == 0 || log == seq![sat_ping()],
+        log.len() == 0 || log == seq![sat_dgram()],
     ensures
         crate::conn::hs_sealed_ok(log),
 {
@@ -1334,28 +1335,30 @@ proof fn lemma_sat_sealed(log: Seq<SpecOutDatagram>)
     reveal_with_fuel(crate::conn::packets_pns, 2);
     if log.len() > 0 {
         assert(log.drop_last() =~= Seq::<SpecOutDatagram>::empty());
-        assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+        assert(sat_dgram().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     }
 }
 
-/// `sat_ping`'s size, and that its one packet is in flight.
-proof fn lemma_sat_ping()
+/// `sat_dgram`'s size, and that its one packet is in flight.
+proof fn lemma_sat_dgram()
     ensures
-        crate::datagram::out_datagram_len(sat_ping()) == 1200,
-        crate::datagram::out_packet_len(sat_ping().packets[0]) == 1200,
-        crate::datagram::out_packet_wf(sat_ping().packets[0], None),
-        ld_sent::elic(sat_ping().packets[0]),
-        ld_sent::sent_more(sents(sat_ld0().steps), sents(sat_ld1().steps), sat_ping().packets, 0, 0),
+        crate::datagram::out_datagram_len(sat_dgram()) == 1200,
+        crate::datagram::out_packet_len(sat_dgram().packets[0]) == 1200,
+        crate::datagram::out_packet_wf(sat_dgram().packets[0], None),
+        ld_sent::elic(sat_dgram().packets[0]),
+        ld_sent::sent_more(sents(sat_ld0().steps), sents(sat_ld1().steps), sat_dgram().packets, 0, 0),
 {
-    let s = sat_ping().packets;
+    let s = sat_dgram().packets;
     let p = s[0];
     assert(p.frames.drop_last() =~= Seq::<SpecFrame>::empty());
     reveal_with_fuel(crate::payload::spec_frames_bytes, 2);
-    assert(crate::datagram::frames_len(p) == 1);
+    crate::conn::lemma_crypto_len(0, Seq::empty());
+    assert(p.frames[0]->Crypto_data =~= Seq::<u8>::empty());
+    assert(crate::datagram::frames_len(p) == 3);
     vstd::arithmetic::power2::lemma2_to64();
     reveal_with_fuel(crate::datagram::packets_len, 2);
     assert(s.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
-    assert(spec_frame_type(p.frames[0]) == 1);
+    assert(spec_frame_type(p.frames[0]) == 6);
     assert(crate::payload::ack_eliciting(spec_frame_type(p.frames[0])));
     reveal_with_fuel(sents, 3);
     let (a, b) = (sents(sat_ld0().steps), sents(sat_ld1().steps));
@@ -1464,7 +1467,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         sat_ctx(z.crypto.ctx_h),
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_polled(z),
-        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1,
+        z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_dgram()] && z.spaces.sent_i.next_pn_spec() == 1,
         z.spaces.sent_h.next_pn_spec() == 0,
         z.spaces.sent_1.next_pn_spec() == 0,
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
@@ -1558,7 +1561,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& sat_ctx(z.crypto.ctx_h)
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_polled(z)
-    &&& z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_ping()] && z.spaces.sent_i.next_pn_spec() == 1
+    &&& z.out_log.len() == 0 && z.spaces.sent_i.next_pn_spec() == 0 || z.out_log == seq![sat_dgram()] && z.spaces.sent_i.next_pn_spec() == 1
     &&& z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.next_pn_spec() == 0
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
@@ -1675,8 +1678,8 @@ proof fn lemma_sat_open_ld(w: SatOpen, p: SatOpenParts)
     crate::api_spec::ld_run::lemma_sat_ld();
 }
 
-/// `sat_ping`, sent on a connection that sent nothing: the logs still say what the next frame is judged by.
-proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
+/// `sat_dgram`, sent on a connection that sent nothing: the logs still say what the next frame is judged by.
+proof fn lemma_sat_dgram_tied(o: SpecConn, n: SpecConn)
     requires
         crate::rfc_conn::conn_tied(o),
         o.v_phase_spec() is Open,
@@ -1687,7 +1690,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
         o.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None }),
         o.streams.streams matches Some(s) ==> s.wf(),
         sat_tops(o),
-        // The client's one ID is empty, and the PING goes under it.
+        // The client's one ID is empty, and the datagram goes under it.
         o.cids.peer_cids.received_cids().dom().contains(0u64) && o.cids.peer_cids.received_cids()[0u64].0.len() == 0,
         o.cids.peer_cids.entries().len() == 1 && o.cids.peer_cids.entries()[0].2 is None,
         n == (SpecConn {
@@ -1695,7 +1698,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
             spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..o.spaces },
             rs: n.rs,
             ld: n.ld,
-            out_log: seq![sat_ping()],
+            out_log: seq![sat_dgram()],
             lc: SpecLifecycle { idle: n.lc.idle, ..o.lc },
             ..o
         }),
@@ -1705,7 +1708,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
 {
     broadcast use crate::cid::lemma_stay_same;
     use crate::conn::*;
-    let d = sat_ping();
+    let d = sat_dgram();
     assert forall|k: PacketKind| (#[trigger] n.v_recv(k)).wf() && n.v_recv(k) == o.v_recv(k) by {
         super::unfold::lemma_unfold_v_recv(o, k);
         super::unfold::lemma_unfold_v_recv(n, k);
@@ -1713,7 +1716,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
     super::unfold::lemma_unfold_v_now_spec(o);
     super::unfold::lemma_unfold_v_now_spec(n);
     assert forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), n.v_recv(k), k, d.packets) by {
-        assert(d.packets[0].frames[0] is Ping);
+        assert(d.packets[0].frames[0] is Crypto);
         lemma_told_same(o.v_recv(k), k, d.packets);
     }
     crate::conn::lemma_credits_view_same(n);
@@ -1749,7 +1752,7 @@ proof fn lemma_sat_ping_tied(o: SpecConn, n: SpecConn)
     assert forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.v_recv(k), n.v_recv(k), k, d.packets) by {
         super::unfold::lemma_unfold_v_recv(o, k);
         super::unfold::lemma_unfold_v_recv(n, k);
-        assert(d.packets[0].frames[0] is Ping);
+        assert(d.packets[0].frames[0] is Crypto);
         crate::conn::lemma_told_same(o.v_recv(k), k, d.packets);
     }
     assert(crate::api_spec::acks::frames_retire(sent_frames(d.packets), o.cids.peer_cids)) by {
@@ -1879,7 +1882,7 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_fresh(w, p);
     lemma_sat_open_limits(w, p);
     p.s0.lemma_removed_released();
-    lemma_sat_ping_tied(w.zd, w.zy);
+    lemma_sat_dgram_tied(w.zd, w.zy);
     lemma_tidy_refl(p.s0);
     lemma_same_pns_tied(w.zy, w.zo);
     lemma_sat_open_judged(w, p);
@@ -2632,6 +2635,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
             assert(i == 0);
         }
     }
+    crate::api_spec::ld_late::lemma_gave_none(z.ld, z.ld.steps.len() as int);
     assert(crate::conn::conn_ld_timed(z, z)) by {
         lemma_sat_slot(z);
     }
@@ -2810,24 +2814,24 @@ proof fn lemma_sat_open_done_h2(w: SatOpen, p: SatOpenParts)
     assert(sat_h2()[1] != sat_h3()[1]);
 }
 
-/// The send of `sat_ping` before completion.
+/// The send of `sat_dgram` before completion.
 proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping())),
+        conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_dgram())),
 {
     let (o, n) = (w.zd, w.zy);
     lemma_sat_open_rec(w, p);
     lemma_sat_open_rest(w, p);
-    lemma_sat_ping_ok(o, n);
+    lemma_sat_dgram_ok(o, n);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_blocked(n);
     lemma_sat_open_sent(w, p);
     super::unfold::lemma_unfold_v_done_state(o);
     super::unfold::lemma_unfold_v_done_state(n);
     assert(o.paths.paths.ids()[0] == 0u64);
-    assert(o.v_out_log().push(sat_ping()) =~= n.v_out_log());
+    assert(o.v_out_log().push(sat_dgram()) =~= n.v_out_log());
     assert(conn_tx_ended(o, n)) by {
         super::unfold::lemma_unfold_v_phase_spec(n);
     }
@@ -2835,7 +2839,7 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
     lemma_sat_send_step(o, n);
 }
 
-/// What `sat_ping` itself is, sent from `o` to `n` (split from `lemma_sat_send_step` for the rlimit).
+/// What `sat_dgram` itself is, sent from `o` to `n` (split from `lemma_sat_send_step` for the rlimit).
 proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
     requires
         n.v_done_state() == o.v_done_state(),
@@ -2849,7 +2853,7 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
         o.spaces.sent_1.next_pn == 0,
     ensures
         ({
-            let d = sat_ping();
+            let d = sat_dgram();
             &&& initial_padded(d)
             &&& v_same_dcid(d)
             &&& o.v_mtu_failed_at(d.path) ==> mtu_failed_frames(d)
@@ -2866,7 +2870,7 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
             &&& forall|k: PacketKind| !(#[trigger] o.v_live(k) && o.v_sent(k).next_pn_spec() == pn_end(k))
         }),
 {
-    lemma_sat_ping();
+    lemma_sat_dgram();
     assert forall|k: PacketKind| !(#[trigger] o.v_no_pn(k)) by {
         super::unfold::lemma_unfold_v_no_pn(o, k);
         super::unfold::lemma_unfold_v_sent(o, k);
@@ -2874,22 +2878,22 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
     }
 }
 
-/// `sat_ping` gives no connection ID, and has room for no frame polled.
-proof fn lemma_sat_ping_plain(polled: Seq<SpecFrame>)
+/// `sat_dgram` gives no connection ID, and has room for no frame polled.
+proof fn lemma_sat_dgram_plain(polled: Seq<SpecFrame>)
     requires
         polled.len() == 0,
     ensures
-        crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) == Seq::<(u64, Seq<u8>)>::empty(),
-        crate::conn::polled_placed(polled, sat_ping()),
+        crate::conn::ids_of(crate::conn::sent_frames(sat_dgram().packets)) == Seq::<(u64, Seq<u8>)>::empty(),
+        crate::conn::polled_placed(polled, sat_dgram()),
 {
-    assert(crate::conn::ids_of(crate::conn::sent_frames(sat_ping().packets)) =~= Seq::<(u64, Seq<u8>)>::empty()) by {
+    assert(crate::conn::ids_of(crate::conn::sent_frames(sat_dgram().packets)) =~= Seq::<(u64, Seq<u8>)>::empty()) by {
         reveal_with_fuel(crate::conn::sent_frames, 2);
-        assert(sat_ping().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
-        crate::conn::lemma_ids_none(crate::conn::sent_frames(sat_ping().packets));
+        assert(sat_dgram().packets.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
+        crate::conn::lemma_ids_none(crate::conn::sent_frames(sat_dgram().packets));
     }
-    assert(crate::conn::polled_placed(polled, sat_ping())) by {
+    assert(crate::conn::polled_placed(polled, sat_dgram())) by {
         assert(crate::conn::polled_streams(polled) =~= Seq::<SpecFrame>::empty());
-        let f = sat_ping().packets[0].frames;
+        let f = sat_dgram().packets[0].frames;
         assert(f.skip(f.len() as int) =~= Seq::<SpecFrame>::empty());
     }
 }
@@ -2904,7 +2908,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         n.v_phase_spec() is Open,
         n.v_polled().len() == 0,
         crate::conn::conn_ld_sent(o, n, false),
-        ld_sent::conn_sent_counted(o, n, Some(sat_ping())),
+        ld_sent::conn_sent_counted(o, n, Some(sat_dgram())),
         n.v_poll_left() < o.v_poll_left(),
         n.v_burst_live(),
         n.v_crypto_kept(o),
@@ -2913,15 +2917,15 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         conn_hist_step(o, n, ISet::empty(), None),
         conn_turn(o, n),
         frame_poll_transmit(o, n),
-        v_transmit_ok(o, n, sat_ping()),
+        v_transmit_ok(o, n, sat_dgram()),
         n.v_timers_later(0),
         n.v_done_state() == o.v_done_state(),
-        n.v_out_log() == o.v_out_log().push(sat_ping()),
+        n.v_out_log() == o.v_out_log().push(sat_dgram()),
         n.polled.len() == 0,
         n.now == 0,
         o.now == 0,
-        conn_paths_sent(o, n, Some(sat_ping())),
-        crate::api_spec::echoes::echoes_out(o, n, Some(sat_ping())),
+        conn_paths_sent(o, n, Some(sat_dgram())),
+        crate::api_spec::echoes::echoes_out(o, n, Some(sat_dgram())),
         conn_paths_kept(o, n),
         conn_tx_ended(o, n),
         n.hs.ids@.client_scid == Seq::<u8>::empty(),
@@ -2936,14 +2940,14 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         o.cids.peer_cids.entries().len() == 1,
         o.cids.peer_cids.entries()[0].2 is None,
     ensures
-        conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
+        conn_step_poll_transmit(o, n, 0, Some(sat_dgram())),
 {
-    lemma_sat_ping_told(o, n);
+    lemma_sat_dgram_told(o, n);
     super::unfold::lemma_unfold_v_peer_ids(o);
     super::unfold::lemma_unfold_v_peer_ids(n);
-    crate::conn::lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(sat_ping()));
+    crate::conn::lemma_ids_idle(o.rs, o.cids.peer_cids, o.cids.local_cids, Some(sat_dgram()));
     crate::conn::lemma_credits_view_same(n);
-    lemma_sat_ping_plain(n.v_polled());
+    lemma_sat_dgram_plain(n.v_polled());
     assert(o.cids.local_cids.sent_spec() + Seq::<(u64, Seq<u8>)>::empty() =~= o.cids.local_cids.sent_spec());
     crate::streams::lemma_frame_set_empty();
     super::unfold::lemma_unfold_v_polled(n);
@@ -2951,7 +2955,7 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
     super::unfold::lemma_unfold_v_half_opened(n, o);
     super::unfold::lemma_unfold_v_flight_sent(o);
     lemma_sat_send_ping(o, n);
-    lemma_sat_ping_log(o.out_log, o.tls_out);
+    lemma_sat_dgram_log(o.out_log, o.tls_out);
     super::unfold::lemma_unfold_v_out_log(o);
     super::unfold::lemma_unfold_v_out_log(n);
 }
@@ -2961,11 +2965,11 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
-        conn_paths_sent(w.zd, w.zy, Some(sat_ping())),
-        crate::api_spec::echoes::echoes_out(w.zd, w.zy, Some(sat_ping())),
+        conn_paths_sent(w.zd, w.zy, Some(sat_dgram())),
+        crate::api_spec::echoes::echoes_out(w.zd, w.zy, Some(sat_dgram())),
         conn_paths_kept(w.zd, w.zy),
 {
-    lemma_sat_ping();
+    lemma_sat_dgram();
     let (a, b) = (w.zd.paths.paths, w.zy.paths.paths);
     reveal(crate::api_spec::path_heard::paths_sent);
     assert(a.ids()[0] == 0u64);
@@ -2973,8 +2977,8 @@ proof fn lemma_sat_open_sent(w: SatOpen, p: SatOpenParts)
     assert forall|q: PathId| #[trigger] a.has(q) == b.has(q) && (b.has(q) ==> q == 0) by {
         if a.ids().contains(q) {}
     }
-    assert(!crate::api_spec::path_heard::path_frame(sat_ping().packets[0].frames[0]));
-    crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_ping()));
+    assert(!crate::api_spec::path_heard::path_frame(sat_dgram().packets[0].frames[0]));
+    crate::api_spec::echoes::lemma_echoes_still(w.zd, w.zy, Some(sat_dgram()));
 }
 
 /// `lemma_sat_open_first`'s logs and judges (split for the rlimit).
@@ -3043,38 +3047,47 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
 }
 
-/// `sat_ping` has no CRYPTO or NEW_CONNECTION_ID frame, so a log keeps what it says of them.
-proof fn lemma_sat_ping_log(log: Seq<SpecOutDatagram>, w: crate::api_spec::crypto_log::SpecTlsOut)
+/// `sat_dgram`'s CRYPTO frame, of no data, is what TLS wrote at its offset.
+proof fn lemma_sat_dgram_crypto(w: crate::api_spec::crypto_log::SpecTlsOut)
     ensures
-        crate::api_spec::crypto_log::log_crypto(log, w) ==> crate::api_spec::crypto_log::log_crypto(log.push(sat_ping()), w),
+        crate::api_spec::crypto_log::dgram_crypto(sat_dgram(), w),
+{
+    assert(sat_dgram().packets[0].frames[0]->Crypto_data =~= w.i.subrange(0, 0));
+}
+
+/// `sat_dgram` has a CRYPTO frame of no data and no NEW_CONNECTION_ID frame, so a log keeps what it says of them.
+proof fn lemma_sat_dgram_log(log: Seq<SpecOutDatagram>, w: crate::api_spec::crypto_log::SpecTlsOut)
+    ensures
+        crate::api_spec::crypto_log::log_crypto(log, w) ==> crate::api_spec::crypto_log::log_crypto(log.push(sat_dgram()), w),
 {
     if crate::api_spec::crypto_log::log_crypto(log, w) {
-        crate::api_spec::crypto_log::lemma_log_push(log, w, sat_ping());
+        lemma_sat_dgram_crypto(w);
+        crate::api_spec::crypto_log::lemma_log_push(log, w, sat_dgram());
     }
 }
 
-/// What the send does to loss recovery: `sat_ping` is what its history sent.
+/// What the send does to loss recovery: `sat_dgram` is what its history sent.
 proof fn lemma_sat_open_rec(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         crate::conn::conn_ld_sent(w.zd, w.zy, false),
-        ld_sent::conn_sent_counted(w.zd, w.zy, Some(sat_ping())),
+        ld_sent::conn_sent_counted(w.zd, w.zy, Some(sat_dgram())),
         w.zy.v_poll_left() < w.zd.v_poll_left(),
         w.zy.v_burst_live(),
 {
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::api::recovery::burst_ok);
     crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_ping();
+    lemma_sat_dgram();
     reveal(crate::conn::rec_left);
     let (a, b) = (rec_init(0), sat_v1());
     assert(a.burst_sent == 0 && b.burst_sent == 1200);
     assert(b.probes_owed == a.probes_owed);
     assert(a.probes_owed[0] == 0 && a.probes_owed[1] == 0 && a.probes_owed[2] == 0);
     assert(crate::api::recovery::sub0(crate::api::recovery::BURST, 0) == 12000 && crate::api::recovery::sub0(crate::api::recovery::BURST, 1200) == 10800);
-    assert(ld_sent::flying(sat_ping().packets).len() > 0) by {
-        assert(ld_sent::elic(sat_ping().packets[0])) by { assert(sat_ping().packets[0].frames[0] is Ping); }
+    assert(ld_sent::flying(sat_dgram().packets).len() > 0) by {
+        assert(ld_sent::elic(sat_dgram().packets[0])) by { assert(sat_dgram().packets[0].frames[0] is Crypto); }
         reveal_with_fuel(ld_sent::flying, 2);
     }
     assert(crate::conn::MIN_PACKET == 18);
@@ -3099,19 +3112,19 @@ proof fn lemma_sat_open_rest(w: SatOpen, p: SatOpenParts)
     lemma_sat_refl(w.zd, p.s0);
 }
 
-/// `sat_ping` acknowledges and retires nothing.
-proof fn lemma_sat_ping_told(o: SpecConn, n: SpecConn)
+/// `sat_dgram` acknowledges and retires nothing.
+proof fn lemma_sat_dgram_told(o: SpecConn, n: SpecConn)
     ensures
-        crate::api_spec::acks::conn_acks_told(o, n, Some(sat_ping())),
+        crate::api_spec::acks::conn_acks_told(o, n, Some(sat_dgram())),
 {
     reveal(crate::api_spec::acks::conn_acks_told);
-    lemma_sat_ping();
+    lemma_sat_dgram();
 }
 
-/// `sat_ping` leaves `n` as `v_transmit_ok` has it.
-proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
+/// `sat_dgram` leaves `n` as `v_transmit_ok` has it.
+proof fn lemma_sat_dgram_ok(o: SpecConn, n: SpecConn)
     requires
-        o.cids.issued_g[0] == sat_ping().packets[0].scid,
+        o.cids.issued_g[0] == sat_dgram().packets[0].scid,
         o.live.live_i,
         o.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None }),
         n.spaces.sent_i == (SpecPns { next_pn: 1, largest_acked: None }),
@@ -3119,10 +3132,11 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
         n.spaces.sent_1 == o.spaces.sent_1,
         n.spaces.recv_i == o.spaces.recv_i && n.spaces.recv_h == o.spaces.recv_h && n.spaces.recv_1 == o.spaces.recv_1,
     ensures
-        v_transmit_ok(o, n, sat_ping()),
+        v_transmit_ok(o, n, sat_dgram()),
 {
-    let s = sat_ping().packets;
-    lemma_sat_ping();
+    let s = sat_dgram().packets;
+    lemma_sat_dgram();
+    lemma_sat_dgram_crypto(n.tls_out);
     super::unfold::lemma_unfold_v_tx_keyed(o, s[0].kind);
     assert(s.drop_last() =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     assert(n.v_packet_said(o, s[0])) by {
@@ -3130,6 +3144,7 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
         reveal(crate::api_spec::acks::frames_timed);
         reveal(crate::api_spec::acks::frames_retire);
         reveal(crate::api_spec::acks::retires_other);
+        reveal(crate::api_spec::acks::pings_owed);
     }
     assert forall|k: PacketKind| crate::conn::pns_built(#[trigger] crate::conn::packets_pns(s, k), o.v_sent(k).next_pn_spec(), n.v_sent(k).next_pn_spec()) by {
         super::unfold::lemma_unfold_v_sent(o, k);
@@ -3139,7 +3154,7 @@ proof fn lemma_sat_ping_ok(o: SpecConn, n: SpecConn)
     assert forall|k: PacketKind| #[trigger] crate::conn::acks_told(o.v_recv(k), n.v_recv(k), k, s) by {
         super::unfold::lemma_unfold_v_recv(o, k);
         super::unfold::lemma_unfold_v_recv(n, k);
-        assert(s[0].frames[0] is Ping);
+        assert(s[0].frames[0] is Crypto);
         crate::conn::lemma_told_same(o.v_recv(k), k, s);
     }
     reveal_with_fuel(crate::conn::packets_pns, 2);

@@ -1095,6 +1095,8 @@ proof fn lemma_probe_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
+    hide(pings_due);
+    crate::critic::get::sends::lemma_pathless_due(a, ps);
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);

@@ -539,6 +539,7 @@ impl Connection {
         requires
             c.built_ok(o, s),
             Connection::pass_kept(c, *self, now),
+            self.probes_from(c),
         ensures
             self.built_ok(o, s),
     {
@@ -656,6 +657,7 @@ impl Connection {
         ) == Multiset::<PieceKey>::empty()
         &&& v1.probes_owed.len() == 3
         &&& forall|k: PacketKind| #[trigger] v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, i, k)
+        &&& c.probes_from(o)
         &&& v1.space_gen == v0.space_gen
         &&& v1.records_total == v0.records_total + n_elic(s.take(i))
         &&& cwnd_gate(v1, q) == cwnd_gate(v0, q)
@@ -774,6 +776,15 @@ impl Connection {
                 }
                 assert(w.probes_owed[sp(j)] == v.probes_owed[sp(j)]);
                 lemma_probe_in(s, i, j);
+            }
+        }
+        assert(n.probes_from(o)) by {
+            assert forall|j: PacketKind| #[trigger] n.probe_owed_spec(j) implies o.probe_owed_spec(j) by {
+                assert(w.probes_owed[sp(j)] == v.probes_owed[sp(j)] || w.probes_owed[sp(j)] == 0) by {
+                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+                assert(c.probe_owed_spec(j));
             }
         }
         assert forall|j: int| i + 1 <= j < s.len() implies {
@@ -899,6 +910,7 @@ impl Connection {
         ensures
             c.pend@ == pend_empty(),
             Connection::flight_counted(o, c, s, now),
+            c.probes_from(o),
     {
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
@@ -1052,6 +1064,7 @@ impl Connection {
             Connection::pass_kept(*old(self), *final(self), now),
             built_sizes(final(self).rs, d@.packets),
             Connection::flight_counted(*old(self), *final(self), d@.packets, now),
+            final(self).probes_from(*old(self)),
             old(bud).n() - final(bud).n() <= 3 * c_tx_com(),
             crate::api_spec::crypto_log::dgram_below(d@, final(self).ctx_h.sent_end_spec() as nat),
     {

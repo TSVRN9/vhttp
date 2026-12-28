@@ -346,9 +346,7 @@ proof fn lemma_burst_of(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w
         reveal(fired_right);
         if !unfired(q.h3s.conn.ld, n) {
             let e = choose|e: LdEnv| #[trigger] timed_by(p, q, e);
-            if q.h3s.conn.ld == p.h3s.conn.ld {
-                lemma_unfired_none(q.h3s.conn.ld, n);
-            }
+            quic::api_spec::ld_late::lemma_gave_fired(q.h3s.conn.ld, n);
         }
     }
 }

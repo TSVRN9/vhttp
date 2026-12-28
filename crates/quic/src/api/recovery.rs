@@ -1555,6 +1555,11 @@ pub trait RecoveryApi: Sized {
 // The satisfiability witness (§7.3)
 // =====================================================================================================================
 
+/// The one frame of `sat_rec`: a CRYPTO frame with no data.
+pub open spec fn sat_desc() -> crate::sent::RecFrame {
+    crate::sent::RecFrame::Crypto { off: 0, len: 0 }
+}
+
 /// The record the witness sends and then has acknowledged: 1200 bytes on path 0, ack-eliciting.
 pub open spec fn sat_rec() -> SpecRecord {
     SpecRecord {
@@ -1566,7 +1571,7 @@ pub open spec fn sat_rec() -> SpecRecord {
         epoch: 0,
         path_datagram: false,
         acked_before: false,
-        frames: seq![],
+        frames: seq![sat_desc()],
     }
 }
 
@@ -1678,9 +1683,9 @@ pub proof fn lemma_sat_rec_chain()
         rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
         rec_inv(sat_v2()),
         seq(sat_tree()).len() == 1,
-        // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
+        // R6: the record's frames are its buffer's; one of `sat_desc` alone (`sat_rec_tree` builds it) matches `sat_rec`.
         forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
-            f@ == Seq::<crate::sent::RecFrame>::empty() ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
+            f@ == seq![sat_desc()] ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
         rec_step_pump(sat_v2(), sat_v3(), 0, 0),
         pump_report(sat_v2()) == Some((false, sat_rec())),
         rec_measure(sat_v3()) < rec_measure(sat_v2()),
@@ -1727,7 +1732,7 @@ pub proof fn lemma_sat_rec_chain()
         assert(seq::<SentRecord>(None) =~= Seq::empty());
     }
     assert forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
-        f@ == Seq::<crate::sent::RecFrame>::empty() implies rec_matches(
+        f@ == seq![sat_desc()] implies rec_matches(
         #[trigger] seq(sat_tree_of(f))[0].1,
         sat_rec(),
     ) by {
@@ -1789,7 +1794,7 @@ proof fn lemma_sat_rec_amended()
     }
 }
 
-/// The record `sat_tree` names exists with an exact, empty frame buffer (`rec_ok`, R5/D19): `CapVec`'s fields are
+/// The record `sat_tree` names exists with an exact frame buffer (`rec_ok`, R5/D19): `CapVec`'s fields are
 /// closed, so its constructor shows it (as T20's `sat_ConnApi`). Never called; the plain build drops it.
 #[cfg(verus_keep_ghost)]
 pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
@@ -1800,7 +1805,8 @@ pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
         seq(t)[0].1.rec_ok(),
         t == sat_tree_of(seq(t)[0].1.frames),
 {
-    let frames = byteq::capvec::CapVec::<crate::sent::RecFrame>::new(0);
+    let mut frames = byteq::capvec::CapVec::<crate::sent::RecFrame>::new(1);
+    frames.push(crate::sent::RecFrame::Crypto { off: 0, len: 0 });
     let p = SentRecord {
         pn: 0,
         time: 0,
@@ -1816,7 +1822,7 @@ pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
     proof {
         assert(seq::<SentRecord>(None) =~= Seq::empty());
         assert(seq(t) =~= seq![(0u64, p)]);
-        assert(frames@ =~= seq![]);
+        assert(frames@ =~= seq![sat_desc()]);
         assert(avl_wf::<SentRecord>(None));
         reveal_with_fuel(byteq::avl::wf, 2);
         assert(byteq::avl::keys_lt::<SentRecord>(None, 0) && byteq::avl::keys_gt::<SentRecord>(None, 0));
@@ -1955,9 +1961,9 @@ pub proof fn sat_RecoveryApi()
         rec_inv(sat_v1()),
         rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
         seq(sat_tree()).len() == 1,
-        // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
+        // R6: the record's frames are its buffer's; one of `sat_desc` alone (`sat_rec_tree` builds it) matches `sat_rec`.
         forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
-            f@ == Seq::<crate::sent::RecFrame>::empty() ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
+            f@ == seq![sat_desc()] ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
         rec_inv(sat_v2()),
         rec_step_pump(sat_v2(), sat_v3(), 0, 0),
         pump_report(sat_v2()) == Some((false, sat_rec())),

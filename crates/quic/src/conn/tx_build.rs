@@ -745,6 +745,7 @@ impl Connection {
             reveal(frames_timed);
             reveal(frames_retire);
             reveal(retires_other);
+            reveal(crate::api_spec::acks::pings_owed);
         }
         let s = d.packets;
         assert(forall|i: int| 0 <= i < s.len() ==> i == 0 && #[trigger] s[i] == p);
