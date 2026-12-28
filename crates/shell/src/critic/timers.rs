@@ -184,6 +184,7 @@ proof fn lemma_complete_lasts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         hs_complete(h, cfg, l, a) || tls(h, cfg, l, a).0.phase is Failed,
     decreases a.len() - m,
 {
+    hide(tls);
     if m == a.len() {
         assert(a.take(m) =~= a);
     } else {

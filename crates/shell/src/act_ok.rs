@@ -1140,7 +1140,12 @@ proof fn lemma_is_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
     ensures
         act_ok(h, cfg, l, a, Act::Gone { at }),
 {
+    hide(act_ok);
+    hide(gone_ok);
+    hide(gone_in);
+    hide(crate::gone_idle::gone_excused);
     reveal(gone_left);
+    crate::critic::fixed::lemma_gone_act(h, cfg, l, a, at);
 }
 
 #[verifier::spinoff_prover]
