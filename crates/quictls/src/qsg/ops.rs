@@ -1415,6 +1415,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
+            self.lemma_timer();
         }
         self.s.count_record(Tracked(b));
         let ghost c2 = self.s.view().conn;

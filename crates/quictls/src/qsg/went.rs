@@ -734,6 +734,54 @@ pub proof fn lemma_went_retire(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     lemma_went_same(old, new, t);
 }
 
+/// A record counted: nothing is received, and the recovery only takes what was acknowledged or lost (one `Pump`).
+pub proof fn lemma_went_count(old: SpecQuicServer, new: SpecQuicServer, t: u64)
+    requires
+        crate::api::qs_count_step(old, new),
+    ensures
+        still(old, new),
+        went(old, new, t),
+        forall|p: PathId| #[trigger] lone(old, p) ==> lone(new, p),
+{
+    let (o, n) = (old.h3s.conn.ld, new.h3s.conn.ld);
+    let mad = old.h3s.conn.v_peer_mad_spec();
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(old.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(new.h3s.conn);
+    reveal(quic::conn::conn_ld_pumped);
+    if new.h3s.conn.v_phase_spec() !is Open {
+    } else if n == o {
+        lemma_went_same(old, new, t);
+    } else {
+        assert(old.h3s.conn.v_phase_spec() is Open);
+        assert(mad == ack_tp_in(old.log).mad) by {
+            reveal(crate::api_spec::qs_gone::timer_told);
+        }
+        lemma_calm_pumped(o, n, mad);
+        quic::api_spec::ld_heard::lemma_heard_one_grew(o, n, quic::api_spec::ld_run::LdAct::Pump { mad, now: o.now_state().clock });
+        lemma_lossless_pumped(o, n, mad);
+        lemma_mads_pumped(o, n, mad);
+        lemma_mads_none(o, o.steps.len() as int, ack_tp_in(old.log).mad);
+        assert(n.steps.len() == o.steps.len() + 1);
+        assert(lost_by(n, o.steps.len() as int, new.h3s.conn.now)) by {
+            reveal(lossless);
+            reveal(lost_by);
+        }
+        assert(unfired(n, o.steps.len() as int)) by {
+            reveal(unfired);
+        }
+        assert(marks_last(n, o.steps.len() as int)) by {
+            reveal(marks_last);
+        }
+        reveal(fired_right);
+        lemma_went_calm(old, new, t);
+    }
+    assert forall|p: PathId| #[trigger] lone(old, p) implies lone(new, p) by {
+        if new.h3s.conn.v_phase_spec() is Open && n != o {
+            lemma_homed_pumped(o, n, mad, path_slot(p));
+        }
+    }
+}
+
 pub proof fn lemma_went_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>, r: Result<
     (),
     SendError,

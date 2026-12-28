@@ -152,6 +152,8 @@ pub open spec fn qs_count_step(old: SpecQuicServer, new: SpecQuicServer) -> bool
     &&& qs_h3s_only(old, new)
     &&& h3s_conn_only(old.h3s, new.h3s)
     &&& quic::api_spec::conn_step::conn_step_counted(old.v_conn_spec(), new.v_conn_spec())
+    // RFC 9002 §6.2.1: what the loss detection timer reads was told by its log.
+    &&& crate::api_spec::qs_gone::timer_told(old)
     &&& h3s_held_ok(new.h3s)
     &&& crate::api_spec::qs_view::h3_on(new)
 }

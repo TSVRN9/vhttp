@@ -420,7 +420,11 @@ pub proof fn lemma_reads_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
         qs_retire_step(old, new) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
         respond_step(old, id, resp, fin, new, ev, rr) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
         send_body_step(old, id, data, fin, new, ev, rb) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
+        crate::api::qs_count_step(old, new) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
 {
+    if crate::api::qs_count_step(old, new) {
+        lemma_rx_run_op(old.h3s.conn, new.h3s.conn, None, None, None);
+    }
     reveal(respond_step);
     reveal(send_body_step);
     reveal(h3s_step_send_response);
