@@ -374,6 +374,9 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
     ensures
         took_on(old, new, c, unit_ix(old, u, w, c), path),
+        // what was logged came on that path
+        exists|len: nat| #[trigger] conn_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, Some(path), len),
+        new.slots[c].q.h3s.conn.rx_log.len() > old.slots[c].q.h3s.conn.rx_log.len() ==> 0 <= unit_ix(old, u, w, c) < new.hist.len(),
         // the active path is one the table holds, before and after
         old.slots[c].q.h3s.conn.paths.paths.has(old.slots[c].q.h3s.conn.paths.paths.active_spec()),
         new.slots[c].q.h3s.conn.paths.paths.has(new.slots[c].q.h3s.conn.paths.paths.active_spec()),
@@ -398,6 +401,7 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
         if n.q.h3s.conn.rx_log.len() > s.q.h3s.conn.rx_log.len() {
             lemma_ever_on(h, new, w2, c, s.q.h3s.conn, Some(path), d.len());
         }
+        assert(conn_fed(s.q.h3s.conn, n.q.h3s.conn, Some(path), d.len()));
         path
     } else {
         crate::home_unit::lemma_pumped_is(old, u, new);
@@ -426,6 +430,10 @@ proof fn lemma_took_on(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w:
             lemma_stash_ix(old.hist, w.owner, w.who[c], s);
             assert(new.hist == old.hist);
         }
+        if stash_path(s.q) is None {
+            quic::api_spec::conn_fed::lemma_fed_any(s.q.h3s.conn, n.q.h3s.conn, Some(path));
+        }
+        assert(conn_fed(s.q.h3s.conn, n.q.h3s.conn, Some(path), 0));
         path
     }
 }
@@ -767,6 +775,122 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
         lemma_road_all(h, cfg, old, u, new, w, w2, whole_of(run, units, k), c);
     } else {
         lemma_road_none(old, new, c, whole_of(run, units, k)[w.who[c]], whole_of(run, units, k + 1)[w.who[c]]);
+    }
+}
+
+/// An act opened after the packets that `a` had is one of the packets after them.
+proof fn lemma_plain_new(a: Seq<Act>, b: Seq<Act>, i: int) -> (x: int)
+    requires
+        a.len() <= i < b.len(),
+        b.take(a.len() as int) == a,
+        b[i] is Opened,
+    ensures
+        plains(a).len() <= x < plains(b).len(),
+        plains(b)[x] == b[i]->Opened_p,
+    decreases b.len(),
+{
+    let d = b.drop_last();
+    if i == b.len() - 1 {
+        lemma_plains_grew(a, d);
+        plains(d).len() as int
+    } else {
+        assert(d.take(a.len() as int) =~= b.take(a.len() as int));
+        assert(d[i] == b[i]);
+        let x = lemma_plain_new(a, d, i);
+        assert(plains(b)[x] == plains(d)[x]);
+        x
+    }
+}
+
+proof fn lemma_plains_grew(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.len() <= b.len(),
+        b.take(a.len() as int) == a,
+    ensures
+        plains(a).len() <= plains(b).len(),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        assert(b.drop_last().take(a.len() as int) =~= b.take(a.len() as int));
+        lemma_plains_grew(a, b.drop_last());
+    }
+}
+
+/// Over unit `k`, of an open slot that was there: the acts of its life go on, and each packet they opened since is one the
+/// connection logged since, on one path, whose address it came from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> (path: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k + 1].slots.contains_key(c),
+        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k + 1).0.who.contains_key(c)
+            && led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (a, b) = (whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j]);
+            let (p, q) = (run[k].slots[c].q.h3s.conn, run[k + 1].slots[c].q.h3s.conn);
+            &&& a.len() <= b.len() && b.take(a.len() as int) == a
+            &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> {
+                &&& run[k + 1].slots[c].addrs.contains_key(path)
+                &&& ev_peer(h[b[i]->Opened_at]) == run[k + 1].slots[c].addrs[path]
+                &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
+            }
+        }),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    hide(came_along);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
+    let (fs, gs) = (whole_of(run, units, k), whole_of(run, units, k + 1));
+    lemma_road_facts(h, cfg, run, units, k);
+    reveal(road_facts);
+    lemma_both_lead(h, old, u, new, w, w2, c);
+    crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+    let j = w.who[c];
+    let (a, b) = (fs[j], gs[j]);
+    lemma_new_opened(old, u, new, w, w2, fs, h, c);
+    assert(world_ok(old, w) && world_ok(new, w2) && new.hist.is_prefix_of(h)) by {
+        reveal(unit_at);
+    }
+    lemma_plains_told(h, cfg, old, w, fs, c);
+    lemma_plains_told(h, cfg, new, w2, gs, c);
+    let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    assert(p.rs is Some) by {
+        reveal(amps_told);
+        assert(slot_amp(h, old, w, c));
+        reveal(amp_told);
+    }
+    if exists|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened {
+        let i0 = choose|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened;
+        assert(hears(old, u, new, c));
+        let path = lemma_took_on(h, old, u, new, w, w2, c);
+        let len = choose|len: nat| #[trigger] conn_fed(p, q, Some(path), len);
+        reveal(quic::api_spec::conn_fed::conn_fed);
+        assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies {
+            &&& new.slots[c].addrs.contains_key(path)
+            &&& ev_peer(h[b[i]->Opened_at]) == new.slots[c].addrs[path]
+            &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
+        } by {
+            let x = lemma_plain_new(a, b, i);
+            assert(rx_pkts(q)[x] == q.rx_log[x].p);
+            assert(q.rx_log[x].path == path) by {
+                assert(Some(path) == Some(q.rx_log[x].path));
+            }
+            assert(new.hist[unit_ix(old, u, w, c)] == h[unit_ix(old, u, w, c)]);
+        }
+        path
+    } else {
+        0
     }
 }
 

@@ -1516,6 +1516,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
         z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
         z.hs.peer_tp matches Some(q) ==> q@.initial_max_data == 0,
+        forall|k: int| 0 <= k < z.rx_log.len() ==> !((#[trigger] z.rx_log[k]).p.kind is Handshake),
     ensures
         conn_inv(z),
 {
@@ -1616,6 +1617,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
     &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
+    &&& forall|k: int| 0 <= k < z.rx_log.len() ==> !((#[trigger] z.rx_log[k]).p.kind is Handshake)
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
 }
 
