@@ -39,3 +39,7 @@ Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with
 
 Handed on: mm-reset-through and mm-resent-acked (resent), mm-rec-paths (recpaths), mm-path-act and mm-path-room (pathact), mm-quits-settled and mm-path-window
 (quits), mm-persist-all (rec2). Saved patches are in docs/areas/cl-close-acts-wip/. `assembly::unproved` still has `acts_left`.
+
+## Batch 8
+
+phase-srv-int d07faac3b, then quits 586b5a44b, gone 823f0e264, recpaths bf845598b, persist 96d1111d1, on 07aa678ea.
