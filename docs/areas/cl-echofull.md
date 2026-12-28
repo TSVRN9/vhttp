@@ -1,0 +1,25 @@
+# cl-echofull: a PATH_RESPONSE or HANDSHAKE_DONE owed with every record in flight (row echo-held-records)
+
+| Step | What | State |
+|---|---|---|
+| 1 | The close for a PATH_RESPONSE; `Duty::Echo` without `tracked < MAX_RECORDS` | built |
+| 2 | The same for HANDSHAKE_DONE and `Duty::Done` | open |
+
+## Rulings
+
+- **Where the close is** (coordinator: close; the rest is ours). The glue closes before a poll: at `transmit`, if the connection is
+  open, every record is in flight and a PATH_RESPONSE is owed on some path (`conn_table_stuck`), it closes with INTERNAL_ERROR and then
+  polls (`qs_poll_close`). A poll that sends nothing fills no table, so after it no open connection is stuck: that is what
+  `settled::owes_none` says at a wait, and why `Duty::Echo` needs no condition on the records.
+- **The ground** (`master::errors::full_table`): at some act `n` the table holds `MAX_RECORDS` or more packets by the acts
+  (`tracked`), an echo is owed, and every datagram sent from `n` on holds only closes. It is `may_close`'s, of INTERNAL_ERROR only.
+  `tracked` counts by the acts, which have no fewer packets outstanding than loss recovery has records (`table_at`).
+  Witness `critic::table_close::lemma_brim_close_witness`; rejects `lemma_room_close_rejects`.
+- **quictls's reason for a close** takes a witness pair (`why_known`: the AEAD limit, the table), so that a close of INTERNAL_ERROR with
+  no reason in the connection's record stands over a full table (`shell::tabled`, `tabled_chain`).
+
+## Where it is proved
+
+- Every close of INTERNAL_ERROR in a datagram of every life is known from the acts: `tabled::lemma_tabled` (induction over the run;
+  `tabled_chain` is one transmit's chain of states). A closing connection with no close sent: `over_why::lemma_table_why`.
+- No full table with an echo owed at a wait: `settled::owes_none`, `rest_echo::lemma_echo_records`.

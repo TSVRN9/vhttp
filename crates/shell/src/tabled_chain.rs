@@ -602,4 +602,88 @@ pub proof fn lemma_known_both(h: Seq<Ev>, cfg: SpecConfig, l: Life, mm: Life, a:
     }
 }
 
+/// A full table stays one over the same acts with more, or fewer, of loss recovery's: both lists begin the life's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_full_moved(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>, y: Seq<Act>)
+    requires
+        full_table(h, cfg, m, wa),
+        wa.is_prefix_of(m.acts) && y.is_prefix_of(m.acts),
+        strip(wa) == strip(y),
+        starts(wa) && starts(y),
+    ensures
+        full_table(h, cfg, m, y),
+{
+    let n = choose|n: int| #[trigger] full_at(h, cfg, m, wa, n);
+    let x = choose|x: Addr| #[trigger] echoes_due(h, wa.take(n), x) > 0;
+    if wa.len() <= y.len() {
+        let rest = y.skip(wa.len() as int);
+        assert(y =~= wa + rest);
+        crate::woven::lemma_strip_cat(wa, rest);
+        assert(strip(rest) =~= Seq::<Act>::empty());
+        assert forall|i: int| wa.len() <= i < y.len() implies !((#[trigger] y[i]) is Sent) by {
+            assert(y[i] == rest[i - wa.len()]);
+            if y[i] is Sent {
+                lemma_strip_has(rest, i - wa.len());
+            }
+        }
+        assert(y.take(n) =~= wa.take(n));
+        assert forall|i: int| n <= i < y.len() implies ((#[trigger] y[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
+            if i < wa.len() {
+                assert(y[i] == wa[i]);
+            }
+        }
+        assert(full_at(h, cfg, m, y, n));
+    } else if n <= y.len() {
+        assert(y.take(n) =~= wa.take(n));
+        assert forall|i: int| n <= i < y.len() implies ((#[trigger] y[i]) matches Act::Sent { ps, .. } ==> only_closes(ps)) by {
+            assert(y[i] == wa[i]);
+        }
+        assert(full_at(h, cfg, m, y, n));
+    } else {
+        let a = wa.take(n);
+        assert(a =~= y + a.skip(y.len() as int));
+        crate::woven::lemma_strip_cat(y, a.skip(y.len() as int));
+        assert(wa =~= a + wa.skip(n));
+        crate::woven::lemma_strip_cat(a, wa.skip(n));
+        assert(strip(a) =~= strip(y)) by {
+            assert(strip(y) =~= strip(a) + strip(wa.skip(n)));
+            assert(strip(a) =~= strip(y) + strip(a.skip(y.len() as int)));
+        }
+        assert(a[0] == wa[0] || a.len() == 0);
+        assert(alike(m, m, a, y) && alike(m, m, y, a));
+        assert(forall|kd: PacketKind, pn: u64| #[trigger] is_acked(y, kd, pn) ==> is_acked(a, kd, pn)) by {
+            assert forall|kd: PacketKind, pn: u64| #[trigger] is_acked(y, kd, pn) implies is_acked(a, kd, pn) by {
+                let i = choose|i: int| 0 <= i < y.len() && ((#[trigger] y[i]) matches Act::Acked { k: k2, pn: q, .. } && k2 == kd && q == pn);
+                assert(a[i] == y[i]);
+            }
+        }
+        assert(forall|kd: PacketKind, pn: u64| #[trigger] is_lost(y, kd, pn) ==> is_lost(a, kd, pn)) by {
+            assert forall|kd: PacketKind, pn: u64| #[trigger] is_lost(y, kd, pn) implies is_lost(a, kd, pn) by {
+                let i = choose|i: int| 0 <= i < y.len() && ((#[trigger] y[i]) matches Act::Lost { k: k2, pn: q } && k2 == kd && q == pn);
+                assert(a[i] == y[i]);
+            }
+        }
+        crate::tabled::lemma_tracked_more(h, cfg, m, m, a, y);
+        lemma_folds(h, cfg, m, m, a, y);
+        assert(echoes_due(h, y, x) == echoes_due(h, a, x));
+        assert(y.take(y.len() as int) =~= y);
+        assert(full_at(h, cfg, m, y, y.len() as int));
+    }
+}
+
+/// An act that recovery does not write is in the plain ones.
+proof fn lemma_strip_has(a: Seq<Act>, i: int)
+    requires
+        0 <= i < a.len(),
+        !is_rec(a[i]),
+    ensures
+        strip(a).len() > 0,
+    decreases a.len(),
+{
+    if i < a.len() - 1 {
+        assert(a.drop_last()[i] == a[i]);
+        lemma_strip_has(a.drop_last(), i);
+    }
+}
+
 } // verus!

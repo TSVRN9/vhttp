@@ -28,6 +28,7 @@ use crate::slept::*;
 use crate::theorem::*;
 use crate::tp_ids::ids_told;
 use crate::why_run::*;
+use crate::woven::{whole, whole_of};
 use crate::wrote::*;
 use quic::api_spec::p9c::close_frame_spec;
 use quic::codes::*;
@@ -127,9 +128,20 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
 }
 
 /// A close of INTERNAL_ERROR that the connection's record gives no reason for stands over a full table.
-pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
+pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, q: SpecQuicServer) -> bool {
     q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false), q, c)
-        ==> full_table(h, cfg, l, a)
+        ==> full_table(h, cfg, l, a) && full_table(h, cfg, m, wa)
+}
+
+/// The grounds of a close of INTERNAL_ERROR that read a life's acts but for how full the table is.
+pub open spec fn read_ground(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    broken(h, cfg, l, a, false, INTERNAL_ERROR) || may_close_read(h, cfg, l, a, false, INTERNAL_ERROR)
+}
+
+/// A close the acts `a` of `l` know, and, where only a full table gives it, one over the acts `wa` of `m` too.
+pub open spec fn close_moves(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: Life, wa: Seq<Act>, k: PacketKind, app: bool, c: u64) -> bool {
+    &&& close_known(h, cfg, l, a, k, app, c)
+    &&& !app && c == INTERNAL_ERROR && !read_ground(h, cfg, l, a) ==> full_table(h, cfg, m, wa)
 }
 
 /// Of a connection of the run, as `tabled` has it.
@@ -144,7 +156,7 @@ proof fn lemma_table_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         ({
             let w = led_of(run, units, k).0;
-            table_why(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, run[k].slots[c].q)
+            table_why(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, whole(run, units, ls)[w.who[c]], whole_of(run, units, k)[w.who[c]], run[k].slots[c].q)
         }),
 {
     assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ls) && lives_are(run, units, ls)) by {
@@ -157,13 +169,13 @@ proof fn lemma_table_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// A closing connection's close has a reason in the acts, sent or not.
-proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
+proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer, m: Life, wa: Seq<Act>)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
-        table_why(h, cfg, ls[j], l.acts, q),
+        table_why(h, cfg, ls[j], l.acts, m, wa, q),
     ensures
-        exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, ls[j], l.acts, k, app, c),
+        exists|k: PacketKind, app: bool, c: u64| #[trigger] close_moves(h, cfg, ls[j], l.acts, m, wa, k, app, c),
 {
     let (a, z, k) = (l.acts, ls[j], PacketKind::OneRtt);
     lemma_view_worn(h, cfg, ls, o, j, h1, l, q);
@@ -178,13 +190,17 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
             reveal(slot_said);
         }
         lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+        assert(c == INTERNAL_ERROR ==> read_ground(h, cfg, z, a)) by {
+            reveal(crate::closing_frame::acts_so);
+        }
     } else if c == INTERNAL_ERROR {
         // no reason in the record: the glue's, over a full table
-        assert(close_known(h, cfg, z, a, k, false, c));
+        assert(close_moves(h, cfg, z, a, m, wa, k, false, c));
         return;
     }
     lemma_known_so(h, cfg, z, a, k, app, c, why);
     lemma_so_known(h, cfg, z, a, k, app, c, why);
+    assert(close_moves(h, cfg, z, a, m, wa, k, app, c));
 }
 
 proof fn lemma_so_known(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64, why: Seq<u8>)
@@ -435,13 +451,16 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         ({
             let w = led_of(run, units, k).0;
-            exists|s: PacketKind, app: bool, x: u64| #[trigger] close_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, s, app, x)
+            let j = w.who[c];
+            exists|s: PacketKind, app: bool, x: u64| #[trigger] close_moves(h, cfg, ls[j], w.ls[j].acts, whole(run, units, ls)[j], whole_of(run, units, k)[j],
+                s, app, x)
         }),
 {
     let w = led_of(run, units, k).0;
     lemma_slot_said(h, cfg, run, units, ls, k, c);
     lemma_table_why(h, cfg, run, units, ls, k, c);
-    lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
+    lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q, whole(run, units, ls)[w.who[c]],
+        whole_of(run, units, k)[w.who[c]]);
 }
 
 /// One whose close was held back until its time was over.
