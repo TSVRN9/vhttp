@@ -130,9 +130,14 @@ pub open spec fn m_middle(d: nat) -> nat {
     }
 }
 
-/// A turn that takes in `d` bytes and sends `k` datagrams in its two transmits.
+/// Emptying one connection's queue of loss recovery (`units_g::transmit::drain_unit`), ahead of its transmit.
+pub open spec fn m_drain() -> nat {
+    quic::api_spec::mem_ask::m_c_records()
+}
+
+/// A turn that takes in `d` bytes and sends `k` datagrams in its two transmits, each after a drain.
 pub open spec fn m_turn(d: nat, k: nat) -> nat {
-    2 * m_timer() + m_middle(d) + (k + 4) * m_transmit()
+    2 * m_timer() + m_middle(d) + 2 * m_drain() + (k + 4) * m_transmit()
 }
 
 /// The poll of the CID updates after a transmit.
@@ -149,14 +154,14 @@ pub open spec fn TURN_MEM() -> nat {
     m_turn(65_535, 1346)
 }
 
-/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 941 MiB, within the 1 GiB the plan allows.
+/// `m_turn` rises in both arguments, so `TURN_MEM` bounds every turn: 908 MiB, within the 1 GiB the plan allows.
 pub proof fn lemma_turn_mem(d: nat, k: nat)
     requires
         d <= 65_535,
         k <= 1346,
     ensures
         m_turn(d, k) <= TURN_MEM(),
-        TURN_MEM() == 986_899_237,
+        TURN_MEM() == 951_248_197,
 {
     lemma_m_values();
     lemma_m_accept_line(d);

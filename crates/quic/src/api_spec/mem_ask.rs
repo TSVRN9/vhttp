@@ -342,7 +342,7 @@ pub open spec fn m_seal(c: nat, d: nat) -> nat {
 /// What processing one unit of `plains_load` asks at most. The dearest frame is a STREAM or CRYPTO frame of one byte apart from
 /// the rest: two pages, their vector and two nodes, 2,720 for a load of 2, so 1,360 for one.
 pub open spec fn m_c_load() -> nat {
-    0xA00
+    0x8F0
 }
 
 /// Every record acknowledged or lost at once: `MAX_RECORDS` = 1024 of at most 16 frames, 512 for each. What emptying

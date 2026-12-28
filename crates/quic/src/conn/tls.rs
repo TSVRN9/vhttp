@@ -764,6 +764,9 @@ impl Connection {
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
             old(self).rec_pump_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             (final(self).view_spec().streams.streams is Some) == (old(self).view_spec().streams.streams is Some),
+            // RFC 9002 §6.2: a record processed arms no timer
+            forall|t: u64| #[trigger] old(self).view_spec().v_timers_later(t) ==> final(self).view_spec().v_timers_later(t),
+            final(self).view_spec().v_pto_spec() == old(self).view_spec().v_pto_spec(),
             frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
             final(self).view_spec().now == old(self).view_spec().now,
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -824,6 +827,9 @@ impl Connection {
             self.lemma_pumped_pto_spec(o);
             lemma_rs_kept_view(o, *self);
             Connection::lemma_rec_pump_frame(o, *self);
+            Connection::lemma_freed_timers(o, *self);
+            super::bridge::lemma_bridge_pto_spec();
+            super::bridge::lemma_bridge_timers_later();
             Connection::lemma_crypto_step(o, *self);
             Connection::lemma_conn_quiet(o, *self);
             Connection::lemma_retired_same(o, *self);

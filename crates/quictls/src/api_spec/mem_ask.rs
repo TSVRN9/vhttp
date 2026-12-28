@@ -164,14 +164,14 @@ pub proof fn lemma_m_values()
     ensures
         m_h3s_pump() == 103_513_984,
         m_feed() == 6_671_336,
-        m_pump() == 301_798_479,
+        m_pump() == 283_972_959,
         m_timeout() == 103_548_800,
         m_transmit() == 172_032,
         m_respond(0x400) == 9_420_800,
 {
     assert(m_h3s_pump() == 103_513_984) by (compute_only);
     assert(m_feed() == 6_671_336) by (compute_only);
-    assert(m_pump() == 301_798_479) by (compute_only);
+    assert(m_pump() == 283_972_959) by (compute_only);
     assert(m_timeout() == 103_548_800) by (compute_only);
     assert(m_transmit() == 172_032) by (compute_only);
     assert(m_respond(0x400) == 9_420_800) by (compute_only);
@@ -180,7 +180,7 @@ pub proof fn lemma_m_values()
 /// `m_accept` as a line: 5,639 for each byte, 148,212,272 apart from them.
 pub proof fn lemma_m_accept_line(d: nat)
     ensures
-        m_accept(d) == 131_435_056 + 5_639 * d,
+        m_accept(d) == 131_435_056 + 5_095 * d,
 {
     lemma_m_values();
 }
