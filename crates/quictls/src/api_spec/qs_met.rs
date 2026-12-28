@@ -295,9 +295,6 @@ proof fn lemma_listed_at(o: SpecQuicServer, d: Seq<u8>, now: u64, off: nat, k: P
         offs.len() == listed_by(o, d, now).len(),
         placed_all(cx_of(o, d, now), 0, o.kp, listed_by(o, d, now), offs),
 {
-    hide(listed_by);
-    hide(over_by);
-    hide(cx_of);
     let ks = rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn));
     reveal(walked_all);
     lemma_cx_reads(o, d, now);

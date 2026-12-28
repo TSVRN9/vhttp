@@ -266,8 +266,6 @@ proof fn lemma_received_past(s0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>,
     ensures
         s1.h3s.conn.v_phase_spec() is Open ==> rx_over(s1.kp, s1.failed_lh),
 {
-    hide(rfc_open_datagram_kp);
-    hide(conn_step_on_datagram);
     reveal(h3s_step_receive_kp);
     let c = s0.h3s.conn;
     let rx = rx_of_kp(c, s0.keys, s0.kp, s0.failed_lh, qs_nn(s0), d, now);
