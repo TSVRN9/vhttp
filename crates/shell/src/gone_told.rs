@@ -160,7 +160,7 @@ proof fn lemma_first_frame(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
 }
 
 /// A CONNECTION_CLOSE sent.
-proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
+pub proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
     requires
         0 <= n < sents(a).len(),
         sents(a)[n].len() > 0 && sents(a)[n][0].frames.len() > 0 && sents(a)[n][0].frames[0] is ConnectionClose,

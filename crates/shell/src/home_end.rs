@@ -175,7 +175,7 @@ proof fn lemma_right_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs
 
 /// Datagrams sent by a connection that had everything done.
 #[verifier::spinoff_prover]
-proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         all_settled(h, cfg, l, b),
         all_verdicts(h, cfg, l, b),
@@ -609,7 +609,7 @@ pub proof fn lemma_ends_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 
 /// What such a unit sent before the connection ended has numbers above every one named.
 #[verifier::spinoff_prover]
-proof fn lemma_ends_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+pub proof fn lemma_ends_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

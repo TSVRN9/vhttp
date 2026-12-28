@@ -253,6 +253,8 @@ pub mod gone_took;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 #[cfg(verus_keep_ghost)]
+pub mod quits_told;
+#[cfg(verus_keep_ghost)]
 pub mod gone_waited;
 #[cfg(verus_keep_ghost)]
 pub mod open_until;

@@ -255,7 +255,7 @@ proof fn lemma_blind_mute(b: Seq<Act>, g: Seq<Act>, p: int, n: int)
 
 /// A unit that takes no packet and pumps nothing makes no life hear.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+pub proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
     requires
         world_ok(old, r.0),
         unit_ok(old, u, new),
