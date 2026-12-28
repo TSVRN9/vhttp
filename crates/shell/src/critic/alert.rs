@@ -697,7 +697,7 @@ pub proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(!given_up(h, cfg, l, a, from)) by {
         assert forall|n: int| 0 <= n < a.len() implies !#[trigger] challenged(h, a, n, from, false) by {}
     }
-    crate::critic::cut_short::lemma_failed_is_given_up(h, cfg, l, a, from);
+    crate::critic::cut_short::lemma_never_failed(h, cfg, l, a, from);
     assert(ours(h, l, a, l.odcid));
     assert(dcid_of(d) == Some(p.dcid));
     assert(time_of(h, b) == read);
@@ -1043,6 +1043,7 @@ proof fn lemma_tls_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spe
     lemma_step(h, cfg, l, a, Act::Tls { level: Level::Initial, data: ch, rand: 2 });
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_alert_act_2(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>,
     w: Seq<u8>, n: nat)
     requires

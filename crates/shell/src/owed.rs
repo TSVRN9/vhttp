@@ -126,6 +126,7 @@ proof fn lemma_owed_on(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Lif
 }
 
 /// The acts there were stay as they should be.
+#[verifier::spinoff_prover]
 proof fn lemma_owed_keeps(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
     requires
         owed_all(h, cfg, l),

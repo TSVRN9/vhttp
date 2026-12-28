@@ -599,7 +599,13 @@ proof fn lemma_tail_path(r: Run, n: nat)
         lemma_tail_unchallenged(r, n);
         assert(quiet(act(r, m as int)));
         assert(!given_up(hist(r), r.cfg, life(r), upto(r, n), r.from));
-        crate::critic::cut_short::lemma_failed_is_given_up(hist(r), r.cfg, life(r), upto(r, n), r.from);
+        assert forall|i: int| 0 <= i < upto(r, n).len() implies !((#[trigger] upto(r, n)[i]) is Small) by {
+            if i < 16 {
+                lemma_each(i);
+            }
+            assert(upto(r, n)[i] == act(r, i));
+        }
+        crate::critic::cut_short::lemma_never_failed(hist(r), r.cfg, life(r), upto(r, n), r.from);
     }
 }
 

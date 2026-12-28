@@ -299,6 +299,18 @@ pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     reveal(found_small);
 }
 
+/// A path that is not given up has not failed in a life that never determined one to be too small.
+pub proof fn lemma_never_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
+    requires
+        !given_up(h, cfg, l, a, x),
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Small),
+    ensures
+        !path_failed(h, cfg, l, a, x),
+{
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+    reveal(found_small);
+}
+
 proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         a.len() > 0,
