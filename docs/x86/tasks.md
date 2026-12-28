@@ -222,3 +222,15 @@ offset as a fact (`ef_off::fits`) the walk accepts 384 functions, 278 with all t
 
 Not run at this head: the crate as a whole since `ef_copy` (its last run: 5483 verified, 0 errors; modules touched since were verified one by one, seed 0), five seeds, `tests.sh` in full, `quick.sh`.
 The crate does not verify as a whole beside anything else on 16 GB.
+
+## Where the work stands (28 December, the session was archived)
+
+- **Last full survey**: g185, commit 43e7bfb14: 575 of 849 functions walked, 478 with all they call. It ran beside other work, and five functions (`mont_mul`, `p256_public_key`, `fe_to_be`, `compress`, `shift_sel`) are
+  "out of time" in it; whether that is only the load has not been checked. No survey has been run since, so what the later commits win or lose over all functions is not known.
+- **`draw::put_spare` walks** since `tv_whole` and `tv_signed`. **`draw::draw` does not**: at the head of its loop (20b58d) a cut is made with MIR inside of `same8` (`[(14153, 3), (14149, 11), (14143, 1)]`), where the machine has found
+  the first byte to differ and MIR takes it to be the same. `ef_twice` is to end that way. Its test passes (`one_comparison_asked_twice`), but in the walk the way is still there; why has not been found. First to look at: whether
+  `twice` sees the fact at all (`ef_walk::side_x` calls it through `told_more` with the index of the first new fact). A second bad cut there has MIR at `[(14153, 8), (14154, 2)]`.
+- `RouteTable::lookup` stops at 24e0a0 (634:1, after a call) and 24e1bb (592:0, fuel); it is called by `draw`.
+- **Verified on seed 0 only**: `tv_whole`, `tv_signed`, `ef_twice`, and `tv_lin`, `tv_gap`, `tv_ret`, `tv_eqc`, `ef_cans`, `ef_same`, `ef_apart` as they are now. Not run since: seeds 1 to 4 of these, the other modules that use them, the whole crate,
+  `tests.sh`, `quick.sh`, the tests of ct-driver. The static image has not been built again since `Asm::sys6` became `inline(always)`.
+- Next: `draw`, a survey alone on the machine, the other stops at a panic (`RecSpaces::new_b` 24e5a0, `reap_b` 23c773, `key_cert_fill` 217dd8, `gctr_write` 25ee15), `on_new_cid` (241c6b), `idle_deadline`, the order of two pointers (`offset_from_unsigned`).

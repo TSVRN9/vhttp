@@ -31,7 +31,7 @@ pub fn t_quot(a: &mut Arena, x: usize, y: usize) -> (r: usize)
 }
 
 /// `x % 2^k` as a mask.
-proof fn lemma_low_mask(x: u64, k: u64, c: u64)
+pub proof fn lemma_low_mask(x: u64, k: u64, c: u64)
     requires k < 64, c == pow2(k as nat),
     ensures c > 0, op_val(Op::And, x, (c - 1) as u64) == x as int % c as int,
 {

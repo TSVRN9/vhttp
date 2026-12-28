@@ -123,7 +123,55 @@ pub fn has_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
         }
         k += 1;
     }
+    within_can(a, fs, y, n)
+}
+
+/// The same of an entry of a table: the facts have a number that its index is below.
+fn within_can(a: &Arena, fs: &Vec<Fact>, y: usize, n: u64) -> (r: bool)
+    requires a.wf(), a.has(y), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a.ns@, q, fs@) ==> may_at(q.may, val(a.ns@, q, y), n, false),
+{
+    match a.ns[y] {
+        Node::Bin(Op::Add, _, c) => { proof { assert(node_ok(a.ns@[y as int], y as int)); } if !matches!(a.ns[c], Node::Bin(..)) { return false; } },
+        _ => return false,
+    }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), a.has(y), facts_in(a.ns@, fs@), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let (t, v) = (fs[k].t, fs[k].v);
+        proof { assert(fs@[k as int].t < a.ns@.len()); }
+        k += 1;
+        if v != 1 { continue; }
+        let (w, p, l) = match a.ns[t] { Node::Can(w, p, l) => (w, p, l), _ => continue };
+        proof { assert(node_ok(a.ns@[t as int], t as int)); }
+        let Some(z) = as_const(a, l) else { continue };
+        if n == 0 || n > z || !matches!(a.ns[p], Node::Var(_)) { continue; }
+        let Some(h) = crate::tv_gap::off_of(a, fs, y, p) else { continue };
+        if h > z - n { continue; }
+        proof {
+            assert forall|q: Rho| lit(q, None) && #[trigger] facts_ok(a.ns@, q, fs@) implies may_at(q.may, val(a.ns@, q, y), n, false) by {
+                assert(val(a.ns@, q, fs@[k - 1].t) == 1);
+                assert(val(a.ns@, q, l) == z);
+                let d = choose|i: int| 0 <= i <= h && val(a.ns@, q, y) == #[trigger] wrap(val(a.ns@, q, p) + i);
+                let (lay, s0) = choose|lay: crate::abi::Layout, s0: MState| #[trigger] pin(q, lay, s0);
+                assert(may_ok(q.may, lay, s0));
+                lemma_may_off(q.may, val(a.ns@, q, p), z, val(a.ns@, q, y), d as u64, n, w);
+            }
+        }
+        return true;
+    }
     false
+}
+
+proof fn lemma_may_off(may: ISet<(u64, bool)>, e: u64, z: u64, x: u64, d: u64, n: u64, w: bool)
+    requires may_at(may, e, z, w), forall|b: u64, w: bool| #[trigger] may.contains((b, w)) ==> may.contains((b, false)), x == wrap(e + d), d + n <= z, n > 0,
+    ensures may_at(may, x, n, false),
+{
+    crate::tv_step_rg::lemma_wrap_id((e + d) as u64);
+    assert(x == e + d);
+    assert forall|b: u64| x <= b < x + n implies #[trigger] may.contains((b, false)) by { assert(may.contains((b, w))); }
 }
 
 /// Some fact says that `n` bytes at the term `y` or more are none of the allocator's.

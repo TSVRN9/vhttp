@@ -387,6 +387,92 @@ fn far(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, gs: &Vec<(usize, usize, u64)>, y:
     false
 }
 
+/// For each gap whose first place `y` is past by an index that the facts bound, up to how far: an array that is lent, and what the frame has.
+pub open spec fn offs_ok(ns: Seq<Node>, fs: Seq<Fact>, ws: Seq<(usize, u64)>, y: usize) -> bool { forall|i: int| 0 <= i < ws.len() ==> crate::tv_gap::off_in(ns, fs, y, (#[trigger] ws[i]).0, 0, ws[i].1 as int) }
+
+fn offs(a: &Arena, fs: &Vec<Fact>, gs: &Vec<(usize, usize, u64)>, y: usize) -> (r: Vec<(usize, u64)>)
+    requires a.wf(), a.has(y), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, gs@),
+    ensures offs_ok(a.ns@, fs@, r@, y),
+{
+    let mut r: Vec<(usize, u64)> = Vec::new();
+    let mut k: usize = 0;
+    while k < gs.len()
+        invariant k <= gs@.len(), a.wf(), a.has(y), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, gs@), offs_ok(a.ns@, fs@, r@, y),
+        decreases gs@.len() - k,
+    {
+        let p = gs[k].0;
+        proof { assert(gs@[k as int].0 < a.ns@.len()); }
+        // (a constant one is `far`'s)
+        if x_off(a, y, p).is_some() { return Vec::new(); }
+        let mut had = false;
+        let mut i: usize = 0;
+        while i < k && !had
+            invariant k < gs@.len(),
+            decreases k - i,
+        {
+            had = gs[i].0 == p;
+            i += 1;
+        }
+        if !had { if let Some(h) = crate::tv_gap::off_of(a, fs, y, p) { r.push((p, h)); } }
+        k += 1;
+    }
+    r
+}
+
+/// As `far`, for a place that `ws` tells.
+fn far_by(a: &Arena, Ghost(fs): Ghost<Seq<Fact>>, gs: &Vec<(usize, usize, u64)>, ws: &Vec<(usize, u64)>, y: usize, n: u8, at: usize, k: u8) -> (r: bool)
+    requires a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@), offs_ok(a.ns@, fs, ws@, y),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) ==> none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int),
+{
+    let mut w: usize = 0;
+    while w < ws.len()
+        invariant w <= ws@.len(), a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@), offs_ok(a.ns@, fs, ws@, y),
+        decreases ws@.len() - w,
+    {
+        let (p, i) = ws[w];
+        let mut e: usize = 0;
+        while e < gs.len()
+            invariant e <= gs@.len(), w < ws@.len(), (p, i) == ws@[w as int], a.wf(), a.has(y), a.has(at), gaps_ok(a.ns@, fs, gs@), offs_ok(a.ns@, fs, ws@, y),
+            decreases gs@.len() - e,
+        {
+            let (p1, r, z) = gs[e];
+            proof { assert(gs@[e as int].0 < a.ns@.len()); }
+            if p1 == p && k as u64 <= z { if let Some(j) = x_off(a, at, r) { if j <= z - k as u64 {
+                if let Some(h) = back_gap(gs, r, p, n as u64, i) {
+                    proof {
+                        let h = gs@[h as int].2;
+                        assert(past(a.ns@, fs, p, r, z));
+                        assert(past(a.ns@, fs, r, p, h));
+                        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs) implies none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int) by {
+                            assert(crate::tv_gap::off_in(a.ns@, fs, y, ws@[w as int].0, 0, i as int));
+                            let d = choose|d: int| 0 <= d <= i && val(a.ns@, q, y) == #[trigger] wrap(val(a.ns@, q, p) + d);
+                            lemma_far(val(a.ns@, q, p), val(a.ns@, q, r), z, h, val(a.ns@, q, y), d as u64, n, val(a.ns@, q, at), j, k);
+                        }
+                    }
+                    return true;
+                }
+            } } }
+            e += 1;
+        }
+        w += 1;
+    }
+    false
+}
+
+/// The gap from `p` on to `r`, where it has room for `n` bytes at `i`.
+fn back_gap(gs: &Vec<(usize, usize, u64)>, r: usize, p: usize, n: u64, i: u64) -> (o: Option<usize>)
+    ensures o matches Some(g) ==> g < gs@.len() && gs@[g as int].0 == r && gs@[g as int].1 == p && i + n <= gs@[g as int].2,
+{
+    let mut g: usize = 0;
+    while g < gs.len()
+        decreases gs@.len() - g,
+    {
+        if gs[g].0 == r && gs[g].1 == p && n <= gs[g].2 && i <= gs[g].2 - n { return Some(g); }
+        g += 1;
+    }
+    None
+}
+
 /// The bytes at `y` are after `log` what they are after `l2`.
 pub open spec fn like_far(ns: Seq<Node>, fs: Seq<Fact>, log: Seq<Wr>, l2: Seq<Wr>, y: usize, n: u8) -> bool {
     forall|q: Rho, b: int| #[trigger] facts_ok(ns, q, fs) && 0 <= b < n ==> lmem(ns, q, log)[#[trigger] wrap(val(ns, q, y) + b)] == lmem(ns, q, l2)[wrap(val(ns, q, y) + b)]
@@ -415,18 +501,19 @@ pub fn far_log(a: &Arena, fs: &Vec<Fact>, log: &Vec<Wr>, y: usize, n: u8) -> (o:
     hide(lmem);
     hide(facts_ok);
     let gs = gaps(a, fs);
+    let ws = offs(a, fs, &gs, y);
     let mut r: Vec<Wr> = Vec::new();
     let mut cut = false;
     let mut i: usize = 0;
     assert(log@.take(0) =~= r@);
     while i < log.len()
-        invariant i <= log@.len(), a.wf(), a.has(y), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, gs@), log_in(a.ns@, log@), log_in(a.ns@, r@), like_far(a.ns@, fs@, log@.take(i as int), r@, y, n),
+        invariant i <= log@.len(), a.wf(), a.has(y), facts_in(a.ns@, fs@), gaps_ok(a.ns@, fs@, gs@), offs_ok(a.ns@, fs@, ws@, y), log_in(a.ns@, log@), log_in(a.ns@, r@), like_far(a.ns@, fs@, log@.take(i as int), r@, y, n),
         decreases log@.len() - i,
     {
         let w = log[i];
         let ghost (l0, r0) = (log@.take(i as int), r@);
         proof { assert(wr_in(a.ns@, log@[i as int])); assert(log@.take(i + 1) =~= l0.push(w)); }
-        if far(a, Ghost(fs@), &gs, y, n, w.at, w.n) || (x_off(a, w.at, y).is_none() && crate::tv_gap::apart(a, fs, y, n, w.at, w.n)) {
+        if far(a, Ghost(fs@), &gs, y, n, w.at, w.n) || far_by(a, Ghost(fs@), &gs, &ws, y, n, w.at, w.n) || (x_off(a, w.at, y).is_none() && crate::tv_gap::apart(a, fs, y, n, w.at, w.n)) {
             cut = true;
             proof {
                 assert forall|q: Rho, b: int| #[trigger] facts_ok(a.ns@, q, fs@) && 0 <= b < n implies lmem(a.ns@, q, log@.take(i + 1))[#[trigger] wrap(val(a.ns@, q, y) + b)] == lmem(a.ns@, q, r@)[wrap(val(a.ns@, q, y) + b)] by {

@@ -1134,6 +1134,8 @@ impl Tr<'_> {
         if d == 0 { return None; }
         match self.a.ns[t] {
             Node::Bin(Op::Add, x, c) if matches!(self.a.ns[c], Node::Const(_)) => { self.reach(x, d)?; self.near(t) }
+            // an entry of a table: a sum of what has names, though it has none itself
+            Node::Bin(Op::Add, ..) => { let x = self.told(t)?; self.to.insert(t, x); Some(x) }
             Node::Load(8, at) => {
                 self.reach(at, d - 1)?;
                 let log = self.mem?;

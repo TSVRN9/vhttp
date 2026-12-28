@@ -223,6 +223,7 @@ pub fn cond(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(c), facts_in(a.ns@, fs@),
     ensures r matches Some(v) ==> forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, c) == v,
 {
+    if let Some(v) = crate::tv_signed::less(a, fs, c) { return Some(v); }
     match eq_shift(a, fs, c, 4) { Some(v) => Some(v), None => fixed(a, fs, c) }
 }
 

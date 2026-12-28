@@ -84,19 +84,18 @@ proof fn lemma_term(s: int, v: int, l: int, h: int)
     }
 }
 
-/// The facts show that the `n` bytes at `y` and the `k` at `at` share none.
-pub fn apart(a: &Arena, fs: &Vec<Fact>, y: usize, n: u8, at: usize, k: u8) -> (r: bool)
-    requires a.wf(), a.has(y), a.has(at), facts_in(a.ns@, fs@),
-    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int),
+/// Between which numbers the facts have a sum, its factors with their sign.
+pub fn spread(a: &Arena, fs: &Vec<Fact>, l: &Lin) -> (r: Option<(i128, i128)>)
+    requires a.wf(), facts_in(a.ns@, fs@), lin_in(a.ns@, *l),
+    ensures r matches Some((lo, hi)) ==> -0xf000_0000_0000_0000 <= lo <= hi <= 0xf000_0000_0000_0000 && forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> lo <= sgn(l.k) + ssum(a.ns@, q, l.ts@) <= hi,
 {
-    let l = diff(a, at, y);
-    if l.ts.len() > 4 { return false; }
+    if l.ts.len() > 4 { return None; }
     let z = sgn_x(l.k);
     let (mut lo, mut hi) = (z, z);
     let mut i: usize = 0;
     while i < l.ts.len()
         invariant
-            i <= l.ts@.len() <= 4, a.wf(), facts_in(a.ns@, fs@), lin_in(a.ns@, l), -0x8000_0000_0000_0000 <= z < 0x8000_0000_0000_0000,
+            i <= l.ts@.len() <= 4, a.wf(), facts_in(a.ns@, fs@), lin_in(a.ns@, *l), z == sgn(l.k), -0x8000_0000_0000_0000 <= z < 0x8000_0000_0000_0000,
             z - i * 0x1000_0000_0000_0000 <= lo <= hi <= z + i * 0x1000_0000_0000_0000,
             forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> lo <= z + ssum(a.ns@, q, l.ts@.take(i as int)) <= hi,
         decreases l.ts@.len() - i,
@@ -105,7 +104,7 @@ pub fn apart(a: &Arena, fs: &Vec<Fact>, y: usize, n: u8, at: usize, k: u8) -> (r
         proof { assert(l.ts@[i as int].0 < a.ns@.len()); }
         let s = sgn_x(c);
         let (x0, x1) = range(a, fs, t);
-        if x1 >= TERM || x0 > x1 || s >= FACTOR || s <= -FACTOR { return false; }
+        if x1 >= TERM || x0 > x1 || s >= FACTOR || s <= -FACTOR { return None; }
         let ghost (lo0, hi0) = (lo, hi);
         proof { lemma_term(s as int, x0 as int, x0 as int, x1 as int); }
         if s >= 0 { lo = lo + s * x0 as i128; hi = hi + s * x1 as i128; } else { lo = lo + s * x1 as i128; hi = hi + s * x0 as i128; }
@@ -119,20 +118,62 @@ pub fn apart(a: &Arena, fs: &Vec<Fact>, y: usize, n: u8, at: usize, k: u8) -> (r
         }
         i += 1;
     }
+    proof { assert(l.ts@.take(i as int) =~= l.ts@); }
+    Some((lo, hi))
+}
+
+/// The facts show that the `n` bytes at `y` and the `k` at `at` share none.
+pub fn apart(a: &Arena, fs: &Vec<Fact>, y: usize, n: u8, at: usize, k: u8) -> (r: bool)
+    requires a.wf(), a.has(y), a.has(at), facts_in(a.ns@, fs@),
+    ensures r ==> forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) ==> none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int),
+{
+    let l = diff(a, at, y);
+    let Some((lo, hi)) = spread(a, fs, &l) else { return false; };
     let (n0, k0) = (n as i128, k as i128);
     if !((n0 <= lo && hi <= 0x1_0000_0000_0000_0000 - k0) || (n0 - 0x1_0000_0000_0000_0000 <= lo && hi <= -k0)) || n == 255 || k == 255 { return false; }
     proof {
-        assert(l.ts@.take(i as int) =~= l.ts@);
         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies none_shared(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int) by {
-            let d = z + ssum(a.ns@, q, l.ts@);
-            lemma_ssum(a.ns@, q, l.ts@);
-            lemma_sgn(l.k);
-            lemma_cg_add(z as int, l.k as int, ssum(a.ns@, q, l.ts@), lsum(a.ns@, q, l.ts@));
-            assert(cg(lval(a.ns@, q, l), val(a.ns@, q, at) - val(a.ns@, q, y)));
+            let d = lemma_sum_is(a.ns@, q, l, val(a.ns@, q, at) - val(a.ns@, q, y));
             lemma_apart(val(a.ns@, q, y), n as int, val(a.ns@, q, at), k as int, d);
         }
     }
     true
+}
+
+/// The sum with signs is the sum.
+proof fn lemma_sum_is(ns: Seq<Node>, q: Rho, l: Lin, x: int) -> (d: int)
+    requires cg(lval(ns, q, l), x),
+    ensures d == sgn(l.k) + ssum(ns, q, l.ts@), cg(d, x),
+{
+    lemma_ssum(ns, q, l.ts@);
+    lemma_sgn(l.k);
+    lemma_cg_add(sgn(l.k), l.k as int, ssum(ns, q, l.ts@), lsum(ns, q, l.ts@));
+    sgn(l.k) + ssum(ns, q, l.ts@)
+}
+
+/// `y` is `lo` to `hi` bytes past `p`.
+pub open spec fn off_in(ns: Seq<Node>, fs: Seq<Fact>, y: usize, p: usize, lo: int, hi: int) -> bool {
+    forall|q: Rho| #[trigger] facts_ok(ns, q, fs) ==> exists|i: int| lo <= i <= hi && val(ns, q, y) == #[trigger] wrap(val(ns, q, p) + i)
+}
+
+/// How far `y` is past `p`, by what the facts say of its index.
+pub fn off_of(a: &Arena, fs: &Vec<Fact>, y: usize, p: usize) -> (r: Option<u64>)
+    requires a.wf(), a.has(y), a.has(p), facts_in(a.ns@, fs@),
+    ensures r matches Some(hi) ==> off_in(a.ns@, fs@, y, p, 0, hi as int),
+{
+    let l = diff(a, y, p);
+    let (lo, hi) = spread(a, fs, &l)?;
+    if lo < 0 { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, fs@) implies exists|i: int| 0 <= i <= hi && val(a.ns@, q, y) == #[trigger] wrap(val(a.ns@, q, p) + i) by {
+            let (u, v) = (val(a.ns@, q, y), val(a.ns@, q, p));
+            let d = lemma_sum_is(a.ns@, q, l, u - v);
+            lemma_cg_add(d, u - v, v as int, v as int);
+            vstd::arithmetic::div_mod::lemma_small_mod(u as nat, md() as nat);
+            assert(wrap(v + d) == u);
+        }
+    }
+    Some(hi as u64)
 }
 
 } // verus!

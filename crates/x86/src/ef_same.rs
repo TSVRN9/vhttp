@@ -1136,7 +1136,7 @@ pub fn parted(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     r
 }
 
-/// `shifted`, then `parted`.
+/// `shifted`, then `parted`, then `ef_twice::twice`.
 pub fn told_more(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     requires old(a).wf(), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)), facts_in(final(a).ns@, r@), forall|q: Rho| #[trigger] facts_ok(final(a).ns@, q, facts@) ==> facts_ok(final(a).ns@, q, r@),
@@ -1145,6 +1145,7 @@ pub fn told_more(a: &mut Arena, facts: Vec<Fact>, k: usize) -> (r: Vec<Fact>)
     let fs = shifted(a, facts, k);
     let ghost (a1, f1) = (*a, fs@);
     let r = parted(a, fs, k);
+    let r = crate::ef_twice::twice(a, r, k);
     proof {
         lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho| #[trigger] facts_ok(a.ns@, q, f0) implies facts_ok(a.ns@, q, r@) by {

@@ -700,3 +700,40 @@ fn rounds_left_in_four_bytes() {
         assert!(x86::ef_same::same_val(&mut a, &fs, d, r, x86::ef_same::NEST), "{first}: {} {}", walks(&a, d), walks(&a, r));
     }
 }
+
+/// `draw`: the index of a byte in a table of tables, which the machine and MIR write each their own way.
+#[test]
+fn a_table_of_tables() {
+    let mut a = Arena { ns: vec![Node::Var(28)] };
+    let x = 0;
+    let (h, m) = (bin_c(&mut a, Op::Shr, x, 2, 8), bin_c(&mut a, Op::And, x, 3, 8));
+    let sum = |a: &mut Arena, p: usize, c: u64, q: usize, d: u64| { let (p, q) = (bin_c(a, Op::Mul, p, c, 8), bin_c(a, Op::Mul, q, d, 8)); bin(a, Op::Add, p, q, 8) };
+    let (t, u, w, y) = (sum(&mut a, h, 0x81, m, 0x18), sum(&mut a, h, 0x21, x, 0x18), sum(&mut a, h, 0x22, x, 0x18), bin_c(&mut a, Op::Mul, x, 0x18, 8));
+    assert!(x86::ef_same::same_val(&mut a, &vec![], t, u, 4));
+    assert!(!x86::ef_same::same_val(&mut a, &vec![], t, w, 4));
+    assert!(!x86::ef_same::same_val(&mut a, &vec![], t, y, 4));
+    for (c, ok) in [(2, true), (4, true), (5, false)] {
+        let f = vec![Fact { t: bin_c(&mut a, Op::Lt, x, c, 8), v: 1 }];
+        for t in [t, u] { assert_eq!(x86::ef_same::same_val(&mut a, &f, t, y, 4), ok, "{c}"); }
+    }
+}
+
+/// `ef_twice`: the machine and MIR compare one entry of a table with one byte, each with its own way of writing where the entry is.
+#[test]
+fn one_comparison_asked_twice() {
+    let mut a = Arena { ns: vec![Node::Var(28), Node::Var(11), Node::Var(29)] };
+    let (x, p, b) = (0, 1, 2);
+    let (h, m) = (bin_c(&mut a, Op::Shr, x, 2, 8), bin_c(&mut a, Op::And, x, 3, 8));
+    let at = |a: &mut Arena, l: usize, c: u64, r: usize, d: u64| { let (l, r) = (bin_c(a, Op::Mul, l, c, 8), bin_c(a, Op::Mul, r, d, 8)); let t = bin(a, Op::Add, p, l, 8); bin(a, Op::Add, t, r, 8) };
+    let (u, t, w) = (at(&mut a, x, 0x18, h, 0x21), at(&mut a, h, 0x81, m, 0x18), at(&mut a, h, 0x80, m, 0x18));
+    let ask = |a: &mut Arena, t: usize, turn: bool| { let l = x86::tv_term::intern(a, Node::Load(1, t)); let c = x86::tv_term::low(a, 1, b); if turn { x86::tv_term::intern(a, Node::Bin(Op::Eq, c, l)) } else { x86::tv_term::intern(a, Node::Bin(Op::Eq, l, c)) } };
+    let q = ask(&mut a, u, false);
+    for (t, turn, ok) in [(t, true, true), (t, false, true), (w, true, false)] {
+        let r = ask(&mut a, t, turn);
+        let fs = x86::ef_twice::twice(&mut a, vec![Fact { t: q, v: 0 }, Fact { t: r, v: 1 }], 1);
+        assert_eq!(x86::ef_same::clash(&a, &fs), ok);
+        // no two answers, no clash
+        let fs = x86::ef_twice::twice(&mut a, vec![Fact { t: q, v: 0 }, Fact { t: r, v: 0 }], 1);
+        assert!(!x86::ef_same::clash(&a, &fs));
+    }
+}

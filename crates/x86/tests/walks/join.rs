@@ -29,6 +29,15 @@ fn line(a: &Arena, t: usize) -> (Option<usize>, Option<(usize, u64)>, u64) {
 }
 
 /// What `t` is the sum of, and a constant.
+/// Whether `t` is made of `y` and constants alone.
+fn only(a: &Arena, t: usize, y: usize, fuel: u8) -> bool {
+    t == y || fuel > 0 && match a.ns[t] { Node::Const(_) => true, Node::Low(_, x) => only(a, x, y, fuel - 1), Node::Bin(_, u, v) => only(a, u, y, fuel - 1) && only(a, v, y, fuel - 1), _ => false }
+}
+/// `t` in another arena, with `v` for `y`.
+fn put(ns: &Vec<Node>, t: usize, y: usize, b: &mut Arena, v: usize) -> usize {
+    if t == y { return v; }
+    match ns[t] { Node::Low(k, x) => { let x = put(ns, x, y, b, v); low(b, k, x) } Node::Bin(p, l, r) => { let (l, r) = (put(ns, l, y, b, v), put(ns, r, y, b, v)); x86::tv_term::bin(b, p, l, r, 8) } Node::Const(c) => konst(b, c), _ => unreachable!() }
+}
 pub fn flat(a: &Arena, t: usize) -> (Vec<usize>, u64) {
     let (mut todo, mut v, mut c) = (vec![t], vec![], 0u64);
     while let Some(x) = todo.pop() { match a.ns[x] { Node::Bin(Op::Add, y, z) if v.len() + todo.len() < 8 => todo.extend([z, y]), Node::Const(k) => c = c.wrapping_add(k), _ => v.push(x) } }
@@ -248,7 +257,33 @@ impl J<'_> {
             self.busy.pop();
             if let Some(r) = r { self.to.insert((o, n), r); return r; }
         }
+        if let Some(r) = self.computed(o, n) { self.to.insert((o, n), r); return r; }
         self.name(o, n)
+    }
+    /// What one side works out of another pair and constants alone is so worked out on the other: an index into a table of tables, 0 where the loop is entered.
+    fn computed(&mut self, o: usize, n: usize) -> Option<usize> {
+        if self.busy.contains(&(o, n)) { return None; }
+        let mut tries = 0;
+        for e in [1, 0] {
+            let (z, c) = if e == 1 { (n, o) } else { (o, n) };
+            if !matches!(self.a[e].ns[z], Node::Bin(Op::Add | Op::Mul | Op::Shr | Op::And | Op::Shl, ..)) || matches!(self.a[e].ns[z], Node::Bin(Op::Add, x, k) if matches!((&self.a[e].ns[x], &self.a[e].ns[k]), (Node::Var(_), Node::Const(_)))) { continue; }
+            for i in 0..self.all.len() {
+                let w = self.all[i];
+                let (y, x) = if e == 1 { (w.1, w.0) } else { w };
+                if w == (o, n) || y == z || self.busy.contains(&w) || !matches!(self.a[e].ns[y], Node::Var(_) | Node::Bin(Op::Add, ..)) || !only(&self.a[e], z, y, 12) { continue; }
+                tries += 1;
+                if tries > 6 { return None; }
+                let t = put(&self.a[e].ns.clone(), z, y, &mut self.a[1 - e], x);
+                // (two sums are looked at from 1 on)
+                if !super::trial::same(&mut self.a[1 - e], self.f[1 - e], t, c, 1) { continue; }
+                self.busy.push((o, n));
+                let v = self.term(w.0, w.1);
+                self.busy.pop();
+                if let Some(x) = self.to.get(&(o, n)) { return Some(*x); }
+                return Some(put(&self.a[e].ns.clone(), z, y, &mut self.out, v));
+            }
+        }
+        None
     }
     /// The place in a ring on both sides, made in one way of pairs that have names or that memory tells.
     fn ringed(&mut self, o: usize, n: usize) -> Option<usize> {

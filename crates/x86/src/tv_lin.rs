@@ -62,7 +62,7 @@ pub proof fn lemma_lsum_insert(ns: Seq<Node>, q: Rho, s: Seq<(usize, u64)>, i: i
 }
 
 /// Adds `c * t` for a term taken whole.
-fn put(a: &Arena, l: &mut Lin, t: usize, c: u64)
+pub fn put(a: &Arena, l: &mut Lin, t: usize, c: u64)
     requires a.wf(), a.has(t), lin_in(a.ns@, *old(l)),
     ensures lin_in(a.ns@, *final(l)), forall|q: Rho| cg(#[trigger] lval(a.ns@, q, *final(l)), lval(a.ns@, q, *old(l)) + c * val(a.ns@, q, t)),
 {
@@ -233,6 +233,7 @@ pub fn as_sum(a: &mut Arena, t: usize) -> (r: usize)
     let mut l = Lin { ts: Vec::new(), k: 0 };
     let ghost l0 = l;
     add_to(a, &mut l, t, 1, 100);
+    crate::tv_whole::whole(a, &mut l);
     let r = sum_of(a, &l);
     proof {
         assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, t) by {
@@ -331,6 +332,7 @@ pub fn diff(a: &Arena, x: usize, y: usize) -> (r: Lin)
             vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(w, v - w, md());
         }
     }
+    crate::tv_whole::whole(a, &mut l);
     l
 }
 
