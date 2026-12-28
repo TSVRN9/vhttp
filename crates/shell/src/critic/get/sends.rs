@@ -132,6 +132,24 @@ pub proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
     assert(ps_flight(just(p)) <= out_packet_len(p));
 }
 
+/// A life that sent no PATH_CHALLENGE determined no path to be too small, nor should it have.
+pub proof fn lemma_never_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, ps: Seq<SpecOutPacket>, len: nat)
+    requires
+        forall|i: int, x: Addr, b: bool| 0 <= i < a.len() ==> !#[trigger] challenged(h, a, i, x, b),
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Small),
+    ensures
+        small_kept(h, cfg, l, a, x, ps, len),
+{
+    reveal(found_small);
+    reveal(small_overdue);
+    reveal(small_kept);
+    assert forall|n: int| !#[trigger] check_spent(h, cfg, l, a, n, x) by {
+        if 0 <= n < a.len() {
+            assert(!challenged(h, a, n, x, false));
+        }
+    }
+}
+
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -152,6 +170,7 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames),
         !ending(h, cfg, l, a),
         !was_reset(a),
+        small_kept(h, cfg, l, a, ev_peer(h[at]), ps, ev_data(h[at]).len()),
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
@@ -1337,6 +1356,20 @@ proof fn lemma_path_open(r: Run, n: nat)
     reveal(path_open);
 }
 
+proof fn lemma_no_small(r: Run, n: nat, ps: Seq<SpecOutPacket>, len: nat)
+    requires
+        within(r, n),
+    ensures
+        small_kept(hist(r), r.cfg, life(r), upto(r, n), r.from, ps, len),
+{
+    crate::critic::get::state::lemma_unchallenged(r, n);
+    assert forall|i: int| 0 <= i < upto(r, n).len() implies !((#[trigger] upto(r, n)[i]) is Small) by {
+        lemma_each(i);
+        assert(upto(r, n)[i] == act(r, i));
+    }
+    lemma_never_small(hist(r), r.cfg, life(r), upto(r, n), r.from, ps, len);
+}
+
 /// `sent_allowed` from the packets' own clauses.
 proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, w: Seq<u8>)
     requires
@@ -1365,6 +1398,7 @@ proof fn lemma_datagram(r: Run, n: nat, ps: Seq<SpecOutPacket>, gens: Seq<nat>, 
     lemma_path_open(r, n);
     lemma_calm(r, n);
     lemma_still_open(r, n);
+    lemma_no_small(r, n, ps, w.len());
     lemma_sent_from(hist(r), r.cfg, life(r), upto(r, n), out_at(r, n), ps, gens);
 }
 

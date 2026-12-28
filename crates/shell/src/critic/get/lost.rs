@@ -1089,6 +1089,7 @@ proof fn lemma_probe_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
         can_probe(ps),
         !ending(h, cfg, l, a),
         !was_reset(a),
+        small_kept(h, cfg, l, a, ev_peer(h[at]), ps, ev_data(h[at]).len()),
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
@@ -1215,6 +1216,7 @@ proof fn lemma_probe_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         probe_open(h, cfg, l, a, to),
         !ending(h, cfg, l, a),
         !was_reset(a),
+        small_kept(h, cfg, l, a, to, just(q), w.len()),
     ensures
         sendable(h, cfg, l, a, at, just(q), Seq::empty().push(g)),
 {
@@ -1238,6 +1240,23 @@ proof fn lemma_again_event(r: Run)
     lemma_asks(o_again(r).frames, 0);
 }
 
+proof fn lemma_again_no_small(r: Run, ps: Seq<SpecOutPacket>, len: nat)
+    requires
+        good_run(r),
+        lossy(r),
+    ensures
+        small_kept(hist(r), r.cfg, life(r), upto(r, 19), r.from, ps, len),
+{
+    lemma_tail_unchallenged(r, 19);
+    assert forall|i: int| 0 <= i < upto(r, 19).len() implies !((#[trigger] upto(r, 19)[i]) is Small) by {
+        if i < 16 {
+            lemma_each(i);
+        }
+        assert(upto(r, 19)[i] == act(r, i));
+    }
+    crate::critic::get::sends::lemma_never_small(hist(r), r.cfg, life(r), upto(r, 19), r.from, ps, len);
+}
+
 proof fn lemma_again_may(r: Run)
     requires
         good_run(r),
@@ -1255,6 +1274,7 @@ proof fn lemma_again_may(r: Run)
     lemma_again_fits(r);
     lemma_again_wired(r);
     lemma_again_open(r);
+    lemma_again_no_small(r, just(o_again(r)), r.w4.len());
     lemma_probe_one(h, r.cfg, l, a, 15 + z(r), o_again(r), late_gen(r), r.t4, r.from, r.w4);
 }
 

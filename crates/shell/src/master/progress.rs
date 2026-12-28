@@ -125,8 +125,9 @@ pub open spec fn without_id(h: Seq<Ev>, a: Seq<Act>, y: Addr) -> bool {
 //# CONNECTION_CLOSE frames, on the affected path.
 /// The path to `x` was found to carry no 1200 bytes: the client answered a challenge there, and one in a datagram of that size timed out.
 /// Not one that carried as much before: a challenge to the path a client left has no answer either (§9.3.3), and says nothing of its size.
+/// Or the server determined it (`found_small`): what it must not send there it does not owe.
 pub open spec fn too_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
-    validated(h, a, x) && !carried_full(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
+    found_small(h, a, x) || validated(h, a, x) && !carried_full(h, a, x) && exists|n: int| #[trigger] small_at(h, cfg, l, a, n, x)
 }
 
 /// Datagrams of 1200 bytes went to `x`: the handshake was there (RFC 9000 §14.1), or a challenge in one was answered, and the path was not

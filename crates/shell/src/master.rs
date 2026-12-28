@@ -23,6 +23,7 @@ pub mod recovery;
 pub mod rests;
 pub mod sent;
 pub mod slept;
+pub mod small;
 
 #[allow(unused_imports)]
 pub use acts::*;
@@ -48,6 +49,8 @@ pub use rests::*;
 pub use sent::*;
 #[allow(unused_imports)]
 pub use slept::*;
+#[allow(unused_imports)]
+pub use small::*;
 #[allow(unused_imports)]
 use crate::io::{OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]
@@ -122,6 +125,8 @@ pub enum Act {
     /// The connection goes on on the path to `to`, not on that of the packet just opened: no connection ID of the client's is left for that one,
     /// or it is too small for a QUIC packet (RFC 9000 §9.5, §14.2).
     Path { to: Addr },
+    /// The server determines that the path to `to` carries no datagram of 1200 bytes (RFC 9000 §14.2): it gave up the check for that size.
+    Small { to: Addr },
     /// The datagram `h[at]`, with the key generation of each packet.
     Sent { at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat> },
     /// The datagram `h[at]` is the client's stateless reset (RFC 9000 §10.3.1).
@@ -179,6 +184,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
         Act::Path { to } => path_ok(h, cfg, l, a, to),
+        Act::Small { to } => small_ok(h, cfg, l, a, to),
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),

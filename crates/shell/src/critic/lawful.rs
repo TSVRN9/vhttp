@@ -420,6 +420,7 @@ pub proof fn lemma_left_is_small_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
         !too_small(h, cfg, l, a, x),
 {
     assert(carried_full(h, a, x));
+    reveal(found_small);
 }
 
 /// A connection goes to another path when a packet opened, and at no other moment.

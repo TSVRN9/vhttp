@@ -94,22 +94,6 @@ pub proof fn lemma_flat_spun(l: Life)
     reveal(dgrams_spun);
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
-//# If a QUIC endpoint determines that the PMTU between any pair of local
-//# and remote IP addresses cannot support the smallest allowed maximum
-//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
-//# packets, except for those in PMTU probes or those containing
-//# CONNECTION_CLOSE frames, on the affected path.
-/// RT4-4 (open, `rt4-small-path`): nothing is owed on such a path (`held::lemma_too_small_owed_rejects`), but nothing sent
-/// there is refused either: neither `sent_allowed` nor `frame_ok` names `too_small`.
-pub proof fn lemma_small_path_ping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr)
-    requires
-        too_small(h, cfg, l, a, to),
-    ensures
-        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Ping),
-{
-}
-
 /// RT4-5 (open, `rt4-turns-free`): `cost_ok` bounds each turn and not their number, so a server that takes turn upon turn
 /// that does nothing is within it. `master` still does; `Server::turn` says more (`lemma_spin_rejects`).
 pub proof fn lemma_idle_turns(h: Seq<Ev>, r: Res)

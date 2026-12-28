@@ -908,6 +908,7 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
 {
     hide(wire);
     let (now, to) = (ev_now(h[4]), ev_peer(h[4]));
+    crate::critic::small::lemma_small_close(h, cfg, l, a, to, ps, ev_data(h[4]).len());
     lemma_fits_open(h, cfg, l, a, now, to, ps, gens);
     assert(!exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames));
     assert(!exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts);
