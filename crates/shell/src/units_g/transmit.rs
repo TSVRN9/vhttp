@@ -24,6 +24,10 @@ use super::routes::*;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
 use crate::io::Io;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::course::{lemma_underway_sent, most_sent, underway};
+#[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
+use crate::wire::{lemma_only_none, lemma_only_push};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -362,12 +366,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     #[verifier::spinoff_prover]
     pub fn transmit_unit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
         requires
+            underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + MAX_POLL_DGRAMS,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -404,12 +410,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     #[verifier::spinoff_prover]
     fn transmit_sends<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>)
         requires
+            underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
             old(self).inv(),
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit(out_max(), old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + MAX_POLL_DGRAMS,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -685,6 +693,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (usize, Ghost<Seq<SpecQuicServer>>, Ghost<Seq<PathId>>, Ghost<Seq<Ev>>))
         requires
+            underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
             old(g).q.wf(),
             old(g).q.view() == s0.q,
             addrs_ok(old(g).addrs, s0.addrs),
@@ -695,6 +704,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + MAX_POLL_DGRAMS,
             old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
                 r.3@,
             ),
@@ -730,12 +740,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_tx_room(0, n);
             lemma_poll_bound(g.q.view().v_conn_spec());
+            lemma_only_none(io.seen());
         }
         while !done
             invariant
                 S::capped() ==> b.asked() <= old(b).asked() + (k + (if done { 1int } else { 0int })) * m_transmit(),
                 kept(*old(io), *io),
                 io.seen().only_sent(old(io).seen()),
+                io.seen().sent.len() == old(io).seen().sent.len() + k,
+                underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
                 old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
@@ -817,8 +830,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                             from_none()
                         },
                     };
+                    let ghost before = io.seen();
+                    proof {
+                        assert(k < MAX_POLL_DGRAMS);
+                        lemma_underway_sent(io.origin(), old(io).seen(), before, (MAX_POLL_DGRAMS + 1) as nat, (MAX_POLL_DGRAMS - 1) as nat);
+                        assert((MAX_POLL_DGRAMS + 1) as nat + (MAX_POLL_DGRAMS - 1) as nat == (most_sent() - 1) as nat);
+                    }
                     let ok = io.send(out.as_slice(), to);
                     proof {
+                        lemma_only_push(old(io).seen(), before, crate::wire::went(to, out@, ok));
                         let e = Ev::Sent { now, to, bytes: out@, ok };
                         assert(sent_at(h.push(e), n0, s0, now, paths.push(p), chain.push(g.q.view()), k as int)) by {
                             assert(h.push(e)[n0 + k] == e);

@@ -1,6 +1,7 @@
 //! The shell's public API (design §5.2, §9.2): `Server<U: Units>`, the only type the unverified adapter holds. Its
 //! fields are private and its type invariant carries `wf` and the ghost run explaining the history (`compose`), so no
-//! pub fn has a requires: unverified code can neither build a `Server` nor change one except through verified fns.
+//! pub fn has a requires on the server: unverified code can neither build a `Server` nor change one except through verified fns.
+//! (`turn` and `part` ask that the server be on course with its `Io`, `crate::course`; the adapter calls `host::program` alone, which asks nothing.)
 //! `turn` is one unit of work with §5.3's ensures (it mints `X_TURN` at its top); `run` is `loop { s = turn(s, io) }`.
 //!
 //! `turn` takes the server by value and returns it (S7 finding 3): Verus refuses a `&mut` borrow of a field of a
@@ -84,6 +85,12 @@ pub use tls::config::ServerConfig;
 use crate::dropped::{ended_dropped, ended_ok, half_left, left_kept, lemma_ended_ok, lemma_half_left_on, none_new, pump_less, slots_sound};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::course::{asked_first, lemma_course, lemma_underway_new, lemma_underway_sent, lemma_underway_up, on_course, one_ask, underway};
+#[cfg(verus_keep_ghost)]
+use crate::host::Began;
+#[allow(unused_imports)]
+use crate::order::Did;
 
 verus! {
 
@@ -134,7 +141,37 @@ pub open spec fn carried<'a, U: Units<'a>, I: Io>(s: Server<'a, U>, io: I) -> bo
     tallies(io.seen(), s.hist(), s.held_spec()) && asks_of(s.sched().ts) == io.seen().asks && placed(s.sched())
 }
 
+/// What holds of a server between turns, of itself: each clause is one that `turn`, `stop` and `part` ensure.
+pub open spec fn steady<'a, U: Units<'a>>(s: Server<'a, U>) -> bool {
+    &&& server_ok(s.hist(), s.cfg_spec())
+    &&& run_at(s.sched(), s.view(), s.next_spec()) && sched_real(s.sched(), s.view())
+    &&& backlog_served(s.sched()) && ended_dropped(s.sched()) && socket_asked(s.sched())
+    &&& mastered(s.sched(), s.hist(), s.cfg_spec(), s.story(), s.res())
+}
+
+/// The process that began with `b` loaded the configuration `cfg` serves with.
+pub open spec fn loaded_as(b: Began, cfg: SpecConfig) -> bool {
+    b.loaded && (config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains) && cfg.params@ == crate::tp_ids::shipped_tp()
+}
+
 impl<'a, U: Units<'a>> Server<'a, U> {
+    /// A server between turns is on course (`crate::course`): what its next wait and its next datagrams ask. It computes nothing.
+    pub fn stays_on<I: Io>(&self, io: &I)
+        requires
+            steady(*self),
+            carried(*self, *io),
+            loaded_as(io.origin(), self.cfg_spec()),
+            asides_apart(self.sched().ts) && asides_few(self.sched().ts),
+        ensures
+            on_course(io.origin(), io.seen()),
+    {
+        self.one_run();
+        proof {
+            self.lemma_held_one();
+            lemma_course(io.origin(), io.seen(), self.sched(), self.view(), self.next_spec(), self.story(), self.res(), self.held_spec());
+        }
+    }
+
     /// The datagram received and not yet dispatched, if there is one.
     pub closed spec fn held_spec(&self) -> Seq<Came> {
         waiting(self.held, self.rx@)
@@ -285,7 +322,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 None => !df,
             },
             // refused, it drew its random bytes and did nothing else through `io`
-            r matches Err(Some(_)) ==> final(io).seen() == (Seen { pools: final(io).seen().pools, ..old(io).seen() }),
+            r matches Err(Some(_)) ==> exists|p: Seq<u8>| final(io).seen() == #[trigger] old(io).seen().drew(p),
             // booted or refused, the start held no more than this at any moment
             final(lv).peak() <= BOOT_MEM(),
             // the process behind `io` is still the one that began
@@ -381,9 +418,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     /// docs/rca/2026-12-03-turn-clock-before-wait.md); then, if a timer is due, its slot's step and `transmit` on that slot;
     /// then a backlog step or the held datagram, in turns when both wait (`fair`), and `transmit` on the slot it touched. If
     /// that is the slot whose timer was served and it is due again, its timer is served again before the transmit. A draw
-    /// whose two pools have a connection ID in common serves the timer alone. No requires: the type invariant carries `wf`
-    /// and the run.
+    /// whose two pools have a connection ID in common serves the timer alone. No requires of the server: the type invariant
+    /// carries `wf` and the run; of `io`, that it is on course (`crate::course`), which its wait and its sends ask.
     pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
+        requires
+            // every call made so far is one of a history that the master statement holds of
+            on_course(old(io).origin(), old(io).seen()),
         ensures
             kept(*old(io), *final(io)),
             carried(s, *old(io)) ==> carried(r, *final(io)),
@@ -450,13 +490,16 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let (held, slept, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
+        let ghost seen0 = io.seen();
+        let (held, slept, Ghost(ask), Ghost(first)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
         proof {
             lemma_clocked(v0, run@, units@, slept@);
         }
+        let ghost seen1 = io.seen();
         let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, slept, run, units);
         let ghost v2 = u.view();
         proof {
+            lemma_underway_new(io.origin(), seen0, seen1, io.seen(), first, e1->read, pool@ + more@);
             lemma_others_same(v0, v2);
             lemma_flushed_on(v0, run@, units@, v2, run2, units2, None, None);
         }
@@ -751,13 +794,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.u.is_empty()
     }
 
-    /// The operator asked the server to stop: `Ev::Stop` recorded, nothing else.
+    /// The operator asked the server to stop: `Ev::Stop` recorded, nothing else. It is so recorded only of a stop that was asked for (`Seen::stop_told`).
     pub fn stop(s: Self) -> (r: Self)
         ensures
             observe_ok(s.view(), Ev::Stop, r.view()),
             r.cfg_spec() == s.cfg_spec(),
             forall|a: Seen| #[trigger]
-                tallies(a, s.hist(), s.held_spec()) ==> tallies(a, r.hist(), r.held_spec()),
+                tallies(a, s.hist(), s.held_spec()) && a.stop_told() ==> tallies(a, r.hist(), r.held_spec()),
             asks_of(r.sched().ts) == asks_of(s.sched().ts),
             placed(s.sched()) ==> placed(r.sched()),
             server_ok(r.hist(), r.cfg_spec()),
@@ -820,7 +863,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 reveal(run_aside);
                 lemma_placed_push(sched@, sched2, v0, dgrams_next);
             }
-            assert forall|a: Seen| #[trigger] tallies(a, v0.hist, s.held_spec()) implies tallies(a, v1.hist, s.held_spec()) by {
+            assert forall|a: Seen| #[trigger] tallies(a, v0.hist, s.held_spec()) && a.stop_told() implies tallies(a, v1.hist, s.held_spec()) by {
                 lemma_tally_seen(a, v0.hist, Ev::Stop, a);
             }
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
@@ -859,6 +902,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     #[verifier::spinoff_prover]
     pub fn part<I: Io>(s: Self, c: u64, end: bool, io: &mut I) -> (r: Self)
         requires
+            on_course(old(io).origin(), old(io).seen()),
             end && s.view().stop && s.view().slots.contains_key(c) ==> qs_told(s.view().slots[c].q),
         ensures
             kept(*old(io), *final(io)),
@@ -982,6 +1026,7 @@ proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
 fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
     -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
     requires
+        on_course(old(io).origin(), old(io).seen()),
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
@@ -989,6 +1034,7 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
         old(u).view().stop,
     ensures
         kept(*old(io), *final(io)),
+        underway(final(io).origin(), final(io).seen(), 0),
         final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
@@ -1018,6 +1064,9 @@ fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run:
     }
     let (now, mut pool, mut more, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(u, last_now, io, Ghost(None), run, units);
     proof {
+        let none = Seq::<Did>::empty();
+        assert(old(io).seen().acts =~= old(io).seen().acts + none);
+        lemma_underway_new(io.origin(), old(io).seen(), old(io).seen(), io.seen(), none, e1->read, pool@ + more@);
         lemma_draw_seen(u.view().hist, run2, units2, 0, pool@, more@);
         crate::compose::lemma_stop_asked(v0, run@, units@);
         lemma_stop_first(v0.hist, e1, e2);
@@ -1052,6 +1101,7 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     Ghost<nat>,
 ))
     requires
+        on_course(old(io).origin(), old(io).seen()),
         old(u).wf(),
         last_now == old(u).view().last_now,
         explained(old(u).view(), run@, units@),
@@ -1098,6 +1148,9 @@ fn part_work<'a, U: Units<'a>, I: Io>(
     let Tracked(mut b) = mint(Ghost(X_TURN()));
     let (now, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = part_seen(u, last_now, io, run, units);
     let ghost v2 = u.view();
+    proof {
+        lemma_underway_up(io.origin(), io.seen(), 0, (MAX_POLL_DGRAMS + 1) as nat);
+    }
     let (t, Ghost(r3), Ghost(u3)) = part_unit(u, c, end, now, Ghost(run2), Ghost(units2), Tracked(&mut b));
     let ghost v3 = u.view();
     let ghost b3 = b.n();
@@ -1876,13 +1929,15 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     dgrams_next: bool,
     rx: &mut [u8; MAX_RECV],
     io: &mut I,
-) -> (r: (Option<(usize, Addr)>, Ghost<Option<Option<u64>>>, Ghost<Option<Ask>>))
+) -> (r: (Option<(usize, Addr)>, Ghost<Option<Option<u64>>>, Ghost<Option<Ask>>, Ghost<Seq<Did>>))
     requires
+        on_course(old(io).origin(), old(io).seen()),
         u.wf(),
         last_now == u.view().last_now,
         rested(u.view()),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
+        one_ask(old(io).seen(), final(io).seen(), r.3@),
         r.2@ matches Some(a) ==> a.after == old(io).seen().reads.len(),
         kept(*old(io), *final(io)),
         forall|h: Seq<Ev>| #[trigger]
@@ -1902,9 +1957,10 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     proof {
         reveal(sleep_ok);
         assert(io.seen().asks =~= io.seen().asks + ask_seq(None));
+        assert(io.seen().acts =~= io.seen().acts + Seq::<Did>::empty());
     }
     if held.is_some() {
-        return (held, Ghost(None), Ghost(None));
+        return (held, Ghost(None), Ghost(None), Ghost(Seq::empty()));
     }
     let dl = u.deadline();
     let due = match dl {
@@ -1913,7 +1969,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     };
     let backlog = u.has_backlog();
     if backlog && !dgrams_next {
-        return (None, Ghost(None), Ghost(None));
+        return (None, Ghost(None), Ghost(None), Ghost(Seq::empty()));
     }
     // a deadline gone at any clock read: the socket is asked, and nothing is waited for
     let until = if backlog || due {
@@ -1922,15 +1978,21 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         dl
     };
     let r = io.recv(rx, until);
+    let ghost rung = io.seen().rang(old(io).seen());
+    let ghost first = if rung { seq![Did::Told] } else { Seq::<Did>::empty() } + waiting(r, rx@).map_values(|x: Came| Did::Came(x));
     proof {
-        reveal(tallies);
+        assert(io.seen().acts =~= old(io).seen().acts + first);
         assert forall|h: Seq<Ev>| #[trigger]
             tallies(old(io).seen(), h, waiting(held, old(rx)@)) implies tallies(
             io.seen(),
             h,
             waiting(r, rx@),
         ) by {
-            assert(io.seen().got =~= got_of(h) + waiting(r, rx@));
+            let x = match r {
+                Some((len, from)) => Some(came(from, rx@.take(len as int))),
+                None => None,
+            };
+            lemma_tally_asked(old(io).seen(), h, rung, x, io.seen().asks.last());
         }
         lemma_sleep_ok(u.view(), dl, until, io.seen().asks.last());
         assert(io.seen().asks =~= old(io).seen().asks + ask_seq(Some(io.seen().asks.last())));
@@ -1941,7 +2003,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     } else {
         Some(dl)
     };
-    (r, Ghost(slept), Ghost(ask))
+    (r, Ghost(slept), Ghost(ask), Ghost(first))
 }
 
 /// `Server::part`'s unit: `Units::part` and the shell's calls on the slot after it, explained, with budget left for the
@@ -2026,6 +2088,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     ensures
         kept(*old(io), *final(io)),
         final(io).seen().asks == old(io).seen().asks,
+        final(io).seen() == old(io).seen().read(r.5@->read).drew(r.1@ + r.2@),
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),
@@ -2078,6 +2141,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         lemma_ran_push(v0, run@, units@, Unit::Observe { e: e1 }, v1, None);
         lemma_ran_push(v1, r1, u1, Unit::Observe { e: e2 }, v2, None);
         lemma_ran_trans(run@, units@, r1, u1, r1.push(v2), u1.push(Unit::Observe { e: e2 }), None, None);
+        assert(io.seen() == old(io).seen().read(read).drew(pool@ + more@));
         lemma_tally_seen(old(io).seen(), v0.hist, e1, old(io).seen().read(read));
         lemma_tally_seen(old(io).seen().read(read), v1.hist, e2, io.seen());
     }
@@ -2520,6 +2584,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Option<ConnId>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Turn>))
     requires
+        underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
         old(u).wf(),
         old(u).view().last_now == now,
         explained(old(u).view(), run@, units@),
@@ -2535,6 +2600,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         at_draw(final(u).view().hist, r.1@, r.2@, 2, p, old(pool)@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
+        underway(final(io).origin(), final(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
         final(io).seen().asks == old(io).seen().asks,
         tallies(old(io).seen(), old(u).view().hist, waiting(Some((len, from)), rx@)) ==> tallies(
             final(io).seen(),
@@ -2569,6 +2635,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     let ghost v3 = u.view();
     proof {
         u.lemma_wf();
+        lemma_underway_sent(io.origin(), old(io).seen(), io.seen(), MAX_POLL_DGRAMS as nat, 1);
         lemma_timer_kept(v2, now, (t, Ghost(tc), Ghost(vs)), v3);
         if v2.slots.contains_key(tc) {
             lemma_drawn_after(v2.route, v3.route, pool@, p0, N_RANGES as int);
@@ -2659,6 +2726,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     Ghost<Turn>,
 ))
     requires
+        underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
         old(u).wf(),
         old(u).view().last_now == now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
@@ -2669,6 +2737,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         dgrams_next || old(u).view().backlog.len() == 0 ==> held is Some || nothing_came(ask),
     ensures
         kept(*old(io), *final(io)),
+        underway(final(io).origin(), final(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
         final(io).seen().asks == old(io).seen().asks,
         tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
             final(io).seen(),
@@ -2701,6 +2770,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
         lemma_unit_asks(0);
+        lemma_underway_up(io.origin(), io.seen(), MAX_POLL_DGRAMS as nat, (MAX_POLL_DGRAMS + 1) as nat);
         if let Some((len, _)) = held {
             lemma_unit_asks(len as nat);
         }
@@ -2761,6 +2831,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
     requires
+        underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         old(u).view().last_now == now,
@@ -2769,6 +2840,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_transmit(out_max(), old(u).view().size),
     ensures
         kept(*old(io), *final(io)),
+        forall|n: nat| #[trigger] underway(old(io).origin(), old(io).seen(), n) ==> underway(final(io).origin(), final(io).seen(), (n + MAX_POLL_DGRAMS) as nat),
         final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
@@ -2813,6 +2885,9 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
             let ghost mut r4 = Seq::<SpecServer>::empty();
             let ghost mut u4 = Seq::<Unit>::empty();
             proof {
+                assert forall|n: nat| #[trigger] underway(old(io).origin(), old(io).seen(), n) implies underway(io.origin(), io.seen(), (n + MAX_POLL_DGRAMS) as nat) by {
+                    lemma_underway_sent(io.origin(), old(io).seen(), io.seen(), n, MAX_POLL_DGRAMS as nat);
+                }
                 assert(run@.len() > 0) by {
                     reveal(explained);
                 }
@@ -2829,6 +2904,9 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         },
         None => {
             proof {
+                assert forall|n: nat| #[trigger] underway(old(io).origin(), old(io).seen(), n) implies underway(io.origin(), io.seen(), (n + MAX_POLL_DGRAMS) as nat) by {
+                    lemma_underway_up(io.origin(), io.seen(), n, (n + MAX_POLL_DGRAMS) as nat);
+                }
                 lemma_told_refl(v3);
                 lemma_ran_refl(v3, run@, units@);
                 lemma_grew_same(v3.backlog);
@@ -3004,6 +3082,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
     requires
+        underway(old(io).origin(), old(io).seen(), 0),
         old(u).wf(),
         timer_due(v2, now),
         v2.last_now == now && old(u).view().last_now == now,
@@ -3022,6 +3101,7 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
         X_TURN() - old(b).n() <= x_timer(v2.size) + x_clash(),
     ensures
         kept(*old(io), *final(io)),
+        underway(final(io).origin(), final(io).seen(), MAX_POLL_DGRAMS as nat),
         final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
@@ -3055,11 +3135,13 @@ fn first_sent<'a, U: Units<'a>, I: Io>(
     proof {
         u.lemma_wf();
         lemma_half_left(v2.size, v3.size, out_max());
+        lemma_underway_up(io.origin(), io.seen(), 0, (MAX_POLL_DGRAMS + 1) as nat);
         lemma_x_mono(v3.size, n_max());
     }
     let (Ghost(run4), Ghost(units4), Ghost(out)) = transmit_touched(u, t, now, io, run3, units3, Tracked(b));
     let ghost v4 = u.view();
     proof {
+        assert(underway(io.origin(), io.seen(), (0nat + MAX_POLL_DGRAMS) as nat));
         if let Some(c) = t {
             lemma_sent_polled(v3, c, now, v4);
         }
@@ -3117,6 +3199,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Option<ConnId>, bool, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>, bool))
     requires
+        underway(old(io).origin(), old(io).seen(), 0),
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 0, old(pool)@, more@),
@@ -3124,6 +3207,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
         old(b).n() == X_TURN(),
     ensures
         kept(*old(io), *final(io)),
+        underway(final(io).origin(), final(io).seen(), MAX_POLL_DGRAMS as nat),
         final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(final(io).seen(), final(u).view().hist, w),
@@ -3163,6 +3247,7 @@ fn first_half<'a, U: Units<'a>, I: Io>(
     };
     if !due {
         proof {
+            lemma_underway_up(io.origin(), io.seen(), 0, MAX_POLL_DGRAMS as nat);
             lemma_first_idle(v2, now, run@, units@);
             lemma_draw_seen(v2.hist, run@, units@, 0, p0, more@);
             lemma_drawn_refl(p0);
@@ -3747,6 +3832,7 @@ fn work_rest<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
     requires
+        underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         at_draw(old(u).view().hist, run@, units@, 2, pool@, q0),
@@ -3914,6 +4000,7 @@ fn second_half<'a, U: Units<'a>, I: Io>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: (Option<(usize, Addr)>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>, Ghost<nat>, bool, Ghost<Turn>, Ghost<nat>))
     requires
+        underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
@@ -4281,6 +4368,7 @@ fn halves<'a, U: Units<'a>, I: Io>(
     Ghost<Seq<Unit>>,
 ))
     requires
+        underway(old(io).origin(), old(io).seen(), 0),
         old(u).wf(),
         units_inv(v0),
         held matches Some((len, _)) ==> len <= MAX_RECV,

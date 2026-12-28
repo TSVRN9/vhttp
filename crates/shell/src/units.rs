@@ -15,6 +15,8 @@ use quictls::api::{qs_poll_cids_step, qs_told};
 #[cfg(verus_keep_ghost)]
 use quic::route::MAX_CONNS;
 
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::course::underway;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::fair::{head_pumped, ring_grew, ring_popped};
 #[cfg(verus_keep_ghost)]
@@ -517,12 +519,14 @@ pub trait Units<'a>: Sized + private::Sealed {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).wf(),
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,
             ),
@@ -663,12 +667,14 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// table must hold before the next datagram comes (RFC 9000 §10.3.1; docs/rca/2026-12-25-token-before-use.md).
     fn transmit<I: Io>(&mut self, slot: ConnId, now: u64, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SpecServer>)
         requires
+            underway(old(io).origin(), old(io).seen(), (MAX_POLL_DGRAMS + 1) as nat),
             old(self).wf(),
             old(self).view().slots.contains_key(slot),
             old(b).n() >= x_transmit(out_max(), old(self).size()),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + MAX_POLL_DGRAMS,
             old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,
             ),

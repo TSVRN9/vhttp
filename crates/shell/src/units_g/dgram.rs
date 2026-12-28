@@ -12,6 +12,12 @@ use super::events::*;
 use super::impl_units::*;
 #[cfg(verus_keep_ghost)]
 use crate::fair::ring_grew;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::course::{lemma_underway_up, most_sent, underway};
+#[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
+use crate::wire::{lemma_only_none, lemma_only_push};
+#[cfg(verus_keep_ghost)]  // a constant of the specs: erased in a plain build
+use quic::conn::MAX_POLL_DGRAMS;
 use super::needs::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
 use super::qsg_needs::lemma_qsg_paths;
@@ -548,12 +554,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             d@.len() <= MAX_RECV,
             old(b).n() >= x_datagram(d@.len() as nat, old(self).v@.size),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -575,6 +583,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
         let ghost b0 = b.n();
         proof {
+            lemma_only_none(io.seen());
             lemma_drawn_refl(rnd@);
             lemma_unit_covers(d@.len() as nat, v0.size);
             self.route.lemma_wf();
@@ -617,6 +626,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Drop,
             d@.len() <= MAX_RECV,
@@ -624,6 +634,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -657,10 +668,21 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.lemma_slots_inv();
             lemma_unissued::<S>(v0, d@);
         }
+        proof {
+            lemma_only_none(io.seen());
+        }
         match a {
             None => self.no_slot(Ghost(recv)),
             Some(p) => {
+                let ghost seen0 = io.seen();
+                proof {
+                    lemma_only_none(seen0);
+                    lemma_underway_up(io.origin(), seen0, MAX_POLL_DGRAMS as nat, (most_sent() - 1) as nat);
+                }
                 let ok = io.send(p.as_slice(), from);
+                proof {
+                    lemma_only_push(seen0, seen0, crate::wire::went(from, p@, ok));
+                }
                 let ghost h = recv.push(Ev::Sent { now, to: from, bytes: p@, ok });
                 proof {
                     lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: p@, ok });
@@ -712,11 +734,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     fn versions<I: Io>(&mut self, v: &[u8], Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(rnd): Ghost<SpecRand>, io: &mut I)
         -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             route_spec(old(self).v@.route, d) == quic::route::SpecRoute::VersionNegotiation(v@),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -729,7 +753,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        let ghost seen0 = io.seen();
+        proof {
+            lemma_only_none(seen0);
+            lemma_underway_up(io.origin(), seen0, MAX_POLL_DGRAMS as nat, (most_sent() - 1) as nat);
+        }
         let ok = io.send(v, from);
+        proof {
+            lemma_only_push(seen0, seen0, crate::wire::went(from, v@, ok));
+        }
         let ghost h = recv.push(Ev::Sent { now, to: from, bytes: v@, ok });
         proof {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
@@ -947,6 +979,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
             d@.len() <= MAX_RECV,
@@ -954,6 +987,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -973,6 +1007,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         hide(m_accept);
         proof {
+            lemma_only_none(io.seen());
             lemma_drawn_refl(rnd@);
             lemma_od_fresh(d@, self.v@.route);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
@@ -1065,6 +1100,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
             d.len() <= MAX_RECV,
@@ -1076,6 +1112,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -1101,6 +1138,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
             lemma_od_fresh(d, v0.route);
+            lemma_only_none(io.seen());
         }
         let od = Some(byteq::room::copy_in(p.dcid.as_slice(), Tracked(Budget::room(b, p.dcid@.len()))));
         if !draw(rnd, &self.route, &od, Tracked(b)) {
@@ -1127,6 +1165,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
+            underway(old(io).origin(), old(io).seen(), MAX_POLL_DGRAMS as nat),
             old(self).inv(),
             route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
             d.len() <= MAX_RECV,
@@ -1139,6 +1178,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
+            final(io).seen().sent.len() <= old(io).seen().sent.len() + 1,
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
@@ -1186,7 +1226,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(Seq::<u8>::empty() + out@ =~= out@);
         }
         let pkt = out.as_slice();
+        let ghost seen0 = io.seen();
+        proof {
+            lemma_only_none(seen0);
+            lemma_underway_up(io.origin(), seen0, MAX_POLL_DGRAMS as nat, (most_sent() - 1) as nat);
+        }
         let ok = io.send(pkt, from);
+        proof {
+            lemma_only_push(seen0, seen0, crate::wire::went(from, pkt@, ok));
+        }
         let ghost h = recv.push(Ev::Sent { now, to: from, bytes: pkt@, ok });
         proof {
             lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: pkt@, ok });
