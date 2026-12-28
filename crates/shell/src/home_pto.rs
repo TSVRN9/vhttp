@@ -100,9 +100,10 @@ pub open spec fn probing(s: LdState, k: PacketKind, full: bool) -> bool {
     !given_up(s, k) && s.fl[sp(k)].len() > 0 && (k is OneRtt ==> full)
 }
 
-/// No space in use has a loss time: the 1-RTT space is in use once the handshake is complete (`full`).
+/// No space in use has a loss time that a clock can read (one that saturated is none, `master::lost_at`): the 1-RTT space is in use once the
+/// handshake is complete (`full`).
 pub open spec fn unhurried(s: LdState, full: bool) -> bool {
-    forall|k: PacketKind| !given_up(s, k) && (k is OneRtt ==> full) ==> #[trigger] s.v.loss_time[sp(k)] is None
+    forall|k: PacketKind| !given_up(s, k) && (k is OneRtt ==> full) ==> (#[trigger] s.v.loss_time[sp(k)] matches Some(u) ==> u == u64::MAX)
 }
 
 /// When the probe timeout of `k` expires, by recovery's state: the last packet's time and the period, backed off (RFC 9002 A.8).
@@ -273,7 +274,7 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     assert forall|t: int| !#[trigger] lost_at(h, cfg, l, a, t) by {
         if lost_at(h, cfg, l, a, t) {
             let i = choose|i: int| 0 <= i < xs.len() && #[trigger] xs[i].counts && outstanding(h, cfg, l, a, xs[i]) && (loss_wait(h, cfg, l, a, xs[i].k)
-                matches Some((v, d)) && xs[i].pn < v && t == xs[i].time + d);
+                matches Some((v, d)) && xs[i].pn < v && t == xs[i].time + d && t < u64::MAX);
             let k = xs[i].k;
             assert(!discarded(h, cfg, l, a, k));
             assert(!given_up(s, k));
@@ -285,13 +286,16 @@ proof fn lemma_none_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
             lemma_aloft_is(h, a, r, n, m, 0, x, k, i);
             let w = choose|w: int| 0 <= w < s.fl[sp(k)].len() && rec_is(#[trigger] s.fl[sp(k)][w], xs[i], 0);
             assert(k is OneRtt ==> hs_complete(h, cfg, l, a));
-            assert(s.v.loss_time[sp(k)] is None);
+            // the loss time is set, and no later than `t`, which a clock can read
+            crate::home_wake::lemma_near_wait(h, cfg, l, a, r, m, x, k);
+            assert(s.v.loss_time[sp(k)] matches Some(u) && u <= s.fl[sp(k)][w].time + (loss_wait(h, cfg, l, a, k)->0).1);
             assert(false);
         }
     }
 }
 
-/// The probe timeout of a view.
+/// The probe timeout of a view: recovery's own time where no loss time is set. One that saturated is no loss time for the acts, but the last
+/// packet sent may then be acknowledged and an older one in flight: recovery waits from the last sent (RFC 9002 A.8), no less than the acts ask.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind)
     requires
@@ -300,7 +304,7 @@ pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
         ({
             let s = r.now_state();
             let z = probe_at(s, k, their_mad(tls(h, cfg, l, a).1));
-            &&& unhurried(s, hs_complete(h, cfg, l, a)) && probing(s, k, hs_complete(h, cfg, l, a)) ==> pto_at(h, cfg, l, a, k) == Some(z)
+            &&& unhurried(s, hs_complete(h, cfg, l, a)) && probing(s, k, hs_complete(h, cfg, l, a)) ==> (pto_at(h, cfg, l, a, k) matches Some(t) && t <= z)
             &&& pto_at(h, cfg, l, a, k) matches Some(t) ==> probing(s, k, hs_complete(h, cfg, l, a)) && (s.v.loss_time[sp(k)] is None ==> t == z)
         }),
 {
@@ -312,6 +316,13 @@ pub proof fn lemma_pto_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: 
     assert(discarded(h, cfg, l, a, k) == given_up(s, k) && timed_in(s, k) && s.v.rtt[0] == rtt(h, cfg, l, a, x) && current_path(h, cfg, l, a) == x
         && s.v.pto_count == pto_count(h, cfg, l, a)) by {
         reveal(seen_all);
+    }
+    assert(by_last(s, k)) by {
+        assert(ld_ok(r)) by {
+            reveal(seen_all);
+            reveal(stands);
+        }
+        theorem_last_sent(r, r.steps.len() as int, k);
     }
     if !given_up(s, k) {
         lemma_last_aloft(h, cfg, l, a, r, m, x, k);

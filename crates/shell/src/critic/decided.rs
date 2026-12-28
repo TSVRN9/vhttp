@@ -315,14 +315,13 @@ pub proof fn lemma_acked_unfated_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Li
     }
 }
 
-/// A probe timeout that is not due is refused.
+/// A probe timeout that is not due is refused, however late the clock is (past 2^62 microseconds the old rule judged no time).
 pub proof fn lemma_pto_early_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m: int, k: PacketKind, x: Addr)
     requires
         0 <= j < ls.len(),
         0 <= m < ls[j].acts.len(),
         one_address(h, ls[j], x),
         ls[j].acts[m] == (Act::Pto { k }),
-        time_of(h, ls[j].acts.take(m)) < 0x4000_0000_0000_0000,
         pto_at(h, cfg, ls[j], ls[j].acts.take(m), k) matches Some(t) ==> t > time_of(h, ls[j].acts.take(m)),
     ensures
         !recovery_proved(h, cfg, ls),

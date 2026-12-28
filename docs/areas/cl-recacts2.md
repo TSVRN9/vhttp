@@ -27,8 +27,10 @@ probe timeout. `lost_at` now asks `t < u64::MAX` (`critic::timers::lemma_loss_ti
 a probe timeout while a readable loss time is set (`lemma_pto_beside_loss_rejects`, `critic::lawful::lemma_pto_beside_news_rejects`, which
 now asks that its packet's loss time be readable).
 
-`pto_due` still judges no time past 2^62 microseconds: that comes from the arithmetic bounds of the proof, not from saturation
-(row mm-pto-late).
+`pto_due` judges the time at every clock (row mm-pto-late, closed): a deadline that is met by a clock below `u64::MAX` did not saturate, and
+no read is `u64::MAX` (`clock_ok`). Past 2^62 a loss time may saturate; no timer is set for it, and it is none for the acts
+(`home_pto::unhurried`). The last packet sent of the space may then be acknowledged and an older one in flight: the server waits from the last
+sent (A.8), so its timeout is no earlier than `pto_at`, which takes the last outstanding (`lemma_pto_is`: `t <= z`, equal while no loss time is set).
 
 ## Persistent congestion counted once (RFC 9002 §7.6.2)
 
