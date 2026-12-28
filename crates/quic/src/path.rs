@@ -471,10 +471,10 @@ pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
     }
 }
 
-/// The history once `id`, `valid` before or not and failed after or not, had an answer: only a path newly usable is noted as the
-/// last validated (§9.3.2: a second validation of one already validated does not make it the address to go back to).
+/// The history once `id`, failed after or not, had an answer: each validation makes it the last validated, a first one or
+/// once more (§8.2.3; `master::last_valid`, docs/rca/2026-12-28-reverts-to-the-path-left.md). A failed one stays out.
 pub open spec fn hist_after(h: Seq<PathId>, id: PathId, failed: bool) -> Seq<PathId> {
-    if h.contains(id) || failed {
+    if failed {
         h
     } else {
         hist_note(h, id)
@@ -2344,9 +2344,8 @@ impl Paths {
             wide
         };
         let failed = !cur && self.paths.index(i).mtu_failed && !wide;
-        // In the history already: it is where it was. A failed one is not in it.
-        let was = matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed;
-        if !was && !failed {
+        // A failed one is not in the history.
+        if !failed {
             self.note_validated(id);
         }
         if cur {
