@@ -387,6 +387,7 @@ pub open spec fn rx_ready(v: SpecQuicServer) -> bool {
 }
 
 /// The number decoded against is the largest the log took.
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
@@ -395,7 +396,6 @@ pub(super) proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
         largest3(v.h3s.conn)[space_idx(k)] == largest_got(v.log, k),
 {
     hide(rfc_initial_keys);
-    hide(key_sel);
     reveal(rx_ready);
     reveal(largest_ok);
     reveal(taken_same);
