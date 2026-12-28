@@ -16,9 +16,14 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 ## Left
 
-- **An end that TLS made** (a handshake that fails: no packet-driven ground, and TLS was called after the last packet, often in the first datagram).
-  `gone_kept` and `gone_took` both ask that nothing was heard after the last live act, and `took_last` that the connection was there before. Needed:
-  quictls `lemma_one_heard` (qsg/heard_one.rs) for a call that ran TLS, and the PTO it left by the parameters TLS had then (`ended_by`, qsg/cuts.rs).
+- **An end that TLS made** is proved (`gone_tls::lemma_gone_tls`, excuse `gone_tls::closed_by_tls`; in the first datagram too) but for a failed
+  handshake where:
+  - a packet of the life carried an ACK or a PATH_RESPONSE, or a NEW_CONNECTION_ID that retires (`mild_acts`): so a failure in the client's
+    second flight, which comes with acknowledgements. Needed: the round trip the server sampled, from the acts, for a life whose last call
+    ran TLS (`born_rtt::lemma_end_rtt` asks `calm`).
+  - the client's max_ack_delay, as TLS had read it, is over 25 ms (`tls_failed_at`). The server's probe timeout in the Initial and Handshake
+    spaces has no max_ack_delay, `kept_for` of the statement does.
+  - a token came, the server was asked, or a space's numbers were used up (the excuses `closed_by_packet` sets aside too).
 - **A close of ours after a packet that did not end it** (a shutdown): `took_last`, `closed_by_us`, not `ending(take s + 1)`. `lasted_at` proves it;
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
   unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
@@ -68,6 +73,8 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 
 ## The first datagram: what the proof has to rest on (read, not yet written)
+
+Done for an end TLS made (`qsg/born_rtt.rs`, `gone_tls::lemma_newborn`); what follows is of a close that a frame or the server made.
 
 The kept time is `kept_for` of the life's acts (`rtt` of its path, the client's `max_ack_delay`); the slot keeps `3 * v_pto_spec()`. For a slot
 that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot before the unit (`counts_seen`). A slot born closed has none:

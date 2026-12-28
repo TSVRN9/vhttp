@@ -244,7 +244,7 @@ proof fn lemma_call_ended(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicSer
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_unit_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub(crate) proof fn lemma_unit_ended(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k < units.len(),
