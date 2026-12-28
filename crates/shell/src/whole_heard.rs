@@ -51,19 +51,17 @@ proof fn lemma_strip_turn(a: Seq<Act>)
 proof fn lemma_turns(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         strip(a) == strip(b),
+        starts(a) && starts(b),
         last_tick(a) == last_tick(b),
         this_turns(h, a, at),
     ensures
         this_turns(h, b, at),
 {
-    if last_tick(a) is None {
-        assert forall|i: int| 0 <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: c, .. } ==> c == at) && (b[i] matches
-            Act::Refused { at: c, .. } ==> c == at) by {
-            if b[i] is Opened || b[i] is Refused {
-                let n = lemma_act_in(b, a, i);
-                assert(a[n] is Opened || a[n] is Refused);
-            }
-        }
+    // With no clock read yet it reads the first act, which recovery's acts stand behind.
+    if b.len() > 0 {
+        crate::strip::lemma_strip_len(a);
+        crate::strip::lemma_strip_len(b);
+        assert(blank(a[0]) == blank(b[0]));
     }
 }
 
