@@ -270,7 +270,7 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
 {
     let none = (|n: int| 0int, at);
     lemma_work_keys(old.hist, rnd, at);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
