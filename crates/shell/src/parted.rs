@@ -241,7 +241,7 @@ pub open spec fn parted(h: Seq<Ev>, l: Life) -> bool {
 
 /// Two lists of GOAWAYs after one preamble are one list.
 #[verifier::spinoff_prover]
-proof fn lemma_one_list(p: Seq<u8>, a: Seq<u64>, b: Seq<u64>)
+pub proof fn lemma_one_list(p: Seq<u8>, a: Seq<u64>, b: Seq<u64>)
     requires
         varints(a),
         varints(b),

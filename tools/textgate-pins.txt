@@ -1485,6 +1485,7 @@ mod crates/shell/src/lib.rs pub home_early ;
 mod crates/shell/src/lib.rs pub home_crypto ;
 mod crates/shell/src/lib.rs pub home_over ;
 mod crates/shell/src/lib.rs pub home_replies ;
+mod crates/shell/src/lib.rs pub never_out ;
 mod crates/shell/src/lib.rs pub home_short ;
 mod crates/shell/src/lib.rs pub rest_held ;
 mod crates/shell/src/lib.rs pub rest_echo ;

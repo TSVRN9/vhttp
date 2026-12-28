@@ -129,6 +129,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         fed(cfg, run[k].slots[c].q),
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        crate::never_out::never_excluded(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
     ensures
         none_owed(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
