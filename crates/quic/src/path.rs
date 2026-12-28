@@ -1476,6 +1476,20 @@ impl Paths {
         AmpBudget::lemma_budget_open(&self.paths@[i].amp);
     }
 
+    /// A path is where its events left it.
+    pub proof fn lemma_val_run(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            val_of(self.path(id)) == val_run(self.path(id).amp_trace),
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+    }
+
     /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
     pub proof fn lemma_free(&self, id: PathId)
         requires
