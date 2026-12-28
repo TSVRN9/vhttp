@@ -9,6 +9,8 @@ checked byteq::wipe::wipe_prefix secret=v ret=p
 checked byteq::wipe::wipe_u32x64 secret=a ret=p
 checked byteq::wipe::wipe_u32x8 secret=a ret=p
 checked byteq::wipe::wipe_u64x4 secret=a ret=p
+checked byteq::wipe::wipe_u64x64 secret=a ret=p
+checked byteq::wipe::wipe_u64x66 secret=a ret=p
 checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
 checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
@@ -118,6 +120,7 @@ checked crypto::p256::table_ct secret=ps ret=s
 checked crypto::p256::to_affine secret=p ret=s
 checked crypto::p256::to_proj secret=p ret=s
 checked crypto::p256::window_ct secret=r,t,nib ret=s
+checked crypto::p256::wipe_pt secret=p ret=p
 checked crypto::rsa::emsa_pss_encode_exec secret=msg,salt ret=s
 checked crypto::rsa::mgf1_exec secret=seed ret=s
 checked crypto::rsa::mod_pow_ct secret=x,e,m,mp,one ret=s

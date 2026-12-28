@@ -800,7 +800,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// `accept` past `first_keys`: the connection for `d` under the Initial pair in `keys`, started, or refused. The
-    /// pair is its caller's and is zeroed in both (sc-wipe-accept); the connection holds its own copy.
+    /// pair is its caller's and is zeroed in both; the connection holds its own copy.
     #[verifier::spinoff_prover]
     fn accept_keyed(
         cfg: &'a ServerConfig,

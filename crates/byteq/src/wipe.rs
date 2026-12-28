@@ -1,4 +1,4 @@
-//! Verified wipes for secret buffers (RFC 8446 §6's "forget", carryover tr-43): each overwrites every element with zero.
+//! Verified wipes for secret buffers (RFC 8446 §6's "forget"; TRUSTED.md, secret lifetime): each overwrites every element with zero.
 //! They live here, upstream of crypto, tls and quictls, and are `#[inline(never)]`, because rustc 1.98.1's LLVM deletes
 //! a call to a same-crate wipe as a dead store when the buffer is about to be dropped, even one marked `inline(never)`
 //! (it infers that the callee only writes its argument); a caller in another crate sees a declaration without that
