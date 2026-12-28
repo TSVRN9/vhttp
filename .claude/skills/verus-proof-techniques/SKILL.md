@@ -785,3 +785,9 @@ it passed with one lemma for each source and the premises handed between them un
 Three splits moved nothing; `#[verifier::opaque]` on the `forall`, revealed at its two users, took it to 82%. Try that before splitting.
 The same day a new opaque conjunct of a bundle (`drops_by`'s `places_by`) showed as `rlimit exceeded` in callers, not as a failed assert:
 they needed the `reveal` or a `requires` that had not been passed down (`qs_met::lemma_met_here`, `offs == walk_offs`).
+
+## From cl-recpaths
+- **Every obligation after some point fails, `assert` of an `ensures` just assumed included**: something assumed diverges, and `--profile` shows nothing (a few hundred
+  cheap instantiations). Bisect with `assume(false)`, then with `assert(x); assume(false)`. In `shell::paths_counted` the ones found were a `reveal(accounts_woven)`
+  inside a gathering fn, an open `forall` spec in a callee's `ensures` (`all_taken`: `hide` it) and an `ensures` over `whole(..)[j]` with a prefix of `whole_of(..)[j]`.
+  What got through: each in a lemma of its own over abstract `Life`/`Seq<Act>`, and the end stated at the last view, where no prefix or transfer is needed.

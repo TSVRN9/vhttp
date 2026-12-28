@@ -1668,6 +1668,16 @@ pub(super) proof fn lemma_bridge_send_room_spec()
     }
 }
 
+/// `v_sent_at` is `sent_at` on the view.
+pub(super) proof fn lemma_bridge_sent_at()
+    ensures
+        forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q),
+{
+    assert forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q) by {
+        lemma_unfold_v_sent_at(cn.view_spec(), q);
+    }
+}
+
 /// `v_stream_backlog` is `stream_backlog` on the view.
 pub(super) proof fn lemma_bridge_stream_backlog()
     ensures
@@ -2322,6 +2332,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_responses_echoed();
     lemma_bridge_challenges_recorded();
     lemma_bridge_budget_at();
+    lemma_bridge_sent_at();
     lemma_bridge_dcid_unshared();
     lemma_bridge_send_ends();
     lemma_bridge_tx_pns_same();

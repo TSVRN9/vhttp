@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/acked.rs b/crates/quic/src/streams/acked.rs
-index 5f3b2a504..9992a5959 100644
+index c330b3b1f..ca49a567a 100644
 --- a/crates/quic/src/streams/acked.rs
 +++ b/crates/quic/src/streams/acked.rs
-@@ -556,7 +556,8 @@ impl Streams {
+@@ -578,7 +578,8 @@ impl Streams {
          let (found, Ghost(i), _) = self.find(id);
          if found {
              self.send_op_at(id, Ghost(i), op, off, len, fin, Ghost(d));
