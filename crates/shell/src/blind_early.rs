@@ -228,6 +228,24 @@ pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+/// The packets sent are the same.
+pub proof fn lemma_rest_spun(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        dgrams_spun(l),
+    ensures
+        dgrams_spun(m),
+{
+    reveal(dgrams_spun);
+    assert forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(m.acts, i, k) && #[trigger] one_rtt_at(m.acts, j, n) && m.acts[i]->Sent_ps[k].dcid == m.acts[j]->Sent_ps[n].dcid implies m.acts[i]->Sent_ps[k].spin
+        == m.acts[j]->Sent_ps[n].spin by {
+        let x = lemma_at(l, m, i);
+        let y = lemma_at(l, m, j);
+        assert(one_rtt_at(l.acts, x, k) && one_rtt_at(l.acts, y, n));
+    }
+}
+
 /// What is left to send with.
 proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires

@@ -149,6 +149,8 @@ pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::conn::sent_same(c0, c1)
     // Where no event was held, none is.
     &&& events_drained(c0, c1)
+    // and nothing more is read of any stream (a poll of an empty queue reads nothing).
+    &&& c0.streams.events.len() == 0 ==> conn_read_still(c0, c1)
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -161,6 +163,7 @@ pub proof fn lemma_pump_kept_refl(c: SpecConn)
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_refl(c);
+    lemma_still_refl(c);
     lemma_turned_refl(c);
 }
 
@@ -179,6 +182,13 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
     lemma_rx_run_quiet(c0, c1, c2);
+    if c0.streams.events.len() == 0 {
+        assert(c1.streams.events.len() == 0) by {
+            lemma_unfold_v_events_spec(c0);
+            lemma_unfold_v_events_spec(c1);
+        }
+        lemma_still_trans(c0, c1, c2);
+    }
     lemma_turned_trans(c0, c1, c2);
 }
 
@@ -209,6 +219,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_turned(c0, c1),
         crate::conn::sent_same(c0, c1),
         events_drained(c0, c1),
+        c0.streams.events.len() == 0 ==> conn_read_still(c0, c1),
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
@@ -1895,6 +1906,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     /// `feed_event` on a Data event (split for rlimit).
+    #[verifier::spinoff_prover]
     fn feed_data(
         &mut self,
         e: StreamEvent,

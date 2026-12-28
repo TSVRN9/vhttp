@@ -529,6 +529,7 @@ pub open spec fn ptos(r: LdRun, m: int) -> nat
 
 /// The window's exception is only a PTO's: over the whole connection a space sends no more probes, with those it still
 /// owes, than PTOs expired.
+#[verifier::spinoff_prover]
 pub proof fn theorem_probes_rfc9002_6_2_4(r: LdRun, m: int, k: PacketKind)
     requires
         ld_ok(r),

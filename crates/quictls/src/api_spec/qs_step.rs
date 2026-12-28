@@ -223,6 +223,21 @@ pub proof fn lemma_step_sealed(old: SpecQuicServer, now: u64, new: SpecQuicServe
     reveal(super::qs_sealed::tx_sealed);
 }
 
+/// Every datagram logged after a transmit has its destination ID's spin bit (RFC 9000 §17.4).
+pub proof fn lemma_step_spun(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, r, out),
+    ensures
+        quic::conn::log_spun(new.h3s.conn.v_out_log(), new.h3s.conn.paths.spin),
+{
+    reveal(transmit_step);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && super::qs_kp::qs_tx_kp(m, now, new, r, out);
+    reveal(super::qs_kp::qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some)
+        && (dg matches Some(x) ==> r == Some(x.path));
+    crate::qsg::steps::lemma_transmit_facts(m.h3s, new.h3s, now, dg);
+}
+
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, its transport parameters the
 /// connection's own as a client reads them, nothing fed, no stash, no log.
 pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {

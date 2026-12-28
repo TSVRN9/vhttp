@@ -141,8 +141,12 @@ proof fn lemma_datagram_events(s: SpecServer, u: Unit, t: SpecServer)
         forall|i: int| s.hist.len() <= i < t.hist.len() ==> (#[trigger] t.hist[i] matches Ev::Recv { now: x, .. } && x == u->Datagram_now && i
             == s.hist.len()) || (t.hist[i] matches Ev::Sent { now: x, .. } && x == u->Datagram_now),
 {
+    hide(initial_ok);
     let n = s.hist.len() as int;
     if let Unit::Datagram { d, from, now, rnd } = u {
+        if quic::api_spec::conn_api::route_spec(s.route, d) is NewInitial {
+            crate::theorem::lemma_initial_cases(s, d, from, now, rnd, t);
+        }
         lemma_dispatched(s, d, from, now, rnd, t);
         assert(t.hist.take(n + 1)[n] == t.hist[n]);
         assert(t.hist[n] == Ev::Recv { now, from, bytes: d });

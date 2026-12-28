@@ -479,6 +479,7 @@ proof fn lemma_may_take_now(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a
 }
 
 /// TLS's state is the log's run.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ran_done(v: SpecQuicServer)
     requires
         ran_ok(v.log, v.tls),
@@ -491,6 +492,7 @@ pub proof fn lemma_ran_done(v: SpecQuicServer)
     reveal(ran_ok);
 }
 
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),

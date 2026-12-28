@@ -52,8 +52,8 @@ pub proof fn lemma_forged_token(addr: Seq<u8>, now: u64, e: u64, o: Seq<u8>)
     assert(is_token(plain_key(), retry_token(plain_key(), e, addr, o), e, addr, o));
 }
 
-/// MM-91: the client that comes with an expired token hears nothing, and that is all that is asked. `received_ok` holds of
-/// its datagram once the connections there are have what is theirs of it.
+/// MM-91, open (row mm-stale-token): a server that leaves a client with an expired token unanswered is accepted, though ours
+/// closes with INVALID_TOKEN (`theorem::refused_sent`). `received_ok` holds of its datagram once the connections there are have what is theirs of it.
 pub proof fn lemma_stale_token_unanswered(h: Seq<Ev>, cfg: SpecConfig, at: int)
     requires
         token_in(h, cfg, at) is Stale,

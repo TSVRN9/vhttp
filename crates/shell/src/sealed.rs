@@ -264,6 +264,51 @@ proof fn lemma_unit_sealed(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, c: Conn
     crate::spent::lemma_chain_sent(old, c, now, new, chain, paths, l.acts, m);
     quictls::api_spec::qs_step::lemma_step_sealed(chain[m], now, chain[m + 1], paths[m], ev_data(h[n + m]));
     crate::spent::lemma_unspent(h, cfg, l, a, chain[m]);
+    lemma_unit_spun(old, c, now, new, chain, paths, l.acts, m);
+}
+
+/// The `m`th datagram of a transmit unit agrees in its spin bits with all sent before it.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_spun(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, past: Seq<Act>, m: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= m < new.hist.len() - old.hist.len(),
+        sents(past) == sent_log(old.slots[c].q),
+    ensures
+        ({
+            let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), unit_gens(old, c, now, new));
+            spins_agree(sents(past + xs.take(m)).push(xs[m]->Sent_ps))
+        }),
+{
+    let (n, k) = (old.hist.len() as int, new.hist.len() - old.hist.len());
+    let xs = sent_acts(n, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, now, new));
+    assert(sent_at(new.hist, n, old.slots[c], now, paths, chain, m));
+    crate::spent::lemma_chain_sent(old, c, now, new, chain, paths, past, m + 1);
+    let (a, b) = (past + xs.take(m), past + xs.take(m + 1));
+    assert(b.drop_last() =~= a && b.last() == xs[m]);
+    assert(xs[m] is Sent);
+    assert(sents(b) == sents(a).push(xs[m]->Sent_ps));
+    quictls::api_spec::qs_step::lemma_step_spun(chain[m], now, chain[m + 1], Some(paths[m]), ev_data(new.hist[n + m]));
+    lemma_log_agrees(chain[m + 1]);
+}
+
+/// One drawn bit, one spin bit per destination connection ID.
+proof fn lemma_log_agrees(q: SpecQuicServer)
+    requires
+        quic::conn::log_spun(q.h3s.conn.v_out_log(), q.h3s.conn.paths.spin),
+    ensures
+        spins_agree(sent_log(q)),
+{
+    reveal(quic::conn::log_spun);
+    reveal(spins_agree);
+    let (log, s) = (q.h3s.conn.v_out_log(), sent_log(q));
+    assert forall|i: int, k: int, j: int, n: int|
+        0 <= i < s.len() && 0 <= k < s[i].len() && 0 <= j < s.len() && 0 <= n < s[j].len() && (#[trigger] s[i][k]).kind is OneRtt && (#[trigger] s[j][n]).kind is OneRtt
+            && s[i][k].dcid == s[j][n].dcid implies s[i][k].spin == s[j][n].spin by {
+        assert(s[i] == log[i].packets && s[j] == log[j].packets);
+        assert(log[i].packets[k].kind is OneRtt);
+        assert(log[j].packets[n].kind is OneRtt);
+    }
 }
 
 // =====================================================================================================================
@@ -278,7 +323,7 @@ pub open spec fn lives_sealed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> boo
 
 /// What each datagram of a life has: its bytes, and that no space in use was spent (`spent`).
 pub open spec fn went_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    sealed_ok(h, cfg, l, a, at, ps, gens) && crate::spent::unspent(h, cfg, l, a)
+    sealed_ok(h, cfg, l, a, at, ps, gens) && crate::spent::unspent(h, cfg, l, a) && spins_agree(sents(a).push(ps))
 }
 
 pub open spec fn dgrams_went(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
@@ -293,9 +338,43 @@ pub proof fn lemma_went_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         dgrams_sealed(h, cfg, l),
         crate::spent::dgrams_unspent(h, cfg, l),
+        dgrams_spun(l),
 {
     hide(sealed_ok);
     hide(crate::spent::unspent);
+    reveal(dgrams_spun);
+    assert forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(l.acts, i, k) && #[trigger] one_rtt_at(l.acts, j, n) && l.acts[i]->Sent_ps[k].dcid == l.acts[j]->Sent_ps[n].dcid implies l.acts[i]->Sent_ps[k].spin
+        == l.acts[j]->Sent_ps[n].spin by {
+        let z = if i < j { j } else { i };
+        let b = l.acts.take(z + 1);
+        assert(b.drop_last() =~= l.acts.take(z) && b.last() == l.acts[z]);
+        assert(went_ok(h, cfg, l, l.acts.take(z), l.acts[z]->Sent_at, l.acts[z]->Sent_ps, l.acts[z]->Sent_gens));
+        assert(sents(b) == sents(l.acts.take(z)).push(l.acts[z]->Sent_ps));
+        let x = lemma_sent_among(b, i);
+        let y = lemma_sent_among(b, j);
+        reveal(spins_agree);
+        assert(sents(b)[x][k].kind is OneRtt && sents(b)[y][n].kind is OneRtt);
+    }
+}
+
+/// The packets of a `Sent` act are among those sent.
+proof fn lemma_sent_among(a: Seq<Act>, i: int) -> (x: int)
+    requires
+        0 <= i < a.len(),
+        a[i] is Sent,
+    ensures
+        0 <= x < sents(a).len(),
+        sents(a)[x] == a[i]->Sent_ps,
+    decreases a.len(),
+{
+    if i == a.len() - 1 {
+        sents(a.drop_last()).len() as int
+    } else {
+        let x = lemma_sent_among(a.drop_last(), i);
+        assert(a.drop_last()[i] == a[i]);
+        x
+    }
 }
 
 /// Acts that send nothing.

@@ -6,6 +6,8 @@ use crate::excused_run::packet_answered;
 #[cfg(verus_keep_ghost)]
 use crate::heard_out::*;
 #[cfg(verus_keep_ghost)]
+use crate::second_out::none_app;
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::progress::*;
