@@ -19,3 +19,6 @@ sends with no timer run before it (the timer of another slot is served first; or
 a duty that the act comes by the longest wait. Row rt4-small-path.
 
 **Proved toward it.** `Connection::expire_paths` and `fail_paths`: every path whose check for 1200 bytes is due when the timer runs is marked `mtu_failed`; `transmit` already puts only probes and closes, padded to 1200, on a marked path (P17).
+`poll_transmit` marks every path whose check is due before it builds a datagram (`Connection::mark_paths`, `conn_paths::conn_small_polled`), so a unit whose timer was not served first sends only probes and closes there. The mark
+is an event of the path's history (`AmpEv::Small`), and the challenge stays out for the timer or a late answer. `ask_moved` marks the path left before a new challenge takes a due one's place; that no challenge replaces an unmarked check
+is part of what a history allows (`path_run::val_may`). What each entry point marks is `conn_small_polled`, `conn_small_heard` (`lemma_small_heard`) and `conn_small_timed` (`lemma_small_timed`). Open: the act in the statement.
