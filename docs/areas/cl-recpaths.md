@@ -70,8 +70,12 @@ Not proved: `s.v.rtt[q] == rtt(..)` and `same_window(cc(..), s.v.cc[q])`.
   (`master::fate`), which reads the delay of `current_path(acts before the packet)`; recovery uses the path active as the
   frame is processed. So the round trip needs `current_path` to be the active path at each packet opened (row
   mm-path-act, not proved for a client that moves).
-- `cids.rs` `rewrite_active` can move the active path between two frames of one packet (NEW_CONNECTION_ID retiring the
-  active CID with no replacement). Read from the code, not tested: a later ACK of that packet would then use the new
-  path's delay, the statement the delay of the path before the packet. Not settled, not fixed.
-- The window also resets on `confirms`, so it needs the history where no path's challenge list overflowed
-  (`path::MAX_PAST`, row mm-past-full).
+- `cids.rs` `rewrite_active` moves the active path between two frames of one packet (NEW_CONNECTION_ID retiring the
+  active CID with no replacement; `tests/stranded.rs` reaches the move). The verified step relation
+  (`rx_rec_ev_ok`: `Moved` changes `active`, `Ack` takes `ld_on(.., o.active)`) says a later ACK of that packet uses
+  the new path's delay; the statement uses that of the path before the packet. So the difference is real; no test shows
+  a different loss verdict, and it is not fixed. A fix would have `on_ack_frame_rs` take the path active when the packet
+  began, which the event chain (`RecSt`, `rx.rs`) would have to carry.
+- Both the round trip and the window reset on `master::confirms`, recovery on `LdAct::Reset`. That the two happen at
+  the same packets is proved only of a client that never moved (which has no challenge at all). Over several paths it
+  needs a history where no path's challenge list overflowed (`path::MAX_PAST`, row mm-past-full).
