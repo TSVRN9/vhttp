@@ -64,6 +64,7 @@ pub open spec fn sat_ctx(s: SendStream) -> bool {
     &&& s.td_nodes() == 0
     &&& s.ranges_held() == 0
     &&& s.flush_point() == 0
+    &&& s.max_spec() == wire::varint::VARINT_MAX
     &&& s.all_written().len() == 0
     &&& forall|o: nat| !#[trigger] s.ackd(o)
     &&& s.wf() && s.reset_spec() is None && !s.fin_written_spec()

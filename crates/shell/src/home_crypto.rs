@@ -521,6 +521,88 @@ proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
 }
 
+/// What the client acknowledged of it, an ACK frame that came names.
+#[verifier::spinoff_prover]
+proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, t: int, y: int,
+    g: RecFrame, o: nat) -> (i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        seen_all(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.ld, run[k].slots[c].addrs, x),
+        got_low(run[k].slots[c].q.h3s.conn.ld, t, y, g, o),
+    ensures
+        ({
+            let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+            let fo = frames_out(h, a);
+            &&& 0 <= i < fo.len() && fo[i].k == PacketKind::Handshake && ack_got(h, a, PacketKind::Handshake, fo[i].pn)
+            &&& fo[i].f matches SpecFrame::Crypto { data, .. } && data.len() > 0
+        }),
+{
+    hide(server_ok_run);
+    let r = run[k].slots[c].q.h3s.conn.ld;
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    let kd = PacketKind::Handshake;
+    assert(r.steps[t].act->Acked_k == kd);
+    assert(stands(h, a, r, r.steps.len() as int, run[k].slots[c].addrs, 0, x) && ld_ok(r)) by {
+        reveal(seen_all);
+        reveal(stands);
+    }
+    quic::api_spec::ld_thm::lemma_at(r, t);
+    lemma_step_got(h, cfg, run, units, k, c, t, y);
+    lemma_record_told(h, a, r, run[k].slots[c].addrs, x, kd, t, y, g);
+    reveal(told_in);
+    let fo = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fo.len() && (#[trigger] fo[i]).k == kd && fo[i].pn == r.at(t).fl[1][y].pn && desc_spec(fo[i].f) == Some(g);
+    assert(fo[i].f is Crypto);
+    i
+}
+
+/// RFC 9000 §13: it has nothing that `crypto_unheld` speaks of. Each byte short of the sent mark was sent, so `FLOOR` bytes or more are
+/// still to go, and with nothing due only a full record of acknowledged ranges holds them, so that a CRYPTO packet was acknowledged.
+#[verifier::spinoff_prover]
+proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        crypto_rests(h, cfg, ls, run, units, k, c, x),
+        under_way(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            Duty::Probe(PacketKind::Handshake, 0),
+        ),
+    ensures
+        !crypto_unheld(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake),
+{
+    hide(server_ok_run);
+    let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
+    let j = w.who[c];
+    let (l, a, kd, v) = (ls[j], whole_of(run, units, k)[j], PacketKind::Handshake, q.h3s.conn);
+    if crypto_unheld(h, cfg, l, a, kd) {
+        lemma_hs_free(h, cfg, ls, run, units, k, c, x);
+        lemma_view_written(h, cfg, ls, run, units, k, c);
+        lemma_seen_all(h, cfg, ls, run, units, k, c, x);
+        assert(quic::api::conn::conn_inv(v)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        let n = v.v_crypto_written_spec(kd).len();
+        let o = (n - quic::ranges::FLOOR) as nat;
+        if o < v.crypto.ctx_h.sent_end_spec() {
+            let (t, y, g) = lemma_hs_sent(v, o);
+            if flies_low(v.ld, y, g, o) {
+                lemma_flies_byte(h, cfg, l, a, v.ld, run[k].slots[c].addrs, x, y, g, o);
+            } else {
+                lemma_low_kept(h, cfg, l, run, units, k, c, x, t, y, g, o);
+            }
+            assert(crypto_sent(h, a, kd, o));
+        } else {
+            let (t, y, g, o2) = lemma_hs_fresh(v);
+            let i = lemma_low_named(h, cfg, l, run, units, k, c, x, t, y, g, o2);
+        }
+    }
+}
+
 /// At a view whose slot has sent all it could.
 #[verifier::spinoff_prover]
 proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
@@ -548,8 +630,11 @@ proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             reveal(crate::dropped::slot_sound);
         }
         if crypto_out(h, a, kd) {
-            // It was sent: `under_way` has no other byte while some are out.
-            lemma_sent_carried(h, cfg, ls, run, units, k, c, x, o);
+            // It was sent, or nothing can hold it back: `under_way` has no other byte while some are out.
+            lemma_byte_unheld(h, cfg, ls, run, units, k, c, x);
+            if crypto_sent(h, a, kd, o) {
+                lemma_sent_carried(h, cfg, ls, run, units, k, c, x, o);
+            }
         } else {
             let (t, y, g) = lemma_hs_got(v, o);
             if flies_crypto(v.ld, y) {
