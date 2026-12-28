@@ -86,7 +86,7 @@ Not said yet: a datagram whose first bytes name the connection itself (`receive`
 Where the two stand (read by cl-resets, not proved):
 - **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
   passes it to `on_reset_candidate`. Proved in quictls, the whole of `receive`: nothing else drains (`resets::lemma_receive_drained`), and where nothing of the datagram opened a tail looked for
-  leaves an open connection draining with no close (`resets::lemma_receive_resets`; for it `conn_step_on_datagram` now says that a connection that stays open has no close). Missing, in the
+  leaves an open connection draining with no close (`resets::lemma_receive_resets`, which `lemma_receive_drained` ensures too; for it `conn_step_on_datagram` now says that a connection that stays open has no close). Missing, in the
   shell: the route (`Existing`, not `Reset`), that the server opens nothing where no key of the life opens (its keys are `keys_of`'s; the statement of it is over every largest number, since
   the number reconstructed feeds the nonce), the `Reset` act (`reset_now`), and `reset_corner` narrowed from `!names_nobody`. An honest client's reset has a short header, so one packet: that
   case alone is a narrow first step. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`). A first packet that decrypts and is then turned away needs a
