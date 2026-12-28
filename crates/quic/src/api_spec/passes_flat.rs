@@ -18,6 +18,7 @@ use crate::aead::MAX_UDP_PAYLOAD;
 use crate::api::conn::conn_inv;
 use crate::datagram::*;
 use crate::header::*;
+use crate::payload::PacketKind;
 use crate::cid::LOCAL_CID_LEN;
 use crate::protect::*;
 #[cfg(verus_keep_ghost)]
@@ -43,6 +44,14 @@ pub open spec fn all_from(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
     }
 }
 
+/// The passes from `off` on would run past the integrity limit with something left to open (RFC 9001 §6.6).
+pub open spec fn all_over(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> bool
+    decreases w.d.len() - off,
+{
+    let r = open_next_kp(w, off, kp, f);
+    off < w.d.len() && (rx_over(kp, f) || off < r.4 <= w.d.len() && all_over(w, r.4, r.2, r.3))
+}
+
 /// The packets of `a`, without the marks.
 pub open spec fn heads(a: Seq<(SpecPlain, bool)>) -> Seq<SpecPlain> {
     a.map_values(|x: (SpecPlain, bool)| x.0)
@@ -56,6 +65,188 @@ pub open spec fn flat_told(c0: SpecConn, n: SpecConn, path: PathId, len: usize, 
     &&& n.out_log == c0.out_log
     &&& forall|i: int| from <= i < ps.len() && (n.v_phase_spec() is Open || !bad[i - from].1) && !#[trigger] took[i] ==> dropped_for(c0, n, path, len, t, ps, took, i)
     &&& forall|i: int| from <= i < ps.len() && bad[i - from].1 ==> !#[trigger] took[i]
+}
+
+/// Where the listed packets lie: each at its place in order, opened there or, in error, refused there, to the first packet's connection ID; and
+/// short of the integrity limit none that opens there is left out.
+pub open spec fn placed_all(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, all: Seq<(SpecPlain, bool)>, offs: Seq<nat>) -> bool {
+    &&& offs.len() == all.len()
+    &&& forall|i: int| 0 <= i < all.len() ==> off <= #[trigger] offs[i] < w.d.len()
+    &&& forall|i: int, j: int| 0 <= i < j < offs.len() ==> #[trigger] offs[i] < #[trigger] offs[j]
+    &&& forall|i: int| 0 <= i < all.len() ==> first_id(w.d, (#[trigger] all[i]).0.dcid) && if all[i].1 {
+        exists|c: u64| #[trigger] refused_at(w.d, offs[i], w.keys, kp, w.largest, c, all[i].0)
+    } else {
+        opened_at(w.d, offs[i], w.keys, kp, w.largest, all[i].0)
+    }
+}
+
+pub open spec fn none_left(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, offs: Seq<nat>) -> bool {
+    forall|x: nat, k: PacketKind| off <= x && #[trigger] opens_at(w.d, x, w.keys, kp, w.largest, k) && !passed_by(w.d, x) ==> offs.contains(x)
+}
+
+/// `placed_all` and `none_left` of `all_from`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_all_placed(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> (offs: Seq<nat>)
+    requires
+        off < w.d.len() ==> packet_at(w.d, off),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        placed_all(w, off, kp, all_from(w, off, kp, f), offs),
+        !all_over(w, off, kp, f) ==> none_left(w, off, kp, offs),
+    decreases w.d.len() - off,
+{
+    hide(open_next_kp);
+    hide(opens_at);
+    hide(opened_at);
+    hide(refused_at);
+    if off >= w.d.len() || rx_over(kp, f) {
+        let e = Seq::<nat>::empty();
+        assert(all_from(w, off, kp, f).len() == 0);
+        if !all_over(w, off, kp, f) {
+            assert forall|x: nat, k: PacketKind| off <= x && #[trigger] opens_at(w.d, x, w.keys, kp, w.largest, k) && !passed_by(w.d, x) implies e.contains(x) by {
+                lemma_opens_inside(w, x, kp, k);
+            }
+        }
+        return e;
+    }
+    let r = open_next_kp(w, off, kp, f);
+    lemma_open_next(w, off, kp, f);
+    let rest = all_from(w, r.4, r.2, r.3);
+    let o2 = lemma_all_placed(w, r.4, r.2, r.3);
+    if r.4 >= w.d.len() {
+        assert(rest.len() == 0);
+    }
+    assert(r.4 < w.d.len() ==> r.2 == kp);
+    assert(placed_all(w, r.4, kp, rest, o2));
+    lemma_next_opened(w, off, kp, f);
+    let all = all_from(w, off, kp, f);
+    let here = r.0.len() > 0 || r.1 is Some;
+    let offs = if here { seq![off] + o2 } else { o2 };
+    let x0 = if r.0.len() > 0 { (r.0[0], false) } else { ((r.1->0).1, true) };
+    assert(all == if here { seq![x0] + rest } else { rest });
+    if here {
+        lemma_placed_cons(w, off, r.4, kp, x0, rest, o2);
+    } else {
+        lemma_placed_from(w, off, r.4, kp, rest, o2);
+    }
+    if !all_over(w, off, kp, f) {
+        assert(!all_over(w, r.4, r.2, r.3));
+        assert forall|x: nat, k: PacketKind| off <= x && #[trigger] opens_at(w.d, x, w.keys, kp, w.largest, k) && !passed_by(w.d, x) implies offs.contains(x) by {
+            lemma_opens_inside(w, x, kp, k);
+            if x == off {
+                lemma_here_listed(w, off, kp, f, k);
+                assert(offs[0] == off);
+            } else {
+                lemma_beyond(w, off, kp, f, x);
+                assert(r.2 == kp);
+                assert(o2.contains(x));
+                let j = choose|j: int| 0 <= j < o2.len() && o2[j] == x;
+                if here {
+                    assert(offs[j + 1] == x);
+                }
+            }
+        }
+    }
+    offs
+}
+
+proof fn lemma_opens_inside(w: PassCx, x: nat, kp: Option<SpecKeyPhase>, k: PacketKind)
+    requires
+        opens_at(w.d, x, w.keys, kp, w.largest, k),
+    ensures
+        packet_at(w.d, x),
+        x < w.d.len(),
+{
+}
+
+proof fn lemma_here_listed(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat, k: PacketKind)
+    requires
+        opens_at(w.d, off, w.keys, kp, w.largest, k),
+        !passed_by(w.d, off),
+        !rx_over(kp, f),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        ({
+            let r = open_next_kp(w, off, kp, f);
+            r.0.len() > 0 || r.1 is Some
+        }),
+{
+    hide(opens_at);
+    lemma_opens_inside(w, off, kp, k);
+    super::walk_order::lemma_here(w.d, off, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+}
+
+/// A packet behind the one at `off` begins where the next does, or behind it.
+proof fn lemma_beyond(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat, x: nat)
+    requires
+        packet_at(w.d, off),
+        packet_at(w.d, x),
+        off < x,
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        open_next_kp(w, off, kp, f).4 <= x,
+        open_next_kp(w, off, kp, f).4 < w.d.len(),
+        open_next_kp(w, off, kp, f).2 == kp,
+{
+    lemma_open_next(w, off, kp, f);
+    lemma_unprotect_is(w.d, off, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    lemma_next_at(w.d, off, x);
+    lemma_after_bounds(w.d, off);
+}
+
+proof fn lemma_placed_cons(w: PassCx, off: nat, next: nat, kp: Option<SpecKeyPhase>, x: (SpecPlain, bool), rest: Seq<(SpecPlain, bool)>, o2: Seq<nat>)
+    requires
+        placed_all(w, next, kp, rest, o2),
+        off < next,
+        off < w.d.len(),
+        first_id(w.d, x.0.dcid),
+        if x.1 {
+            exists|c: u64| #[trigger] refused_at(w.d, off, w.keys, kp, w.largest, c, x.0)
+        } else {
+            opened_at(w.d, off, w.keys, kp, w.largest, x.0)
+        },
+    ensures
+        placed_all(w, off, kp, seq![x] + rest, seq![off] + o2),
+{
+    let (all, offs) = (seq![x] + rest, seq![off] + o2);
+    assert forall|i: int| 0 <= i < all.len() implies off <= #[trigger] offs[i] < w.d.len() by {
+        if i > 0 {
+            assert(offs[i] == o2[i - 1]);
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < offs.len() implies #[trigger] offs[i] < #[trigger] offs[j] by {
+        assert(offs[j] == o2[j - 1]);
+        if i > 0 {
+            assert(offs[i] == o2[i - 1]);
+        }
+    }
+    assert forall|i: int| 0 <= i < all.len() implies first_id(w.d, (#[trigger] all[i]).0.dcid) && if all[i].1 {
+        exists|c: u64| #[trigger] refused_at(w.d, offs[i], w.keys, kp, w.largest, c, all[i].0)
+    } else {
+        opened_at(w.d, offs[i], w.keys, kp, w.largest, all[i].0)
+    } by {
+        if i > 0 {
+            assert(all[i] == rest[i - 1] && offs[i] == o2[i - 1]);
+        } else {
+            assert(all[0] == x && offs[0] == off);
+        }
+    }
+}
+
+proof fn lemma_placed_from(w: PassCx, off: nat, next: nat, kp: Option<SpecKeyPhase>, rest: Seq<(SpecPlain, bool)>, o2: Seq<nat>)
+    requires
+        placed_all(w, next, kp, rest, o2),
+        off <= next,
+    ensures
+        placed_all(w, off, kp, rest, o2),
+{
+    assert forall|i: int| 0 <= i < rest.len() implies off <= #[trigger] o2[i] < w.d.len() by {}
 }
 
 /// The passes from `off` on, the connection open and `ps` judged so far: all that follows, up to where they stop.
@@ -83,7 +274,7 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
             &&& r.0 == ps + heads(all.take(k))
             &&& r.1.take(ps.len() as int) == took
             &&& flat_told(c0, n, w.path, w.d.len() as usize, t, r.0, r.1, ps.len() as int, all.take(k))
-            &&& n.v_phase_spec() is Open && !rx_over(kp1, f1) ==> k == all.len()
+            &&& n.v_phase_spec() is Open && !all_over(w, off, kp, f) ==> k == all.len()
         }),
     decreases w.d.len() - off,
 {
@@ -98,6 +289,7 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
     lemma_so_far_logs(c0, w.path, t, ps, took, m);
     assert(took.take(ps.len() as int) =~= took);
     if !(off < w.d.len() && !rx_over(kp, f)) {
+        assert(off < w.d.len() ==> all_over(w, off, kp, f));
         lemma_flat_stop(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
         return (ps, took);
     }
