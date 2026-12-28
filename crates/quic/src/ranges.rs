@@ -681,6 +681,19 @@ proof fn lemma_split_keys(l: Tree<u64>, r: Tree<u64>, s: u64)
 {
 }
 
+/// `take_piece_b`'s found path: `(s, e)` is the right part's first entry, popped (split from it for the rlimit).
+proof fn lemma_hit_cut(t: Seq<(u64, u64)>, l: Seq<(u64, u64)>, r: Seq<(u64, u64)>, r2: Seq<(u64, u64)>, p: (u64, u64), q: (u64, u64))
+    requires
+        t == l + r,
+        seq![p] + r2 == r,
+        p == q,
+    ensures
+        t == l + seq![q] + r2,
+        t[l.len() as int] == q,
+{
+    assert(t =~= l + seq![q] + r2);
+}
+
 /// `remove_range`'s and `take`'s found path: `t`'s entries are `l`'s, `(s, e)`, `r2`'s; the result `l` then `r2`.
 fn cut_out(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghost(s): Ghost<u64>, Ghost(e): Ghost<u64>) -> (res: (
     Tree<u64>,
@@ -2256,9 +2269,7 @@ impl PieceSet {
         if hit {
             let (r2, _k, _v) = pop_min_b(r, Tracked(bud));
             proof {
-                assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
-                assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
-                assert(t0[seq(l).len() as int] == (s, e));
+                lemma_hit_cut(t0, seq(l), seq(r), seq(r2), (_k, _v), (s, e));
             }
             let j = cut_out_b(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
             proof {
