@@ -324,9 +324,44 @@ proof fn lemma_rooms_counted(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, n
     }
 }
 
+/// ... of a connection still open after it: all the unit's datagrams.
+#[verifier::spinoff_prover]
+pub proof fn lemma_open_rooms(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let j = w.who[c];
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            rooms_between(h, run[i + 1].slots[c].q.h3s.conn.ld, run[i].slots[c].q.h3s.conn.ld.steps.len() as int, whole_of(run, units, i)[j], xs)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    let j = w.who[c];
+    let k = new.hist.len() - old.hist.len();
+    assert(old.hist.is_prefix_of(new.hist)) by {
+        crate::judged_run::lemma_unit_at(h, cfg, run, units, i);
+        reveal(crate::judged_run::unit_at);
+    }
+    lemma_unit_rooms(h, cfg, run, units, i, c, new.slots[c].q.h3s.conn.ld, k);
+    lemma_unit_sent_acts(h, cfg, run, units, i, c);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    assert(xs =~= sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, k, unit_gens(old, c, u->Transmit_now, new)));
+    assert(xs.take(k) =~= xs);
+}
+
 /// The transmit unit's datagrams, as the acts it added to its life.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_sent_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_unit_sent_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),

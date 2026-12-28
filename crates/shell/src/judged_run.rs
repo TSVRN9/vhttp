@@ -157,7 +157,7 @@ pub proof fn lemma_flights_marks(h: Seq<Ev>, xs: Seq<Act>, n: int)
 }
 
 /// Stripped of recovery's acts, two lists sent the same.
-proof fn lemma_flights_strip(h: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_flights_strip(h: Seq<Ev>, a: Seq<Act>)
     ensures
         flights(h, strip(a)) == flights(h, a),
     decreases a.len(),
