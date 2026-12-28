@@ -484,6 +484,7 @@ impl Connection {
         &&& self.tx_live(p.kind)
         &&& self.tx_keyed(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
+        &&& crate::api_spec::acks::pings_owed(p.frames, self.probe_owed_spec(p.kind))
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
         &&& frames_retire(p.frames, self.peer_cids)
@@ -507,6 +508,7 @@ impl Connection {
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
         &&& self.issued_g == o.issued_g
+        &&& self.probes_from(o)
         &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.out_log@ == o.out_log@
         &&& writes_kept(o.streams, self.streams)
@@ -624,6 +626,9 @@ impl Connection {
             self.built_ok(o, s),
     {
         self.lemma_tx_kept(c);
+        assert forall|k: PacketKind| #[trigger] self.probe_owed_spec(k) implies o.probe_owed_spec(k) by {
+            assert(c.probe_owed_spec(k));
+        }
         assert forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec()) by {
             assert(self.sent(k) == c.sent(k));
@@ -676,6 +681,8 @@ impl Connection {
             ack_ok(p.frames, c.recv(p.kind)),
             phase_frames(c.phase_spec() is Open, p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
+            crate::api_spec::acks::pings_owed(p.frames, c.probe_owed_spec(p.kind)),
+            self.probes_from(c),
             frames_retire(p.frames, c.peer_cids),
             told_same(self.peer_cids, c.peer_cids),
             c.packet_timed(p),
@@ -741,6 +748,7 @@ impl Connection {
         }
         lemma_written_kept(o.streams, c.streams, p.frames);
         assert(frames_retire(p.frames, o.peer_cids)) by { reveal(frames_retire); }
+        assert(crate::api_spec::acks::pings_owed(p.frames, o.probe_owed_spec(k))) by { reveal(crate::api_spec::acks::pings_owed); }
         assert(retires_other(p, o.peer_cids)) by { c.lemma_goes_active(p, o.peer_cids); }
         assert(o.tx_keyed(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
         assert(o.packet_built(p));
@@ -913,6 +921,19 @@ impl Connection {
         }
     }
 
+    /// `rs` is where its history led, so both owe the same probes.
+    pub(super) proof fn lemma_owes_ld(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|k: PacketKind| #[trigger] self.probe_owed_spec(k) == crate::api_spec::acks::owes_probe(self.ld_run(), k),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+        self.rs.lemma_wf();
+        self.rs.lemma_ld_state();
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -981,6 +1002,12 @@ impl Connection {
         }
         assert forall|i: int| 0 <= i < d.packets.len() implies o.tx_keyed((#[trigger] d.packets[i]).kind) by {
             assert(o.packet_built(d.packets[i]));
+        }
+        o.lemma_owes_ld();
+        assert forall|i: int| 0 <= i < d.packets.len() implies self.packet_said(o, #[trigger] d.packets[i]) by {
+            assert(o.packet_built(d.packets[i]) && c.packet_timed(d.packets[i]));
+            assert(self.recv(d.packets[i].kind) == c.recv(d.packets[i].kind));
+            assert(crate::api_spec::acks::owes_probe(o.ld_run(), d.packets[i].kind) == o.probe_owed_spec(d.packets[i].kind));
         }
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, d.packets) by {
             assert(self.recv(k) == c.recv(k));

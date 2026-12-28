@@ -455,6 +455,7 @@ proof fn lemma_beside(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         gone_known(h, cfg, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         stays_home(h, l),
+        pads_counted(l),
         closes_first(h, cfg, l),
         theirs_last(h, cfg, l),
         resets_last(l),
@@ -491,6 +492,7 @@ proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         crate::client_reset::acts_reset(h, l),
         crate::spent::dgrams_unspent(h, cfg, l),
         stays_home(h, l),
+        pads_counted(l),
     ensures
         forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j]),
@@ -498,6 +500,7 @@ proof fn lemma_beside_rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j]),
         forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ls.len() ==> pads_counted(#[trigger] ls[j]),
 {
 }
 

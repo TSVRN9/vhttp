@@ -232,6 +232,16 @@ proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     hide(too_small);
 }
 
+/// The answer to a PATH_CHALLENGE can go: said here, where `able` is cheap to open.
+pub proof fn lemma_echo_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>)
+    requires
+        !spent(h, cfg, l, a),
+        may_reach(h, cfg, l, a, ev_peer(h[a[n]->Opened_at])),
+    ensures
+        able(h, cfg, l, a, Duty::Echo(n, x)),
+{
+}
+
 /// A probe.
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires

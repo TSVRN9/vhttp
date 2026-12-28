@@ -727,7 +727,7 @@ proof fn lemma_owed_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// What an act sent is among what the acts sent.
-proof fn lemma_sent_in(a: Seq<Act>, i: int)
+pub proof fn lemma_sent_in(a: Seq<Act>, i: int)
     requires
         0 <= i < a.len(),
         a[i] is Sent,

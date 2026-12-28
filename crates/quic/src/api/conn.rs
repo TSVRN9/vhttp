@@ -1135,8 +1135,9 @@ pub open spec fn sat_h2() -> Seq<u8> {
     seq![0x68u8, 0x32u8]
 }
 
-/// The datagram `poll_transmit`'s witness sends: an Initial packet with a PING, padded to 1200 bytes (RFC 9000 §14.1).
-pub open spec fn sat_ping() -> SpecOutDatagram {
+/// The datagram `poll_transmit`'s witness sends: an Initial packet with a CRYPTO frame of no data,
+/// padded to 1200 bytes (RFC 9000 §14.1): no probe is owed, so no PING goes (`pings_owed`).
+pub open spec fn sat_dgram() -> SpecOutDatagram {
     SpecOutDatagram {
         path: 0,
         packets: seq![
@@ -1146,8 +1147,8 @@ pub open spec fn sat_ping() -> SpecOutDatagram {
                 scid: Seq::new(8, |_i: int| 0u8),
                 pn: 0,
                 pn_len: 4,
-                frames: seq![SpecFrame::Ping],
-                padding: 1161,
+                frames: seq![SpecFrame::Crypto { offset: 0, data: Seq::empty() }],
+                padding: 1159,
                 spin: false,
             },
         ],
@@ -1158,7 +1159,7 @@ pub open spec fn sat_ping() -> SpecOutDatagram {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zd`, a datagram of 400 bytes that holds no packet for us, so 1200 may go (RFC 9000 §8.1);
-/// - `zy`, `poll_transmit` sent one datagram, an Initial packet with a PING padded to 1200 bytes (`sat_ping`), which the
+/// - `zy`, `poll_transmit` sent one datagram, an Initial packet with an empty CRYPTO frame padded to 1200 bytes (`sat_dgram`), which the
 ///   recovery holds in flight; `zx`, `zq` closed for a non-h3 ALPN;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live): the Initial space is discarded, its record's
 ///   node left for the recovery pump;
@@ -1241,7 +1242,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
     &&& conn_step_on_datagram(w.zq, w.zd, 0, 400, Seq::empty(), None, 0, sat_rand())
-    &&& conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_ping()))
+    &&& conn_step_poll_transmit(w.zd, w.zy, 0, Some(sat_dgram()))
     // Nothing more goes until the client sends again (RFC 9000 §8.1).
     &&& conn_step_poll_transmit(w.zo, w.zo, 0, None)
     &&& conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
@@ -1550,7 +1551,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..zq.spaces },
         rs: Some(sat_v1()),
         ld: sat_ld1(),
-        out_log: seq![sat_ping()],
+        out_log: seq![sat_dgram()],
         lc: SpecLifecycle { idle: IdleTimer { last: zq.now, eliciting_since_rx: true }, ..zq.lc },
         ..zq
     };
@@ -1627,7 +1628,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         assert(crate::rfc_conn::levels_fresh(crate::conn::rxq_of(zp)));
         assert(pkt.dcid =~= zo.hs.ids@.odcid);
         assert(local_cids.issued()[0] =~= pkt.dcid);
-        assert(local_cids.issued()[0] =~= sat_ping().packets[0].scid);
+        assert(local_cids.issued()[0] =~= sat_dgram().packets[0].scid);
         assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));

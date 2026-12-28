@@ -159,14 +159,16 @@ impl SpecConn {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
-    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff the loss detection timer
+    /// declared a packet lost or a PTO expired (`gave_burst`), else as it was; and neither with no timer of `o` (any but the
+    /// ACKs', which `poll_transmit` serves) due at the call's time.
     pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
         let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-            o.rs->0.burst_sent
-        } else {
+        let g = super::ld_late::gave_burst(self.ld, o.ld.steps.len() as int);
+        self.v_phase_spec() is Open ==> (o.v_timers_later(t) ==> !g) && (self.rs matches Some(w) ==> w.burst_sent == if g {
             0
+        } else {
+            o.rs->0.burst_sent
         })
     }
 
@@ -879,9 +881,11 @@ impl SpecConn {
         &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
-    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`), and that it has a PING only for
+    /// a probe that `o` owes.
     pub closed spec fn v_packet_said(&self, o: SpecConn, p: SpecOutPacket) -> bool {
-        packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+        &&& packet_says(p, self.v_recv(p.kind), self.now, self.hs.local_tp@.ack_delay_exponent, o.cids.peer_cids)
+        &&& crate::api_spec::acks::pings_owed(p.frames, crate::api_spec::acks::owes_probe(o.ld, p.kind))
     }
 
     /// A datagram of every PATH frame owed on `q` fits: a DCID to send it under, a record slot, the 1-RTT space, and 1200

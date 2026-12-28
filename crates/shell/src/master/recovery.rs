@@ -26,6 +26,8 @@ use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use quic::payload::ack_eliciting;
 #[cfg(verus_keep_ghost)]
+use quic::frame::spec_frame_type;
+#[cfg(verus_keep_ghost)]
 use quic::tp::rfc_transport_params;
 #[allow(unused_imports)]
 use quic::tp::SpecTp;
@@ -586,6 +588,41 @@ pub open spec fn probed_in(ps: Seq<SpecOutPacket>, k: PacketKind) -> bool {
 /// The datagram `ps` can be the probe of a PTO: one of its packets can.
 pub open spec fn can_probe(ps: Seq<SpecOutPacket>) -> bool {
     exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames) && !path_probe(ps[i].frames)
+}
+
+/// Every ack-eliciting frame of `fs` is a PING, and there is one: without it the packet would elicit nothing.
+pub open spec fn only_pings(fs: Seq<SpecFrame>) -> bool {
+    eliciting(fs) && forall|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i])) ==> fs[i] is Ping
+}
+
+/// A probe timeout expired and no packet left since that can be space `k`'s probe. The timeout may be another space's: one expiring makes each
+/// space with packets in flight send (RFC 9002 §6.2.4).
+pub open spec fn probe_due(a: Seq<Act>, k: PacketKind) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Pto { .. } => true,
+        Act::Sent { ps, .. } => probe_due(a.drop_last(), k) && !probed_in(ps, k),
+        _ => probe_due(a.drop_last(), k),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# In
+//# that case, an endpoint MUST NOT send an ack-eliciting frame in all
+//# packets that would otherwise be non-ack-eliciting, to avoid an
+//# infinite feedback loop of acknowledgments.
+/// Each packet of `ps` that only a PING makes ack-eliciting is a probe that a probe timeout made due. Two peers that put a PING beside each ACK
+/// answer each other for ever; what the peer sent is no excuse for one, its own packet being as ack-eliciting. This asks for more than the text: a PING
+/// now and then for an acknowledgment (§13.2.4) is lawful, and this server sends none.
+pub open spec fn pings_due(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|j: int| 0 <= j < ps.len() && only_pings((#[trigger] ps[j]).frames) ==> probe_due(a, ps[j].kind)
+}
+
+/// `pings_due` of every datagram of a life's acts.
+#[verifier::opaque]
+pub open spec fn pings_kept(a: Seq<Act>) -> bool {
+    forall|n: int| 0 <= n < a.len() ==> ((#[trigger] a[n]) matches Act::Sent { ps, .. } ==> pings_due(a.take(n), ps))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2

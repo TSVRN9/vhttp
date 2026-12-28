@@ -3227,7 +3227,7 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
     /// A new burst allowance on `rs` (docs/design/burst-allowance.md): `on_datagram` calls it for a packet recorded,
-    /// `on_timeout` for a due timer. O(1).
+    /// `on_timeout` for a loss declared or a PTO expired. O(1).
     pub(super) fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

@@ -674,12 +674,16 @@ impl Connection {
             Connection::freed_frame(o, m),
             writes_kept(o.streams, m.streams),
             transmit_ok(m, n, d),
+            o.wf() && m.wf(),
+            m.probes_from(o),
             m.tx_open() ==> n.tx_open(),
             forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k),
         ensures
             transmit_ok(o, n, d),
     {
         lemma_datagram_written(o.streams, m.streams, d);
+        o.lemma_owes_ld();
+        m.lemma_owes_ld();
         assert forall|k: PacketKind| #[trigger] acks_told(o.recv(k), n.recv(k), k, d.packets) by {
             match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             assert(m.recv(k) == o.recv(k));
@@ -696,6 +700,10 @@ impl Connection {
             super::tx_spec::lemma_retire_same(d.packets[i].frames, m.peer_cids, o.peer_cids);
             assert(retires_other(d.packets[i], o.peer_cids)) by {
                 reveal(retires_other);
+            }
+            assert(n.packet_said(o, d.packets[i])) by {
+                reveal(crate::api_spec::acks::pings_owed);
+                assert(m.probe_owed_spec(d.packets[i].kind) ==> o.probe_owed_spec(d.packets[i].kind));
             }
         }
     }
@@ -727,6 +735,9 @@ impl Connection {
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
+            assert(m.probes_from(o)) by {
+                assert(m.rs_view()->0.probes_owed == o.rs_view()->0.probes_owed);
+            }
             Connection::lemma_freed_sent(o, m, n, d@);
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));

@@ -9,6 +9,7 @@ use crate::ack::{ack_contains, SpecAck};
 #[cfg(verus_keep_ghost)]
 use crate::ack_track::{ack_delay_field, Heard};
 use crate::ack_track::RecvPns;
+use crate::api_spec::ld_run::LdRun;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
@@ -80,6 +81,22 @@ pub open spec fn retires_other(p: SpecOutPacket, q: PeerCids) -> bool {
 /// Packet `p`'s ACK and RETIRE_CONNECTION_ID frames, from its space's packets `r` and the client's IDs `q`.
 pub open spec fn packet_says(p: SpecOutPacket, r: RecvPns, now: u64, exp: u64, q: PeerCids) -> bool {
     frames_timed(p.frames, r.heard(), now, exp) && frames_retire(p.frames, q) && retires_other(p, q)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+//# In
+//# that case, an endpoint MUST NOT send an ack-eliciting frame in all
+//# packets that would otherwise be non-ack-eliciting, to avoid an
+//# infinite feedback loop of acknowledgments.
+/// A PING is among the frames `fs` of a packet only when its space owes a probe (`owed`; RFC 9002 §6.2.4).
+#[verifier::opaque]
+pub open spec fn pings_owed(fs: Seq<SpecFrame>, owed: bool) -> bool {
+    owed || forall|j: int| 0 <= j < fs.len() ==> !((#[trigger] fs[j]) is Ping)
+}
+
+/// Loss recovery owes a probe of space `k` at the end of its history `r`.
+pub open spec fn owes_probe(r: LdRun, k: PacketKind) -> bool {
+    r.now_state().v.probes_owed[crate::api::recovery::sp(k)] > 0
 }
 
 /// The client told `a` and `b` to retire the same, and gave them the same IDs, of which the same are active.

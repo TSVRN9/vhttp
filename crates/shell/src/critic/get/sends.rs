@@ -84,10 +84,24 @@ pub open spec fn fresh_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Sp
     fresh_ok(h, cfg, l, at, p)
 }
 
-/// The frames hold no path data.
+/// The frames hold no path data and are no PING.
 pub open spec fn pathless(ps: Seq<SpecOutPacket>) -> bool {
     forall|i: int, j: int| #![trigger ps[i].frames[j]]
-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !(ps[i].frames[j] is PathChallenge) && !(ps[i].frames[j] is PathResponse)
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> !(ps[i].frames[j] is PathChallenge) && !(ps[i].frames[j] is PathResponse) && !(ps[i].frames[j]
+            is Ping)
+}
+
+/// So no probe need be due.
+pub proof fn lemma_pathless_due(a: Seq<Act>, ps: Seq<SpecOutPacket>)
+    requires
+        pathless(ps),
+    ensures
+        pings_due(a, ps),
+{
+    assert forall|j: int| 0 <= j < ps.len() && only_pings((#[trigger] ps[j]).frames) implies probe_due(a, ps[j].kind) by {
+        let i = choose|i: int| 0 <= i < ps[j].frames.len() && ack_eliciting(quic::frame::spec_frame_type(#[trigger] ps[j].frames[i]));
+        assert(ps[j].frames[i] is Ping);
+    }
 }
 
 /// The path to the client has room for a whole datagram.
@@ -167,6 +181,24 @@ proof fn lemma_packets_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     reveal(fresh_fine);
 }
 
+/// What it asks of the size.
+proof fn lemma_sizes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>)
+    requires
+        ev_data(h[at]).len() <= 1200,
+        ps.len() > 0,
+        ps[0].kind is Initial ==> ev_data(h[at]).len() == 1200,
+        forall|i: int| 0 < i < ps.len() ==> !((#[trigger] ps[i]).kind is Initial),
+        their_tp(tls(h, cfg, l, a).1).max_udp_payload_size >= 1200,
+        pathless(ps),
+    ensures
+        ev_data(h[at]).len() <= quic::datagram::MAX_DATAGRAM && ev_data(h[at]).len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size,
+        (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> ev_data(h[at]).len()
+            >= MIN_INITIAL_DATAGRAM,
+        !(exists|i: int, j: int| #![trigger ps[i].frames[j]]
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse)),
+{
+}
+
 /// A connection that is not ending was closed by neither side and has not used up its keys.
 proof fn lemma_nothing_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
@@ -201,9 +233,11 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     ensures
         sendable(h, cfg, l, a, at, ps, gens),
 {
+    lemma_pathless_due(a, ps);
     lemma_packets_let(h, cfg, l, a, at, ps, gens);
     lemma_path_lets(h, cfg, l, a, at, ps);
     lemma_nothing_over(h, cfg, l, a);
+    lemma_sizes_let(h, cfg, l, a, at, ps);
     reveal(sendable);
 }
 

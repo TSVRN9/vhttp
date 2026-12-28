@@ -797,9 +797,11 @@ impl Connection {
         self.pns_same(o) && self.keyed_same(o)
     }
 
-    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`).
+    /// What packet `p`, sent since `o`, says of the client's packets and connection IDs (`packet_says`), and that it has a PING only for
+    /// a probe that `o` owes.
     pub closed spec fn packet_said(&self, o: Connection, p: SpecOutPacket) -> bool {
-        packet_says(p, self.recv(p.kind), self.now, self.local_tp@.ack_delay_exponent, o.peer_cids)
+        &&& packet_says(p, self.recv(p.kind), self.now, self.local_tp@.ack_delay_exponent, o.peer_cids)
+        &&& crate::api_spec::acks::pings_owed(p.frames, crate::api_spec::acks::owes_probe(o.ld_run(), p.kind))
     }
 
     /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO

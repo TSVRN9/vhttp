@@ -761,6 +761,10 @@ pub proof fn lemma_accounts_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     crate::client_reset::lemma_lift_resets(h, cfg, run, units, ls);
     crate::stays::lemma_lift_home(h, cfg, run, units, ls);
+    assert forall|j: int| 0 <= j < ls.len() implies pads_counted(#[trigger] ls[j]) by {
+        assert(crate::wrote::said_all(ls[j]));
+        crate::wrote::lemma_pads_counted(ls[j]);
+    }
     assert forall|j: int| 0 <= j < ls.len() implies room_kept(h, #[trigger] ls[j]) by {
         lemma_lift_numbers(h, cfg, run, units, ls, j);
     }

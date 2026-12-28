@@ -235,6 +235,7 @@ impl Connection {
         // P9.
         &&& hd_ok(p.frames, self.complete)
         &&& crypto_of(p.frames, k, self.tls_out@)
+        &&& crate::api_spec::acks::pings_owed(p.frames, self.probe_owed_spec(k))
         &&& frames_written(self.streams, p.frames)
         &&& packet_drawn(self.issued_g@, p)
         &&& frames_retire(p.frames, self.peer_cids)
@@ -1730,7 +1731,8 @@ impl Connection {
             k is OneRtt ==> p.spin == c.spin,
             out_packet_wf(p, c.sent(k).largest_acked_spec()),
             out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
-            tx_frames(p.frames, k, base, 0, room),
+            tx_led(p.frames, k, base, 0, room),
+            crate::api_spec::acks::pings_owed(p.frames, self.probe_owed_spec(k)),
             hd_ok(p.frames, self.complete),
             ack_ok(p.frames, self.recv(k)),
             frames_timed(p.frames, self.recv(k).heard(), self.now, self.local_tp@.ack_delay_exponent),
