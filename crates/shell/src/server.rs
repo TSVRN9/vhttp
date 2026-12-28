@@ -418,6 +418,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
             r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
+            // and it goes without waiting only with a datagram held, something backlogged or a timer due
+            r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && unslept_why(s.view(), s.held_spec().len() > 0, slept),
             // `crate::fair`: it waits only with an empty backlog, no request owed an answer and no timer due, and past no timer
             sleep_ok(s.view(), r.sched().ts.last().ask),
             // and never with a datagram held
@@ -1889,6 +1891,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
             ),
         r.0 matches Some((len, _)) ==> len <= MAX_RECV,
         slept_ok(u.view(), r.1@),
+        unslept_why(u.view(), held is Some, r.1@),
         dgrams_next || u.view().backlog.len() == 0 ==> r.0 is Some || nothing_came(r.2@),
         final(io).seen().asks == old(io).seen().asks + ask_seq(r.2@),
         // it waits only with an empty backlog, no request owed an answer and no timer due, and past no timer
@@ -1897,6 +1900,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
 {
     proof {
         reveal(sleep_ok);
+        reveal(unslept_why);
         assert(io.seen().asks =~= io.seen().asks + ask_seq(None));
     }
     if held.is_some() {
