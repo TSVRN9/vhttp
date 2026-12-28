@@ -182,6 +182,11 @@ impl ConnApi for Connection {
             lemma_bridge_streams_view();
             super::api_lemmas::lemma_acks_polled(o, *self, now, r);
             lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
+            assert(crate::conn::log_spun(self.view_spec().v_out_log(), self.view_spec().paths.spin)) by {
+                lemma_bridge_out_log();
+                reveal(super::parts::wf_went);
+                assert(self.wf_went());
+            }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();

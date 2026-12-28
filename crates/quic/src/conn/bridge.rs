@@ -2251,7 +2251,6 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>)
     requires
-        new.wf(),
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
@@ -2269,6 +2268,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::conn::sent_marked(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::ld_sent::conn_sent_counted(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        crate::conn::log_spun(new.view_spec().v_out_log(), new.view_spec().paths.spin),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -2277,10 +2277,6 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
     lemma_bridge_out_log();
-    assert(crate::conn::log_spun(new.view_spec().v_out_log(), new.view_spec().paths.spin)) by {
-        reveal(super::parts::wf_went);
-        assert(new.wf_went());
-    }
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
     lemma_bridge_phase_spec();
