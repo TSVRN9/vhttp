@@ -1956,23 +1956,6 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
     Some(t)
 }
 
-/// What one packet of the walk adds, in front of the rest (split from `open_datagram_w` for the rlimit).
-proof fn lemma_step_acc(acc: Seq<SpecPlain>, got: Seq<SpecPlain>, p: Option<SpecPlain>, rest: Seq<SpecPlain>, all: Seq<SpecPlain>)
-    requires
-        got == match p {
-            Some(q) => acc.push(q),
-            None => acc,
-        },
-        all == match p {
-            Some(q) => seq![q] + rest,
-            None => rest,
-        },
-    ensures
-        got + rest == acc + all,
-{
-    assert(got + rest =~= acc + all);
-}
-
 /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
 /// consumes, up to the first in error, keeping the packets in order, but none to another connection ID than the first.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
