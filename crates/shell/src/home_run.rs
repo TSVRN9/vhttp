@@ -524,9 +524,37 @@ proof fn lemma_roomed_rooms(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addr
     requires
         roomed(h, cfg, l, r, addrs, tx, o, b, xs),
     ensures
+        probes_waited(h, cfg, l, woven(r, addrs, tx, o, b, xs), r.now_state()),
         steps_room(h, cfg, l, r, o, stop(r, tx, o, xs, 0), b),
         forall|m: int| 1 <= m <= xs.len() ==> #[trigger] act_room(h, cfg, l, r, addrs, tx, o, b, xs, m),
 {
+}
+
+proof fn lemma_slot_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, t: u64, x: Addr)
+    requires
+        home_slot(h, cfg, l, s, a, t, x),
+    ensures
+        unreset(s.q.h3s.conn.ld),
+        sync(h, cfg, l, a, s.q.h3s.conn.ld.now_state(), 0, x),
+        a.len() > 0 && (a[0] is Opened || a[0] is Refused),
+        time_of(h, a) == t,
+{
+    reveal(home_slot);
+}
+
+proof fn lemma_slot_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, t: u64, x: Addr)
+    requires
+        lone(s.q, 0),
+        one_addr(s.addrs, 0, x),
+        unreset(s.q.h3s.conn.ld),
+        sync(h, cfg, l, a, s.q.h3s.conn.ld.now_state(), 0, x),
+        probes_waited(h, cfg, l, a, s.q.h3s.conn.ld.now_state()),
+        a.len() > 0 && (a[0] is Opened || a[0] is Refused),
+        time_of(h, a) == t,
+    ensures
+        home_slot(h, cfg, l, s, a, t, x),
+{
+    reveal(home_slot);
 }
 
 proof fn lemma_mads_later(r: LdRun, o: int, i: int, m: u64)
@@ -712,9 +740,6 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         }),
     decreases n,
 {
-    hide(tls);
-    hide(their_mad);
-    hide(starts_at);
     let j = stop(r, tx, o, xs, n);
     let s = r.steps;
     if n == 0 {
@@ -949,9 +974,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
 {
-    hide(tls);
-    hide(their_mad);
-    reveal(home_slot);
+    lemma_slot_parts(h, cfg, l, s, a, t, x);
     let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
     let (o, k) = (e.steps.len() as int, r.steps.len() as int);
     lemma_slot_zero();
@@ -981,6 +1004,7 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         reveal(hushed);
     }
     lemma_quiet_steps(h, cfg, l, r, n.addrs, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), x, flights(h, a) + flights(h, xs));
+    lemma_slot_made(h, cfg, l, n, woven(r, n.addrs, tx, o, a, xs), t, x);
 }
 
 // ---- the clock -----------------------------------------------------------------------------------------------------------

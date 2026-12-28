@@ -821,7 +821,6 @@ proof fn lemma_quiets_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServ
                 w2.ls[j].acts.skip(w.ls[j].acts.len() as int), new.slots[c].addrs)
         }),
 {
-    hide(starts_at);
     lemma_open_starts(h, old, u, new, w, w2, fs, c);
 }
 
@@ -835,7 +834,6 @@ proof fn lemma_quiets_mads(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
     ensures
         mads_by(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, m),
 {
-    hide(unit_ok);
     lemma_unit_quiet(old, u, new, c);
 }
 
@@ -857,7 +855,6 @@ proof fn lemma_quiets_parts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
             &&& n.addrs == s.addrs
         }),
 {
-    hide(unit_ok);
     lemma_unit_quiet(old, u, new, c);
 }
 
@@ -903,10 +900,6 @@ proof fn lemma_quiets_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: Spe
             &&& starts_at(h, r, u is Transmit, o, a, xs, n.addrs)
         }),
 {
-    hide(unit_ok);
-    hide(world_ok);
-    hide(tls);
-    hide(their_mad);
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -958,10 +951,6 @@ proof fn lemma_quiets_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecS
             home_slot(h, cfg, ls[j], n, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, s.q.h3s.conn.ld.steps.len() as int, fs[j], xs), new.last_now, x)
         }),
 {
-    hide(unit_ok);
-    hide(world_ok);
-    hide(tls);
-    hide(their_mad);
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -995,10 +984,6 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
-    hide(unit_ok);
-    hide(world_ok);
-    hide(tls);
-    hide(their_mad);
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
     let (s, n) = (old.slots[c], new.slots[c]);
