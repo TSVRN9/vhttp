@@ -517,7 +517,7 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// The lives of an earlier view have the same transport parameters.
 #[verifier::spinoff_prover]
-proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
+pub proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= m <= units.len(),
@@ -541,7 +541,7 @@ proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 
 /// Once the handshake is complete: HTTP/3's control stream is written, and the keys of the handshake are gone.
 #[verifier::spinoff_prover]
-proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -550,7 +550,7 @@ proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        crate::used::idle(run[k].slots[c].q),
+        quictls::rested::pumped(run[k].slots[c].q.h3s),
         crate::dropped::slot_sound(run[k].slots[c].q),
     ensures
         ({
@@ -567,7 +567,6 @@ proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     if hs_complete(h, cfg, ls[j], whole_of(run, units, k)[j]) {
         crate::owed::lemma_slot_known(h, cfg, run, units, k, c);
         assert(q.h3s.started) by {
-            reveal(crate::used::idle);
             reveal(crate::dropped::slot_sound);
             quictls::rested::lemma_runs(q);
         }
@@ -613,6 +612,7 @@ proof fn lemma_anywhere_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_cut(h, cfg, run, units, k);
     lemma_cut_lives(run, units, k, k);
     let (r2, u2) = cut(run, units, k);
+    assert(quictls::rested::pumped(run[k].slots[c].q.h3s)) by { reveal(crate::used::idle) }
     lemma_control_at(g, cfg, r2, u2, ls, k, c);
     assert(slept_at(units, k) is Some);
     lemma_taken_at(h, cfg, run, units, k, c);

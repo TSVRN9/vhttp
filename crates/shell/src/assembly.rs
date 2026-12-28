@@ -662,6 +662,9 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
 {
     let (h, cfg, t, ms) = (v.hist, v.cfg, told_of(r, y), y.whole());
     lemma_told_ok(r, v, next, y);
+    assert(ms == crate::woven::whole(t.run, t.units, y.ls) && lives_told(h, cfg, y.ls)) by {
+        reveal(accounted_by);
+    }
     lemma_lives_asleep(t, h, cfg, y.ls, ms);
     theorem_moves(r, v, next, y);
     assert(accounts_proved(h, cfg, ms) && recovery_proved(h, cfg, ms)) by {

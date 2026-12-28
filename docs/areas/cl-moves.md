@@ -30,7 +30,11 @@ Proved, for any client: an open connection that is not queued owes no `Tls`, `Re
 (`units::units_inv`), so TLS and HTTP/3 have all that came and no request waits for its answer; a response owed and not written is one for which the master asks
 none (`not_cut::lemma_cut_excused`) or waits behind another (`held_back::lemma_ahead_clogs`). One that is queued has these in hand.
 
-Left in the premise (row moves-lift): what is sent, `Control` and what waits for time; and those four duties of a connection that is no longer open and shows
+Proved too, of an open connection, queued or not (`uses_rest::settled_duty`): no `Control` duty, and once the handshake is complete no CRYPTO data and no probe of
+the handshake's packets is owed. The output of every clock read is flushed (`settled::clocked_ok`), and `resting::lemma_control_at` needs of a slot only that
+HTTP/3 was fed (`pumped`), not that nothing is queued.
+
+Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
 none of its end.
 
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.

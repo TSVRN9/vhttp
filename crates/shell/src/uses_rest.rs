@@ -1,6 +1,8 @@
 //! What was received, at every clock read and not only at a wait (`moves::lives_asleep`): an open connection that is not in the backlog
 //! owes no `Tls`, `Read`, `Fin` or `Reply` duty, and one in the backlog has such a duty in hand (`lemma_lives_asleep`). So the premise
 //! left of `lives_asleep` (`lives_asleep_rest`) says of those four only what a connection that is no longer open owes, and shows no end.
+//! An open connection owes no `Control` duty at any clock read either, nor, once the handshake is complete, CRYPTO data or a probe of the
+//! handshake's packets (`settled_duty`, from `resting::lemma_control_at`).
 //! The connection not in the backlog has no work left (`units::units_inv`): TLS and HTTP/3 have all that came (`used`), no request waits
 //! for its answer (`requests`), and a response owed and not written is one for which the master asks none (`not_cut`) or waits behind
 //! another (`held_back`).
@@ -25,6 +27,14 @@ use crate::theorem::*;
 use crate::turn_lives::*;
 use crate::units::work_due;
 use crate::used::*;
+use crate::cut_run::{cut, lemma_cut, lemma_cut_lives};
+use crate::home_begun::{begun_as, control_begun, lemma_begun_at, lemma_crypto_free};
+use crate::home_rtt::tps_as;
+use crate::resting::{lemma_control_at, lemma_run_len, lemma_tps_back};
+use crate::slept::lemma_whole_tick;
+use crate::woven::{lemma_wholes_upto, whole, whole_of, wholes};
+use crate::lives::led;
+use crate::outs::lives_told;
 use crate::blind_rest::lemma_strip_reads;
 use tls::flight::Level;
 use crate::units::slot_due;
@@ -35,6 +45,12 @@ use quictls::rested::{lemma_all_used, pumped};
 
 verus! {
 
+/// What the flushed output of a clock read settles already, of an open connection: HTTP/3's control stream is written, and once the
+/// handshake is complete no CRYPTO data and no probe of the handshake's packets is owed.
+pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
+    d is Control || (until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d))
+}
+
 /// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
 /// it in hand (`keeps`: a due timer); and a connection that is no longer open and shows none of its end (`shut_owes::end_shown`) owes
 /// nothing of what it received.
@@ -43,7 +59,8 @@ pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
-        &&& forall|d: Duty| !uses(d) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
+        &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, l, n, d)) && #[trigger] owing(
+            h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
     }
@@ -218,6 +235,126 @@ pub proof fn lemma_unqueued_used(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
     }
 }
 
+/// The whole life's acts before the clock read right after view `k` of the run are those it had at view `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_acts_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        ms == whole(run, units, ls),
+        ticks_all(h, ls),
+        life_timed(h, ms[j]),
+        clock_next(run, units, k),
+        leads(run, units, k, c, j),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Clock,
+    ensures
+        until_tick(ms[j], run[k].hist.len() as int) == Some(whole_of(run, units, k)[j]),
+{
+    hide(server_ok_run);
+    let (n, len) = (run[k].hist.len() as int, units.len() as int);
+    lemma_slot_ticks(h, cfg, run, units, ls, k, c);
+    let w = led_of(run, units, k).0;
+    assert(led(w, j));
+    lemma_whole_tick(h, cfg, run, units, k, j, n);
+    lemma_wholes_upto(h, cfg, run, units, k + 1, len);
+    let (f, g) = (whole_of(run, units, k)[j], whole_of(run, units, len)[j]);
+    crate::waited_lives::lemma_life_kept(h, cfg, run, units, k, k + 1, j);
+    assert(j < whole_of(run, units, k + 1).len()) by {
+        lemma_wholes_upto(h, cfg, run, units, k + 1, k + 1);
+        reveal(wholes);
+    }
+    assert(whole_of(run, units, k + 1)[j].is_prefix_of(g));
+    assert(ms[j].acts == g);
+    assert(g[f.len() as int] == (Act::Tick { at: n })) by {
+        assert(g.take(f.len() as int + 1)[f.len() as int] == g[f.len() as int]);
+    }
+    assert(g.take(f.len() as int) =~= f) by {
+        assert forall|i: int| 0 <= i < f.len() implies g[i] == f[i] by {
+            assert(g.take(f.len() as int + 1)[i] == g[i]);
+        }
+    }
+    let l = ms[j];
+    let e = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: n });
+    assert(l.acts[f.len() as int] == (Act::Tick { at: n }));
+    assert(0 <= e < l.acts.len() && l.acts[e] == (Act::Tick { at: n }));
+    assert(e == f.len());
+}
+
+/// An open connection owes none of `settled_duty` at a clock read, queued or not.
+#[verifier::spinoff_prover]
+proof fn lemma_settled_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
+    requires
+        told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
+        reads_at(t.r, k),
+        leads(t.run, t.units, t.at[k], c, j),
+        t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        settled_duty(h, cfg, ms[j], pos(t.r, k), d),
+    ensures
+        !owing(h, cfg, ms[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
+{
+    hide(server_ok_run);
+    let (v, n, i) = (t.r.views[k], pos(t.r, k), t.at[k]);
+    let (run, units, len) = (t.run, t.units, t.units.len() as int);
+    lemma_view_at(t, h, cfg, ls, ms, j, c, k);
+    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls) && ticks_all(h, ls) && life_timed(h, ms[j])) by {
+        reveal(told_ok);
+    }
+    assert(clock_next(run, units, i) && n < h.len() && h[n] is Clock) by {
+        assert(over_all(t.r, h) && woven_at_ok(t)) by {
+            reveal(told_ok);
+        }
+        assert(t.r.views.len() == t.r.ts.len() + 1) by {
+            reveal(over_all);
+        }
+        lemma_step_in(t.r, h, k);
+        lemma_clock_unit(t, h, cfg, k);
+    }
+    lemma_acts_now(h, cfg, run, units, ls, ms, i, c, j);
+    let a = whole_of(run, units, i)[j];
+    assert(led_of(run, units, len).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, len).0, ms));
+    assert(begun_as(led_of(run, units, len).0, ms)) by {
+        assert forall|i: int| 0 <= i < ls.len() && (#[trigger] ls[i]).out.contains_key(3) implies control_begun(ms[i]) by {
+            assert(crate::wrote::out_formed(ls[i]));
+            assert(ms[i].out == ls[i].out);
+        }
+    }
+    lemma_tps_back(h, cfg, run, units, ms, i, len);
+    lemma_begun_at(h, cfg, run, units, ms, i, len);
+    lemma_run_len(h, cfg, run, units);
+    lemma_cut(h, cfg, run, units, i);
+    lemma_cut_lives(run, units, i, i);
+    let (r2, u2) = cut(run, units, i);
+    let g = run[i].hist;
+    assert(g == h.take(n));
+    lemma_control_at(g, cfg, r2, u2, ms, i, c);
+    let l = ms[j];
+    let until = timer_of(v, c);
+    reveal(owing);
+    if hs_complete(g, cfg, l, a) {
+        if d is Control {
+            lemma_control_none(g, cfg, l, a, until);
+        } else {
+            lemma_crypto_free(g, cfg, l, a, until, d);
+        }
+    } else if d is Control {
+        lemma_control_none(g, cfg, l, a, until);
+    }
+}
+
+proof fn lemma_control_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        hs_complete(h, cfg, l, a) ==> control_begun(l),
+    ensures
+        !debt(h, cfg, l, a, until, Duty::Control),
+{
+}
+
 /// What is left of the premise, of one slot.
 proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c: ConnId, j: int, k: int, d: Duty)
     requires
@@ -226,7 +363,8 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
         leads(t.run, t.units, t.at[k], c, j),
         owing(h, cfg, ls[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
-        !uses(d) ==> keeps(t.r.views[k], c, d),
+        !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ls[j], pos(t.r, k), d)) ==> keeps(
+            t.r.views[k], c, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open || end_shown(t.r.views[k].slots[c].q.h3s.conn),
 {
     reveal(lives_asleep_rest);
@@ -240,6 +378,8 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
 proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, c: ConnId, k: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
         lives_asleep_rest(t, h, cfg, ms),
         reads_at(t.r, k),
         0 <= j < ms.len(),
@@ -252,6 +392,9 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     let v = t.r.views[k];
     let q = v.slots[c].q;
     lemma_rest_here(t, h, cfg, ms, c, j, k, d);
+    if q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ms[j], pos(t.r, k), d) {
+        lemma_settled_done(t, h, cfg, ls, ms, j, c, k, d);
+    }
     if uses(d) {
         if q.h3s.conn.v_phase_spec() is Open {
             if !v.backlog.contains(c) {
@@ -301,6 +444,8 @@ proof fn lemma_shut_owes_none(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 pub proof fn lemma_lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),
+        ms == whole(t.run, t.units, ls),
+        lives_told(h, cfg, ls),
         lives_asleep_rest(t, h, cfg, ms),
     ensures
         lives_asleep(t, h, cfg, ms),

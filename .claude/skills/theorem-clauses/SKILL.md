@@ -325,3 +325,5 @@ and the critic lemmas that build an address from nothing then need it to share `
 ## From cl-lift2-moves
 - **What is proved of a wait from `at_rest` often holds at every clock read.** `view_sound` has `units::units_inv` at every view of the schedule: a connection that is not in the backlog has no `work_due`. So the facts of a wait (all fed, no
   request unanswered) are facts of each open connection not queued (`uses_rest`), and the premise shrinks with no statement changed.
+- **Ask of each at-wait lemma what of `at_rest` it uses.** `resting::lemma_control_at` asked `used::idle` and used `pumped` alone, which holds at every view; so it serves queued connections at every clock read. `settled::clocked_ok` (flushed
+  output) is of every clock read too, slept or not.
