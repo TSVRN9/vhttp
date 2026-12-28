@@ -546,7 +546,21 @@ proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
     hide(pipe_receive_rx);
     reveal(h3s_step_receive_kp);
     super::pipe::lemma_pipe_step(s0.h3s.conn, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
-    super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, super::pipe::dgram_g(d));
+    lemma_keyed_of_kept(s0, s1, super::pipe::dgram_g(d));
+}
+
+/// `rx_keyed` from what the connection kept: apart, for the rlimit.
+#[verifier::spinoff_prover]
+proof fn lemma_keyed_of_kept(s0: SpecQuicServer, s1: SpecQuicServer, g: nat)
+    requires
+        s1.h3s.conn.v_crypto_kept_g(s0.h3s.conn, g),
+        s0.keys[1] is None ==> crate::api_spec::qs_keyed::hs_none_kept(s1.h3s.conn, s0.h3s.conn),
+        crate::qsg::inv::done_kept(s1.h3s.conn, s0.h3s.conn),
+        crate::qsg::inv::tp_base(s1.h3s.conn, s0.h3s.conn),
+    ensures
+        rx_keyed(s0, s1),
+{
+    super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, g);
 }
 
 pub(super) proof fn lemma_refeed_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
