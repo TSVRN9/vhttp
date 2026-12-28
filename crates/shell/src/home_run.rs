@@ -703,6 +703,21 @@ pub proof fn lemma_said_rulings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     }
 }
 
+/// The steps to `i`, priced by the acts `a`, and those after it, by the acts they leave.
+proof fn lemma_lost_extend(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, o: int, i: int, j: int, a: Seq<Act>, ys: Seq<Act>, x: Addr)
+    requires
+        (a + ys).len() > 0,
+        lost_priced(h, cfg, l, a, r, o, i, 0, x),
+        lost_priced(h, cfg, l, join(a + ys, run_acts(r, addrs, i, j)), r, i, j, 0, x),
+    ensures
+        lost_priced(h, cfg, l, join(a + ys, run_acts(r, addrs, i, j)), r, o, j, 0, x),
+{
+    let zs = run_acts(r, addrs, i, j);
+    lemma_lost_more(h, cfg, l, a, ys, r, o, i, 0, x);
+    lemma_lost_more(h, cfg, l, a + ys, zs, r, o, i, 0, x);
+    lemma_lost_join(h, cfg, l, a + ys + zs, r, o, i, j, 0, x);
+}
+
 /// Datagrams sent, each before its steps.
 #[verifier::spinoff_prover]
 proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int,
@@ -730,6 +745,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         ({
             let a = weave(r, addrs, tx, o, b, xs, n);
             &&& tls(h, cfg, l, a) == tls(h, cfg, l, b)
+            &&& lost_priced(h, cfg, l, a, r, o, stop(r, tx, o, xs, n), 0, x)
             &&& o <= stop(r, tx, o, xs, n) <= r.steps.len()
             &&& sync(h, cfg, l, a, r.at(stop(r, tx, o, xs, n)), 0, x)
             &&& a.len() > 0 && a[0] == b[0]
@@ -790,6 +806,7 @@ proof fn lemma_weave_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         lemma_step_ready(h, r, addrs, tx, o, b, xs, n);
         lemma_quiet_steps(h, cfg, l, r, addrs, i, j, a + ys, x, flights(h, b) + flights(h, xs));
         lemma_weave_tls(h, cfg, l, r, addrs, i, j, a + ys, Seq::empty());
+        lemma_lost_extend(h, cfg, l, r, addrs, o, i, j, a, ys, x);
     }
 }
 
@@ -907,6 +924,7 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         sents(r.steps.take(j)).len() <= flights(h, a).len(),
     ensures
         sync(h, cfg, l, join(a, run_acts(r, addrs, i, j)), r.at(j), 0, x),
+        lost_priced(h, cfg, l, join(a, run_acts(r, addrs, i, j)), r, i, j, 0, x),
         join(a, run_acts(r, addrs, i, j)).len() > 0,
         frames_in(h, join(a, run_acts(r, addrs, i, j))) == frames_in(h, a),
         join(a, run_acts(r, addrs, i, j))[0] == a[0],
@@ -973,6 +991,8 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         mads_by(n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int, their_mad(tls(h, cfg, l, a).1)),
     ensures
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), t, x),
+        lost_priced(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, tx, s.q.h3s.conn.ld.steps.len() as int, a, xs), n.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int,
+            n.q.h3s.conn.ld.steps.len() as int, 0, x),
 {
     lemma_slot_parts(h, cfg, l, s, a, t, x);
     let (e, r) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld);
@@ -1004,6 +1024,8 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
         reveal(hushed);
     }
     lemma_quiet_steps(h, cfg, l, r, n.addrs, i, k, weave(r, n.addrs, tx, o, a, xs, xs.len() as int), x, flights(h, a) + flights(h, xs));
+    assert(w + Seq::<Act>::empty() =~= w);
+    lemma_lost_extend(h, cfg, l, r, n.addrs, o, i, k, w, Seq::empty(), x);
     lemma_slot_made(h, cfg, l, n, woven(r, n.addrs, tx, o, a, xs), t, x);
 }
 

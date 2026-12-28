@@ -343,6 +343,7 @@ proof fn lemma_priced_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         r.at(i).v.rtt.contains_key(z),
     ensures
         priced(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
+        lost_priced(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r, i, i + 1, z, x),
 {
     let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
     let ys = step_acts(s, act, t, addrs);
@@ -367,6 +368,7 @@ proof fn lemma_priced_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         lemma_timer_price(h, cfg, l, a, ys, k, pn, x);
     }
     lemma_priced_lost(h, cfg, l, a, ys, s, act, t, z, x);
+    lemma_lost_one(h, cfg, l, a + ys, r, i, z, x);
 }
 
 /// A step that no ACK frame makes and that starts no estimator: its acts bring the round trip where it does.
@@ -384,6 +386,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         r.steps[i].act is Lost ==> agrees(a, r, i),
     ensures
         sync(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r.at(i + 1), z, x),
+        lost_priced(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs), r, i, i + 1, z, x),
 {
     let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
     let ys = step_acts(s, act, t, addrs);
@@ -400,6 +403,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         lemma_priced_timer(h, cfg, l, a, r, i, addrs, z, x);
     } else {
         lemma_priced_keep(h, cfg, l, a, ys, s, act, t, z, x);
+        lemma_lost_one(h, cfg, l, a + ys, r, i, z, x);
     }
     lemma_waits_on(h, cfg, l, a, r, i, i + 1);
     lemma_nears_on(h, cfg, l, a, r, i, z, x);
@@ -528,10 +532,12 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         forall|m: int| i <= m < j && (#[trigger] r.steps[m]).act is Lost ==> agrees(a + run_acts(r, addrs, i, m), r, m),
     ensures
         sync(h, cfg, l, a + run_acts(r, addrs, i, j), r.at(j), z, x),
+        lost_priced(h, cfg, l, a + run_acts(r, addrs, i, j), r, i, j, z, x),
     decreases j - i,
 {
     if i == j {
         assert(a + run_acts(r, addrs, i, j) =~= a);
+        lemma_lost_none(h, cfg, l, a, r, i, j, z, x);
     } else {
         lemma_timely_part(h, cfg, l, a, Seq::empty(), r, i, j, i, j - 1);
         assert(a + Seq::<Act>::empty() =~= a);
@@ -547,7 +553,10 @@ pub proof fn lemma_calm_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
             crate::late::lemma_room_add(h, cfg, l, a, ys);
         }
         lemma_calm_step(h, cfg, l, b, r, j - 1, addrs, z, x);
-        assert(a + run_acts(r, addrs, i, j) =~= b + step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs));
+        let zs = step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, addrs);
+        assert(a + run_acts(r, addrs, i, j) =~= b + zs);
+        lemma_lost_more(h, cfg, l, b, zs, r, i, j - 1, z, x);
+        lemma_lost_join(h, cfg, l, b + zs, r, i, j - 1, j, z, x);
     }
 }
 

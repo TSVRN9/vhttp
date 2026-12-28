@@ -17,7 +17,7 @@ use quic::api::recovery::{dur_on, pc_duration, pc_durs, sp};
 use quic::api_spec::ld_fence::{lemma_queue_from, pushed, same_batch};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_run::ld_step;
-use quic::api_spec::ld_run::{LdAct, LdState};
+use quic::api_spec::ld_run::{LdAct, LdRun, LdState};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 
@@ -33,6 +33,133 @@ pub open spec fn priced(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Ld
             let (k, pn) = (space_kind(s.v.backlog[m].space), (#[trigger] s.v.backlog[m].records[y]).pn);
             is_lost(a, k, pn) && dur_on(s.v.backlog[m].durs, z) == lost_duration(h, cfg, l, a, k, pn, x)
         }
+}
+
+/// A step that declares packets lost prices those that show persistent congestion as the acts `a` do.
+pub open spec fn step_priced(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, act: LdAct, z: PathId, x: Addr) -> bool {
+    match act {
+        LdAct::Lost { k, n, mad, .. } => forall|y: int|
+            0 <= y < n && s.fl[sp(k)][y].ack_eliciting ==> {
+                let pn = (#[trigger] s.fl[sp(k)][y]).pn;
+                is_lost(a, k, pn) && pc_duration(s.v.rtt[z], mad) == lost_duration(h, cfg, l, a, k, pn, x)
+            },
+        _ => true,
+    }
+}
+
+/// ... and so do all of steps `i` to `j` of `r`.
+#[verifier::opaque]
+pub open spec fn lost_priced(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, z: PathId, x: Addr) -> bool {
+    forall|w: int| i <= w < j ==> step_priced(h, cfg, l, a, r.at(w), (#[trigger] r.steps[w]).act, z, x)
+}
+
+pub proof fn lemma_lost_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, z: PathId, x: Addr)
+    requires
+        forall|w: int| i <= w < j ==> !((#[trigger] r.steps[w]).act is Lost),
+    ensures
+        lost_priced(h, cfg, l, a, r, i, j, z, x),
+{
+    reveal(lost_priced);
+}
+
+pub proof fn lemma_lost_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, z: PathId, x: Addr)
+    requires
+        lost_priced(h, cfg, l, a, r, i, j, z, x),
+    ensures
+        lost_priced(h, cfg, l, a + ys, r, i, j, z, x),
+{
+    reveal(lost_priced);
+    assert forall|w: int| i <= w < j implies step_priced(h, cfg, l, a + ys, r.at(w), (#[trigger] r.steps[w]).act, z, x) by {
+        lemma_step_priced_more(h, cfg, l, a, ys, r.at(w), r.steps[w].act, z, x);
+    }
+}
+
+proof fn lemma_step_priced_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, s: LdState, act: LdAct, z: PathId, x: Addr)
+    requires
+        step_priced(h, cfg, l, a, s, act, z, x),
+    ensures
+        step_priced(h, cfg, l, a + ys, s, act, z, x),
+{
+    if let LdAct::Lost { k, n, mad, .. } = act {
+        assert forall|y: int| 0 <= y < n && s.fl[sp(k)][y].ack_eliciting implies ({
+            let pn = (#[trigger] s.fl[sp(k)][y]).pn;
+            is_lost(a + ys, k, pn) && pc_duration(s.v.rtt[z], mad) == lost_duration(h, cfg, l, a + ys, k, pn, x)
+        }) by {
+            lemma_duration_kept(h, cfg, l, a, ys, k, s.fl[sp(k)][y].pn, x);
+        }
+    }
+}
+
+pub proof fn lemma_lost_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, m: int, j: int, z: PathId, x: Addr)
+    requires
+        lost_priced(h, cfg, l, a, r, i, m, z, x),
+        lost_priced(h, cfg, l, a, r, m, j, z, x),
+    ensures
+        lost_priced(h, cfg, l, a, r, i, j, z, x),
+{
+    reveal(lost_priced);
+}
+
+pub proof fn lemma_lost_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, z: PathId, x: Addr)
+    requires
+        step_priced(h, cfg, l, a, r.at(i), r.steps[i].act, z, x),
+    ensures
+        lost_priced(h, cfg, l, a, r, i, i + 1, z, x),
+{
+    reveal(lost_priced);
+}
+
+/// A state priced by `a` stays so over steps that `a` prices.
+pub proof fn lemma_priced_walk(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, v: int, z: PathId, x: Addr)
+    requires
+        quic::api_spec::ld_run::ld_ok(r),
+        0 <= i <= v <= r.steps.len(),
+        forall|w: int| i <= w < v ==> (#[trigger] r.at(w)).v.rtt.contains_key(z),
+        priced(h, cfg, l, a, r.at(i), z, x),
+        lost_priced(h, cfg, l, a, r, i, v, z, x),
+    ensures
+        priced(h, cfg, l, a, r.at(v), z, x),
+    decreases v - i,
+{
+    if i < v {
+        let n = v - 1;
+        assert(lost_priced(h, cfg, l, a, r, i, n, z, x)) by {
+            reveal(lost_priced);
+        }
+        lemma_priced_walk(h, cfg, l, a, r, i, n, z, x);
+        let (s, act, t) = (r.at(n), r.steps[n].act, r.at(n + 1));
+        quic::api_spec::ld_thm::lemma_at(r, n);
+        assert(a + Seq::<Act>::empty() =~= a);
+        if act is Lost {
+            assert(step_priced(h, cfg, l, a, s, act, z, x)) by {
+                reveal(lost_priced);
+            }
+            assert(s.v.rtt.contains_key(z));
+            lemma_priced_lost(h, cfg, l, a, Seq::empty(), s, act, t, z, x);
+        } else {
+            lemma_priced_keep(h, cfg, l, a, Seq::empty(), s, act, t, z, x);
+        }
+    }
+}
+
+/// A packet of the front batch, lost among the acts `a`, waits with the duration `a` gives it, where later acts `c` priced the batch.
+pub proof fn lemma_batch_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<Act>, s: LdState, y: int, k: PacketKind, pn: u64, x: Addr)
+    requires
+        a.is_prefix_of(c),
+        priced(h, cfg, l, c, s, 0, x),
+        is_lost(a, k, pn),
+        s.v.backlog.len() > 0,
+        s.v.backlog[0].lost && s.v.backlog[0].records.len() >= 2,
+        0 <= y < s.v.backlog[0].records.len(),
+        s.v.backlog[0].records[y].ack_eliciting,
+        s.v.backlog[0].records[y].pn == pn,
+        space_kind(s.v.backlog[0].space) == k,
+    ensures
+        dur_on(s.v.backlog[0].durs, 0) == lost_duration(h, cfg, l, a, k, pn, x),
+{
+    assert(a + c.skip(a.len() as int) =~= c);
+    lemma_duration_kept(h, cfg, l, a, c.skip(a.len() as int), k, pn, x);
+    reveal(priced);
 }
 
 /// Where packet `pn` of `k` was first declared lost does not move as the acts go on.

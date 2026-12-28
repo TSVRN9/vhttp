@@ -453,7 +453,7 @@ proof fn lemma_strip_next(xs: Seq<Act>, n: int)
 
 /// What a life did before stays.
 #[verifier::spinoff_prover]
-proof fn lemma_weave_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_weave_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures

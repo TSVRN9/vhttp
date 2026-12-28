@@ -32,6 +32,7 @@ use quic::api::ld_timer::LdEnv;
 use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
+use crate::priced::*;
 use crate::recs::*;
 use crate::ruling::*;
 use crate::strip::*;
@@ -616,6 +617,9 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
         new.slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, w2, w2.who[c], x),
     ensures
+        !hears(old, u, new, c) ==> lost_priced(h, cfg, ls[w.who[c]], woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+            fs[w.who[c]], w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+            new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
     let j = w.who[c];
@@ -795,6 +799,8 @@ proof fn lemma_quiets_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer
         home_slot(h, cfg, l, old.slots[c], a, old.last_now, x),
         xs == seq![Act::Tick { at: old.hist.len() as int }],
     ensures
+        lost_priced(h, cfg, l, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a, xs),
+            new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
         ({
             let (s, n) = (old.slots[c], new.slots[c]);
             home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, s.q.h3s.conn.ld.steps.len() as int, a, xs), new.last_now, x)
@@ -803,6 +809,10 @@ proof fn lemma_quiets_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer
     lemma_quiet_now(old, u, new);
     assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
     lemma_tick_slot(h, cfg, l, old.slots[c], a, old.hist.len() as int, old.last_now, x);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let o = s.q.h3s.conn.ld.steps.len() as int;
+    assert(n == s);
+    lemma_lost_none(h, cfg, l, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, o, a, xs), n.q.h3s.conn.ld, o, n.q.h3s.conn.ld.steps.len() as int, 0, x);
 }
 
 proof fn lemma_quiets_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -944,6 +954,8 @@ proof fn lemma_quiets_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecS
         stayed(h, w2, w2.who[c], x),
         ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
     ensures
+        lost_priced(h, cfg, ls[w.who[c]], woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[w.who[c]], w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+            new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
         ({
             let j = w.who[c];
             let (s, n) = (old.slots[c], new.slots[c]);
@@ -982,6 +994,8 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         stayed(h, w2, w2.who[c], x),
         ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
     ensures
+        lost_priced(h, cfg, ls[w.who[c]], woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[w.who[c]], w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+            new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
     let j = w.who[c];
@@ -1425,6 +1439,46 @@ proof fn lemma_home_next(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
 // =====================================================================================================================
 // The run
 // =====================================================================================================================
+
+/// What a unit's timer declared lost, of a slot that hears nothing, is priced as the acts it leaves price it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_lost(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        led_of(run, units, i).0.who.contains_key(c) && led_of(run, units, i + 1).0.who.contains_key(c),
+        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, i + 1).0, led_of(run, units, i + 1).0.who[c], x),
+        !hears(run[i], units[i], run[i + 1], c),
+    ensures
+        ({
+            let (old, u, new) = (run[i], units[i], run[i + 1]);
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
+            let o = e.steps.len() as int;
+            lost_priced(h, cfg, ls[w.who[c]], woven(r, new.slots[c].addrs, u is Transmit, o, whole_of(run, units, i)[w.who[c]], w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+                r, o, r.steps.len() as int, 0, x)
+        }),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    assert(grows(w.ls, w2.ls)) by {
+        lemma_led_step(h, cfg, run, units, i);
+    }
+    assert forall|j: int| 0 <= j < w.ls.len() implies (#[trigger] w.ls[j]).tp == ls[j].tp by {
+        assert(life_grows(w.ls[j], w2.ls[j]));
+    }
+    lemma_home_upto(h, cfg, ls, run, units, i, x);
+    lemma_tally_upto(h, cfg, ls, run, units, i);
+    lemma_unit_at(h, cfg, run, units, i);
+    lemma_seen_at(h, cfg, run, units, i);
+    assert(acts_as(w2, acts_next(old, u, new, w))) by {
+        reveal(led_next);
+    }
+    lemma_next_on(h, cfg, ls, old, u, new, w, w2, whole_of(run, units, i), c, x);
+}
 
 /// What the run says of view `k`.
 pub proof fn lemma_seen_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)

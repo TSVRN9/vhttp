@@ -15,6 +15,7 @@ use crate::decided::*;
 use crate::judged_run::*;
 use crate::master::*;
 use crate::priced::*;
+use crate::home_rtt::lemma_unit_lost;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -662,7 +663,7 @@ proof fn lemma_none_acked(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: 
 
 /// Step `v` declares persistent congestion: the acts `a` show it, which stand where that step does.
 #[verifier::spinoff_prover]
-pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
+pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, v: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, c: Seq<Act>)
     requires
         beside(h, a, r, fs, m, x),
         0 <= v < r.steps.len(),
@@ -672,12 +673,12 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         floored(r, v),
         ordered(r.at(v)),
         level(h, cfg, l, a, x, r.at(v + 1).v.rtt[0], their_mad(tls(h, cfg, l, a).1)),
-        priced(h, cfg, l, a, r.at(v), 0, x),
+        a.is_prefix_of(c),
+        priced(h, cfg, l, c, r.at(v), 0, x),
         batch_new(a, r.at(v).v.backlog[0]),
     ensures
         lasts_anew(h, cfg, l, a, x),
 {
-    hide(declares);
     let t = r.at(v + 1).v;
     assert(ld_ok(r) && homebody(h, a, x) && apart_all(pkts(h, a))) by {
         reveal(beside);
@@ -704,16 +705,24 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     reveal(level);
     let b = r.at(v).v.backlog[0];
     assert(q.pn == b.records[z].pn && b.lost && b.records.len() >= 2);
-    assert(q.time - p.time > lost_duration(h, cfg, l, a, k, q.pn, x)) by {
-        reveal(priced);
-        assert(space_kind(b.space) == k);
-    }
+    lemma_batch_price(h, cfg, l, a, c, r.at(v), z, k, q.pn, x);
+    assert(q.time - p.time > lost_duration(h, cfg, l, a, k, q.pn, x));
     assert(persistent_loss(h, cfg, l, a, x, i, j));
     assert(space_kind(b.space) == k);
     assert(counted_new(a, k, b.records[y].pn) && counted_new(a, k, b.records[z].pn)) by {
         reveal(batch_new);
     }
-    assert(persist_new(h, a, x, i, j));
+    lemma_counted_shows(h, a, x, i, j);
+}
+
+/// Two packets counted anew show persistent congestion not yet counted.
+proof fn lemma_counted_shows(h: Seq<Ev>, a: Seq<Act>, x: Addr, i: int, j: int)
+    requires
+        counted_new(a, pkts(h, a)[i].k, pkts(h, a)[i].pn),
+        counted_new(a, pkts(h, a)[j].k, pkts(h, a)[j].pn),
+    ensures
+        persist_new(h, a, x, i, j),
+{
 }
 
 // =====================================================================================================================
@@ -761,6 +770,53 @@ pub open spec fn ripe_in(r: LdRun, i: int, j: int, e: SpecPathRtt, mad: u64) -> 
         &&& floored(r, v)
         &&& ordered(r.at(v))
         &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e })
+    }
+}
+
+/// Where the steps from `i` to `j` have the controller take a packet, the lost batches are priced as the acts `c` price them.
+#[verifier::opaque]
+pub open spec fn priced_pumps(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, i: int, j: int, x: Addr) -> bool {
+    forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Pump ==> priced(h, cfg, l, c, r.at(v), 0, x)
+}
+
+proof fn lemma_pumps_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, r: LdRun, i: int, j: int, u: int, v: int, x: Addr)
+    requires
+        priced_pumps(h, cfg, l, c, r, i, j, x),
+        i <= u,
+        v <= j,
+    ensures
+        priced_pumps(h, cfg, l, c, r, u, v, x),
+{
+    reveal(priced_pumps);
+}
+
+/// A state priced by `a`, then steps that `c` prices up to `p`, and no packet for the controller after.
+proof fn lemma_pumps(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: Seq<Act>, r: LdRun, o: int, p: int, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        0 <= o <= p <= r.steps.len(),
+        a.is_prefix_of(c),
+        priced(h, cfg, l, a, r.at(o), 0, x),
+        lost_priced(h, cfg, l, c, r, o, p, 0, x),
+        unpumped_from(r, p),
+    ensures
+        priced_pumps(h, cfg, l, c, r, o, r.steps.len() as int, x),
+{
+    assert(a + c.skip(a.len() as int) =~= c);
+    lemma_priced_more(h, cfg, l, a, c.skip(a.len() as int), r.at(o), 0, x);
+    reveal(priced_pumps);
+    assert forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Pump implies priced(h, cfg, l, c, r.at(v), 0, x) by {
+        assert(v < p) by {
+            reveal(unpumped_from);
+        }
+        assert forall|w: int| o <= w < v implies (#[trigger] r.at(w)).v.rtt.contains_key(0) by {
+            lemma_homed(r, 0, w);
+        }
+        assert(lost_priced(h, cfg, l, c, r, o, v, 0, x)) by {
+            reveal(lost_priced);
+        }
+        lemma_priced_walk(h, cfg, l, c, r, o, v, 0, x);
     }
 }
 
@@ -906,7 +962,7 @@ proof fn lemma_declared_new(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>,
 /// Step `i` declares persistent congestion.
 #[verifier::spinoff_prover]
 proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
-    e: SpecPathRtt, mad: u64)
+    e: SpecPathRtt, mad: u64, g: Seq<Act>)
     requires
         beside(h, a, r, fs, m, x),
         0 <= i < r.steps.len(),
@@ -916,16 +972,15 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         agrees(a, r, i),
         taken_new(a, r.at(i).v),
         slot_addr(m, 0) == x,
+        r.steps[i].act is Pump,
         declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0),
         level(h, cfg, l, a, x, e, mad),
         ripe_in(r, i, i + 1, e, mad),
+        (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).is_prefix_of(g),
+        priced_pumps(h, cfg, l, g, r, i, i + 1, x),
     ensures
         all_lasting(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)),
 {
-    hide(lasts_anew);
-    hide(declares);
-    hide(step_acts);
-    hide(slot_addr);
     let (act, t) = (r.steps[i].act, r.at(i + 1));
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);
@@ -942,7 +997,19 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         reveal(ripe_in);
         reveal(level);
     }
-    lemma_shown(h, cfg, l, b, r, i, fs, m, x);
+    assert(priced(h, cfg, l, g, r.at(i), 0, x)) by {
+        reveal(priced_pumps);
+    }
+    assert(b.is_prefix_of(g)) by {
+        assert(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m) =~= b.push(d)) by {
+            assert(a + seq![c, d] =~= b.push(d));
+        }
+        assert(g.take(b.len() as int) =~= b.push(d).take(b.len() as int));
+    }
+    assert(level(h, cfg, l, b, x, r.at(i + 1).v.rtt[0], their_mad(tls(h, cfg, l, b).1))) by {
+        reveal(level);
+    }
+    lemma_shown(h, cfg, l, b, r, i, fs, m, x, g);
     lemma_lasting_more(h, cfg, l, a, cs);
     lemma_lasting_push(h, cfg, l, b, x);
     assert(a + seq![c, d] =~= b.push(d));
@@ -950,7 +1017,7 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 
 /// Step `i`.
 proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, e: SpecPathRtt,
-    mad: u64)
+    mad: u64, g: Seq<Act>)
     requires
         beside(h, a, r, fs, m, x),
         0 <= i < r.steps.len(),
@@ -960,7 +1027,8 @@ proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         agrees(a, r, i),
         taken_new(a, r.at(i).v),
         slot_addr(m, 0) == x,
-        r.steps[i].act is Pump ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad),
+        r.steps[i].act is Pump ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, i + 1, e, mad) && priced_pumps(h, cfg, l, g, r, i, i + 1, x)
+            && (a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)).is_prefix_of(g),
     ensures
         taken_new(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r.at(i + 1).v),
         all_lasting(h, cfg, l, a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m)),
@@ -975,7 +1043,7 @@ proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
     lemma_linked_step(a, r, i, m);
     lemma_taken_step(a, r, i, m);
     if r.steps[i].act is Pump && declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0) {
-        lemma_lasting_declared(h, cfg, l, a, r, i, fs, m, x, e, mad);
+        lemma_lasting_declared(h, cfg, l, a, r, i, fs, m, x, e, mad, g);
     } else {
         lemma_undeclared(r, i, m);
         lemma_lasting_more(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m));
@@ -995,7 +1063,7 @@ proof fn lemma_rec_even(ys: Seq<Act>)
 
 /// The steps from `i` to `j`; from `p` on none is the controller's.
 proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
-    e: SpecPathRtt, mad: u64)
+    e: SpecPathRtt, mad: u64, g: Seq<Act>)
     requires
         beside(h, a, r, fs, m, x),
         0 <= i <= j <= r.steps.len(),
@@ -1007,7 +1075,7 @@ proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         taken_new(a, r.at(i).v),
         slot_addr(m, 0) == x,
         unpumped_from(r, p),
-        p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad),
+        p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad) && priced_pumps(h, cfg, l, g, r, i, j, x) && (a + run_acts(r, m, i, j)).is_prefix_of(g),
     ensures
         taken_new(a + run_acts(r, m, i, j), r.at(j).v),
         all_lasting(h, cfg, l, a + run_acts(r, m, i, j)),
@@ -1023,7 +1091,15 @@ proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         assert(p > i ==> ripe_in(r, i, n, e, mad) && ripe_in(r, n, n + 1, e, mad)) by {
             reveal(ripe_in);
         }
-        lemma_lasting_range(h, cfg, l, a, r, i, n, p, fs, m, x, e, mad);
+        let ws = step_acts(r.at(n), r.steps[n].act, r.steps[n].to, m);
+        assert(a + run_acts(r, m, i, j) =~= (a + run_acts(r, m, i, n)) + ws);
+        if p > i {
+            lemma_pumps_part(h, cfg, l, g, r, i, j, i, n, x);
+            lemma_pumps_part(h, cfg, l, g, r, i, j, n, n + 1, x);
+            assert(g.take((a + run_acts(r, m, i, n)).len() as int) =~= (a + run_acts(r, m, i, j)).take((a + run_acts(r, m, i, n)).len() as int));
+            assert((a + run_acts(r, m, i, n)).is_prefix_of(g));
+        }
+        lemma_lasting_range(h, cfg, l, a, r, i, n, p, fs, m, x, e, mad, g);
         let zs = run_acts(r, m, i, n);
         let b = a + zs;
         lemma_steps_rec(r, m, i, n);
@@ -1041,7 +1117,8 @@ proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
             }
             lemma_judged_range(h, a, r, m, i, n, fs, m);
         }
-        lemma_lasting_step(h, cfg, l, b, r, n, fs, m, x, e, mad);
+        assert(p > i && r.steps[n].act is Pump ==> (b + ws).is_prefix_of(g));
+        lemma_lasting_step(h, cfg, l, b, r, n, fs, m, x, e, mad, g);
         assert(a + run_acts(r, m, i, j) =~= b + step_acts(r.at(n), r.steps[n].act, r.steps[n].to, m));
         lemma_steps_rec(r, m, i, j);
         lemma_rec_even(run_acts(r, m, i, j));
@@ -1053,7 +1130,7 @@ proof fn lemma_lasting_range(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 
 /// ... joined to the acts `a`.
 proof fn lemma_lasting_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, j: int, p: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr,
-    e: SpecPathRtt, mad: u64)
+    e: SpecPathRtt, mad: u64, g: Seq<Act>)
     requires
         ld_ok(r),
         stayed_by(h, join(a, run_acts(r, m, i, j)), r, m, x),
@@ -1067,7 +1144,8 @@ proof fn lemma_lasting_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         agrees(a, r, i),
         taken_new(a, r.at(i).v),
         unpumped_from(r, p),
-        p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad),
+        p > i ==> level(h, cfg, l, a, x, e, mad) && ripe_in(r, i, j, e, mad) && priced_pumps(h, cfg, l, g, r, i, j, x),
+        join(a, run_acts(r, m, i, j)).is_prefix_of(g),
     ensures
         taken_new(join(a, run_acts(r, m, i, j)), r.at(j).v),
         all_lasting(h, cfg, l, join(a, run_acts(r, m, i, j))),
@@ -1087,7 +1165,7 @@ proof fn lemma_lasting_join(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         assert(beside(h, a, r, fs, m, x)) by {
             reveal(beside);
         }
-        lemma_lasting_range(h, cfg, l, a, r, i, j, p, fs, m, x, e, mad);
+        lemma_lasting_range(h, cfg, l, a, r, i, j, p, fs, m, x, e, mad, g);
     }
 }
 
@@ -1103,12 +1181,13 @@ pub open spec fn all_said(xs: Seq<Act>) -> bool {
 /// What the woven acts of a unit go by: with them the acts `b` stand at step `o`, and the controller takes a packet only before the unit's first
 /// act or in a unit that opens none.
 #[verifier::opaque]
-pub open spec fn lasting_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, p: int, e: SpecPathRtt, mad: u64) -> bool {
+pub open spec fn lasting_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, x: Addr, p: int, e: SpecPathRtt, mad: u64,
+    g: Seq<Act>) -> bool {
     &&& linked(b, r, o)
     &&& all_lasting(h, cfg, l, b)
     &&& taken_new(b, r.at(o).v)
     &&& unpumped_from(r, p)
-    &&& p > o ==> level(h, cfg, l, b, x, e, mad) && ripe_in(r, o, r.steps.len() as int, e, mad)
+    &&& p > o ==> level(h, cfg, l, b, x, e, mad) && ripe_in(r, o, r.steps.len() as int, e, mad) && priced_pumps(h, cfg, l, g, r, o, r.steps.len() as int, x)
     &&& all_said(xs) || p <= stop(r, tx, o, xs, 0)
 }
 
@@ -1150,10 +1229,11 @@ proof fn lemma_ripe_part(r: LdRun, i: int, j: int, u: int, v: int, e: SpecPathRt
 
 #[verifier::spinoff_prover]
 proof fn lemma_lasting_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int, x: Addr, p: int,
-    e: SpecPathRtt, mad: u64)
+    e: SpecPathRtt, mad: u64, g: Seq<Act>)
     requires
         starts_at(h, r, tx, o, b, xs, m),
-        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
+        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad, g),
+        weave(r, m, tx, o, b, xs, n).is_prefix_of(g),
         0 <= n <= xs.len(),
         stayed_by(h, weave(r, m, tx, o, b, xs, n), r, m, x),
     ensures
@@ -1178,8 +1258,9 @@ proof fn lemma_lasting_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx:
         }
         if p > o {
             lemma_ripe_part(r, o, k, o, j, e, mad);
+            lemma_pumps_part(h, cfg, l, g, r, o, k, o, j, x);
         }
-        lemma_lasting_join(h, cfg, l, b, r, o, j, p, fs, m, x, e, mad);
+        lemma_lasting_join(h, cfg, l, b, r, o, j, p, fs, m, x, e, mad, g);
     } else {
         let (a, y) = (weave(r, m, tx, o, b, xs, n - 1), xs[n - 1]);
         let i = stop(r, tx, o, xs, n - 1);
@@ -1196,7 +1277,12 @@ proof fn lemma_lasting_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx:
         lemma_stayed_first(h, d, zs, c, r, m, x);
         assert(a + d.skip(a.len() as int) =~= d);
         lemma_stayed_first(h, a, d.skip(a.len() as int), d, r, m, x);
-        lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n - 1, x, p, e, mad);
+        assert(a.is_prefix_of(g) && d.is_prefix_of(g)) by {
+            assert(weave(r, m, tx, o, b, xs, n) == c);
+            assert(g.take(d.len() as int) =~= c.take(d.len() as int));
+            assert(g.take(a.len() as int) =~= d.take(a.len() as int));
+        }
+        lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n - 1, x, p, e, mad, g);
         lemma_lasting_put(h, cfg, l, a, y, r, i, x, e, mad);
         lemma_judged_put(h, a, y);
         assert(ld_ok(r)) by {
@@ -1204,17 +1290,18 @@ proof fn lemma_lasting_weave(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx:
         }
         if p > o {
             lemma_ripe_part(r, o, k, i, j, e, mad);
+            lemma_pumps_part(h, cfg, l, g, r, o, k, i, j, x);
         }
         if all_said(xs) && p > o && p <= i {
             // the acts stay level where no step needs it
-            lemma_lasting_join(h, cfg, l, d, r, i, j, p, fs, m, x, e, mad);
+            lemma_lasting_join(h, cfg, l, d, r, i, j, p, fs, m, x, e, mad, g);
             lemma_steps_rec(r, m, i, j);
             lemma_rec_even(ys);
             if d.len() > 0 {
                 lemma_level_add(h, cfg, l, d, ys, x, e, mad);
             }
         } else {
-            lemma_lasting_join(h, cfg, l, d, r, i, j, p, fs, m, x, e, mad);
+            lemma_lasting_join(h, cfg, l, d, r, i, j, p, fs, m, x, e, mad, g);
         }
     }
 }
@@ -1224,7 +1311,7 @@ pub proof fn lemma_lasting_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     e: SpecPathRtt, mad: u64)
     requires
         starts_at(h, r, tx, o, b, xs, m),
-        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad),
+        lasting_from(h, cfg, l, r, tx, o, b, xs, x, p, e, mad, woven(r, m, tx, o, b, xs)),
         stayed_by(h, woven(r, m, tx, o, b, xs), r, m, x),
     ensures
         linked(woven(r, m, tx, o, b, xs), r, r.steps.len() as int),
@@ -1244,7 +1331,12 @@ pub proof fn lemma_lasting_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     let zs = if a.len() == 0 { Seq::<Act>::empty() } else { ys };
     assert(a + zs =~= join(a, ys));
     lemma_stayed_first(h, a, zs, join(a, ys), r, m, x);
-    lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n, x, p, e, mad);
+    let g = woven(r, m, tx, o, b, xs);
+    assert(g == join(a, ys));
+    assert(a.is_prefix_of(g)) by {
+        assert(g.take(a.len() as int) =~= a);
+    }
+    lemma_lasting_weave(h, cfg, l, r, tx, o, b, xs, m, n, x, p, e, mad, g);
     assert(ld_ok(r)) by {
         reveal(starts_at);
     }
@@ -1253,9 +1345,13 @@ pub proof fn lemma_lasting_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun,
     }
     if p > i {
         lemma_ripe_part(r, o, k, i, k, e, mad);
+        assert(priced_pumps(h, cfg, l, g, r, o, k, x)) by {
+            reveal(lasting_from);
+        }
+        lemma_pumps_part(h, cfg, l, g, r, o, k, i, k, x);
     }
     assert(fs.take(fs.len() as int) =~= fs);
-    lemma_lasting_join(h, cfg, l, a, r, i, k, p, fs, m, x, e, mad);
+    lemma_lasting_join(h, cfg, l, a, r, i, k, p, fs, m, x, e, mad, g);
 }
 
 // =====================================================================================================================
@@ -1495,6 +1591,7 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
     ensures
         went_on(s, n, p),
         p <= nth_mark(n.q.h3s.conn.ld.steps, false, s.q.h3s.conn.ld.steps.len() as int, 0),
+        forall|v: int| s.q.h3s.conn.ld.steps.len() <= v < p ==> !((#[trigger] n.q.h3s.conn.ld.steps[v]).act is Lost),
 {
     let (e, r, b) = (s.q.h3s.conn.ld, n.q.h3s.conn.ld, n.q.log);
     let i = s.q.log.len();
@@ -1505,6 +1602,12 @@ proof fn lemma_heard_went(s: SpecSlot, n: SpecSlot, t: u64) -> (p: int)
     lemma_heard_floors(n.q, m, i, now);
     lemma_grew_trans(e, m, r);
     lemma_calm_ripe(e, m, r, mad);
+    assert forall|v: int| e.steps.len() <= v < m.steps.len() implies !((#[trigger] r.steps[v]).act is Lost) by {
+        reveal(lossless);
+        reveal(LdRun::grew);
+        assert(r.steps.subrange(0, m.steps.len() as int)[v] == r.steps[v]);
+        assert(r.steps[v] == m.steps[v]);
+    }
     m.steps.len() as int
 }
 
@@ -1734,11 +1837,15 @@ proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         lasting_slot(h, cfg, l, a, old.slots[c].q),
         log_good(old.slots[c].q),
         log_good(new.slots[c].q),
+        !hears(old, u, new, c) ==> lost_priced(h, cfg, l, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int,
+            new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
     ensures
         ({
             let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
             let xs = w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int);
-            &&& lasting_from(h, cfg, l, r, u is Transmit, e.steps.len() as int, a, xs, x, p, e.now_state().v.rtt[0], ack_tp_in(old.slots[c].q.log).mad)
+            &&& lasting_from(h, cfg, l, r, u is Transmit, e.steps.len() as int, a, xs, x, p, e.now_state().v.rtt[0], ack_tp_in(old.slots[c].q.log).mad,
+                woven(r, new.slots[c].addrs, u is Transmit, e.steps.len() as int, a, xs))
             &&& floors(r)
             &&& named_got(r.now_state(), new.slots[c].q.log)
         }),
@@ -1785,6 +1892,33 @@ proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     };
     lemma_linked_on(a, e, r);
     lemma_taken_on(a, e, r);
+    let g = woven(r, n.addrs, u is Transmit, o, a, xs);
+    if p > o {
+        assert(priced(h, cfg, l, a, r.at(o), 0, x)) by {
+            reveal(LdRun::grew);
+            assert(r.steps.subrange(0, o) == e.steps);
+            assert(r.at(o) == e.now_state()) by {
+                assert(r.steps.take(o) =~= e.steps);
+            }
+            reveal(home_slot);
+            reveal(sync);
+        }
+        let i = stop(r, u is Transmit, o, xs, xs.len() as int);
+        let b = weave(r, n.addrs, u is Transmit, o, a, xs, xs.len() as int);
+        crate::woven::lemma_weave_strip(r, n.addrs, u is Transmit, o, a, xs, xs.len() as int);
+        assert(g == join(b, run_acts(r, n.addrs, i, r.steps.len() as int)));
+        assert(a.is_prefix_of(g)) by {
+            assert(g.take(a.len() as int) =~= b.take(a.len() as int));
+        }
+        assert(lost_priced(h, cfg, l, g, r, o, p, 0, x)) by {
+            if hears(old, u, new, c) {
+                lemma_lost_none(h, cfg, l, g, r, o, p, 0, x);
+            } else {
+                reveal(lost_priced);
+            }
+        }
+        lemma_pumps(h, cfg, l, a, g, r, o, p, x);
+    }
     reveal(lasting_from);
     p
 }
@@ -1856,6 +1990,9 @@ proof fn lemma_unit_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     assert(homed(r, 0)) by {
         reveal(stayed_by);
     }
+    if !hears(old, u, new, c) {
+        lemma_unit_lost(h, cfg, ls, run, units, i, c, x);
+    }
     let p = lemma_lasting_on(h, cfg, old, u, new, w, w2, ls[j], a, old.last_now, c, x);
     lemma_lasting_woven(h, cfg, ls[j], r, u is Transmit, o, a, xs, n.addrs, x, p, e.now_state().v.rtt[0], ack_tp_in(s.q.log).mad);
     reveal(lasting_slot);
@@ -1898,7 +2035,7 @@ proof fn lemma_born_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     let xs = w2.ls[j].acts.skip(0);
     assert(whole_of(run, units, i + 1)[j] == woven(r, n.addrs, u is Transmit, 0, b, xs));
-    lemma_born_from(h, cfg, ls[j], r, u is Transmit, xs, x);
+    lemma_born_from(h, cfg, ls[j], r, u is Transmit, xs, x, woven(r, n.addrs, u is Transmit, 0, b, xs));
     lemma_lasting_woven(h, cfg, ls[j], r, u is Transmit, 0, b, xs, n.addrs, x, 0, r.at(0).v.rtt[0], 0);
     reveal(lasting_slot);
 }
@@ -1995,12 +2132,12 @@ proof fn lemma_born_floors(q: SpecQuicServer, o: LdRun, now: u64)
     reveal(unpumped_from);
 }
 
-proof fn lemma_born_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, xs: Seq<Act>, x: Addr)
+proof fn lemma_born_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: bool, xs: Seq<Act>, x: Addr, g: Seq<Act>)
     requires
         ld_ok(r),
         unpumped_from(r, 0),
     ensures
-        lasting_from(h, cfg, l, r, tx, 0, Seq::empty(), xs, x, 0, r.at(0).v.rtt[0], 0),
+        lasting_from(h, cfg, l, r, tx, 0, Seq::empty(), xs, x, 0, r.at(0).v.rtt[0], 0, g),
 {
     assert(n_sent(r, 0) == 0) by {
         assert(r.steps.take(0) =~= Seq::<LdStep>::empty());
