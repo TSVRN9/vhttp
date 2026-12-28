@@ -1,6 +1,6 @@
 # Making the merge verification faster (cl-gatespeed)
 
-Status: work in progress. Numbers here are measured; what is only estimated says so.
+Status: the two changes below are handed over. Numbers here are measured; what is only estimated says so.
 
 The merge gate runs `scripts/verify.sh` (every crate once under seed 0, h3 under five seeds, ct-check, tests, interop) and then
 `scripts/rlimit-seeds.sh CRATE 5` per crate. On the owner's laptop (30 GB): 37 min and, for shell alone, 38 min.
@@ -85,6 +85,12 @@ quic and shell the same way, the generator `tools/sc_conn_view.py` with them (it
 | shell | 2023 / 1380 s | 3954 s | 6,897,758 `UnitsG::finish` |
 
 This conflicts with open branches only where they edit the attribute's own line or a neighbour of it.
+
+After merging `phase-srv-int` (6483048ca), seed 0, one crate at a time: quic 681 s (max `Connection::rewrite_stale` 7,524,521),
+quictls 465 s (6,729,264), shell 1645 s (`critic::rests::lemma_waited_unechoed_rejects` 7,327,695). The merged code is larger than the
+baseline's, so these are not comparable with the table above.
+
+Not measured: shell's five seeds before the change on this machine; the laptop's times; `VERIFY_SEEDS=5` end to end.
 
 ## What is left, and how far this goes
 
