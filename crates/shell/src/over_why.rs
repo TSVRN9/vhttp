@@ -126,11 +126,42 @@ proof fn lemma_view_worn(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int,
     }
 }
 
+/// A close of INTERNAL_ERROR that the connection's record gives no reason for stands over a full table.
+pub open spec fn table_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
+    q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && c == INTERNAL_ERROR && !reason_by((false, false), q, c)
+        ==> full_table(h, cfg, l, a)
+}
+
+/// Of a connection of the run, as `tabled` has it.
+#[verifier::spinoff_prover]
+proof fn lemma_table_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        ({
+            let w = led_of(run, units, k).0;
+            table_why(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, run[k].slots[c].q)
+        }),
+{
+    assert(server_ok_run(h, cfg, run, units) && run_ok(h, cfg, run, units) && lives_told(h, cfg, ls) && lives_are(run, units, ls)) by {
+        reveal(run_told);
+    }
+    crate::tabled::lemma_tabled_upto(h, cfg, run, units, ls, k);
+    reveal(crate::tabled::slots_tabled);
+    reveal(quictls::why_known::why_so);
+    reveal(crate::tabled_chain::both_full);
+}
+
 /// A closing connection's close has a reason in the acts, sent or not.
 proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         slot_said(h, cfg, ls, o, j, h1, l, q),
         q.h3s.conn.v_phase_spec() is Closing,
+        table_why(h, cfg, ls[j], l.acts, q),
     ensures
         exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, ls[j], l.acts, k, app, c),
 {
@@ -147,6 +178,10 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
             reveal(slot_said);
         }
         lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+    } else if c == INTERNAL_ERROR {
+        // no reason in the record: the glue's, over a full table
+        assert(close_known(h, cfg, z, a, k, false, c));
+        return;
     }
     lemma_known_so(h, cfg, z, a, k, app, c, why);
     lemma_so_known(h, cfg, z, a, k, app, c, why);
@@ -405,6 +440,7 @@ pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 {
     let w = led_of(run, units, k).0;
     lemma_slot_said(h, cfg, run, units, ls, k, c);
+    lemma_table_why(h, cfg, run, units, ls, k, c);
     lemma_view_closing(h, cfg, ls, w.owner, w.who[c], run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
 }
 
