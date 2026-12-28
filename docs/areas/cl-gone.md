@@ -90,3 +90,12 @@ Left of 2 is a server bug (read in the code, no run shows it yet). `quictls::qsg
 25 ms although TLS told the client's `max_ack_delay`. The mend needs a way to hand the parameters to the connection that does not itself close it
 (`on_peer_params` would close with TRANSPORT_PARAMETER_ERROR for refused ones, and `batch_stop` gives PROTOCOL_VIOLATION precedence), before
 `key_changes` shuts. Then 3 and 4.
+
+3, in part: `born_gone::lemma_born_kept_view` (and `lemma_born_period`, `lemma_born_kept_first`): a slot born closing or draining is kept, at every
+view since, until three of its PTO from the datagram that made it. With `born_rtt::lemma_born_pto` that is the born form of `lemma_end_late`.
+
+Left before `gone_excused` can be narrowed for these (none proved):
+- a slot born `Closed` (only by a retirement in its Initial packets, which no rule allows): `born_gone` asks Closing or Draining;
+- that a connection born closed has not taken the client's parameters, or took ones of 25 ms or more (`lemma_born_pto`'s hypothesis);
+- the lives: that the acts of such a connection say it was born closed (for `a[0] is Refused`: `idled::lemma_born_unmoved` and `unbroken`), and the
+  transport to the drop (`gone_lift::lemma_why_told` takes it; `lemma_kept_else` asks a slot before the ending unit).
