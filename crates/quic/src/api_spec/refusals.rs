@@ -1050,6 +1050,57 @@ pub proof fn lemma_dropped_of_open(old: SpecConn, new: SpecConn, path: PathId, l
     reveal(dropped_for);
 }
 
+/// And the other way, the connection still open.
+pub proof fn lemma_open_of_dropped(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
+    requires
+        dropped_for(old, new, path, len, now, ps, took, i),
+        new.v_phase_spec() is Open,
+    ensures
+        dropped_open(old, path, len, now, ps, took, i),
+{
+    reveal(dropped_open);
+    reveal(dropped_for);
+}
+
+/// A reason stays one when a packet not processed is listed behind.
+pub proof fn lemma_dropped_more(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain, i: int)
+    requires
+        ps.len() == took.len(),
+        0 <= i < ps.len(),
+        dropped_for(old, new, path, len, now, ps, took, i),
+    ensures
+        dropped_for(old, new, path, len, now, ps.push(h), took.push(false), i),
+{
+    let (qs, tk) = (ps.push(h), took.push(false));
+    reveal(dropped_for);
+    if ended_before(new, took, i) {
+        let j = choose|j: int| 0 <= j < i && #[trigger] took[j] && forall|m: int| j < m < took.len() ==> !#[trigger] took[m];
+        assert(tk[j]);
+        assert forall|m: int| j < m < tk.len() implies !#[trigger] tk[m] by {
+            if m < took.len() {
+                assert(!took[m]);
+            }
+        }
+        assert(ended_before(new, tk, i));
+    } else {
+        lemma_dropped_of_open_part(old, new, path, len, now, ps, took, i);
+        assert(tk.take(i) =~= took.take(i));
+        lemma_dropped_open_keeps(old, path, len, now, ps, took, qs, tk, i);
+        lemma_dropped_of_open(old, new, path, len, now, qs, tk, i);
+    }
+}
+
+proof fn lemma_dropped_of_open_part(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
+    requires
+        dropped_for(old, new, path, len, now, ps, took, i),
+        !ended_before(new, took, i),
+    ensures
+        dropped_open(old, path, len, now, ps, took, i),
+{
+    reveal(dropped_open);
+    reveal(dropped_for);
+}
+
 /// What the first `n` packets and marks are, two lists that agree on them read the same.
 proof fn lemma_prefix_same(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, qs: Seq<SpecPlain>, tk: Seq<bool>)
     requires
@@ -1166,6 +1217,22 @@ pub proof fn lemma_so_far_logs(old: SpecConn, path: PathId, now: u64, ps: Seq<Sp
         m.out_log == old.out_log,
 {
     reveal(so_far);
+}
+
+/// A packet not processed listed behind changes nothing.
+pub proof fn lemma_so_far_skip(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn, h: SpecPlain)
+    requires
+        so_far(old, path, now, ps, took, m),
+    ensures
+        so_far(old, path, now, ps.push(h), took.push(false), m),
+{
+    let (qs, tk) = (ps.push(h), took.push(false));
+    reveal(so_far);
+    assert(tk.take(took.len() as int) =~= took);
+    assert(tk.drop_last() =~= took);
+    assert forall|j: int| took.len() <= j < tk.len() implies !#[trigger] tk[j] by {}
+    lemma_ran_skipped(old, path, now, ps, took, qs, tk, m);
+    lemma_prefix_same(path, now, old.out_log.len(), ps, took, qs, took);
 }
 
 /// The PATH_CHALLENGEs of the frames taken are those of the packets.
