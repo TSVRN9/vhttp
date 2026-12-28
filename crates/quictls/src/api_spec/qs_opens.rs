@@ -425,9 +425,9 @@ pub proof fn lemma_named_tried(q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, 
     lemma_key_tried(q, d, off, p.kind, g, key);
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
-//# An endpoint that receives packets that it cannot process
-//# sends a Stateless Reset packet
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint detects a potential Stateless Reset using the trailing 16
+//# bytes of the UDP datagram.
 /// A datagram with a short header whose packet no 1-RTT key of the log opens, its number read against the largest taken: the walk of an open
 /// connection opens nothing of it, finds no error, and keeps its last 16 bytes (RFC 9000 §10.3.1).
 #[verifier::spinoff_prover]

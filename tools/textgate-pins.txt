@@ -1582,6 +1582,7 @@ mod crates/shell/src/lib.rs pub token_lives ;
 mod crates/shell/src/lib.rs pub reset_out ;
 mod crates/shell/src/lib.rs pub packets_left ;
 mod crates/shell/src/lib.rs pub resets_left ;
+mod crates/shell/src/lib.rs pub own_reset ;
 mod crates/shell/src/lib.rs pub over_why ;
 mod crates/shell/src/lib.rs pub opened_from ;
 mod crates/shell/src/lib.rs pub excused ;
