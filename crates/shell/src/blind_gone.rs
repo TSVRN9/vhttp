@@ -267,25 +267,7 @@ proof fn lemma_rest_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     assert(shut_from(h, cfg, m, b, k));
 }
 
-/// The grounds of a close, of two lives that are one.
-pub proof fn lemma_rest_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
-    requires
-        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
-        alike(l, m, a, b),
-        crate::gone_told::gone_else_said(h, cfg, l, a, at),
-    ensures
-        crate::gone_told::gone_else_said(h, cfg, m, b, at),
-{
-    lemma_blind(h, a);
-    lemma_blind(h, b);
-    if end_told(h, a, at) {
-        lemma_rest_told(h, a, b, at);
-    } else {
-        lemma_rest_held(h, cfg, l, m, a, b);
-    }
-}
-
-/// The same of those a connection to one address has (`gone_home`).
+/// The grounds of a close a connection to one address has (`gone_home`), of two lives that are one.
 pub proof fn lemma_rest_home(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
         same_life(l, m) && life_timed(h, l) && life_timed(h, m),
