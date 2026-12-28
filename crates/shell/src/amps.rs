@@ -1376,7 +1376,7 @@ proof fn lemma_born_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 
 /// A slot that is there before and after a unit that took no packets and sent nothing.
 #[verifier::spinoff_prover]
-proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+pub proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         !(u is Transmit) && !(u is Pump),
