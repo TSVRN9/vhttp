@@ -192,6 +192,7 @@ proof fn lemma_shut_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq
         reveal(unread);
     }
     assert forall|off: nat| quic::api_spec::opened::packet_at(d, off) implies #[trigger] shut_at(q, d, off) by {
+        reveal(shut_at);
         assert forall|k: PacketKind, g: nat, key: quic::aead::SpecKeyPair| #[trigger] key_is(q.log, k, g, key) && !gone(q.tls.cfg, q.tls.tp, q.log, k)
             && (k is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log)) implies unprotected_at(d, off, k, key, largest_got(q.log, k)) matches Ok((None,
             _)) by {

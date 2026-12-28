@@ -427,9 +427,24 @@ pub proof fn lemma_named_tried(q: SpecQuicServer, d: Seq<u8>, off: nat, g: nat, 
 
 /// No key that the log installed, and that is in use, opens the packet at `off` of `d`: none of a discarded space, and of 1-RTT none before the
 /// handshake is complete (RFC 9001 §4.9, §5.7); of each, any generation.
+#[verifier::opaque]
 pub open spec fn shut_at(v: SpecQuicServer, d: Seq<u8>, off: nat) -> bool {
     forall|k: PacketKind, g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, k, g, key) && !gone(v.tls.cfg, v.tls.tp, v.log, k) && (k is OneRtt
         ==> done_at(v.tls.cfg, v.tls.tp, v.log)) ==> unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((None, _))
+}
+
+/// One key of them.
+#[verifier::spinoff_prover]
+proof fn lemma_shut_one(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, g: nat, key: SpecKeyPair)
+    requires
+        shut_at(v, d, off),
+        key_is(v.log, k, g, key),
+        !gone(v.tls.cfg, v.tls.tp, v.log, k),
+        k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log),
+    ensures
+        unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((None, _)),
+{
+    reveal(shut_at);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -514,8 +529,6 @@ proof fn lemma_shut_step(v: SpecQuicServer, d: Seq<u8>, off: nat, f: nat, now: u
             &&& off + u.0->Ok_0.1 < d.len() && u.0->Ok_0.1 > 0 ==> u.1 == v.kp && packet_at(d, off + u.0->Ok_0.1)
         }),
 {
-    hide(key_is);
-    hide(unprotected_at);
     hide(rfc_open_1rtt);
     hide(quic::protect::rfc_open);
     let c = v.h3s.conn;
@@ -612,7 +625,9 @@ proof fn lemma_long_shut(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind)
         }),
 {
     hide(key_is);
+    hide(unprotected_at);
     hide(quic::protect::rfc_open);
+    hide(quic::header::rfc_header);
     let key = v.keys[space_idx(k) as int]->Some_0;
     lemma_held_long(v, k);
     assert(rx_ready(v)) by {
@@ -620,7 +635,29 @@ proof fn lemma_long_shut(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind)
     }
     lemma_largest(v, k);
     let lg = largest_got(v.log, k);
-    assert(unprotected_at(d, off, k, key, lg) matches Ok((None, _)));
+    lemma_shut_one(v, d, off, k, 0, key);
+    lemma_long_none(d, off, k, key, lg);
+}
+
+/// A long packet that protection's removal under `key` drops does not open under its receive half.
+#[verifier::spinoff_prover]
+proof fn lemma_long_none(d: Seq<u8>, off: nat, k: PacketKind, key: SpecKeyPair, lg: Option<u64>)
+    requires
+        !(k is OneRtt),
+        quic::header::rfc_header(d.skip(off as int), LOCAL_CID_LEN as nat) matches Some(quic::header::SpecHeader::Long { ty, pn_offset, packet_end, .. })
+            && !(ty is ZeroRtt) && (ty is Initial <==> k is Initial) && packet_end >= pn_offset + 20,
+        off < d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        !quic::protect::pn_exhausted(lg),
+        unprotected_at(d, off, k, key, lg) matches Ok((None, _)),
+    ensures
+        ({
+            let h = quic::header::rfc_header(d.skip(off as int), LOCAL_CID_LEN as nat)->Some_0;
+            quic::protect::rfc_open(d.skip(off as int).take(h->Long_packet_end as int), k, h->Long_pn_offset, key.rx, lg) is None
+        }),
+{
+    hide(quic::protect::rfc_open);
+    let b = d.skip(off as int);
+    assert(quic::header::rfc_header(b, LOCAL_CID_LEN as nat)->Some_0->Long_packet_end <= b.len());
 }
 
 /// Once the 1-RTT keys are used, the key phase's choice of them opens nothing of the short packet at `off`.
@@ -660,7 +697,7 @@ proof fn lemma_short_shut(v: SpecQuicServer, d: Seq<u8>, off: nat, o: nat)
     }
     let sel = key_sel(x, kp_bit(b, o, x.cur.rx.hp), kp_pn(b, o, x.cur.rx.hp, lg));
     let key = lemma_sel_logged(v, sel);
-    assert(unprotected_at(d, off, PacketKind::OneRtt, key, lg) matches Ok((None, _)));
+    lemma_shut_one(v, d, off, PacketKind::OneRtt, gen_sel(x.gen, sel), key);
     lemma_short_none(d, off, o, key, lg);
 }
 
