@@ -101,13 +101,14 @@ pub open spec fn packets_opened(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: 
         h, cfg, ys[j], born(ls[j]), off, g, p, false) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, false)
 }
 
-/// A packet in error ends the connection (`errors_seen`), of the same lives and in the same corners.
+/// A packet in error ends the connection (`errors_seen`), of the same lives and in the same corners, and of them only where the datagram did not end the
+/// connection (`ending`): where it did, the clause is met.
 #[verifier::opaque]
 pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, true) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true)
+        h, cfg, ys[j], at, off, g, p, true) && !ending(h, cfg, ls[j], in_turn(h, ls[j], at)) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true)
     &&& forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
-        h, cfg, ys[j], born(ls[j]), off, g, p, true) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, true)
+        h, cfg, ys[j], born(ls[j]), off, g, p, true) && !ending(h, cfg, ls[j], in_turn(h, ls[j], born(ls[j]))) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, true)
 }
 
 /// The client's stateless reset ends the connection (`reset_seen`), unless some connection opened a packet of the datagram: in the corners alone
