@@ -1425,15 +1425,6 @@ impl Connection {
         self.room_after_for(k, n, self.done_due(k))
     }
 
-    /// What may go without HANDSHAKE_DONE may go with it.
-    pub(super) proof fn lemma_room_done(&self, k: PacketKind, n: nat, done: bool)
-        requires
-            self.room_after_for(k, n, false),
-        ensures
-            self.room_after_for(k, n, done),
-    {
-    }
-
     /// The room a packet was let in by is the room of what it carries: HANDSHAKE_DONE when one is due, else a probe.
     pub(super) proof fn lemma_room_built(&self, k: PacketKind, n: nat, done: bool)
         requires
