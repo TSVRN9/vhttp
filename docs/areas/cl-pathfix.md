@@ -1,6 +1,6 @@
 # cl-pathfix: paths after an audit and a sweep (2026-12-28)
 
-No whole-crate Verus run and no seeds 1 to 4 yet: the merge has them.
+Handed over after quick.sh (seed 0) on changed modules and the cheap gates. No whole-crate Verus run and no seeds 1 to 4: the merge has them.
 
 ## Done (committed on the branch)
 - Finding 3, row cl-pathfix-reset-end: a stateless reset keeps a closing connection's end (RFC 9000 §10.2.2).
@@ -18,6 +18,6 @@ Rows cl-pathfix, cl-pathfix-retired and cl-pathfix-split-inactive closed; docs/r
 `home_ids`, which reads the history that `Paths` has already; its tests are crates/quic/tests/path_split.rs.
 
 ## Not done
-- The second move (row cl-pathfix-second-move): two unfinished patches, `wip/cl-pathfix/f1c-second-move.patch` and `f1c-uncommitted.patch`, are in commit e4dd5959e. Nothing in them calls `leave_cid` yet.
+- The second move (row cl-pathfix-second-move): two unfinished patches, `wip/cl-pathfix/f1c-second-move.patch` and `f1c-uncommitted.patch`, are only in the history, in commit e4dd5959e. Nothing in them calls `leave_cid` yet.
 - F1 (row cl-pathfix-spare), which uses the second move's mechanism, and F2 (row cl-pathfix-old-used): not started.
 - What the statements still accept: rows cl-pathfix-later, cl-pathfix-new-id, cl-pathfix-two-validated, cl-pathfix-order-kept, cl-pathfix-end-upper; and cl-pathfix-closing.
