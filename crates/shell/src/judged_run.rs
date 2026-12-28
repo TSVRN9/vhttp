@@ -14,7 +14,13 @@ use quic::api_spec::rec_at::rec_at;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_late::unfired;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_fits::{lemma_polls_none, lemma_polls_then, polls_on};
+use quic::api_spec::ld_fits::{lemma_polls_none, lemma_polls_then, poll_act, polls_on};
+#[cfg(verus_keep_ghost)]
+use crate::home_full::{goes_on, lemma_on_woven, puts_all, steps_all};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::{SpecRecBatch, SpecRecovery};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::LdState;
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::{last_dgram, lemma_rec_transmit};
 #[cfg(verus_keep_ghost)]
@@ -860,6 +866,65 @@ pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
         lemma_told_last(h, old, w, c);
     }
     reveal(starts_at);
+}
+
+/// What recovery's polls add to a life: a packet given up for room, and of a batch of losses, a packet counted and congestion seen.
+pub open spec fn poll_added(y: Act) -> bool {
+    y is Lost || y is Counted || y is Persist
+}
+
+proof fn lemma_persist_added(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+    ensures
+        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> poll_added(#[trigger] persist_acts(v, b, mad, addrs, n)[i]),
+    decreases n,
+{
+    if n > 0 {
+        lemma_persist_added(v, b, mad, addrs, n - 1);
+        let ys = persist_acts(v, b, mad, addrs, n - 1);
+        let zs = persist_acts(v, b, mad, addrs, n);
+        assert forall|i: int| 0 <= i < zs.len() implies poll_added(#[trigger] zs[i]) by {
+            if i < ys.len() {
+                assert(zs[i] == ys[i]);
+            }
+        }
+    }
+}
+
+proof fn lemma_step_added(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
+    requires
+        poll_act(act),
+    ensures
+        forall|i: int| 0 <= i < step_acts(a, act, b, addrs).len() ==> poll_added(#[trigger] step_acts(a, act, b, addrs)[i]),
+{
+    if let LdAct::Pump { mad, .. } = act {
+        if a.v.backlog.len() > 0 {
+            lemma_persist_added(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+        }
+    }
+}
+
+/// Acts that a transmit puts after `b`, woven with its polls: its own, and what polls add.
+pub proof fn lemma_polls_woven(r: LdRun, addrs: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, q: spec_fn(Act) -> bool)
+    requires
+        0 <= o <= r.steps.len(),
+        polls_on(r, o),
+        puts_all(xs, q),
+        forall|y: Act| #[trigger] poll_added(y) ==> q(y),
+    ensures
+        goes_on(b, woven(r, addrs, true, o, b, xs), q),
+{
+    assert(steps_all(r, addrs, o, q)) by {
+        reveal(steps_all);
+        reveal(polls_on);
+        assert forall|v: int, y: Act| o <= v < r.steps.len() && #[trigger] step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs).contains(y) implies q(y) by {
+            let ys = step_acts(r.at(v), r.steps[v].act, r.steps[v].to, addrs);
+            assert(poll_act(r.steps[v].act));
+            lemma_step_added(r.at(v), r.steps[v].act, r.steps[v].to, addrs);
+            let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
+            assert(poll_added(ys[i]));
+        }
+    }
+    lemma_on_woven(r, addrs, true, o, b, xs, q);
 }
 
 /// The unit is the transmit that ended the connection of life `j`.

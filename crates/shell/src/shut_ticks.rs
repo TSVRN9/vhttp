@@ -14,6 +14,7 @@ use crate::heard::is_rx;
 use crate::home_rtt::{lemma_stayed_back, stayed, tps_as};
 use crate::home_unit::acts_as;
 use crate::idled::lemma_log_unmoved;
+#[cfg(verus_keep_ghost)]
 use crate::home_full::{goes_on, lemma_on_woven, puts_all, steps_all};
 #[cfg(verus_keep_ghost)]
 use crate::judged_run::{ends_here, lemma_ends_shape, lemma_put_shape};
