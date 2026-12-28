@@ -587,9 +587,10 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
-//# An endpoint identifies a received datagram as a Stateless Reset by
-//# comparing the last 16 bytes of the datagram with all stateless reset
-//# tokens associated with the remote address on which the datagram was
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
 /// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
