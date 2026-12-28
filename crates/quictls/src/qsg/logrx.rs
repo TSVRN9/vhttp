@@ -3746,12 +3746,6 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
         m.h3s.conn == v.h3s.conn ==> b == v.log,
 {
-    hide(conn_step_on_datagram);
-    hide(qsg_core_ok);
-    hide(conn_inv);
-    hide(kp_ok);
-    hide(keys_from);
-    hide(refeed_keys);
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
     lemma_refeed_walked(v, nn, d, path, now, rand, m);
     lemma_keys_from(v);
@@ -4736,11 +4730,6 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
         c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, y, w)) && !app && w.len() == 0 && reason_in(x.c0.v_out_log(), v.log, b, y)
             && closed_told(c, v.log, b, y)),
 {
-    hide(conn_step_on_datagram);
-    hide(conn_step_accept);
-    hide(passes);
-    hide(pipe_marks);
-    hide(offs_from);
     lemma_run_gate(x.c0, v.keys, d, path, now, rand, tp, p, rx, w, x.m, c, failed, x.f);
     lemma_run_said(v, c, d, path, now, rand, rx, w, x.m, failed, x.f);
     let ks = v.keys;
