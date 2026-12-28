@@ -75,4 +75,6 @@ it needs quic to say that a connection closed by retiring had every entry used, 
 Seed 0: the whole `shell` crate (before the `Challenge` step: its module and direct users); `quic` and `quictls` by changed module and direct users only. Tests of quic, quictls
 and shell; textgate, proof-callers, duvet, check-quotes. Not run: five seeds, `verify.sh`, mutants.
 
+The `ending or lapsed or without a path` part of that exclusion (`done_for`) is convenience only: `owes` is false there by the debts' own `live`, so the premise is equivalent with or without it. The run facts are in `end_shown` and `!unshown`.
+
 Seeds 1 to 4 of the modules changed since phase-cl-asleep3 (at 53bb82ffc): all pass, largest 7.16M (`shell::resting::lemma_again_duties`, seed 1).
