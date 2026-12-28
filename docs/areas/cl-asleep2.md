@@ -42,3 +42,5 @@ Handed over at 794dfb118 (was eaf6956e9 on phase-cl-asleep2, before its attribut
 Not run: ct-check (the exec code changed is what the merged branches bring), interop, mutant runs.
 
 phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the same checks and h3 whole on seed 0.
+
+Step 2 handed over at c2fd82b1e: shell whole on seed 0, its changed modules on seeds 1 to 4, cargo test, the cheap gates, the mutant registry.
