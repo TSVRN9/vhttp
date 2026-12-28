@@ -1273,6 +1273,7 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j)
+    &&& forall|j: int| 0 <= j < ls.len() ==> woken_to_shake(h, cfg, #[trigger] ls[j])
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
     &&& born_turns(h, cfg, ls)
 }

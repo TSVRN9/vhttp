@@ -639,6 +639,7 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         all_received(h, cfg, ls),
         born_turns(h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j),
+        forall|j: int| 0 <= j < ls.len() ==> woken_to_shake(h, cfg, #[trigger] ls[j]),
     ensures
         accounts(h, cfg, ls),
 {
@@ -646,7 +647,7 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     reveal(all_received);
 }
 
-/// Every handshake's deadline holds under load (`slow::lemma_hs_given_up`).
+/// Every handshake's deadline holds under load (`slow::lemma_hs_given_up`), and at the waits of every client (`lemma_woken_to_shake`).
 proof fn lemma_all_give_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -654,8 +655,15 @@ proof fn lemma_all_give_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
         accounts_proved(h, cfg, ms),
     ensures
         forall|j: int| 0 <= j < ms.len() ==> #[trigger] hs_given_up(h, cfg, ms, j),
+        forall|j: int| 0 <= j < ms.len() ==> woken_to_shake(h, cfg, #[trigger] ms[j]),
 {
     assert(one_clock(h));
+    assert(server_ok_run(h, cfg, t.run, t.units) && lives_are(t.run, t.units, ls)) by {
+        reveal(told_ok);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies woken_to_shake(h, cfg, #[trigger] ms[j]) by {
+        crate::slow::lemma_woken_to_shake(h, cfg, t.run, t.units, ls, ms, j);
+    }
     assert forall|j: int| 0 <= j < ms.len() implies #[trigger] hs_given_up(h, cfg, ms, j) by {
         crate::slow::lemma_hs_given_up(t, h, cfg, ls, ms, j);
     }

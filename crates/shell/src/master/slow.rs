@@ -65,4 +65,16 @@ pub open spec fn hs_given_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
             <= slow_turns()
 }
 
+/// `woken_by`'s half about the handshake, of a client at whatever addresses, for the waits that the connection worked on after: a
+/// wait that began while its handshake had never been complete began before the deadline and was to end by it. (Of the last wait of a
+/// connection, after which it did nothing, and of the idle timeout, `woken_by` says it only of a client that stayed at one address.)
+#[verifier::opaque]
+pub open spec fn woken_to_shake(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(
+        a,
+    ) ==> works_on(l.acts, a.len() as int) && unshaken(h, cfg, l, a.len() as int) ==> (until matches Some(u) && u <= hs_deadline(
+        time_of(h, a.take(1)),
+    )) && time_of(h, a) < hs_deadline(time_of(h, a.take(1)))))
+}
+
 } // verus!

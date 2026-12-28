@@ -1,5 +1,6 @@
 //! `master::hs_given_up` of the server's own lives: a due timer is served within the round (`waits::lemma_wait_timer`), and until it is, the
 //! connection that does something of an open one later was open, its handshake not complete, its deadline passed, so the slot's timer due.
+//! And `master::woken_to_shake`: such a connection's timer was in the index when the wait began.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -11,6 +12,7 @@ use crate::home_rtt::*;
 use crate::home_tally::lemma_app_told;
 use crate::lives::*;
 use crate::master::*;
+use crate::idled::{idled_at, lemma_idled};
 use crate::slept::*;
 use crate::strip::*;
 use crate::theorem::*;
@@ -402,6 +404,141 @@ pub proof fn lemma_hs_given_up(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         lemma_hs_given_up_at(t, h, cfg, ls, ms, j, m, n, p, i);
     }
     reveal(hs_given_up);
+}
+
+/// The wait that unit `k`'s clock read ended, of life `j`, which had done the first `q` of its acts: it works on later and had never
+/// completed its handshake, so its connection was open then and the wait was to end by its deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_shaking_wait(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ms: Seq<Life>, k: int, j: int, q: int, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        0 <= j < led_of(run, units, k).0.ls.len(),
+        led(led_of(run, units, k).0, j),
+        tps_as(led_of(run, units, k).0, ms),
+        0 <= j < ms.len(),
+        0 <= q <= ms[j].acts.len(),
+        whole_of(run, units, k)[j] == ms[j].acts.take(q),
+        works_on(whole_of(run, units, units.len() as int)[j], q),
+        unshaken(h, cfg, ms[j], q),
+    ensures
+        until matches Some(u) && u <= hs_deadline(time_of(h, ms[j].acts.take(q).take(1))),
+        time_of(h, ms[j].acts.take(q)) < hs_deadline(time_of(h, ms[j].acts.take(q).take(1))),
+{
+    hide(server_ok_run);
+    let (v, w) = (run[k], led_of(run, units, k).0);
+    let l = ms[j];
+    let a = l.acts.take(q);
+    assert(a.len() == q);
+    lemma_open_then(h, cfg, run, units, k, j);
+    let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && v.slots[c].q.h3s.conn.v_phase_spec() is Open;
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    assert(leads(run, units, k, c, j));
+    lemma_has_acts(h, cfg, run, units, k, j, c);
+    let s = v.slots[c];
+    let z = s.q.h3s.conn;
+    lemma_viewed_seen(h, cfg, run, units, k);
+    lemma_viewed_told(h, cfg, ms, run, units, k, c);
+    assert(!(s.q.tls.hs.phase is Complete)) by {
+        let fs = whole_of(run, units, k);
+        assert(view_good(h, cfg, v, w, fs));
+        reveal(view_good);
+        assert(w.ls[j].tp == ms[j].tp);
+        lemma_app_told(h, cfg, l, v, w, fs, c);
+        assert(!hs_complete(h, cfg, l, l.acts.take(q)));
+    }
+    lemma_sound_told(s.q);
+    lemma_read_times(h, cfg, run, units, k, c);
+    assert(s.started == time_of(h, a.take(1))) by {
+        reveal(times_seen);
+    }
+    lemma_read_now(h, cfg, run, units, k, c);
+    assert(crate::requests::at_rest(v)) by {
+        reveal(crate::settled::clocked_ok);
+    }
+    assert(!crate::units::timer_due(v, v.last_now));
+    lemma_slot_set(v, c, until);
+    lemma_unfold_v_hs_term(z);
+    lemma_unfold_v_hs_dl_spec(z);
+    lemma_unfold_v_live(z, PacketKind::OneRtt);
+}
+
+/// The time of the acts of an open connection's life is that of the view's last clock read, recovery's acts or not.
+#[verifier::spinoff_prover]
+proof fn lemma_read_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        0 <= led_of(run, units, k).0.who[c] < led_of(run, units, k).0.ls.len(),
+    ensures
+        time_of(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]) == run[k].last_now,
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    lemma_idled(h, cfg, run, units, k);
+    lemma_wholes_upto(h, cfg, run, units, k, k);
+    lemma_viewed_seen(h, cfg, run, units, k);
+    assert(world_ok(run[k], w)) by {
+        reveal(view_good);
+    }
+    let (f, b) = (whole_of(run, units, k)[j], w.ls[j].acts);
+    assert(crate::lives::ticks_ok(run[k].hist, w.ls[j]));
+    assert(strip(f) == strip(b) && starts(f)) by {
+        reveal(wholes);
+    }
+    assert(starts(b));
+    lemma_blind(h, f);
+    lemma_blind(h, b);
+    assert(time_of(h, b) == run[k].last_now) by {
+        reveal(idled_at);
+    }
+}
+
+/// **`woken_to_shake` over the lives.**
+pub proof fn lemma_woken_to_shake(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        ms == whole(run, units, ls),
+        0 <= j < ms.len(),
+    ensures
+        woken_to_shake(h, cfg, ms[j]),
+{
+    hide(server_ok_run);
+    let (n, l) = (units.len() as int, ms[j]);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(l.acts == whole_of(run, units, n)[j]);
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, at) matches Some(
+        a,
+    ) ==> works_on(l.acts, a.len() as int) && unshaken(h, cfg, l, a.len() as int) ==> (until matches Some(u) && u <= hs_deadline(
+        time_of(h, a.take(1)),
+    )) && time_of(h, a) < hs_deadline(time_of(h, a.take(1))))) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            if until_tick(l, at) is Some {
+                let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
+                let a = l.acts.take(i);
+                assert(until_tick(l, at) == Some(a));
+                if works_on(l.acts, a.len() as int) && unshaken(h, cfg, l, a.len() as int) {
+                    let k = lemma_read_unit(h, cfg, run, units, n, j, i, at);
+                    assert(tps_as(led_of(run, units, k).0, ms)) by {
+                        lemma_later(h, cfg, run, units, k, n);
+                        reveal(later);
+                        let w = led_of(run, units, k).0;
+                        assert forall|e: int| 0 <= e < w.ls.len() implies (#[trigger] w.ls[e]).tp == ms[e].tp by {
+                            assert(life_grows(w.ls[e], ls[e]));
+                        }
+                    }
+                    lemma_shaking_wait(h, cfg, run, units, ms, k, j, i, until);
+                }
+            }
+        }
+    }
+    reveal(woken_to_shake);
 }
 
 } // verus!

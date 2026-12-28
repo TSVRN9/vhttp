@@ -1013,7 +1013,7 @@ proof fn lemma_slot_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, c
 
 /// A wait from the view `s` until `until` was to end by slot `c`'s idle end and by its handshake's deadline.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
+pub proof fn lemma_slot_set(s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c),

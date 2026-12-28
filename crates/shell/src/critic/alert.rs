@@ -1176,6 +1176,7 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> retry_first(h, cfg, ls, at),
         born_turns(h, cfg, ls),
         forall|j: int| 0 <= j < ls.len() ==> #[trigger] hs_given_up(h, cfg, ls, j),
+        forall|j: int| 0 <= j < ls.len() ==> woken_to_shake(h, cfg, #[trigger] ls[j]),
     ensures
         accounts(h, cfg, ls),
 {
@@ -1247,6 +1248,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     }
     crate::critic::begun::lemma_turn_last(h, cfg, ls);
     crate::critic::slow::lemma_hs_given_up_short(h, cfg, ls);
+    crate::critic::slow::lemma_woken_to_shake_too(h, cfg, l);
     lemma_accounts_made(h, cfg, ls);
 }
 
