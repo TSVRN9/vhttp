@@ -1256,6 +1256,68 @@ proof fn lemma_took_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     crate::gone_first::lemma_lift_took(h, cfg, run, units, ls, ms, j, x);
 }
 
+/// ... and of a stop: whoever was to be told by then was.
+#[verifier::spinoff_prover]
+proof fn lemma_leave_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        one_clock(h),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        crate::served::stop_served(run),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+        0 <= j < ls.len(),
+        one_address(h, whole(run, units, ls)[j], x),
+    ensures
+        stop_told(h, cfg, whole(run, units, ls)[j]),
+{
+    let (ms, n) = (whole(run, units, ls), units.len() as int);
+    lemma_stayed_end(h, cfg, run, units, ls, j, x);
+    assert(led_of(run, units, n).0.ls == ls) by {
+        reveal(lives_are);
+    }
+    assert(tps_as(led_of(run, units, n).0, ms));
+    assert(ms[j].acts == whole_of(run, units, n)[j]);
+    assert(crate::home_sent::outs_as(led_of(run, units, n).0, ms));
+    assert(crate::home_begun::begun_as(led_of(run, units, n).0, ms));
+    assert(same_life(ls[j], ms[j])) by {
+        reveal(same_lives);
+    }
+    assert(crate::gone_told::run_told(h, cfg, run, units, ls)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    crate::served::lemma_leave(h, cfg, run, units, ls, ms, j, x);
+}
+
+/// `served_told` of the whole lives of a run.
+#[verifier::spinoff_prover]
+pub proof fn lemma_served_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        one_clock(h),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        lives_are(run, units, ls),
+        lives_told(h, cfg, ls),
+        same_lives(ls, whole(run, units, ls)),
+        accounts_woven(h, cfg, ls),
+        accounts_woven(h, cfg, whole(run, units, ls)),
+    ensures
+        crate::served::served_told(h, cfg, run, whole(run, units, ls)),
+{
+    let ms = whole(run, units, ls);
+    if crate::served::stop_served(run) {
+        assert forall|j: int, x: Addr| 0 <= j < ms.len() && #[trigger] one_address(h, ms[j], x) implies stop_told(h, cfg, ms[j]) by {
+            lemma_leave_end(h, cfg, run, units, ls, j, x);
+        }
+    }
+    reveal(crate::served::served_told);
+}
+
 /// `recovery_proved` of the whole lives of a run.
 #[verifier::spinoff_prover]
 pub proof fn lemma_recovery_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)

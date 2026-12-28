@@ -619,7 +619,7 @@ pub open spec fn slots_owned(s: SpecServer) -> bool {
 }
 
 /// At each view of a run.
-proof fn lemma_slots_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_slots_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i <= units.len(),

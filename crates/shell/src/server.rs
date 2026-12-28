@@ -150,6 +150,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     spec fn inv(&self) -> bool {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
+        // the history's last clock read is the server's clock, and a request to stop is one of its steps aside (`crate::run`)
+        &&& crate::master::clock_at_end(self.u.view().hist) == self.last_now as nat
+        &&& crate::master::asked_at(self.u.view().hist) is Some ==> crate::fair::asides(self.sched@.ts) > 0
         &&& explained(self.u.view(), self.run@, self.units@)
         &&& led_ok(self.run@, self.units@, self.led@)
         &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@, asked: Seq::empty(), boot: 0 })
@@ -333,6 +336,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_flushed_new(run0, units0, 2);
                     lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
+                    crate::served::lemma_boot_clock(s2.hist);
+                    crate::served::lemma_unasked(s2.hist);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
                     lemma_peak_boot(s2.hist);
                     U::lemma_capped();
@@ -637,6 +642,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         } else {
             timer_at + 1
         };
+        proof {
+            crate::served::lemma_turn_reads(v0.hist, v4.hist, v0.last_now, 0);
+            assert(sched2.ts =~= s.sched@.ts.push(last));
+            crate::served::lemma_asides_push(s.sched@.ts, last);
+        }
         Self::seated(u, cfg, now, dgrams_next2, timer_at2, Ghost(sched2), Ghost(used), Ghost(s.steps@.push(used)), Ghost(s.asked@.push(asked)), Ghost(s.boot@), Ghost(run4), Ghost(units4), Ghost(led4), rx, held)
     }
 
@@ -674,6 +684,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             held matches Some((len, _)) ==> len <= MAX_RECV,
             key_drawn(u.view().hist, u.view().cfg),
             df_asked(u.view().hist),
+            crate::master::clock_at_end(u.view().hist) == now as nat,
+            crate::master::asked_at(u.view().hist) is Some ==> crate::fair::asides(sched@.ts) > 0,
         ensures
             r.view() == u.view(),
             r.now_spec() == now,
@@ -704,10 +716,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             woven(self.sched(), self.story().run, self.story().units),
             accounted_by(self.hist(), self.cfg_spec(), self.story()) && self.story().run.last() == self.view(),
+            // the clock is the history's last read; and a server with no step aside was never asked to stop
+            crate::master::clock_at_end(self.hist()) == self.now_spec() as nat,
+            crate::fair::asides(self.sched().ts) == 0 ==> crate::master::asked_at(self.hist()) is None,
             // the bytes counted are those of the connections that are not over, by either account
             held_for(self.story().ls, self.res()) && held_for(self.story().whole(), self.res()),
             // the master statement itself, but for what `assembly::unproved` names
-            asides_few(self.sched().ts) && unproved(self.sched(), self.hist(), self.cfg_spec(), self.story()) ==> master(self.hist(), self.cfg_spec(), self.story().whole(), self.res()),
+            asides_few(self.sched().ts) && crate::served::stop_served(self.story().run) && unproved(self.sched(), self.hist(), self.cfg_spec(), self.story()) ==> master(self.hist(), self.cfg_spec(), self.story().whole(), self.res()),
     {
         proof {
             use_type_invariant(self);
@@ -825,6 +840,15 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_story_told(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2);
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty(), boot: 0 });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@, asked@);
+            assert(v1.hist =~= v0.hist.push(Ev::Stop));
+            assert(crate::fair::aside_events(v0.hist, v1.hist, last_now, last_now)) by {
+                assert(v1.hist.take(v0.hist.len() as int) =~= v0.hist);
+            }
+            crate::served::lemma_aside_clock(v0.hist, v1.hist, last_now, last_now);
+            assert(sched2.ts =~= sched@.ts.push(sched2.ts.last())) by {
+                reveal(run_aside);
+            }
+            crate::served::lemma_asides_push(sched@.ts, sched2.ts.last());
             lemma_peak_quiet(v0.hist, asked@);
             theorem_master_led(
                 sched2, v1, dgrams_next, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2,
@@ -917,6 +941,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !u.stopping() || !u.holds(c) {
             proof {
                 sched2 = lemma_part_none(v0, run@, units@, led@, sched@, dgrams_next, u.mem_len(), u.tables_mem(), steps@, asked@, boot@);
+                assert(sched2.ts =~= sched@.ts.push(sched2.ts.last()));
+                crate::served::lemma_asides_push(sched@.ts, sched2.ts.last());
             }
             return Server { u, cfg, last_now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(0), steps, asked, boot, run, units, led, rx, held };
         }
@@ -938,6 +964,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             );
             sched2 = q;
             led4 = l;
+            crate::served::lemma_aside_clock(v0.hist, v4.hist, v0.last_now, now);
+            assert(sched2.ts =~= sched@.ts.push(sched2.ts.last()));
+            crate::served::lemma_asides_push(sched@.ts, sched2.ts.last());
         }
         Server { u, cfg, last_now: now, dgrams_next, timer_at, sched: Ghost(sched2), used: Ghost(used), steps: Ghost(steps@.push(used)), asked: Ghost(asked@.push(more)), boot, run: Ghost(run4), units: Ghost(units4), led: Ghost(led4), rx, held }
     }

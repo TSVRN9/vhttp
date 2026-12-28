@@ -277,6 +277,8 @@ pub open spec fn master_of(r: Run, next: bool, y: Story, x: Res, l: Seq<Call>, h
     &&& accounted_by(h, cfg, y) && y.run.len() > 0
     &&& run_at(r, y.run.last(), next) && woven(r, y.run, y.units)
     &&& asks_of(r.ts) == asks(l) && asides_few(r.ts)
+    // the stop's schedule told every client in time, and the run came to an end
+    &&& crate::served::stop_served(y.run) && crate::master::stop_ends(h)
     &&& mastered(r, h, cfg, y, x)
 }
 

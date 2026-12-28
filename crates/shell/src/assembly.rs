@@ -684,11 +684,12 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
 /// The master statement of a server, but for what is `unproved`.
 #[verifier::opaque]
 pub open spec fn mastered(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story, x: Res) -> bool {
-    asides_few(r.ts) && unproved(r, h, cfg, y) ==> master(h, cfg, y.whole(), x)
+    asides_few(r.ts) && crate::served::stop_served(y.run) && unproved(r, h, cfg, y) ==> master(h, cfg, y.whole(), x)
 }
 
 /// **The master theorem** of a server at view `v`, with its schedule `r`, its account `y` and its measurements `x`, as `Server` keeps
-/// them, but for what is `unproved`. That the steps of a stop are few (`asides_few`) is up to who calls `stop` and `part`: `crate::run` does.
+/// them, but for what is `unproved`. That the steps of a stop are few (`asides_few`), and that they tell every client in time
+/// (`stop_served`), is up to who calls `stop` and `part`: `crate::run` does.
 pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
     requires
         run_at(r, v, next),
@@ -707,8 +708,12 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
 {
     hide(accounts);
     reveal(mastered);
-    if asides_few(r.ts) && unproved(r, v.hist, v.cfg, y) {
+    if asides_few(r.ts) && crate::served::stop_served(y.run) && unproved(r, v.hist, v.cfg, y) {
         lemma_accounts(r, v, next, y);
+        assert(leave_kept(v.hist, v.cfg, y.whole())) by {
+            reveal(accounted_by);
+            reveal(crate::served::served_told);
+        }
     }
 }
 
@@ -788,7 +793,7 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
 pub proof fn lemma_mastered(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story, x: Res)
     requires
         mastered(r, h, cfg, y, x),
-        asides_few(r.ts) && unproved(r, h, cfg, y),
+        asides_few(r.ts) && crate::served::stop_served(y.run) && unproved(r, h, cfg, y),
     ensures
         master(h, cfg, y.whole(), x),
 {
@@ -803,6 +808,7 @@ pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecS
         forall|k: int| 0 <= k < 2 ==> (#[trigger] units[k] matches Unit::Observe { e } && !(e is Clock)),
         led_ok(run, units, led),
         forall|i: int| 0 <= i < v.hist.len() ==> !(#[trigger] v.hist[i] is Recv),
+        forall|i: int| 0 <= i < v.hist.len() ==> !(#[trigger] v.hist[i] is Stop),
         run_at(r, v, next),
         woven(r, run, units),
         accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
@@ -819,6 +825,10 @@ pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecS
 {
     let y = Story { run, units, ls: led.0.ls };
     theorem_master(r, v, next, y, x);
+    assert(server_ok_run(v.hist, v.cfg, run, units) && run_ok(v.hist, v.cfg, run, units)) by {
+        reveal(accounted_by);
+    }
+    crate::served::lemma_unasked_served(v.hist, v.cfg, run, units);
     lemma_unproved_boot(r, v, y, led);
     lemma_mastered(r, v.hist, v.cfg, y, x);
 }

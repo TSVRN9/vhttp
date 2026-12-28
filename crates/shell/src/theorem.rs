@@ -941,7 +941,7 @@ pub open spec fn turn_events_ok(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool
         h0.len() < i < j < h1.len() && #[trigger] h1[i] is Recv && #[trigger] h1[j] is Recv ==> false
     &&& forall|i: int, j: int|
         h0.len() < i < j < h1.len() && #[trigger] h1[i] is Rand && #[trigger] h1[j] is Rand ==> false
-    &&& forall|i: int| h0.len() < i < h1.len() ==> !(#[trigger] h1[i] is Clock) && !(h1[i] is Start)
+    &&& forall|i: int| h0.len() < i < h1.len() ==> !(#[trigger] h1[i] is Clock) && !(h1[i] is Start) && !(h1[i] is Stop)
 }
 
 // =====================================================================================================================

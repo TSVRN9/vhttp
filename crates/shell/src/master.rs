@@ -8,7 +8,7 @@
 //!
 //! This file holds the witness (`Act`, `Life`), what makes it an account of the history (`act_ok`, `life_ok`, `accounts`), and
 //! the statement (`master`). Each clause is a file: `http` (A), `opened`, `sent`, `recovery` and `limits` (B), `handshake` (C),
-//! `errors` (D), `progress` (E); F and G are at the end of this one. `acts` is the vocabulary they share.
+//! `errors` (D), `progress` (E), `leave` (a server asked to stop); F and G are at the end of this one. `acts` is the vocabulary they share.
 use vstd::prelude::*;
 
 pub mod acts;
@@ -16,6 +16,7 @@ pub mod errors;
 pub mod gone;
 pub mod handshake;
 pub mod http;
+pub mod leave;
 pub mod limits;
 pub mod opened;
 pub mod progress;
@@ -34,6 +35,8 @@ pub use gone::*;
 pub use handshake::*;
 #[allow(unused_imports)]
 pub use http::*;
+#[allow(unused_imports)]
+pub use leave::*;
 #[allow(unused_imports)]
 pub use limits::*;
 #[allow(unused_imports)]
@@ -1436,6 +1439,8 @@ pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> b
     &&& df_asked(h)
     &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
+    // a server asked to stop tells its clients; that it comes to an end is `stop_ends`, which `crate::run` ensures of its own
+    &&& leave_kept(h, cfg, ls)
     &&& mem_bounded(r)
     &&& held_for(ls, r)
     &&& cost_ok(h, r)

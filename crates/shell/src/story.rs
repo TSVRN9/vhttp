@@ -67,6 +67,8 @@ pub open spec fn accounted_by(h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool {
     && crate::used::queued_told(cfg, y.run, y.units)
     // and of the answers: no request that was here was left without its response, unless its stream was reset or output waits
     && crate::no_reply_lost::replies_told(cfg, y.run, y.units)
+    // a server asked to stop has told its clients, if its schedule told them in time (`master::leave_kept`)
+    && crate::served::served_told(h, cfg, y.run, y.whole())
     // the same of the lives, in the words of `asleep_ok`: at the wait `h[at]`, by the acts `until_tick(ls[j], at)`
     && crate::waited_lives::lives_rest(h, cfg, y.run, y.units, y.ls)
     // and every connection is where its client's newest packet came from; or that path cannot be sent on, and an `Act::Path` says where it is
@@ -312,6 +314,7 @@ pub proof fn lemma_story_told(v: SpecServer, run: Seq<SpecServer>, units: Seq<Un
     crate::plain::lemma_whole_proved(v.hist, v.cfg, run, units, r.0.ls);
     crate::flushed::lemma_flushed_polls(run, units, run.len() - 1);
     crate::home_end::lemma_recovery_proved(v.hist, v.cfg, run, units, r.0.ls);
+    crate::home_end::lemma_served_told(v.hist, v.cfg, run, units, r.0.ls);
     crate::h3_run::lemma_seen_told(v.hist, v.cfg, run, units);
     crate::met_run::lemma_packets_met(v.hist, v.cfg, run, units, r.0.ls);
     assert(run_told(v.hist, v.cfg, run, units, r.0.ls)) by {

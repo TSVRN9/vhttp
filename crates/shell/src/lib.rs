@@ -362,6 +362,9 @@ pub mod timely;
 pub mod hushed;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod served;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod blind_timely;
 #[cfg(verus_keep_ghost)]
 pub mod rested;
@@ -458,6 +461,21 @@ pub open spec fn phase_asides(p: Phase) -> nat {
     }
 }
 
+/// What the phase says of the clock reads since the request to stop (`master::stop_told`, `master::stop_ends`), of a server
+/// that had not been asked when `run` began. From the end of the telling on, `mark` is a view of the run at which every
+/// client was told.
+pub open spec fn phase_timed(h: Seq<theorem::Ev>, run: Seq<theorem::SpecServer>, p: Phase, mark: int) -> bool {
+    let late = master::reads_after_stop(h, master::drain_most());
+    &&& p is Serve ==> master::asked_at(h) is None
+    &&& !(p is Serve) ==> master::asked_at(h) is Some
+    &&& match p {
+        Phase::Serve => true,
+        Phase::Tell { c, until } => until <= master::asked_at(h)->0 + master::drain_most() && master::reads_after_stop(h, 0) <= 2 * c,
+        Phase::Drain { until } => until <= master::asked_at(h)->0 + master::drain_most() && late <= 2 * MAX_CONNS + 1 && served::marked(run, mark),
+        Phase::End { c } => late <= 2 * MAX_CONNS + 2 + 2 * c && served::marked(run, mark),
+    }
+}
+
 /// What the phase says of the server.
 pub open spec fn phase_ok(s: theorem::SpecServer, p: Phase) -> bool {
     match p {
@@ -516,6 +534,22 @@ proof fn lemma_turn_apart(r0: fair::Run, r1: fair::Run, due: bool)
     }
 }
 
+/// What `run` says of its stop where it returns, by the view it marked.
+proof fn lemma_stopped_in_time(h: Seq<theorem::Ev>, cfg: theorem::SpecConfig, y: story::Story, mark: int)
+    requires
+        story::accounted_by(h, cfg, y),
+        served::marked(y.run, mark),
+        master::reads_after_stop(h, master::drain_most()) <= 4 * MAX_CONNS + 3,
+    ensures
+        served::stop_served(y.run),
+        master::stop_ends(h),
+{
+    assert(theorem::server_ok_run(h, cfg, y.run, y.units) && theorem::run_ok(h, cfg, y.run, y.units)) by {
+        reveal(story::accounted_by);
+    }
+    served::lemma_marked_served(h, cfg, y.run, y.units, mark);
+}
+
 /// The server's loop, verified (§5.2): a turn, then one step of the stop once the operator asked for it. Every client is
 /// told (RFC 9114 §5.2), what it asked before that is served until `DRAIN` has passed, the connections left are ended with
 /// H3_NO_ERROR, and the run ends: earlier when no connection is left. The caller closes the socket, so nothing answers
@@ -541,6 +575,8 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         fair::socket_asked(r.sched()),
         fair::asides_apart(s0.sched().ts) ==> fair::asides_apart(r.sched().ts),
         fair::asides(s0.sched().ts) == 0 ==> fair::asides_few(r.sched().ts),
+        // every client of a server not asked before was told in time, and the run came to an end in time (RFC 9114 §5.2)
+        fair::asides(s0.sched().ts) == 0 ==> served::stop_served(r.story().run) && master::stop_ends(r.hist()),
         // its schedule is the one of its account
         fair::woven(r.sched(), r.story().run, r.story().units),
         story::accounted_by(r.hist(), r.cfg_spec(), r.story()) && r.story().run.last() == r.view(),
@@ -554,8 +590,15 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
 {
     let mut s = s0;
     let mut p = Phase::Serve;
+    let ghost fresh = fair::asides(s0.sched().ts) == 0;
+    let ghost mut mark: int = 0;
+    s.one_run();
     loop
         invariant
+            fresh == (fair::asides(s0.sched().ts) == 0),
+            fresh ==> phase_timed(s.hist(), s.story().run, p, mark),
+            s.story().run.len() > 0 && s.story().run.last() == s.view(),
+            master::clock_at_end(s.hist()) == s.now_spec() as nat,
             phase_ok(s.view(), p),
             io::kept(*old(io), *io),
             p is Serve || io.asked(),
@@ -566,7 +609,26 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
     {
         let ghost v0 = s.view();
         let ghost r0 = s.sched();
+        let ghost h0 = s.hist();
+        let ghost n0 = s.now_spec();
+        let ghost y0 = s.story();
+        proof {
+            // every client is told here: the mark
+            if fresh && p is Tell && p->Tell_c == MAX_CONNS {
+                mark = y0.run.len() - 1;
+                assert(served::marked(y0.run, mark));
+            }
+        }
         s = server::Server::turn(s, io);
+        s.one_run();
+        let ghost h1 = s.hist();
+        proof {
+            reveal(story::goes_on);
+            served::lemma_turn_reads(h0, h1, n0, 0);
+            served::lemma_turn_reads(h0, h1, n0, master::drain_most());
+            served::lemma_reads_take(h1, h1.len() as int, master::drain_most());
+            assert(fresh && served::marked(y0.run, mark) ==> served::marked(s.story().run, mark));
+        }
         let ghost r1 = s.sched();
         proof {
             lemma_phase_kept(v0, s.view(), p);
@@ -585,8 +647,13 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                     now
                 };
                 s = server::Server::stop(s);
+                s.one_run();
                 proof {
                     fair::lemma_asides_push(r1, s.sched(), false);
+                    if fresh {
+                        served::lemma_stop_reads(h1, 0);
+                        assert(s.hist() == h1.push(theorem::Ev::Stop));
+                    }
                 }
                 io.wake_by(0);
                 Phase::Tell { c: 0, until }
@@ -594,21 +661,42 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 Phase::Serve
             },
             Phase::Tell { c, until } => if c < MAX_CONNS as u64 {
+                let ghost n1 = s.now_spec();
+                let ghost y1 = s.story();
                 s = server::Server::part(s, c, false, io);
+                s.one_run();
                 proof {
+                    reveal(story::goes_on);
+                    if s.hist() != h1 {
+                        served::lemma_turn_reads(h1, s.hist(), n1, 0);
+                        served::lemma_turn_reads(h1, s.hist(), n1, master::drain_most());
+                    }
                     lemma_phase_part(v1, s.view(), c, until, false);
                     fair::lemma_asides_push(r1, s.sched(), false);
                 }
                 Phase::Tell { c: c + 1, until }
             } else if s.is_empty() {
                 s.one_run();
+                proof {
+                    if fresh {
+                        lemma_stopped_in_time(s.hist(), s.cfg_spec(), s.story(), mark);
+                    }
+                }
                 return s;
             } else {
                 io.wake_by(until);
+                proof {
+                    served::lemma_reads_take(h1, h1.len() as int, master::drain_most());
+                }
                 Phase::Drain { until }
             },
             Phase::Drain { until } => if s.is_empty() {
                 s.one_run();
+                proof {
+                    if fresh {
+                        lemma_stopped_in_time(s.hist(), s.cfg_spec(), s.story(), mark);
+                    }
+                }
                 return s;
             } else if s.now() >= until {
                 io.wake_by(0);
@@ -617,14 +705,27 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
                 Phase::Drain { until }
             },
             Phase::End { c } => if c < MAX_CONNS as u64 {
+                let ghost n1 = s.now_spec();
+                let ghost y1 = s.story();
                 s = server::Server::part(s, c, true, io);
+                s.one_run();
                 proof {
+                    reveal(story::goes_on);
+                    if s.hist() != h1 {
+                        served::lemma_turn_reads(h1, s.hist(), n1, master::drain_most());
+                    }
+                    assert(fresh && served::marked(y1.run, mark) ==> served::marked(s.story().run, mark));
                     lemma_phase_part(v1, s.view(), c, 0, true);
                     fair::lemma_asides_push(r1, s.sched(), false);
                 }
                 Phase::End { c: c + 1 }
             } else {
                 s.one_run();
+                proof {
+                    if fresh {
+                        lemma_stopped_in_time(s.hist(), s.cfg_spec(), s.story(), mark);
+                    }
+                }
                 return s;
             },
         };

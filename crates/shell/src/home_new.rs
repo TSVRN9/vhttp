@@ -348,6 +348,7 @@ pub open spec fn wrote_as(q: SpecQuicServer, l: Life) -> bool {
     &&& all_from(out_of(q), sent_log(q))
     &&& forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() <= VARINT_MAX
     &&& forall|id: u64| #[trigger] q.h3s.v_emitted(id).len() > 0 ==> l.out.contains_key(id) && q.h3s.v_emitted(id).len() <= l.out[id].len()
+    &&& q.h3s.v_emitted(3).len() > 0 ==> q.h3s.v_emitted(3).is_prefix_of(l.out[3])
     &&& q.h3s.started ==> q.h3s.v_emitted(3).len() >= ctrl_preamble().len()
     &&& forall|j: u64| j % 4 != 0 && j != 3 ==> (#[trigger] q.h3s.v_emitted(j)).len() == 0
 }
@@ -373,6 +374,9 @@ proof fn lemma_wrote_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, q: SpecQu
     }
     reveal(conn_replied);
     reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+    if q.h3s.v_emitted(3).len() > 0 {
+        assert(out_of(q).contains_key(3) && out_of(q)[3] == q.h3s.v_emitted(3));
+    }
     assert forall|j: u64| j % 4 != 0 && j != 3 implies (#[trigger] q.h3s.v_emitted(j)).len() == 0 by {
         assert((q.h3s.emitted)(j).len() == 0);
     }
@@ -683,6 +687,44 @@ proof fn lemma_new_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         lemma_counts(h, cfg, ls, run, units, k, c, x, id);
         lemma_why_held(h, cfg, ls, run, units, k, c, x, id);
     }
+}
+
+/// A byte of our control stream that was written, is not sent, and that the client's credit lets go, is `held_up`, or we reset
+/// the stream.
+#[verifier::spinoff_prover]
+pub proof fn lemma_control_held(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        outs_as(led_of(run, units, k).0, ls),
+        !h3s_flush_due(run[k].slots[c].q.h3s),
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+            let (ev, g, s) = (tls(h, cfg, l, a).1, frames_in(h, a), frames_out(h, a));
+            &&& high(s, 3) < q.h3s.v_emitted(3).len()
+            &&& high(s, 3) < may_send(ev, g, 3)
+            &&& high_all(s) < may_send_all(ev, g)
+        }),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            reset_by(frames_out(h, a), 3) || held_up(h, cfg, ls[j], a, 3)
+        }),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (l, a, q) = (ls[j], whole_of(run, units, k)[j], run[k].slots[c].q);
+    lemma_slot_wrote(h, cfg, ls, run, units, k, c, x);
+    lemma_logged(h, cfg, ls, run, units, k, c, x);
+    lemma_view_phase(h, cfg, ls, run, units, k, c, x);
+    assert(wrote_as(q, l)) by {
+        reveal(all_wrote);
+    }
+    lemma_new_conn(cfg, q, l, 3);
+    lemma_counts(h, cfg, ls, run, units, k, c, x, 3);
+    reveal(counts_as);
+    lemma_why_held(h, cfg, ls, run, units, k, c, x, 3);
 }
 
 /// The facts of the slot, of the life it leads.
