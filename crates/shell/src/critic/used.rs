@@ -220,16 +220,36 @@ proof fn lemma_close_opens(r: Run)
 
 #[verifier::spinoff_prover]
 proof fn lemma_close_tried(r: Run)
+    requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
     ensures
-        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r), c_close(r).pn),
+        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), 15, PacketKind::OneRtt, late_gen(r), c_close(r).pn),
 {
     lemma_gens(r, 16);
+}
+
+/// The client's close is opened later (act 16), so no beginning of the acts up to it is one after which the connection was over.
+proof fn lemma_not_over(r: Run)
+    requires
+        closes(r),
+    ensures
+        !over_then(hist(r), r.cfg, life(r), upto(r, 16), 15),
+{
+    reveal(over_then);
+    reveal(over_by);
+    let l = life(r);
+    assert forall|m: int, t: int| 0 <= m <= 16 implies !#[trigger] was_over(hist(r), r.cfg, l, m, t) by {
+        reveal(was_over);
+        assert(l.acts[16] == act(r, 16));
+        assert(crate::heard::is_rx(l.acts[16]));
+    }
 }
 
 /// Were it left, it is missed.
 #[verifier::spinoff_prover]
 proof fn lemma_close_missed(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
@@ -251,6 +271,7 @@ proof fn lemma_close_missed(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_addressed_dropped_rejects(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
@@ -262,6 +283,7 @@ pub proof fn lemma_addressed_dropped_rejects(r: Run)
     assert(spare_cid(r) != our_cid(r));
     lemma_misaddressed_unowed(h, r.cfg, l, 15, astray(r));
     lemma_close_missed(r);
+    lemma_not_over(r);
     lemma_packet_missed(h, r.cfg, l, a, a, 15, 0, late_gen(r), p);
 }
 
@@ -373,6 +395,7 @@ proof fn lemma_kept_named(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_id_forgotten_rejects(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
@@ -710,6 +733,8 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
         cfg.params@.active_connection_id_limit >= 2,
         z.len() >= 21,
         !unlucky(token_run(cfg, pool, from, d, w, z), seq![token_life(c, z.skip(z.len() - 16))], 6),
+        // no reason for its end lies in its acts or in the history before the reset: asked for here, not shown of this run
+        !crate::master::over_by(token_run(cfg, pool, from, d, w, z), cfg, token_life(c, z.skip(z.len() - 16)), token_life(c, z.skip(z.len() - 16)).acts, 7),
     ensures
         ({
             let h = token_run(cfg, pool, from, d, w, z);

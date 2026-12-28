@@ -901,6 +901,7 @@ none shell::handler::name_is Unresolved
 none shell::handler::precondition Unresolved
 none shell::handler::reply Unsupported
 none shell::handler::value_is Unresolved
+none shell::refusal::refusal Unresolved
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved

@@ -564,7 +564,7 @@ proof fn lemma_begun_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 
 /// The server has no room, or was asked to stop, and the history shows it.
 #[verifier::spinoff_prover]
-proof fn lemma_no_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
+pub(crate) proof fn lemma_no_room(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -743,8 +743,11 @@ proof fn lemma_not_ours(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: 
     ensures
         token_of(old, d, from, now) is NotOurs,
 {
-    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
-    assert(new.hist.len() == recv.len() + 1);
+    hide(initial_ok);
+    hide(route_spec);
+    hide(retry_sent);
+    crate::theorem::lemma_retry_not_refused(old, d, from, now, rnd, new);
+    crate::theorem::lemma_retry_token(old, d, from, now, rnd, new);
 }
 
 } // verus!

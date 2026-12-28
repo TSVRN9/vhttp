@@ -106,10 +106,10 @@ pub open spec fn gen_next(a: Seq<Act>, k: PacketKind, e: nat) -> bool {
 }
 
 /// Of the generations tried, one alone has its Key Phase.
-proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, e: nat, p: SpecPlain)
+proof fn lemma_one_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, e: nat, p: SpecPlain)
     requires
         gen_next(a, PacketKind::OneRtt, e),
-        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g, p.pn),
+        tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, g, p.pn),
         g != e,
     ensures
         (g % 2 == 1) == !(e % 2 == 1),
@@ -134,18 +134,18 @@ proof fn lemma_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: n
 }
 
 /// A key of its kind but of another generation opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
-proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, q: SpecPlain)
+proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, d: Seq<u8>, key: SpecKeyPair, e: nat, p: SpecPlain, q: SpecPlain)
     requires
         holds(d, key, e % 2 == 1, p),
         keys_of(h, cfg, l, a, p.kind, e) == Some(key),
         p.kind is OneRtt ==> phase_bit(d.skip(0), keys_of(h, cfg, l, a, PacketKind::OneRtt, g)->0.rx.hp) == (g % 2 == 1),
         gen_next(a, p.kind, e),
-        tries_gen(h, cfg, l, a, p.kind, g, q.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, g, q.pn),
     ensures
         g == e || keys_of(h, cfg, l, a, p.kind, g) is None,
 {
     if p.kind is OneRtt && g != e {
-        lemma_one_tried(h, cfg, l, a, g, e, q);
+        lemma_one_tried(h, cfg, l, a, at, g, e, q);
         lemma_other_gen(h, cfg, l, a, g, d, key, e, p);
     }
 }
@@ -185,7 +185,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         gen_next(a, p.kind, e),
         forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
         taken_ok(h, cfg, l, a, at, off, g, a.len(), q),
-        tries_gen(h, cfg, l, a, q.kind, g, q.pn),
+        tries_gen(h, cfg, l, a, at, q.kind, g, q.pn),
     ensures
         unprotected(h, cfg, l, a, d, off, q.kind, g, read_against(l, a, at, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
 {
@@ -195,7 +195,7 @@ proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
         if p.kind is OneRtt {
             lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
         }
-        lemma_no_other_gen(h, cfg, l, a, g, d, key, e, p, q);
+        lemma_no_other_gen(h, cfg, l, a, at, g, d, key, e, p, q);
     }
     lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, read_against(l, a, at, q.kind), key, e % 2 == 1, p);
 }
@@ -211,7 +211,7 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     ensures
         taken_up(h, cfg, l, a, b, at),
 {
-    assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, q.kind, g, q.pn) implies unprotected(
+    assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, at, q.kind, g, q.pn) implies unprotected(
         h,
         cfg,
         l,
@@ -722,7 +722,7 @@ proof fn lemma_let_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act
         a.len() > 0 && !(a.last() is Gone),
         x is Tls || x is Reply,
         x matches Act::Tls { level, data, rand } ==> tls_ok(h, a, level, data, rand) && !level_over(h, cfg, l, a, level),
-        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && !error_known(h, a, id),
+        x matches Act::Reply { id } ==> owed_reply(h, cfg, a, id) is Some && !was_replied(a, id) && holds_owed(h, cfg, l, a, id) && may_reply(h, a, id),
     ensures
         act_fine(h, cfg, l, a, x),
 {
@@ -777,7 +777,27 @@ pub proof fn lemma_reply_act(r: Run)
         lemma_each(i);
     }
     lemma_no_error_known(r);
+    lemma_request_sound(r);
     lemma_let_act(hist(r), r.cfg, life(r), upto(r, 11), act(r, 11));
+}
+
+/// The request read by then has no error.
+#[verifier::spinoff_prover]
+proof fn lemma_request_sound(r: Run)
+    requires
+        good_run(r),
+    ensures
+        unspoilt(hist(r), upto(r, 11), 0),
+{
+    hide(read_bytes);
+    hide(h3::request::rfc_request_stream);
+    reveal(unspoilt);
+    lemma_read(r, 11);
+    assert(h3_read(upto(r, 11), 0) == read_at(r, 11, 0));
+    assert(h3::request::rfc_request_stream(r.req, true).1 is None) by {
+        reveal(http_good);
+    }
+    reveal(stream_error);
 }
 
 /// Nothing of the request was read before the last clock read.
