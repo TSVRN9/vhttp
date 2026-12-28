@@ -96,7 +96,8 @@ pub open spec fn given_elsewhere(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> 
 #[verifier::opaque]
 pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
+        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+            || reset_then(l, m, at))
 }
 
 /// After its first `m` acts `l` was reset by `h[at]`.
@@ -478,6 +479,7 @@ pub(crate) proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         run[k].slots.contains_key(c),
         0 <= j < led_of(run, units, k).0.ls.len(),
         there_by(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
+        had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
 {
     hide(server_ok_run);
@@ -485,6 +487,12 @@ pub(crate) proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let c = lemma_slot_then(h, cfg, run, units, ls, k, j, at);
     lemma_as_read(h, cfg, run, units, ls, k, j);
     lemma_there_by(h, w.ls[j], ls[j], at);
+    assert(had_by(ls[j], at, w.ls[j].acts.len() as int)) by {
+        lemma_led_step(h, cfg, run, units, k);
+        crate::named::lemma_later(h, cfg, run, units, k, units.len() as int);
+        reveal(lives_are);
+        crate::tokens_here::lemma_had(run[k], w, h, ls, j);
+    }
     c
 }
 

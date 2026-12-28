@@ -105,13 +105,15 @@ Not said:
 
 ## What it takes to delete `resets_answered`
 
-`reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. Each of these needs an excuse in the master's
-`reset_seen`, with the RFC sentence and a witness that the near case is refused (read by cl-resets2, not proved):
+`reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. A connection that was over is no corner any more (resets4):
+`reset_heard` and `own_heard` take the view with the acts that the life had when the datagram came (`had_by`), and `master::over_by` of them is `reset_seen`'s own excuse
+(`resets_left::lemma_was_over_by`). What is left of the corner: `given_elsewhere`; a token that fails `token_alone` at a view with those acts (contradicted, or retired since the turn's clock read);
+and a first ID that names another connection, or a key of the life that opens a packet (not `names_nobody || own_unread`). Each of these needs an excuse in the master's
+`reset_seen`, with the RFC sentence and a witness that the near case is refused, or a server change (read by cl-resets2, not proved):
 
 | Corner | Why the server is silent, lawfully |
 |---|---|
 | `given_elsewhere` | the client broke §10.3.2 ("MUST NOT be used for multiple connection IDs"); the table keeps the first |
-| `was_over` | the connection had ended and takes in nothing (§10.2); `ending` does not cover every way of being over (row e4-end-wide) |
 | `token_alone` fails on `contradicts` | the client broke §19.15 |
 | `token_alone` fails on an ID retired between the turn's clock read and the datagram | §10.3.1: "MUST NOT check for ... connection IDs that have been retired"; the master judges at the clock read |
 
