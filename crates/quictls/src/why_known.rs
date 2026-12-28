@@ -63,7 +63,7 @@ pub open spec fn reasoned(v: SpecQuicServer) -> bool {
 
 pub open spec fn reasoned_by(w: (bool, bool), v: SpecQuicServer) -> bool {
     &&& !(v.h3s.conn.v_phase_spec() is Open)
-    &&& v.h3s.conn.v_close_spec() matches Some((app, c, _)) && (app || reason_by(w, v, c))
+    &&& v.h3s.conn.v_close_spec() matches Some((app, c, y)) && y.len() == 0 && (app || reason_by(w, v, c))
 }
 
 /// If `v` is closing with a transport error, its record gives the reason; and it does if `b`, whatever became of `v` since.
@@ -698,8 +698,8 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
         !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
     ensures
         !(old.h3s.conn.v_phase_spec() is Open) ==> old.h3s.conn.v_phase_spec() is Closing,
-        old.h3s.conn.v_phase_spec() is Open ==> !(new.h3s.conn.v_phase_spec() is Open) && (new.h3s.conn.v_close_spec() matches Some((app, c, _))
-            && (qs_close_due(qs_updated(old, now, true), now) && c == AEAD_LIMIT_REACHED || conn_table_stuck(old.h3s.conn) && c == INTERNAL_ERROR)),
+        old.h3s.conn.v_phase_spec() is Open ==> !(new.h3s.conn.v_phase_spec() is Open) && (new.h3s.conn.v_close_spec() matches Some((app, c, y))
+            && y.len() == 0 && (qs_close_due(qs_updated(old, now, true), now) && c == AEAD_LIMIT_REACHED || conn_table_stuck(old.h3s.conn) && c == INTERNAL_ERROR)),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);

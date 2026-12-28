@@ -333,6 +333,19 @@ pub open spec fn rfc_route(d: Seq<u8>, t: SpecTable) -> SpecRoute {
     }
 }
 
+/// Rules 3 to 5 of `rfc_route`: where a datagram goes whose DCID and reset token name no connection.
+pub open spec fn rfc_past_token(d: Seq<u8>) -> SpecRoute {
+    let h = rfc_header(d, LOCAL_CID_LEN as nat);
+    if opens_connection(d, h) {
+        SpecRoute::NewInitial
+    } else if h matches Some(SpecHeader::UnsupportedVersion { .. })
+        && rfc_version_negotiation(d) is Some {
+        SpecRoute::VersionNegotiation(rfc_version_negotiation(d)->0)
+    } else {
+        SpecRoute::Drop
+    }
+}
+
 // The static key is drawn by this process at start and never leaves it (shell's `Server::boot`), so no other instance
 // makes a token of ours, however a load balancer spreads the packets.
 //

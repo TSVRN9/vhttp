@@ -88,9 +88,10 @@ pub open spec fn ran(a: SpecQuicServer, b: SpecQuicServer, t: u64) -> bool {
         &&& a.h3s.conn.v_phase_spec() is Open
         &&& log_ext(a.log, b.log)
         &&& log_ran(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now))
-        // RFC 9002 §7.7: a packet processed gives a new burst.
+        // RFC 9002 §7.7: a packet processed gives a new burst, and nothing else does.
         &&& (b.h3s.conn.rs is Some) == (a.h3s.conn.rs is Some)
         &&& b.h3s.conn.rs is Some && got_new(a.log, b.log) ==> renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
+        &&& b.h3s.conn.rs is Some && !got_new(a.log, b.log) ==> !renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
         // RFC 9000 §10.1: the packets it processed came at its time.
         &&& rx_timed(a.h3s.conn, b.h3s.conn, clamped(t, a.h3s.conn.now))
     }
@@ -136,6 +137,15 @@ pub proof fn lemma_ran_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicSe
                 quic::api_spec::ld_run::lemma_grew_refl(z);
                 lemma_renewed_on(z, z, y.steps.len() as int, x.steps.len() as int);
             }
+        } else if c.h3s.conn.rs is Some {
+            assert(!got_new(a.log, b.log) && !got_new(b.log, c.log)) by {
+                reveal(got_new);
+                if got_new(a.log, b.log) {
+                    let i = choose|i: int| a.log.len() <= i < b.log.len() && (#[trigger] b.log[i]) is Got;
+                    assert(c.log.take(b.log.len() as int)[i] == c.log[i]);
+                }
+            }
+            quic::api_spec::ld_marks::lemma_unrenewed_cat(y, z, x.steps.len() as int);
         }
     }
 }
@@ -167,13 +177,15 @@ proof fn lemma_ran_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         no_rx(a.log, b.log),
         b.h3s.conn.v_phase_spec() is Open ==> b.h3s.conn.rx_log == a.h3s.conn.rx_log,
-        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_idle(a.h3s.conn.ld, b.h3s.conn.ld) && (b.h3s.conn.rs is Some) == (
+        b.h3s.conn.v_phase_spec() is Open ==> a.h3s.conn.v_phase_spec() is Open && ld_shed(a.h3s.conn.ld, b.h3s.conn.ld) && (b.h3s.conn.rs is Some) == (
         a.h3s.conn.rs is Some),
     ensures
         ran(a, b, t),
 {
     if b.h3s.conn.v_phase_spec() is Open {
         reveal(no_rx);
+        lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
+        quic::api_spec::ld_marks::lemma_unrenewed_shed(a.h3s.conn.ld, b.h3s.conn.ld);
         reveal(got_new);
         lemma_ran_tls(a.h3s.conn.ld, b.h3s.conn.ld, b.log, a.log.len(), clamped(t, a.h3s.conn.now));
     }
@@ -189,7 +201,6 @@ pub(super) proof fn lemma_ran_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
         within(a, b, t),
 {
     if b.h3s.conn.v_phase_spec() is Open {
-        quic::api_spec::ld_frames::lemma_shed_idle(a.h3s.conn.ld, b.h3s.conn.ld);
         reveal(quic::api_spec::conn_on::conn_on);
     }
     lemma_ran_quiet(a, b, t);
@@ -212,7 +223,7 @@ proof fn lemma_ran_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64
             lemma_unfold_v_now_spec(b.h3s.conn);
             reveal(rx_logged);
         } else {
-            lemma_idle_refl(a.h3s.conn.ld);
+            lemma_shed_refl(a.h3s.conn.ld);
             crate::api_spec::qs_acts::lemma_no_rx_refl(a.log);
             lemma_ran_quiet(a, b, t);
         }
@@ -230,7 +241,7 @@ proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServe
 {
     reveal(h3s_step_pump);
     crate::api_spec::qs_acts::lemma_no_rx_refl(s.log);
-    lemma_idle_refl(s.h3s.conn.ld);
+    lemma_shed_refl(s.h3s.conn.ld);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(n.h3s.conn, c.h3s.conn);
     lemma_ran_quiet(s, n, t);
 }
@@ -252,9 +263,9 @@ pub(super) proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Se
         reveal(h3s_step_refeed_kp);
         let rx = rx_of_kp(c0, seq![None, None, a.keys[2]], a.kp, a.failed_lh, qs_nn(a), d, now).0;
         if c1 != c0 {
-            lemma_logged_between(c0, c1, path, 0, now, rx.packets, rx.error);
-            lemma_timed_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
-            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, 0, rx.packets, rx.error, now, rand);
+            lemma_logged_between(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), now, rx.packets, rx.error);
+            lemma_timed_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
+            quic::api_spec::ld_marks::lemma_rs_datagram(c0, c1, path, quic::api_spec::pipe_step::again_len(c0, path, d), rx.packets, rx.error, now, rand);
             lemma_unfold_v_now_spec(c0);
             lemma_unfold_v_now_spec(c1);
         }
@@ -390,7 +401,7 @@ proof fn lemma_ran_none_settle(v2: SpecQuicServer, v3: SpecQuicServer, v4: SpecQ
 {
     reveal(h3s_step_pump);
     crate::api_spec::qs_acts::lemma_no_rx_refl(v2.log);
-    lemma_idle_refl(v2.h3s.conn.ld);
+    lemma_shed_refl(v2.h3s.conn.ld);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_crypto_kept(v4.h3s.conn, v2.h3s.conn);
     lemma_ran_quiet(v2, v4, now);
 }

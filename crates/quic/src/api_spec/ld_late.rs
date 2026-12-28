@@ -1,5 +1,5 @@
 //! When a loss is declared that no ACK frame brought: at the time of the timeout that found it (`lost_by`; RFC 9002 §6.1.2, A.9), or to make
-//! room for a probe, which only a PTO owes (`lemma_owed`; §6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
+//! room for a probe, which only a PTO owes (§6.2.4). And a packet in flight is known by its number (`lemma_sent_apart`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -273,79 +273,6 @@ pub proof fn lemma_sent_apart(r: LdRun, x: int, y: int)
     } else if j < i {
         theorem_sent_once(r, j, i, p.0, q.1, p.1);
     }
-}
-
-/// What makes a space owe a probe: it did already and sent none, or a PTO expired, of it or with a packet of it in flight (RFC 9002 §6.2.4). A
-/// space that owes one is in use.
-pub proof fn lemma_owed(r: LdRun, i: int, x: int)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        0 <= x < 3,
-        r.at(i + 1).v.probes_owed[x] > 0,
-    ensures
-        r.at(i + 1).v.space_gen[x] == 0,
-        !(r.steps[i].act is Pto) ==> r.at(i).v.probes_owed[x] > 0 && !(r.steps[i].act matches LdAct::Sent { k, r: f, .. } && sp(k) == x && !f.path_datagram),
-        r.steps[i].act matches LdAct::Pto { e, .. } ==> r.at(i).v.probes_owed[x] > 0 || r.at(i).fl[x].len() > 0 || (rfc_pto_time_and_space(r.at(i).v, e) matches Some(y)
-            && sp(y.1) == x),
-{
-    lemma_at(r, i);
-    super::ld_fate::lemma_fit(r, i);
-    let (a, act, b) = (r.at(i), r.steps[i].act, r.at(i + 1));
-    assert(ld_fit(a)) by {
-        reveal(ld_ok);
-        if i > 0 {
-            assert(ld_fit(r.steps[i - 1].to));
-        } else {
-            lemma_ld_init_fit(r.first);
-        }
-    }
-    reveal(ld_fit);
-    if act is Pto {
-        let k = if x == 0 {
-            PacketKind::Initial
-        } else if x == 1 {
-            PacketKind::Handshake
-        } else {
-            PacketKind::OneRtt
-        };
-        assert(sp(k) == x);
-        assert(crate::rec_link::store_link(a.v, k, a.fl[sp(k)]));
-    }
-    lemma_owed_step(a, act, b, x);
-}
-
-proof fn lemma_owed_step(a: LdState, act: LdAct, b: LdState, x: int)
-    requires
-        ld_step(a, act, b),
-        rec_inv(a.v),
-        rec_inv(b.v),
-        0 <= x < 3,
-        b.v.probes_owed[x] > 0,
-        act is Pto ==> (a.fl[x].len() == 0 ==> !(a.v.space_count[x] > 0 && a.v.space_count[x] > bl_count(a.v, if x == 0 {
-            PacketKind::Initial
-        } else if x == 1 {
-            PacketKind::Handshake
-        } else {
-            PacketKind::OneRtt
-        }))),
-    ensures
-        b.v.space_gen[x] == 0,
-        !(act is Pto) ==> a.v.probes_owed[x] > 0 && !(act matches LdAct::Sent { k, r: f, .. } && sp(k) == x && !f.path_datagram),
-        act matches LdAct::Pto { e, .. } ==> a.v.probes_owed[x] > 0 || a.fl[x].len() > 0 || (rfc_pto_time_and_space(a.v, e) matches Some(y) && sp(y.1) == x),
-{
-}
-
-/// A packet is given up only while a probe is owed.
-pub proof fn lemma_evicted_owed(r: LdRun, i: int)
-    requires
-        ld_ok(r),
-        0 <= i < r.steps.len(),
-        r.steps[i].act is Evicted,
-    ensures
-        probe_owed(r.at(i).v),
-{
-    lemma_at(r, i);
 }
 
 } // verus!

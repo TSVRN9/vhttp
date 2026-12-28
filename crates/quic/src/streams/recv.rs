@@ -525,6 +525,7 @@ impl Streams {
             } else {
                 assert(event_views(ev@) =~= event_views(ev0).push(ev@.last()@));
             }
+            assert(sflight(ne) == sflight(e0));
             lemma_swap_flight(s0, *self, i as int, ne);
         }
         Ghost(work + cw1 + cw2)
@@ -578,7 +579,7 @@ impl Streams {
             self.failed = true;
             proof {
                 assert(equiv(s0, *self));
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {}
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {}
                 lemma_tidy_same(s0, *self);
                 lemma_post_refl(s0, f@, event_views(ev@), Err(c));
                 lemma_post_after(s0, s0, *self, f@, event_views(ev@), event_views(ev@), Err(c));
@@ -601,7 +602,7 @@ impl Streams {
             self.ids.lemma_wf();
             assert(equiv(s0, s1));
             assert(parts_kept(s0, s1));
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {}
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {}
         }
         let (r, Ghost(c)) = self.deliver(f, id, ev);
         let ghost s2 = *self;
@@ -619,7 +620,7 @@ impl Streams {
             assert(tops_kept(s2, *self));
             assert(tops_kept(s0, s1));
             assert(tops_kept(s0, s2));
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
+            assert forall|j: u64| #[trigger] self.tx_out(j) == s2.tx_out(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
         (r, Ghost(work))
@@ -1480,7 +1481,7 @@ impl Streams {
             self.failed = true;
             proof {
                 assert(equiv(s0, *self));
-                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {}
+                assert forall|j: u64| #[trigger] self.tx_out(j) == s0.tx_out(j) by {}
                 lemma_tidy_same(s0, *self);
                 lemma_post_refl(s0, f@, event_views(ev@), Err(c));
                 lemma_post_after(s0, s0, *self, f@, event_views(ev@), event_views(ev@), Err(c));
@@ -1502,7 +1503,7 @@ impl Streams {
             self.ids.lemma_wf();
             assert(equiv(s0, s1));
             assert(parts_kept(s0, s1));
-            assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {}
+            assert forall|j: u64| #[trigger] s1.tx_out(j) == s0.tx_out(j) by {}
         }
         let r = self.deliver_b(f, id, ev, Tracked(bud));
         let ghost s2 = *self;
@@ -1519,7 +1520,7 @@ impl Streams {
             assert(tops_kept(s2, *self));
             assert(tops_kept(s0, s1));
             assert(tops_kept(s0, s2));
-            assert forall|j: u64| #[trigger] self.tx_flight(j) == s2.tx_flight(j) by {}
+            assert forall|j: u64| #[trigger] self.tx_out(j) == s2.tx_out(j) by {}
             lemma_post_after(s0, s2, *self, f@, event_views(old(ev)@), event_views(ev@), r);
         }
         r
@@ -1945,8 +1946,8 @@ fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Gh
             &&& final(e).recv == old(e).recv
             &&& final(ev)@ == old(ev)@
             &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
-            &&& sflight(*final(e)) == sflight(*old(e))
         },
+        sflight(*final(e)) == sflight(*old(e)),
         r.0 ==> {
             &&& old(e).send->0.reset_spec() is None
             &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)
@@ -2045,8 +2046,8 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): 
             &&& final(e).recv == old(e).recv
             &&& final(ev)@ == old(ev)@
             &&& old(e).send matches Some(p0) ==> final(e).send->0.reset_spec() == p0.reset_spec()
-            &&& sflight(*final(e)) == sflight(*old(e))
         },
+        sflight(*final(e)) == sflight(*old(e)),
         stop ==> {
             &&& old(e).send->0.reset_spec() is None
             &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == crate::send_stream::echo_code(f@->StopSending_error_code)

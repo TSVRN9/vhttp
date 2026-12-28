@@ -18,7 +18,7 @@ proof fn lemma_packet_keyed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
         0 <= j < ps.len(),
     ensures
         keys_of(h, cfg, l, a, ps[j].kind, gens[j]) is Some,
-        !discarded(h, cfg, l, a, ps[j].kind),
+        !space_done(h, cfg, l, a, ps[j].kind),
         gen_ok(h, cfg, l, a, ps[j], gens[j]),
 {
     hide(gen_ok);
@@ -68,7 +68,7 @@ proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     assert forall|j: int| 0 <= j < ps.len() implies keys_of(h, cfg, l, a, (#[trigger] ps[j]).kind, gens[j]) is Some by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
     }
-    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
+    assert forall|j: int| 0 <= j < ps.len() implies !space_done(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
         lemma_packet_keyed(h, cfg, l, a, at, ps, gens, j);
     }
 }

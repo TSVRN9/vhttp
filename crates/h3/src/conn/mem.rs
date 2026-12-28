@@ -152,13 +152,13 @@ pub proof fn lemma_h3_conn_parts()
     crate::api::lemma_h3_cost_values();
 }
 
-/// The most bytes of the entry constants and the machines' (`mem_h3()` = 4,194,304).
+/// The most bytes of the entry constants and the machines' (`mem_h3()` = 4,122,560).
 pub(super) proof fn lemma_mem_consts()
     ensures
         req_bytes_max() == 896 + 38_663,
         uni_bytes_max_e() == 256 + 20_560,
         H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_UNI as nat) * uni_bytes_max_e()
-            <= 0x40_0000,
+            <= 0x3e_e7c0,
 {
     assert(hd_bytes_max() == 38_663) by (compute_only);
     assert(uni_bytes_max() == 20_560) by (compute_only);

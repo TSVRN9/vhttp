@@ -481,7 +481,7 @@ proof fn lemma_refed_count(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, pat
         let o = rx_of_kp(c, ks, a.kp, a.failed_lh, qs_nn(a), d, now).0;
         lemma_refed_walk(d, ks, a.kp, a.failed_lh, largest3(c), qs_nn(a), now, c.v_pto_spec());
         if b.h3s.conn != c {
-            lemma_taken_few(c, b.h3s.conn, path, 0, o.packets, o.error, now, rand);
+            lemma_taken_few(c, b.h3s.conn, path, quic::api_spec::pipe_step::again_len(c, path, d), o.packets, o.error, now, rand);
         }
     }
 }

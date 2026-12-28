@@ -198,6 +198,7 @@ pub open spec fn answer_plain(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: A
 /// A client that is asked for its address comes back, if it does so before the token expires.
 pub proof fn lemma_comes_back(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, read2: u64, ch: Seq<u8>)
     requires
+        read2 < crate::io::CLOCK_END,
         pool.len() == crate::io::RAND_POOL,
         first_initial(d, pool),
         ch.len() == 241,

@@ -124,17 +124,20 @@ proof fn lemma_used_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: Sp
         q.tls.tp == l.tp,
         sealed_in_use(ps, q),
     ensures
-        forall|j: int| 0 <= j < ps.len() ==> !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind),
+        forall|j: int| 0 <= j < ps.len() ==> !space_done(h, cfg, l, a, (#[trigger] ps[j]).kind),
 {
     hide(quictls::api_spec::qs_acts::gone);
     hide(discarded);
     assert(norm(raw(h, a)) == norm(q.log)) by {
         reveal(told_by);
     }
-    assert forall|j: int| 0 <= j < ps.len() implies !discarded(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
+    assert forall|j: int| 0 <= j < ps.len() implies !space_done(h, cfg, l, a, (#[trigger] ps[j]).kind) by {
         let k = ps[j].kind;
-        assert(!gone(q.tls.cfg, q.tls.tp, q.log, k));
+        assert(!quictls::api_spec::qs_nums::behind(q, k));
         crate::heard_fold::lemma_in_use(h, cfg, l, a, q.log, k);
+        let m = Life { acts: a, ..l };
+        crate::ran::lemma_tls_told(h, cfg, m, q.log);
+        lemma_tls_life(h, cfg, m, l, a);
     }
 }
 

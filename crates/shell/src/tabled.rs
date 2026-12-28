@@ -136,7 +136,7 @@ pub proof fn lemma_sends_decide(a: Seq<Act>, xs: Seq<Act>)
         assert(b[i] == a[i]);
     }
     assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) implies is_lost(a, k, pn) by {
-        let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+        let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn);
         if i >= a.len() {
             assert(b[i] == xs[i - a.len()]);
         }

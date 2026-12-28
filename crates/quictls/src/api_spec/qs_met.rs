@@ -81,7 +81,7 @@ pub open spec fn left_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
 /// The walk of `d` kept a packet in error, `h`, at `stop`, which was dropped for one of the reasons too.
 pub open spec fn error_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, h: SpecPlain, took: Seq<bool>, offs: Seq<nat>, stop: nat) -> bool {
     let (c, ps) = (o.h3s.conn, opened_by(o, d, now));
-    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop)
+    &&& drops_by(o, n, d, path, now, took) && walked(o, d, now, offs, stop) && offs == walk_offs(o, d, now)
     &&& error_by(o, d, now) matches Some((_, e)) && e == h
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps.push(h), took.push(false), ps.len() as int)
 }

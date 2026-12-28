@@ -5,7 +5,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::decided::agrees;
-use crate::home_fits::{held_tied, lemma_tracked_tied};
+use crate::home_owed::{held_tied, lemma_tracked_tied};
 use crate::exact::*;
 #[cfg(verus_keep_ghost)]
 use crate::home_rtt::tps_as;
@@ -70,7 +70,7 @@ proof fn lemma_decided_sends(a: Seq<Act>, xs: Seq<Act>)
             assert(b[i] == a[i]);
         }
         if is_lost(b, k, pn) {
-            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
+            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Lost { k: k2, pn: n, .. } && k2 == k && n == pn);
             if i >= a.len() {
                 assert(b[i] == xs[i - a.len()]);
             }

@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index aae2be019..113a9e2f9 100644
+index 2464157f9..a31c288e9 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -2138,7 +2138,7 @@ impl Connection {
+@@ -2205,7 +2205,7 @@ impl Connection {
                  }
              }
              let ghost b4 = *self;
--            self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h, Ghost(cx), Tracked(bud));
-+            self.close_on_error(path, datagram_len, first.as_slice(), known, 0x1, &h, Ghost(cx), Tracked(bud));
+-            self.close_on_error(path, datagram_len, first.as_slice(), code, &h, Ghost(cx), Tracked(bud));
++            self.close_on_error(path, datagram_len, first.as_slice(), 0x1, &h, Ghost(cx), Tracked(bud));
              proof {
                  Connection::lemma_n9_trans(s1, b4, *self, rand@);
                  let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_add_work(b4, *self, e, cx);

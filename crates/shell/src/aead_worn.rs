@@ -196,7 +196,7 @@ proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bo
 }
 
 /// The key phase that quictls closes for is the last one the acts sent in.
-proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
+pub proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
     requires
         crate::gens::gens_told(h, a, p),
         p.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen),
@@ -763,7 +763,7 @@ proof fn lemma_begun_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),
     ensures
-        u matches Unit::Datagram { d, from, now, rnd } && route_spec(old.route, d) is NewInitial && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+        u matches Unit::Datagram { d, from, now, rnd } && shell_route(old, d, from) is NewInitial && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
         new_slot(old, new) == c,
 {
     let (d0, now0, r0, tp0, ev0) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
@@ -813,7 +813,7 @@ pub proof fn lemma_worn_begun(old: SpecServer, u: Unit, new: SpecServer, c: Conn
 
 /// The states of a transmit unit.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, o: Map<int, int>, j: int, a: Seq<Act>, m: int)
+pub proof fn lemma_chain_worn(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, o: Map<int, int>, j: int, a: Seq<Act>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         chain_of(old, c, now, new) == (chain, paths),

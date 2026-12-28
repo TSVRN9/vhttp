@@ -659,7 +659,7 @@ pub proof fn lemma_full_moved(h: Seq<Ev>, cfg: SpecConfig, m: Life, wa: Seq<Act>
         }
         assert(forall|kd: PacketKind, pn: u64| #[trigger] is_lost(y, kd, pn) ==> is_lost(a, kd, pn)) by {
             assert forall|kd: PacketKind, pn: u64| #[trigger] is_lost(y, kd, pn) implies is_lost(a, kd, pn) by {
-                let i = choose|i: int| 0 <= i < y.len() && ((#[trigger] y[i]) matches Act::Lost { k: k2, pn: q } && k2 == kd && q == pn);
+                let i = choose|i: int| 0 <= i < y.len() && ((#[trigger] y[i]) matches Act::Lost { k: k2, pn: q, .. } && k2 == kd && q == pn);
                 assert(a[i] == y[i]);
             }
         }

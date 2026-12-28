@@ -11,7 +11,7 @@ Branch phase-cl-opened2, on phase-srv-int with phase-cl-close-opened merged in.
   `qs_met::left_out` names the same `walk_offs`.
 - A datagram longer than `MAX_UDP_PAYLOAD` has no walk; its entries name some places where its packets open.
 
-Not yet used by the shell: `packets_left::turned_oddly`, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
+The shell reads it for a packet in order (`packets_left::lemma_opened_first`): `turned_oddly` excuses an ID or keys out of use only of a packet in error. Else `first_met::full_oddly` and `left_behind` stand, and so does the premise.
 
 ## Left
 
@@ -22,3 +22,9 @@ Not yet used by the shell: `packets_left::turned_oddly`, `first_met::full_oddly`
 3. The first datagram: `qs_first` to expose the walk's places for `first_met::full_oddly`.
 4. `left_behind` (row e4-gen-tried): two invariants are not stated (the server moves on only with a packet of the last keys used opened; it
    begins no generation without a 1-RTT packet of the client's), and `tries_gen` read at the start of a turn may ask for keys dropped since.
+
+## Checked, at 5c996e591
+
+quictls whole, seeds 0-4 (max `pump_front` 6,748,198); shell whole, seed 0 (max `used::lemma_idle_used` 6,869,178); `shell::credit` seeds 1-4;
+`cargo test` of quic, h3, quictls, shell; the text gates of `prepush.sh` but `check-quotes`, whose 19 bad citations are in crates/tls and
+crates/wire, which this branch does not change. Not run: verify.sh, shell on five seeds, ct-check, ct-binary, interop, mutants.

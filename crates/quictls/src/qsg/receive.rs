@@ -170,6 +170,7 @@ pub open spec fn refed_half(s2: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuic
     &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
     &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
     &&& rx_logged(s2, s2b, d)
+    &&& only_app(s2.log, s2b.log)
     &&& qs_kp_glue(s2b, v)
     &&& crate::api_spec::tls_broke::tls_told(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -259,6 +260,40 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
     }
 }
 
+/// `receive_kept`'s end: what holds after the AEAD limit's close (`v3c`) holds after the stash (`v4`), too.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_end(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId,
+    now: u64, r: SpecRand, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+    requires
+        rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        quic::api::conn::conn_inv(v0.h3s.conn),
+        quic::api::conn::conn_inv(v3c.h3s.conn),
+        v3c == (SpecQuicServer { h3s: v3c.h3s, ..v3 }),
+        qs_aead_close(v3, v3c, now),
+        qsg_core_ok(v3c),
+        v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
+        v3c.h3s.conn.v_crypto_kept(v3.h3s.conn),
+        v3c.h3s.conn.v_out_log() == v3.h3s.conn.v_out_log(),
+        kp_step(v3, v3c),
+        kp_pre(v3c),
+        v4 == (SpecQuicServer { stash: stash_after(v0, v3c, d, path), ..v3c }),
+    ensures
+        qsg_core_ok(v4),
+        ended_ok(v4),
+        v4.keys.len() == 3,
+        kp_pre(v4),
+        v4.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v4.h3s.conn),
+        v_loads_ok(v4.h3s.conn),
+        qs_events(v4) <= qs_events(v0) + 2 * d.len(),
+        rx_kept(v0, v4, d, path, now, r, (s1, s2, s2b), v3, v3c),
+{
+    lemma_rx_post_ok(v0, v3, d, path, now, r, s1, s2, s2b);
+    lemma_rx_unopened(v0, v3, v3c, d, path, now, r, s1, s2, s2b);
+    lemma_ended_kept(v3c, v3);
+    lemma_stash_pre(v3c, v4);
+    reveal(rx_kept);
+}
+
 /// The stash alone moves nothing the invariant reads.
 proof fn lemma_stash_pre(v3c: SpecQuicServer, v4: SpecQuicServer)
     requires
@@ -311,6 +346,8 @@ proof fn lemma_received(v0: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         quic::conn::conn_ld_ok(v0.v_conn_spec()) && quic::conn::conn_ld_ok(v.v_conn_spec()),
         crate::api_spec::qs_keyed::keyed(v),
         v.h3s.conn.v_phase_spec() is Open && v.tls.hs.phase is Complete ==> v.h3s.conn.v_live(PacketKind::OneRtt),
+        quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
+        quic::api_spec::conn_fed::trs_lawful(v.v_conn_spec()),
     ensures
         receive_step(v0, d, path, now, r, v, ev),
 {
@@ -1406,13 +1443,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v3c = self.view();
         proof {
             self.s.lemma_wf();
-            lemma_rx_unopened(v0, v3, v3c, d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
         }
         self.stash_keep(d, path, ends, Ghost(v0), Tracked(b));
         proof {
-            lemma_ended_kept(v3c, v3);
-            lemma_stash_pre(v3c, self.view());
-            reveal(rx_kept);
+            lemma_kept_end(v0, v3, v3c, self.view(), d@, path, now, qs_rand(*r), mid.0, mid.1, mid.2);
         }
         Ghost((mid, v3, v3c))
     }
@@ -1434,6 +1468,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost v0 = self.view();
         proof {
+            self.s.lemma_wf();
             self.lemma_timer();
             lemma_receive_asks(d@.len() as nat);
             lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());

@@ -13,7 +13,7 @@ use crate::frame::SpecFrame;
 use crate::h3s_rxall::*;
 use crate::reassembly::{lemma_contiguous_exists, lemma_contiguous_le, rfc_contiguous, rfc_received};
 use crate::recv_stream::*;
-use crate::streams::{chunks_in, cut_off, ev_match, fin_in, part_took, rx_of, lemma_turns_most, to_read, TURNS_MOST};
+use crate::streams::{lemma_turns_most, to_read, TURNS_MOST, chunks_in, cut_off, ev_match, fin_in, part_took, rx_of};
 
 verus! {
 

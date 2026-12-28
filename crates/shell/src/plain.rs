@@ -129,7 +129,7 @@ proof fn lemma_unit_plain(old: SpecServer, u: Unit, new: SpecServer, w: World)
         Unit::Observe { e } => if e is Clock {
             lemma_tick_plain(old, w);
         },
-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+        Unit::Datagram { d, from, now, rnd } => match shell_route(old, d, from) {
             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 lemma_heard_plain(old, new, w, c, n, r);
             },

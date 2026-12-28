@@ -436,10 +436,13 @@ pub proof fn lemma_came_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: nat
     assert(came_at(b, d, g, pn, off, seen, key));
 }
 
-/// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one.
+/// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one; and no
+/// packet recorded is of a phase after the one held.
 pub open spec fn kp_low(kp: Option<SpecKeyPhase>) -> bool {
-    kp matches Some(k) ==> k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen
-        ==> f <= z.0)
+    kp matches Some(k) ==> {
+        &&& k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen ==> f <= z.0)
+        &&& forall|z: (u64, nat)| #[trigger] k.rx.contains(z) ==> z.1 <= k.gen
+    }
 }
 
 /// The key phase's record `y` of the packets that opened is `x`, or that and one more, `d`'s.
@@ -550,7 +553,7 @@ pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> 
     &&& !(o.h3s.conn.v_phase_spec() is Open) ==> n.log == o.log
     // what the connection processed is entered, each packet once
     &&& super::qs_link::pkts_told(o) ==> super::qs_link::pkts_told(n)
-    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, w)) && !app && w.len() == 0
         && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c) && closed_told(n.h3s.conn, o.log, n.log, c))
     &&& recs_told(o, n)
 }
@@ -601,7 +604,7 @@ pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
     &&& streams_took_log(c, n.log)
     &&& c.v_client_scid_spec() == scid_of(n.log)
     &&& super::qs_link::pkts_told(n)
-    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x)
+    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, w)) && !app && w.len() == 0 && reason_in(Seq::empty(), a, n.log, x)
         && closed_told(c, a, n.log, x))
 }
 
