@@ -566,7 +566,7 @@ proof fn lemma_first_len(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
 
 /// `packet_allowed` of a first Initial packet with one frame, from its parts.
 #[verifier::spinoff_prover]
-proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+pub(super) proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         ps.len() == 1 && gens.len() == 1 && gens[0] == 0,
         ps[0].kind is Initial,
