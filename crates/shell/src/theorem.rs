@@ -1155,7 +1155,8 @@ pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
         // a client is told of the stop, or its connection ended, only in a turn that began after the stop was asked for
         Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist) && stop_read(old.hist),
-        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool),
+        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && work_pool(old.hist, pool)
+            && routes_held(old),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,

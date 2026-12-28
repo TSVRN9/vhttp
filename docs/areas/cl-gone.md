@@ -6,9 +6,10 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 
 | Step | What | Where |
 |---|---|---|
-| 1 | of a connection to one address that was over once it took a packet (the client's CONNECTION_CLOSE, or a violation seen in that packet): the packet came first of its datagram, nothing had ended the connection before it, it asked for no retirement, and there is no other ground (reset token, numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_packet`, from `gone_took` |
+| 1 | of a connection to one address that was over once it took a packet (the client's CONNECTION_CLOSE, or a violation seen in that packet): the packet came first of its datagram, nothing had ended the connection before it, it asked for no retirement, and there is no other ground (the reset token of a connection that no reset ended, numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_packet`, from `gone_took` |
 | 2 | of a connection to one address that we closed: a close of ours went out, the client had proved its address, and nothing had ended the connection before the last datagram it sent while open | `gone_closed::lemma_gone_ours`, from `gone_kept` and `gone_took` |
 | 3 | a client that never proved its address is excused only if the acts show a reason a close of ours would carry and nothing live after it (`shut_said`); an abandoned handshake is proved through the timer | `over_why::lemma_held_said`, `gone_told::lemma_gone_how_said`, `gone_idle` |
+| 4 | a connection that a reset ended (`Act::Reset`, RFC 9000 §10.3.1) is excused no longer: `gone_kept`, `gone_took` and `closed_by_packet`/`closed_by_server` set `token_came` aside only `!was_reset`. The unit that added the reset took it from open to draining, and it is kept three PTOs from there, which no datagram moves | `gone_reset::lemma_reset_drains`, `gone::Else::drains` |
 
 `gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else_said` (`end_told`, or `unproved` and `shut_said`) or `failed_shut`, and not
 `gone_closed::closed_by_packet` or `closed_by_server`. No statement changed and the server did not change.
@@ -27,20 +28,22 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   `gone_took`'s other disjunct, `lasted_for`, bounds only the shortest period the packet's frames gave. `gone_lift` has to give `lasted_at` when the
   unit that ended the connection began after the packet (`last_word` with `v < n`, gone_kept.rs).
 - A close of ours to a client that had not proved its address, or after something else had ended the connection.
-- A close that really was held back from a client that had not proved its address. It needs `shut_unsaid` (where the close is for a `may_close`
-  error or a stop), and its `!close_fits` is not to be had yet:
-  - `amps_low::slot_low` bounds what the path counts from below only while the connection is open; needed at Closing views too (quic counts a
-    datagram on a known path there, `rx.rs`, `on_recv_closing`).
-  - Nothing ties `master::bytes_from` (datagrams that name the connection) to `amps_low`'s `recv_by` (datagrams the server gave it): needed
-    `bytes_from <= recv_by` for a life at one address (the routing half of row owes-pathless).
-  - Read off the code, no test: quic does not validate the path on the Handshake packet that closes the connection (`api_spec/held.rs`), while
-    `master::validated` counts every Handshake packet opened, so `close_fits` holds there although quic may hold the close (for
-    `CRYPTO_BUFFER_EXCEEDED`, a `may_close` error, after a flight that used the allowance). RFC 9000 §8.1 says "can consider", so the server
-    may hold it; to meet the statement it has to validate the path there.
+- A close that really was held back from a client that had not proved its address. No drop is newly excluded yet. It needs `shut_unsaid`
+  (where the close is for a `may_close` error or a stop) and its `!close_fits`. Done for it:
+  - quic validates the path on a Handshake packet that also closes the connection (`conn/rx_gone.rs`, `validate_closed_b`; RFC 9000 §8.1),
+    so `close_fits`, which counts every Handshake packet opened, no longer says a close fits that quic holds
+    (docs/rca/2026-12-28-close-held-on-the-closing-handshake-packet.md).
+  - `amps_low::slot_low` bounds what path 0 counts from below in Closing views too.
+  - `amps_named::lemma_named_counted`: from a life's first address, `bytes_from` is at most what the server gave it (`recv_by`).
+    `amps_named::lemma_from_counted`: so at most what path 0 counts. Neither has a caller yet (`scripts/proof-callers.sh` says so).
+  Still needed, neither written:
+  - quic: a Closing connection that has not sent its close has no room for one (`sent + CLOSE_DATAGRAM_MAX > 3 * received` on path 0). A
+    datagram received after the last transmit restores room, so the shell also has to know that a transmit was asked for since.
+  - shell: what path 0 counts as sent is at most `master::bytes_to` for that address (the twin of `amps_low`, for sends).
+  - For `unproved` to mean "no Handshake packet at all", `api_spec/held.rs`'s `hs_logged` has to cover the closing packet too.
 - An end by a packet that came behind another of its datagram (needs `woven::whole_one` of cl-quits), or in the first datagram of all, or for what TLS made of it.
 - `told_retire`, a reset token, numbers used up, a path that failed. Read off the code, none of these proved:
-  - a reset token: the server drains for three PTOs (`quic/src/conn/app.rs`, `drain_on_reset`), so a drop after an `Act::Reset` should be provable
-    from `end_at`; `gone_kept` and `gone_took` leave every `token_came` aside, and would have to leave only the unreset ones.
+  - a token datagram that ended nothing as a reset (`token_came` and `!was_reset`): the connection was not open, and §10.3.1 counts its draining period anew.
   - a failed path at one address: the server still sends PATH_CHALLENGE on the handshake's path to probe the MTU (`conn/cids.rs`,
     `needs_mtu_probe`), so "one address, never asked" is not free.
 - **Several addresses** (row mm-rec-paths). Needed of `cl-recpaths`: its `paths_rtt::lemma_paths_told` (step 4 of docs/areas/cl-recpaths.md), that is
@@ -67,8 +70,6 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
 - **`told_retire`.** `on_new_cid_frame` closes only if the connection is `stranded()`. After a NEW_CONNECTION_ID that breaks no rule one ID at or
   past the floor should always be left, so at one address this looks unreachable; needed is that invariant of `PeerCids` and of `settle_ids` in
   quic, and `gone.rs`'s `retire_end` would then have to say "stranded", not only "the last packet retires".
-- **A reset token.** `gone_kept` and `gone_took` set `token_came` aside. To narrow them to unreset connections, `lemma_end_late` needs a unit ended
-  by `Act::Reset`, which is no `live_act`: a new lemma for the draining deadline of `on_reset_candidate`.
 
 
 ## The first datagram: what the proof has to rest on (read, not yet written)
@@ -84,3 +85,27 @@ that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot 
 2. shell: `home_slot`'s `sync` (or just `rtt` and `their_mad`) for that slot, whatever its phase (`home_new.rs` does it for one born open).
 3. shell: born-closed forms of `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late`, from `lemma_born_shut`.
 4. shell: the relation of the server's own lives for act 0, beside `gone_took` (which asks `0 < s`).
+
+Done so far (proved, seeds 0-4; none of it narrows `gone_excused` yet):
+
+- 1: `quictls::qsg::born::lemma_born_rtt` (on `quic::api_spec::ld_born::lemma_unsent_rtt`): an accepted connection's recovery has sent nothing
+  and has the initial round trip, open or closed.
+- 2, the statement's half: `shell::born_rtt::lemma_mute_rtt`: so has `master::rtt` of acts that sent nothing ack-eliciting.
+
+- 2, the rest, for a connection that took the client's parameters or whose client names no more than 25 ms: `born_rtt::lemma_born_pto`,
+  three of the slot's PTO are at least `three_ptos` of acts that sent nothing ack-eliciting.
+
+Left of 2 is a server bug (read in the code, no run shows it yet). `quictls::qsg::events::apply_checked` closes with PROTOCOL_VIOLATION (RFC 9001
+§4.1.3: unread data below a level whose keys TLS gives) before any event is applied, `PeerParams` too, so the closing period is three PTOs of
+25 ms although TLS told the client's `max_ack_delay`. The mend needs a way to hand the parameters to the connection that does not itself close it
+(`on_peer_params` would close with TRANSPORT_PARAMETER_ERROR for refused ones, and `batch_stop` gives PROTOCOL_VIOLATION precedence), before
+`key_changes` shuts. Then 3 and 4.
+
+3, in part: `born_gone::lemma_born_kept_view` (and `lemma_born_period`, `lemma_born_kept_first`): a slot born closing or draining is kept, at every
+view since, until three of its PTO from the datagram that made it. With `born_rtt::lemma_born_pto` that is the born form of `lemma_end_late`.
+
+Left before `gone_excused` can be narrowed for these (none proved):
+- a slot born `Closed` (only by a retirement in its Initial packets, which no rule allows): `born_gone` asks Closing or Draining;
+- that a connection born closed has not taken the client's parameters, or took ones of 25 ms or more (`lemma_born_pto`'s hypothesis);
+- the lives: that the acts of such a connection say it was born closed (for `a[0] is Refused`: `idled::lemma_born_unmoved` and `unbroken`), and the
+  transport to the drop (`gone_lift::lemma_why_told` takes it; `lemma_kept_else` asks a slot before the ending unit).

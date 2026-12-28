@@ -70,6 +70,8 @@ pub mod ids_count;
 pub mod sent_order;
 #[cfg(verus_keep_ghost)]
 pub mod amps_low;
+#[cfg(verus_keep_ghost)]
+pub mod amps_named;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -243,6 +245,8 @@ pub mod gone_first;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_reset;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tied;
@@ -250,6 +254,10 @@ pub mod gone_tied;
 pub mod gone_told;
 #[cfg(verus_keep_ghost)]
 pub mod gone_took;
+#[cfg(verus_keep_ghost)]
+pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod born_gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_closed;
 #[cfg(verus_keep_ghost)]

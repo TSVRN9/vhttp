@@ -70,21 +70,23 @@ pub open spec fn token_end(h: Seq<Ev>, c: SpecConn) -> bool {
 /// What closes a connection for good though none of the packets and datagrams say so: `held`, its close was held back by the
 /// limit of RFC 9000 §8.1; `timed`, its idle timeout, its handshake's deadline or a failed path; or the clock is at its end. With `till`
 /// the connection ended before, and is kept until then (RFC 9000 §10.2). With `mute` it drained, or was over, before, with so many datagrams
-/// sent, and sends no more (§10.2.2).
+/// sent, and sends no more (§10.2.2). With `drains` it has been draining since it was open, so what it is kept until no datagram moves.
 pub struct Else {
     pub held: bool,
     pub timed: bool,
     pub till: Option<int>,
     pub mute: Option<nat>,
+    pub drains: bool,
 }
 
 /// The connection `c`, that is not open, is kept until `d` at least, unless it can send no more, its path failed (`x.timed`), or the client
-/// said that it has no state left (§10.3.1: the draining period is then counted anew).
+/// said that it has no state left (§10.3.1: the draining period is then counted anew, but not of one that drains, `x.drains`).
 pub open spec fn kept_till(h: Seq<Ev>, now: u64, x: Else, c: SpecConn, d: int) -> bool {
     let ph = c.v_phase_spec();
     &&& !(ph is Open)
-    &&& ph is Closing || ph is Draining && !token_end(h, c) ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
-    &&& ph is Closed ==> d <= now || token_end(h, c) || spent_all(c.out_log) || x.timed || now == u64::MAX
+    &&& x.drains ==> !(ph is Closing)
+    &&& ph is Closing || ph is Draining && (x.drains || !token_end(h, c)) ==> (c.lc.lc.deadline_spec() matches Some(t) && (d <= t || t == u64::MAX))
+    &&& ph is Closed ==> d <= now || token_end(h, c) && !x.drains || spent_all(c.out_log) || x.timed || now == u64::MAX
 }
 
 /// The connection's state is one that `h` and `x` tell the reasons for, at the time `now`.
@@ -172,6 +174,7 @@ pub proof fn lemma_state_later(h: Seq<Ev>, now: u64, x: Else, h2: Seq<Ev>, now2:
         now < now2 && c.v_phase_spec() is Closing && !closed_sent(c) ==> x2.held,
         x2.till == x.till || x2.till is None,
         x2.mute == x.mute || x2.mute is None,
+        x2.drains == x.drains || x2.till is None,
     ensures
         state_told(h2, now2, x2, c),
 {
@@ -384,10 +387,10 @@ pub proof fn lemma_state_unit(old: SpecServer, u: Unit, new: SpecServer, c: Conn
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
     ensures
-        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute }, new.slots[c].q.h3s.conn),
+        state_told(new.hist, new.last_now, Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }, new.slots[c].q.h3s.conn),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute };
+    let y = Else { held: x.held || holds_back(old, u, c), timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains };
     let now = old.last_now;
     match u {
         Unit::Observe { e } => {
@@ -416,7 +419,7 @@ proof fn lemma_state_timer(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(new.hist, old.last_now, y, old.slots[c].q.h3s.conn),
-        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute }),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -471,7 +474,7 @@ proof fn lemma_state_other(old: SpecServer, u: Unit, new: SpecServer, c: ConnId,
         new.slots.contains_key(c),
         state_told(old.hist, old.last_now, x, old.slots[c].q.h3s.conn),
         state_told(old.hist, old.last_now, y, old.slots[c].q.h3s.conn),
-        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute }),
+        y == (Else { held: x.held, timed: x.timed || times_out(old, u, new, c), till: x.till, mute: x.mute, drains: x.drains }),
     ensures
         state_told(new.hist, new.last_now, y, new.slots[c].q.h3s.conn),
 {
@@ -527,7 +530,7 @@ pub open spec fn timed_since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: 
 }
 
 pub open spec fn since(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> Else {
-    Else { held: held_since(run, units, k, c), timed: timed_since(run, units, k, c), till: None, mute: None }
+    Else { held: held_since(run, units, k, c), timed: timed_since(run, units, k, c), till: None, mute: None, drains: false }
 }
 
 /// At view `k` slot `c`'s connection has the reasons for its state.
@@ -572,7 +575,7 @@ proof fn lemma_over_next(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
     let (y, x) = (since(run, units, i, c), since(run, units, i + 1, c));
     lemma_state_unit(old, u, new, c, y);
     lemma_since_next(run, units, i, c);
-    lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c), till: None, mute: None },
+    lemma_state_later(new.hist, new.last_now, Else { held: y.held || holds_back(old, u, c), timed: y.timed || times_out(old, u, new, c), till: None, mute: None, drains: false },
         new.hist, new.last_now, x, new.slots[c].q.h3s.conn);
 }
 
@@ -645,7 +648,7 @@ pub proof fn lemma_over_untold_rejects(h: Seq<Ev>, now: u64, c: SpecConn)
         h.len() == 0,
         now < u64::MAX,
     ensures
-        !state_told(h, now, Else { held: false, timed: false, till: None, mute: None }, c),
+        !state_told(h, now, Else { held: false, timed: false, till: None, mute: None, drains: false }, c),
 {
     reveal(state_told);
 }
