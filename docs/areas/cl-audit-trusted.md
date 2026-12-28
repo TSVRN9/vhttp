@@ -97,6 +97,6 @@ Left:
 - shell over the rlimit: `home_end::lemma_anywhere_end` (and `lemma_rests_end`, order-sensitive),
   `home_ack::lemma_packet_ack`, `critic::busy::lemma_pings_are_no_progress_rejects`; then `impl_units`
   (`lemma_part_pre`, `lemma_finish`, `part`, now with their own solver) and the whole crate again.
-- ct-check: asks and step pins updated; no run has passed yet.
+- ct-check: passes (exit 0) after re-pinning asks, steps, wire's and quic's totals and one erased-ghost label.
 - not run: seeds 1-4, `scripts/prepush.sh`, the text gates after the last shell edits.
 - `tools/rfc-quantity-allow.txt` has two stale vouches (the merge's file), so `rfc-quantity.sh` is red.
