@@ -46,16 +46,12 @@ Rulings:
 
 Checked at 8ea373394: quick.sh (seed 0) on the changed modules and their direct users, cargo test, the gates, ct-check. Not run: seeds, whole crates.
 
-## Two places where the statement refuses a lawful server (open)
+## Two places where the statement refused a lawful server (closed)
 
-`84c86fd30` loosened the statement for both; it is reverted, since a looser statement needs the owner's approval (asked for).
+The owner ruled both on 2026-12-28 (relayed by the reviewing session; `cb67daabd`, the change of `84c86fd30`):
 
-1. **The lifetime cap.** `owes_id` asks `seqs_issued(kept_out) < ISSUE_CAP_LIFETIME`, and quic does not send a lost NEW_CONNECTION_ID again
-   once the client retired its ID. The server can meet this: RFC 9000 §13.3 has the frame "retransmitted if the packet containing them is
-   lost". To do: keep such a number pending, and send it while fewer IDs than the client's limit are in use (`frame_ok` counts it with them).
-2. **A repeat within one draw.** `issue_cids` refuses a candidate whose reset token one of the same draw has; `id_draw_repeated` counts only
-   draws before this turn's clock read. A later turn does not help: the ID is owed at the clock read between, and every retry can repeat
-   again. No proof excludes it without assuming the MAC injective. This one needs the statement.
+1. **The lifetime cap** counts every ID sent (`seqs_issued(frames_out) < ISSUE_CAP_LIFETIME`), not those kept.
+2. **A repeat within one draw** excuses, as one of an earlier draw does (`id_draw_repeated`).
 
 ## Where the lift stands
 
@@ -78,10 +74,8 @@ Left, all in shell:
 Done in `quic`: `LocalCids::lemma_all_sent` and `rfc_conn::lemma_ids_said` (with no frame waiting, every number issued was sent and none
 retired is in use), beside the refusal facts above.
 
-`NewId` can be lifted but for the two open cases without any change to the statement, which narrows the premise:
+With the two rulings above nothing stands in the way of lifting `NewId` whole:
 
-- **Corner**, said of the acts: `seqs_issued(frames_out) >= ISSUE_CAP_LIFETIME` (all numbers went out), or some ID the draw would give repeats
-  one of the same draw.
 - **Where it can be lifted:** a connection not in the backlog with `redraw_at == u64::MAX` (an armed redraw at a clock read means the turn's
   spare pool part was not fresh), and every wait.
 - **The invariant still missing:** of each open slot, `v_wants_id` implies the redraw is armed, or `draw_refused` of the rand of the last
