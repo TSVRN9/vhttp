@@ -290,7 +290,7 @@ proof fn lemma_chain_on(old: SpecServer, c: ConnId, now: u64, new: SpecServer, c
         ({
             let y = chain_rec(chain, old.slots[c].addrs, m, x, i);
             y == x || old.slots[c].q.h3s.conn.v_phase_spec() is Open && m < y.n <= m + i && y.addrs == old.slots[c].addrs && y.r.grew(old.slots[c].q.h3s.conn.ld)
-                && polls_on(y.r, old.slots[c].q.h3s.conn.ld.steps.len() as int)
+                && polls_on(y.r, old.slots[c].q.h3s.conn.ld.steps.len() as int) && y.r == chain[y.n - m].h3s.conn.ld && crate::rooms::ran(chain, y.n - m)
         }),
     decreases i,
 {
@@ -356,6 +356,11 @@ pub proof fn lemma_transmit_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
             &&& closes_from(a, y.n)
             &&& y.n <= m || e.v_phase_spec() is Open && y.n <= a.len() && y.addrs == run[i].slots[c].addrs && ld_ok(y.r) && y.r.grew(e.ld) && tied(sents(y.r.steps), flights(run[i + 1].hist, a.take(y.n)), y.addrs)
                 && polls_on(y.r, e.ld.steps.len() as int)
+            // ... and `y.r` is where one of the transmit's datagrams left it
+            &&& y.n <= m || ({
+                let chain = chain_of(run[i], c, units[i]->Transmit_now, run[i + 1]).0;
+                y.r == chain[y.n - m].h3s.conn.ld && crate::rooms::ran(chain, y.n - m) && y.n - m <= run[i + 1].hist.len() - run[i].hist.len()
+            })
         }),
 {
     hide(server_ok_run);
