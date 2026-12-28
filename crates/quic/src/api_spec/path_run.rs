@@ -61,8 +61,8 @@ pub open spec fn val0() -> PathVal {
 /// When the challenge sent is given up.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
-pub open spec fn val_expiry(v: PathVal, pto_us: u64) -> u64 {
-    spec_sat_add((v.challenge->0).1, spec_sat3(pto_us))
+pub open spec fn val_expiry(v: PathVal) -> u64 {
+    (v.challenge->0).1
 }
 
 /// Event `e` may happen to a path at `v`.
@@ -76,7 +76,7 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# Path validation succeeds when a PATH_RESPONSE frame is received that
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || past_has(v.past, x),
-        AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        AmpEv::Expired { now, .. } => !v.owed && v.challenge is Some && now >= val_expiry(v),
         _ => true,
     }
 }
@@ -103,7 +103,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
             ..v
         },
-        AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
+        AmpEv::Asked { data, padded, now, pto_us } => PathVal { challenge: Some((data, spec_sat_add(now, spec_sat3(pto_us)), padded)), owed: false, ..v },
         // (`path::answered_path`)
         AmpEv::Answered(x) => {
             let cur = !v.owed && (v.challenge matches Some(c) && c.0 == x);
@@ -312,7 +312,7 @@ pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
 /// answer to a kept one, with other data, leaves it out).
 pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> bool {
     &&& 0 <= i < t.len()
-    &&& t[i] == (AmpEv::Asked { data: c.0, padded: c.2, now: c.1 })
+    &&& t[i] matches AmpEv::Asked { data, padded, now, pto_us } && data == c.0 && padded == c.2 && c.1 == spec_sat_add(now, spec_sat3(pto_us))
     &&& forall|j: int| i < j < t.len() ==> !answer_of(#[trigger] t[j], c.0) && !(t[j] is Expired) && !(t[j] is Started)
 }
 
@@ -502,18 +502,19 @@ proof fn lemma_started(t: Seq<AmpEv>) -> (i: int)
 //# A value of
 //# three times the larger of the current PTO or the PTO for the new path
 //# (using kInitialRtt, as defined in [QUIC-RECOVERY]) is RECOMMENDED.
-/// A validation is given up only once three PTOs have passed since its challenge was sent.
+/// A validation is given up only once three PTOs, as they were when its challenge was sent, have passed since (the timer is set then).
 pub proof fn theorem_expired_rfc9000_8_2_4(t: Seq<AmpEv>, n: int) -> (i: int)
     requires
         run_may(t),
         0 <= n < t.len(),
         t[n] is Expired,
     ensures
-        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(c.1, spec_sat3(t[n]->pto_us)),
+        exists|c: ([u8; 8], u64, bool)| #[trigger] asked_at(t.take(n), i, c) && t[n]->Expired_now >= spec_sat_add(t[i]->Asked_now, spec_sat3(t[i]->Asked_pto_us)),
 {
     lemma_run_prefix(t, n);
     let i = lemma_asked(t.take(n));
     assert(asked_at(t.take(n), i, val_run(t.take(n)).challenge->0));
+    assert(t.take(n)[i] == t[i]);
     i
 }
 

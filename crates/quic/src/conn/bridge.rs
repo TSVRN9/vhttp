@@ -1183,7 +1183,6 @@ pub(super) proof fn lemma_bridge_timers_later()
     lemma_bridge_idle_term();
     lemma_bridge_hs_term();
     lemma_bridge_rs_term();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
         lemma_unfold_v_timers_later(cn.view_spec(), now);
     }
@@ -1257,7 +1256,6 @@ pub(super) proof fn lemma_bridge_one_ld_later()
     lemma_bridge_idle_term();
     lemma_bridge_hs_term();
     lemma_bridge_acks_later();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_one_ld_later(now)] #![trigger cn.one_ld_later(now)] cn.view_spec().v_one_ld_later(now) == cn.one_ld_later(now) by {
         lemma_unfold_v_one_ld_later(cn.view_spec(), now);
     }
@@ -1751,7 +1749,6 @@ pub(super) proof fn lemma_bridge_timed_out()
     ensures
         forall|cn: Connection, o: Connection, now: u64| #![trigger cn.view_spec().v_timed_out(o.view_spec(), now)] #![trigger cn.timed_out(o, now)] cn.view_spec().v_timed_out(o.view_spec(), now) == cn.timed_out(o, now),
 {
-    lemma_bridge_pto_spec();
     lemma_bridge_idle_term();
     lemma_bridge_closes();
     lemma_bridge_deadline_passed();
@@ -1769,7 +1766,6 @@ pub(super) proof fn lemma_bridge_timers_cover()
     lemma_bridge_hs_term();
     lemma_bridge_ack_term();
     lemma_bridge_rs_term();
-    lemma_bridge_pto_spec();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r) by {
         lemma_unfold_v_timers_cover(cn.view_spec(), r);
     }
