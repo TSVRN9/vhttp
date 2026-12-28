@@ -406,8 +406,6 @@ proof fn lemma_pass_body(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         o.keys.len() == 3,
         places_by(o, s1, d, now, took),
 {
-    hide(rfc_open_datagram_kp);
-    hide(conn_step_on_datagram);
     let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
     let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
     let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);

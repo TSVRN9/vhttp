@@ -202,12 +202,6 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
         turn_lost(o, n, d, path, now, off, p, heads(listed_by(o, d, now)).take(took.len() as int), took, i),
         bad ==> p.frames == Seq::<quic::frame::SpecFrame>::empty(),
 {
-    hide(listed_by);
-    hide(over_by);
-    hide(walk_offs);
-    hide(cx_of);
-    hide(app_after);
-    hide(placed_all);
     let all = listed_by(o, d, now);
     let ps = heads(all).take(took.len() as int);
     assert(placed_all(cx_of(o, d, now), 0, o.kp, all, offs)) by {
