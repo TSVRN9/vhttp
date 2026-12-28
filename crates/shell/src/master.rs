@@ -7,7 +7,7 @@
 //! history and the RFCs, so nothing about the implementation's own state appears.
 //!
 //! This file holds the witness (`Act`, `Life`), what makes it an account of the history (`act_ok`, `life_ok`, `accounts`), and
-//! the statement (`master`). Each clause is a file: `http` (A), `opened`, `sent`, `recovery` and `limits` (B), `handshake` (C),
+//! the statement (`master`). Each clause is a file: `http` (A), `opened`, `sent`, `small`, `recovery` and `limits` (B), `handshake` (C),
 //! `errors` (D), `progress` (E); F and G are at the end of this one. `acts` is the vocabulary they share.
 use vstd::prelude::*;
 
