@@ -37,6 +37,5 @@ Narrower; no premise or excuse added.
 Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
 in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
 
-Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4. Highest:
-`recovered::lemma_recs_life` 90.2% of the rlimit (seed 4).
-
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4 (`home_fits` alone after
+`lemma_sent_flight` got its own solver). Highest: `ran_out::lemma_lift_keys` 91.6% of the rlimit on each seed. Whole crates not run.
