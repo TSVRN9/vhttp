@@ -419,8 +419,14 @@ pub proof fn lemma_timely_part(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         timely(h, cfg, l, a + ys, r, i2, j2),
 {
+    hide(tls);
+    hide(their_mad);
     reveal(timely);
     lemma_rec_idle(h, a, ys);
+    assert forall|i: int| 0 <= i < ys.len() implies !((#[trigger] ys[i]) is Tls) by {
+        assert(is_rec(ys[i]));
+    }
+    crate::priced::lemma_tls_rec(h, cfg, l, a, ys);
     assert forall|v: int| i2 <= v < j2 implies in_time(h, cfg, l, a + ys, r.at(v), (#[trigger] r.steps[v]).act) by {
         let (s, act) = (r.at(v), r.steps[v].act);
         assert(in_time(h, cfg, l, a, s, act));

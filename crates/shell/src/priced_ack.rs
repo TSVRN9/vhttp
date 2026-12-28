@@ -176,6 +176,9 @@ proof fn lemma_frame_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y:
     assert(latest_opened(d) == Some(a.len() as int));
     assert(d.take(a.len() as int) =~= a);
     assert(d[a.len() as int] == y);
+    assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Tls) by {
+        assert(is_rec(zs[i]));
+    }
     lemma_tls_rec(h, cfg, l, b, zs);
     lemma_opened_keeps(h, cfg, l, a, y);
     lemma_frame_chosen(h, cfg, l, a, y, x, p, rt);

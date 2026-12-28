@@ -624,6 +624,51 @@ proof fn lemma_paused_roomed(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: LdRun, p: 
     lemma_fired_roomed(h, cfg, l, p, m, j, a, Seq::empty(), fs);
 }
 
+/// What `lemma_quiet_slot` needs of a timer's steps up to the `i`th.
+#[verifier::spinoff_prover]
+proof fn lemma_paused_starts(h: Seq<Ev>, o: LdRun, r: LdRun, e: LdEnv, v: u64, i: int, a: Seq<Act>, m: Map<PathId, Addr>, mad: u64)
+    requires
+        ld_ok(r),
+        ld_by(o, r, LdCause::Timer { e, t: v }),
+        o.steps.len() <= i <= r.steps.len(),
+        all_judged(h, a),
+        agrees(a, o, o.steps.len() as int),
+        tied(sents(o.steps), flights(h, a), m),
+        e.mad == mad,
+    ensures
+        starts_at(h, cut(r, i), false, o.steps.len() as int, a, Seq::empty(), m),
+        mads_by(cut(r, i), o.steps.len() as int, mad),
+{
+    let p = cut(r, i);
+    let j = o.steps.len() as int;
+    lemma_timer_acts(o, r, e, v);
+    lemma_cut(o, r, i);
+    lemma_mads_timed(o, r, e, v, mad);
+    assert(mads_by(p, j, mad)) by {
+        reveal(mads_by);
+        assert forall|w: int| j <= w < p.steps.len() implies #[trigger] p.steps[w] == r.steps[w] by {}
+    }
+    assert forall|w: int| j <= w < i implies !((#[trigger] p.steps[w]).act is Sent) by {
+        assert(p.steps[w] == r.steps[w]);
+    }
+    assert(p.steps.take(j) =~= o.steps && p.steps.take(i) =~= p.steps) by {
+        reveal(LdRun::grew);
+        assert(p.steps.subrange(0, j) == o.steps);
+    }
+    lemma_unsent_steps(p, j, i);
+    lemma_agrees_grew(a, o, p);
+    assert(flights(h, Seq::empty()) =~= Seq::<Flown>::empty());
+    assert(flights(h, a) + flights(h, Seq::empty()) =~= flights(h, a));
+    assert(sents(p.steps) == sents(o.steps));
+    assert(sents(o.steps).len() <= flights(h, a).len()) by {
+        reveal(tied);
+    }
+    assert(p.steps.take(j) =~= o.steps);
+    reveal(starts_at);
+    assert(ld_ok(p));
+    assert(tied(sents(p.steps), flights(h, a) + flights(h, Seq::empty()), m));
+}
+
 /// The round trip and the rest that `sync` says.
 #[verifier::spinoff_prover]
 proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv, i: int)
@@ -683,6 +728,10 @@ proof fn lemma_paused_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n:
         assert(p.steps.subrange(0, j) =~= o.steps);
     }
     lemma_paused_roomed(h, cfg, l, o, p, m, a);
+    lemma_paused_starts(h, o, r, e, v, i, a, m, their_mad(tls(h, cfg, l, a).1));
+    assert(all_sent_or_said(xs)) by {
+        reveal(all_sent_or_said);
+    }
     lemma_quiet_slot(h, cfg, l, s, c, a, xs, false, t, x);
     lemma_paused_woven(r, m, j, i, a);
     reveal(home_slot);
@@ -1185,7 +1234,7 @@ proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// What the acts say of TLS is what the slot has.
-proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+pub proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),
         world_ok(s, w),

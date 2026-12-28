@@ -23,10 +23,10 @@ use crate::home_unit::*;
 use crate::home_tally::{lemma_spaces, lemma_tally_upto, spaces_told, tally_at, tally_slot};
 use crate::late::{given_too, probes_waited};
 use crate::probes::{evicts_between, lemma_evicts_unsent, lemma_fired_roomed, lemma_sent_evicts, lemma_woven_probing, roomed};
-use crate::home_fired::{lemma_heard_ran, lemma_timer_acts};
+use crate::home_fired::{lemma_heard_ran, lemma_timer_acts, lemma_view_tls};
 use crate::home_tally::lemma_born_ran;
 use quic::api_spec::ld_gone::paired;
-use quic::api_spec::ld_late::{lemma_unfired_none, unfired};
+use quic::api_spec::ld_late::{lemma_unfired_none, lost_by, mads_by, unfired};
 use quictls::qsg::went::timed_by;
 use quic::api::ld_timer::LdEnv;
 use crate::decided::{agrees, all_judged, sent_by};
@@ -639,6 +639,9 @@ proof fn lemma_next_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServ
     if hears(old, u, new, c) {
         lemma_hears_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     } else {
+        assert(ack_tp_in(s.q.log).mad == their_mad(tls(h, cfg, ls[j], a).1)) by {
+            lemma_view_tls(h, cfg, ls[j], old, w, fs, c, x);
+        }
         lemma_quiets_on(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
 }
@@ -655,6 +658,7 @@ pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: Spec
         ls[w.who[c]].tp == w.ls[w.who[c]].tp,
     ensures
         given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q.h3s.conn.ld.now_state()),
+        spaces_told(h, cfg, ls[w.who[c]], fs[w.who[c]], s.slots[c].q.h3s.conn.ld),
 {
     let l = ls[w.who[c]];
     assert(gone_told(s.slots[c].q) && !given_up(s.slots[c].q.h3s.conn.ld.now_state(), PacketKind::OneRtt)) by {
@@ -780,6 +784,194 @@ proof fn lemma_quiet_roomed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     }
 }
 
+/// A tick.
+#[verifier::spinoff_prover]
+proof fn lemma_quiets_tick(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, a: Seq<Act>, xs: Seq<Act>, c: ConnId, x: Addr)
+    requires
+        unit_ok(old, u, new),
+        u is Observe && u->e is Clock,
+        new.hist.is_prefix_of(h),
+        old.slots.contains_key(c),
+        home_slot(h, cfg, l, old.slots[c], a, old.last_now, x),
+        xs == seq![Act::Tick { at: old.hist.len() as int }],
+    ensures
+        ({
+            let (s, n) = (old.slots[c], new.slots[c]);
+            home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, s.q.h3s.conn.ld.steps.len() as int, a, xs), new.last_now, x)
+        }),
+{
+    lemma_quiet_now(old, u, new);
+    assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
+    lemma_tick_slot(h, cfg, l, old.slots[c], a, old.hist.len() as int, old.last_now, x);
+}
+
+proof fn lemma_quiets_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = w.who[c];
+            starts_at(h, new.slots[c].q.h3s.conn.ld, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, fs[j],
+                w2.ls[j].acts.skip(w.ls[j].acts.len() as int), new.slots[c].addrs)
+        }),
+{
+    hide(starts_at);
+    lemma_open_starts(h, old, u, new, w, w2, fs, c);
+}
+
+proof fn lemma_quiets_mads(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, m: u64)
+    requires
+        unit_ok(old, u, new),
+        !hears(old, u, new, c),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ack_tp_in(old.slots[c].q.log).mad == m,
+    ensures
+        mads_by(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, m),
+{
+    hide(unit_ok);
+    lemma_unit_quiet(old, u, new, c);
+}
+
+/// What a quiet unit leaves of the slot.
+proof fn lemma_quiets_parts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        !hears(old, u, new, c),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let (s, n) = (old.slots[c], new.slots[c]);
+            let o = s.q.h3s.conn.ld.steps.len() as int;
+            &&& n.q.h3s.conn.ld.grew(s.q.h3s.conn.ld)
+            &&& hushed(n.q.h3s.conn.ld, o)
+            &&& lost_by(n.q.h3s.conn.ld, o, n.q.h3s.conn.now)
+            &&& lone(s.q, 0) ==> lone(n.q, 0)
+            &&& n.addrs == s.addrs
+        }),
+{
+    hide(unit_ok);
+    lemma_unit_quiet(old, u, new, c);
+}
+
+/// ... by steps, with no tick.
+/// What the steps of a quiet unit, and its datagrams, are to the slot.
+#[verifier::spinoff_prover]
+proof fn lemma_quiets_facts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        new.hist.is_prefix_of(h),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        !hears(old, u, new, c),
+        !(u is Observe && u->e is Clock),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
+        lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
+        stayed(h, w2, w2.who[c], x),
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
+    ensures
+        ({
+            let j = w.who[c];
+            let (s, n) = (old.slots[c], new.slots[c]);
+            let (a, l) = (fs[j], ls[j]);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            let r = n.q.h3s.conn.ld;
+            let o = s.q.h3s.conn.ld.steps.len() as int;
+            &&& new.last_now == old.last_now
+            &&& ld_ok(r)
+            &&& all_sent_or_said(xs)
+            &&& risen(h, a, xs)
+            &&& tied(sents(r.steps), flights(h, a) + flights(h, xs), n.addrs)
+            &&& n.q.h3s.conn.now <= old.last_now
+            &&& given_too(h, cfg, l, a, s.q.h3s.conn.ld.now_state())
+            &&& roomed(h, cfg, l, r, n.addrs, u is Transmit, o, a, xs)
+            &&& starts_at(h, r, u is Transmit, o, a, xs, n.addrs)
+        }),
+{
+    hide(unit_ok);
+    hide(world_ok);
+    hide(tls);
+    hide(their_mad);
+    let j = w.who[c];
+    let (a, l) = (fs[j], ls[j]);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_quiet_now(old, u, new);
+    lemma_more_quiet(old, u, new, w, w2, c);
+    assert(all_sent_or_said(xs)) by {
+        reveal(all_sent_or_said);
+    }
+    assert(ld_ok(n.q.h3s.conn.ld)) by {
+        lemma_open_starts(h, old, u, new, w, w2, fs, c);
+        reveal(starts_at);
+    }
+    assert(a.len() > 0 && probes_waited(h, cfg, l, a, s.q.h3s.conn.ld.now_state())) by {
+        reveal(home_slot);
+    }
+    lemma_quiet_roomed(h, cfg, l, old, u, new, w, w2, fs, c);
+    lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
+    lemma_unit_tied(h, old, u, new, w, w2, fs, c);
+    lemma_quiets_starts(h, old, u, new, w, w2, fs, c);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiets_run(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        new.hist.is_prefix_of(h),
+        judged_at(h, old, w, fs),
+        wholes(w.ls, fs),
+        !hears(old, u, new, c),
+        !(u is Observe && u->e is Clock),
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len(),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        home_slot(h, cfg, ls[w.who[c]], old.slots[c], fs[w.who[c]], old.last_now, x),
+        lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
+        given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
+        stayed(h, w2, w2.who[c], x),
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
+    ensures
+        ({
+            let j = w.who[c];
+            let (s, n) = (old.slots[c], new.slots[c]);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            home_slot(h, cfg, ls[j], n, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, s.q.h3s.conn.ld.steps.len() as int, fs[j], xs), new.last_now, x)
+        }),
+{
+    hide(unit_ok);
+    hide(world_ok);
+    hide(tls);
+    hide(their_mad);
+    let j = w.who[c];
+    let (a, l) = (fs[j], ls[j]);
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    lemma_quiets_facts(h, cfg, ls, old, u, new, w, w2, fs, c, x);
+    lemma_quiets_parts(old, u, new, c);
+    lemma_quiets_mads(old, u, new, c, their_mad(tls(h, cfg, l, a).1));
+    lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
@@ -799,9 +991,14 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
         lone(old.slots[c].q, 0) && one_addr(old.slots[c].addrs, 0, x),
         given_too(h, cfg, ls[w.who[c]], fs[w.who[c]], old.slots[c].q.h3s.conn.ld.now_state()),
         stayed(h, w2, w2.who[c], x),
+        ack_tp_in(old.slots[c].q.log).mad == their_mad(tls(h, cfg, ls[w.who[c]], fs[w.who[c]]).1),
     ensures
         home_slot(h, cfg, ls[w2.who[c]], new.slots[c], whole_next(old, u, new, w, w2, fs)[w2.who[c]], new.last_now, x),
 {
+    hide(unit_ok);
+    hide(world_ok);
+    hide(tls);
+    hide(their_mad);
     let j = w.who[c];
     let (a, l) = (fs[j], ls[j]);
     let (s, n) = (old.slots[c], new.slots[c]);
@@ -810,22 +1007,11 @@ proof fn lemma_quiets_on(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, old: SpecSe
     lemma_next_woven(h, old, u, new, w, w2, fs, c, x);
     lemma_more_quiet(old, u, new, w, w2, c);
     if u is Observe && u->e is Clock {
-        assert(h[old.hist.len() as int] == new.hist[old.hist.len() as int]);
-        lemma_tick_slot(h, cfg, l, s, a, old.hist.len() as int, old.last_now, x);
+        lemma_quiets_tick(h, cfg, l, old, u, new, a, xs, c, x);
     } else {
-        assert(ld_ok(n.q.h3s.conn.ld)) by {
-            lemma_open_starts(h, old, u, new, w, w2, fs, c);
-            reveal(starts_at);
-        }
-        assert(a.len() > 0 && probes_waited(h, cfg, l, a, s.q.h3s.conn.ld.now_state())) by {
-            reveal(home_slot);
-        }
-        lemma_quiet_roomed(h, cfg, l, old, u, new, w, w2, fs, c);
-        lemma_unit_quiet(old, u, new, c);
-        lemma_unit_risen(h, cfg, ls, old, u, new, w, w2, fs, c, x);
-        lemma_unit_tied(h, old, u, new, w, w2, fs, c);
-        lemma_quiet_slot(h, cfg, l, s, n, a, xs, u is Transmit, old.last_now, x);
+        lemma_quiets_run(h, cfg, ls, old, u, new, w, w2, fs, c, x);
     }
+    assert(home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, u is Transmit, s.q.h3s.conn.ld.steps.len() as int, a, xs), new.last_now, x));
 }
 
 /// What the slot has sent, and when it was last called.

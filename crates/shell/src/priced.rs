@@ -300,6 +300,9 @@ pub proof fn lemma_timer_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     }
     lemma_rec_idle(h, a, zs);
     lemma_mute_add(h, cfg, l, a, zs, x);
+    assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Tls) by {
+        assert(is_rec(zs[i]));
+    }
     lemma_tls_rec(h, cfg, l, a, zs);
     if let Some(p) = find_pkt(pkts(h, b), k, pn) {
         if p.counts {
@@ -318,7 +321,7 @@ pub proof fn lemma_timer_price(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
 
 pub proof fn lemma_tls_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
     requires
-        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]),
+        forall|i: int| 0 <= i < ys.len() ==> !((#[trigger] ys[i]) is Tls),
     ensures
         tls(h, cfg, l, a + ys) == tls(h, cfg, l, a),
     decreases ys.len(),
@@ -329,10 +332,10 @@ pub proof fn lemma_tls_rec(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys
         let zs = ys.drop_last();
         assert((a + ys).drop_last() =~= a + zs);
         assert((a + ys).last() == ys[ys.len() - 1]);
-        assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) by {
+        assert forall|i: int| 0 <= i < zs.len() implies !((#[trigger] zs[i]) is Tls) by {
             assert(zs[i] == ys[i]);
         }
-        assert(is_rec(ys[ys.len() - 1]));
+        assert(!(ys[ys.len() - 1] is Tls));
         lemma_tls_rec(h, cfg, l, a, zs);
     }
 }
