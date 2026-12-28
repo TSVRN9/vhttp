@@ -209,6 +209,7 @@ impl Connection {
             cid_updates,
             tokens_registered,
             issued_g: Ghost(ig0),
+            redraw_at: u64::MAX,
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
             routed_g: Ghost(Set::empty()),
@@ -265,7 +266,7 @@ impl Connection {
             }
             assert(c.wf_dcids());
             assert(c.wf_solo()) by { reveal(parts::wf_solo); }
-            assert(c.wf_went()) by { reveal(parts::wf_went); reveal(crate::conn::log_spun); }
+            assert(c.wf_went()) by { crate::cid_went::lemma_unsent(); reveal(parts::wf_went); reveal(crate::conn::log_spun); }
             assert(c.wf_hist()) by {
                 super::hist::lemma_hist_first(c.paths, e, c.peer_cids.received_cids(), path, first.scid@);
             }

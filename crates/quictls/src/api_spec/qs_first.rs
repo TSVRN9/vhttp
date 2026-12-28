@@ -20,6 +20,7 @@ use crate::keys::rfc_initial_keys;
 use crate::qsg::reads::*;
 #[cfg(verus_keep_ghost)]
 use quic::walk_own::*;
+use super::qs_acts::{got_places, is_tls, no_rx};
 use quic::aead::*;
 use quic::api_spec::conn_rx::conn_rx_run;
 use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram};
@@ -62,12 +63,15 @@ pub open spec fn first_behind(d: Seq<u8>, off: nat) -> bool {
     exists|x: nat, q: SpecPlain| off < x && #[trigger] first_shows(d, x, q, true)
 }
 
-/// When `rx`, the first of the packets that the log has, all in front of `off`, were processed, and nothing was sent, the number `pn` was refused.
+/// When `rx`, the first of the packets that the log has, all in front of `off`, were processed, and nothing was sent, the number `pn` was refused. The log
+/// names their places: these lie in front of `off`, and those of the packets entered after them do not.
 #[verifier::opaque]
 pub open spec fn first_refused(log: Seq<TlsCall>, d: Seq<u8>, off: nat, pn: u64, rx: Seq<RxPkt>) -> bool {
     &&& rx.map_values(|x: RxPkt| x.p).is_prefix_of(got_pkts(log))
     &&& forall|i: int| 0 <= i < rx.len() ==> first_front(d, off, (#[trigger] rx[i]).p)
     &&& refused_for(rx, Seq::empty(), PacketKind::Initial, pn)
+    &&& forall|g: int| 0 <= g < rx.len() ==> #[trigger] got_places(log)[g] < off
+    &&& forall|g: int| rx.len() <= g < got_places(log).len() ==> off <= #[trigger] got_places(log)[g]
 }
 
 /// Why the packet `p` at `off` is not in the log: it is to another ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error (`bad`), and
@@ -243,9 +247,51 @@ spec fn in_front(d: Seq<u8>, off: nat, ps: Seq<SpecPlain>, i: int) -> bool {
     forall|j: int| 0 <= j < i ==> first_front(d, off, #[trigger] ps[j])
 }
 
-/// A number refused after the packets before packet `i`.
-proof fn lemma_first_number(log: Seq<TlsCall>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, pn: u64)
+/// The places marked, split at packet `i`.
+proof fn lemma_places_split(offs: Seq<nat>, u: Seq<bool>, i: int, y: nat)
     requires
+        0 <= i <= u.len(),
+        forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < y,
+        forall|j: int| i <= j < u.len() ==> y <= #[trigger] offs[j],
+    ensures
+        marked_off(offs, u.take(i)).len() <= marked_off(offs, u).len(),
+        forall|g: int| 0 <= g < marked_off(offs, u.take(i)).len() ==> #[trigger] marked_off(offs, u)[g] < y,
+        forall|g: int| marked_off(offs, u.take(i)).len() <= g < marked_off(offs, u).len() ==> y <= #[trigger] marked_off(offs, u)[g],
+    decreases u.len(),
+{
+    if u.len() == 0 {
+        assert(u.take(i) =~= u);
+    } else {
+        let v = u.drop_last();
+        if i < u.len() {
+            lemma_places_split(offs, v, i, y);
+            assert(v.take(i) =~= u.take(i));
+            assert(y <= offs[u.len() - 1]);
+        } else {
+            assert(u.take(i) =~= u);
+            lemma_places_split(offs, v, v.len() as int, y);
+            assert(v.take(v.len() as int) =~= v);
+            assert(offs[u.len() - 1] < y);
+        }
+    }
+}
+
+proof fn lemma_places_count(offs: Seq<nat>, path: PathId, t: u64, ps: Seq<SpecPlain>, u: Seq<bool>)
+    ensures
+        marked_off(offs, u).len() == marked_pkts(path, t, 0, ps, u).len(),
+    decreases u.len(),
+{
+    if u.len() > 0 {
+        lemma_places_count(offs, path, t, ps, u.drop_last());
+    }
+}
+
+/// A number refused after the packets before packet `i`.
+proof fn lemma_first_number(log: Seq<TlsCall>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, pn: u64, offs: Seq<nat>)
+    requires
+        got_places(log) == marked_off(offs, took),
+        forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off,
+        forall|j: int| i <= j < took.len() ==> off <= #[trigger] offs[j],
         0 <= i <= took.len() <= ps.len(),
         marked(ps, took).is_prefix_of(got_pkts(log)),
         in_front(d, off, ps, i),
@@ -257,6 +303,8 @@ proof fn lemma_first_number(log: Seq<TlsCall>, d: Seq<u8>, off: nat, path: PathI
     let rx = marked_pkts(path, t, 0, ps, took.take(i));
     lemma_marked_plain(path, t, ps, took.take(i));
     lemma_marked_take(ps, took, i);
+    lemma_places_split(offs, took, i, off);
+    lemma_places_count(offs, path, t, ps, took.take(i));
     assert forall|x: int| 0 <= x < rx.len() implies first_front(d, off, (#[trigger] rx[x]).p) by {
         reveal(in_front);
         let j = lemma_marked_is(path, t, ps, took.take(i), x);
@@ -344,6 +392,8 @@ proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlai
         bad ==> i == ps.len() && e is Some && (first_behind(d, off) || e->Some_0.1 == p),
         0 <= i <= ps.len(),
         in_front(d, judged_after(d, off, bad), ps, i),
+        forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < judged_after(d, off, bad),
+        forall|j: int| i <= j < ps.len() ==> judged_after(d, off, bad) <= #[trigger] offs[j],
 {
     reveal(first_walk);
     reveal(in_front);
@@ -359,9 +409,19 @@ proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlai
         }
     }
     let y = judged_after(d, off, bad);
+    assert forall|j: int| 0 <= j < i implies #[trigger] offs[j] < y by {
+        if !bad {
+            assert(offs[j] < offs[i]);
+        }
+    }
     assert forall|j: int| 0 <= j < i implies first_front(d, y, #[trigger] ps[j]) by {
         assert(offs[j] < y);
         assert(first_shows(d, offs[j], ps[j], false));
+    }
+    assert forall|j: int| i <= j < ps.len() implies y <= #[trigger] offs[j] by {
+        if i < j {
+            assert(offs[i] < offs[j]);
+        }
     }
     i
 }
@@ -379,6 +439,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         initial_od(d) == Some(f.dcid),
         scid_of(log) == f.scid,
         marked(ps, took).is_prefix_of(got_pkts(log)),
+        got_places(log) == marked_off(offs, took),
         first_shows(d, off, p, bad),
     ensures
         first_ok(log, d, off, p, bad),
@@ -401,7 +462,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
             }
             lemma_first_left(c0, c, path, len, t, f, ps, took, i);
             if p.dcid == f.dcid && p.scid == f.scid {
-                lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn);
+                lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn, offs);
             }
         }
     } else if !first_behind(d, off) {
@@ -414,7 +475,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         assert(took.take(i) =~= took);
         lemma_marked_push(path, t, ps, p, took);
         if p.dcid == f.dcid && p.scid == f.scid {
-            lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn);
+            lemma_first_number(log, d, judged_after(d, off, bad), path, t, ps, took, i, p.pn, offs);
         }
     }
 }
@@ -451,19 +512,24 @@ proof fn lemma_first_conn(f: SpecPlain, len: usize, path: PathId, now: u64, rand
 
 /// `on_datagram` on what the walk opened (`qs_drops.rs`, of a connection just accepted).
 proof fn lemma_first_run(c0: SpecConn, c: SpecConn, f: SpecPlain, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>,
-    e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
+    e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         first_conn(c0, path, f),
         rec_tied(c0) && recs_plain(c0) && c0.v_phase_spec() is Open,
         c.v_phase_spec() is Open,
         walk_ok(d, ks, None, none3(), ps, e),
         conn_step_on_datagram(c0, c, path, d.len() as usize, ps, e, now, rand),
+        quic::rfc_conn::conn_took_logged(c0, c, path, d.len() as usize, now, ps, e, took),
     ensures
         first_run(c0, c, d, path, rx_time(c0, now), ps, e, took),
 {
     let (len, t) = (d.len() as usize, rx_time(c0, now));
     lemma_walk_wf(d, ks, None, none3(), ps, e);
-    let took = crate::qsg::logrx::lemma_rx_took(c0, c, path, len, ps, e, now, rand);
+    let _ = crate::qsg::logrx::lemma_rx_took(c0, c, path, len, ps, e, now, rand);
+    reveal(quic::rfc_conn::conn_took_logged);
+    assert(took.len() == ps.len()) by {
+        reveal(quic::conn::conn_marked);
+    }
     assert forall|i: int| 0 <= i < ps.len() && !#[trigger] took[i] implies dropped_for(c0, c, path, len, t, ps, took, i) by {
         lemma_dropped_why(c0, c, path, len, t, ps, e, took, i);
     }
@@ -476,57 +542,6 @@ proof fn lemma_first_run(c0: SpecConn, c: SpecConn, f: SpecPlain, ks: Seq<Option
         assert(c.rx_log =~= marked_pkts(path, t, 0, ps, took));
     }
     reveal(first_run);
-    took
-}
-
-/// What the accepting call says of the datagram.
-#[verifier::opaque]
-spec fn first_given(c0: SpecConn, c: SpecConn, f: SpecPlain, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, ps: Seq<SpecPlain>,
-    e: Option<(u64, SpecPlain)>, offs: Seq<nat>, stop: nat) -> bool {
-    &&& conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0))
-    &&& conn_step_on_datagram(c0, c, path, d.len() as usize, ps, e, now, rand)
-    &&& ps.len() > 0 && f == ps[0] || ps.len() == 0 && (e matches Some((_, h)) && f == h)
-    &&& initial_od(d) == Some(f.dcid)
-    &&& walk_ok(d, ks, None, none3(), ps, e)
-    &&& walk_placed(d, ks, None, none3(), ps, e, false, offs, stop)
-    &&& first_keys(d, ks)
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_first_given(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams)
-    -> (r: (SpecConn, SpecPlain, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<nat>, nat))
-    requires
-        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
-        accept_keys_ok(d, k),
-        d.len() <= MAX_UDP_PAYLOAD,
-        k.len() == 3 && k[1] is None && k[2] is None,
-    ensures
-        first_given(r.0, c, r.1, rx_keys(k, false), d, path, now, rand, tp, r.2, r.3, r.4, r.5),
-{
-    hide(conn_step_on_datagram);
-    hide(conn_step_accept);
-    hide(rfc_open_datagram);
-    hide(rfc_open_datagram_kp);
-    hide(quic::header::rfc_long_header);
-    hide(quic::conn::conn_accept_cids);
-    hide(rfc_initial_keys);
-    reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c);
-    let ks = rx_keys(k, false);
-    let rx = rfc_open_datagram(d, ks, none3());
-    let nn = k[0]->Some_0;
-    let w = rfc_open_datagram_kp(d, ks, None, 0, none3(), nn, 0, 0);
-    lemma_open_datagram_kp_none(d, ks, 0, none3(), nn, 0, 0);
-    lemma_walk_opened(d, ks, None, 0, none3(), nn, 0, 0);
-    let (offs, stop) = lemma_walk_placed(d, ks, None, 0, none3(), nn, 0, 0);
-    crate::qsg::kp::lemma_rx_moved(d, ks, None, 0, none3(), nn, 0, 0);
-    assert(!rx_over(w.1, w.2));
-    assert(first_keys(d, ks)) by {
-        reveal(accept_keys_ok);
-        reveal(first_keys);
-    }
-    reveal(first_given);
-    (c0, if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }, rx.packets, rx.error, offs, stop)
 }
 
 /// The client's connection ID is the first packet's.
@@ -540,26 +555,82 @@ proof fn lemma_scid_on(c0: SpecConn, c: SpecConn, path: PathId, len: usize, ps: 
     unfold::lemma_unfold_v_client_scid_spec(c);
 }
 
-/// The log `log` goes on from the accepting call's.
-proof fn lemma_first_all(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, log: Seq<TlsCall>)
+/// The walk of the first datagram, as this module says it.
+#[verifier::spinoff_prover]
+proof fn lemma_born_walked(d: Seq<u8>) -> (stop: nat)
     requires
-        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
-        accept_keys_ok(d, k),
+        crate::cids::initial_od(d) is Some,
         d.len() <= MAX_UDP_PAYLOAD,
-        k.len() == 3 && k[1] is None && k[2] is None,
+    ensures
+        walk_ok(d, born_keys(d), None, none3(), born_rx(d).packets, born_rx(d).error),
+        walk_placed(d, born_keys(d), None, none3(), born_rx(d).packets, born_rx(d).error, false, born_offs(d), stop),
+        first_keys(d, born_keys(d)),
+{
+    hide(rfc_initial_keys);
+    lemma_born_walk(d);
+    assert(born_largest() =~= none3());
+    assert(first_keys(d, born_keys(d))) by {
+        reveal(first_keys);
+        reveal(born_keys);
+    }
+    choose|stop: nat| #[trigger] walk_placed(d, born_keys(d), None, born_largest(), born_rx(d).packets, born_rx(d).error, false, born_offs(d), stop)
+}
+
+/// What `born_walked` keeps of the accepting call: the connection just accepted, the walk, and the packets marked.
+#[verifier::spinoff_prover]
+proof fn lemma_born_given(c: SpecConn, d: Seq<u8>, b: Seq<TlsCall>) -> (r: (SpecConn, SpecPlain, PathId, u64, Seq<u8>, Seq<bool>, nat))
+    requires
+        born_walked(c, b, d),
+        crate::cids::initial_od(d) is Some,
+        d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        ({
+            let (c0, f, path, now, rand, took, stop) = r;
+            let (ps, e, offs) = (born_rx(d).packets, born_rx(d).error, born_offs(d));
+            &&& first_conn(c0, path, f)
+            &&& rec_tied(c0) && recs_plain(c0) && c0.v_phase_spec() is Open
+            &&& d.len() >= quic::codes::MIN_INITIAL_DATAGRAM
+            &&& conn_step_on_datagram(c0, c, path, d.len() as usize, ps, e, now, rand)
+            &&& quic::rfc_conn::conn_took_logged(c0, c, path, d.len() as usize, now, ps, e, took)
+            &&& ps.len() > 0 && f == ps[0] || ps.len() == 0 && (e matches Some((_, h)) && f == h)
+            &&& crate::cids::initial_od(d) == Some(f.dcid)
+            &&& got_places(b) == marked_off(offs, took)
+            &&& walk_ok(d, born_keys(d), None, none3(), ps, e)
+            &&& walk_placed(d, born_keys(d), None, none3(), ps, e, false, offs, stop)
+            &&& first_keys(d, born_keys(d))
+        }),
+{
+    hide(conn_step_on_datagram);
+    reveal(born_walked);
+    let (c0, f, path, now, rand, tp, took) = choose|c0: SpecConn, f: SpecPlain, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, took: Seq<bool>|
+        #[trigger] born_took(c0, c, b, d, f, path, now, rand, tp, took);
+    reveal(born_took);
+    let stop = lemma_born_walked(d);
+    lemma_first_conn(f, d.len() as usize, path, now, rand, tp, c0);
+    (c0, f, path, now, rand, took, stop)
+}
+
+/// The log `log` goes on from the accepting call's, `b`, with the same packets.
+#[verifier::spinoff_prover]
+proof fn lemma_first_all(c: SpecConn, d: Seq<u8>, b: Seq<TlsCall>, log: Seq<TlsCall>)
+    requires
+        born_walked(c, b, d),
+        crate::cids::initial_od(d) is Some,
+        d.len() <= MAX_UDP_PAYLOAD,
         c.v_phase_spec() is Open,
         scid_of(log) == c.v_client_scid_spec(),
         rx_pkts(c).is_prefix_of(got_pkts(log)),
+        got_places(log) == got_places(b),
     ensures
         forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) ==> first_ok(log, d, off, p, bad),
 {
-    let (c0, f, ps, e, offs, stop) = lemma_first_given(k, c, d, path, now, rand, tp);
-    let ks = rx_keys(k, false);
+    hide(conn_step_on_datagram);
+    let (c0, f, path, now, rand, took, stop) = lemma_born_given(c, d, b);
+    let ks = born_keys(d);
+    let (ps, e, offs) = (born_rx(d).packets, born_rx(d).error, born_offs(d));
     let t = rx_time(c0, now);
-    reveal(first_given);
-    lemma_first_conn(f, d.len() as usize, path, now, rand, tp, c0);
     lemma_scid_on(c0, c, path, d.len() as usize, ps, e, now, rand);
-    let took = lemma_first_run(c0, c, f, ks, d, path, now, rand, ps, e);
+    lemma_first_run(c0, c, f, ks, d, path, now, rand, ps, e, took);
     lemma_first_walk(d, ks, ps, e, offs, stop);
     assert(scid_of(log) == f.scid) by {
         reveal(first_conn);
@@ -568,6 +639,31 @@ proof fn lemma_first_all(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, p
     assert(marked(ps, took) == rx_pkts(c)) by { reveal(first_run); }
     assert forall|off: nat, p: SpecPlain, bad: bool| #[trigger] first_shows(d, off, p, bad) implies first_ok(log, d, off, p, bad) by {
         lemma_first_one(c0, c, log, d, path, t, f, ps, e, took, offs, stop, off, p, bad);
+    }
+}
+
+/// TLS's steps enter no packet, so name no place.
+proof fn lemma_places_still(a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        no_rx(a, b),
+    ensures
+        got_places(b) == got_places(a),
+    decreases b.len(),
+{
+    reveal(no_rx);
+    reveal(log_ext);
+    if b.len() == a.len() {
+        assert(b =~= a);
+    } else {
+        let c = b.drop_last();
+        assert(no_rx(a, c)) by {
+            assert(c.take(a.len() as int) =~= b.take(a.len() as int));
+            assert forall|i: int| a.len() <= i < c.len() implies is_tls(#[trigger] c[i]) by {
+                assert(c[i] == b[i]);
+            }
+        }
+        assert(is_tls(b[b.len() - 1]));
+        lemma_places_still(a, c);
     }
 }
 
@@ -620,8 +716,19 @@ proof fn lemma_first_log(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: 
         c.v_phase_spec() is Open,
         scid_of(q.log) == c.v_client_scid_spec(),
         rx_pkts(c).is_prefix_of(got_pkts(q.log)),
+        born_walked(c, s1.log, d),
+        crate::cids::initial_od(d) is Some,
+        got_places(q.log) == got_places(s1.log),
 {
     reveal(first_mid);
+    lemma_places_still(s1.log, s2.log);
+    lemma_places_still(s2.log, q.log);
+    assert(born_walked(c, s1.log, d)) by {
+        reveal(born_logged);
+    }
+    assert(crate::cids::initial_od(d) is Some) by {
+        reveal(accept_keys_ok);
+    }
     assert(s1.log.len() > 1 && c.v_client_scid_spec() == scid_of(s1.log) && rx_pkts(c) == got_pkts(s1.log)) by {
         reveal(born_logged);
         reveal(first_entry);
@@ -645,8 +752,7 @@ pub proof fn lemma_first_told(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     if q.h3s.conn.v_phase_spec() is Open {
         let (k, c, s1, s2) = lemma_first_mid(d, path, now, r, tp, q, ev);
         lemma_first_log(d, path, now, r.conn, tp, q, k, c, s1, s2);
-        reveal(first_mid);
-        lemma_first_all(k, c, d, path, now, r.conn, tp, q.log);
+        lemma_first_all(c, d, s1.log, q.log);
     }
 }
 

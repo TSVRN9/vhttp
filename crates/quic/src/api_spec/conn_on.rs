@@ -137,10 +137,11 @@ pub proof fn lemma_on_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
 {
     reveal(conn_rec_kept);
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+    let at = w.a.active_spec();
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, at, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
     assert(rx_paths_ok(w, evs, path, packets, t0, tp));
 }
 

@@ -265,6 +265,12 @@ pub open spec fn conn_stranded(c: SpecConn) -> bool {
     &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
     &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
         matches Some(d) && crate::cid::peer_has_cid(e, d)))
+    &&& conn_two_paths(c)
+}
+
+/// The connection has two paths at least.
+pub open spec fn conn_two_paths(c: SpecConn) -> bool {
+    exists|p: PathId, q: PathId| #[trigger] c.paths.paths.has(p) && #[trigger] c.paths.paths.has(q) && p != q
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
@@ -979,6 +985,7 @@ pub open spec fn peer_ids_left(o: PeerCids, c: PeerCids) -> bool {
     &&& forall|s: u64| s >= c.largest_rpt_spec() ==> #[trigger] c.evicted(s) == o.evicted(s)
     // One sent with stays marked so (RFC 9000 §10.3.1).
     &&& forall|s: u64| crate::cid_went::went(o.entries(), s) ==> #[trigger] crate::cid_went::went(c.entries(), s)
+    &&& forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(c.entries(), s, p)] crate::cid_went::went_on(o.entries(), s, p) ==> crate::cid_went::went_on(c.entries(), s, p)
 }
 
 /// The events polled: no frame is judged otherwise.
