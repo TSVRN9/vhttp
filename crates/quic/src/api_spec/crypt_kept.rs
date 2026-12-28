@@ -142,4 +142,37 @@ pub proof fn lemma_hs_sent(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
     }
 }
 
+/// RFC 9000 §13: with nothing due, at least `FLOOR` bytes that were never sent wait only while the record of the ranges acknowledged is full
+/// (`SendStream::lemma_new_held`), so the client acknowledged some byte (`r.3`).
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_fresh(v: SpecConn) -> (r: (int, int, RecFrame, nat))
+    requires
+        conn_crypt(v),
+        ctx_sound(v),
+        v.live.live_h,
+        !v.v_crypto_due(PacketKind::Handshake),
+        v.crypto.ctx_h.sent_end_spec() + crate::ranges::FLOOR <= v.v_crypto_written_spec(PacketKind::Handshake).len(),
+    ensures
+        got_low(v.ld, r.0, r.1, r.2, r.3),
+{
+    let (c, r) = (v.crypto.ctx_h, v.ld);
+    super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, PacketKind::Handshake);
+    super::conn_vocab::unfold::lemma_unfold_v_crypto_written_spec(v, PacketKind::Handshake);
+    let av = crate::ranges::FLOOR;
+    assert(!c.dat_goes(av));
+    let s = c.lemma_new_held(av);
+    assert(c.gaps_full(s));
+    let o = s[0];
+    assert(c.ackd(o));
+    assert(took_low(r, r.steps.len() as int, 1, o)) by {
+        reveal(crypt);
+    }
+    reveal(took_low);
+    let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, 1, y) && bears(r.at(t).fl[1][y].frames, Claim::Crypto { at: o as int });
+    let fs = r.at(t).fl[1][y].frames;
+    let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
+    assert(fs.contains(fs[i]));
+    (t, y, fs[i], o)
+}
+
 } // verus!
