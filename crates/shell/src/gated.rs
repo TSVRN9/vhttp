@@ -92,7 +92,7 @@ pub open spec fn taken_on_packet(old: SpecSlot, new: SpecSlot) -> bool {
 pub open spec fn gated(old: SpecServer, u: Unit, new: SpecServer) -> bool {
     // a connection begins with an Initial that opens, admitted, and holds that one address
     &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> (u matches Unit::Datagram { d, from, now, .. }
-        && !old.stop && handshakes(old).len() < RETRY_THRESHOLD && route_spec(old.route, d) == SpecRoute::NewInitial
+        && !old.stop && handshakes(old).len() < RETRY_THRESHOLD && shell_route(old, d, from) == SpecRoute::NewInitial
         && initial_adm(old, d, from, now) is New && opened_initial(d) && new.slots[c].addrs == Map::<PathId, Addr>::empty().insert(0, from))
     // an address is added to one only for the datagram's packets
     &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && old.slots.contains_key(c) && new.slots[c].addrs != old.slots[c].addrs
@@ -150,7 +150,7 @@ pub proof fn theorem_tables_gated(old: SpecServer, u: Unit, new: SpecServer)
 {
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Existing(c) => {
                     if new.slots != old.slots && delivered(old, c, d, from, now, rnd, new) && new.slots[c].addrs != old.slots[c].addrs {
                         assert(slot_on_paths(old.slots[c])) by {

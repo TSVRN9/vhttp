@@ -141,6 +141,7 @@ verus! {
 
 /// Every open finding, called: each branch is the finding's own premise, so none is vacuous for want of a caller. The
 /// good runs (`runs`, `get`) are called here too.
+#[verifier::spinoff_prover]
 pub proof fn lemma_open_findings(
     h: Seq<Ev>,
     cfg: SpecConfig,
