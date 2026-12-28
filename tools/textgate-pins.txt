@@ -1567,6 +1567,7 @@ mod crates/shell/src/lib.rs pub gone_told ;
 mod crates/shell/src/lib.rs pub gone_took ;
 mod crates/shell/src/lib.rs pub born_rtt ;
 mod crates/shell/src/lib.rs pub gone_closed ;
+mod crates/shell/src/lib.rs pub gone_stop ;
 mod crates/shell/src/lib.rs pub gone_idle ;
 mod crates/shell/src/lib.rs pub quits_told ;
 mod crates/shell/src/lib.rs pub gone_waited ;

@@ -10,6 +10,7 @@ use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
 use crate::gone_closed::{closed_by_server, closed_by_packet};
+use crate::gone_stop::closed_by_stop;
 use crate::gone::*;
 use crate::gone_lift::{lemma_lift_from, lift_from};
 use crate::gone_told::*;
@@ -35,10 +36,12 @@ verus! {
 
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
 /// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was ended neither by a
-/// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`; carryover e5-deadlines).
+/// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`, and `closed_by_stop` after a packet that did not end it;
+/// carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
     ||| (gone_else_said(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+        && !closed_by_stop(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -681,7 +684,15 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         assert(same_life(ts[j], m) && life_timed(h, ts[j]) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
             reveal(same_lives);
         }
-        lemma_lift_timed(h, cfg, run, units, ts, ls, j, x);
+        if closed_by_stop(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            assert(clocked(h, m)) by {
+                reveal(same_life);
+                lemma_whole_clocked(h, ts[j], m);
+            }
+            crate::gone_stop::lemma_gone_stop(h, cfg, run, units, ts, ls, j, x);
+        } else {
+            lemma_lift_timed(h, cfg, run, units, ts, ls, j, x);
+        }
     }
 }
 
