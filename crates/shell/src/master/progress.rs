@@ -814,11 +814,12 @@ pub open spec fn given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 }
 
 /// `given_up`, and not for the silence of a client that was away: `x` was never validated, or the challenge was the one that should show that the path
-/// carries 1200 bytes (§14.2, as in `too_small`).
+/// carries 1200 bytes (§14.2, as in `too_small`). Or the server determined that it does not (`found_small`): then it fails at that moment, also while the
+/// client goes on using it.
 pub open spec fn path_failed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool
     decreases a.len(), 0nat, 0nat, 0nat,
 {
-    exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
+    found_small(h, a, x) || exists|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) && {
         let t = waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x);
         &&& t <= time_of(h, a)
         &&& forall|i: int| n < i < a.len() ==> !#[trigger] challenged(h, a, i, x, true) && !came_from(h, a, i, x, t)

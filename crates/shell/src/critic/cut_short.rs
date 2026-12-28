@@ -291,11 +291,12 @@ pub proof fn lemma_come_back_leaves_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
 }
 
-/// A path that failed is given up, and one that carried 1200 bytes did not fail.
+/// A path that failed is given up, or was found too small, and one that carried 1200 bytes did not fail.
 pub proof fn lemma_failed_is_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     ensures
-        path_failed(h, cfg, l, a, x) ==> given_up(h, cfg, l, a, x) && (!validated(h, a, x) || !carried_full(h, a, x)),
+        path_failed(h, cfg, l, a, x) ==> (given_up(h, cfg, l, a, x) || found_small(h, a, x)) && (!validated(h, a, x) || !carried_full(h, a, x)),
 {
+    reveal(found_small);
 }
 
 proof fn lemma_stays_valid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)

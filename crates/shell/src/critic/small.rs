@@ -61,6 +61,24 @@ pub proof fn lemma_small_begins(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(b[a.len() as int] == (Act::Small { to: x }) && path_kept(b, a.len() as int, x));
 }
 
+/// The rule was "a path does not fail while the client goes on using it". It refused our server: the client answers from `x` after the shortest wait,
+/// the server finds `x` too small by the longest, and goes on at `y`, the address validated last, where the client may still be reached (RFC 9000
+/// §9.3.2). From the act on the connection is there.
+pub proof fn lemma_small_path_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr)
+    requires
+        a.len() > 0,
+        small_ok(h, cfg, l, a, x),
+        current_path(h, cfg, l, a) == x,
+        last_valid(h, cfg, l, a.push(Act::Small { to: x }), a.push(Act::Small { to: x }).len()) == Some(y),
+    ensures
+        current_path(h, cfg, l, a.push(Act::Small { to: x })) == y,
+{
+    let b = a.push(Act::Small { to: x });
+    lemma_small_begins(h, cfg, l, a, x);
+    assert(b.drop_last() =~= a && b.last() == (Act::Small { to: x }) && b.len() > 1);
+    assert(path_failed(h, cfg, l, b, current_path(h, cfg, l, b.drop_last())));
+}
+
 /// `sent_allowed` asks `small_kept`.
 proof fn lemma_not_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
