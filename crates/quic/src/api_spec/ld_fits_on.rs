@@ -4,9 +4,12 @@ use vstd::prelude::*;
 
 use super::conn_api::SpecRecovery;
 use super::ld_after::lemma_step_at;
-use super::ld_fate::lemma_fit;
+use super::ld_fate::{lemma_fit, live};
 use super::ld_fits::{full, poll_act, polls_on, records_act, unprobing};
+use super::ld_fold::takes;
+use super::ld_cwnd::{same_window, window_reset};
 use super::ld_marks::*;
+use super::ld_rtt::declares;
 use super::ld_run::*;
 use crate::api::recovery::*;
 use crate::datagram::PathId;
@@ -190,6 +193,87 @@ proof fn lemma_backlog_on(a: LdState, act: LdAct, b: LdState)
     ensures
         lost_pending(b.v) == lost_pending(a.v),
 {
+}
+
+/// The window of path `q` after any step but its replacement or validation (`Reset`): the controller takes the packet that waits first if
+/// it went on `q`, and persistent congestion after a lost batch puts it to the least; else it stands.
+pub proof fn lemma_cwnd_step_on(r: LdRun, i: int, q: PathId)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.cc.contains_key(q),
+        r.steps[i].act matches LdAct::Reset { q: p } ==> p != q,
+        r.steps[i].act matches LdAct::Path { q: p } ==> p != q,
+    ensures
+        ({
+            let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+            let (p, c, d) = (takes(s, act), s.v.cc[q], t.v.cc[q]);
+            let e = if p.len() > 0 && live(s.v, p[0]) && p[0].r.path == q {
+                if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) }
+            } else {
+                c
+            };
+            &&& t.v.cc.contains_key(q)
+            &&& same_window(d, if declares(s, act, t.v, q) { window_reset(e) } else { e })
+        }),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
+    lemma_step_at(r, i);
+    lemma_fit(r, i);
+    if act is Pump {
+        lemma_cwnd_pump_on(s, act->Pump_mad, t, q);
+    } else {
+        lemma_cwnd_other_on(s, act, t, q);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_cwnd_other_on(s: LdState, act: LdAct, t: LdState, q: PathId)
+    requires
+        ld_step(s, act, t),
+        rec_inv(s.v),
+        !(act is Pump),
+        s.v.cc.contains_key(q),
+        act matches LdAct::Reset { q: p } ==> p != q,
+        act matches LdAct::Path { q: p } ==> p != q,
+    ensures
+        t.v.cc.contains_key(q),
+        same_window(t.v.cc[q], s.v.cc[q]),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_cwnd_pump_on(s: LdState, mad: u64, t: LdState, q: PathId)
+    requires
+        rec_step_pump(s.v, t.v, mad, s.clock),
+        rec_inv(s.v),
+        s.v.cc.contains_key(q),
+    ensures
+        ({
+            let act = LdAct::Pump { mad, now: s.clock };
+            let (p, c, d) = (takes(s, act), s.v.cc[q], t.v.cc[q]);
+            let e = if p.len() > 0 && live(s.v, p[0]) && p[0].r.path == q {
+                if p[0].lost { cc_on_lost(c, p[0].r, s.clock) } else { cc_on_acked(c, p[0].r) }
+            } else {
+                c
+            };
+            &&& t.v.cc.contains_key(q)
+            &&& same_window(d, if declares(s, act, t.v, q) { window_reset(e) } else { e })
+        }),
+{
+    hide(pc_declared);
+    let v = s.v;
+    assert(v.cc.dom().contains(q) && v.rtt.dom().contains(q));
+    if v.teardown == 0 && v.backlog.len() > 0 {
+        let x = v.backlog[0];
+        let r = x.records[x.next as int];
+        if x.gen == v.space_gen[x.space as int] && x.next + 1 >= x.records.len() && x.lost {
+            let done = SpecRecovery { backlog: v.backlog.skip(1), ..pump_account(v, x, r, s.clock) };
+            assert(t.v == pc_apply(done, x.records, x.floor, x.est, mad));
+            assert(done.cc.contains_key(q) && done.rtt == v.rtt);
+            super::ld_rtt::lemma_declared_same(x.records, q, done.cc[q], t.v.cc[q], pc_rtt(done.rtt[q], x.floor), pc_rtt(t.v.rtt[q], x.floor), est_dur(x.est, q, mad));
+        }
+    }
 }
 
 } // verus!

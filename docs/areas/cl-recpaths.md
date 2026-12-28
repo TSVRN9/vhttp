@@ -158,7 +158,9 @@ epoch at each `Reset`, the acts' window does not); the walk says nothing of the 
   in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, has
   `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
 - `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram of data with a packet in flight has
-  `path_fits` after the acts before it), given `told_views`: `paths_told` of each open slot at each view. `lemma_path_fits` is called there.
+  `path_fits` after the acts before it), given `told_views`: `paths_fits::windows_told` (each path's `cwnd` is the acts'; `addrs_apart`) of each open slot at each view. `lemma_path_fits` is called there.
 - Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
   steps per path (`home_cc::lemma_window_weave` is path 0); (b) wiring `data_fits` into `act_ok` (`paths_here`), which waits for what proves
   `told_views` (step 4); (c) `grows_met`. `lemma_data_fits_end` has no caller until (b): `proof-callers` names it.
+- Found: `paths_told`'s `same_window` compares the controller's `epoch`; recovery counts it up at each validation (`rec_step_validated`)
+  and `master::cc` never does, so it cannot hold of a validated path. The step 7 lemmas ask only for `cwnd`. Told recpaths.

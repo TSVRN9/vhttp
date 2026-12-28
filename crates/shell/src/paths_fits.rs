@@ -11,7 +11,6 @@ use crate::home_end::lemma_put_all_sent;
 use crate::home_fits::*;
 use crate::judged_run::*;
 use crate::master::*;
-use crate::paths_home::*;
 use crate::paths_load::lemma_load_to;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::theorem::*;
@@ -48,8 +47,15 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Recovery's window on each path `m` names is the one the acts `a` have for its address. Only `cwnd`: the rest of `same_window` compares
+/// the controller's epoch, which recovery counts up at each validation and the acts do not.
+pub open spec fn windows_told(h: Seq<Ev>, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>) -> bool {
+    &&& crate::slot_paths::addrs_apart(m)
+    &&& forall|q: PathId| #[trigger] m.contains_key(q) ==> s.v.cc.contains_key(q) && s.v.cc[q].cwnd == cc(h, a, m[q]).cwnd
+}
+
 /// What a transmit of a life begins with, wherever its client is: the acts `b` stand as recovery's history `r` at its step `o`, each path `m`
-/// names as they say (`paths_home::paths_told`).
+/// names with the window they say (`windows_told`).
 #[verifier::opaque]
 pub open spec fn paths_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>) -> bool {
     &&& starts_at(h, r, true, o, b, xs, m)
@@ -58,7 +64,7 @@ pub open spec fn paths_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     &&& owed_by(h, b, r.at(o))
     &&& crate::rooms::rooms_between(h, r, o, b, xs)
     &&& forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent
-    &&& paths_told(h, cfg, l, b, r.at(o), m)
+    &&& windows_told(h, b, r.at(o), m)
     &&& crate::amps::no_drop(b)
     &&& forall|k: PacketKind| #[trigger] discarded(h, cfg, l, b, k) == given_up(r.at(o), k)
 }
@@ -90,20 +96,6 @@ proof fn lemma_cc_sent(h: Seq<Ev>, b: Seq<Act>, zs: Seq<Act>, to: Addr)
         assert(a.last() == zs[zs.len() - 1]);
         assert(!confirms(h, a, to));
     }
-}
-
-/// What `paths_told` says of the path `q` that `m` names.
-proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: LdState, m: Map<PathId, Addr>, q: PathId)
-    requires
-        paths_told(h, cfg, l, a, s, m),
-        m.contains_key(q),
-    ensures
-        q < quic::path::MAX_PATHS,
-        crate::slot_paths::addrs_apart(m),
-        path_told(h, cfg, l, a, s, q, m[q]),
-{
-    assert(path_told(h, cfg, l, a, s, path_slot(q), m[q]));
-    vstd::arithmetic::div_mod::lemma_small_mod(q as nat, quic::path::MAX_PATHS as nat);
 }
 
 /// The history cut at step `p`, where datagram `n` begins, stands beside the acts up to there.
@@ -150,7 +142,7 @@ proof fn lemma_path_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: in
         polls_on(r, o),
         0 <= o <= p <= r.steps.len(),
         m.contains_key(q),
-        paths_told(h, cfg, l, b, r.at(o), m),
+        windows_told(h, b, r.at(o), m),
         forall|i: int| 0 <= i < zs.len() ==> (#[trigger] zs[i]) is Sent,
         forall|v: int| o <= v < p ==> !makes_room((#[trigger] r.steps[v]).act),
     ensures
@@ -158,7 +150,6 @@ proof fn lemma_path_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: in
         r.at(p).v.cc[q].cwnd == cc(h, b + zs, m[q]).cwnd,
 {
     lemma_cc_sent(h, b, zs, m[q]);
-    lemma_told_of(h, cfg, l, b, r.at(o), m, q);
     lemma_even_on(r, o, o, p, q);
 }
 
@@ -186,7 +177,7 @@ proof fn lemma_path_load(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: int,
     hide(discarded);
     let p = stop(r, true, o, xs, n);
     let zs = xs.take(n);
-    assert(starts_at(h, r, true, o, b, xs, m) && polls_on(r, o) && crate::amps::no_drop(b) && paths_told(h, cfg, l, b, r.at(o), m)) by {
+    assert(starts_at(h, r, true, o, b, xs, m) && polls_on(r, o) && crate::amps::no_drop(b) && windows_told(h, b, r.at(o), m)) by {
         reveal(paths_from);
     }
     lemma_weave_puts(h, r, m, o, b, xs, n);
@@ -267,7 +258,7 @@ pub proof fn lemma_path_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: 
     let (p, f) = (stop(r, true, o, xs, n), weave(r, m, true, o, b, xs, n));
     let x = ev_peer(h[at]);
     assert(xs[n] is Sent && starts_at(h, r, true, o, b, xs, m) && even(h, r, o, b) && polls_on(r, o) && owed_by(h, b, r.at(o))
-        && crate::rooms::rooms_between(h, r, o, b, xs) && paths_told(h, cfg, l, b, r.at(o), m)) by {
+        && crate::rooms::rooms_between(h, r, o, b, xs) && windows_told(h, b, r.at(o), m)) by {
         reveal(paths_from);
     }
     assert forall|i: int| 0 <= i < xs.len() implies (#[trigger] xs[i]) is Sent by {
