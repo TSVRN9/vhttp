@@ -4,6 +4,9 @@
 use vstd::prelude::*;
 
 use crate::exact::*;
+use crate::fated::lemma_eliciting_counts;
+#[cfg(verus_keep_ghost)]
+use crate::home_lasting::all_lasting;
 use crate::home_ack::{flew_as, lemma_pkt_flown};
 use crate::judged_run::{lemma_told_last, lemma_unit_at, lemma_whole_flights, unit_at};
 use crate::lives::*;
@@ -14,6 +17,11 @@ use crate::paths_load::lemma_paths_load;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::evict::path_slot;
 use crate::recs::{flights, recorded, recs_told, tied};
+use crate::slot_paths::{addrs_apart, lemma_slots_on_paths, slots_on_paths};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_cwnd::same_window;
+#[cfg(verus_keep_ghost)]
+use quic::api::recovery::cc_init;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sent::carries;
 use crate::theorem::*;
@@ -124,6 +132,49 @@ proof fn lemma_unmet_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     }
 }
 
+/// Its window is the initial one: the controller took nothing sent there, and no persistent congestion was shown where nothing went
+/// (`home_lasting::all_lasting`).
+#[verifier::spinoff_prover]
+proof fn lemma_unmet_cc(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        none_to(h, a, to),
+        all_lasting(h, cfg, l, a),
+    ensures
+        same_window(cc(h, a, to), cc_init(0)),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let q = a.drop_last();
+        lemma_none_to_back(h, a, to);
+        assert(all_lasting(h, cfg, l, q)) by {
+            reveal(all_lasting);
+            assert forall|n: int| 0 <= n < q.len() implies ((#[trigger] q[n]) matches Act::Persist { to: z } ==> lasts_anew(h, cfg, l, q.take(n), z)) by {
+                assert(q[n] == a[n]);
+                assert(q.take(n) =~= a.take(n));
+            }
+        }
+        lemma_unmet_cc(h, cfg, l, q, to);
+        match a.last() {
+            Act::Counted { k, pn, .. } => {
+                lemma_found(pkts(h, q), k, pn);
+            },
+            Act::Persist { to: x } if x == to => {
+                let n = a.len() - 1;
+                assert(lasts_anew(h, cfg, l, q, to)) by {
+                    reveal(all_lasting);
+                    assert(a[n] == a.last());
+                    assert(a.take(n) =~= q);
+                }
+                reveal(lasts_anew);
+                let (i, j) = choose|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, q, to, i, j) && persist_new(h, q, to, i, j);
+                lemma_eliciting_counts(h, q);
+                assert(pkts(h, q)[i].counts);
+            },
+            _ => {},
+        }
+    }
+}
+
 // =====================================================================================================================
 // At a view
 // =====================================================================================================================
@@ -174,13 +225,15 @@ pub proof fn lemma_sent_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-/// At view `k`: an address that the open slot `c` has no path to is unmet, whatever its client did (no overflow premise).
+/// At view `k`: an address that the open slot `c` has no path to is unmet, whatever its client did (no overflow premise). `all_lasting`
+/// is what step 6 of docs/areas/cl-recpaths.md proves of the acts.
 pub proof fn lemma_paths_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        all_lasting(h, cfg, l, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
     ensures
         ({
             let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
@@ -192,8 +245,36 @@ pub proof fn lemma_paths_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
     assert forall|to: Addr| !run[k].slots[c].addrs.contains_value(to) implies #[trigger] path_unmet(h, cfg, l, a, to) by {
         lemma_sent_known(h, cfg, run, units, k, c, to);
         lemma_unmet_rtt(h, cfg, l, a, to);
+        lemma_unmet_cc(h, cfg, l, a, to);
         lemma_unmet_flight(h, cfg, l, a, pkts(h, a), to);
     }
+}
+
+/// At view `k`: no two paths of the led slot `c` are to one address.
+#[verifier::spinoff_prover]
+proof fn lemma_apart_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        addrs_apart(run[k].slots[c].addrs),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    if k == 0 {
+        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
+    }
+    lemma_unit_at(h, cfg, run, units, k - 1);
+    assert(world_ok(run[k], w)) by {
+        reveal(unit_at);
+    }
+    assert(run[k].slots.dom().contains(c));
+    assert(run_ok(h, cfg, run, units) && run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    lemma_slots_on_paths(h, cfg, run, units, k);
+    reveal(slots_on_paths);
 }
 
 // =====================================================================================================================
@@ -201,7 +282,7 @@ pub proof fn lemma_paths_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
 // =====================================================================================================================
 
 /// At view `k`, of the open slot `c`'s table: recovery keeps each path, and it has in flight what the whole acts of the life have to its
-/// address; an address with no path is unmet (two of `paths_told`'s parts).
+/// address; an address with no path is unmet; and no two paths are to one address (three of `paths_told`'s parts).
 pub proof fn lemma_paths_flights(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -209,16 +290,19 @@ pub proof fn lemma_paths_flights(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        all_lasting(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
             let (a, v, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state().v, run[k].slots[c].addrs);
+            &&& addrs_apart(m)
             &&& forall|q: PathId| #[trigger] m.contains_key(q) ==> v.rtt.contains_key(path_slot(q)) && v.cc.contains_key(path_slot(q))
                 && flight_bytes(h, cfg, ls[j], a, m[q]) == v.cc[path_slot(q)].bytes_in_flight
             &&& forall|to: Addr| !m.contains_value(to) ==> #[trigger] path_unmet(h, cfg, ls[j], a, to)
         }),
 {
     hide(server_ok_run);
+    lemma_apart_at(h, cfg, run, units, k, c);
     lemma_paths_load(h, cfg, ls, run, units, k, c);
     lemma_paths_unmet(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, k, c);
 }

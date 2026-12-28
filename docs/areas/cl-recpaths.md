@@ -35,6 +35,8 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 - Step 2 (`paths_kept::lemma_kept_end`): `lost_counted` of every life. Of a client that does not stay, `window_left` asks that the losses
   are counted only of a datagram that may take of the records kept for probes (`takes_reserve`); of any other, `persists_counted`
   (mm-persist-all, as of a client that stays) is enough.
+- Step 3 (`paths_counted::lemma_counted_end`): `counts_right` of every life. Of a client that does not stay, `verdict_left` no longer
+  holds a `Counted` that does not grow the window. A `Counted` that grows it still waits on `grows_met` (step 7).
 - Steps 1 and 2 are handed over (`Ready:` commits of this branch).
 - Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so of
   a connection still open after the transmit it should hold without it (not proved). A transmit that ends the connection drops that unit's
@@ -61,7 +63,9 @@ Proved, at every view of an open slot, however often the client moved (`paths_rt
 - recovery keeps a round trip and a controller for every path of the slot's table (`quic::api_spec::ld_begun`,
   `quictls::qsg::paths::lemma_begun_receive`, `paths_load::lemma_begun_upto`);
 - each such path's bytes in flight are what the acts have to its address (`paths_load`, over `ld_aloft::lemma_load_on`);
-- an address with no path has `rtt_init()` and nothing in flight.
+- an address with no path has `rtt_init()`, the initial window and nothing in flight;
+- no two paths of the table are to one address (`slot_paths::addrs_apart`).
+Premise: `home_lasting::all_lasting` of the life's acts (step 6), for the window of an address with no path.
 No premise about abandoned challenges is needed for these. The induction over views does not use the weave, so a change
 to `woven::whole_one` for units that close a connection does not touch it.
 
