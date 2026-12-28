@@ -191,6 +191,67 @@ proof fn lemma_slot_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_fed_of(cfg, q);
 }
 
+/// Nothing is owed for the connection's credit.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_data(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, m: u64)
+    requires
+        sent_all(g, cfg, ls, run, units, i, c, x),
+        params_ok(cfg),
+    ensures
+        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::Data(m)),
+{
+    hide(sent_all);
+    lemma_data_kept(g, cfg, ls, run, units, i, c, x, m);
+}
+
+/// Nor for a stream's.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_window(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, id: u64, m: u64)
+    requires
+        sent_all(g, cfg, ls, run, units, i, c, x),
+        params_ok(cfg),
+    ensures
+        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::StreamData(id, m)),
+{
+    hide(sent_all);
+    lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m);
+}
+
+/// Nor for streams to open.
+#[verifier::spinoff_prover]
+proof fn lemma_kept_streams(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, until: Option<u64>, m: u64)
+    requires
+        sent_all(g, cfg, ls, run, units, i, c, x),
+        params_ok(cfg),
+        run[i].hist == g,
+        outs_as(led_of(run, units, i).0, ls),
+        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+        !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
+    ensures
+        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, Duty::Streams(m)),
+{
+    hide(sent_all);
+    lemma_opens_no(g, cfg, ls, run, units, i, c, x, m);
+}
+
+/// `lemma_opens_quiet` of the one limit `m`: said without a quantifier, so that `lemma_kept_streams` need not unfold every duty for it (rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_opens_no(g: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, m: u64)
+    requires
+        sent_all(g, cfg, ls, run, units, i, c, x),
+        params_ok(cfg),
+        run[i].hist == g,
+        outs_as(led_of(run, units, i).0, ls),
+        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+        !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
+    ensures
+        !owes_streams(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], m),
+{
+    hide(sent_all);
+    crate::home_over::lemma_opens_quiet(g, cfg, ls, run, units, i, c, x);
+    reveal(crate::home_over::opens_quiet);
+}
+
 /// Of a slot that sent all it could, by the run cut at its view: no credit is owed.
 #[verifier::spinoff_prover]
 proof fn lemma_credit_sent(
@@ -234,12 +295,9 @@ proof fn lemma_credit_sent(
         lemma_home_owed(g, cfg, ls, run, units, i, c, x);
         assert(sent_all(g, cfg, ls, run, units, i, c, x));
         match d {
-            Duty::Data(m) => lemma_data_kept(g, cfg, ls, run, units, i, c, x, m),
-            Duty::StreamData(id, m) => lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m),
-            Duty::Streams(m) => {
-                crate::home_over::lemma_opens_quiet(g, cfg, ls, run, units, i, c, x);
-                reveal(crate::home_over::opens_quiet);
-            },
+            Duty::Data(m) => lemma_kept_data(g, cfg, ls, run, units, i, c, x, until, m),
+            Duty::StreamData(id, m) => lemma_kept_window(g, cfg, ls, run, units, i, c, x, until, id, m),
+            Duty::Streams(m) => lemma_kept_streams(g, cfg, ls, run, units, i, c, x, until, m),
             _ => {},
         }
     }

@@ -310,6 +310,7 @@ pub open spec fn sends_from(a: Seq<Act>, n: int) -> bool {
 }
 
 /// One datagram sent: nothing received, and more sent.
+#[verifier::spinoff_prover]
 proof fn lemma_sends_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() > 0,

@@ -12,6 +12,8 @@ use super::qs_view::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::walk_own::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::walk_gen::{lemma_opened_short, lemma_refused_short, lemma_short_is_last};
 use quic::aead::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -26,6 +28,8 @@ use quic::datagram::{PathId, SpecPlain};
 use quic::payload::PacketKind;
 use quic::pipeline::rx_keys;
 use quic::rfc_conn::rx_time;
+#[cfg(verus_keep_ghost)]
+use super::qs_taken::marked_off;
 
 verus! {
 
@@ -51,6 +55,19 @@ pub open spec fn lies_before(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPla
     exists|x: nat| x < off && #[trigger] lies_at(v, d, x, p, false)
 }
 
+/// While the handshake's keys are there: the log went on by entries at the places of the marked packets and then 1-RTT packets alone
+/// (`places_by`), and those before packet `i` lie in front of `off`, those after it not.
+pub open spec fn turn_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, off: nat, took: Seq<bool>, i: int) -> bool {
+    let offs = walk_offs(o, d, now);
+    &&& places_by(o, n, d, now, took)
+    &&& d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> {
+        &&& forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off
+        &&& forall|j: int| i < j < took.len() ==> off <= #[trigger] offs[j]
+    }
+    // with only 1-RTT keys left the datagram has one packet that opens in front of another, and that is its last
+    &&& o.keys[0] is None && o.keys[1] is None && off < d.len() ==> i == 0
+}
+
 /// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those processed before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
 /// one of the reasons that `dropped_for` knows.
 #[verifier::opaque]
@@ -58,9 +75,13 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     let c = o.h3s.conn;
     &&& took.len() == ps.len() && 0 <= i < ps.len() && ps[i] == p && !took[i]
     &&& (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log))
+    &&& app_after(o.log, n.log, marked(ps, took))
+    // with only 1-RTT keys left the walk opens nothing else
+    &&& o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is OneRtt
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& forall|j: int| 0 <= j < i && #[trigger] took[j] ==> lies_before(o, d, off, ps[j])
     &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
+    &&& turn_places(o, n, d, now, off, took, i)
 }
 
 /// `q` is `p`, or its header alone.
@@ -176,8 +197,91 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
     }
     lemma_listed_front(o, d, now, offs, took, off, p, bad, i);
     assert((got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log)));
+    assert(app_after(o.log, n.log, marked(ps, took)));
+    assert(turn_places(o, n, d, now, off, took, i)) by {
+        lemma_listed_places(o, n, d, now, offs, took, i);
+    }
     assert(dropped_for(o.h3s.conn, n.h3s.conn, path, d.len() as usize, rx_time(o.h3s.conn, now), ps, took, i));
     reveal(turn_lost);
+}
+
+/// The offsets rise, so the entries in front of `i` lie in front of it and those behind it do not; and with only 1-RTT keys left nothing is listed in
+/// front of another packet.
+#[verifier::spinoff_prover]
+proof fn lemma_listed_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, took: Seq<bool>, i: int)
+    requires
+        o.keys.len() == 3,
+        placed_all(cx_of(o, d, now), 0, o.kp, listed_by(o, d, now), offs),
+        offs == walk_offs(o, d, now),
+        places_by(o, n, d, now, took),
+        took.len() <= listed_by(o, d, now).len(),
+        0 <= i < took.len(),
+    ensures
+        turn_places(o, n, d, now, offs[i], took, i),
+        o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < took.len() ==> (#[trigger] heads(listed_by(o, d, now))[j]).kind is OneRtt,
+{
+    hide(listed_by);
+    hide(places_by);
+    hide(opened_at);
+    hide(refused_at);
+    let all = listed_by(o, d, now);
+    let off = offs[i];
+    assert forall|j: int| 0 <= j < i implies #[trigger] offs[j] < off by {
+        assert(offs[j] < offs[i]);
+    }
+    assert forall|j: int| i < j < took.len() implies off <= #[trigger] offs[j] by {
+        assert(offs[i] < offs[j]);
+    }
+    assert(o.keys[0] is None && o.keys[1] is None ==> forall|j: int| 0 <= j < took.len() ==> (#[trigger] heads(all)[j]).kind is OneRtt) by {
+        if o.keys[0] is None && o.keys[1] is None {
+            let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+            assert(ks[0] is None && ks[1] is None);
+            assert forall|j: int| 0 <= j < took.len() implies (#[trigger] heads(all)[j]).kind is OneRtt by {
+                assert(heads(all)[j] == all[j].0);
+                assert(first_id(d, all[j].0.dcid));
+                if all[j].1 {
+                    let c = choose|c: u64| #[trigger] refused_at(d, offs[j], ks, o.kp, lg, c, all[j].0);
+                    assert(ks[space_idx(all[j].0.kind)] is Some) by {
+                        reveal(refused_at);
+                    }
+                } else {
+                    assert(opened_at(d, offs[j], ks, o.kp, lg, all[j].0));
+                    assert(ks[space_idx(all[j].0.kind)] is Some) by {
+                        reveal(opened_at);
+                    }
+                }
+            }
+        }
+    }
+    if o.keys[0] is None && o.keys[1] is None && off < d.len() && i > 0 {
+        let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+        let (p, bad) = all[0];
+        assert(offs[0] < offs[i]);
+        assert(first_id(d, all[i].0.dcid));
+        assert(quic::api_spec::opened::packet_at(d, off)) by {
+            if all[i].1 {
+                reveal(refused_at);
+            } else {
+                reveal(opened_at);
+            }
+        }
+        assert(quic::api_spec::walk_gen::short_at(d, offs[0])) by {
+            assert(ks[0] is None && ks[1] is None);
+            if bad {
+                let c = choose|c: u64| #[trigger] refused_at(d, offs[0], ks, o.kp, lg, c, p);
+                assert(ks[space_idx(p.kind)] is Some) by {
+                    reveal(refused_at);
+                }
+                lemma_refused_short(d, offs[0], ks, o.kp, lg, c, p);
+            } else {
+                assert(ks[space_idx(p.kind)] is Some) by {
+                    reveal(opened_at);
+                }
+                lemma_opened_short(d, offs[0], ks, o.kp, lg, p);
+            }
+        }
+        lemma_short_is_last(d, offs[0], off);
+    }
 }
 
 /// What was processed before entry `i` of the list lies in front of it.

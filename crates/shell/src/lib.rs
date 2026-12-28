@@ -231,6 +231,10 @@ pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
 pub mod rest_credit;
 #[cfg(verus_keep_ghost)]
+pub mod still;
+#[cfg(verus_keep_ghost)]
+pub mod shut_silent;
+#[cfg(verus_keep_ghost)]
 pub mod uses_rest;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
@@ -261,6 +265,8 @@ pub mod drained;
 #[cfg(verus_keep_ghost)]
 pub mod key_early;
 /// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod gen_held;
 #[cfg(verus_keep_ghost)]
 pub mod gens;
 /// Proof only.
@@ -326,6 +332,9 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

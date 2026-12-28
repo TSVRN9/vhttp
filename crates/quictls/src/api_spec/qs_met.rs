@@ -91,7 +91,7 @@ pub open spec fn walked(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>,
 /// entries that were processed.
 pub open spec fn left_out(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain, bad: bool, took: Seq<bool>, offs: Seq<nat>, i: int) -> bool {
     let (c, all) = (o.h3s.conn, listed_by(o, d, now));
-    &&& drops_by(o, n, d, path, now, took) && walked_all(o, d, now, offs)
+    &&& drops_by(o, n, d, path, now, took) && walked_all(o, d, now, offs) && offs == walk_offs(o, d, now)
     &&& 0 <= i < took.len() && offs[i] == off && all[i] == (p, bad) && !took[i]
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), heads(all).take(took.len() as int), took, i)
 }
@@ -129,9 +129,17 @@ pub proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<n
         walked(o, d, now, r.0, r.1),
 {
     hide(rfc_open_datagram_kp);
-    reveal(walked);
     let c = o.h3s.conn;
-    lemma_walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec())
+    let x = lemma_walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), o.kp, o.failed_lh, largest3(c), qs_nn(o), now, c.v_pto_spec());
+    assert(walked(o, d, now, x.0, x.1)) by {
+        reveal(walked);
+    }
+    (x.0, x.1)
+}
+
+/// The places of the packets that `d` lists (`walked_all`): the offsets that the log's entries for them name.
+pub open spec fn walk_offs(o: SpecQuicServer, d: Seq<u8>, now: u64) -> Seq<nat> {
+    quic::api_spec::passes_flat::listed_offs(cx_of(o, d, now), o.kp, o.failed_lh)
 }
 
 /// A packet marked is among those marked.
@@ -174,13 +182,16 @@ pub proof fn lemma_walked_all(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (offs:
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
     ensures
         walked_all(o, d, now, offs),
+        offs == walk_offs(o, d, now),
 {
     hide(rfc_open_datagram_kp);
     let w = cx_of(o, d, now);
     lemma_walk_by(o, d, now);
     let offs = lemma_listed_placed(w, o.kp, o.failed_lh);
-    reveal(walked_all);
-    offs
+    assert(walked_all(o, d, now, offs)) by {
+        reveal(walked_all);
+    }
+    walk_offs(o, d, now)
 }
 
 /// The packet number space of the packet at `off` of `d`, by its header (RFC 9000 §17).
@@ -245,6 +256,7 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         drops_by(o, n, d, path, now, took),
         walked_all(o, d, now, offs),
+        offs == walk_offs(o, d, now),
         opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
         p.kind == k,
         match tries_at(o, d, off, k) {
@@ -360,6 +372,7 @@ proof fn lemma_met_left(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
         n.h3s.conn.v_phase_spec() is Open,
         0 <= i < took.len() && !took[i],
         offs[i] == off,
+        offs == walk_offs(o, d, now),
         listed_by(o, d, now)[i] == (q, b),
     ensures
         left_out(o, n, d, path, now, off, q, b, took, offs, i),

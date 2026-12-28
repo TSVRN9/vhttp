@@ -48,6 +48,90 @@ pub open spec fn all_from(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
     }
 }
 
+/// Where the passes from `off` on take what `all_from` lists: each at the offset its pass starts at.
+pub open spec fn offs_from(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> Seq<nat>
+    decreases w.d.len() - off,
+{
+    let r = open_next_kp(w, off, kp, f);
+    if off >= w.d.len() || rx_over(kp, f) || !(off < r.4 <= w.d.len()) {
+        Seq::empty()
+    } else if r.0.len() > 0 || r.1 is Some {
+        seq![off] + offs_from(w, r.4, r.2, r.3)
+    } else {
+        offs_from(w, r.4, r.2, r.3)
+    }
+}
+
+/// The places `p` are those of the first pass over `rx`: its packets', and where it stops.
+pub open spec fn first_at(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, over: bool, p: (Seq<nat>, nat)) -> bool {
+    &&& walk_placed(w.d, w.keys, kp, w.largest, rx.packets, rx.error, over, p.0, p.1)
+    &&& rx.end == if rx.error is Some { packet_after(w.d, p.1) } else { w.d.len() }
+}
+
+/// Where the first pass takes its packets `rx`, and where it stops.
+pub open spec fn first_places(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, over: bool) -> (Seq<nat>, nat) {
+    choose|p: (Seq<nat>, nat)| #[trigger] first_at(w, kp, rx, over, p)
+}
+
+/// There are such places.
+pub proof fn lemma_first_places(w: PassCx, kp: Option<SpecKeyPhase>, f: nat)
+    requires
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        ({
+            let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+            &&& first_at(w, kp, r.0, rx_over(r.1, r.2), first_places(w, kp, r.0, rx_over(r.1, r.2)))
+            &&& r.0.end < w.d.len() ==> packet_at(w.d, r.0.end) && r.1 == kp
+        }),
+{
+    hide(rfc_open_datagram_kp);
+    let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    let q = lemma_walk_placed(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    assert(first_at(w, kp, r.0, rx_over(r.1, r.2), q));
+}
+
+/// The offsets of all that a datagram lists (`in_turns`): the first pass's, a header's in error, then those of the passes behind.
+pub open spec fn listed_offs(w: PassCx, kp: Option<SpecKeyPhase>, f: nat) -> Seq<nat> {
+    let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    let p = first_places(w, kp, r.0, rx_over(r.1, r.2));
+    (if r.0.error is Some { p.0.push(p.1) } else { p.0 }) + (if r.0.end < w.d.len() { offs_from(w, r.0.end, r.1, r.2) } else { Seq::empty() })
+}
+
+/// The places read the datagram, the keys, the largest numbers, the phase keys and the times alone, as the list does (`lemma_all_same`).
+pub proof fn lemma_offs_same(w: PassCx, w2: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+    requires
+        w2 == (PassCx { path: w2.path, rand: w2.rand, ..w }),
+    ensures
+        offs_from(w2, off, kp, f) == offs_from(w, off, kp, f),
+    decreases w.d.len() - off,
+{
+    let r = open_next_kp(w, off, kp, f);
+    assert(open_next_kp(w2, off, kp, f) == r);
+    if off < w.d.len() && off < r.4 <= w.d.len() {
+        lemma_offs_same(w, w2, r.4, r.2, r.3);
+    }
+}
+
+/// ... and so do all the places a datagram lists.
+pub proof fn lemma_listed_same(w: PassCx, w2: PassCx, kp: Option<SpecKeyPhase>, f: nat)
+    requires
+        w2 == (PassCx { path: w2.path, rand: w2.rand, ..w }),
+    ensures
+        listed_offs(w2, kp, f) == listed_offs(w, kp, f),
+{
+    let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
+    let over = rx_over(r.1, r.2);
+    assert forall|p: (Seq<nat>, nat)| first_at(w2, kp, r.0, over, p) <==> first_at(w, kp, r.0, over, p) by {}
+    assert(first_places(w2, kp, r.0, over) == first_places(w, kp, r.0, over)) by {
+        assert((|p: (Seq<nat>, nat)| first_at(w2, kp, r.0, over, p)) =~= (|p: (Seq<nat>, nat)| first_at(w, kp, r.0, over, p)));
+    }
+    if r.0.end < w.d.len() {
+        lemma_offs_same(w, w2, r.0.end, r.1, r.2);
+    }
+}
+
 /// No packet of `all` opened whole: each is a header in error.
 pub open spec fn all_bad(all: Seq<(SpecPlain, bool)>) -> bool {
     forall|i: int| 0 <= i < all.len() ==> (#[trigger] all[i]).1
@@ -90,6 +174,79 @@ pub proof fn lemma_all_same(w: PassCx, w2: PassCx, off: nat, kp: Option<SpecKeyP
     }
 }
 
+// ---- The marks, by name: what says which listed packets were processed, so that a layer above that follows the same passes says the same.
+
+/// `took` marks the packets of `ps` that the pass from `a` to `b` processed.
+pub open spec fn marks_ok(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> bool {
+    &&& took.len() == ps.len()
+    &&& b.v_dgram_in(a, ps, took, e)
+    &&& b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, ps, took)
+    &&& crate::rfc_conn::conn_took_logged(a, b, path, len, now, ps, e, took)
+}
+
+pub open spec fn marks_of(a: SpecConn, b: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> Seq<bool> {
+    choose|took: Seq<bool>| #[trigger] marks_ok(a, b, path, len, now, ps, e, took)
+}
+
+/// The connection after the pass at `off`, of those from `m` to `n`.
+pub open spec fn next_state(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat) -> SpecConn {
+    let r = open_next_kp(w, off, kp, f);
+    choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1)
+}
+
+/// The marks of the listed packets that the passes from `off` on handed to the connection, as long as it was open.
+pub open spec fn flat_marks(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat) -> Seq<bool>
+    decreases w.d.len() - off,
+{
+    let r = open_next_kp(w, off, kp, f);
+    if !(m.v_phase_spec() is Open && off < w.d.len() && !rx_over(kp, f) && off < r.4 <= w.d.len()) {
+        Seq::empty()
+    } else if r.0.len() == 0 && r.1 is None {
+        flat_marks(w, m, r.4, r.2, r.3, n, kp1, f1)
+    } else {
+        let b = next_state(w, m, off, kp, f, n, kp1, f1);
+        seq![r.0.len() > 0 && marks_of(m, b, w.path, w.d.len() as usize, w.now, r.0, r.1)[0]] + flat_marks(w, b, r.4, r.2, r.3, n, kp1, f1)
+    }
+}
+
+/// The marks of the whole datagram: those of the first pass, to `m`, then those of the passes behind, to `c1`.
+pub open spec fn pipe_marks(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, kp1: Option<SpecKeyPhase>,
+    f1: nat) -> Seq<bool> {
+    marks_of(c0, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error) + (if rx.error is Some { seq![false] } else { Seq::empty() }) + (if rx.end
+        < w.d.len() {
+        flat_marks(w, m, rx.end, kp, f, c1, kp1, f1)
+    } else {
+        Seq::empty()
+    })
+}
+
+/// The marks of the first pass, then those of the passes behind it.
+proof fn lemma_marks_join(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, kp1: Option<SpecKeyPhase>,
+    f1: nat, took1: Seq<bool>, took: Seq<bool>)
+    requires
+        rx.end < w.d.len(),
+        took1 == marks_of(c0, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error) + (if rx.error is Some { seq![false] } else { Seq::empty() }),
+        took == took1 + flat_marks(w, m, rx.end, kp, f, c1, kp1, f1),
+    ensures
+        took == pipe_marks(w, c0, m, c1, rx, kp, f, kp1, f1),
+{
+}
+
+/// The first pass was all.
+proof fn lemma_marks_alone(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, kp1: Option<SpecKeyPhase>,
+    f1: nat, took1: Seq<bool>)
+    requires
+        !(m.v_phase_spec() is Open) || rx.end >= w.d.len(),
+        took1 == marks_of(c0, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error) + (if rx.error is Some { seq![false] } else { Seq::empty() }),
+    ensures
+        took1 == pipe_marks(w, c0, m, c1, rx, kp, f, kp1, f1),
+{
+    if rx.end < w.d.len() {
+        assert(flat_marks(w, m, rx.end, kp, f, c1, kp1, f1).len() == 0);
+    }
+    assert(took1 =~= pipe_marks(w, c0, m, c1, rx, kp, f, kp1, f1));
+}
+
 /// What the pipeline did with the whole datagram: the first pass `rx`, then the passes. `took` marks the listed packets processed, as far as
 /// the connection was given them; each other was dropped for a reason read off the connection the datagram found, or was in error and the
 /// connection ended.
@@ -120,12 +277,16 @@ pub proof fn lemma_pipe_told(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn,
     ensures
         pipe_told(c0, c1, w.path, w.d.len() as usize, rx_time(c0, w.now), in_turns(w, rx, kp, f), took),
         c1.v_phase_spec() is Open && !all_over(w, rx.end, kp, f) ==> took.len() == in_turns(w, rx, kp, f).len(),
+        took == pipe_marks(w, c0, m, c1, rx, kp, f, kp1, f1),
 {
     hide(conn_step_pass);
     hide(conn_inv);
     hide(passes);
     hide(all_from);
     hide(all_over);
+    hide(marks_of);
+    hide(flat_marks);
+    hide(pipe_marks);
     let t = rx_time(c0, w.now);
     let len = w.d.len() as usize;
     lemma_walk_wf(w.d, w.keys, kp0, w.largest, rx.packets, rx.error);
@@ -142,10 +303,12 @@ pub proof fn lemma_pipe_told(w: PassCx, c0: SpecConn, m: SpecConn, c1: SpecConn,
         lemma_walk_head(w.d, w.keys, kp0, w.largest, rx);
         let r = lemma_flat(c0, w, m, rx.end, kp, f, c1, kp1, f1, ps1, took1);
         lemma_pipe_join(c0, c1, w.path, len, t, head, rest, ps1, took1, r.0, r.1, m);
+        lemma_marks_join(w, c0, m, c1, rx, kp, f, kp1, f1, took1, r.1);
         r.1
     } else {
         lemma_pipe_stop(w, m, rx.end, kp, f, c1, kp1, f1);
         lemma_pipe_alone(c0, m, w.path, len, t, head, rest, ps1, took1);
+        lemma_marks_alone(w, c0, m, c1, rx, kp, f, kp1, f1, took1);
         took1
     }
 }
@@ -187,6 +350,7 @@ proof fn lemma_pipe_first(w: PassCx, c0: SpecConn, m: SpecConn, rx: SpecRx) -> (
             None => rx.packets,
         },
         r.1.len() == r.0.len(),
+        r.1 == marks_of(c0, m, w.path, w.d.len() as usize, w.now, rx.packets, rx.error) + (if rx.error is Some { seq![false] } else { Seq::empty() }),
         rx.error is Some ==> !r.1.last(),
         m.rx_log == c0.rx_log + marked_pkts(w.path, rx_time(c0, w.now), c0.out_log.len(), r.0, r.1),
         m.out_log == c0.out_log,
@@ -210,8 +374,12 @@ proof fn lemma_pipe_first(w: PassCx, c0: SpecConn, m: SpecConn, rx: SpecRx) -> (
         lemma_first_so_far(c0, m, path, len, t, ps, e, w.now, w.rand, took);
     }
     match e {
-        None => (ps, took),
+        None => {
+            assert(took =~= took + Seq::<bool>::empty());
+            (ps, took)
+        },
         Some((c, h)) => {
+            assert(took.push(false) =~= took + seq![false]);
             let (qs, tk) = (ps.push(h), took.push(false));
             assert(marked_pkts(path, t, c0.out_log.len(), qs, tk) == marked_pkts(path, t, c0.out_log.len(), ps, took)) by {
                 lemma_marked_more(path, t, c0.out_log.len(), ps, took, h);
@@ -264,14 +432,17 @@ proof fn lemma_first_marks(c0: SpecConn, m: SpecConn, path: PathId, len: usize, 
     requires
         conn_step_pass(c0, m, path, len, ps, e, now, rand, true),
     ensures
+        took == marks_of(c0, m, path, len, now, ps, e),
         took.len() == ps.len(),
         crate::conn::conn_marked(c0, m, path, len, ps, e, took),
         m.v_phase_spec() is Open ==> m.v_dgram_took(c0, path, ps, took),
         m.rx_log == c0.rx_log + marked_pkts(path, rx_time(c0, now), c0.out_log.len(), ps, took),
 {
     reveal(crate::rfc_conn::conn_took_logged);
-    choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] m.v_dgram_in(c0, ps, took, e) && (m.v_phase_spec() is Open ==> m.v_dgram_took(c0, path, ps, took))
-        && crate::rfc_conn::conn_took_logged(c0, m, path, len, now, ps, e, took)
+    let t0 = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] m.v_dgram_in(c0, ps, took, e) && (m.v_phase_spec() is Open ==> m.v_dgram_took(c0, path,
+        ps, took)) && crate::rfc_conn::conn_took_logged(c0, m, path, len, now, ps, e, took);
+    assert(marks_ok(c0, m, path, len, now, ps, e, t0));
+    marks_of(c0, m, path, len, now, ps, e)
 }
 
 proof fn lemma_first_so_far(c0: SpecConn, m: SpecConn, path: PathId, len: usize, t: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>,
@@ -406,6 +577,7 @@ pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) 
             let r = rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
             &&& placed_all(w, 0, kp0, in_turns(w, r.0, r.1, r.2), offs)
             &&& !listed_over(w, r.0, r.1, r.2) ==> none_left(w, 0, kp0, offs)
+            &&& offs == listed_offs(w, kp0, f0)
         }),
 {
     hide(rfc_open_datagram_kp);
@@ -414,8 +586,9 @@ pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) 
     hide(refused_at);
     let r = rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
     let (rx, kp, f) = (r.0, r.1, r.2);
-    let q = lemma_walk_placed(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
-    let (o1, stop) = (q.0, q.1);
+    lemma_first_places(w, kp0, f0);
+    let p = first_places(w, kp0, rx, rx_over(kp, f));
+    let (o1, stop) = (p.0, p.1);
     let head = rx.packets.map_values(|p: SpecPlain| (p, false)) + match rx.error {
         Some((_, h)) => seq![(h, true)],
         None => Seq::empty(),
@@ -440,8 +613,10 @@ pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) 
             }
             lemma_none_join(w, kp0, o1, stop, h_offs, o2, rx.end);
         }
+        assert(h_offs + o2 =~= listed_offs(w, kp0, f0));
         h_offs + o2
     } else {
+        assert(h_offs + Seq::<nat>::empty() =~= h_offs);
         assert(rest.len() == 0);
         assert(all =~= head);
         if !listed_over(w, rx, kp, f) {
@@ -669,6 +844,7 @@ pub proof fn lemma_all_placed(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: 
     ensures
         placed_all(w, off, kp, all_from(w, off, kp, f), offs),
         !all_over(w, off, kp, f) ==> none_left(w, off, kp, offs),
+        offs == offs_from(w, off, kp, f),
     decreases w.d.len() - off,
 {
     hide(open_next_kp);
@@ -849,6 +1025,7 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
             &&& r.1.take(ps.len() as int) == took
             &&& flat_told(c0, n, w.path, w.d.len() as usize, t, r.0, r.1, ps.len() as int, all.take(k))
             &&& n.v_phase_spec() is Open && !all_over(w, off, kp, f) ==> k == all.len()
+            &&& r.1 == took + flat_marks(w, m, off, kp, f, n, kp1, f1)
         }),
     decreases w.d.len() - off,
 {
@@ -865,6 +1042,7 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
     if !(off < w.d.len() && !rx_over(kp, f)) {
         assert(off < w.d.len() ==> all_over(w, off, kp, f));
         lemma_flat_stop(c0, w, m, off, kp, f, n, kp1, f1, ps, took);
+        assert(took =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
         return (ps, took);
     }
     let o = open_next_kp(w, off, kp, f);
@@ -879,6 +1057,8 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
     if !(b.v_phase_spec() is Open) {
         lemma_flat_ended(w, b, o.4, o.2, o.3, n, kp1, f1);
         lemma_flat_last(c0, n, w.path, len, t, ps, took, qs, tk, x, all);
+        assert(flat_marks(w, b, o.4, o.2, o.3, n, kp1, f1).len() == 0);
+        assert(tk =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
         return (qs, tk);
     }
     assert(rx_time(b, w.now) == t) by {
@@ -887,6 +1067,7 @@ pub proof fn lemma_flat(c0: SpecConn, w: PassCx, m: SpecConn, off: nat, kp: Opti
     assert(qs[0] == ps[0]);
     let r = lemma_flat(c0, w, b, o.4, o.2, o.3, n, kp1, f1, qs, tk);
     lemma_flat_join(c0, n, w.path, len, t, ps, took, qs, tk, x, r.0, r.1, rest, all);
+    assert(r.1 =~= took + flat_marks(w, m, off, kp, f, n, kp1, f1));
     r
 }
 
@@ -921,6 +1102,7 @@ proof fn lemma_flat_one(c0: SpecConn, w: PassCx, m: SpecConn, b: SpecConn, off: 
             &&& r.0 == ps.push(r.2.0)
             &&& r.1.len() == r.0.len()
             &&& r.1.take(ps.len() as int) == took
+            &&& r.1 == took.push(o.0.len() > 0 && marks_of(m, b, w.path, w.d.len() as usize, w.now, o.0, o.1)[0])
             &&& r.2.1 ==> !r.1.last()
             &&& b.rx_log == c0.rx_log + marked_pkts(w.path, t, c0.out_log.len(), r.0, r.1)
             &&& b.out_log == c0.out_log
@@ -1002,6 +1184,7 @@ proof fn lemma_flat_unroll(w: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyP
                 &&& passes(w, m, o.4, o.2, o.3, n, kp1, f1)
                 &&& all_from(w, off, kp, f) == rest
             } else {
+                &&& b == next_state(w, m, off, kp, f, n, kp1, f1)
                 &&& conn_step_pass(m, b, w.path, w.d.len() as usize, o.0, o.1, w.now, w.rand, false)
                 &&& conn_inv(b)
                 &&& passes(w, b, o.4, o.2, o.3, n, kp1, f1)
@@ -1190,6 +1373,7 @@ proof fn lemma_flat_step(c0: SpecConn, w: PassCx, m: SpecConn, b: SpecConn, len:
         r.0 == ps.push(r.2.0),
         r.1.len() == r.0.len(),
         r.1.take(ps.len() as int) == took,
+        r.1 == took.push(qs.len() > 0 && marks_of(m, b, w.path, len, w.now, qs, e)[0]),
         r.2.1 ==> !r.1.last(),
         b.rx_log == c0.rx_log + marked_pkts(w.path, t, c0.out_log.len(), r.0, r.1),
         b.out_log == c0.out_log,
@@ -1224,14 +1408,17 @@ proof fn lemma_took_of(m: SpecConn, b: SpecConn, path: PathId, len: usize, qs: S
     requires
         conn_step_pass(m, b, path, len, qs, e, now, rand, false),
     ensures
+        took == marks_of(m, b, path, len, now, qs, e),
         took.len() == qs.len(),
         crate::conn::conn_marked(m, b, path, len, qs, e, took),
         b.v_phase_spec() is Open ==> b.v_dgram_took(m, path, qs, took),
         b.rx_log == m.rx_log + marked_pkts(path, rx_time(m, now), m.out_log.len(), qs, took),
 {
     reveal(crate::rfc_conn::conn_took_logged);
-    choose|took: Seq<bool>| took.len() == qs.len() && #[trigger] b.v_dgram_in(m, qs, took, e) && (b.v_phase_spec() is Open ==> b.v_dgram_took(m, path, qs, took))
-        && crate::rfc_conn::conn_took_logged(m, b, path, len, now, qs, e, took)
+    let t0 = choose|took: Seq<bool>| took.len() == qs.len() && #[trigger] b.v_dgram_in(m, qs, took, e) && (b.v_phase_spec() is Open ==> b.v_dgram_took(m, path,
+        qs, took)) && crate::rfc_conn::conn_took_logged(m, b, path, len, now, qs, e, took);
+    assert(marks_ok(m, b, path, len, now, qs, e, t0));
+    marks_of(m, b, path, len, now, qs, e)
 }
 
 } // verus!

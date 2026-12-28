@@ -128,7 +128,7 @@ proof fn lemma_turn_away(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer
         sent_as(a, q.h3s.conn.out_log),
         heads_from(l.tp, a),
         0 <= i < taken.len() == ps.len(),
-        d.len() <= usize::MAX,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         !gone(q.tls.cfg, q.tls.tp, q.log, ps[i].kind),
         ps[i].kind is OneRtt ==> done_at(q.tls.cfg, q.tls.tp, q.log),
         ps[i].dcid == ps[0].dcid,
@@ -170,7 +170,7 @@ proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
     p: SpecPlain, bad: bool, y: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int)
     requires
         turn_known(h, cfg, l, q, n, b, path, from),
-        d.len() <= usize::MAX,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
         turn_lost(q, n, d, path, now, off, y, ps, taken, i),
         same_head(p, y),
@@ -234,7 +234,7 @@ pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     p: SpecPlain, bad: bool)
     requires
         turn_known(h, cfg, l, q, n, b, path, from),
-        d.len() <= usize::MAX,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
         why_unmet(q, n, d, path, now, off, p, bad),
         !quictls::api_spec::qs_met::past_limit(q, d, now),

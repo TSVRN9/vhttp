@@ -484,7 +484,7 @@ proof fn lemma_who_on(old: SpecServer, u: Unit, new: SpecServer, w: World, c: Co
 {
     reveal(moved_next);
     assert(old.slots.dom().contains(c));
-    if u is Datagram && new.slots != old.slots && route_spec(old.route, u->Datagram_d) is NewInitial {
+    if u is Datagram && new.slots != old.slots && shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial {
         assert(accepted(old, u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd, new));
         let e = new_slot(old, new);
         assert(new.slots.contains_key(e) && !old.slots.contains_key(e));

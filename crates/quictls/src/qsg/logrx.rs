@@ -2,6 +2,17 @@
 //! (`lemma_receive_log`, `lemma_accept_log`), over `on_datagram`'s pass and those behind it (`api_spec::passes`). The entries are no TLS calls and install nothing, so what the glue knows of the log stays
 //! (`lemma_quiet_core`, `lemma_quiet_held`).
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_drops::{placed_mid, rx_placed};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_taken::{born_cx, born_keys, born_largest, born_rx, born_took, born_walked, marked_off};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::got_places;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::passes_flat::{first_places, flat_marks, lemma_first_places, lemma_listed_same, lemma_pipe_told, listed_offs, marks_of, marks_ok, next_state,
+    offs_from, pipe_marks, pipe_told};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::walk_order::{placed, walk_placed};
 use vstd::prelude::*;
 
 use super::inv::*;
@@ -156,6 +167,7 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
     ensures
         took.len() == ps.len(),
+        took == marks_of(c0, c1, path, len, now, ps, e),
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_phase_spec() is Open ==> c1.v_dgram_took(c0, path, ps, took),
         quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took),
@@ -166,8 +178,10 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
 {
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
-    choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c1.v_dgram_in(c0, ps, took, e) && (c1.v_phase_spec() is Open
-        ==> c1.v_dgram_took(c0, path, ps, took)) && quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took)
+    let t0 = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] c1.v_dgram_in(c0, ps, took, e) && (c1.v_phase_spec() is Open
+        ==> c1.v_dgram_took(c0, path, ps, took)) && quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took);
+    assert(marks_ok(c0, c1, path, len, now, ps, e, t0));
+    marks_of(c0, c1, path, len, now, ps, e)
 }
 
 /// The first packet that `on_datagram` was given is the next entry of the log, if the gate passes it: taken, or, the error handed
@@ -183,12 +197,12 @@ pub open spec fn enters_first(c0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 }
 
 /// The run's first entry is its first packet's, if that was taken.
-proof fn lemma_run_first(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_first(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
         took.len() > 0 && took[0],
     ensures
         ({
-            let b = got_run(top, cfg, tp, a, d, gn, ps, took);
+            let b = got_run(top, cfg, tp, a, d, offs, gn, ps, took);
             b.len() > a.len() && (b[a.len() as int] matches TlsCall::Got { p, .. } && p == ps[0])
         }),
     decreases took.len(),
@@ -196,11 +210,11 @@ proof fn lemma_run_first(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq
     let t = took.drop_last();
     if t.len() > 0 {
         assert(t[0]);
-        lemma_run_first(top, cfg, tp, a, d, gn, ps, t);
-        let c = got_run(top, cfg, tp, a, d, gn, ps, t);
-        assert(got_run(top, cfg, tp, a, d, gn, ps, took)[a.len() as int] == c[a.len() as int]);
+        lemma_run_first(top, cfg, tp, a, d, offs, gn, ps, t);
+        let c = got_run(top, cfg, tp, a, d, offs, gn, ps, t);
+        assert(got_run(top, cfg, tp, a, d, offs, gn, ps, took)[a.len() as int] == c[a.len() as int]);
     } else {
-        assert(got_run(top, cfg, tp, a, d, gn, ps, t) == a);
+        assert(got_run(top, cfg, tp, a, d, offs, gn, ps, t) == a);
         assert(took.last() == took[0]);
     }
 }
@@ -211,12 +225,12 @@ pub open spec fn app_alone(ks: Seq<Option<SpecKeyPair>>) -> bool {
 }
 
 /// The entries of 1-RTT packets.
-proof fn lemma_run_app(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_app(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
         forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> ps[i].kind is OneRtt,
     ensures
-        only_app(a, got_run(top, cfg, tp, a, d, gn, ps, took)),
-        got_run(top, cfg, tp, a, d, gn, ps, took).len() >= a.len(),
+        only_app(a, got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
+        got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
     decreases took.len(),
 {
     reveal(only_app);
@@ -225,7 +239,7 @@ proof fn lemma_run_app(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u
         assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies ps[i].kind is OneRtt by {
             assert(took[i]);
         }
-        lemma_run_app(top, cfg, tp, a, d, gn, ps, t);
+        lemma_run_app(top, cfg, tp, a, d, offs, gn, ps, t);
         assert(took.last() == took[took.len() - 1]);
     }
 }
@@ -237,21 +251,21 @@ spec fn run_pkts(d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, a: Se
         0 <= j < took.len() && #[trigger] took[j] && ps[j] == p)
 }
 
-proof fn lemma_run_pkts_of(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_pkts_of(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
-        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top, cfg, tp, a, d, gn, ps[i]),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top, cfg, tp, a, d, offs[i], gn, ps[i]),
     ensures
-        run_pkts(d, gn, ps, took, a, got_run(top, cfg, tp, a, d, gn, ps, took)),
+        run_pkts(d, gn, ps, took, a, got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
     decreases took.len(),
 {
     reveal(run_pkts);
     if took.len() > 0 {
         let t = took.drop_last();
-        let (b, c) = (got_run(top, cfg, tp, a, d, gn, ps, took), got_run(top, cfg, tp, a, d, gn, ps, t));
-        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies takes(top, cfg, tp, a, d, gn, ps[i]) by {
+        let (b, c) = (got_run(top, cfg, tp, a, d, offs, gn, ps, took), got_run(top, cfg, tp, a, d, offs, gn, ps, t));
+        assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies takes(top, cfg, tp, a, d, offs[i], gn, ps[i]) by {
             assert(took[i]);
         }
-        lemma_run_pkts_of(top, cfg, tp, a, d, gn, ps, t);
+        lemma_run_pkts_of(top, cfg, tp, a, d, offs, gn, ps, t);
         assert forall|i: int| a.len() <= i < b.len() implies (#[trigger] b[i] matches TlsCall::Got { d: x, gen, p, .. } && x == d && gen_is(gn, gen, p)
             && exists|j: int| 0 <= j < took.len() && #[trigger] took[j] && ps[j] == p) by {
             if i < c.len() {
@@ -321,26 +335,26 @@ proof fn lemma_rx_push(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, e: TlsCall)
 }
 
 /// The packets marked are those the run enters.
-proof fn lemma_run_pkts(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>,
+proof fn lemma_run_pkts(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>,
     path: PathId, now: u64, sent: nat, l: Seq<RxPkt>)
     requires
         l.map_values(|x: RxPkt| x.p) == got_pkts(a),
     ensures
-        (l + quic::rfc_conn::marked_pkts(path, now, sent, ps, took)).map_values(|x: RxPkt| x.p) == got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took)),
+        (l + quic::rfc_conn::marked_pkts(path, now, sent, ps, took)).map_values(|x: RxPkt| x.p) == got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took)),
     decreases took.len(),
 {
     let f = |x: RxPkt| x.p;
     let m = quic::rfc_conn::marked_pkts(path, now, sent, ps, took);
-    let b = got_run(top, cfg, tp, a, d, gn, ps, took);
+    let b = got_run(top, cfg, tp, a, d, offs, gn, ps, took);
     if took.len() == 0 {
         assert(l + m =~= l);
     } else {
         let t = took.drop_last();
-        let (m0, b0) = (quic::rfc_conn::marked_pkts(path, now, sent, ps, t), got_run(top, cfg, tp, a, d, gn, ps, t));
-        lemma_run_pkts(top, cfg, tp, a, d, gn, ps, t, path, now, sent, l);
+        let (m0, b0) = (quic::rfc_conn::marked_pkts(path, now, sent, ps, t), got_run(top, cfg, tp, a, d, offs, gn, ps, t));
+        lemma_run_pkts(top, cfg, tp, a, d, offs, gn, ps, t, path, now, sent, l);
         if took.last() {
             let x = RxPkt { path, now, sent, p: ps[took.len() - 1] };
-            lemma_got_push(b0, got_entry(top, cfg, tp, a, d, gn, x.p));
+            lemma_got_push(b0, got_entry(top, cfg, tp, a, d, offs[took.len() - 1], gn, x.p));
             assert(l + m =~= (l + m0).push(x));
             assert((l + m).map_values(f) =~= (l + m0).map_values(f).push(x.p));
         }
@@ -376,13 +390,13 @@ proof fn lemma_no_hs(a: Seq<TlsCall>)
 }
 
 /// Of the packets a run enters after a log with no Handshake packet, only the last may be one, if of those marked only the last is.
-proof fn lemma_run_hs(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_hs(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
         forall|i: int| 0 <= i < got_pkts(a).len() ==> !((#[trigger] got_pkts(a)[i]).kind is Handshake),
         forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind is Handshake),
     ensures
         ({
-            let l = got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took));
+            let l = got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took));
             &&& hs_final(l)
             &&& (forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)) ==> forall|i: int|
                 0 <= i < l.len() ==> !((#[trigger] l[i]).kind is Handshake)
@@ -395,12 +409,12 @@ proof fn lemma_run_hs(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8
         assert forall|i: int, j: int| 0 <= i < j < t.len() && #[trigger] t[i] && #[trigger] t[j] implies !(ps[i].kind is Handshake) by {
             assert(took[i] && took[j]);
         }
-        lemma_run_hs(top, cfg, tp, a, d, gn, ps, t);
+        lemma_run_hs(top, cfg, tp, a, d, offs, gn, ps, t);
         if took[n] {
             assert forall|i: int| 0 <= i < t.len() && #[trigger] t[i] implies !(ps[i].kind is Handshake) by {
                 assert(took[i]);
             }
-            lemma_got_push(got_run(top, cfg, tp, a, d, gn, ps, t), got_entry(top, cfg, tp, a, d, gn, ps[n]));
+            lemma_got_push(got_run(top, cfg, tp, a, d, offs, gn, ps, t), got_entry(top, cfg, tp, a, d, offs[n as int], gn, ps[n]));
         } else {
             assert((forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind is Handshake)) ==> (forall|i: int|
                 0 <= i < t.len() && #[trigger] t[i] ==> !(ps[i].kind is Handshake))) by {
@@ -412,7 +426,7 @@ proof fn lemma_run_hs(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8
 
 /// A datagram's packets, entered: an Initial comes after no Handshake packet, of its datagram or an earlier one.
 #[verifier::spinoff_prover]
-proof fn lemma_run_early(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_early(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     requires
         initials_early(got_pkts(a)),
         quic::conn::initials_first(ps, took),
@@ -420,7 +434,7 @@ proof fn lemma_run_early(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq
             0 <= i < got_pkts(a).len() ==> !((#[trigger] got_pkts(a)[i]).kind is Handshake),
     ensures
         ({
-            let l = got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took));
+            let l = got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took));
             &&& initials_early(l)
             &&& forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]).kind is Handshake ==> (exists|i: int|
                 0 <= i < got_pkts(a).len() && (#[trigger] got_pkts(a)[i]).kind is Handshake) || exists|i: int|
@@ -437,11 +451,11 @@ proof fn lemma_run_early(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq
             let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] && ps[i].kind is Initial;
             assert(took[i]);
         }
-        lemma_run_early(top, cfg, tp, a, d, gn, ps, t);
-        let b = got_run(top, cfg, tp, a, d, gn, ps, t);
-        let (m, l) = (got_pkts(b), got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took)));
+        lemma_run_early(top, cfg, tp, a, d, offs, gn, ps, t);
+        let b = got_run(top, cfg, tp, a, d, offs, gn, ps, t);
+        let (m, l) = (got_pkts(b), got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took)));
         if took[n] {
-            lemma_got_push(b, got_entry(top, cfg, tp, a, d, gn, ps[n]));
+            lemma_got_push(b, got_entry(top, cfg, tp, a, d, offs[n as int], gn, ps[n]));
             assert(l == m.push(ps[n]));
         }
         assert forall|j: int| 0 <= j < l.len() && (#[trigger] l[j]).kind is Handshake implies (exists|i: int|
@@ -473,7 +487,7 @@ proof fn lemma_run_early(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq
 
 /// ... of a datagram given to a connection whose log is `a`.
 #[verifier::spinoff_prover]
-proof fn lemma_step_early(top: nat, c0: SpecConn, a: Seq<TlsCall>, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, d: Seq<u8>, gn: nat,
+proof fn lemma_step_early(top: nat, c0: SpecConn, a: Seq<TlsCall>, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, d: Seq<u8>, offs: Seq<nat>, gn: nat,
     path: PathId, len: usize, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
     requires
         taken_same(c0, a),
@@ -481,7 +495,7 @@ proof fn lemma_step_early(top: nat, c0: SpecConn, a: Seq<TlsCall>, c1: SpecConn,
         c1.v_dgram_in(c0, ps, took, e),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
     ensures
-        initials_early(got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took))),
+        initials_early(got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took))),
 {
     let h = PacketKind::Handshake;
     quic::conn::lemma_marked_initials(c0, c1, path, len, ps, e, took);
@@ -494,12 +508,12 @@ proof fn lemma_step_early(top: nat, c0: SpecConn, a: Seq<TlsCall>, c1: SpecConn,
         }
         lemma_no_hs(a);
     }
-    lemma_run_early(top, cfg, tp, a, d, gn, ps, took);
+    lemma_run_early(top, cfg, tp, a, d, offs, gn, ps, took);
 }
 
 /// A connection that after the datagram holds no Handshake packet processed none, but for the one that ended it.
 #[verifier::spinoff_prover]
-proof fn lemma_step_hs(top: nat, c0: SpecConn, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>,
+proof fn lemma_step_hs(top: nat, c0: SpecConn, c1: SpecConn, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>,
     gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
     requires
         taken_same(c0, a),
@@ -507,7 +521,7 @@ proof fn lemma_step_hs(top: nat, c0: SpecConn, c1: SpecConn, cfg: Seq<tls::confi
         c1.v_dgram_in(c0, ps, took, e),
         c1.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty(),
     ensures
-        hs_final(got_pkts(got_run(top, cfg, tp, a, d, gn, ps, took))),
+        hs_final(got_pkts(got_run(top, cfg, tp, a, d, offs, gn, ps, took))),
 {
     reveal(taken_same);
     lemma_unfold_v_dgram_in(c1, c0, ps, took, e);
@@ -522,7 +536,7 @@ proof fn lemma_step_hs(top: nat, c0: SpecConn, c1: SpecConn, cfg: Seq<tls::confi
     assert forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] implies !(ps[i].kind is Handshake) by {
         assert(c1.v_recv(ps[i].kind).received_pns().contains(ps[i].pn));
     }
-    lemma_run_hs(top, cfg, tp, a, d, gn, ps, took);
+    lemma_run_hs(top, cfg, tp, a, d, offs, gn, ps, took);
 }
 
 /// The connection holds the packets it held and those `took` marks: the log, extended by them, is still the connection's.
@@ -592,39 +606,39 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
 }
 
 /// A packet marked is an entry of the run.
-proof fn lemma_run_has(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
+proof fn lemma_run_has(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
     requires
         0 <= i < took.len(),
         took[i],
     ensures
         ({
-            let b = got_run(top, cfg, tp, a, d, gn, ps, took);
+            let b = got_run(top, cfg, tp, a, d, offs, gn, ps, took);
             exists|j: int| a.len() <= j < b.len() && (#[trigger] b[j] matches TlsCall::Got { p, .. } && p == ps[i])
         }),
-        got_run(top, cfg, tp, a, d, gn, ps, took).len() >= a.len(),
+        got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
     decreases took.len(),
 {
     let t = took.drop_last();
-    let c = got_run(top, cfg, tp, a, d, gn, ps, t);
-    let b = got_run(top, cfg, tp, a, d, gn, ps, took);
+    let c = got_run(top, cfg, tp, a, d, offs, gn, ps, t);
+    let b = got_run(top, cfg, tp, a, d, offs, gn, ps, took);
     if i == took.len() - 1 {
-        lemma_run_len(top, cfg, tp, a, d, gn, ps, t);
+        lemma_run_len(top, cfg, tp, a, d, offs, gn, ps, t);
         assert(b[c.len() as int] matches TlsCall::Got { p, .. } && p == ps[i]);
     } else {
         assert(t[i]);
-        lemma_run_has(top, cfg, tp, a, d, gn, ps, t, i);
+        lemma_run_has(top, cfg, tp, a, d, offs, gn, ps, t, i);
         let j = choose|j: int| a.len() <= j < c.len() && (#[trigger] c[j] matches TlsCall::Got { p, .. } && p == ps[i]);
         assert(b[j] == c[j]);
     }
 }
 
-proof fn lemma_run_len(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
+proof fn lemma_run_len(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
-        got_run(top, cfg, tp, a, d, gn, ps, took).len() >= a.len(),
+        got_run(top, cfg, tp, a, d, offs, gn, ps, took).len() >= a.len(),
     decreases took.len(),
 {
     if took.len() > 0 {
-        lemma_run_len(top, cfg, tp, a, d, gn, ps, took.drop_last());
+        lemma_run_len(top, cfg, tp, a, d, offs, gn, ps, took.drop_last());
     }
 }
 
@@ -1058,6 +1072,7 @@ proof fn lemma_pass_facts(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
         conn_step_pass(a, b, path, len, ps, e, now, rand, first),
     ensures
         took.len() == ps.len(),
+        took == marks_of(a, b, path, len, now, ps, e),
         b.v_dgram_in(a, ps, took, e),
         b.v_phase_spec() is Open ==> b.v_dgram_took(a, path, ps, took),
         quic::conn::conn_marked(a, b, path, len, ps, e, took),
@@ -1096,8 +1111,10 @@ proof fn lemma_pass_facts(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, ps, b.v_now_spec(), a.v_peer_ack_tp_spec(), req, quic::conn::paths_in(w, first));
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
-    choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.v_dgram_in(a, ps, took, e) && (b.v_phase_spec() is Open
-        ==> b.v_dgram_took(a, path, ps, took)) && quic::rfc_conn::conn_took_logged(a, b, path, len, now, ps, e, took)
+    let t0 = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] b.v_dgram_in(a, ps, took, e) && (b.v_phase_spec() is Open
+        ==> b.v_dgram_took(a, path, ps, took)) && quic::rfc_conn::conn_took_logged(a, b, path, len, now, ps, e, took);
+    assert(marks_ok(a, b, path, len, now, ps, e, t0));
+    marks_of(a, b, path, len, now, ps, e)
 }
 
 /// One event of loss recovery takes its history on (quic's `lemma_ev_grew`).
@@ -1378,17 +1395,19 @@ proof fn lemma_kinds_cat(o: LdRun, m: LdRun, n: LdRun, a: Seq<SpecPlain>, s: Seq
     }
 }
 
-proof fn lemma_run_front(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, d: Seq<u8>, gn: nat, a: Seq<SpecPlain>,
+proof fn lemma_run_front(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, o2: Seq<nat>, gn: nat, a: Seq<SpecPlain>,
     b: Seq<SpecPlain>, s: Seq<bool>)
     requires
         s.len() <= a.len(),
+        a.len() == offs.len(),
     ensures
-        got_run(top, cfg, tp, x, d, gn, a + b, s) == got_run(top, cfg, tp, x, d, gn, a, s),
+        got_run(top, cfg, tp, x, d, offs + o2, gn, a + b, s) == got_run(top, cfg, tp, x, d, offs, gn, a, s),
     decreases s.len(),
 {
     if s.len() > 0 {
-        lemma_run_front(top, cfg, tp, x, d, gn, a, b, s.drop_last());
+        lemma_run_front(top, cfg, tp, x, d, offs, o2, gn, a, b, s.drop_last());
         assert((a + b)[s.len() - 1] == a[s.len() - 1]);
+        assert((offs + o2)[s.len() - 1] == offs[s.len() - 1]);
     }
 }
 
@@ -1403,42 +1422,45 @@ spec fn run_on(d: Seq<u8>, gn: nat, ps: Seq<SpecPlain>, took: Seq<bool>, x: Seq<
 /// One list of packets then another: the entries of the second are those a run of its own would make after the first's, but for when
 /// the datagram was taken up.
 #[verifier::spinoff_prover]
-proof fn lemma_run_cat(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, base: Seq<TlsCall>, d: Seq<u8>, gn: nat, a: Seq<SpecPlain>,
+proof fn lemma_run_cat(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, base: Seq<TlsCall>, d: Seq<u8>, offs: Seq<nat>, o2: Seq<nat>, gn: nat, a: Seq<SpecPlain>,
     s: Seq<bool>, b: Seq<SpecPlain>, t: Seq<bool>)
     requires
         s.len() == a.len(),
+        offs.len() == a.len(),
+        o2.len() == b.len(),
         t.len() <= b.len(),
-        forall|i: int| 0 <= i < t.len() && #[trigger] t[i] ==> takes(top, cfg, tp, base, d, gn, b[i]),
+        forall|i: int| 0 <= i < t.len() && #[trigger] t[i] ==> takes(top, cfg, tp, base, d, o2[i], gn, b[i]),
     ensures
         ({
-            let x = got_run(top, cfg, tp, base, d, gn, a, s);
-            let y = got_run(top, cfg, tp, base, d, gn, a + b, s + t);
-            let z = got_run(top, cfg, tp, x, d, gn, b, t);
+            let x = got_run(top, cfg, tp, base, d, offs, gn, a, s);
+            let y = got_run(top, cfg, tp, base, d, offs + o2, gn, a + b, s + t);
+            let z = got_run(top, cfg, tp, x, d, o2, gn, b, t);
             run_on(d, gn, b, t, x, y, z) && got_pkts(y) == got_pkts(z)
         }),
     decreases t.len(),
 {
-    let x = got_run(top, cfg, tp, base, d, gn, a, s);
+    let x = got_run(top, cfg, tp, base, d, offs, gn, a, s);
     if t.len() == 0 {
         assert(s + t =~= s);
-        lemma_run_front(top, cfg, tp, base, d, gn, a, b, s);
+        lemma_run_front(top, cfg, tp, base, d, offs, o2, gn, a, b, s);
     } else {
         let n = t.len() - 1;
         let t0 = t.drop_last();
-        assert forall|i: int| 0 <= i < t0.len() && #[trigger] t0[i] implies takes(top, cfg, tp, base, d, gn, b[i]) by {
+        assert forall|i: int| 0 <= i < t0.len() && #[trigger] t0[i] implies takes(top, cfg, tp, base, d, o2[i], gn, b[i]) by {
             assert(t[i]);
         }
-        lemma_run_cat(top, cfg, tp, base, d, gn, a, s, b, t0);
+        lemma_run_cat(top, cfg, tp, base, d, offs, o2, gn, a, s, b, t0);
         assert((s + t).drop_last() =~= s + t0);
         assert((a + b)[s.len() + n] == b[n]);
+        assert((offs + o2)[s.len() + n] == o2[n]);
         assert((s + t).last() == t[n]);
-        let y0 = got_run(top, cfg, tp, base, d, gn, a + b, s + t0);
-        let z0 = got_run(top, cfg, tp, x, d, gn, b, t0);
-        let y = got_run(top, cfg, tp, base, d, gn, a + b, s + t);
-        let z = got_run(top, cfg, tp, x, d, gn, b, t);
+        let y0 = got_run(top, cfg, tp, base, d, offs + o2, gn, a + b, s + t0);
+        let z0 = got_run(top, cfg, tp, x, d, o2, gn, b, t0);
+        let y = got_run(top, cfg, tp, base, d, offs + o2, gn, a + b, s + t);
+        let z = got_run(top, cfg, tp, x, d, o2, gn, b, t);
         if t[n] {
-            let e = got_entry(top, cfg, tp, base, d, gn, b[n]);
-            let f = got_entry(top, cfg, tp, x, d, gn, b[n]);
+            let e = got_entry(top, cfg, tp, base, d, o2[n], gn, b[n]);
+            let f = got_entry(top, cfg, tp, x, d, o2[n], gn, b[n]);
             assert(e matches TlsCall::Got { d: v, gen, p, .. } && v == d && p == b[n] && gen_is(gn, gen, p)) by {
                 assert(t[n]);
                 reveal(takes);
@@ -1475,9 +1497,54 @@ proof fn lemma_run_cat(top: nat, cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u
 
 // ---- The passes, as one list judged in turn.
 
+/// Packet `i` of `ps` opens at `offs[i]` of `d`.
+#[verifier::opaque]
+pub open spec fn opens_each(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+    offs: Seq<nat>) -> bool {
+    forall|i: int| 0 <= i < ps.len() ==> opened_at(d, #[trigger] offs[i], ks, kp, largest, ps[i])
+}
+
+/// Some places at which packets that opened do.
+proof fn lemma_some_offs(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, kp2: Option<SpecKeyPhase>,
+    ps: Seq<SpecPlain>) -> (offs: Seq<nat>)
+    requires
+        opened_by(d, ks, kp, largest, kp2, ps),
+    ensures
+        opens_each(d, ks, kp, largest, ps, offs),
+        offs.len() == ps.len(),
+{
+    hide(opened_at);
+    reveal(opened_by);
+    reveal(opens_each);
+    let offs = Seq::new(ps.len(), |i: int| choose|off: nat| #[trigger] opened_at(d, off, ks, kp, largest, ps[i]));
+    assert forall|i: int| 0 <= i < ps.len() implies opened_at(d, #[trigger] offs[i], ks, kp, largest, ps[i]) by {
+        assert(opened_to(d, ks, kp, largest, kp2, ps[i]));
+        let off = choose|off: nat| opened_under(d, off, ks, kp, largest, kp2, ps[i]);
+        assert(opened_at(d, off, ks, kp, largest, ps[i]));
+    }
+    offs
+}
+
+/// The places a walk was placed at are where its packets open.
+#[verifier::spinoff_prover]
+proof fn lemma_placed_each(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+    e: Option<(u64, SpecPlain)>, over: bool, offs: Seq<nat>, stop: nat)
+    requires
+        walk_placed(d, ks, kp, largest, ps, e, over, offs, stop),
+    ensures
+        opens_each(d, ks, kp, largest, ps, offs),
+        offs.len() == ps.len(),
+{
+    hide(opened_at);
+    reveal(walk_placed);
+    reveal(placed);
+    reveal(opens_each);
+}
+
 /// The log so far, and the packets given to the connection with those it processed.
 ghost struct Tally {
     g: Seq<TlsCall>,
+    offs: Seq<nat>,
     ps: Seq<SpecPlain>,
     took: Seq<bool>,
 }
@@ -1487,8 +1554,9 @@ ghost struct Tally {
 spec fn open_acc(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, c: SpecConn, x: Tally) -> bool {
     let (c0, top, gn) = (v.h3s.conn, top_gen(kp2), dgram_gen(v, d));
     &&& x.took.len() == x.ps.len()
-    &&& x.g == got_run(top, v.tls.cfg, v.tls.tp, v.log, d, gn, x.ps, x.took)
-    &&& forall|i: int| 0 <= i < x.took.len() && #[trigger] x.took[i] ==> takes(top, v.tls.cfg, v.tls.tp, v.log, d, gn, x.ps[i]) && !was_got(v.log,
+    &&& x.offs.len() == x.ps.len()
+    &&& x.g == got_run(top, v.tls.cfg, v.tls.tp, v.log, d, x.offs, gn, x.ps, x.took)
+    &&& forall|i: int| 0 <= i < x.took.len() && #[trigger] x.took[i] ==> takes(top, v.tls.cfg, v.tls.tp, v.log, d, x.offs[i], gn, x.ps[i]) && !was_got(v.log,
         x.ps[i].kind, x.ps[i].pn)
     &&& forall|i: int, j: int| 0 <= i < j < x.took.len() && #[trigger] x.took[i] && #[trigger] x.took[j] ==> !(x.ps[i].kind == x.ps[j].kind
         && x.ps[i].pn == x.ps[j].pn)
@@ -1502,11 +1570,52 @@ spec fn open_acc(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u6
     &&& c.rs is Some && got_new(v.log, x.g) ==> renewed(c.ld, c0.ld.steps.len() as int)
 }
 
+/// The places of one list then another.
+proof fn lemma_places_cat(a: Seq<nat>, b: Seq<nat>, u: Seq<bool>, v: Seq<bool>)
+    requires
+        a.len() == u.len(),
+        v.len() <= b.len(),
+    ensures
+        marked_off(a + b, u + v) == marked_off(a, u) + marked_off(b, v),
+    decreases v.len(),
+{
+    if v.len() == 0 {
+        assert(u + v =~= u);
+        lemma_places_front(a, b, u);
+        assert(marked_off(a, u) + Seq::<nat>::empty() =~= marked_off(a, u));
+    } else {
+        let w = v.drop_last();
+        lemma_places_cat(a, b, u, w);
+        assert((u + v).drop_last() =~= u + w);
+        assert((u + v).last() == v.last());
+        assert((a + b)[(u + v).len() - 1] == b[v.len() - 1]);
+        if v.last() {
+            assert(marked_off(a, u) + marked_off(b, w).push(b[v.len() - 1]) =~= (marked_off(a, u) + marked_off(b, w)).push(b[v.len() - 1]));
+        }
+    }
+}
+
+proof fn lemma_places_front(a: Seq<nat>, b: Seq<nat>, u: Seq<bool>)
+    requires
+        u.len() <= a.len(),
+    ensures
+        marked_off(a + b, u) == marked_off(a, u),
+    decreases u.len(),
+{
+    if u.len() > 0 {
+        lemma_places_front(a, b, u.drop_last());
+        assert((a + b)[u.len() - 1] == a[u.len() - 1]);
+    }
+}
+
 /// What holds of the connection `c` after some of the passes over `d`, whose key phase will be `kp2`, with the log `x.g`.
 #[verifier::opaque]
 spec fn acc(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, c: SpecConn, x: Tally) -> bool {
     let c0 = v.h3s.conn;
     &&& acts_ok(v.tls.cfg, v.tls.tp, x.g)
+    // each entry for a packet processed names its place
+    &&& x.offs.len() == x.took.len()
+    &&& got_places(x.g) == got_places(v.log) + marked_off(x.offs, x.took)
     &&& odcid_of(x.g) == odcid_of(v.log)
     &&& rx_ext(v.log, x.g, d)
     &&& gens_by(v.log, x.g, top_gen(kp2))
@@ -1529,7 +1638,7 @@ proof fn lemma_acc_start(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase
         rx_ready(v),
         tp_logged(v.h3s.conn, v.log),
     ensures
-        acc(v, d, kp2, t, v.h3s.conn, (Tally { g: v.log, ps: Seq::empty(), took: Seq::empty() })),
+        acc(v, d, kp2, t, v.h3s.conn, (Tally { g: v.log, offs: Seq::empty(), ps: Seq::empty(), took: Seq::empty() })),
 {
     let c0 = v.h3s.conn;
     assert(link_ok(v) && c0.v_phase_spec() is Open) by {
@@ -1544,13 +1653,14 @@ proof fn lemma_acc_start(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase
     lemma_ran_none(c0.ld, c0.ld, v.log, c0.v_now_spec());
     quic::api_spec::ld_frames::lemma_frames_nil(c0.ld, c0.ld, Seq::empty(), t, ack_tp_in(v.log));
     reveal(conn_cut);
+    assert(got_places(v.log) + marked_off(Seq::<nat>::empty(), Seq::<bool>::empty()) =~= got_places(v.log));
     reveal(acc);
 }
 
 /// The packets a pass processed, entered behind those of the passes before.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, a: SpecConn, b: SpecConn,
-    x: Tally, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> (y: Tally)
+    x: Tally, poffs: Seq<nat>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>) -> (y: Tally)
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -1560,13 +1670,18 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         taken_same(a, x.g),
         a.v_phase_spec() is Open,
         took.len() == ps.len(),
+        poffs.len() == ps.len(),
+        opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, poffs),
         b.v_dgram_in(a, ps, took, e),
     ensures
         y.ps == x.ps + ps,
         y.took == x.took + took,
+        y.offs == x.offs + poffs,
+        y.offs.len() == y.ps.len(),
+        got_places(y.g) == got_places(x.g) + marked_off(poffs, took),
         y.took.len() == y.ps.len(),
-        y.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), y.ps, y.took),
-        forall|i: int| 0 <= i < y.took.len() && #[trigger] y.took[i] ==> takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), y.ps[i])
+        y.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, y.offs, dgram_gen(v, d), y.ps, y.took),
+        forall|i: int| 0 <= i < y.took.len() && #[trigger] y.took[i] ==> takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, y.offs[i], dgram_gen(v, d), y.ps[i])
             && !was_got(v.log, y.ps[i].kind, y.ps[i].pn),
         forall|i: int, j: int| 0 <= i < j < y.took.len() && #[trigger] y.took[i] && #[trigger] y.took[j] ==> !(y.ps[i].kind == y.ps[j].kind
             && y.ps[i].pn == y.ps[j].pn),
@@ -1574,7 +1689,7 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         gots_of(v.log, y.g, d),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(y.g, k, pn) <==> was_got(x.g, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(y.g, k) == got_crypto(x.g, k) + taken_crypto(ps, took, k),
-        got_pkts(y.g) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x.g, d, dgram_gen(v, d), ps, took)),
+        got_pkts(y.g) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x.g, d, poffs, dgram_gen(v, d), ps, took)),
         got_frames(y.g, v.log.len() as int) == got_frames(x.g, v.log.len() as int) + taken_frames(ps, took),
         v.log.len() <= x.g.len(),
         log_ext(x.g, y.g),
@@ -1598,11 +1713,11 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         reveal(acts_ok);
     }
     lemma_unfold_v_dgram_in(b, a, ps, took, e);
-    lemma_took_run(top, cfg, tp, v.log, d, gn, x.ps, x.took);
+    lemma_took_run(top, cfg, tp, v.log, d, x.offs, gn, x.ps, x.took);
     assert(log_ext(v.log, x.g)) by {
         reveal(gots_of);
     }
-    assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies takes(top, cfg, tp, v.log, d, gn, ps[i]) && !was_got(v.log, ps[i].kind,
+    assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies takes(top, cfg, tp, v.log, d, poffs[i], gn, ps[i]) && !was_got(v.log, ps[i].kind,
         ps[i].pn) && !was_got(x.g, ps[i].kind, ps[i].pn) by {
         assert(!was_got(x.g, ps[i].kind, ps[i].pn)) by {
             reveal(taken_same);
@@ -1621,15 +1736,19 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         assert(opened_to(d, ks, v.kp, largest3(c0), kp2, ps[i])) by {
             reveal(opened_by);
         }
-        lemma_takes(v, ks, d, ps[i], kp2);
+        assert(opened_at(d, poffs[i], ks, v.kp, largest3(c0), ps[i])) by {
+            reveal(opens_each);
+        }
+        lemma_takes(v, ks, d, poffs[i], ps[i], kp2);
     }
-    let y = Tally { g: got_run(top, cfg, tp, v.log, d, gn, x.ps + ps, x.took + took), ps: x.ps + ps, took: x.took + took };
-    assert forall|i: int| 0 <= i < y.took.len() && #[trigger] y.took[i] implies takes(top, cfg, tp, v.log, d, gn, y.ps[i]) && !was_got(v.log,
+    let y = Tally { g: got_run(top, cfg, tp, v.log, d, x.offs + poffs, gn, x.ps + ps, x.took + took), offs: x.offs + poffs, ps: x.ps + ps,
+        took: x.took + took };
+    assert forall|i: int| 0 <= i < y.took.len() && #[trigger] y.took[i] implies takes(top, cfg, tp, v.log, d, y.offs[i], gn, y.ps[i]) && !was_got(v.log,
         y.ps[i].kind, y.ps[i].pn) by {
         if i < x.took.len() {
-            assert(y.took[i] == x.took[i] && y.ps[i] == x.ps[i]);
+            assert(y.took[i] == x.took[i] && y.ps[i] == x.ps[i] && y.offs[i] == x.offs[i]);
         } else {
-            assert(y.took[i] == took[i - x.took.len()] && y.ps[i] == ps[i - x.took.len()]);
+            assert(y.took[i] == took[i - x.took.len()] && y.ps[i] == ps[i - x.took.len()] && y.offs[i] == poffs[i - x.took.len()]);
         }
     }
     assert forall|i: int, j: int| 0 <= i < j < y.took.len() && #[trigger] y.took[i] && #[trigger] y.took[j] implies !(y.ps[i].kind == y.ps[j].kind
@@ -1645,19 +1764,21 @@ proof fn lemma_pass_run(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
             assert(was_got(x.g, x.ps[i].kind, x.ps[i].pn));
         }
     }
-    lemma_took_run(top, cfg, tp, v.log, d, gn, y.ps, y.took);
+    lemma_took_run(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took);
+    lemma_places_cat(x.offs, poffs, x.took, took);
+    assert(got_places(y.g) =~= got_places(x.g) + marked_off(poffs, took));
     lemma_took_pn_cat(x.ps, x.took, ps, took);
     lemma_marks_cat(x.ps, x.took, ps, took);
-    lemma_run_gens(top, cfg, tp, v.log, d, gn, y.ps, y.took);
-    lemma_run_frames(top, cfg, tp, v.log, d, gn, y.ps, y.took);
-    lemma_run_frames(top, cfg, tp, v.log, d, gn, x.ps, x.took);
+    lemma_run_gens(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took);
+    lemma_run_frames(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took);
+    lemma_run_frames(top, cfg, tp, v.log, d, x.offs, gn, x.ps, x.took);
     assert forall|k: PacketKind| #[trigger] got_crypto(y.g, k) == got_crypto(x.g, k) + taken_crypto(ps, took, k) by {
         assert(got_crypto(y.g, k) == got_crypto(v.log, k) + taken_crypto(y.ps, y.took, k));
         assert(got_crypto(x.g, k) == got_crypto(v.log, k) + taken_crypto(x.ps, x.took, k));
         assert(got_crypto(v.log, k) + (taken_crypto(x.ps, x.took, k) + taken_crypto(ps, took, k)) =~= (got_crypto(v.log, k) + taken_crypto(x.ps,
             x.took, k)) + taken_crypto(ps, took, k));
     }
-    lemma_pass_entries(v, ks, d, kp2, x, ps, e, took);
+    lemma_pass_entries(v, ks, d, kp2, x, poffs, ps, e, took);
     y
 }
 
@@ -1690,18 +1811,20 @@ proof fn lemma_live_kept(c0: SpecConn, a: SpecConn, k: PacketKind)
 
 /// The entries a pass adds.
 #[verifier::spinoff_prover]
-proof fn lemma_pass_entries(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, x: Tally, ps: Seq<SpecPlain>,
+proof fn lemma_pass_entries(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, x: Tally, poffs: Seq<nat>, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
         x.took.len() == x.ps.len(),
-        x.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), x.ps, x.took),
+        x.offs.len() == x.ps.len(),
+        poffs.len() == ps.len(),
+        x.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, x.offs, dgram_gen(v, d), x.ps, x.took),
         took.len() == ps.len(),
-        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), ps[i]),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> takes(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, poffs[i], dgram_gen(v, d), ps[i]),
     ensures
         ({
-            let y = got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), x.ps + ps, x.took + took);
-            &&& got_pkts(y) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x.g, d, dgram_gen(v, d), ps, took))
+            let y = got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, x.offs + poffs, dgram_gen(v, d), x.ps + ps, x.took + took);
+            &&& got_pkts(y) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x.g, d, poffs, dgram_gen(v, d), ps, took))
             &&& log_ext(x.g, y)
             &&& v.log.len() <= x.g.len()
             &&& run_pkts(d, dgram_gen(v, d), ps, took, x.g, y)
@@ -1714,10 +1837,10 @@ proof fn lemma_pass_entries(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: 
 {
     hide(got_entry);
     let (top, gn, cfg, tp) = (top_gen(kp2), dgram_gen(v, d), v.tls.cfg, v.tls.tp);
-    let y = got_run(top, cfg, tp, v.log, d, gn, x.ps + ps, x.took + took);
-    let z = got_run(top, cfg, tp, x.g, d, gn, ps, took);
-    lemma_run_cat(top, cfg, tp, v.log, d, gn, x.ps, x.took, ps, took);
-    lemma_run_len(top, cfg, tp, v.log, d, gn, x.ps, x.took);
+    let y = got_run(top, cfg, tp, v.log, d, x.offs + poffs, gn, x.ps + ps, x.took + took);
+    let z = got_run(top, cfg, tp, x.g, d, poffs, gn, ps, took);
+    lemma_run_cat(top, cfg, tp, v.log, d, x.offs, poffs, gn, x.ps, x.took, ps, took);
+    lemma_run_len(top, cfg, tp, v.log, d, x.offs, gn, x.ps, x.took);
     assert(log_ext(x.g, y)) by {
         reveal(log_ext);
         assert(y.take(x.g.len() as int) =~= x.g);
@@ -1739,24 +1862,25 @@ proof fn lemma_pass_entries(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: 
     }
     assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies exists|j: int| x.g.len() <= j < y.len() && (#[trigger] y[j]
         matches TlsCall::Got { p, .. } && p == ps[i]) by {
-        lemma_run_has(top, cfg, tp, x.g, d, gn, ps, took, i);
+        lemma_run_has(top, cfg, tp, x.g, d, poffs, gn, ps, took, i);
         let j = choose|j: int| x.g.len() <= j < z.len() && (#[trigger] z[j] matches TlsCall::Got { p, .. } && p == ps[i]);
         assert(y[j] is Got);
     }
     if took.len() > 0 && took[0] {
-        lemma_run_first(top, cfg, tp, x.g, d, gn, ps, took);
+        lemma_run_first(top, cfg, tp, x.g, d, poffs, gn, ps, took);
         assert(y[x.g.len() as int] is Got);
     }
     if ps.len() == 0 {
         assert(x.ps + ps =~= x.ps);
         assert(x.took + took =~= x.took);
+        assert(x.offs + poffs =~= x.offs);
     }
 }
 
 /// The connection is still the log's.
 #[verifier::spinoff_prover]
 proof fn lemma_pass_taken(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>, a: SpecConn, b: SpecConn, x: Seq<TlsCall>, y: Seq<TlsCall>,
-    path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    path: PathId, len: usize, now: u64, offs: Seq<nat>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         taken_same(a, x),
         a.v_phase_spec() is Open,
@@ -1770,7 +1894,7 @@ proof fn lemma_pass_taken(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhas
         log_ext(x, y),
         forall|k: PacketKind, pn: u64| #[trigger] was_got(y, k, pn) <==> was_got(x, k, pn) || took_pn(ps, took, k, pn),
         forall|k: PacketKind| #[trigger] got_crypto(y, k) == got_crypto(x, k) + taken_crypto(ps, took, k),
-        got_pkts(y) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x, d, dgram_gen(v, d), ps, took)),
+        got_pkts(y) == got_pkts(got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, x, d, offs, dgram_gen(v, d), ps, took)),
     ensures
         taken_same(b, y),
         rx_pkts(b) == got_pkts(y),
@@ -1778,7 +1902,7 @@ proof fn lemma_pass_taken(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhas
     let (top, gn, cfg, tp) = (top_gen(kp2), dgram_gen(v, d), v.tls.cfg, v.tls.tp);
     assert(rx_pkts(b) == got_pkts(y)) by {
         reveal(taken_same);
-        lemma_run_pkts(top, cfg, tp, x, d, gn, ps, took, path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), a.rx_log);
+        lemma_run_pkts(top, cfg, tp, x, d, offs, gn, ps, took, path, quic::rfc_conn::rx_time(a, now), a.out_log.len(), a.rx_log);
     }
     assert(none_refused(x) ==> none_refused(y)) by {
         reveal(none_refused);
@@ -1793,9 +1917,9 @@ proof fn lemma_pass_taken(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhas
         }
     }
     if b.v_recv(PacketKind::Handshake).received_pns() == Set::<u64>::empty() {
-        lemma_step_hs(top, a, b, cfg, tp, x, d, gn, ps, took, e);
+        lemma_step_hs(top, a, b, cfg, tp, x, d, offs, gn, ps, took, e);
     }
-    lemma_step_early(top, a, x, b, cfg, tp, d, gn, path, len, ps, took, e);
+    lemma_step_early(top, a, x, b, cfg, tp, d, offs, gn, path, len, ps, took, e);
     lemma_taken_step(a, b, x, y, path, ps, took, e);
 }
 
@@ -1810,7 +1934,8 @@ proof fn lemma_pass_ld(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>,
         took.len() == ps.len(),
         y.ps == x.ps + ps,
         y.took == x.took + took,
-        y.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, dgram_gen(v, d), y.ps, y.took),
+        y.offs.len() == y.ps.len(),
+        y.g == got_run(top_gen(kp2), v.tls.cfg, v.tls.tp, v.log, d, y.offs, dgram_gen(v, d), y.ps, y.took),
         log_ext(x.g, y.g),
         v.log.len() <= x.g.len(),
         run_pkts(d, dgram_gen(v, d), ps, took, x.g, y.g),
@@ -1828,7 +1953,7 @@ proof fn lemma_pass_ld(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>,
     let (c0, top, gn, cfg, tp) = (v.h3s.conn, top_gen(kp2), dgram_gen(v, d), v.tls.cfg, v.tls.tp);
     let atp = ack_tp_in(v.log);
     lemma_kinds_cat(c0.ld, a.ld, b.ld, x.ps, x.took, ps, took, t, atp);
-    lemma_cut_gots(top, cfg, tp, v.log, d, gn, y.ps, y.took, c0.ld, b.ld, t);
+    lemma_cut_gots(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took, c0.ld, b.ld, t);
     assert(conn_cut(c0, b, v.log, y.g)) by {
         reveal(conn_cut);
     }
@@ -1837,7 +1962,7 @@ proof fn lemma_pass_ld(v: SpecQuicServer, d: Seq<u8>, kp2: Option<SpecKeyPhase>,
         lemma_unfold_v_now_spec(b);
         quic::api_spec::ld_frames::lemma_frames_cat(c0.ld, a.ld, b.ld, taken_kinds(x.ps, x.took), taken_kinds(ps, took), t, atp);
         lemma_marks_cat(x.ps, x.took, ps, took);
-        lemma_ran_gots(top, cfg, tp, v.log, d, gn, y.ps, y.took, c0.ld, b.ld, t);
+        lemma_ran_gots(top, cfg, tp, v.log, d, y.offs, gn, y.ps, y.took, c0.ld, b.ld, t);
         if b.rs is Some && got_new(v.log, y.g) {
             quic::api_spec::ld_after::lemma_frames_grew(c0.ld, a.ld, taken_kinds(x.ps, x.took), t, atp);
             quic::api_spec::ld_after::lemma_frames_grew(a.ld, b.ld, taken_kinds(ps, took), t, atp);
@@ -1937,6 +2062,7 @@ proof fn lemma_pass_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: 
         g.len() == y.len() + 1,
         g[y.len() as int] matches TlsCall::Bad { p, code: c, .. } && e == Some((c, p)),
         got_frames(g, v.log.len() as int) == got_frames(y, v.log.len() as int),
+        got_places(g) == got_places(y),
         enters(b, d, dgram_gen(v, d), ps, e, x, g),
         app_alone(ks) && only_app(v.log, x) ==> only_app(v.log, g),
         reason_in(v.h3s.conn.v_out_log(), v.log, g, code),
@@ -1956,6 +2082,10 @@ proof fn lemma_pass_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: 
     let g = lemma_rx_refused(v, ks, d, h, b, y, code);
     assert(g[y.len() as int] == g.last());
     assert(g.drop_last() =~= y);
+    assert(got_places(g) == got_places(y)) by {
+        assert(g =~= y.push(g.last()));
+        lemma_got_push(y, g.last());
+    }
     assert(got_frames(y, v.log.len() as int) + Seq::<quic::frame::SpecFrame>::empty() =~= got_frames(y, v.log.len() as int));
     lemma_gens_bad(v.log, y, g.last(), top);
     lemma_conn_cut_bad(c0, b, v.log, y, g);
@@ -2013,6 +2143,7 @@ proof fn lemma_pass_end(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         taken_same(b, g),
         conn_cut(v.h3s.conn, b, v.log, g),
         log_ext(y, g),
+        got_places(g) == got_places(y),
         b.v_phase_spec() is Open ==> g == y,
         got_frames(g, v.log.len() as int) == got_frames(y, v.log.len() as int) || !(b.v_phase_spec() is Open),
         enters(b, d, dgram_gen(v, d), ps, e, x, g),
@@ -2113,7 +2244,7 @@ proof fn lemma_pass_unmet(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
 /// One pass, the first or a further one, from `a` to `b`.
 #[verifier::spinoff_prover]
 proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, kp2: Option<SpecKeyPhase>, t: u64, a: SpecConn, b: SpecConn,
-    x: Tally, path: PathId, len: usize, now: u64, rand: Seq<u8>, first: bool, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (y: Tally)
+    x: Tally, path: PathId, len: usize, now: u64, rand: Seq<u8>, first: bool, poffs: Seq<nat>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>) -> (y: Tally)
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -2126,8 +2257,12 @@ proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         opened_by(d, ks, v.kp, largest3(v.h3s.conn), kp2, ps),
         walk_rests(v.kp, kp2, dgram_gen(v, d), ps, e),
         len == d.len() || len == 0,
+        poffs.len() == ps.len(),
+        opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, poffs),
     ensures
         acc(v, d, kp2, t, b, y),
+        y.offs == x.offs + poffs,
+        y.took == x.took + marks_of(a, b, path, len, now, ps, e),
         log_ext(x.g, y.g),
         enters_first(a, path, len, ps, e, x.g, y.g),
         enters(b, d, dgram_gen(v, d), ps, e, x.g, y.g),
@@ -2141,7 +2276,7 @@ proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     reveal(acc);
     let took = lemma_pass_facts(a, b, path, len, ps, e, now, rand, first);
     assert(b.v_now_spec() == t);
-    let z = lemma_pass_run(v, ks, d, kp2, t, a, b, x, ps, e, took);
+    let z = lemma_pass_run(v, ks, d, kp2, t, a, b, x, poffs, ps, e, took);
     assert(odcid_of(z.g) == odcid_of(x.g)) by {
         reveal(gots_of);
         reveal(log_ext);
@@ -2151,7 +2286,7 @@ proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
         }
         assert(z.g.take(v.log.len() as int)[0] == z.g[0]);
     }
-    lemma_pass_taken(v, d, kp2, a, b, x.g, z.g, path, len, now, ps, e, took);
+    lemma_pass_taken(v, d, kp2, a, b, x.g, z.g, path, len, now, poffs, ps, e, took);
     lemma_pass_ld(v, d, kp2, t, a, b, x, z, path, len, now, rand, first, ps, e, took);
     lemma_rx_run_pass(a, b, path, len, ps, e, now, rand, first, took);
     lemma_rx_run_trans(c0, a, b, got_frames(x.g, v.log.len() as int), taken_frames(ps, took));
@@ -2163,6 +2298,8 @@ proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
     lemma_ext_trans(x.g, z.g, g);
     assert(b.v_phase_spec() is Open ==> open_acc(v, d, kp2, t, b, y));
     assert(acts_ok(v.tls.cfg, v.tls.tp, g));
+    lemma_places_cat(x.offs, poffs, x.took, took);
+    assert(got_places(g) =~= got_places(v.log) + marked_off(y.offs, y.took));
     assert(odcid_of(g) == odcid_of(v.log));
     assert(rx_ext(v.log, g, d));
     assert(gens_by(v.log, g, top_gen(kp2)));
@@ -2250,7 +2387,7 @@ proof fn lemma_acc_logs(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
 /// The log over one datagram given to `on_datagram` alone: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
-    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, kp2: Option<SpecKeyPhase>) -> (b: Seq<TlsCall>)
+    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, kp2: Option<SpecKeyPhase>, offs: Seq<nat>) -> (b: Seq<TlsCall>)
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -2261,6 +2398,8 @@ proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
         conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
         tp_logged(v.h3s.conn, v.log),
         len == d.len() || len == 0,
+        offs.len() == ps.len(),
+        opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, offs),
     ensures
         logs(v, kp2, c1, b, d),
         rest_logged(v.kp, kp2, c1, v.log, b),
@@ -2275,7 +2414,7 @@ proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
     let t = quic::api_spec::ld_run::clamped(now, c0.v_now_spec());
     lemma_acc_start(v, d, kp2, t);
     lemma_app_refl(v.log);
-    let y = lemma_acc_pass(v, ks, d, kp2, t, c0, c1, Tally { g: v.log, ps: Seq::empty(), took: Seq::empty() }, path, len, now, rand, true, ps, e);
+    let y = lemma_acc_pass(v, ks, d, kp2, t, c0, c1, Tally { g: v.log, offs: Seq::empty(), ps: Seq::empty(), took: Seq::empty() }, path, len, now, rand, true, offs, ps, e);
     lemma_acc_logs(v, ks, d, kp2, t, c1, y);
     y.g
 }
@@ -2464,6 +2603,8 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
     ensures
         acc(v, w.d, kp2, t, n, y),
         log_ext(x.g, y.g),
+        flat_marks(w, m, off, kp, f, n, kp2, f1).len() <= offs_from(w, off, kp, f).len(),
+        marked_off(y.offs, y.took) == marked_off(x.offs, x.took) + marked_off(offs_from(w, off, kp, f), flat_marks(w, m, off, kp, f, n, kp2, f1)),
         walked(w.d, ks, v.kp, w.largest, kp2),
     decreases w.d.len() - off,
 {
@@ -2474,6 +2615,7 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
     let d = w.d;
     if !pass_due(w, m, off, kp, f) {
         lemma_ext_refl(x.g);
+        assert(marked_off(x.offs, x.took) + marked_off(offs_from(w, off, kp, f), Seq::<bool>::empty()) =~= marked_off(x.offs, x.took));
         x
     } else {
         lemma_open_next(w, off, kp, f);
@@ -2493,9 +2635,38 @@ proof fn lemma_acc_passes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pa
             } else {
                 lemma_walk_on(d, ks, v.kp, w.largest, r.2, kp2, dgram_gen(v, d), r.0, r.1);
             }
-            let y = lemma_acc_pass(v, ks, d, kp2, t, m, b, x, w.path, d.len() as usize, w.now, w.rand, false, r.0, r.1);
+            assert(b == next_state(w, m, off, kp, f, n, kp2, f1));
+            let poffs = if r.0.len() > 0 { seq![off] } else { Seq::<nat>::empty() };
+            assert(opens_each(d, ks, v.kp, w.largest, r.0, poffs)) by {
+                lemma_next_opened(w, off, kp, f);
+                reveal(opens_each);
+            }
+            let y = lemma_acc_pass(v, ks, d, kp2, t, m, b, x, w.path, d.len() as usize, w.now, w.rand, false, poffs, r.0, r.1);
             let z = lemma_acc_passes(v, ks, w, kp2, t, b, r.4, r.2, r.3, n, f1, y);
             lemma_ext_trans(x.g, y.g, z.g);
+            let tk = marks_of(m, b, w.path, d.len() as usize, w.now, r.0, r.1);
+            assert(tk.len() == r.0.len()) by {
+                let _ = lemma_pass_facts(m, b, w.path, d.len() as usize, r.0, r.1, w.now, w.rand, false);
+            }
+            let mk = r.0.len() > 0 && tk[0];
+            let here = offs_from(w, r.4, r.2, r.3);
+            let rest = flat_marks(w, b, r.4, r.2, r.3, n, kp2, f1);
+            assert(flat_marks(w, m, off, kp, f, n, kp2, f1) == seq![mk] + rest);
+            assert(offs_from(w, off, kp, f) == seq![off] + here);
+            lemma_places_cat(seq![off], here, seq![mk], rest);
+            lemma_places_cat(x.offs, poffs, x.took, tk);
+            assert(marked_off(seq![off], seq![mk]) == marked_off(poffs, tk)) by {
+                assert(seq![mk].drop_last() =~= Seq::<bool>::empty());
+                reveal_with_fuel(marked_off, 2);
+                if r.0.len() > 0 {
+                    assert(tk =~= seq![mk]);
+                    assert(poffs =~= seq![off]);
+                } else {
+                    assert(tk =~= Seq::<bool>::empty());
+                }
+            }
+            assert(marked_off(z.offs, z.took) =~= marked_off(x.offs, x.took) + marked_off(offs_from(w, off, kp, f), flat_marks(w, m, off, kp, f, n,
+                kp2, f1)));
             z
         }
     }
@@ -2518,7 +2689,7 @@ spec fn walk_said(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, rx
 /// behind them, to `c`.
 #[verifier::spinoff_prover]
 proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: PassCx, rx: quic::protect::SpecRx, m: SpecConn, c: SpecConn,
-    kp1: Option<SpecKeyPhase>, f: nat, kp2: Option<SpecKeyPhase>, f1: nat) -> (b: Seq<TlsCall>)
+    kp1: Option<SpecKeyPhase>, f: nat, kp2: Option<SpecKeyPhase>, f1: nat, foffs: Seq<nat>, stop: nat) -> (b: Seq<TlsCall>)
     requires
         rx_ready(v),
         keys_from(v, ks),
@@ -2527,7 +2698,15 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
         w.d.len() <= usize::MAX,
         conn_step_on_datagram(v.h3s.conn, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand),
         passes(w, m, rx.end, kp1, f, c, kp2, f1),
+        // where the first pass's packets lie
+        foffs.len() == rx.packets.len(),
+        opens_each(w.d, ks, v.kp, largest3(v.h3s.conn), rx.packets, foffs),
     ensures
+        got_places(b) == got_places(v.log) + marked_off((if rx.error is Some { foffs.push(stop) } else { foffs }) + (if rx.end < w.d.len() {
+            offs_from(w, rx.end, kp1, f)
+        } else {
+            Seq::empty()
+        }), pipe_marks(w, v.h3s.conn, m, c, rx, kp1, f, kp2, f1)),
         logs(v, kp2, c, b, w.d),
         rest_logged(v.kp, kp2, c, v.log, b),
         enters_first(v.h3s.conn, w.path, w.d.len() as usize, rx.packets, rx.error, v.log, b),
@@ -2547,11 +2726,42 @@ proof fn lemma_walk_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, w: Pass
     }
     let t = quic::api_spec::ld_run::clamped(w.now, c0.v_now_spec());
     lemma_acc_start(v, d, kp2, t);
-    let x = lemma_acc_pass(v, ks, d, kp2, t, c0, m, Tally { g: v.log, ps: Seq::empty(), took: Seq::empty() }, w.path, len, w.now, w.rand, true,
-        ps, e);
+    let x = lemma_acc_pass(v, ks, d, kp2, t, c0, m, Tally { g: v.log, offs: Seq::empty(), ps: Seq::empty(), took: Seq::empty() }, w.path, len, w.now, w.rand, true,
+        foffs, ps, e);
     let y = lemma_acc_passes(v, ks, w, kp2, t, m, rx.end, kp1, f, c, f1, x);
     lemma_acc_logs(v, ks, d, kp2, t, c, y);
     lemma_first_ext(c0, w.path, len, ps, e, v.log, x.g, y.g);
+    let tk = marks_of(c0, m, w.path, len, w.now, ps, e);
+    assert(tk.len() == ps.len()) by {
+        let _ = lemma_pass_facts(c0, m, w.path, len, ps, e, w.now, w.rand, true);
+    }
+    assert(x.offs =~= foffs && x.took =~= tk);
+    let fm = flat_marks(w, m, rx.end, kp1, f, c, kp2, f1);
+    let flat = if rx.end < d.len() { fm } else { Seq::empty() };
+    let beyond = if rx.end < d.len() { offs_from(w, rx.end, kp1, f) } else { Seq::empty() };
+    let head = if e is Some { foffs.push(stop) } else { foffs };
+    let mk = tk + (if e is Some { seq![false] } else { Seq::empty() });
+    assert(pipe_marks(w, c0, m, c, rx, kp1, f, kp2, f1) == mk + flat);
+    assert(marked_off(head, mk) == marked_off(foffs, tk)) by {
+        if e is Some {
+            lemma_places_cat(foffs, seq![stop], tk, seq![false]);
+            assert(foffs + seq![stop] =~= foffs.push(stop));
+            assert(seq![false].drop_last() =~= Seq::<bool>::empty());
+            reveal_with_fuel(marked_off, 2);
+            assert(marked_off(foffs, tk) + Seq::<nat>::empty() =~= marked_off(foffs, tk));
+        } else {
+            assert(mk =~= tk);
+        }
+    }
+    lemma_places_cat(head, beyond, mk, flat);
+    assert(marked_off(beyond, flat) == marked_off(offs_from(w, rx.end, kp1, f), fm)) by {
+        if !(rx.end < d.len()) {
+            assert(offs_from(w, rx.end, kp1, f).len() == 0);
+            assert(fm.len() == 0);
+        }
+    }
+    assert(got_places(v.log) + (marked_off(foffs, tk) + marked_off(beyond, flat)) =~= (got_places(v.log) + marked_off(foffs, tk)) + marked_off(beyond,
+        flat));
     y.g
 }
 
@@ -2660,7 +2870,7 @@ proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
 /// `on_datagram` on packets the walk opened under `ks`: the log of the connection `c1` it leaves.
 #[verifier::spinoff_prover]
 proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
-    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, kp2: Option<SpecKeyPhase>) -> (b: Seq<TlsCall>)
+    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>, kp2: Option<SpecKeyPhase>, offs: Seq<nat>) -> (b: Seq<TlsCall>)
     requires
         kp_ok(v),
         qsg_core_ok(v),
@@ -2675,6 +2885,8 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         tp_logged(v.h3s.conn, v.log),
         walk_rests(v.kp, kp2, dgram_gen(v, d), ps, e),
         len == d.len() || len == 0,
+        offs.len() == ps.len(),
+        opens_each(d, ks, v.kp, largest3(v.h3s.conn), ps, offs),
     ensures
         logs(v, kp2, c1, b, d),
         rest_logged(v.kp, kp2, c1, v.log, b),
@@ -2686,7 +2898,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     hide(kp_held);
     if v.h3s.conn.v_phase_spec() is Open {
         lemma_rx_ready(v);
-        lemma_rx_log(v, ks, d, ps, e, c1, path, len, now, rand, kp2)
+        lemma_rx_log(v, ks, d, ps, e, c1, path, len, now, rand, kp2, offs)
     } else {
         lemma_dgram_shut(v, ks, d, ps, e, c1, path, len, now, rand, kp2);
         lemma_rest_none(v.kp, kp2, c1, v.log);
@@ -2872,6 +3084,7 @@ spec fn received_by(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId
         Some(t) => conn_step_on_reset_candidate(c1, m.h3s.conn, t, now),
         None => m.h3s.conn == c1,
     }
+    &&& pipe_mid(w, v.h3s.conn, o.0, o.1, o.2, mid, c1, m.h3s.conn, m.kp, m.failed_lh)
 }
 
 #[verifier::spinoff_prover]
@@ -3005,7 +3218,16 @@ proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
     ensures
         logs(v, m.kp, c1, b, d),
         rest_logged(v.kp, m.kp, c1, v.log, b),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD ==> ({
+            let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
+            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+            got_places(b) == got_places(v.log) + marked_off(listed_offs(w, v.kp, v.failed_lh), pipe_marks(w, v.h3s.conn, mid, c1, o.0, o.1, o.2, m.kp,
+                m.failed_lh))
+        }),
 {
+    hide(opened_at);
+    hide(listed_offs);
+    hide(pipe_marks);
     hide(rx_of_kp);
     hide(pass_cx);
     hide(conn_step_on_datagram);
@@ -3017,7 +3239,21 @@ proof fn lemma_receive_open(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
     let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
     lemma_receive_walk(v, nn, d, path, now, rand);
     lemma_rx_ready(v);
-    lemma_walk_log(v, w.keys, w, o.0, mid, c1, o.1, o.2, m.kp, m.failed_lh)
+    lemma_pass_cx_at(v.h3s.conn, v.keys, nn, d, path, now, rand);
+    // the walk's own places; a datagram longer than there is one has none known, and any at which its packets open will do
+    let (foffs, stop) = if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        lemma_first_places(w, v.kp, v.failed_lh);
+        let p = first_places(w, v.kp, o.0, rx_over(o.1, o.2));
+        lemma_placed_each(d, w.keys, v.kp, w.largest, o.0.packets, o.0.error, rx_over(o.1, o.2), p.0, p.1);
+        p
+    } else {
+        (lemma_some_offs(d, w.keys, v.kp, w.largest, o.1, o.0.packets), 0nat)
+    };
+    let b = lemma_walk_log(v, w.keys, w, o.0, mid, c1, o.1, o.2, m.kp, m.failed_lh, foffs, stop);
+    if d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+        reveal(listed_offs);
+    }
+    b
 }
 
 /// ... and of one not open.
@@ -3100,7 +3336,9 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         v.keys.len() == 3,
         h3s_step_receive_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
         tp_logged(v.h3s.conn, v.log),
+        nn == qs_nn(v),
     ensures
+        rx_placed(v, SpecQuicServer { log: b, ..m }, d, path, now, rand),
         logs(v, m.kp, m.h3s.conn, b, d),
         rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
 {
@@ -3115,6 +3353,16 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
         lemma_receive_shut(v, nn, d, path, now, rand, m, mid, c1)
     };
     lemma_receive_tail(v, nn, d, path, now, rand, m, mid, c1, b);
+    assert(rx_placed(v, SpecQuicServer { log: b, ..m }, d, path, now, rand)) by {
+        reveal(rx_placed);
+        if v.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
+            let n = SpecQuicServer { log: b, ..m };
+            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+            reveal(received_by);
+            lemma_listed_same(crate::api_spec::qs_drops::cx_of(v, d, now), w, v.kp, v.failed_lh);
+            assert(placed_mid(v, n, d, path, now, rand, mid, c1, m.kp, m.failed_lh));
+        }
+    }
     b
 }
 
@@ -3268,7 +3516,8 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
         v.log
     } else {
         let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
-        lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand, m.kp)
+        let offs = lemma_some_offs(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), m.kp, ps);
+        lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand, m.kp, offs)
     }
 }
 
@@ -3520,6 +3769,7 @@ proof fn lemma_born_logged(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, d: Seq<
         first_entry(b, od),
         rest_logged(None, None, n.h3s.conn, seq![TlsCall::Born { odcid: od }], b),
         streams_took_log(n.h3s.conn, b),
+        born_walked(n.h3s.conn, b, d),
         n.h3s.conn.v_client_scid_spec() == scid_of(b),
         taken_same(n.h3s.conn, b),
         c0.ld.steps.len() == 0,
@@ -3711,7 +3961,13 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
     requires
         accept_run(k, c, d, path, now, rand, tp, x, p),
         k.len() == 3 && k[2] is None,
+        k[0] is Some,
     ensures
+        r.1 == accept_cx(d, path, now, rand, k, k[0]->Some_0),
+        r.0 == rfc_open_datagram(d, k, seq![None, None, None]),
+        r.2 == accept_failed(d, k),
+        conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, r.0.packets, r.0.error, now, rand),
+        passes(r.1, x.m, r.0.end, None, r.2, c, None, x.f),
         run_walked(x.c0, k, d, path, now, rand, r.0, r.1, x.m, c, r.2, x.f),
         conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(x.c0)),
         r.0.packets.len() > 0 && p == r.0.packets[0] || r.0.packets.len() == 0 && (r.0.error matches Some((_, h)) && p == h),
@@ -3724,11 +3980,16 @@ proof fn lemma_run_opened(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, 
     hide(passes);
     reveal(accept_run);
     let rx = accept_rx(d, k);
-    let w = accept_cx(d, path, now, rand, k, x.nn);
+    let wx = accept_cx(d, path, now, rand, k, x.nn);
+    let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
     let failed = accept_failed(d, k);
     lemma_accept_took(d, path, now, rand, tp, k, c, x);
-    lemma_accept_gated(k, d, path, now, rand, x.nn);
-    lemma_passes_none(w, w, x.m, rx.end, failed, c, x.kp, x.f);
+    lemma_accept_gated(k, d, path, now, rand, k[0]->Some_0);
+    lemma_passes_none(wx, w, x.m, rx.end, failed, c, x.kp, x.f);
+    assert(rx == rfc_open_datagram(d, k, seq![None, None, None])) by {
+        reveal(accept_rx);
+        assert(rx_keys(k, false) =~= k);
+    }
     reveal(run_walked);
     (rx, w, failed)
 }
@@ -3767,6 +4028,67 @@ proof fn lemma_run_concluded(v: SpecQuicServer, c0: SpecConn, c: SpecConn, d: Se
     reveal(first_entry);
     reveal(enters_first);
     reveal(walk_rests);
+}
+
+/// What `born_walked` says of the accepting call, from the passes over its datagram and the places the log `b` names.
+#[verifier::spinoff_prover]
+proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    p: SpecPlain, f1: nat, b: Seq<TlsCall>)
+    requires
+        crate::cids::initial_od(d) is Some,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)),
+        crate::cids::initial_od(d) == Some(p.dcid),
+        ({
+            let k = born_keys(d);
+            let w = born_cx(d, path, now, rand);
+            let rx = rfc_open_datagram(d, k, seq![None, None, None]);
+            let failed = accept_failed(d, k);
+            &&& rx.packets.len() > 0 && p == rx.packets[0] || rx.packets.len() == 0 && (rx.error matches Some((_, h)) && p == h)
+            &&& conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+            &&& passes(w, m, rx.end, None, failed, c, None, f1)
+            &&& got_places(b) == marked_off((if rx.error is Some {
+                first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).0.push(first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).1)
+            } else {
+                first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed)).0
+            }) + (if rx.end < d.len() { offs_from(w, rx.end, None, failed) } else { Seq::empty() }), pipe_marks(w, c0, m, c, rx, None, failed, None, f1))
+        }),
+    ensures
+        born_walked(c, b, d),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(passes);
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(pipe_told);
+    hide(pipe_marks);
+    hide(offs_from);
+    hide(crate::keys::rfc_initial_keys);
+    let k = born_keys(d);
+    let w = born_cx(d, path, now, rand);
+    assert(k.len() == 3 && k[1] is None && k[2] is None && k[0] is Some) by {
+        reveal(born_keys);
+    }
+    assert(rx_keys(k, false) =~= k);
+    assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
+    let rx = rfc_open_datagram(d, k, seq![None, None, None]);
+    let failed = accept_failed(d, k);
+    crate::api_spec::qs_first::lemma_first_rx(w, k);
+    crate::api_spec::qs_first::lemma_first_conn(p, d.len() as usize, path, now, rand, tp, c0);
+    crate::api_spec::qs_first::lemma_first_scid(w, c0, m, c, rx.end, failed, None, f1);
+    let took = lemma_pipe_told(w, c0, m, c, rx, None, None, failed, None, f1);
+    assert(born_rx(d) == rx) by {
+        reveal(born_rx);
+        assert(born_largest() =~= seq![None::<u64>, None, None]);
+    }
+    assert(got_places(b) == marked_off(listed_offs(w, None, 0), took)) by {
+        reveal(listed_offs);
+    }
+    assert(born_took(c0, c, b, d, p, path, now, rand, tp, took)) by {
+        reveal(born_took);
+    }
+    reveal(born_walked);
 }
 
 /// The packet `p` the connection `c0` was accepted for passes its gate.
@@ -3856,7 +4178,17 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
         v.log.len() == 1,
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         tp_logged(x.c0, v.log),
+        // the connection is the datagram's, newborn
+        v.keys == born_keys(d),
+        got_places(v.log) == Seq::<nat>::empty(),
+        crate::cids::initial_od(d) == Some(p.dcid),
+        w == born_cx(d, path, now, rand),
+        rx == rfc_open_datagram(d, v.keys, seq![None, None, None]),
+        failed == accept_failed(d, v.keys),
+        conn_step_on_datagram(x.c0, x.m, path, d.len() as usize, rx.packets, rx.error, now, rand),
+        passes(w, x.m, rx.end, None, failed, c, None, x.f),
     ensures
+        born_walked(c, b, d),
         conn_ran(x.c0.ld, c, v.log, b),
         x.c0.v_phase_spec() is Open,
         x.c0.streams.streams is None,
@@ -3875,10 +4207,33 @@ proof fn lemma_run_walked_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: 
     hide(conn_step_on_datagram);
     hide(conn_step_accept);
     hide(passes);
+    hide(pipe_marks);
+    hide(offs_from);
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(crate::keys::rfc_initial_keys);
     lemma_run_gate(x.c0, v.keys, d, path, now, rand, tp, p, rx, w, x.m, c, failed, x.f);
     lemma_run_said(v, c, d, path, now, rand, rx, w, x.m, failed, x.f);
     let ks = v.keys;
-    let b = lemma_walk_log(v, ks, w, rx, x.m, c, None, failed, None, x.f);
+    lemma_first_places(w, None, 0);
+    assert(rx_keys(ks, false) =~= ks);
+    assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
+    crate::api_spec::qs_first::lemma_first_rx(w, ks);
+    let q = first_places(w, None, rx, rx_over(None::<SpecKeyPhase>, failed));
+    lemma_placed_each(d, ks, None, w.largest, rx.packets, rx.error, rx_over(None::<SpecKeyPhase>, failed), q.0, q.1);
+    assert(largest3(x.c0) == w.largest);
+    let b = lemma_walk_log(v, ks, w, rx, x.m, c, None, failed, None, x.f, q.0, q.1);
+    assert(got_places(v.log) + marked_off((if rx.error is Some { q.0.push(q.1) } else { q.0 }) + (if rx.end < w.d.len() {
+        offs_from(w, rx.end, None, failed)
+    } else {
+        Seq::empty()
+    }), pipe_marks(w, x.c0, x.m, c, rx, None, failed, None, x.f)) =~= marked_off((if rx.error is Some { q.0.push(q.1) } else { q.0 }) + (if rx.end
+        < w.d.len() {
+        offs_from(w, rx.end, None, failed)
+    } else {
+        Seq::empty()
+    }), pipe_marks(w, x.c0, x.m, c, rx, None, failed, None, x.f)));
+    lemma_born_walked_by(x.c0, x.m, c, d, path, now, rand, tp, p, x.f, b);
     lemma_run_concluded(v, x.c0, c, d, b, path, p, rx.packets, rx.error, dgram_gen(v, d));
     b
 }
@@ -3897,7 +4252,11 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         v.log.len() == 1,
         d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         tp_logged(x.c0, v.log),
+        v.keys == born_keys(d),
+        got_places(v.log) == Seq::<nat>::empty(),
+        crate::cids::initial_od(d) == Some(p.dcid),
     ensures
+        born_walked(c, b, d),
         conn_ran(x.c0.ld, c, v.log, b),
         x.c0.v_phase_spec() is Open,
         x.c0.streams.streams is None,
@@ -3913,6 +4272,9 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
         c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, y, _)) && !app && reason_in(x.c0.v_out_log(), v.log, b, y)
             && closed_told(c, v.log, b, y)),
 {
+    assert(v.keys[0] is Some) by {
+        reveal(born_keys);
+    }
     let (rx, w, failed) = lemma_run_opened(v.keys, c, d, path, now, rand, tp, x, p);
     lemma_run_walked_log(v, c, d, path, now, rand, tp, x, p, rx, w, failed)
 }
@@ -3943,6 +4305,15 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     }
     lemma_run_ready(n, od, d, path, now, rand, tp, x, p);
     lemma_acts_born(n.tls.cfg, n.tls.tp, od);
+    assert(born(n, x.c0, od).keys =~= born_keys(d)) by {
+        reveal(born_keys);
+    }
+    assert(got_places(born(n, x.c0, od).log) =~= Seq::<nat>::empty()) by {
+        reveal_with_fuel(got_places, 2);
+    }
+    assert(crate::cids::initial_od(d) == Some(p.dcid)) by {
+        lemma_run_accepted(n.keys, c, d, path, now, rand, tp, x, p);
+    }
     let b = lemma_run_log(born(n, x.c0, od), c, d, path, now, rand, tp, x, p);
     lemma_accept_streams(x.c0, c, d, od, b);
     lemma_born_logged(n, x.c0, od, d, b);
