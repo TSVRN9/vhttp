@@ -474,7 +474,50 @@ proof fn lemma_keyed(h: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer)
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_keyed(v);
 }
 
-/// At a view whose slot has sent the probes it could.
+/// At a view whose slot has sent the probes it could: it owes none in a space `early` speaks of, and nothing keeps the probe timeout there from
+/// being set.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].hist == h,
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        slot_waits(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+        crate::slot_paths::slot_on_paths(run[k].slots[c]),
+        early(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], Duty::Probe(kd, 0)),
+    ensures
+        ({
+            let v = run[k].slots[c].q.h3s.conn;
+            &&& road_ok(v) && early_road(v) && v.paths.paths.active_spec() == 0
+            &&& v.v_live(PacketKind::Initial) && v.v_live(PacketKind::Handshake)
+            &&& !given_up(v.ld.now_state(), PacketKind::Initial) && !given_up(v.ld.now_state(), PacketKind::Handshake)
+            &&& may_seal(v, kd)
+            &&& v.ld.now_state().v.probes_owed[sp(kd)] == 0
+            &&& !v.v_pto_blocked_spec(kd)
+        }),
+{
+    hide(server_ok_run);
+    let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
+    let j = w.who[c];
+    let a = whole_of(run, units, k)[j];
+    assert(quic::api_spec::p4d::conf_limit() == AEAD_CONF_LIMIT);
+    lemma_first_view(h, cfg, ls, run, units, k, c, x);
+    lemma_sent_count(h, cfg, run, units, k, c);
+    lemma_early_number_left(h, w.ls[j].acts, q, kd);
+    if kd is Handshake {
+        crate::home_crypto::lemma_acts_whole(h, cfg, run, units, k, c);
+        lemma_keyed(h, w.ls[j], a, q);
+    }
+    lemma_early_probe_gone(q.h3s.conn, kd);
+    lemma_early_pto_free(q.h3s.conn, kd);
+}
+
+/// So its life owes none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_first_probe_spent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, kd: PacketKind)
     requires
@@ -493,20 +536,9 @@ pub proof fn lemma_first_probe_spent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         !owes_probe(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd),
 {
     hide(server_ok_run);
-    let (w, q) = (led_of(run, units, k).0, run[k].slots[c].q);
-    let j = w.who[c];
-    let a = whole_of(run, units, k)[j];
-    assert(quic::api_spec::p4d::conf_limit() == AEAD_CONF_LIMIT);
-    if owes_probe(a, kd) {
-        lemma_first_view(h, cfg, ls, run, units, k, c, x);
+    if owes_probe(whole_of(run, units, k)[led_of(run, units, k).0.who[c]], kd) {
+        lemma_first_free(h, cfg, ls, run, units, k, c, x, kd);
         lemma_home_probe(h, cfg, run, units, k, c, kd);
-        lemma_sent_count(h, cfg, run, units, k, c);
-        lemma_early_number_left(h, w.ls[j].acts, q, kd);
-        if kd is Handshake {
-            crate::home_crypto::lemma_acts_whole(h, cfg, run, units, k, c);
-            lemma_keyed(h, w.ls[j], a, q);
-        }
-        lemma_early_probe_gone(q.h3s.conn, kd);
     }
 }
 
