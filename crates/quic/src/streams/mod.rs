@@ -6234,6 +6234,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
 }
 
 /// `open_one`'s step preserves the invariant.
+#[verifier::spinoff_prover]
 proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
     requires
         s0.wf(),
