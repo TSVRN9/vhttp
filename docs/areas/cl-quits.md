@@ -12,6 +12,13 @@ Left in `order_left`, of a client that stays at one address:
 - an `Opened` behind another packet of the datagram that ended the connection (`quits_told::shut_in`): the acts have none of what
   recovery did in that unit (`woven::whole_one`).
 
+Why the second is not a server fault: quic takes no packet behind the one that closed (`conn::rx::on_counted_pkts_b` stops there).
+But a packet ahead of it was processed in full, ACK frames included (a coalesced Initial ACK and Handshake CONNECTION_CLOSE, say),
+and `whole_one` puts none of the unit's recovery acts into the life because the connection is not Open after it. So `settled` fails
+before the second `Opened` in the model though the server did the work. The fix is in the model: weave the unit that ends a
+connection too, up to the ending packet. It changes `whole_one` and the lemmas of the whole lives (`woven`, `placed`, `shut_ticks`,
+`quits_told`); not done.
+
 Ruling to make for the silent end by Retire Prior To: quic closes at the NEW_CONNECTION_ID frame when no ID is left to send with
 (RFC 9000 §10 "MAY discard"), and an ACK frame behind it in that packet is then not taken; a clock read before the slot is dropped is
 refused by `act_ok`. It needs an ID we retired with its path, sent again with a higher Retire Prior To, so two paths: of a client that
