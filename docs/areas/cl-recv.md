@@ -94,16 +94,21 @@ And where keys open packets of it (resets5): a second clause of `all_own_resets_
 error of any packet of the datagram, and none of 1-RTT opens it (an Initial or a Handshake packet may open: a repeated number, another Destination
 Connection ID than the first, a gate drop). Then the life has the `Reset` act as above, or some packet of the datagram was processed, which
 `reset_seen`'s place in the statement excuses (`opened_by_one`). So a first packet that opens and is not taken is covered, and one that does not open
-with a later one that opens and is not taken. `own_unread` is a case of `own_errless` (`lemma_unread_errless`), and `reset_corner` asks
+with a later one that opens and is not taken.
+
+A 1-RTT key may open a packet of it too (resets6), as a number that the life had opened under the same generation before (`opened_app`): a replay,
+or its number sealed again. That is never KEY_UPDATE_ERROR, by the key phase's record alone: each 1-RTT number the log took is in it
+(`rest_ok`'s `all_in`, over the run by `phases::keys_ok`), so the generation is not the next one (§6.2), and no packet of an older generation is
+numbered above it, the record being in order with it in (§6.4, `kp_history`): quictls `lemma_repeat_taken`. `own_unread` is a case of `own_errless` (`lemma_unread_errless`), and `reset_corner` asks
 `!(names_nobody || own_errless)`. quic: `pipeline::receive` compares the last 16 bytes of every datagram of 21 bytes or more, also where the first
 packet opened (it did not before: docs/rca/2026-12-28-reset-behind-an-opened-packet.md). quictls: `lemma_errless_dropped` (the walk has no error) and
 `resets::lemma_untaken_resets` (nothing processed, so the connection still looks for the token and drains).
 
 Not said:
-- **Names itself, `own_errless` fails.** A 1-RTT key opens a packet of it, or a key makes an error of one. An error closes the connection, which then
-  is not reset (row cl-reset-corners (1)). A 1-RTT packet that opens and is not processed (a repeated number, most simply): the server drains
-  (`crates/quic/tests/pipeline.rs`, `replay_ending_in_reset_token_drains`), but it is not proved: to leave KEY_UPDATE_ERROR out (RFC 9001 §6.2, §6.4)
-  needs an invariant of the key phase over the run, that a packet number accepted once is not refused when it comes again.
+- **Names itself, `own_errless` fails.** A key makes an error of a packet of it, or a 1-RTT key opens one as a number not opened under those keys
+  before. An error closes the connection, which then is not reset (row cl-reset-corners (1)). A new 1-RTT number that opens and is turned away (a
+  gate drop: another connection ID than the first, say) is not proved: that needs `kp_refused` false of a number the record does not have, so what
+  the acts say of the key phase (the client's update not yet acknowledged, the highest number of each older generation).
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
@@ -115,7 +120,7 @@ Not said:
 `reset_corner` is wider than the two datagrams above, and the premise asks `reset_seen` of all of it, so proofs alone do not delete it. A connection that was over is no corner any more (resets4):
 `reset_heard` and `own_heard` take the view with the acts that the life had when the datagram came (`had_by`), and `master::over_by` of them is `reset_seen`'s own excuse
 (`resets_left::lemma_was_over_by`). What is left of the corner: `given_elsewhere`; a token that fails `token_alone` at a view with those acts (contradicted, or retired since the turn's clock read);
-and a first ID that names another connection, or a key of the life that errs on a packet or opens one as 1-RTT (not `names_nobody || own_errless`). Each of these needs an excuse in the master's
+and a first ID that names another connection, or a key of the life that errs on a packet or opens one as a new 1-RTT number (not `names_nobody || own_errless`). Each of these needs an excuse in the master's
 `reset_seen`, with the RFC sentence and a witness that the near case is refused, or a server change (read by cl-resets2, not proved):
 
 | Corner | Why the server is silent, lawfully |
