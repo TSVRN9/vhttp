@@ -738,13 +738,13 @@ pub open spec fn dropped_for(old: SpecConn, new: SpecConn, path: PathId, len: us
 
 /// What the packets of `ps` that `took` marks left of `old`, in `v`.
 #[verifier::opaque]
-spec fn ran(old: SpecConn, v0: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, v: SpecConn) -> bool {
+spec fn ran(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, v: SpecConn) -> bool {
     &&& v.hs == old.hs
     &&& v.live.complete == old.live.complete && v.live.live_h == old.live.live_h
     &&& !v.live.live_i ==> !old.live.live_i || took_kind(ps, took, took.len() as int, PacketKind::Handshake)
     &&& ids_ran(old.cids.local_cids, ps, took, v.cids.local_cids)
-    &&& owed_ch(v, path) == owed_ch(old, path) + took_ch(ps, took)
-    &&& v == v0 || v.v_has_path(path)
+    &&& owed_ch(v, path) <= owed_ch(old, path) + took_ch(ps, took)
+    &&& no_room(v, path) ==> no_room(old, path)
     &&& recs_run(v, old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took), old.out_log)
 }
 
@@ -768,12 +768,12 @@ proof fn lemma_kind_more(ps: Seq<SpecPlain>, took: Seq<bool>, k: PacketKind)
 proof fn lemma_ran_one(old: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn, v: SpecConn)
     requires
         0 < took.len() <= ps.len(),
-        ran(old, v0, path, now, ps, took.drop_last(), m),
+        ran(old, path, now, ps, took.drop_last(), m),
         packet_runs(m, path, len, first, ps[took.len() - 1], v),
         took.last() == packet_taken(m, path, len, first, ps[took.len() - 1]),
         crate::payload::frames_received(ps[took.len() - 1].frames, ps[took.len() - 1].kind),
     ensures
-        ran(old, v0, path, now, ps, took, v),
+        ran(old, path, now, ps, took, v),
 {
     use crate::api_spec::conn_vocab::unfold;
     reveal(ran);
@@ -836,7 +836,7 @@ proof fn lemma_walk_ran(old: SpecConn, v0: SpecConn, path: PathId, len: usize, n
         marks_run(v0, path, len, first, ps.take(n), took, v),
         forall|i: int| 0 <= i < n ==> crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind),
     ensures
-        ran(old, v0, path, now, ps, took, v),
+        ran(old, path, now, ps, took, v),
         took.len() == n,
     decreases n,
 {
@@ -885,7 +885,7 @@ proof fn lemma_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, le
     requires
         0 <= i < ps.len(),
         took.len() == ps.len(),
-        ran(old, v0, path, now, ps, took.take(i), m),
+        ran(old, path, now, ps, took.take(i), m),
         !packet_taken(m, path, len, ps[0].dcid, ps[i]),
     ensures
         dropped_for(old, new, path, len, now, ps, took, i),
@@ -970,7 +970,7 @@ pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: us
     assert(qs.take(n) =~= ps && tk.take(n) =~= took);
     if ps.len() == 0 {
         reveal(crate::conn::conn_frames_judged);
-        assert(ran(old, old, path, now, qs, took, old)) by {
+        assert(ran(old, path, now, qs, took, old)) by {
             reveal(ids_ran);
             reveal(ran);
             reveal(rec_tied);
@@ -1002,7 +1002,7 @@ pub proof fn lemma_error_why(old: SpecConn, new: SpecConn, path: PathId, len: us
 proof fn lemma_error_shut(old: SpecConn, new: SpecConn, v0: SpecConn, path: PathId, len: usize, now: u64, qs: Seq<SpecPlain>, tk: Seq<bool>, m: SpecConn)
     requires
         0 < qs.len() == tk.len(),
-        ran(old, v0, path, now, qs, tk.take(qs.len() - 1), m),
+        ran(old, path, now, qs, tk.take(qs.len() - 1), m),
         no_room(v0, path) == no_room(old, path),
         crate::conn::gate_kept(m, new, path, len),
         !(qs.last().dcid == qs[0].dcid && !no_room(new, path) && new.v_gate_spec(path, len, qs.last())),
@@ -1027,6 +1027,549 @@ pub proof fn lemma_done_fields(v: SpecConn)
 {
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(v, PacketKind::OneRtt);
+}
+
+// ---- One pass after another (`api_spec::passes`): what was dropped stays dropped for the same reason.
+
+/// The reasons of `dropped_for` that no packet behind can undo: all but that the connection had ended.
+#[verifier::opaque]
+pub open spec fn dropped_open(old: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int) -> bool {
+    ||| not_ours(old, path, len, ps, took, i)
+    ||| no_room(old, path)
+    ||| owed_ch(old, path) + took_ch(ps, took.take(i)) + v_count_ch(ps[i].frames) > MAX_RESPONSES
+    ||| refused_for(old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took.take(i)), old.out_log, ps[i].kind, ps[i].pn)
+}
+
+pub proof fn lemma_dropped_of_open(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
+    requires
+        dropped_open(old, path, len, now, ps, took, i),
+    ensures
+        dropped_for(old, new, path, len, now, ps, took, i),
+{
+    reveal(dropped_open);
+    reveal(dropped_for);
+}
+
+/// What the first `n` packets and marks are, two lists that agree on them read the same.
+proof fn lemma_prefix_same(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>, took: Seq<bool>, qs: Seq<SpecPlain>, tk: Seq<bool>)
+    requires
+        took.len() <= ps.len(),
+        took.len() <= qs.len(),
+        tk == took,
+        forall|j: int| 0 <= j < took.len() ==> #[trigger] qs[j] == ps[j],
+    ensures
+        marked_pkts(path, now, sent, qs, tk) == marked_pkts(path, now, sent, ps, took),
+        took_ch(qs, tk) == took_ch(ps, took),
+        forall|k: PacketKind| #[trigger] took_kind(qs, tk, took.len() as int, k) == took_kind(ps, took, took.len() as int, k),
+        forall|s: u64| #[trigger] took_ret(qs, tk, took.len() as int, s) == took_ret(ps, took, took.len() as int, s),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        lemma_prefix_same(path, now, sent, ps, took.drop_last(), qs, took.drop_last());
+        assert(qs[took.len() - 1] == ps[took.len() - 1]);
+    }
+    let n = took.len() as int;
+    assert forall|k: PacketKind| #[trigger] took_kind(qs, tk, n, k) == took_kind(ps, took, n, k) by {
+        if took_kind(qs, tk, n, k) {
+            let j = choose|j: int| 0 <= j < n && #[trigger] tk[j] && qs[j].kind == k;
+            assert(took[j] && ps[j].kind == k);
+        }
+        if took_kind(ps, took, n, k) {
+            let j = choose|j: int| 0 <= j < n && #[trigger] took[j] && ps[j].kind == k;
+            assert(tk[j] && qs[j].kind == k);
+        }
+    }
+    assert forall|s: u64| #[trigger] took_ret(qs, tk, n, s) == took_ret(ps, took, n, s) by {
+        if took_ret(qs, tk, n, s) {
+            let j = choose|j: int| 0 <= j < n && #[trigger] tk[j] && qs[j].frames.contains(SpecFrame::RetireConnectionId(s));
+            assert(took[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(s)));
+        }
+        if took_ret(ps, took, n, s) {
+            let j = choose|j: int| 0 <= j < n && #[trigger] took[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(s));
+            assert(tk[j] && qs[j].frames.contains(SpecFrame::RetireConnectionId(s)));
+        }
+    }
+}
+
+/// A reason reads nothing behind the packet.
+pub proof fn lemma_dropped_open_keeps(old: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, qs: Seq<SpecPlain>, tk: Seq<bool>, i: int)
+    requires
+        0 <= i < ps.len(),
+        i < qs.len(),
+        i <= took.len(),
+        i <= tk.len(),
+        tk.take(i) == took.take(i),
+        forall|j: int| 0 <= j <= i ==> #[trigger] qs[j] == ps[j],
+        dropped_open(old, path, len, now, ps, took, i),
+    ensures
+        dropped_open(old, path, len, now, qs, tk, i),
+{
+    reveal(dropped_open);
+    let t = took.take(i);
+    assert forall|j: int| 0 <= j < t.len() implies #[trigger] qs[j] == ps[j] by {}
+    lemma_prefix_same(path, now, old.out_log.len(), ps, t, qs, t);
+    assert(qs[0] == ps[0] && qs[i] == ps[i]);
+    assert forall|j: int| 0 <= j < i implies tk[j] == #[trigger] took[j] by {
+        assert(tk.take(i)[j] == tk[j]);
+        assert(took.take(i)[j] == took[j]);
+    }
+    assert forall|k: PacketKind| #[trigger] took_kind(qs, tk, i, k) == took_kind(ps, took, i, k) by {
+        if took_kind(qs, tk, i, k) {
+            let j = choose|j: int| 0 <= j < i && #[trigger] tk[j] && qs[j].kind == k;
+            assert(took[j] && ps[j].kind == k);
+        }
+        if took_kind(ps, took, i, k) {
+            let j = choose|j: int| 0 <= j < i && #[trigger] took[j] && ps[j].kind == k;
+            assert(tk[j] && qs[j].kind == k);
+        }
+    }
+    assert forall|s: u64| #[trigger] took_ret(qs, tk, i, s) == took_ret(ps, took, i, s) by {
+        if took_ret(qs, tk, i, s) {
+            let j = choose|j: int| 0 <= j < i && #[trigger] tk[j] && qs[j].frames.contains(SpecFrame::RetireConnectionId(s));
+            assert(took[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(s)));
+        }
+        if took_ret(ps, took, i, s) {
+            let j = choose|j: int| 0 <= j < i && #[trigger] took[j] && ps[j].frames.contains(SpecFrame::RetireConnectionId(s));
+            assert(tk[j] && qs[j].frames.contains(SpecFrame::RetireConnectionId(s)));
+        }
+    }
+    let c = ps[i].dcid;
+    assert(id_out(old, qs, tk, i, c) == id_out(old, ps, took, i, c)) by {
+        let a = old.cids.local_cids.active_spec();
+        if exists|e: LocalEntry| #[trigger] a.contains(e) && e.1@ == c && took_ret(ps, took, i, e.0) {
+            let e = choose|e: LocalEntry| #[trigger] a.contains(e) && e.1@ == c && took_ret(ps, took, i, e.0);
+            assert(took_ret(qs, tk, i, e.0));
+        }
+        if exists|e: LocalEntry| #[trigger] a.contains(e) && e.1@ == c && took_ret(qs, tk, i, e.0) {
+            let e = choose|e: LocalEntry| #[trigger] a.contains(e) && e.1@ == c && took_ret(qs, tk, i, e.0);
+            assert(took_ret(ps, took, i, e.0));
+        }
+    }
+    assert(tk.take(i) =~= t);
+}
+
+/// `m` is what the packets of `ps` that `took` marks left of `old`, the datagram still being read: what the gate reads.
+#[verifier::opaque]
+pub closed spec fn so_far(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn) -> bool {
+    &&& ps.len() == took.len()
+    &&& ran(old, path, now, ps, took, m)
+    &&& m.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took)
+    &&& m.out_log == old.out_log
+}
+
+pub proof fn lemma_so_far_logs(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, m: SpecConn)
+    requires
+        so_far(old, path, now, ps, took, m),
+    ensures
+        ps.len() == took.len(),
+        m.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took),
+        m.out_log == old.out_log,
+{
+    reveal(so_far);
+}
+
+/// The PATH_CHALLENGEs of the frames taken are those of the packets.
+proof fn lemma_took_challenges(ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took.len() <= ps.len(),
+    ensures
+        crate::conn::challenges_in(crate::conn::taken_frames(ps, took)).len() == took_ch(ps, took),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        let t = took.drop_last();
+        lemma_took_challenges(ps, t);
+        if took.last() {
+            let a = crate::conn::taken_frames(ps, t);
+            let f = ps[took.len() - 1].frames;
+            lemma_challenges_split(a, f);
+            crate::conn::lemma_challenges_len(f);
+        }
+    }
+}
+
+proof fn lemma_challenges_split(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        crate::conn::challenges_in(a + b).len() == crate::conn::challenges_in(a).len() + crate::conn::challenges_in(b).len(),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        lemma_challenges_split(a, b.drop_last());
+    }
+}
+
+/// The path owes what it did, and the PATH_CHALLENGEs of the packets taken.
+proof fn lemma_owed_after(a: SpecConn, b: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        took.len() == ps.len(),
+        b.v_dgram_took(a, path, ps, took),
+    ensures
+        owed_ch(b, path) <= owed_ch(a, path) + took_ch(ps, took),
+{
+    use crate::api_spec::conn_vocab::unfold;
+    unfold::lemma_unfold_v_dgram_took(b, a, path, ps, took);
+    unfold::lemma_unfold_v_has_path(b, path);
+    unfold::lemma_unfold_v_has_path(a, path);
+    lemma_took_challenges(ps, took);
+    if b.v_has_path(path) {
+        reveal(crate::conn::paths_took);
+        let fs = crate::conn::taken_frames(ps, took);
+        let o = crate::conn::known_path(a.paths.paths, path);
+        let r = b.paths.paths.path(path);
+        assert(b.paths.paths.has(path));
+        assert(crate::conn::path_took(o, r, crate::conn::challenges_in(fs), fs, path == a.hs.hs_path));
+        assert(crate::conn::data_views(r.responses).len() == r.responses.len());
+        assert(crate::conn::data_views(o.responses).len() == o.responses.len());
+        let both = crate::conn::data_views(o.responses) + crate::conn::challenges_in(fs);
+        assert(crate::conn::owed_cap(both).len() <= both.len());
+        assert(o.responses.len() == owed_ch(a, path));
+        assert(crate::conn::data_views(r.responses) == crate::conn::owed_cap(both));
+        assert(both.len() == o.responses.len() + took_ch(ps, took));
+        assert(r.responses.len() <= both.len());
+        assert(owed_ch(b, path) == r.responses.len());
+    }
+}
+
+/// What the gate reads is as in `v`: so it is what the packets left.
+proof fn lemma_ran_after(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, v: SpecConn, n: SpecConn)
+    requires
+        ran(old, path, now, ps, took, v),
+        n.hs == v.hs,
+        n.live == v.live,
+        n.cids.local_cids == v.cids.local_cids,
+        forall|k: PacketKind| #[trigger] n.v_recv(k) == v.v_recv(k),
+        no_room(n, path) == no_room(v, path),
+        owed_ch(n, path) <= owed_ch(old, path) + took_ch(ps, took),
+    ensures
+        ran(old, path, now, ps, took, n),
+{
+    reveal(ran);
+    let l = old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took);
+    assert forall|k: PacketKind| #[trigger] rec_of(n.v_recv(k), l, old.out_log, k) && (in_use(n, k) ==> rec_plain(n.v_recv(k))) by {
+        assert(rec_of(v.v_recv(k), l, old.out_log, k));
+    }
+}
+
+/// Packets not processed change nothing.
+proof fn lemma_ran_skipped(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, qs: Seq<SpecPlain>, tk: Seq<bool>, v: SpecConn)
+    requires
+        took.len() <= ps.len(),
+        took.len() <= tk.len() <= qs.len(),
+        tk.take(took.len() as int) == took,
+        forall|j: int| took.len() <= j < tk.len() ==> !#[trigger] tk[j],
+        forall|j: int| 0 <= j < took.len() ==> #[trigger] qs[j] == ps[j],
+        ran(old, path, now, ps, took, v),
+    ensures
+        ran(old, path, now, qs, tk, v),
+    decreases tk.len(),
+{
+    let n = took.len() as int;
+    if tk.len() == n {
+        assert(tk =~= took);
+        reveal(ran);
+        reveal(ids_ran);
+        lemma_prefix_same(path, now, old.out_log.len(), ps, took, qs, tk);
+        assert(recs_run(v, old.rx_log + marked_pkts(path, now, old.out_log.len(), qs, tk), old.out_log));
+    } else {
+        let t = tk.drop_last();
+        assert(t.take(n) =~= took) by {
+            assert(tk.take(n) =~= t.take(n));
+        }
+        assert forall|j: int| n <= j < t.len() implies !#[trigger] t[j] by {
+            assert(!tk[j]);
+        }
+        lemma_ran_skipped(old, path, now, ps, took, qs, t, v);
+        assert(!tk[tk.len() - 1]);
+        reveal(ran);
+        reveal(ids_ran);
+        assert(marked_pkts(path, now, old.out_log.len(), qs, tk) == marked_pkts(path, now, old.out_log.len(), qs, t));
+        assert(took_ch(qs, tk) == took_ch(qs, t));
+        assert forall|k: PacketKind| took_kind(qs, t, t.len() as int, k) implies #[trigger] took_kind(qs, tk, tk.len() as int, k) by {
+            let j = choose|j: int| 0 <= j < t.len() && #[trigger] t[j] && qs[j].kind == k;
+            assert(tk[j]);
+        }
+        assert forall|s: u64| took_ret(qs, t, t.len() as int, s) implies #[trigger] took_ret(qs, tk, tk.len() as int, s) by {
+            let j = choose|j: int| 0 <= j < t.len() && #[trigger] t[j] && qs[j].frames.contains(SpecFrame::RetireConnectionId(s));
+            assert(tk[j]);
+        }
+    }
+}
+
+/// The first pass, the connection still open: where it left the gate.
+pub proof fn lemma_so_far_first(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
+    requires
+        rec_tied(old),
+        recs_plain(old),
+        old.v_phase_spec() is Open,
+        new.v_phase_spec() is Open,
+        conn_marked(old, new, path, len, ps, err, took),
+        crate::conn::conn_frames_judged(old, new, path, len, ps, err),
+        new.v_dgram_took(old, path, ps, took),
+        new.hs == old.hs,
+        new.live.complete == old.live.complete,
+        new.live.live_h == old.live.live_h,
+        new.out_log == old.out_log,
+        new.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took),
+        forall|i: int| 0 <= i < ps.len() ==> crate::payload::frames_received((#[trigger] ps[i]).frames, ps[i].kind),
+    ensures
+        so_far(old, path, now, ps, took, new),
+{
+    use crate::api_spec::conn_vocab::unfold;
+    unfold::lemma_unfold_v_has_path(old, path);
+    unfold::lemma_unfold_v_has_path(new, path);
+    reveal(conn_marked);
+    reveal(crate::conn::conn_frames_judged);
+    lemma_owed_after(old, new, path, ps, took);
+    reveal(so_far);
+    if ps.len() == 0 {
+        assert(ran(old, path, now, ps, took, old)) by {
+            reveal(ran);
+            reveal(ids_ran);
+            reveal(rec_tied);
+            reveal(recs_plain);
+            assert(old.rx_log + marked_pkts(path, now, old.out_log.len(), ps, took) =~= old.rx_log);
+        }
+        lemma_gate_fields(old, new, path, len);
+        lemma_ran_after(old, path, now, ps, took, old, new);
+    } else {
+        let (v0, k, v) = choose|v0: SpecConn, k: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, k, v, new, err, took);
+        lemma_walk_ran(old, v0, path, len, now, ps[0].dcid, ps, k, took.take(k), v);
+        assert forall|j: int| took.take(k).len() <= j < took.len() implies !#[trigger] took[j] by {}
+        lemma_ran_skipped(old, path, now, ps, took.take(k), ps, took, v);
+        reveal(crate::conn::packet_stops);
+        lemma_gate_fields(v, new, path, len);
+        lemma_ran_keeps(old, path, now, ps, took, v);
+        lemma_ran_after(old, path, now, ps, took, v, new);
+    }
+}
+
+/// What `ran` says of the fields no pass writes.
+proof fn lemma_ran_keeps(old: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, v: SpecConn)
+    requires
+        ran(old, path, now, ps, took, v),
+    ensures
+        v.hs == old.hs,
+        v.live.complete == old.live.complete,
+        v.live.live_h == old.live.live_h,
+        no_room(v, path) ==> no_room(old, path),
+{
+    reveal(ran);
+}
+
+/// What the gate reads is kept where the level flags, the IDs and the records are.
+proof fn lemma_gate_fields(v: SpecConn, n: SpecConn, path: PathId, len: usize)
+    requires
+        rxq_of(n) == rxq_of(v),
+        crate::conn::gate_kept(v, n, path, len),
+    ensures
+        n.live.live_i == v.live.live_i,
+        n.live.live_h == v.live.live_h,
+        n.cids.local_cids == v.cids.local_cids,
+        forall|k: PacketKind| #[trigger] n.v_recv(k) == v.v_recv(k),
+        no_room(n, path) == no_room(v, path),
+{
+}
+
+/// A further pass of one packet: what `so_far` says goes on, and if the packet was not processed, why.
+#[verifier::spinoff_prover]
+pub proof fn lemma_so_far_packet(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, p: SpecPlain,
+    t: Seq<bool>)
+    requires
+        so_far(old, path, now, ps, took, m),
+        ps.len() > 0,
+        p.dcid == ps[0].dcid,
+        rec_tied(m),
+        recs_plain(m),
+        m.v_phase_spec() is Open,
+        conn_marked(m, n, path, len, seq![p], None, t),
+        crate::conn::conn_frames_judged(m, n, path, len, seq![p], None),
+        n.v_phase_spec() is Open ==> n.v_dgram_took(m, path, seq![p], t),
+        n.hs == m.hs,
+        n.live.complete == m.live.complete,
+        n.live.live_h == m.live.live_h,
+        n.out_log == m.out_log,
+        n.rx_log == m.rx_log + marked_pkts(path, now, m.out_log.len(), seq![p], t),
+        crate::payload::frames_received(p.frames, p.kind),
+    ensures
+        t.len() == 1,
+        n.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps.push(p), took.push(t[0])),
+        n.out_log == old.out_log,
+        !t[0] ==> dropped_open(old, path, len, now, ps.push(p), took.push(t[0]), ps.len() as int),
+        n.v_phase_spec() is Open ==> so_far(old, path, now, ps.push(p), took.push(t[0]), n),
+{
+    use crate::api_spec::conn_vocab::unfold;
+    let one = seq![p];
+    assert(t.len() == 1) by {
+        reveal(conn_marked);
+    }
+    let (qs, tk) = (ps.push(p), took.push(t[0]));
+    let sent = old.out_log.len();
+    reveal(so_far);
+    assert(tk.drop_last() =~= took);
+    assert(qs.take(ps.len() as int) =~= ps);
+    lemma_prefix_same(path, now, sent, ps, took, qs, took);
+    let l = old.rx_log + marked_pkts(path, now, sent, ps, took);
+    assert(marked_pkts(path, now, sent, one, t) == if t[0] { seq![RxPkt { path, now, sent, p }] } else { Seq::<RxPkt>::empty() }) by {
+        assert(t.drop_last() =~= Seq::<bool>::empty());
+        assert(marked_pkts(path, now, sent, one, t.drop_last()) =~= Seq::<RxPkt>::empty());
+        assert(marked_pkts(path, now, sent, one, t) =~= if t[0] { seq![RxPkt { path, now, sent, p }] } else { Seq::<RxPkt>::empty() });
+    }
+    assert(n.rx_log =~= old.rx_log + marked_pkts(path, now, sent, qs, tk));
+    if !t[0] {
+        lemma_dropped_why(m, n, path, len, now, one, None, t, 0);
+        assert(t =~= seq![false]);
+        lemma_dropped_later(old, m, n, path, len, now, ps, took, p, t);
+    }
+    if n.v_phase_spec() is Open {
+        lemma_owed_after(m, n, path, one, t);
+        assert(took_ch(one, t) == if t[0] { v_count_ch(p.frames) as int } else { 0 }) by {
+            assert(t.drop_last() =~= Seq::<bool>::empty());
+            assert(took_ch(one, t.drop_last()) == 0);
+        }
+        assert(took_ch(qs, tk) == took_ch(ps, took) + took_ch(one, t));
+        assert(owed_ch(m, path) <= owed_ch(old, path) + took_ch(ps, took)) by {
+            reveal(ran);
+        }
+        reveal(conn_marked);
+        let (v0, k, v) = choose|v0: SpecConn, k: int, v: SpecConn| conn_counted(m, path, len, v0) && #[trigger] marks_from(v0, path, len, one, k, v, n, None, t);
+        lemma_ran_keeps(old, path, now, ps, took, m);
+        lemma_gate_fields(m, v0, path, len);
+        lemma_ran_after(old, path, now, ps, took, m, v0);
+        reveal_with_fuel(marks_run, 2);
+        reveal(crate::conn::packet_stops);
+        if k == 0 {
+            assert(v == v0 && !t[0]) by {
+                assert(one.take(0) =~= Seq::<SpecPlain>::empty());
+                assert(t.take(0) =~= Seq::<bool>::empty());
+            }
+            lemma_ran_skipped(old, path, now, ps, took, qs, tk, v0);
+            lemma_gate_fields(v0, n, path, len);
+            lemma_ran_keeps(old, path, now, qs, tk, v0);
+            lemma_ran_after(old, path, now, qs, tk, v0, n);
+        } else {
+            assert(one.take(1) =~= one && t.take(1) =~= t);
+            assert(one.drop_last() =~= Seq::<SpecPlain>::empty() && t.drop_last() =~= Seq::<bool>::empty());
+            assert(packet_runs(v0, path, len, ps[0].dcid, p, v) && t[0] == packet_taken(v0, path, len, ps[0].dcid, p)) by {
+                assert(one[0] == p);
+            }
+            assert(took.take(took.len() as int) =~= took);
+            lemma_ran_skipped(old, path, now, ps, took, qs, took, v0);
+            lemma_ran_one(old, old, path, len, now, ps[0].dcid, qs, tk, v0, v);
+            lemma_gate_fields(v, n, path, len);
+            lemma_ran_keeps(old, path, now, qs, tk, v);
+            lemma_ran_after(old, path, now, qs, tk, v, n);
+        }
+    }
+}
+
+/// A further pass of an error alone, the connection still open after it.
+pub proof fn lemma_so_far_error(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, c: u64, h: SpecPlain,
+    t: Seq<bool>)
+    requires
+        so_far(old, path, now, ps, took, m),
+        ps.len() > 0,
+        h.dcid == ps[0].dcid,
+        rec_tied(m),
+        recs_plain(m),
+        m.v_phase_spec() is Open,
+        conn_marked(m, n, path, len, Seq::empty(), Some((c, h)), t),
+        crate::conn::conn_frames_judged(m, n, path, len, Seq::empty(), Some((c, h))),
+        crate::conn::conn_error_ends(n, path, len, Seq::empty(), Some((c, h))),
+        n.v_phase_spec() is Open ==> n.v_dgram_took(m, path, Seq::empty(), t),
+        n.hs == m.hs,
+        n.live.complete == m.live.complete,
+        n.live.live_h == m.live.live_h,
+        n.out_log == m.out_log,
+        n.rx_log == m.rx_log + marked_pkts(path, now, m.out_log.len(), Seq::empty(), t),
+    ensures
+        n.rx_log == old.rx_log + marked_pkts(path, now, old.out_log.len(), ps.push(h), took.push(false)),
+        n.out_log == old.out_log,
+        n.v_phase_spec() is Open ==> dropped_open(old, path, len, now, ps.push(h), took.push(false), ps.len() as int),
+        n.v_phase_spec() is Open ==> so_far(old, path, now, ps.push(h), took.push(false), n),
+{
+    let none = Seq::<SpecPlain>::empty();
+    let (qs, tk) = (ps.push(h), took.push(false));
+    let sent = old.out_log.len();
+    assert(t =~= Seq::<bool>::empty()) by {
+        reveal(conn_marked);
+    }
+    reveal(so_far);
+    assert(tk.drop_last() =~= took);
+    lemma_prefix_same(path, now, sent, ps, took, qs, took);
+    assert(marked_pkts(path, now, sent, none, t) =~= Seq::<RxPkt>::empty());
+    assert(n.rx_log =~= old.rx_log + marked_pkts(path, now, sent, qs, tk));
+    if n.v_phase_spec() is Open {
+        lemma_error_why(m, n, path, len, now, none, c, h, t);
+        assert(none.push(h) =~= seq![h] && t.push(false) =~= seq![false]);
+        lemma_dropped_later(old, m, n, path, len, now, ps, took, h, seq![false]);
+        lemma_owed_after(m, n, path, none, t);
+        reveal(crate::conn::conn_frames_judged);
+        assert(owed_ch(m, path) <= owed_ch(old, path) + took_ch(ps, took)) by {
+            reveal(ran);
+        }
+        assert forall|j: int| took.len() <= j < tk.len() implies !#[trigger] tk[j] by {}
+        assert(tk.take(took.len() as int) =~= took);
+        lemma_ran_skipped(old, path, now, ps, took, qs, tk, m);
+        lemma_gate_fields(m, n, path, len);
+        lemma_ran_keeps(old, path, now, qs, tk, m);
+        assert(took_ch(qs, tk) == took_ch(ps, took));
+        lemma_ran_after(old, path, now, qs, tk, m, n);
+    }
+}
+
+/// A packet dropped by a further pass, by that pass's own state, is dropped by the datagram's.
+#[verifier::spinoff_prover]
+proof fn lemma_dropped_later(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, took: Seq<bool>, p: SpecPlain,
+    t: Seq<bool>)
+    requires
+        so_far(old, path, now, ps, took, m),
+        ps.len() > 0,
+        p.dcid == ps[0].dcid,
+        t == seq![false],
+        n.v_phase_spec() is Open || n.v_phase_spec() !is Open,
+        dropped_for(m, n, path, len, now, seq![p], t, 0),
+    ensures
+        dropped_open(old, path, len, now, ps.push(p), took.push(false), ps.len() as int),
+{
+    let one = seq![p];
+    let (qs, tk, i) = (ps.push(p), took.push(false), ps.len() as int);
+    let sent = old.out_log.len();
+    reveal(so_far);
+    reveal(ran);
+    reveal(dropped_for);
+    reveal(dropped_open);
+    assert(tk.take(i) =~= took);
+    assert(t.take(0) =~= Seq::<bool>::empty());
+    assert forall|j: int| 0 <= j < took.len() implies #[trigger] qs[j] == ps[j] by {}
+    lemma_prefix_same(path, now, sent, ps, took, qs, took);
+    assert(!ended_before(n, t, 0));
+    assert(marked_pkts(path, now, m.out_log.len(), one, t.take(0)) =~= Seq::<RxPkt>::empty());
+    assert(m.rx_log + Seq::<RxPkt>::empty() =~= m.rx_log);
+    assert(took_ch(one, t.take(0)) == 0);
+    if not_ours(m, path, len, one, t, 0) {
+        assert(!took_kind(one, t, 0, PacketKind::Handshake));
+        assert(qs[0] == ps[0] && qs[i] == p);
+        assert forall|k: PacketKind| took_kind(ps, took, took.len() as int, k) implies #[trigger] took_kind(qs, tk, i, k) by {
+            let j = choose|j: int| 0 <= j < i && #[trigger] took[j] && ps[j].kind == k;
+            assert(tk[j] && qs[j].kind == k);
+        }
+        if id_out(m, one, t, 0, p.dcid) {
+            assert(!local_has_cid(m.cids.local_cids.active_spec(), p.dcid)) by {
+                let a = m.cids.local_cids.active_spec();
+                assert forall|e: LocalEntry| !(#[trigger] a.contains(e) && e.1@ == p.dcid && took_ret(one, t, 0, e.0)) by {}
+            }
+            assert(qs.take(took.len() as int) =~= ps);
+            assert(tk.take(i) =~= took);
+            assert(ids_ran(old.cids.local_cids, qs, tk.take(i), m.cids.local_cids)) by {
+                reveal(ids_ran);
+            }
+            lemma_ids_out(old, qs, tk, i, m.cids.local_cids, p.dcid);
+        }
+        assert(not_ours(old, path, len, qs, tk, i));
+    }
 }
 
 } // verus!

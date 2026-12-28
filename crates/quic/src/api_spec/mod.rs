@@ -157,6 +157,7 @@ pub mod walk_order;
 pub mod walk_gen;
 pub mod p4d_pipe;
 pub mod passes;
+pub mod passes_flat;
 pub mod p6;
 pub mod p9c;
 pub mod pipe_step;
