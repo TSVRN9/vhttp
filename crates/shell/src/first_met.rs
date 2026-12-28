@@ -56,6 +56,14 @@ pub open spec fn first_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off
     exists|e: int| #[trigger] birth_acts(l, at, e) && first_left(h, cfg, l, at, off, p, bad, e)
 }
 
+/// A packet that opens is in no corner of the first datagram.
+pub proof fn lemma_no_first_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain)
+    ensures
+        !first_corner(h, cfg, l, at, off, g, p, false),
+{
+    reveal(first_corner);
+}
+
 // =====================================================================================================================
 // What the master asks for
 // =====================================================================================================================

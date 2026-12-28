@@ -191,10 +191,6 @@ proof fn lemma_opened_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Li
         h, cfg, ys[j], at, off, g, p, false) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false) by {
         lemma_corner_so(h, cfg, ls, at, j, off, g, p, false);
     }
-    assert forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
-        h, cfg, ys[j], born(ls[j]), off, g, p, false) implies packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, false) by {
-        lemma_first_corner_so(h, cfg, ls, j, off, g, p, false);
-    }
 }
 
 #[verifier::spinoff_prover]

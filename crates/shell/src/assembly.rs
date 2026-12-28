@@ -93,15 +93,13 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
     until_tick(l, tick_of(h, at))->0.push(Act::Tick { at: tick_of(h, at) })
 }
 
-/// The packets of each datagram that open are opened (`all_opened`): by each life that was there, and by the one that it began. Asked of the corners alone
-/// (`packet_corner` and `first_corner`, by the lives `ys` without loss recovery's acts), for of every other packet it is proved (`packets_left::lemma_packet_heard`,
-/// `first_met::lemma_first_met`).
+/// The packets of each datagram that open are opened (`all_opened`), by each life that was there. Asked of the corners alone (`packet_corner`, by the lives
+/// `ys` without loss recovery's acts), for of every other packet it is proved (`packets_left::lemma_packet_heard`); the life that the datagram began has no
+/// corner for a packet that opens (`first_met::lemma_first_met`).
 #[verifier::opaque]
 pub open spec fn packets_opened(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
+    forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
         h, cfg, ys[j], at, off, g, p, false) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false)
-    &&& forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
-        h, cfg, ys[j], born(ls[j]), off, g, p, false) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, false)
 }
 
 /// A packet in error ends the connection (`errors_seen`), of the same lives and in the same corners.
@@ -296,10 +294,14 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
 {
     let at = born(ms[j]);
     assert forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], at), at, off, g, p, bad) by {
-        if first_corner(h, cfg, ys[j], at, off, g, p, bad) {
+        if bad && first_corner(h, cfg, ys[j], at, off, g, p, bad) {
             reveal(errors_answered);
-            reveal(packets_opened);
         } else {
+            assert(!first_corner(h, cfg, ys[j], at, off, g, p, bad)) by {
+                if !bad {
+                    crate::first_met::lemma_no_first_corner(h, cfg, ys[j], at, off, g, p);
+                }
+            }
             reveal(both_lives);
             assert(ys.len() == ms.len() && same_life(ys[j], ms[j])) by {
                 reveal(same_lives);

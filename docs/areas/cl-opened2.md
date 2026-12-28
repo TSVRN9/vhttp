@@ -18,32 +18,27 @@ those before the dropped packet lie in front of it and those after it not, and t
 `shell` reads the first half: `whys::came_to` puts what the life had opened in front, and `packets_left::turned_oddly`'s ID-or-keys arm is left
 only for a packet in error (the premise `errors_answered`).
 
-## Done: the first datagram's packets, but for an act after the datagram's own
+## Done: the first datagram's packets
 
 The first datagram's log names the walk's places too (`qs_taken::born_offs`, kept in `born_logged` as `born_walked`), and
 `qs_first::first_refused` says of them that those of the packets processed before the refusal lie in front and those entered after do not.
-`first_out::first_reason` hands that over as `cut_places`. So for a packet not in error `first_met::full_oddly` holds only if an act from the
-`e`th on of the turn opened a packet in front of it (`first_met::opened_later`), where `e` is a count of the datagram's acts
-(`first_out::birth_acts`). A packet in error keeps the excuse as it was.
+`first_out::first_reason` hands that over as `cut_places`, and `first_heard` says that no act of the turn after the datagram's own opens a
+packet (`later::rest_quiet`). So `first_met::full_oddly` is of a packet in error alone, and the first datagram has no corner for a packet that
+opens (`first_met::lemma_no_first_corner`): `packets_opened` no longer asks of one.
+
+## Done: a packet that opens is in order where the life was already there
+
+`packets_left::turned_oddly` is of a packet in error alone. For any other, `in_order_at` is proved: what came before lies in front
+(`lemma_opened_first`), and what the acts after it open lies behind (`lemma_opened_rest`):
+- of the datagram's unit, the handshake's by the walk's places (`whys::came_to`, `qs_where::turn_places`), and a 1-RTT packet because it is at
+  the datagram's short header (`later::opens_here_alone`, `walk_gen::lemma_short_is_last`);
+- of later units of the turn there are none: a turn runs at most one unit that opens (`fair::one_opener_a_turn`), so whatever opens later does
+  so after a clock read (`later::opens_after_clock`, `later::rest_quiet`).
 
 ## Left
 
-`turned_oddly`'s full-record arm, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
-
-1. Full record, a packet not in error: `in_order_at`'s first half is now proved (`lemma_opened_first`). Its second half needs
-   (a) `came_to` to say of the acts after the turn that they lie behind (the places above; the second pass's are 1-RTT, the last packet), and
-   (b) that no act after the datagram's unit in its turn opens a packet. A turn runs at most one datagram or pump unit (`Server::turn`), but no
-   clause over the run says so: it has to be added for the stash, whose refeed opens an earlier datagram's packet.
-   Where to take (b) from: `fair::woven` (in the server's invariant) allows one `compose::is_work` unit a turn, each turn with its clock read
-   first (`clock_first`; boot's steps are outside it), and only `exact::moved_next`'s Datagram and Pump arms add an `Opened` act. It has to be
-   brought to the run that `story.rs` proves the clauses of, then to `packets_left::lemma_turned_there`.
-   For (a)'s second pass, `places_by` gives `only_app` for the entries past the marked ones; that each lies at or behind the dropped packet
-   needs that a 1-RTT entry is at the datagram's short header (`walk_gen::lemma_short_is_last`).
-2. The first datagram: `first_met::opened_later`, a packet not in error. It goes with (b) of 1. The corner's `e` is any `birth_acts`, so
-   refuting the corner as written is not enough: put into `first_heard`'s `exists` (proved in `first_out::lemma_one_first`, over the run, where
-   the birth unit is the step `k`) that no act of `in_turn` from `e` on is an `Opened`, then `lemma_first_said` has it for the same `e` and
-   the `opened_later` disjunct goes.
-3. `left_behind` (row e4-gen-tried): given to the session gentried on 2026-12-28.
+`packets_opened` asks only of `packet_corner` at `bad = false`, which is `left_behind` (row e4-gen-tried): given to the session gentried on
+2026-12-28. When that goes, the premise goes.
 
 ## Checked, at 2776fddd4 (with srv-int 24f43e318)
 
