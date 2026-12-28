@@ -230,10 +230,10 @@ pub proof fn lemma_api_costs()
     assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x4_0000) by (compute);
     assert forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat)
         + 1 + super::app::c_wmap() && d <= crate::api::cost::x_conn(d) by {
-        assert(0x4_0000 * d >= 2 * d) by (nonlinear_arith);
+        assert(0x4800 * d >= 2 * d) by (nonlinear_arith);
     }
     assert forall|d: nat| 3 * d + 1 <= #[trigger] crate::api::cost::x_conn(d) by {
-        assert(0x4_0000 * d >= 3 * d) by (nonlinear_arith);
+        assert(0x4800 * d >= 3 * d) by (nonlinear_arith);
     }
 }
 

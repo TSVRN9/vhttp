@@ -222,7 +222,7 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
 {
     lemma_conn_cost_values();
     lemma_v_room_mono(c, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(ps));
-    assert(0x4_0000 * plains_load(ps) <= 0x4_0000 * d) by (nonlinear_arith)
+    assert(0x4800 * plains_load(ps) <= 0x4800 * d) by (nonlinear_arith)
         requires
             plains_load(ps) <= d,
     ;

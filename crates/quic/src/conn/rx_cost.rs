@@ -204,7 +204,7 @@ pub proof fn lemma_dgram_fits(ps: Seq<SpecPlain>)
     crate::api::cost::lemma_conn_cost_values();
     crate::streams::lemma_map_costs();
     let load = plains_load(ps);
-    assert(c_unit() * load + 4 * load <= 0x4_0000 * load) by (nonlinear_arith)
+    assert(c_unit() * load + 4 * load <= 0x4800 * load) by (nonlinear_arith)
         requires
             c_unit() == 18_000,
     ;

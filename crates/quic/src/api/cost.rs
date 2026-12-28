@@ -25,7 +25,7 @@ pub open spec fn log2(n: nat) -> nat
 /// pipeline is proved per frame kind (`conn::c_dgram`), at most `c_unit() + 4` = 18,004 per unit of load; this is above
 /// it for `poll_transmit`, whose fixed work a datagram's bytes pay (`conn::lemma_tx_fits`).
 pub closed spec fn c_conn_byte() -> nat {
-    0x4_0000
+    0x4800
 }
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
@@ -146,7 +146,7 @@ pub proof fn lemma_rec_mem_value()
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_conn_cost_values()
     ensures
-        c_conn_byte() == 0x4_0000,
+        c_conn_byte() == 0x4800,
         c_conn_call() == 0x4_0000,
         x_bstep() == 0x15_0000,
         conn_mem_cap() == 0x42_0000,

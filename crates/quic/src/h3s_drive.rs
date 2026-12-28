@@ -373,11 +373,11 @@ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
     lemma_conn_cost_values();
     assert(B_PUMP == 8192);
     assert(x_fstep() == 0x5_0070);
-    assert(x_flush() == 0x4_0000 * 8208 + 16 * 0x5_0070);
-    assert(x_conn(m) == 0x4_0000 * m + 0x4_0000);
-    assert(0x4_0000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
+    assert(x_flush() == 0x4800 * 8192 + 16 * 0x9_0070);
+    assert(x_conn(m) == 0x4800 * m + 0x4_0000);
+    assert(0x4800 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
         requires m <= l;
-    assert(0x4_0000 * 8208 + 16 * 0x5_0070 == 0x8090_0700nat) by (compute_only);
+    assert(0x4800 * 8192 + 16 * 0x9_0070 == 0x990_0700nat) by (compute_only);
     assert(x_sweep() == 104 * 0x9_0070);
     assert(x_start() + x_sweep() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
 }

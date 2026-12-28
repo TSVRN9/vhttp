@@ -374,7 +374,7 @@ pub open spec fn x_fstep() -> nat {
 /// `flush`'s bound: at most `B_PUMP` bytes handed to `stream_write` over at most `F_CALLS` calls (each `x_conn(given)`),
 /// and per call `x_fstep`.
 pub open spec fn x_flush() -> nat {
-    0x4_0000 * (B_PUMP as nat + F_CALLS as nat) + F_CALLS as nat * x_fstep()
+    0x4800 * (B_PUMP as nat) + F_CALLS as nat * (0x4_0000 + x_fstep())
 }
 
 /// `flush`'s budget over one try, `t` tries left (stated apart for the rlimit): the try's cost is there, and what it
@@ -384,17 +384,17 @@ proof fn lemma_flush_cost(left: nat, given: nat, t: nat)
         given <= left,
         t >= 1,
     ensures
-        x_conn(given) + x_fstep() <= 0x4_0000 * (left + t) + t * x_fstep(),
-        0x4_0000 * ((left - given) as nat + (t - 1) as nat) + (t - 1) as nat * x_fstep() + x_conn(given) + x_fstep()
-            == 0x4_0000 * (left + t) + t * x_fstep(),
+        x_conn(given) + x_fstep() <= 0x4800 * left + t * (0x4_0000 + x_fstep()),
+        0x4800 * ((left - given) as nat) + (t - 1) as nat * (0x4_0000 + x_fstep()) + x_conn(given) + x_fstep()
+            == 0x4800 * left + t * (0x4_0000 + x_fstep()),
 {
     lemma_conn_cost_values();
-    assert(x_conn(given) == 0x4_0000 * (given + 1));
-    assert((t - 1) as nat * x_fstep() == t * x_fstep() - x_fstep()) by (nonlinear_arith)
+    assert(x_conn(given) == 0x4800 * given + 0x4_0000);
+    assert((t - 1) as nat * (0x4_0000 + x_fstep()) == t * (0x4_0000 + x_fstep()) - (0x4_0000 + x_fstep())) by (nonlinear_arith)
         requires
             t >= 1,
     ;
-    assert((t - 1) as nat * x_fstep() >= 0) by (nonlinear_arith);
+    assert((t - 1) as nat * (0x4_0000 + x_fstep()) >= 0) by (nonlinear_arith);
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -640,8 +640,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 left <= B_PUMP,
                 tries <= F_CALLS,
                 x_fstep() == 0x5_0070,
-                b.n() >= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep(),
-                n0 + 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep()
+                b.n() >= 0x4800 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep()),
+                n0 + 0x4800 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep())
                     <= b.n() + x_flush(),
                 att.len() == tries,
                 forall|j: int| 0 <= j < tries && j < v_init.len() ==> #[trigger] att[j] == v_init[j].id,

@@ -843,7 +843,7 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x4800 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!
