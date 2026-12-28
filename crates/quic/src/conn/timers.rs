@@ -1653,52 +1653,23 @@ impl Connection {
             chals_same(old(self).paths, final(self).paths),
             Connection::ids_kept(*old(self), *final(self)),
     {
-        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
-        hide(Connection::peer_used_kept);
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        proof {
-            self.paths.lemma_wf();
-        }
-        let ghost mut home = false;
-        let mut v = v;
-        if self.paths.dcid(v).is_none() {
-            proof {
-                self.lemma_weak_of_wf();
-            }
-            let ghost s0 = *self;
-            if self.fresh_dcid(v, Tracked(bud)) {
-                proof {
-                    self.lemma_fresh_wf(s0, v);
-                }
-            } else if let Some(u) = self.paths.last_homed() {
-                proof { home = true; }
-                v = u;
-            } else {
-                let ghost was = self.closed_spec();
-                proof {
-                    if !was {
-                        self.lemma_home_ids();
-                        crate::api_spec::home_ids::lemma_none_left(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids(), self.hs_path);
-                    }
-                }
+        let u = match self.home_of(v, Tracked(bud)) {
+            Some(u) => u,
+            None => {
                 self.close_bury();
                 proof { reveal(Connection::moved_phase); }
                 return;
-            }
-        }
+            },
+        };
         let ghost s1 = *self;
-        self.paths.set_active(v);
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        self.paths.set_active(u);
         proof {
-            self.paths.lemma_fallback();
-            assert(crate::api_spec::p10a::fallback_home(self.paths, self.peer_cids.entries()) == Some(v)) by {
-                Connection::lemma_targets(s1.paths, self.paths, s1.paths.hist_spec());
-                if !home {
-                    reveal_with_fuel(crate::api_spec::p10a::homed_target, 1);
-                    self.paths.lemma_wf();
-                }
-            }
-            self.lemma_active_set(s1, v);
+            Connection::lemma_targets(s1.paths, self.paths, s1.paths.hist_spec());
+            self.lemma_active_set(s1, u);
+            assert forall|q: PathId| #[trigger] self.paths.has(q) implies s1.paths.has(q) && self.paths.path(q) == s1.paths.path(q) by {}
+            assert(self.paths.has(u) && self.paths.path(u) == s1.paths.path(u));
             assert forall|q: PathId| #[trigger] self.paths.chals(q) == s1.paths.chals(q) by {
                 assert(self.paths.ever(q) == s1.paths.ever(q));
                 assert(self.paths.path(q) == s1.paths.path(q));
@@ -1708,6 +1679,70 @@ impl Connection {
         }
     }
 
+    /// Where the connection reverts to, `v` being the last validated path: `v`, given an unused ID if it has none, or the last validated
+    /// that has one; or none.
+    #[verifier::spinoff_prover]
+    fn home_of(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
+        requires
+            old(bud).n() >= crate::cid::c_pc_walk(),
+            old(self).wf(),
+            old(self).paths.last_validated_spec() == Some(v),
+        ensures
+            final(self).peer_cids.retire_unacked_spec() == old(self).peer_cids.retire_unacked_spec(),
+            final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            Connection::moved_dcid(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).clocks_kept(*old(self)),
+            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            crate::api_spec::path_heard::tr_same(old(self).paths, final(self).paths),
+            Connection::rs_kept(*old(self), *final(self)),
+            chals_same(old(self).paths, final(self).paths),
+            Connection::ids_kept(*old(self), *final(self)),
+            r matches Some(u) ==> final(self).paths.has(u) && final(self).paths.path(u).dcid is Some && usable(final(self).paths.path(u))
+                && crate::api_spec::p10a::fallback_home(final(self).paths, final(self).peer_cids.entries()) == Some(u),
+            r is None ==> *final(self) == *old(self) && (forall|q: PathId| #[trigger] old(self).paths.has(q) && usable(old(self).paths.path(q))
+                ==> old(self).paths.path(q).dcid is None && crate::api_spec::p10a::all_used(old(self).peer_cids.entries())) && (!old(self).closed_spec()
+                ==> crate::api_spec::p10a::no_fallback(old(self).paths, old(self).peer_cids, old(self).hs_path)),
+    {
+        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
+        hide(Connection::peer_used_kept);
+        proof { reveal(Connection::moved_dcid); }
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+            self.paths.lemma_fallback();
+            reveal_with_fuel(crate::api_spec::p10a::homed_target, 1);
+        }
+        if self.paths.dcid(v).is_some() {
+            return Some(v);
+        }
+        proof {
+            self.lemma_weak_of_wf();
+        }
+        let ghost s0 = *self;
+        if self.fresh_dcid(v, Tracked(bud)) {
+            proof {
+                self.lemma_fresh_wf(s0, v);
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+                self.paths.lemma_wf();
+                self.paths.lemma_fallback();
+            }
+            return Some(v);
+        }
+        proof { assert(*self == s0); }
+        let r = self.paths.last_homed();
+        proof {
+            if r is None && !self.closed_spec() {
+                self.lemma_home_ids();
+                crate::api_spec::home_ids::lemma_none_left(self.paths, self.peer_cids.entries(), self.peer_cids.received_cids(), self.hs_path);
+            }
+        }
+        r
+    }
+
     /// Where the connection may revert to does not depend on the active path.
     proof fn lemma_targets(a: Paths, b: Paths, h: Seq<PathId>)
         requires
@@ -1715,6 +1750,7 @@ impl Connection {
             forall|q: PathId| #[trigger] b.path(q) == a.path(q),
         ensures
             crate::api_spec::p10a::homed_target(h, b) == crate::api_spec::p10a::homed_target(h, a),
+            crate::api_spec::p10a::fallback_target(h, b) == crate::api_spec::p10a::fallback_target(h, a),
         decreases h.len(),
     {
         if h.len() > 0 {
