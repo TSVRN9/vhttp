@@ -816,6 +816,34 @@ index 27e15dcbe..ca8204f65 100644
  }
  
  /// A connection just closed sends nothing but its close.
+diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
+index b56bfc5ad..0bf595c93 100644
+--- a/crates/quictls/src/qsg/apply.rs
++++ b/crates/quictls/src/qsg/apply.rs
+@@ -101,6 +101,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
+@@ -131,6 +132,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
+@@ -160,6 +162,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
+         conn_rx_run(o, c, Seq::empty()),
+         c.paths.paths == o.paths.paths,
+         c.out_log == o.out_log,
++        c.v_phase_spec() is Open ==> c.hs.hs_path == o.hs.hs_path,
+         v_done_step(c, o),
+         c.v_phase_spec() is Open ==> c.now == o.now,
+         quic::conn::conn_owed_kept(o, c),
 diff --git a/crates/shell/src/act_ok.rs b/crates/shell/src/act_ok.rs
 index a72f6aff9..e23a5bdfe 100644
 --- a/crates/shell/src/act_ok.rs

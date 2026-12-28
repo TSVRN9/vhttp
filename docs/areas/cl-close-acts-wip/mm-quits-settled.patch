@@ -1,3 +1,85 @@
+diff --git a/crates/shell/src/act_ok.rs b/crates/shell/src/act_ok.rs
+index a72f6aff9..1c08e30b0 100644
+--- a/crates/shell/src/act_ok.rs
++++ b/crates/shell/src/act_ok.rs
+@@ -178,8 +178,8 @@ pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool
+ /// Of the order of the acts: what is not proved (carryover mm-rec-paths, mm-quits-settled).
+ #[verifier::opaque]
+ pub open spec fn order_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+-    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close
+-    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n)) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
++    // mm-rec-paths; mm-quits-settled: a connection that does nothing more but close, for a reason that `shuts` does not take
++    is_turning(l.acts[n]) && (!stays(h, l) || quits(l.acts, n) && crate::quits_told::still_open(h, cfg, l, n)) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n])
+ }
+ 
+ /// The acts before which all that the last packet decided is done.
+@@ -244,6 +244,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
+     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
+     &&& crate::late_reply::replies_timely(h, l)
+     &&& crate::gone_idle::gone_timed(h, cfg, l)
++    &&& crate::quits_told::quits_told(h, cfg, l)
+ }
+ 
+ // =====================================================================================================================
+@@ -1256,16 +1257,19 @@ proof fn lemma_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+ proof fn lemma_order_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+     requires
+         rulings_kept(h, cfg, l),
++        crate::quits_told::quits_told(h, cfg, l),
+         order_left(h, cfg, l, n),
+         0 < n < l.acts.len(),
+     ensures
+         is_turning(l.acts[n]) ==> may_go_on(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
+ {
+     reveal(order_left);
++    reveal(may_go_on);
+     if stays(h, l) && !quits(l.acts, n) {
+         lemma_ruled(h, cfg, l, n);
+         reveal(ruled);
+-        reveal(may_go_on);
++    } else if stays(h, l) && is_turning(l.acts[n]) {
++        crate::quits_told::lemma_quits_at(h, cfg, l, n);
+     }
+ }
+ 
+@@ -1559,6 +1563,9 @@ proof fn lemma_later_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+     assert(rulings_kept(h, cfg, l)) by {
+         reveal(life_had);
+     }
++    assert(crate::quits_told::quits_told(h, cfg, l)) by {
++        reveal(life_had);
++    }
+     lemma_order_arm(h, cfg, l, n);
+     // a server that only closes opens nothing
+     assert(!shuts(h, cfg, l, l.acts.take(n), l.acts[n])) by { reveal(shuts) }
+@@ -1602,6 +1609,9 @@ proof fn lemma_later_ruled(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+     assert(rulings_kept(h, cfg, l)) by {
+         reveal(life_had);
+     }
++    assert(crate::quits_told::quits_told(h, cfg, l)) by {
++        reveal(life_had);
++    }
+     lemma_order_arm(h, cfg, l, n);
+     assert(!(l.acts[n - 1] is Gone)) by {
+         reveal(life_had);
+@@ -1629,6 +1639,9 @@ proof fn lemma_later_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
+     assert(rulings_kept(h, cfg, l)) by {
+         reveal(life_had);
+     }
++    assert(crate::quits_told::quits_told(h, cfg, l)) by {
++        reveal(life_had);
++    }
+     lemma_order_arm(h, cfg, l, n);
+     assert(!(l.acts[n - 1] is Gone) && (l.acts[n] matches Act::Gone { at } ==> gone_in(h, l.acts.take(n), at))) by {
+         reveal(life_had);
+@@ -1877,6 +1890,7 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
+     crate::late_reply::lemma_timely_whole(h, l, m);
+     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
+     crate::gone_idle::lemma_gone_timed(h, cfg, y, j);
++    crate::quits_told::lemma_quits_told(h, cfg, y, j);
+     reveal(life_had);
+ }
+ 
 diff --git a/crates/shell/src/gone_idle.rs b/crates/shell/src/gone_idle.rs
 index 5711cc8d7..99bc0c8b9 100644
 --- a/crates/shell/src/gone_idle.rs
@@ -92,10 +174,10 @@ index 2d0a7889f..a9fa188cc 100644
          0 <= k <= units.len(),
 diff --git a/crates/shell/src/quits_told.rs b/crates/shell/src/quits_told.rs
 new file mode 100644
-index 000000000..0017001e2
+index 000000000..6ff814cc1
 --- /dev/null
 +++ b/crates/shell/src/quits_told.rs
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,1719 @@
 +//! `master::act_ok` of the acts from which on a connection to one address only closes (`master::quits`): each clock read, packet opened and
 +//! datagram sent finds everything done that the last packet decided (`settled`), or the connection `ending`, or `shuts`; what is left is named
 +//! (`still_open`). A connection that no packet ended had its recovery done, for the unit that ended it took nothing in; one that a packet ended has
@@ -696,7 +778,6 @@ index 000000000..0017001e2
 +            ||| exists|m: int| #[trigger] timed_open(run, units, m, k, c)
 +        }),
 +{
-+    hide(server_ok_run);
 +    let w = led_of(run, units, k).0;
 +    let (v, a, x) = (run[k].slots[c].q.h3s.conn, w.ls[w.who[c]].acts, since(run, units, k, c));
 +    lemma_state(h, cfg, run, units, ts, k, c);
@@ -1796,6 +1877,22 @@ index 000000000..0017001e2
 +            lemma_told_at(h, cfg, m, e);
 +        }
 +    }
++    reveal(quits_told);
++}
++
++/// Of one act.
++pub proof fn lemma_quits_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
++    requires
++        quits_told(h, cfg, l),
++        exists|x: Addr| #[trigger] one_address(h, l, x),
++        0 <= n < l.acts.len(),
++        turns(l.acts[n]),
++        quits(l.acts, n),
++    ensures
++        settled(h, cfg, l, l.acts.take(n)) || ending(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]) || still_open(h, cfg, l, n),
++{
++    hide(settled);
++    hide(ending);
 +    reveal(quits_told);
 +}
 +

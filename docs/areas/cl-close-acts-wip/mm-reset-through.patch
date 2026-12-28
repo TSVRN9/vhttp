@@ -668,7 +668,7 @@ index c7cba8cba..73975c1e1 100644
  pub mod sent;
  pub mod sent_store;
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index 70542bc80..6fe48eb56 100644
+index 70542bc80..17e76d7a0 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
 @@ -9,6 +9,7 @@ use byteq::budget::{tick, Budget};
@@ -1002,7 +1002,15 @@ index 70542bc80..6fe48eb56 100644
              self.nslots = self.nslots + 1;
          }
          self.credit.consume(end - off);
-@@ -2927,7 +3055,7 @@ impl SendStream {
+@@ -2912,6 +3040,7 @@ impl SendStream {
+             code <= VARINT_MAX,
+         ensures
+             tx_claims_kept(*old(self), *final(self)),
++            final(self).fin_written_spec() == old(self).fin_written_spec(),
+             old(self).flushed() ==> final(self).flushed(),
+             final(self).cap_spec() == old(self).cap_spec(),
+             final(self).wf(),
+@@ -2927,7 +3056,7 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1011,7 +1019,7 @@ index 70542bc80..6fe48eb56 100644
              // The move: the sets to the slot, the window charged no more than the reservation it leaves.
              fresh ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
-@@ -2941,6 +3069,104 @@ impl SendStream {
+@@ -2941,6 +3070,104 @@ impl SendStream {
          fresh
      }
  
@@ -1116,7 +1124,7 @@ index 70542bc80..6fe48eb56 100644
      /// `reset`, with its cost: the old queue's buffers freed; the sets move whole.
      fn reset_w(&mut self, code: u64) -> (r: (bool, Ghost<nat>))
          requires
-@@ -2962,7 +3188,10 @@ impl SendStream {
+@@ -2962,7 +3189,10 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1128,7 +1136,7 @@ index 70542bc80..6fe48eb56 100644
              r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
                  && final(self).held_spec() == 0,
-@@ -2985,6 +3214,7 @@ impl SendStream {
+@@ -2985,6 +3215,7 @@ impl SendStream {
                  self.lemma_empty_window();
              }
          }
@@ -1136,7 +1144,7 @@ index 70542bc80..6fe48eb56 100644
          let n = self.acked.len() + self.lost.len() + self.flight.len();
          let w = self.sent_end - self.acked_base;
          let mut acked = RangeSet::new();
-@@ -3011,10 +3241,10 @@ impl SendStream {
+@@ -3011,10 +3242,10 @@ impl SendStream {
          self.peak = 0;
          self.nslots = 0;
          self.fin_lost = false;
@@ -1149,7 +1157,7 @@ index 70542bc80..6fe48eb56 100644
              vstd::arithmetic::div_mod::lemma_div_is_ordered(
                  (old(self).sent_end - old(self).acked_base) as int,
                  w as int,
-@@ -3147,7 +3377,10 @@ impl SendStream {
+@@ -3147,7 +3378,10 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1161,7 +1169,7 @@ index 70542bc80..6fe48eb56 100644
              r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
                  && final(self).held_spec() == 0,
-@@ -3255,7 +3488,7 @@ impl SendStream {
+@@ -3255,7 +3489,7 @@ impl SendStream {
              } else {
                  off
              };
@@ -1170,7 +1178,7 @@ index 70542bc80..6fe48eb56 100644
          } else {
              false
          };
-@@ -3356,7 +3589,7 @@ impl SendStream {
+@@ -3356,7 +3590,7 @@ impl SendStream {
              final(self).reset_spec() == old(self).reset_spec(),
              final(self).pending_reset_spec() is None
                  || final(self).pending_reset_spec() == old(self).pending_reset_spec(),
@@ -1179,7 +1187,7 @@ index 70542bc80..6fe48eb56 100644
              final(self).fin_written_spec() == old(self).fin_written_spec(),
      {
          if let SendState::ResetSent = self.state {
-@@ -3383,7 +3616,7 @@ impl SendStream {
+@@ -3383,7 +3617,7 @@ impl SendStream {
          let ghost mut work: nat = 1;
          let ghost sp = self.open_slots();
          let ghost s0 = self.slots@;
@@ -1188,7 +1196,7 @@ index 70542bc80..6fe48eb56 100644
          let mut c: usize = 0;
          while c < n && self.slots[c].1 <= b
              invariant
-@@ -3430,7 +3663,7 @@ impl SendStream {
+@@ -3430,7 +3664,7 @@ impl SendStream {
                  work = work + 1;
              }
          }
@@ -1197,7 +1205,7 @@ index 70542bc80..6fe48eb56 100644
          proof {
              assert(self.open_slots() =~= sp.skip(c as int));
          }
-@@ -3549,15 +3782,21 @@ impl SendStream {
+@@ -3549,15 +3783,21 @@ impl SendStream {
          requires
              old(self).wf(),
              // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -1223,7 +1231,7 @@ index 70542bc80..6fe48eb56 100644
              old(self).flushed() ==> final(self).flushed(),
              final(self).cap_spec() == old(self).cap_spec(),
              final(self).td_nodes() == old(self).td_nodes(),
-@@ -3572,21 +3811,18 @@ impl SendStream {
+@@ -3572,21 +3812,18 @@ impl SendStream {
              final(self).sent_end_spec() == old(self).sent_end_spec(),
              final(self).max_spec() == old(self).max_spec(),
              final(self).reset_spec() == old(self).reset_spec(),
@@ -1250,7 +1258,7 @@ index 70542bc80..6fe48eb56 100644
      {
          let Ghost(c) = self.on_data_acked_w(off, len, fin);
          proof {
-@@ -3599,11 +3835,18 @@ impl SendStream {
+@@ -3599,11 +3836,18 @@ impl SendStream {
      fn on_data_acked_w(&mut self, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
          requires
              old(self).wf(),
@@ -1272,7 +1280,7 @@ index 70542bc80..6fe48eb56 100644
              old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
              final(self).end_out() ==> old(self).end_out(),
              cuts_kept(*old(self), *final(self)),
-@@ -3620,27 +3863,28 @@ impl SendStream {
+@@ -3620,27 +3864,28 @@ impl SendStream {
              final(self).sent_end_spec() == old(self).sent_end_spec(),
              final(self).max_spec() == old(self).max_spec(),
              final(self).reset_spec() == old(self).reset_spec(),
@@ -1309,7 +1317,7 @@ index 70542bc80..6fe48eb56 100644
              _ => {
                  proof {
                      s0.lemma_flight_idle();
-@@ -3784,7 +4028,7 @@ impl SendStream {
+@@ -3784,7 +4029,7 @@ impl SendStream {
          requires
              old(self).wf(),
              // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -1318,7 +1326,7 @@ index 70542bc80..6fe48eb56 100644
          ensures
              fin ==> !final(self).end_out(),
              tx_claims_kept(*old(self), *final(self)),
-@@ -3804,15 +4048,16 @@ impl SendStream {
+@@ -3804,15 +4049,16 @@ impl SendStream {
              final(self).reset_spec() == old(self).reset_spec(),
              final(self).pending_reset_spec() == old(self).pending_reset_spec(),
              final(self).acked_base_spec() == old(self).acked_base_spec(),
@@ -1341,7 +1349,7 @@ index 70542bc80..6fe48eb56 100644
      {
          let Ghost(c) = self.on_data_lost_w(off, len, fin);
          proof {
-@@ -3824,7 +4069,7 @@ impl SendStream {
+@@ -3824,7 +4070,7 @@ impl SendStream {
      fn on_data_lost_w(&mut self, off: u64, len: u64, fin: bool) -> (r: Ghost<nat>)
          requires
              old(self).wf(),
@@ -1350,7 +1358,7 @@ index 70542bc80..6fe48eb56 100644
          ensures
              tx_data_kept(*old(self), *final(self)),
              old(self).flushed() ==> final(self).flushed(),
-@@ -3844,21 +4089,32 @@ impl SendStream {
+@@ -3844,21 +4090,32 @@ impl SendStream {
              final(self).reset_spec() == old(self).reset_spec(),
              final(self).pending_reset_spec() == old(self).pending_reset_spec(),
              final(self).acked_base_spec() == old(self).acked_base_spec(),
@@ -1390,7 +1398,7 @@ index 70542bc80..6fe48eb56 100644
          }
          if len > 0 {
              let ghost s0 = *self;
-@@ -4023,6 +4279,7 @@ impl SendStream {
+@@ -4023,6 +4280,7 @@ impl SendStream {
              no_data(final(self).state()) ==> no_data(old(self).state()),
              is_reset(final(self).state()) == is_reset(old(self).state()),
              old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
@@ -1398,7 +1406,7 @@ index 70542bc80..6fe48eb56 100644
              tx_reset_kept(*old(self), *final(self)),
              old(self).flushed() ==> final(self).flushed(),
              final(self).cap_spec() == old(self).cap_spec(),
-@@ -4072,6 +4329,7 @@ impl SendStream {
+@@ -4072,6 +4330,7 @@ impl SendStream {
              no_data(final(self).state()) ==> no_data(old(self).state()),
              is_reset(final(self).state()) == is_reset(old(self).state()),
              old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
@@ -1406,7 +1414,7 @@ index 70542bc80..6fe48eb56 100644
              final(self).cap_spec() == old(self).cap_spec(),
              final(self).td == old(self).td,
              final(self).td_w == old(self).td_w,
-@@ -4137,6 +4395,7 @@ impl SendStream {
+@@ -4137,6 +4396,7 @@ impl SendStream {
              no_data(final(self).state()) ==> no_data(old(self).state()),
              is_reset(final(self).state()) == is_reset(old(self).state()),
              old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
@@ -1414,7 +1422,7 @@ index 70542bc80..6fe48eb56 100644
              final(self).cap_spec() == old(self).cap_spec(),
              final(self).td == old(self).td,
              final(self).td_w == old(self).td_w,
-@@ -4283,6 +4542,7 @@ impl SendStream {
+@@ -4283,6 +4543,7 @@ impl SendStream {
              no_data(final(self).state()) ==> no_data(old(self).state()),
              is_reset(final(self).state()) == is_reset(old(self).state()),
              old(self).state() is DataSent || (r matches Some(c) && c@.fin) ==> final(self).state() is DataSent,
@@ -1422,7 +1430,7 @@ index 70542bc80..6fe48eb56 100644
              final(self).cap_spec() == old(self).cap_spec(),
              final(self).td == old(self).td,
              final(self).td_w == old(self).td_w,
-@@ -4416,7 +4676,7 @@ impl SendStream {
+@@ -4416,7 +4677,7 @@ impl SendStream {
          self.flight.insert_piece_b(off, end, Tracked(bud));
          let ghost sp0 = s0.open_slots();
          if short && end - off < FLOOR {
@@ -1431,7 +1439,7 @@ index 70542bc80..6fe48eb56 100644
              self.nslots = self.nslots + 1;
          }
          self.credit.consume(end - off);
-@@ -4522,7 +4782,7 @@ impl SendStream {
+@@ -4522,7 +4783,7 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1440,7 +1448,7 @@ index 70542bc80..6fe48eb56 100644
              // The move: the sets to the slot, the window charged no more than the reservation it leaves.
              fresh ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
-@@ -4555,7 +4815,10 @@ impl SendStream {
+@@ -4555,7 +4816,10 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1452,7 +1460,7 @@ index 70542bc80..6fe48eb56 100644
              r ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
                  && final(self).held_spec() == 0,
-@@ -4578,6 +4841,7 @@ impl SendStream {
+@@ -4578,6 +4842,7 @@ impl SendStream {
                  self.lemma_empty_window();
              }
          }
@@ -1460,7 +1468,7 @@ index 70542bc80..6fe48eb56 100644
          let n = self.acked.len() + self.lost.len() + self.flight.len();
          let w = self.sent_end - self.acked_base;
          let mut acked = RangeSet::new();
-@@ -4605,10 +4869,10 @@ impl SendStream {
+@@ -4605,10 +4870,10 @@ impl SendStream {
          self.peak = 0;
          self.nslots = 0;
          self.fin_lost = false;
@@ -1473,7 +1481,7 @@ index 70542bc80..6fe48eb56 100644
              vstd::arithmetic::div_mod::lemma_div_is_ordered(
                  (old(self).sent_end - old(self).acked_base) as int,
                  w as int,
-@@ -4654,11 +4918,15 @@ impl SendStream {
+@@ -4654,11 +4919,15 @@ impl SendStream {
                  self.lemma_empty_window();
              }
          }
@@ -1489,7 +1497,7 @@ index 70542bc80..6fe48eb56 100644
              reveal(td_ok);
          }
      }
-@@ -4723,7 +4991,10 @@ impl SendStream {
+@@ -4723,7 +4992,10 @@ impl SendStream {
                  (code, old(self).sent_end_spec()),
              ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                  && final(self).buffered_spec() == 0,
@@ -1501,7 +1509,7 @@ index 70542bc80..6fe48eb56 100644
              r ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
                  && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
                  && final(self).held_spec() == 0,
-@@ -4755,7 +5026,7 @@ impl SendStream {
+@@ -4755,7 +5027,7 @@ impl SendStream {
          tick(Tracked(bud), 1);
          let ghost sp = self.open_slots();
          let ghost s0 = self.slots@;
@@ -1510,7 +1518,7 @@ index 70542bc80..6fe48eb56 100644
          let mut c: usize = 0;
          while c < n && self.slots[c].1 <= b
              invariant
-@@ -4802,7 +5073,7 @@ impl SendStream {
+@@ -4802,7 +5074,7 @@ impl SendStream {
              self.slots[i] = v;
              i = i + 1;
          }
@@ -1519,7 +1527,7 @@ index 70542bc80..6fe48eb56 100644
          proof {
              assert(self.open_slots() =~= sp.skip(c as int));
          }
-@@ -4915,16 +5186,22 @@ impl SendStream {
+@@ -4915,16 +5187,22 @@ impl SendStream {
          requires
              old(self).wf(),
              // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -1546,7 +1554,7 @@ index 70542bc80..6fe48eb56 100644
              old(self).flushed() ==> final(self).flushed(),
              final(self).cap_spec() == old(self).cap_spec(),
              final(self).td_nodes() == old(self).td_nodes(),
-@@ -4939,21 +5216,18 @@ impl SendStream {
+@@ -4939,21 +5217,18 @@ impl SendStream {
              final(self).sent_end_spec() == old(self).sent_end_spec(),
              final(self).max_spec() == old(self).max_spec(),
              final(self).reset_spec() == old(self).reset_spec(),
@@ -1573,7 +1581,7 @@ index 70542bc80..6fe48eb56 100644
              old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
              final(bud).asked() <= old(bud).asked() + 3 * node_bytes::<u64>(),
      {
-@@ -4963,12 +5237,19 @@ impl SendStream {
+@@ -4963,12 +5238,19 @@ impl SendStream {
      fn on_data_acked_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
          requires
              old(self).wf(),
@@ -1596,7 +1604,7 @@ index 70542bc80..6fe48eb56 100644
              old(self).state() is DataRecvd ==> final(self).fin_acked_spec(),
              final(self).end_out() ==> old(self).end_out(),
              cuts_kept(*old(self), *final(self)),
-@@ -4985,27 +5266,28 @@ impl SendStream {
+@@ -4985,27 +5267,28 @@ impl SendStream {
              final(self).sent_end_spec() == old(self).sent_end_spec(),
              final(self).max_spec() == old(self).max_spec(),
              final(self).reset_spec() == old(self).reset_spec(),
@@ -1633,7 +1641,7 @@ index 70542bc80..6fe48eb56 100644
              _ => {
                  proof {
                      s0.lemma_flight_idle();
-@@ -5138,7 +5420,7 @@ impl SendStream {
+@@ -5138,7 +5421,7 @@ impl SendStream {
          requires
              old(self).wf(),
              // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
@@ -1642,7 +1650,7 @@ index 70542bc80..6fe48eb56 100644
              old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
          ensures
              fin ==> !final(self).end_out(),
-@@ -5159,15 +5441,16 @@ impl SendStream {
+@@ -5159,15 +5442,16 @@ impl SendStream {
              final(self).reset_spec() == old(self).reset_spec(),
              final(self).pending_reset_spec() == old(self).pending_reset_spec(),
              final(self).acked_base_spec() == old(self).acked_base_spec(),
@@ -1665,7 +1673,7 @@ index 70542bc80..6fe48eb56 100644
              old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
              final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<u64>(),
      {
-@@ -5177,7 +5460,7 @@ impl SendStream {
+@@ -5177,7 +5461,7 @@ impl SendStream {
      fn on_data_lost_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
          requires
              old(self).wf(),
@@ -1674,7 +1682,7 @@ index 70542bc80..6fe48eb56 100644
              old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
          ensures
              tx_data_kept(*old(self), *final(self)),
-@@ -5198,21 +5481,32 @@ impl SendStream {
+@@ -5198,21 +5482,32 @@ impl SendStream {
              final(self).reset_spec() == old(self).reset_spec(),
              final(self).pending_reset_spec() == old(self).pending_reset_spec(),
              final(self).acked_base_spec() == old(self).acked_base_spec(),
