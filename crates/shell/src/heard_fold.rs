@@ -95,7 +95,7 @@ pub proof fn lemma_norm_here(x: Seq<TlsCall>, i: int)
 }
 
 /// Where kept entry `n` is.
-proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
+pub(crate) proof fn lemma_norm_at(x: Seq<TlsCall>, n: nat) -> (m: int)
     requires
         n < count(x),
     ensures

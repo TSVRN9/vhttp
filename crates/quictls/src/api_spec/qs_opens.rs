@@ -9,6 +9,7 @@ use super::qs_held::*;
 use super::qs_keyed::*;
 use super::qs_kp::*;
 use super::qs_link::*;
+use super::qs_rest::{all_in, app_got};
 use super::qs_tls::*;
 use super::qs_view::*;
 use crate::glue::*;
@@ -449,13 +450,20 @@ proof fn lemma_shut_one(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, 
 
 // ---- no packet in error ----------------------------------------------------------------------------------------------------
 
-/// No key that the log installed, and that is in use, makes a connection error of the packet at `off` of `d` (RFC 9000 §12.4), and none of 1-RTT
-/// opens it: it may open as an Initial or a Handshake packet, a repeated one say, or not at all.
+/// The log took a 1-RTT packet numbered `pn` under the keys of generation `g`.
+#[verifier::opaque]
+pub open spec fn took_app(log: Seq<TlsCall>, pn: u64, g: nat) -> bool {
+    exists|i: int| 0 <= i < log.len() && app_got(#[trigger] log[i]) == Some((pn, g))
+}
+
+/// No key that the log installed, and that is in use, makes a connection error of the packet at `off` of `d` (RFC 9000 §12.4), and one of 1-RTT
+/// opens it only as a number that those keys' generation was taken under before: it may open as a repeated packet, or as an Initial or a Handshake
+/// one, or not at all.
 #[verifier::opaque]
 pub open spec fn errless_at(v: SpecQuicServer, d: Seq<u8>, off: nat) -> bool {
     forall|k: PacketKind, g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, k, g, key) && !gone(v.tls.cfg, v.tls.tp, v.log, k) && (k is OneRtt
         ==> done_at(v.tls.cfg, v.tls.tp, v.log)) ==> (unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((q, _)) && (k is OneRtt
-        ==> q is None))
+        ==> (q matches Some(p) ==> took_app(v.log, p.pn, g))))
 }
 
 /// The walk of an open connection finds no error in such a datagram, and keeps its last 16 bytes (RFC 9000 §10.3.1).
@@ -464,6 +472,7 @@ pub proof fn lemma_errless_dropped(v: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         opens_ready(v),
         qs_keys_discarded(v),
+        all_in(v.kp, v.log),
         !quic::api_spec::p4d_pipe::rx_over(v.kp, v.failed_lh),
         quic::codes::MIN_SHORT_PACKET <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
         forall|off: nat| packet_at(d, off) ==> #[trigger] errless_at(v, d, off),
@@ -494,6 +503,7 @@ proof fn lemma_errless_clean(v: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         opens_ready(v),
         qs_keys_discarded(v),
+        all_in(v.kp, v.log),
         forall|off: nat| packet_at(d, off) ==> #[trigger] errless_at(v, d, off),
     ensures
         quic::api_spec::p4d_pipe::rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0.error is None,
@@ -534,6 +544,7 @@ proof fn lemma_not_refused(v: SpecQuicServer, d: Seq<u8>, off: nat, code: u64, p
     requires
         opens_ready(v),
         qs_keys_discarded(v),
+        all_in(v.kp, v.log),
         errless_at(v, d, off),
     ensures
         !refused_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), code, p),
@@ -554,21 +565,133 @@ proof fn lemma_not_refused(v: SpecQuicServer, d: Seq<u8>, off: nat, code: u64, p
         let lg = largest3(c)[x];
         let used = keys_at(ks, v.kp, d, off, k, lg);
         if k is OneRtt {
-            assert(c.v_live(k) && v.kp is Some && done_at(v.tls.cfg, v.tls.tp, v.log)) by {
-                reveal(rx_ready);
-                lemma_ran_done(v);
-            }
-            lemma_largest(v, k);
-            let y = v.kp->0;
-            let sel = sel_at(y, d, off, lg);
-            let key = lemma_sel_logged(v, sel);
-            lemma_not_gone(v, k);
-            lemma_one_errless(v, d, off, k, gen_sel(y.gen, sel), key);
-            lemma_unprotected_rx(d, off, k, key, used, lg);
+            lemma_app_not_refused(v, d, off);
         } else {
             lemma_held_long(v, k);
             lemma_largest(v, k);
             lemma_one_errless(v, d, off, k, 0, v.keys[x]->Some_0);
+        }
+    }
+}
+
+/// The 1-RTT packet at `off` of such a datagram, under the keys the walk tries: no error of its own, and not refused.
+#[verifier::spinoff_prover]
+proof fn lemma_app_not_refused(v: SpecQuicServer, d: Seq<u8>, off: nat)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        all_in(v.kp, v.log),
+        errless_at(v, d, off),
+        rx_keys(v.keys, opens_1rtt(v.h3s.conn))[2] is Some,
+    ensures
+        v.kp is Some,
+        app_tried(v, d, off) matches Ok((q, _)),
+        app_tried(v, d, off)->Ok_0.0 matches Some(q) ==> !kp_refused(v.kp->0, sel_at(v.kp->0, d, off, largest3(v.h3s.conn)[2]), q.pn),
+{
+    hide(app_tried);
+    hide(sel_at);
+    hide(kp_refused);
+    hide(largest3);
+    lemma_app_errless(v, d, off);
+    let y = v.kp->0;
+    let sel = sel_at(y, d, off, largest3(v.h3s.conn)[2]);
+    if let Ok((Some(q), _)) = app_tried(v, d, off) {
+        lemma_repeat_taken(v, q.pn, sel);
+    }
+}
+
+/// What protection's removal gives of the 1-RTT packet at `off` of `d` under the keys the walk tries.
+spec fn app_tried(v: SpecQuicServer, d: Seq<u8>, off: nat) -> Result<(Option<SpecPlain>, nat), (u64, SpecPlain)> {
+    let (k, lg) = (PacketKind::OneRtt, largest3(v.h3s.conn)[2]);
+    unprotected_at(d, off, k, keys_at(rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, d, off, k, lg), lg)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_app_errless(v: SpecQuicServer, d: Seq<u8>, off: nat)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        errless_at(v, d, off),
+        rx_keys(v.keys, opens_1rtt(v.h3s.conn))[2] is Some,
+    ensures
+        v.kp matches Some(y) && kp_inv(y),
+        sel_at(v.kp->0, d, off, largest3(v.h3s.conn)[2]) is Prev ==> v.kp->Some_0.prev_rx is Some,
+        app_tried(v, d, off) matches Ok((q, _)),
+        app_tried(v, d, off)->Ok_0.0 matches Some(q) ==> took_app(v.log, q.pn, gen_sel(v.kp->0.gen, sel_at(v.kp->0, d, off, largest3(v.h3s.conn)[2]))),
+{
+    hide(key_is);
+    hide(unprotected_at);
+    hide(rx_keys);
+    hide(kp_inv);
+    hide(kp_bit);
+    hide(kp_pn);
+    hide(largest3);
+    hide(sel_keys);
+    let c = v.h3s.conn;
+    let ks = rx_keys(v.keys, opens_1rtt(c));
+    let k = PacketKind::OneRtt;
+    assert(rx_ready(v)) by {
+        reveal(opens_ready);
+    }
+    assert(v.keys.len() == 3) by {
+        reveal(rx_ready);
+    }
+    assert(ks[2] == v.keys[2]) by {
+        reveal(rx_keys);
+    }
+    assert(v.kp matches Some(y) ==> kp_inv(y)) by {
+        reveal(rx_ready);
+    }
+    let lg = largest3(c)[2];
+    let used = keys_at(ks, v.kp, d, off, k, lg);
+    assert(c.v_live(k) && v.kp is Some && done_at(v.tls.cfg, v.tls.tp, v.log)) by {
+        reveal(rx_keys);
+        reveal(rx_ready);
+        lemma_ran_done(v);
+    }
+    lemma_largest(v, k);
+    let y = v.kp->0;
+    let sel = sel_at(y, d, off, lg);
+    let key = lemma_sel_logged(v, sel);
+    lemma_not_gone(v, k);
+    lemma_one_errless(v, d, off, k, gen_sel(y.gen, sel), key);
+    lemma_unprotected_rx(d, off, k, key, used, lg);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# An endpoint that successfully removes protection with old
+//# keys when newer keys were used for packets with lower packet numbers
+//# MUST treat this as a connection error of type KEY_UPDATE_ERROR.
+/// A number that the log took under the keys that open it again is no KEY_UPDATE_ERROR: those keys are not the next ones, and the record was in
+/// order with it in (`kp_history`).
+#[verifier::spinoff_prover]
+proof fn lemma_repeat_taken(v: SpecQuicServer, pn: u64, sel: KeySel)
+    requires
+        v.kp matches Some(y) && kp_inv(y) && (sel is Prev ==> y.prev_rx is Some),
+        all_in(v.kp, v.log),
+    ensures
+        took_app(v.log, pn, gen_sel(v.kp->0.gen, sel)) ==> !kp_refused(v.kp->0, sel, pn),
+{
+    let y = v.kp->0;
+    let g = gen_sel(y.gen, sel);
+    if took_app(v.log, pn, g) {
+        reveal(took_app);
+        assert(y.rx.contains((pn, g))) by {
+            reveal(all_in);
+        }
+        reveal(kp_history);
+        reveal(top_of);
+        let i = choose|i: int| 0 <= i < y.rx.len() && y.rx[i] == (pn, g);
+        assert(y.rx[i].1 <= y.gen);
+        if kp_late(y, sel, pn) {
+            let t = match sel {
+                KeySel::Cur => y.top_prev,
+                KeySel::Next => y.top,
+                KeySel::Prev => y.top_older,
+            };
+            assert(top_of(y.rx, t, g as int));
+            let j = choose|j: int| 0 <= j < y.rx.len() && (#[trigger] y.rx[j]).1 < g && y.rx[j].0 == t;
+            assert(y.rx[i].0 < y.rx[j].0);
         }
     }
 }
@@ -581,7 +704,7 @@ proof fn lemma_one_errless(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKin
         !gone(v.tls.cfg, v.tls.tp, v.log, k),
         k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log),
     ensures
-        unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None),
+        unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((q, _)) && (k is OneRtt ==> (q matches Some(p) ==> took_app(v.log, p.pn, g))),
 {
     hide(key_is);
     hide(unprotected_at);

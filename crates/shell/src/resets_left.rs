@@ -20,7 +20,8 @@ use crate::theorem::*;
 verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, but not life `j` alone, or a key
-/// of the life makes an error of one of its packets or opens one as a 1-RTT packet (`own_errless`), or another life was given
+/// of the life makes an error of one of its packets, or opens one as a 1-RTT packet of a number not opened under those keys before (`own_errless`),
+/// or another life was given
 /// the token too (the client's fault, §10.3.1), or by the time the datagram came (`had_by`) the token was of no ID in use that its client gave
 /// without contradiction (§19.15): retired since the turn's clock read, or contradicted. A connection that was over is no corner: `reset_seen`
 /// lets it off (`over_by`).
