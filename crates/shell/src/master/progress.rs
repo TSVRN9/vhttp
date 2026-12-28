@@ -1190,28 +1190,10 @@ pub open spec fn takes_from(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     at_home(h, a, x) && (addrs(h, a).contains(x) || addrs(h, a).len() < quic::path::MAX_PATHS)
 }
 
-/// Bytes of request stream `id` were sent and are not acknowledged, so that the server holds them still.
-pub open spec fn bytes_kept(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    id % 4 == 0 && !stream_stopped(h, a, id) && exists|o: nat| o < high(frames_out(h, a), id) && !#[trigger] byte_reached(h, a, id, o)
-}
-
-/// A GOAWAY we wrote is not sent, and the memory for what we send is all taken: by as many responses not acknowledged as there is room for. (It
-/// needs a buffer of its own; an acknowledgement of one of them gives it that.)
-#[verifier::opaque]
-pub open spec fn goaway_held(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    &&& last_tick(a) matches Some(t) && stopped(h, t)
-    &&& l.out.contains_key(3) && high(frames_out(h, a), 3) < l.out[3].len()
-    &&& exists|ids: Seq<u64>| #[trigger] ids.no_duplicates() && ids.len() >= send_buffers() && forall|i: int| 0 <= i < ids.len() ==> bytes_kept(h, a, #[trigger] ids[i])
-}
-
-/// How many streams may hold bytes to send at once.
-pub open spec fn send_buffers() -> nat {
-    quic::streams::MAX_SEND_BUFFER as nat / quic::send_stream::res_of(quic::send_stream::STREAM_SEND_CAP as nat)
-}
-
-/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's; or a GOAWAY does, for memory.
+/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's. (Nothing else that waits
+/// holds a response back, a GOAWAY of ours neither: docs/rca/2026-12-26-goaway-holds-replies.md.)
 pub open spec fn clogged(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
-    goaway_held(h, l, a) || exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
+    exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
 }
 
 /// Something a connection may owe: one thing to do. What comes back (a probe, credit, an answer to a challenge) is a new duty each

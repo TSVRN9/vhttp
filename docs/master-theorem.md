@@ -407,7 +407,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-160 a request that ended in a stream error behind its head was owed its response until our reset went out | `stream_error` in `Duty::Reply`; the reset is `Duty::Reset`'s (RFC 9114 §4.1.2) |
 | MM-161 a request turned away by a GOAWAY that waits to be sent was owed its response | `turns_away` in `Duty::Reply` and `owes_reset`: the GOAWAYs written (RFC 9114 §5.2) |
 | MM-162 the reset and the stop of such a request had no ground before the GOAWAY was sent, or in one datagram with it | `turns_away` in `frame_ok` (RFC 9114 §4.1.1), of a stream that HTTP/3 has read of (`read_ids`), which `rfc_h3_abort` there asks now too |
-| MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | `goaway_held` in `clogged` |
+| MM-163 a request was owed its response while a GOAWAY waited for memory that ten responses not acknowledged held | none since: the GOAWAY holds no response back (docs/rca/2026-12-26-goaway-holds-replies.md), so it excuses none (`lemma_waiting_goaway_rejects`) |
 | MM-175 a packet in error was owed a close though a good packet of its datagram had the same number, and the server opened that one | `errors_seen`: `was_opened` by the turn's end (RFC 9000 §12.3) |
 | (dq) a connection could go on from another address of the server's, where a client's datagram came to | `stays_home`, asked by `sent_allowed` (RFC 9000 §9, §18.2, §9.6) |
 | MM-192 an ID of the client's could go to a third address only if the client had used one of ours from there and from every earlier address, not from the last | `id_goes`: joined to one address the ID went to (RFC 9000 §9.5; quic's `cid_reuse_ok` has the same chain) |

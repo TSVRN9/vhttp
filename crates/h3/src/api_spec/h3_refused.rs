@@ -141,6 +141,7 @@ pub open spec fn out_refused(t: RfcH3Trace, id: u64, fin: bool, x: SpecOutput) -
 pub open spec fn h3_refused(old: SpecH3, id: u64, data: Seq<u8>, fin: bool, o: Seq<SpecOutput>) -> bool {
     &&& forall|i: int| 0 <= i < o.len() ==> out_refused(h3_trace(old, id, data), id, fin, #[trigger] o[i])
     &&& forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::ResetStream { code, .. } ==> reset_code_ok(old, id, code))
+    &&& forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::StopSending { code, .. } ==> stop_code_ok(old, id, code))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
@@ -153,13 +154,17 @@ pub open spec fn tight(lim: Option<u64>) -> bool {
     !fits_peer(lim, fields_size(resp_fields(empty_response(431))))
 }
 
-/// h3 resets a request stream it reads with H3_REQUEST_REJECTED only if its own answer does not fit the client's limit, or a GOAWAY
-/// excluded the stream; with H3_REQUEST_CANCELLED never: that one is for the application's response; nor with H3_NO_ERROR, which
-/// only a STOP_SENDING after a whole answer carries.
-pub open spec fn reset_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
+/// h3 stops reading a request stream with H3_REQUEST_REJECTED only if its own answer does not fit the client's limit, or a GOAWAY
+/// excluded the stream; with H3_REQUEST_CANCELLED never: that one is for the application's response.
+pub open spec fn stop_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
     &&& c != H3_REQUEST_CANCELLED
-    &&& c != H3_NO_ERROR
     &&& c == H3_REQUEST_REJECTED ==> tight(old.v_peer_max_field_section()) || v_rejected_id(old, id)
+}
+
+/// It resets one as it may stop reading it, but never with H3_NO_ERROR, which only a STOP_SENDING after a whole answer carries.
+pub open spec fn reset_code_ok(old: SpecH3, id: u64, c: u64) -> bool {
+    &&& stop_code_ok(old, id, c)
+    &&& c != H3_NO_ERROR
 }
 
 // =============================================================================
@@ -433,7 +438,7 @@ spec fn req_out_ok(id: u64, quiet: bool, err: Option<ReqError>, peer: Option<u64
             == Some(ReqError::HeadTooLarge)) && code == H3_REQUEST_REJECTED && tight(peer))),
         SpecOutput::StopSending { stream_id, code } => stream_id == id && (err
             == Some(ReqError::Stream(code)) || ((!quiet || err == Some(ReqError::HeadTooLarge)) && (code == H3_NO_ERROR
-            || code == H3_REQUEST_REJECTED))),
+            || (code == H3_REQUEST_REJECTED && tight(peer))))),
         _ => true,
     }
 }
@@ -548,10 +553,22 @@ pub proof fn lemma_refused_on_stream_data(old: SpecH3, new: SpecH3, id: u64, dat
         assert forall|i: int| 0 <= i < o.len() implies out_refused(t, id, fin, #[trigger] o[i]) && (o[i] matches SpecOutput::ResetStream {
             code: c,
             ..
-        } ==> reset_code_ok(old, id, c)) by {
+        } ==> reset_code_ok(old, id, c)) && (o[i] matches SpecOutput::StopSending { code: c, .. } ==> stop_code_ok(old, id, c)) by {
             assert(req_out_ok(id, no_internal(ne), err, cx.peer, o[i]));
         }
     }
+}
+
+/// With room for its own answer and no GOAWAY, h3 gives up no request as rejected, and none as cancelled ever.
+pub proof fn lemma_stop_code_rejects(old: SpecH3, id: u64)
+    requires
+        !tight(old.v_peer_max_field_section()),
+        old.v_goaways().len() == 0,
+    ensures
+        !stop_code_ok(old, id, H3_REQUEST_REJECTED),
+        !stop_code_ok(old, id, H3_REQUEST_CANCELLED),
+        stop_code_ok(old, id, H3_NO_ERROR),
+{
 }
 
 /// The rules are not vacuous. A control stream's type alone is no reason to close when it is the first, and is one when
