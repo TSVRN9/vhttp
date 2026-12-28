@@ -18,7 +18,7 @@ pub tracked struct Budget {
     #[allow(dead_code)]
     ghost n: nat,
     /// The bytes asked. A field of its own, so that a fn that spends no units can be lent the count alone
-    /// (`Tracked(bud.lend())`): a parser counts what it copies and takes no Budget.
+    /// (`Tracked(Budget::lend_meter(bud))`): a parser counts what it copies and takes no Budget.
     meter: Meter,
 }
 
@@ -34,7 +34,7 @@ impl Meter {
     }
 
     /// Counts `k` bytes (byteq's constructors: `room::copy_counted`).
-    pub(crate) proof fn add(tracked &mut self, k: nat)
+    pub(crate) proof fn meter_note(tracked &mut self, k: nat)
         ensures
             final(self).count() == old(self).count() + k,
     {
@@ -63,7 +63,7 @@ impl Room {
     }
 
     /// Gives up `k` of the bytes, for one buffer of `k`.
-    pub proof fn take(tracked &mut self, k: nat)
+    pub proof fn room_take(tracked &mut self, k: nat)
         requires
             k <= old(self).bytes(),
         ensures
@@ -85,7 +85,7 @@ impl Budget {
     }
 
     /// Lends the count of bytes alone.
-    pub proof fn lend(tracked &mut self) -> (tracked m: &mut Meter)
+    pub proof fn lend_meter(tracked &mut self) -> (tracked m: &mut Meter)
         ensures
             m.count() == old(self).asked(),
             final(self).asked() == final(m).count(),
@@ -100,7 +100,7 @@ impl Budget {
             final(self).n() == old(self).n(),
             final(self).asked() == old(self).asked() + k,
     {
-        self.meter.add(k);
+        Meter::meter_note(&mut self.meter, k);
     }
 
     /// Counts `k` bytes asked of the allocator, and gives the leave to ask for them once.
@@ -110,7 +110,7 @@ impl Budget {
             final(self).asked() == old(self).asked() + k,
             r.bytes() == k,
     {
-        self.meter.add(k);
+        Meter::meter_note(&mut self.meter, k);
         Room { bytes: k }
     }
 
@@ -124,7 +124,7 @@ impl Budget {
             final(self).asked() == old(self).asked() + c * s,
             forall|z: nat| z >= s ==> #[trigger] owed(*final(self), z) <= owed(a, z),
     {
-        self.meter.add(c * s);
+        Meter::meter_note(&mut self.meter, c * s);
         assert forall|z: nat| z >= s implies #[trigger] owed(*self, z) <= owed(a, z) by {
             assert(c * s <= c * z) by (nonlinear_arith)
                 requires

@@ -484,7 +484,10 @@ proof fn lemma_mont_final(t: int, ab: int, q: int, m: int, r: int, rr: int)
         lemma_mod_multiples_vanish(q, ab, m);
         lemma_mul_is_commutative(q, m);
     } else {
-        assert(r * rr == ab + (q - rr) * m) by { broadcast use group_mul_properties; }
+        lemma_mul_is_distributive_sub_other_way(rr, t, m);
+        lemma_mul_is_distributive_sub_other_way(m, q, rr);
+        lemma_mul_is_commutative(m, rr);
+        assert(r * rr == ab + (q - rr) * m);
         lemma_mod_multiples_vanish(q - rr, ab, m);
         lemma_mul_is_commutative(q - rr, m);
     }

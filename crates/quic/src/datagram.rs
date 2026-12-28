@@ -363,15 +363,20 @@ proof fn lemma_packets_len_update(s: Seq<SpecOutPacket>, i: int, q: SpecOutPacke
     }
 }
 
-proof fn lemma_packets_len_le(s: Seq<SpecOutPacket>, i: int)
+/// A packet, and the prefix through it, are no longer than all the packets.
+pub(crate) proof fn lemma_packets_len_le(s: Seq<SpecOutPacket>, i: int)
     requires
         0 <= i < s.len(),
     ensures
         out_packet_len(s[i]) <= packets_len(s),
+        packets_len(s.take(i + 1)) <= packets_len(s),
     decreases s.len(),
 {
     if i < s.len() - 1 {
         lemma_packets_len_le(s.drop_last(), i);
+        assert(s.drop_last().take(i + 1) =~= s.take(i + 1));
+    } else {
+        assert(s.take(i + 1) =~= s);
     }
 }
 

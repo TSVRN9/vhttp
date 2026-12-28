@@ -74,7 +74,7 @@ pub fn zeros_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
         final(rm).bytes() == old(rm).bytes() - n,
 {
     proof {
-        rm.take(n as nat);
+        Room::room_take(rm, n as nat);
     }
     let r = vec![0u8; n];
     assert(r@ =~= Seq::new(n as nat, |i: int| 0u8));
@@ -91,7 +91,7 @@ pub fn zeros64_in(n: usize, Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u64>)
         final(rm).bytes() == old(rm).bytes() - 8 * n,
 {
     proof {
-        rm.take((8 * n) as nat);
+        Room::room_take(rm, (8 * n) as nat);
     }
     let r = vec![0u64; n];
     assert(r@ =~= Seq::new(n as nat, |i: int| 0u64));
@@ -107,7 +107,7 @@ pub fn to_vec_in(s: &[u8], Tracked(rm): Tracked<&mut Room>) -> (r: Vec<u8>)
         final(rm).bytes() == old(rm).bytes() - s@.len(),
 {
     proof {
-        rm.take(s@.len());
+        Room::room_take(rm, s@.len());
     }
     vstd::slice::slice_to_vec(s)
 }
@@ -119,7 +119,7 @@ pub fn copy_counted(s: &[u8], Tracked(m): Tracked<&mut Meter>) -> (r: Vec<u8>)
         final(m).count() == old(m).count() + s@.len(),
 {
     proof {
-        m.add(s@.len());
+        Meter::meter_note(m, s@.len());
     }
     vstd::slice::slice_to_vec(s)
 }

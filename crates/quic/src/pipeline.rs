@@ -176,7 +176,7 @@ pub fn accept_datagram_b(
     proof {
         lemma_open_header(d@.len());
     }
-    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(bud.lend()));
+    let (dcid, Ghost(w)) = initial_dcid(d, Tracked(Budget::lend_meter(bud)));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(bud), 24);
@@ -368,7 +368,7 @@ pub fn refeed_one_rtt_b(
         lemma_open_header(d@.len());
         lemma_header_bounds(d@);
     }
-    let (h, Ghost(w)) = parse_header(d, LOCAL_CID_LEN, Tracked(bud.lend()));
+    let (h, Ghost(w)) = parse_header(d, LOCAL_CID_LEN, Tracked(Budget::lend_meter(bud)));
     // the header's parse, `c_header(d)`: `x_open_datagram(d)` holds it with the opening
     if d.len() > 0 {
         tick(Tracked(bud), d.len() as u64 + 24);

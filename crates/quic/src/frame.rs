@@ -1623,22 +1623,22 @@ fn parse_frame_fields(ty: u64, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> 
         == FRAME_STREAM_DATA_BLOCKED {
         parse_two_varints(ty, b)
     } else if ty == FRAME_CRYPTO {
-        let r = parse_crypto(b, Tracked(bud.lend()));
+        let r = parse_crypto(b, Tracked(Budget::lend_meter(bud)));
         r
     } else if FRAME_STREAM_MIN <= ty && ty <= FRAME_STREAM_MAX {
-        let r = parse_stream(ty, b, Tracked(bud.lend()));
+        let r = parse_stream(ty, b, Tracked(Budget::lend_meter(bud)));
         r
     } else if ty == FRAME_MAX_DATA || ty == FRAME_MAX_STREAMS_BIDI || ty == FRAME_MAX_STREAMS_UNI
         || ty == FRAME_DATA_BLOCKED || ty == FRAME_STREAMS_BLOCKED_BIDI || ty
         == FRAME_STREAMS_BLOCKED_UNI || ty == FRAME_RETIRE_CONNECTION_ID {
         parse_one_varint(ty, b)
     } else if ty == FRAME_NEW_CONNECTION_ID {
-        let r = parse_new_connection_id(b, Tracked(bud.lend()));
+        let r = parse_new_connection_id(b, Tracked(Budget::lend_meter(bud)));
         r
     } else if ty == FRAME_PATH_CHALLENGE || ty == FRAME_PATH_RESPONSE {
         parse_path(ty, b)
     } else if ty == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP {
-        let r = parse_close(ty, b, Tracked(bud.lend()));
+        let r = parse_close(ty, b, Tracked(Budget::lend_meter(bud)));
         r
     } else {
         (None, Ghost(0))

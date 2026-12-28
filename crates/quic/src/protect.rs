@@ -583,23 +583,6 @@ pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut 
     protect_kept(d, keys, out, Tracked(rm));
 }
 
-/// A prefix of the packets is no longer than them all.
-proof fn lemma_packets_len_take(ps: Seq<SpecOutPacket>, i: int)
-    requires
-        0 <= i <= ps.len(),
-    ensures
-        packets_len(ps.take(i)) <= packets_len(ps),
-    decreases ps.len(),
-{
-    hide(out_packet_len);
-    if i < ps.len() {
-        lemma_packets_len_take(ps.drop_last(), i);
-        assert(ps.drop_last().take(i) =~= ps.take(i));
-    } else {
-        assert(ps.take(i) =~= ps);
-    }
-}
-
 /// Pass 2 of `protect_datagram`: each keyed packet, protected with its space's `tx` keys, in
 /// order.
 #[verifier::spinoff_prover]
@@ -636,7 +619,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>,
         assert(ps.take(i + 1).drop_last() =~= ps.take(i as int));
         assert(ps.take(i + 1).last() == ps[i as int]);
         proof {
-            lemma_packets_len_take(ps, i as int + 1);
+            crate::datagram::lemma_packets_len_le(ps, i as int);
         }
         assert(packets_len(ps.take(i + 1)) == packets_len(ps.take(i as int)) + out_packet_len(ps[i as int]));
         match &keys[si] {
@@ -1911,7 +1894,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
     if b.len() > MAX_UDP_PAYLOAD {
         return (Ok((None, b.len())), Ghost(0), Ghost(0), b.len());
     }
-    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(bud.lend()));
+    let (h, Ghost(wh)) = parse_header(b, LOCAL_CID_LEN, Tracked(Budget::lend_meter(bud)));
     match h {
         Some(Header::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let kind = match ty {

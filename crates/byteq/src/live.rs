@@ -69,7 +69,7 @@ impl Live {
             within(*old(self), *final(self), keep, top),
             r.bytes() == top,
     {
-        self.passed(keep, top);
+        Live::passed(self, keep, top);
         Room::counted(top)
     }
 

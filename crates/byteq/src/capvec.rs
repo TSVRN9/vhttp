@@ -533,7 +533,7 @@ impl<T: Elem> CapVec<T> {
             final(rm).bytes() == old(rm).bytes() - c * slot_bytes::<T>(),
     {
         proof {
-            rm.take((c * slot_bytes::<T>()) as nat);
+            Room::room_take(rm, (c * slot_bytes::<T>()) as nat);
         }
         CapVec::new(c)
     }

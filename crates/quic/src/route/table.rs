@@ -887,7 +887,7 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
 {    match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
-            let (r, Ghost(w)) = version_negotiation(d, Tracked(bud.lend()));
+            let (r, Ghost(w)) = version_negotiation(d, Tracked(Budget::lend_meter(bud)));
             proof {
                 // the IDs' copies are counted; the packet
                 bud.ask(if w == 0 { 0 } else { (m_vn() - 512) as nat });

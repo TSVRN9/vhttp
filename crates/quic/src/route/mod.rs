@@ -1229,7 +1229,7 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
     proof {
         crate::protect::lemma_header_bounds(datagram@);
     }
-    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(bud.lend())).0;
+    let h = parse_header(datagram, LOCAL_CID_LEN, Tracked(Budget::lend_meter(bud))).0;
     let owner = match &h {
         Some(Header::Long { dcid, .. }) => table.lookup(dcid.as_slice()),
         Some(Header::Short { dcid, .. }) => table.lookup(dcid.as_slice()),
@@ -1253,7 +1253,7 @@ pub fn route(datagram: &[u8], table: &CidTable, Tracked(bud): Tracked<&mut Budge
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
-        let v = version_negotiation(datagram, Tracked(bud.lend())).0;
+        let v = version_negotiation(datagram, Tracked(Budget::lend_meter(bud))).0;
         proof {
             bud.ask(521);
         }

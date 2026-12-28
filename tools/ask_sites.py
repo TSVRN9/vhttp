@@ -10,7 +10,7 @@ In such a fn each step that may allocate must have its report:
     that takes the Budget and says nothing of the bytes needs no rule: its caller's clause does not prove.)
 A call of a constructor that takes a `Room` (byteq::room::copy_in, box_in, quic::mem::exact_copy_in) needs no rule: Verus asks for the
 Room, which only `Budget::room` makes, of at least the buffer's size. The rule is on the constructor: at most one step that may allocate.
-A parser that takes a lent `Meter` (Budget::lend) counts its own copies, so the lend is its report.
+A parser that takes a lent `Meter` (Budget::lend_meter) counts its own copies, so the lend is its report.
 A report is an `ask`, `ask_slots`, `room` or `lend` in the innermost block around the step (its `proof` block included), and answers for one step,
 or for k with `ask(bud, k * ..)`; `CapVec::new(0)` asks for none. The size it gives is for review: the message names the fn, not the number. An unsettled call counts for every fn it may mean.
 It says nothing of a push: a Vec that a push makes grow is NOT found (its name is CapVec::push's too, and this script has no types;
@@ -27,7 +27,7 @@ import rust_names  # noqa: E402
 CLAUSE = re.compile(r'\basked\s*\(\s*\)|\bowed\s*\(\s*\*')
 STD = re.compile(r'\bvec!\s*[\[(]|\b(?:with_capacity|slice_to_vec)\s*(?:::<[^>]*>)?\s*\(|\bBox\s*::\s*new\s*\(|'
                  r'\.\s*(?:to_vec|clone|extend_from_slice|reserve|reserve_exact|append|collect|resize|into_boxed_slice)\s*(?:::<[^>]*>)?\s*\(')
-ASK = re.compile(r'(?:\b(?:Budget\s*::\s*)?(?:ask|ask_slots)|\bBudget\s*::\s*room|\.\s*room|\.\s*lend|\bLive\s*::\s*lend)\s*\((?:\s*\w+\s*,\s*(\d+)\s*\*)?')
+ASK = re.compile(r'(?:\b(?:Budget\s*::\s*)?(?:ask|ask_slots)|\bBudget\s*::\s*(?:room|lend_meter)|\.\s*room|\bLive\s*::\s*lend)\s*\((?:\s*\w+\s*,\s*(\d+)\s*\*)?')
 NONE = re.compile(r'new\s*\(\s*0\s*\)')
 GHOST_STMT = re.compile(r'\blet\s+(?:ghost|tracked)\b|\bassert(?:_\w+)?\b\s*(?:forall\b|\(|!)|\bassume\b|\b(?:reveal|hide)\s*\(|\bbroadcast\s+use\b')
 SPEC = re.compile(r'\b(?:invariant|invariant_except_break|ensures|decreases)\b')

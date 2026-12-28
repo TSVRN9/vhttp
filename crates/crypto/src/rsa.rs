@@ -153,6 +153,7 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
         lemma_os2ip_bound(em@);
         assert(em@.len() <= k);
         if (em@.len() < k) { lemma_pow_increases(256, em@.len(), k as nat); }
+        lemma_m_rsasp1_max(k as nat);
     }
     let (s, Ghost(w2)) = rsasp1(n, d, em.as_slice(), k, Tracked(rm));
     (s, Ghost(w0 + w1 + w2))
@@ -308,6 +309,14 @@ pub const M_RSASP1: usize = 2560;
 /// `rsa_pss_sign_inner`: the encoding and RSASP1.
 pub const M_RSA_SIGN: usize = M_EMSA + M_RSASP1;
 
+proof fn lemma_m_rsasp1_max(k: nat)
+    requires
+        k <= 512,
+    ensures
+        m_rsasp1(k) <= M_RSASP1,
+{
+}
+
 /// RFC 8017 Appendix B.2.1; verified against mgf1_sha256. 512 is the largest emLen we sign with.
 #[ct::secret(seed)] #[ct::public(len)]
 fn mgf1_exec(seed: &[u8; 32], len: usize, Tracked(rm): Tracked<&mut Room>) -> (res: (Vec<u8>, Ghost<nat>))
@@ -334,6 +343,7 @@ fn mgf1_exec(seed: &[u8; 32], len: usize, Tracked(rm): Tracked<&mut Room>) -> (r
             out@.take(c * 32) == mgf1_blocks(seed@, c as nat),
             work == blocks * 32 + c * c_mgf1_block(),
             rm.bytes() == old(rm).bytes() - blocks * 32 - 36 * c,
+            rm.bytes() >= 36 * (blocks - c) + len,
         decreases blocks - c,
     {
         let w = c as u32;

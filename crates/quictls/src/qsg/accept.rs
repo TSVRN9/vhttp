@@ -826,7 +826,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(b).n() - final(b).n() <= d@.len() + 24,
             final(b).asked() <= old(b).asked() + d@.len(),
-    {        let (dcid, Ghost(w)) = initial_dcid(d, Tracked(b.lend()));
+    {        let (dcid, Ghost(w)) = initial_dcid(d, Tracked(Budget::lend_meter(b)));
         if d.len() > 0 {
             tick(Tracked(b), 24);
             tick(Tracked(b), d.len() as u64);

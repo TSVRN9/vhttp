@@ -154,7 +154,7 @@ pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&m
     proof {
         lemma_header_bounds(d@);
     }
-    let r = parse_header(d, LOCAL_CID_LEN, Tracked(b.lend()));
+    let r = parse_header(d, LOCAL_CID_LEN, Tracked(Budget::lend_meter(b)));
     r
 }
 

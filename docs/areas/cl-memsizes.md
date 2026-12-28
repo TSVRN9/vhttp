@@ -9,7 +9,7 @@ bytes from tables. Two ghost types of `byteq::budget` tie those tables to the co
   requires enough of it, ensures how much it left, and makes its buffers with `byteq::room::zeros_in`, `zeros64_in`, `to_vec_in` or
   `CapVec::new_in`. Used by: hkdf, rsa, gcm, gcm_sel; tls's labels, schedule, signature and ClientHello parsers; quictls's Initial keys; quic's
   header and packet protection and the Retry tag.
-- **`Meter`**: the Budget's count, lent (`Budget::lend`). A fn that copies counts what it copies (`copy_counted`). Used by quic's parsers of a header
+- **`Meter`**: the Budget's count, lent (`Budget::lend_meter`). A fn that copies counts what it copies (`copy_counted`). Used by quic's parsers of a header
   and of one frame, and the Version Negotiation answer.
 
 ## Choices
