@@ -2632,6 +2632,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
             assert(i == 0);
         }
     }
+    crate::api_spec::ld_late::lemma_gave_none(z.ld, z.ld.steps.len() as int);
     assert(crate::conn::conn_ld_timed(z, z)) by {
         lemma_sat_slot(z);
     }

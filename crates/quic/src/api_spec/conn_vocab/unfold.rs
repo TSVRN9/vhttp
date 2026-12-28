@@ -111,10 +111,11 @@ pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_burst_timed(o, now) == ({
             let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
-            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
-                o.rs->0.burst_sent
-            } else {
+            let g = crate::api_spec::ld_late::gave_burst(this.ld, o.ld.steps.len() as int);
+            this.v_phase_spec() is Open ==> (o.v_timers_later(t) ==> !g) && (this.rs matches Some(w) ==> w.burst_sent == if g {
                 0
+            } else {
+                o.rs->0.burst_sent
             })
         }),
 {

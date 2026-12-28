@@ -95,6 +95,82 @@ pub proof fn lemma_lossless_pumped(o: LdRun, n: LdRun, mad: u64)
     super::ld_heard::lemma_heard_one_grew(o, n, LdAct::Pump { mad, now: o.now_state().clock });
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// A step of the loss detection timer that gives a new burst allowance: packets declared lost, or a PTO expired. A loss pass
+/// that finds nothing lost gives none.
+pub open spec fn gives_burst(act: LdAct) -> bool {
+    match act {
+        LdAct::Lost { n, .. } => n > 0,
+        LdAct::Pto { .. } => true,
+        _ => false,
+    }
+}
+
+/// Such a step is among those of `n` from the `i`th on.
+#[verifier::opaque]
+pub open spec fn gave_burst(n: LdRun, i: int) -> bool {
+    exists|v: int| i <= v < n.steps.len() && gives_burst((#[trigger] n.steps[v]).act)
+}
+
+pub proof fn lemma_gave_none(n: LdRun, i: int)
+    requires
+        n.steps.len() <= i,
+    ensures
+        !gave_burst(n, i),
+{
+    reveal(gave_burst);
+}
+
+pub proof fn lemma_gave_then(o: LdRun, n: LdRun, act: LdAct, to: LdState)
+    requires
+        n.grew(o),
+    ensures
+        gave_burst(n.then(act, to), o.steps.len() as int) == (gave_burst(n, o.steps.len() as int) || gives_burst(act)),
+{
+    reveal(gave_burst);
+    reveal(LdRun::grew);
+    let (m, i, l) = (n.then(act, to), o.steps.len() as int, n.steps.len() as int);
+    assert(m.steps[l].act == act);
+    if gave_burst(n, i) {
+        let v = choose|v: int| i <= v < l && gives_burst((#[trigger] n.steps[v]).act);
+        assert(m.steps[v] == n.steps[v]);
+    }
+    if gave_burst(m, i) {
+        let v = choose|v: int| i <= v < m.steps.len() && gives_burst((#[trigger] m.steps[v]).act);
+        if v < l {
+            assert(m.steps[v] == n.steps[v]);
+        }
+    }
+}
+
+pub proof fn lemma_gave_trans(a: LdRun, b: LdRun, c: LdRun)
+    requires
+        b.grew(a),
+        c.grew(b),
+    ensures
+        gave_burst(c, a.steps.len() as int) == (gave_burst(b, a.steps.len() as int) || gave_burst(c, b.steps.len() as int)),
+{
+    reveal(gave_burst);
+    reveal(LdRun::grew);
+    lemma_steps_kept(a, b, c);
+    let (i, l) = (a.steps.len() as int, b.steps.len() as int);
+    if gave_burst(b, i) {
+        let v = choose|v: int| i <= v < l && gives_burst((#[trigger] b.steps[v]).act);
+        assert(c.steps[v] == b.steps[v]);
+    }
+    if gave_burst(c, l) {
+        let v = choose|v: int| l <= v < c.steps.len() && gives_burst((#[trigger] c.steps[v]).act);
+        assert(i <= v);
+    }
+    if gave_burst(c, i) {
+        let v = choose|v: int| i <= v < c.steps.len() && gives_burst((#[trigger] c.steps[v]).act);
+        if v < l {
+            assert(c.steps[v] == b.steps[v]);
+        }
+    }
+}
+
 /// No PTO expired among the steps of `n` from the `i`th on.
 #[verifier::opaque]
 pub open spec fn unfired(n: LdRun, i: int) -> bool {
@@ -108,6 +184,19 @@ pub proof fn lemma_unfired_none(n: LdRun, i: int)
         unfired(n, i),
 {
     reveal(unfired);
+}
+
+/// A PTO gives a new burst.
+pub proof fn lemma_gave_fired(n: LdRun, i: int)
+    ensures
+        unfired(n, i) || gave_burst(n, i),
+{
+    reveal(unfired);
+    reveal(gave_burst);
+    if !unfired(n, i) {
+        let v = choose|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Pto;
+        assert(gives_burst(n.steps[v].act));
+    }
 }
 
 pub proof fn lemma_unfired_trans(a: LdRun, b: LdRun, c: LdRun)

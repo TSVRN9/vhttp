@@ -7,6 +7,8 @@ use crate::api::ld_timer::LdEnv;
 use crate::api_spec::ld_sent::{flying, idle_sent, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::api::ld_timer::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_late::{gave_burst, lemma_gave_none, lemma_gave_trans};
 
 verus! {
 
@@ -726,14 +728,16 @@ impl Connection {
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
     //# Senders MUST either use pacing or limit such bursts.
-    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
-    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff the loss detection timer
+    /// declared a packet lost or a PTO expired (`gave_burst`), else as it was; and neither with no timer of `o` (any but the
+    /// ACKs', which `poll_transmit` serves) due at the call's time.
     pub open spec fn burst_timed(&self, o: Connection, now: u64) -> bool {
         let t = if now > o.now_spec() { now } else { o.now_spec() };
-        self.phase_spec() is Open ==> (self.rs_view() matches Some(w) ==> w.burst_sent == if o.timers_later(t) {
-            o.rs_view()->0.burst_sent
-        } else {
+        let g = gave_burst(self.view_spec().ld, o.view_spec().ld.steps.len() as int);
+        self.phase_spec() is Open ==> (o.timers_later(t) ==> !g) && (self.rs_view() matches Some(w) ==> w.burst_sent == if g {
             0
+        } else {
+            o.rs_view()->0.burst_sent
         })
     }
 
@@ -1888,7 +1892,7 @@ pub(super) proof fn lemma_discard_tie(a: RecSpaces, b: RecSpaces, k: PacketKind)
 
 /// `rs_loss_pass`'s first half: the lost packets leave the store, so the first one left was not lost at `t`.
 #[verifier::spinoff_prover]
-fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
+fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>) -> (g: bool)
     requires
         old(r).wf(),
         old(r).store(k).largest_acked_spec() is Some,
@@ -1896,6 +1900,9 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0),
     ensures
+        // RFC 9002 §7.7: whether a new burst allowance is due, exactly; if none is, no record left flight.
+        g == gave_burst(final(r).ld(), old(r).ld().steps.len() as int),
+        !g ==> forall|k2: PacketKind| (#[trigger] final(r).store(k2)).ents().len() == old(r).store(k2).ents().len(),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e, t }),
@@ -1914,7 +1921,7 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
     let ghost c = LdCause::Timer { e, t };
     proof { lemma_by_refl(r.ld(), c); }
     let ghost r0 = *r;
-    r.on_lost_b(k, t, delay, Ghost(e.active), Tracked(bud));
+    let g = r.on_lost_b(k, t, delay, Ghost(e.active), Tracked(bud));
     proof {
         assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec()
             && r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
@@ -1941,6 +1948,9 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
                 }
             };
         r.lemma_did_by(r0, LdAct::Lost { k, now: t, q: e.active, n }, r0.ld(), c);
+        lemma_gave_none(r0.ld(), r0.ld().steps.len() as int);
+        lemma_grew_refl(r0.ld());
+        r.lemma_did_gave(r0, LdAct::Lost { k, now: t, q: e.active, n }, r0.ld());
         r0.lemma_wf();
         r0.store(k).lemma_wf();
         if r.store(k).ents().len() > 0 {
@@ -1952,7 +1962,11 @@ fn rs_lost_step(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): 
         assert(r.view().loss_time == r0.view().loss_time);
         assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
         super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
+        assert forall|k2: PacketKind| !g implies (#[trigger] r.store(k2)).ents().len() == r0.store(k2).ents().len() by {
+            lemma_sp_inj(k2, k);
+        }
     }
+    g
 }
 
 /// Two kinds share a space only if they are one.
@@ -1992,13 +2006,16 @@ proof fn lemma_loss_timed(a: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketKi
 /// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
 /// loss time, which is then none or later than `t` (or saturated): O(log n).
 #[verifier::spinoff_prover]
-pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>) -> (g: bool)
     requires
         old(r).wf(),
         old(r).view().rtt.contains_key(e.active),
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= c_rs_loss(),
     ensures
+        // RFC 9002 §7.7: whether a new burst allowance is due, exactly; if none is, no record left flight.
+        g == gave_burst(final(r).ld(), old(r).ld().steps.len() as int),
+        !g ==> forall|k2: PacketKind| (#[trigger] final(r).store(k2)).ents().len() == old(r).store(k2).ents().len(),
         final(bud).asked() <= old(bud).asked() + 2 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
@@ -2033,10 +2050,12 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
     }
+    let mut g = false;
     if r.largest_acked_core(k).is_some() {
-        rs_lost_step(r, k, t, delay, Ghost(e), Tracked(bud));
+        g = rs_lost_step(r, k, t, delay, Ghost(e), Tracked(bud));
     } else {
         proof {
+            lemma_gave_none(r00.ld(), r00.ld().steps.len() as int);
             super::sizes::lemma_sub_refl(r00.store(k).ents());
         }
     }
@@ -2050,10 +2069,16 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
     r.loss_time_b(k, delay, Ghost(e.active), Tracked(bud));
     proof {
         r.lemma_did_by(r1, LdAct::LossTime { k, q: e.active }, r00.ld(), c);
+        assert(r1.ld().grew(r00.ld())) by { reveal(ld_by); }
+        r.lemma_did_gave(r1, LdAct::LossTime { k, q: e.active }, r00.ld());
         assert(r.store(k) == r1.store(k));
         lemma_loss_timed(r00, r1, *r, k, delay);
         super::sizes::lemma_rs_sub_step(r00, *r, k);
+        assert forall|k2: PacketKind| !g implies (#[trigger] r.store(k2)).ents().len() == r00.store(k2).ents().len() by {
+            assert(r.store(k2) == r1.store(k2));
+        }
     }
+    g
 }
 
 /// `lemma_sent_timers` on the recovery alone: a send recorded at `t >= now` leaves every space's part of the timer as it was,
@@ -2175,13 +2200,16 @@ pub open spec fn ran_frame(a: RecSpaces, b: RecSpaces) -> bool {
 
 /// Every space's loss pass at `t` (RFC 9002 A.10), on the active path's `delay`: each loss time left is after `t` (or
 /// saturated).
-fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>)
+fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tracked(bud): Tracked<&mut Budget>) -> (g: bool)
     requires
         old(r).wf(),
         old(r).view().rtt.contains_key(e.active),
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[e.active]),
         old(bud).n() >= 3 * c_rs_loss(),
     ensures
+        // RFC 9002 §7.7: whether a new burst allowance is due, exactly; if none is, no record left flight.
+        g == gave_burst(final(r).ld(), old(r).ld().steps.len() as int),
+        !g ==> forall|k2: PacketKind| (#[trigger] final(r).store(k2)).ents().len() == old(r).store(k2).ents().len(),
         final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         // Every packet it declares lost is one §6.1 declares lost, by the active path's time threshold.
@@ -2194,16 +2222,16 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tr
         old(bud).n() - final(bud).n() <= 3 * c_rs_loss(),
 {
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
-    rs_loss_pass(r, i, t, delay, Ghost(e), Tracked(bud));
+    let gi = rs_loss_pass(r, i, t, delay, Ghost(e), Tracked(bud));
     let ghost r0 = *r;
-    rs_loss_pass(r, h, t, delay, Ghost(e), Tracked(bud));
+    let gh = rs_loss_pass(r, h, t, delay, Ghost(e), Tracked(bud));
     proof {
         assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(h));
         assert(r.store(i) == r0.store(i));
         assert(r.view().loss_time[crate::api::recovery::sp(i)] == r0.view().loss_time[crate::api::recovery::sp(i)]);
     }
     let ghost r1 = *r;
-    rs_loss_pass(r, o, t, delay, Ghost(e), Tracked(bud));
+    let go = rs_loss_pass(r, o, t, delay, Ghost(e), Tracked(bud));
     let ghost v = r.view();
     proof {
         // Each pass leaves the others' loss times, so after the three every loss time is none or after `t`.
@@ -2214,21 +2242,31 @@ fn rs_loss_all(r: &mut RecSpaces, t: u64, delay: u64, Ghost(e): Ghost<LdEnv>, Tr
         assert forall|k2: PacketKind| (#[trigger] v.loss_time[crate::api::recovery::sp(k2)] matches Some(x) ==> t < x || x == u64::MAX) by {
             match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
+        assert(r0.ld().grew(old(r).ld()) && r1.ld().grew(r0.ld()) && r.ld().grew(r1.ld())) by { reveal(ld_by); }
+        lemma_gave_trans(old(r).ld(), r0.ld(), r1.ld());
+        lemma_grew_trans(old(r).ld(), r0.ld(), r1.ld());
+        lemma_gave_trans(old(r).ld(), r1.ld(), r.ld());
         lemma_by_trans(old(r).ld(), r0.ld(), r1.ld(), LdCause::Timer { e, t });
         lemma_by_trans(old(r).ld(), r1.ld(), r.ld(), LdCause::Timer { e, t });
         super::sizes::lemma_rs_sub_trans(*old(r), r0, r1);
         super::sizes::lemma_rs_sub_trans(*old(r), r1, *r);
+        assert forall|k2: PacketKind| !(gi || gh || go) implies (#[trigger] r.store(k2)).ents().len() == old(r).store(k2).ents().len() by {
+            assert(r1.store(k2).ents().len() == r0.store(k2).ents().len());
+            assert(r0.store(k2).ents().len() == old(r).store(k2).ents().len());
+        }
     }
+    gi || gh || go
 }
 
 /// The PTO branch of A.9 at `t`, once the loss passes ran: O(1).
 #[verifier::spinoff_prover]
-fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: PathId, mad: u64, Tracked(bud): Tracked<&mut Budget>)
+fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked: [bool; 3], a: PathId, mad: u64, Tracked(bud): Tracked<&mut Budget>) -> (g: bool)
     requires
         old(r).wf(),
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= crate::api::cost::x_rec(0),
     ensures
+        g == gave_burst(final(r).ld(), old(r).ld().steps.len() as int),
         final(bud).asked() <= old(bud).asked(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
@@ -2243,7 +2281,8 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
     let ghost o0 = *r;
     let ghost e = ld_env_of(li, lh, lo, blocked, a, mad);
     let ghost c = LdCause::Timer { e, t };
-    proof { lemma_by_refl(o0.ld(), c); }
+    proof { lemma_by_refl(o0.ld(), c); lemma_gave_none(o0.ld(), o0.ld().steps.len() as int); }
+    let mut g = false;
     let next = ld_next(r, li, lh, lo, blocked, a, mad);
     if let LdNext::Pto(d, k0) = next {
         if d <= t {
@@ -2256,9 +2295,11 @@ fn rs_pto_pass(r: &mut RecSpaces, t: u64, li: bool, lh: bool, lo: bool, blocked:
                 assert(ps@ =~= rfc_probe_spaces(r.view(), ld_env_of(li, lh, lo, blocked, a, mad)));
             }
             r.on_pto_fired_b(k0, ps, Ghost(e), Ghost(t), Tracked(bud));
-            proof { r.lemma_did_by(o0, LdAct::Pto { e, t }, o0.ld(), c); }
+            g = true;
+            proof { r.lemma_did_by(o0, LdAct::Pto { e, t }, o0.ld(), c); lemma_grew_refl(o0.ld()); r.lemma_did_gave(o0, LdAct::Pto { e, t }, o0.ld()); }
         }
     }
+    g
 }
 
 /// `rs_pto_pass`'s step keeps `ran_frame`, and leaves the timer later than `t`.
@@ -2299,13 +2340,16 @@ fn rs_timeout_r(
     a: PathId,
     mad: u64,
     Tracked(bud): Tracked<&mut Budget>,
-)
+) -> (g: bool)
     requires
         old(r).wf(),
         old(r).view().cc.contains_key(a),
         old(r).view().rtt.contains_key(a),
         old(bud).n() >= c_rs_timeout(),
     ensures
+        // RFC 9002 §7.7: whether a new burst allowance is due, exactly; if none is, no record left flight.
+        g == gave_burst(final(r).ld(), old(r).ld().steps.len() as int),
+        !g ==> forall|k2: PacketKind| (#[trigger] final(r).store(k2)).ents().len() == old(r).store(k2).ents().len(),
         final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
         final(r).wf(),
         ld_by(old(r).ld(), final(r).ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t }),
@@ -2331,10 +2375,15 @@ fn rs_timeout_r(
         crate::api::cost::lemma_rec_cost_values();
     }
     let delay = r.rec().loss_delay(a, Tracked(bud));
-    rs_loss_all(r, t, delay, Ghost(ld_env_of(li, lh, lo, blocked, a, mad)), Tracked(bud));
+    let gl = rs_loss_all(r, t, delay, Ghost(ld_env_of(li, lh, lo, blocked, a, mad)), Tracked(bud));
     let ghost r1 = *r;
-    rs_pto_pass(r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
+    let gp = rs_pto_pass(r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
     proof {
+        assert(r1.ld().grew(old(r).ld()) && r.ld().grew(r1.ld())) by { reveal(ld_by); }
+        lemma_gave_trans(old(r).ld(), r1.ld(), r.ld());
+        assert forall|k2: PacketKind| !gl implies (#[trigger] r.store(k2)).ents().len() == old(r).store(k2).ents().len() by {
+            assert(r.store(k2) == r1.store(k2));
+        }
         lemma_by_trans(old(r).ld(), r1.ld(), r.ld(), LdCause::Timer { e: ld_env_of(li, lh, lo, blocked, a, mad), t });
         lemma_pto_pass(r1, *r, ld_env_of(li, lh, lo, blocked, a, mad), t);
         let (v0, v, w) = (old(r).view(), r1.view(), r.view());
@@ -2346,13 +2395,74 @@ fn rs_timeout_r(
             assert(r1.store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec());
         }
     }
+    gl || gp
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// The burst allowance the loss detection timer left from `a` to `b`: a new one iff it declared a packet lost or a PTO
+/// expired, else as it was.
+pub open spec fn burst_as(a: RecSpaces, b: RecSpaces) -> bool {
+    b.view().burst_sent == if gave_burst(b.ld(), a.ld().steps.len() as int) {
+        0
+    } else {
+        a.view().burst_sent
+    }
 }
 
 impl Connection {
+    /// `rs_timeout_b` but for the new burst allowance, and whether one is due.
+    #[verifier::spinoff_prover]
+    fn rs_ran_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>) -> (g: bool)
+        requires
+            old(self).wf(),
+            old(self).lc.phase_spec() is Open,
+            old(bud).n() >= c_rs_timeout(),
+        ensures
+            final(bud).asked() <= old(bud).asked() + 6 * node_bytes::<crate::sent::SentRecord>(),
+            final(self).wf(),
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            final(self).rec_w() <= old(self).rec_w(),
+            crate::api_spec::ld_run::ld_quiet(old(self).rs.ld(), final(self).rs.ld()),
+            final(self).tx_pns_same(*old(self)),
+            final(self).pto_kept(*old(self)),
+            forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
+            pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
+            ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
+            g == gave_burst(final(self).rs.ld(), old(self).rs.ld().steps.len() as int),
+            final(self).rs.view().burst_sent == old(self).rs.view().burst_sent,
+            !g ==> Connection::burst_kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= c_rs_timeout(),
+    {
+        proof { crate::api::cost::lemma_rec_cost_values(); }
+        let ghost c0 = *self;
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+        }
+        let (li, lh, lo, blocked, a, mad) = self.ld_parts();
+        let ghost e = self.ld_env();
+        let g = rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, a, mad, Tracked(bud));
+        proof {
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
+            super::sizes::lemma_rs_sub_empty(c0.rs, self.rs);
+            Connection::lemma_rs_conn(c0, *self);
+            assert(self.ld_env() == e);
+            assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+                assert(later(ld_term(self.rs.view(), e, k), t));
+            }
+            if !g {
+                RecSpaces::lemma_burst_stores(c0.rs, self.rs);
+            }
+        }
+        g
+    }
+
     /// RFC 9002 A.9 on `rs` at `t`: every space's loss pass, then, when no loss time is left in any space and the earliest
     /// PTO has expired, that PTO (`pto_ran`: one space's, one backoff step, §6.2.1). After it the loss detection timer is
-    /// later than `t`. A timer was due, so a new burst allowance opens first (RFC 9002 §7.7): a loss pass may take the last
-    /// record out of flight.
+    /// later than `t`. A new burst allowance opens iff a packet was declared lost, which may take the last record out of
+    /// flight, or a PTO expired (RFC 9002 §7.7, `burst_as`): a timer of a path's, or a loss time that finds nothing lost, frees
+    /// no more to send.
     #[verifier::spinoff_prover]
     pub(super) fn rs_timeout_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2368,39 +2478,69 @@ impl Connection {
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
-            final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             old(bud).n() - final(bud).n() <= c_timeout_rs(),
     {
+        hide(pto_ran);
+        hide(ld_term);
         proof { crate::api::cost::lemma_rec_cost_values(); }
-        let ghost cb = *self;
-        self.burst_reset_b(Tracked(bud));
         let ghost c0 = *self;
-        proof {
-            reveal(parts::wf_pn);
-            reveal(parts::wf_parts);
-        }
-        let (li, lh, lo, blocked, a, mad) = self.ld_parts();
-        let ghost e = self.ld_env();
-        rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, a, mad, Tracked(bud));
-        proof {
-            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
-            super::sizes::lemma_rs_sub_empty(c0.rs, self.rs);
-            Connection::lemma_rs_conn(c0, *self);
-            crate::api::recovery::lemma_burst_open(self.rs.view());
-            assert(self.ld_env() == e);
-            assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
-                assert(later(ld_term(self.rs.view(), e, k), t));
+        let g = self.rs_ran_b(t, Tracked(bud));
+        if g {
+            let ghost c1 = *self;
+            self.burst_reset_b(Tracked(bud));
+            proof {
+                let e = c1.ld_env();
+                assert(self.ld_env() == e);
+                lemma_opened_after(c0.rs, c1.rs, self.rs, e, t);
+                assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+                    assert(later(c1.rs_term(k), t));
+                    assert(ld_term(self.rs.view(), e, k) == ld_term(c1.rs.view(), e, k));
+                }
             }
-            let cz = LdCause::Timer { e, t };
-            lemma_by_refl(cb.rs.ld(), cz);
-            c0.rs.lemma_did_by(cb.rs, LdAct::Burst, cb.rs.ld(), cz);
-            lemma_by_trans(cb.rs.ld(), c0.rs.ld(), self.rs.ld(), cz);
-            let (v0, w) = (cb.rs.view(), self.rs.view());
-            let m0 = crate::api_spec::conn_api::SpecRecovery { pto_count: v0.pto_count, probes_owed: v0.probes_owed, probe_first: v0.probe_first, ..w };
-            assert(c0.rs.view().pto_count == v0.pto_count && c0.rs.view().probes_owed == v0.probes_owed && c0.rs.view().probe_first == v0.probe_first);
-            assert(w == rfc_pto_timeout(m0, e, t));
         }
     }
+}
+
+/// The new burst allowance taken after the timer's work, from `a` over `b` to `c`: a step of the timer's, that the work gave.
+proof fn lemma_opened_after(a: RecSpaces, b: RecSpaces, c: RecSpaces, e: LdEnv, t: u64)
+    requires
+        ld_by(a.ld(), b.ld(), LdCause::Timer { e, t }),
+        pto_ran(a.view(), b.view(), e, t),
+        gave_burst(b.ld(), a.ld().steps.len() as int),
+        c.ld_did(b, LdAct::Burst),
+        crate::api::recovery::rec_step_burst_reset(b.view(), c.view()),
+    ensures
+        ld_by(a.ld(), c.ld(), LdCause::Timer { e, t }),
+        pto_ran(a.view(), c.view(), e, t),
+        burst_as(a, c),
+        forall|k: PacketKind| #[trigger] ld_term(c.view(), e, k) == ld_term(b.view(), e, k),
+{
+    assert(b.ld().grew(a.ld())) by { reveal(ld_by); }
+    c.lemma_did_by(b, LdAct::Burst, a.ld(), LdCause::Timer { e, t });
+    c.lemma_did_gave(b, LdAct::Burst, a.ld());
+    lemma_ran_opened(a.view(), b.view(), c.view(), e, t);
+    assert(rfc_loss_time_and_space(c.view(), e) == rfc_loss_time_and_space(b.view(), e));
+    assert forall|k: PacketKind| #[trigger] ld_term(c.view(), e, k) == ld_term(b.view(), e, k) by {
+        assert(rfc_pto_time(c.view(), e, k) == rfc_pto_time(b.view(), e, k));
+    }
+}
+
+/// A new burst allowance after the timer ran changes nothing of what it ran.
+proof fn lemma_ran_opened(o: crate::api_spec::conn_api::SpecRecovery, v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, e: LdEnv, t: u64)
+    requires
+        pto_ran(o, v, e, t),
+        w == (crate::api_spec::conn_api::SpecRecovery { burst_sent: 0, ..v }),
+    ensures
+        pto_ran(o, w, e, t),
+{
+    let m = crate::api_spec::conn_api::SpecRecovery { pto_count: o.pto_count, probes_owed: o.probes_owed, probe_first: o.probe_first, ..v };
+    let n = crate::api_spec::conn_api::SpecRecovery { pto_count: o.pto_count, probes_owed: o.probes_owed, probe_first: o.probe_first, ..w };
+    assert(rfc_loss_time_and_space(m, e) == rfc_loss_time_and_space(n, e));
+    assert(rfc_pto_time(m, e, PacketKind::Initial) == rfc_pto_time(n, e, PacketKind::Initial));
+    assert(rfc_pto_time(m, e, PacketKind::Handshake) == rfc_pto_time(n, e, PacketKind::Handshake));
+    assert(rfc_pto_time(m, e, PacketKind::OneRtt) == rfc_pto_time(n, e, PacketKind::OneRtt));
+    assert(w =~= rfc_pto_timeout(n, e, t));
 }
 
 impl Connection {
@@ -2484,7 +2624,7 @@ impl Connection {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); }
+        proof { Connection::lemma_ended_less_view(o_rk, *self); lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); reveal(Connection::moved_timeout); Connection::lemma_op_chals_kept(o_rk, *self, rand@); super::bridge::lemma_bridge_ld_env(); super::bridge::lemma_bridge_now_spec(); super::bridge::lemma_bridge_pto_spec(); self.lemma_active_rtt(); self.lemma_active_room(); self.lemma_burst_state(); o_rk.lemma_burst_state(); }
         r_rk
     }
 
@@ -2513,7 +2653,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout_rs(),
             Connection::rs_kept(*old(self), *final(self)),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
-            final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
     {
         self.rs_timeout_b(t, Tracked(bud));
@@ -2551,7 +2691,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout_rs() + c_issue_cids(),
             Connection::rs_kept(*old(self), *final(self)),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t }),
-            final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
@@ -2567,7 +2707,7 @@ impl Connection {
             reveal(Connection::moved_cids);
             reveal(Connection::moved_open);
             Connection::lemma_rs_kept_trans(s5, s3, *self);
-            assert(self.ld_env() == s3.ld_env());
+            assert(self.ld_env() == s3.ld_env() && self.rs == s3.rs);
             self.lemma_after_timeout(s3, s2, s5, t, pto0);
         }
     }
@@ -2620,7 +2760,8 @@ impl Connection {
     proof fn lemma_fired_burst(o: Connection, c: Connection, now: u64)
         requires
             o.lc.phase_spec() is Open ==> !o.timers_later(if now > o.now_spec() { now } else { o.now_spec() }),
-            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open && c.rs.view().burst_sent == 0,
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open,
+            burst_as(o.rs, c.rs),
         ensures
             c.burst_timed(o, now),
     {
@@ -2751,7 +2892,7 @@ impl Connection {
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
-            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
@@ -2779,6 +2920,9 @@ impl Connection {
             }
         }
         proof {
+            if self.rs == o.rs {
+                lemma_gave_none(o.rs.ld(), o.rs.ld().steps.len() as int);
+            }
             Connection::lemma_fired_burst(o, *self, now);
             Connection::lemma_timeout_pns(o, *self, now);
             if !(s5.phase_spec() is Open) {
@@ -2818,7 +2962,7 @@ impl Connection {
             final(self).burst_timed(*old(self), now),
             final(self).pto_timed(*old(self), now),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
-            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
@@ -2840,6 +2984,7 @@ impl Connection {
             Connection::lemma_rs_kept_trans(o, s1, *self);
             assert(self.pto_spec() == o.pto_spec());
             assert(self.ld_env() == o.ld_env());
+            lemma_gave_none(o.rs.ld(), o.rs.ld().steps.len() as int);
             lemma_by_refl(o.rs.ld(), LdCause::Timer { e: self.ld_env(), t: self.now });
             assert forall|k: PacketKind| #[trigger] self.rs_term(k) == o.rs_term(k) by {}
             assert forall|k: PacketKind| later(#[trigger] ld_term(o.rs.view(), o.ld_env(), k), self.now) by {
@@ -2883,7 +3028,7 @@ impl Connection {
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             ld_by(old(self).rs.ld(), final(self).rs.ld(), LdCause::Timer { e: final(self).ld_env(), t: final(self).now }),
-            final(self).rs == old(self).rs || final(self).rs.view().burst_sent == 0,
+            burst_as(old(self).rs, final(self).rs),
             Connection::rs_kept(*old(self), *final(self)),
             // RFC 9000 §8.2.4: an expired validation abandoned, and no other.
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Timer(old(self).pto_spec()), final(self).now, Seq::empty()),
