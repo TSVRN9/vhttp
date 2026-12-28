@@ -56,6 +56,18 @@ proof fn lemma_short_last(d: Seq<u8>, i: nat, j: nat)
     assert(nth_off(d, j) == packet_after(d, off));
 }
 
+/// No packet lies behind one with a short header.
+pub proof fn lemma_short_is_last(d: Seq<u8>, a: nat, x: nat)
+    requires
+        short_at(d, a),
+        packet_at(d, x),
+    ensures
+        x <= a,
+{
+    lemma_header_bounds(d.skip(a as int));
+    crate::api_spec::walk_order::lemma_none_behind(d, a, x);
+}
+
 /// A datagram has one packet with a short header, or none.
 pub proof fn lemma_short_once(d: Seq<u8>, a: nat, b: nat)
     requires

@@ -12,6 +12,8 @@ use super::qs_view::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
 use quic::walk_own::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::walk_gen::{lemma_opened_short, lemma_short_is_last};
 use quic::aead::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -60,6 +62,8 @@ pub open spec fn turn_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, n
         &&& forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off
         &&& forall|j: int| i < j < took.len() ==> off <= #[trigger] offs[j]
     }
+    // with only 1-RTT keys left the datagram has one packet that opens in front of another, and that is its last
+    &&& o.keys[0] is None && o.keys[1] is None && off < d.len() ==> i == 0
 }
 
 /// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
@@ -306,6 +310,32 @@ proof fn lemma_offs_order(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat
     }
 }
 
+/// With only 1-RTT keys left nothing was opened in front of another packet: what opens is the last.
+#[verifier::spinoff_prover]
+proof fn lemma_app_first(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat, i: int, y: nat)
+    requires
+        walked(o, d, now, offs, stop),
+        o.keys.len() == 3,
+        o.keys[0] is None && o.keys[1] is None,
+        0 <= i <= opened_by(o, d, now).len(),
+        quic::api_spec::opened::packet_at(d, y),
+        i > 0 ==> offs[0] < y,
+    ensures
+        i == 0,
+{
+    if i > 0 {
+        let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+        let p = opened_by(o, d, now)[0];
+        assert(opened_at(d, offs[0], ks, o.kp, lg, p)) by {
+            reveal(walked);
+            reveal(walk_placed);
+            reveal(placed);
+        }
+        lemma_opened_short(d, offs[0], ks, o.kp, lg, p);
+        lemma_short_is_last(d, offs[0], y);
+    }
+}
+
 proof fn lemma_three(o: SpecQuicServer)
     requires
         opens_ready(o),
@@ -352,6 +382,15 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
     lemma_in_front(o, d, now, offs, stop, i, off);
     lemma_all_first(o, d, now);
     lemma_offs_order(o, d, now, offs, stop, i, off);
+    lemma_three(o);
+    if o.keys[0] is None && o.keys[1] is None && off < d.len() {
+        assert(quic::api_spec::opened::packet_at(d, off)) by {
+            reveal(walked);
+            reveal(walk_placed);
+            reveal(placed);
+        }
+        lemma_app_first(o, d, now, offs, stop, i, off);
+    }
     reveal(turn_lost);
 }
 
@@ -401,6 +440,15 @@ proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     lemma_offs_order(o, d, now, offs, stop, i, d.len());
     if h.kind is OneRtt {
         lemma_offs_order(o, d, now, offs, stop, i, stop);
+        lemma_three(o);
+        if o.keys[0] is None && o.keys[1] is None && stop < d.len() {
+            assert(quic::api_spec::opened::packet_at(d, stop)) by {
+                reveal(walked);
+                reveal(walk_placed);
+                reveal(stops_at);
+            }
+            lemma_app_first(o, d, now, offs, stop, i, stop);
+        }
     }
     assert(took.push(false).drop_last() =~= took);
     assert(marked_off(offs, took.push(false)) == marked_off(offs, took));
