@@ -160,7 +160,7 @@ pub open spec fn path_unprobed(p: crate::path::Paths, q: PathId) -> bool {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
-//# If an endpoint sends a datagram smaller than 1200 bytes, the endpoint
+//# To ensure that the path MTU is large enough, the endpoint
 //# MUST perform a second path validation by sending a PATH_CHALLENGE
 //# frame in a datagram of at least 1200 bytes.
 /// A datagram leaves a path newly without its second validation only when both of the draws its probes may use are spent

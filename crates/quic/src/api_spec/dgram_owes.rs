@@ -33,7 +33,7 @@ use crate::payload::PacketKind;
 verus! {
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
-//# If an endpoint sends a datagram smaller than 1200 bytes, the endpoint
+//# To ensure that the path MTU is large enough, the endpoint
 //# MUST perform a second path validation by sending a PATH_CHALLENGE
 //# frame in a datagram of at least 1200 bytes.
 /// A datagram that leaves a path, active or not, newly without its second validation while a probe draw is left, is
@@ -53,7 +53,7 @@ pub proof fn lemma_unprobed_rejects(old: SpecConn, new: SpecConn, path: PathId, 
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14
-//# However, an endpoint MUST NOT close a connection
+//# Therefore, an endpoint MUST NOT close a connection
 //# when it receives a datagram that does not meet size constraints; the
 //# endpoint MAY discard such datagrams.
 /// An open connection that a datagram of less than 1200 bytes closes, closes for a packet that is not an Initial: one of
