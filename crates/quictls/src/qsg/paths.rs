@@ -496,6 +496,7 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     ensures
         qs_poll_cids_step(old, new, out) ==> qs_paths_same(old, new),
         qs_retire_step(old, new) ==> qs_paths_same(old, new),
+        crate::api::qs_count_step(old, new) ==> qs_paths_same(old, new),
         respond_step(old, id, resp, fin, new, ev, rr) ==> qs_paths_same(old, new),
         send_body_step(old, id, data, fin, new, ev, rb) ==> qs_paths_same(old, new),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_paths_same(old, new),
@@ -505,7 +506,7 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     reveal(send_body_step);
     reveal(h3s_step_send_response);
     reveal(h3s_step_send_body);
-    if qs_poll_cids_step(old, new, out) || qs_retire_step(old, new) || respond_step(old, id, resp, fin, new, ev, rr)
+    if qs_poll_cids_step(old, new, out) || qs_retire_step(old, new) || crate::api::qs_count_step(old, new) || respond_step(old, id, resp, fin, new, ev, rr)
         || send_body_step(old, id, data, fin, new, ev, rb) {
         lemma_qs_paths_same(old, new);
     }

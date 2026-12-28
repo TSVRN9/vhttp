@@ -29,7 +29,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
+use crate::conn::{conn_peer_inv, conn_rec_kept, v_has_records, v_rec_backlog, v_rec_measure};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -706,6 +706,34 @@ pub trait ConnApi: Sized {
             final(b).asked() <= old(b).asked(),
             r == conn_has_backlog(self.view()),
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Whether loss recovery has a record, or a discarded space's node, still to process.
+    fn has_records(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == v_has_records(self.view()),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// One record of loss recovery's queue processed: what `backlog_step` does of it, and nothing else. The weight never
+    /// exceeds `2 * MAX_RECORDS`, and what a step asks for is paid by what the weight falls (`m_c_weight`).
+    fn count_record(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_bstep(),
+        ensures
+            sized() && Self::capped() ==> final(b).asked() + m_c_weight() * v_rec_measure(final(self).view()) <= old(b).asked()
+                + m_c_weight() * v_rec_measure(old(self).view()),
+            final(self).wf(),
+            conn_step_counted(old(self).view(), final(self).view()),
+            v_rec_measure(old(self).view()) <= 2 * crate::api::recovery::MAX_RECORDS,
+            // each call with a record to process is one step nearer the queue's end
+            v_has_records(old(self).view()) ==> v_rec_measure(final(self).view()) < v_rec_measure(old(self).view()),
+            old(b).n() - final(b).n() <= x_bstep(),
     ;
 
     /// D13: one bounded step of the stream backlog and the teardown slots (`B_PUMP` units of each share).

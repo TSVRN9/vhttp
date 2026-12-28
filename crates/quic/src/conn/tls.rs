@@ -756,6 +756,105 @@ impl Connection {
         r_rk
     }
 
+    /// One record of loss recovery's queue (`pump_rec_b`), for a caller that empties the queue before it sends.
+    pub(super) fn count_record_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= crate::conn::c_pump_rec(),
+        ensures
+            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + crate::api_spec::mem_ask::m_c_weight() * final(self).rec_measure_spec()
+                <= old(bud).asked() + crate::api_spec::mem_ask::m_c_weight() * old(self).rec_measure_spec(),
+            final(self).wf(),
+            final(self).settled(),
+            old(self).rec_measure_spec() <= 2 * crate::api::recovery::MAX_RECORDS,
+            final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
+            old(self).rec_pump_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
+            (final(self).view_spec().streams.streams is Some) == (old(self).view_spec().streams.streams is Some),
+            frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
+            final(self).view_spec().now == old(self).view_spec().now,
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
+            conn_turn(old(self).view_spec(), final(self).view_spec()),
+            conn_judged(old(self).view_spec(), final(self).view_spec()),
+            super::conn_told_report(old(self).view_spec(), final(self).view_spec()),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_ld_pumped(old(self).view_spec(), final(self).view_spec()),
+            conn_ids_left(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
+            *final(self) == (Connection {
+                streams: final(self).streams,
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                hs_done: final(self).hs_done,
+                peer_cids: final(self).peer_cids,
+                local_cids: final(self).local_cids,
+                rs: final(self).rs,
+                ..*old(self)
+            }),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).crypto_backlog() == old(self).crypto_backlog(),
+            final(self).crypto_td_total() == old(self).crypto_td_total(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
+            final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),
+            done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).peer_cids.entries() == old(self).peer_cids.entries(),
+            final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
+            ids_report(old(self).peer_cids, old(self).local_cids, crate::api::recovery::pump_report(old(self).rs.view()), final(self).peer_cids, final(self).local_cids),
+            final(self).events == old(self).events,
+            old(bud).n() - final(bud).n() <= crate::conn::c_pump_rec(),
+    {
+        let ghost o = *self;
+        proof {
+            assert(o.rs.wf()) by { reveal(parts::wf_pn); }
+            o.rs.lemma_wf();
+            crate::api::recovery_inv::lemma_weight_cap(o.rs.view());
+            o.lemma_rec_view();
+        }
+        self.pump_rec_b(Tracked(bud));
+        proof {
+            self.lemma_rec_view();
+            assert(crate::api_spec::ld_heard::pumped(o.rs.ld(), self.rs.ld(), o.peer_mad_spec(), o.phase_spec() is Closed));
+            super::rec_view::lemma_ld_pumped(o, *self);
+            self.lemma_pumped_pto_spec(o);
+            lemma_rs_kept_view(o, *self);
+            Connection::lemma_rec_pump_frame(o, *self);
+            Connection::lemma_crypto_step(o, *self);
+            Connection::lemma_conn_quiet(o, *self);
+            Connection::lemma_retired_same(o, *self);
+            Connection::lemma_rx_ended_kept(o, *self);
+            self.lemma_rx_ok();
+            o.lemma_rx_ok();
+            crate::cid::lemma_stay_same(o.local_cids, self.local_cids);
+            if crate::api_spec::mem_ask::sized() {
+                crate::api_spec::mem_ask::lemma_weight_ask();
+                if crate::api::recovery::pump_report(o.rs.view()) is Some {
+                    assert(crate::api_spec::mem_ask::m_c_weight() * (self.rec_w() + 2) <= crate::api_spec::mem_ask::m_c_weight() * o.rec_w()) by (nonlinear_arith)
+                        requires
+                            self.rec_w() + 2 <= o.rec_w(),
+                    ;
+                } else {
+                    assert(crate::api_spec::mem_ask::m_c_weight() * self.rec_w() <= crate::api_spec::mem_ask::m_c_weight() * o.rec_w()) by (nonlinear_arith)
+                        requires
+                            self.rec_w() <= o.rec_w(),
+                    ;
+                }
+            }
+        }
+    }
+
     pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

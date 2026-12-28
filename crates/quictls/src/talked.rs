@@ -647,6 +647,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
             transmit_step(old, now, new, p, o) ==> answered(ans, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> answered(ans, new.h3s),
         qs_retire_step(old, new) ==> answered(ans, new.h3s),
+        crate::api::qs_count_step(old, new) ==> answered(ans, new.h3s),
         forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> answered(ans, new.h3s),
         forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> answered(ans, new.h3s),
 {

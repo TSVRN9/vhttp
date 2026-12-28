@@ -295,6 +295,7 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         qs_retire_step(old, new) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
+        crate::api::qs_count_step(old, new) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> qs_told_kept(old, new) && h3s_told_kept(old.h3s, new.h3s),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]

@@ -1584,7 +1584,7 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
 }
 
 /// Nothing delivered: the state and the events as they were make a step.
-pub(super) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
+pub(crate) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
     requires
         s0.wf(),
     ensures

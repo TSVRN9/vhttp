@@ -675,6 +675,7 @@ pub proof fn lemma_no_close(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> no_close(old, new),
         qs_retire_step(old, new) ==> no_close(old, new),
+        crate::api::qs_count_step(old, new) ==> no_close(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> no_close(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]

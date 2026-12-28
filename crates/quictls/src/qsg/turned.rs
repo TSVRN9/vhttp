@@ -179,6 +179,8 @@ pub proof fn lemma_turned_app(old: SpecQuicServer, new: SpecQuicServer)
         } else {
             lemma_turned_refl(a);
         }
+    } else if crate::api::qs_count_step(old, new) {
+        lemma_turned_op(a, b);
     } else if exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, ev) {
         reveal(h3s_step_shutdown);
     } else if exists|now: u64| #[trigger] qs_end_step(old, new, now) {

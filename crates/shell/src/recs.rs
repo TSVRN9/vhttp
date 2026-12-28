@@ -462,7 +462,7 @@ pub proof fn lemma_call_rec(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
         lemma_recs_shell(a, b, out, 0, resp, e, true, Seq::empty(), ok, okb, 0);
-    } else if qs_retire_step(a, b) {
+    } else if qs_retire_step(a, b) || quictls::api::qs_count_step(a, b) {
         lemma_recs_shell(a, b, Seq::empty(), 0, resp, e, true, Seq::empty(), ok, okb, 0);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|

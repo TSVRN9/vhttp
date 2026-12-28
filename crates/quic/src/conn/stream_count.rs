@@ -1870,6 +1870,40 @@ impl Connection {
         }
     }
 
+    /// `streams_quiet` with the events unchanged, over the view: nothing received, nothing delivered.
+    pub(super) proof fn lemma_conn_quiet(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::streams_quiet(o, c),
+            c.events@ == o.events@,
+            Connection::no_revival(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
+            conn_turn(o.view_spec(), c.view_spec()),
+            conn_judged(o.view_spec(), c.view_spec()),
+    {
+        Connection::lemma_no_revival(o, c);
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        o.lemma_conn_peer_inv();
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            let s1 = c.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, ev_pushed(e, e));
+                lemma_tops_id(s0);
+                lemma_turn_refl(s0);
+                lemma_hist_same(s0, s0, ISet::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
+            }
+        }
+    }
+
     /// `streams_stopped` with the events unchanged is `conn_peer_step` over the view.
     pub(super) proof fn lemma_conn_stopped(o: Connection, c: Connection, id: u64)
         requires

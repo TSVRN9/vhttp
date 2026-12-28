@@ -46,6 +46,11 @@ pub open spec fn v_rec_measure(v: SpecConn) -> nat {
     }
 }
 
+/// Loss recovery has a record, or a discarded space's node, still to process (`rec_has_backlog`).
+pub open spec fn v_has_records(v: SpecConn) -> bool {
+    v.rs matches Some(r) && rec_has_backlog(r)
+}
+
 /// `backlog_step`'s recovery half: the pump never raises its measure, and lowers it while the recovery has a backlog
 /// (with `v_rx_measure` not rising, so the sum `v_rx_measure + v_rec_measure` falls: ruling CIF-R2, K = 1).
 pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
@@ -385,6 +390,26 @@ impl Connection {
     {
         super::bridge::lemma_bridge_phase_spec();
         assert(self.view_spec().v_phase_spec() == self.phase_spec());
+    }
+
+    /// `v_has_records` of the view.
+    pub proof fn lemma_has_records_view(&self)
+        ensures
+            v_has_records(self.view_spec()) == self.rec_pump_spec(),
+    {
+    }
+
+    /// `rec_pump_spec`, O(1).
+    pub fn has_rec_pump(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.rec_pump_spec(),
+    {
+        proof {
+            reveal(parts::wf_pn);
+        }
+        self.rs.has_backlog_core()
     }
 
     /// D18: the recovery pump has work (`rec_backlog_spec`, O(1)).
