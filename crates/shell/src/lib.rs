@@ -160,6 +160,8 @@ pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod linked_all;
+#[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
 pub mod home_full;

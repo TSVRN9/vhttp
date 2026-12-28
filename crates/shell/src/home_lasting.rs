@@ -576,7 +576,7 @@ pub proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
 }
 
 /// So do the acts of the steps `i` to `j`.
-proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
+pub proof fn lemma_linked_steps(a: Seq<Act>, r: LdRun, i: int, j: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i <= j <= r.steps.len(),
@@ -670,7 +670,7 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
 }
 
 /// While nothing was sent, nothing is acknowledged or lost.
-proof fn lemma_linked_none(r: LdRun, i: int)
+pub proof fn lemma_linked_none(r: LdRun, i: int)
     requires
         ld_ok(r),
         0 <= i <= r.steps.len(),
