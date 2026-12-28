@@ -42,7 +42,7 @@ verus! {
 /// is in error).
 pub open spec fn asked_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
     &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn)
-    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) {
+    &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) {
         Ok((Some(q), _)) => q == p && !bad,
         Ok((None, _)) => false,
         Err((_, q)) => q == p && bad,
@@ -67,9 +67,9 @@ pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         all_opened(h, cfg, l, a, b, at),
 {
     assert forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
-        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
+        #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
-            h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)) matches Ok((Some(q), _)) && q == p) implies was_opened(b, k, p.pn) || forgotten(
+            h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)) matches Ok((Some(q), _)) && q == p) implies was_opened(b, k, p.pn) || forgotten(
         a, k, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, false));
     }
@@ -79,7 +79,7 @@ pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 #[verifier::spinoff_prover]
 proof fn lemma_refused_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
-        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn),
     ensures
         asked_for(h, cfg, l, a, at, off, g, p, true),
 {
@@ -93,7 +93,7 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     ensures
         errors_seen(h, cfg, l, a, b, at),
 {
-    assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
+    assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p) && tries_gen(
         h, cfg, l, a, p.kind, g, p.pn) implies was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         lemma_refused_asked(h, cfg, l, a, at, off, g, p, c);
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, true));
@@ -204,6 +204,8 @@ proof fn lemma_opens_too(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<A
         tls(h, cfg, l, c) == tls(h, cfg, z, a),
         largest_opened(c, p.kind) == largest_opened(a, p.kind),
         discarded(h, cfg, l, c, p.kind) ==> discarded(h, cfg, z, a, p.kind),
+        // of a later datagram than the one that began the life: its numbers are read against the acts'
+        at != born(z),
     ensures
         opens_under(h, cfg, l, c, ev_data(h[at]), off, g, p, bad),
 {
@@ -754,6 +756,26 @@ pub(crate) proof fn lemma_room(h: Seq<Ev>, l: Life, z: Life, at: int, m: int, e:
     lemma_home_too(h, l, z, a.len() as int, m, ev_peer(h[at]));
 }
 
+/// A life that had a clock read when the datagram came began with an earlier one.
+#[verifier::spinoff_prover]
+proof fn lemma_born_earlier(h: Seq<Ev>, l: Life, z: Life, at: int)
+    requires
+        same_life(l, z),
+        ticks_ok(h, l),
+        life_timed(h, l),
+        life_timed(h, z),
+        until_tick(z, tick_of(h, at)) is Some,
+        0 <= at,
+    ensures
+        born(z) < at,
+{
+    lemma_until_value(h, l, z, tick_of(h, at));
+    lemma_blind_ends(h, l, z);
+    lemma_clock_before(h, at);
+    let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at: tick_of(h, at) });
+    assert(l.acts[i] is Tick);
+}
+
 /// **One packet**: outside the corners `heard_out` gives what the master asks.
 #[verifier::spinoff_prover]
 proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int)
@@ -776,6 +798,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
     let (a, c, d, x) = (at_read(h, z, at), l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     lemma_turn_alike(h, l, z, at);
     lemma_reads_alike(h, cfg, l, z, at, m, e, p.kind);
+    lemma_born_earlier(h, l, z, at);
     lemma_opens_too(h, cfg, l, z, c, a, at, off, g, p, bad);
     lemma_asked_initial(h, cfg, z, a, at, off, g, p, bad);
     lemma_not_odd(h, l, z, a, at, p);
