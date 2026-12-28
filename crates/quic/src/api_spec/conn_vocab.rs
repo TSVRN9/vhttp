@@ -301,7 +301,7 @@ impl SpecConn {
     pub closed spec fn v_crypto_fits(&self, k: PacketKind) -> bool {
         &&& self.v_live(k)
         &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
-        &&& self.v_rec_room_ok(k)
+        &&& self.v_rec_room_for(k, false)
         &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
         &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
     }
@@ -568,6 +568,14 @@ impl SpecConn {
         &&& crate::api_spec::ld_frames::ld_frames(o.ld, self.ld, crate::api_spec::ld_frames::taken_kinds(ps, took), self.now, self.v_peer_ack_tp_spec())
         // RFC 9000 §10.1: the idle timer restarts if one was processed, and only then.
         &&& self.lc.idle == idle_after(o.lc.idle, took.contains(true), self.now)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a
+    //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+    /// The next packet of space `k` takes an owed HANDSHAKE_DONE.
+    pub closed spec fn v_done_due(&self, k: PacketKind) -> bool {
+        k is OneRtt && self.live.complete && self.hs.hs_done is Pending
     }
 
     /// HANDSHAKE_DONE's state.
@@ -1094,10 +1102,11 @@ impl SpecConn {
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
     /// probe reserve keeps one for a probe) and, unless a probe of `k` is owed (§6.2.4: probes ignore the congestion
-    /// window), the active path's room for a full datagram (§7; quinn's check). A 1-RTT packet before the handshake
-    /// completes needs room for two and is no probe: no timer covers it, so it never spends the last of the burst
-    /// allowance (`rec_timed`).
-    pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
+    /// window), the active path's room for a full datagram (§7; quinn's check). One that carries HANDSHAKE_DONE (`done`)
+    /// is held to congestion control alone (`cc_room_spec`), so it may take of the probe reserve. A 1-RTT packet before the
+    /// handshake completes needs room for two and is no probe: no timer covers it, so it never spends the last of the
+    /// burst allowance (`rec_timed`).
+    pub closed spec fn v_rec_room_for(&self, k: PacketKind, done: bool) -> bool {
         match self.rs {
             Some(v) => {
                 &&& v.records_total < crate::api::recovery::MAX_RECORDS
@@ -1106,14 +1115,20 @@ impl SpecConn {
                 &&& if k is OneRtt && !self.live.complete {
                     crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec())) >= 2 * MAX_DATAGRAM
                 } else {
-                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
-                        v,
-                        crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
-                    ) >= MAX_DATAGRAM
+                    v.probes_owed[crate::api::recovery::sp(k)] > 0 || (if done {
+                        crate::api::recovery::cc_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()))
+                    } else {
+                        crate::api::recovery::send_room_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()))
+                    }) >= MAX_DATAGRAM
                 }
             },
             None => false,
         }
+    }
+
+    /// `rec_room_for` of the packet built next.
+    pub closed spec fn v_rec_room_ok(&self, k: PacketKind) -> bool {
+        self.v_rec_room_for(k, self.v_done_due(k))
     }
 
     /// Space `k` waits for an acknowledgment that a timer must back: Open, the space in use, a record of it in flight in its

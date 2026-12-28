@@ -204,9 +204,9 @@ pub proof fn lemma_rs_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: Se
 }
 
 /// `h3_resets_only` for `on_stream_reset`.
-pub proof fn lemma_rs_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_rs_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
     ensures
         h3_resets_only(outs_view(o1), id),
 {
@@ -401,9 +401,9 @@ pub proof fn lemma_hh_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin
 }
 
 /// `on_stream_reset` keeps `h3_head_ok`.
-pub proof fn lemma_hh_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_hh_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_head_ok(old),
         h3_inv(new),
     ensures
@@ -734,9 +734,9 @@ pub proof fn lemma_an_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin
 }
 
 /// `on_stream_reset` makes no request answerable.
-pub proof fn lemma_an_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_an_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_inv(new),
     ensures
         h3_ans_none(old, new),

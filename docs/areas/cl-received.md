@@ -54,6 +54,7 @@ What these do not say:
 - Packets of a datagram that came before the handshake was complete, and is kept until then (the stash): RFC 9001 §5.7 lets a server store them or not, so there is no duty; those ours opens are acts (`held_back`). That any 1-RTT packet is read late breaks no order `in_order_at` asks for: it is the last of its datagram (`second_pass.rs`; row mm-second-pass, closed).
 - `excused_run::came_to` says that what was opened when a packet's turn came lies in front of it, not that what came later lies behind; the offset logged in `Opened` is a witness.
 - `master::passed_over` reads for a handshake packet the address in use, the server the address of its first datagram (`homes`): one address until the handshake is complete (`early_home::all_early`).
+- `must_try` asks for a generation of the client's keys from what came: the next one, the one in use while no newer packet came, and the one before while no packet of the one in use came. How long the older keys are tried after that is not asked (row e4-gen-tried).
 - Open rows: e4-end-wide, e4-gen-tried, gate-walk-errors.
 
 ## Left
@@ -64,7 +65,7 @@ What these do not say:
 | ~~`taken_rest`: the packet went to an ID of ours~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
 | ~~`taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
 | ~~`taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4)~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
-| `act_ok` beside them: not `ending` | The quic half is done (cl-closejoin): `conn_step_on_datagram` ensures `conn_ends_last` (rfc_conn.rs): a connection that is not Open logs no packet and keeps its close, and a packet with a CONNECTION_CLOSE is the last one logged. A reset is `on_reset_candidate`, after which the connection is not Open. Left: the lift to the acts of the lives |
+| `act_ok` beside them: not `ending` | Before a `Refused` act (cl-recv2): `master::refused_live`, in `accounts_proved` (`refused_live.rs`; `blind_timely::lemma_rest_refused`; `critic::refused`). quic says where a packet in error closed the connection that no frame processed had to (`conn_closed_why`), and quictls keeps it with the log's refusal (`qs_link::refused_said`, `judged_clean`). Left: a reset before it, the other arms of `must_close` over its own datagram, `spent`, and a ruling on `left_behind` (the row) |
 | ~~The first act's packet names `l.odcid` itself~~ | Done (cl-processed): `begins` (shell/came.rs) |
 | ~~3. `tls_ok` at 1-RTT~~ | Done (cl-fed): `arrived_ok` has the 1-RTT stream, and `next_ok` no exception |
 | ~~3. C4: the rest of `tp_ok`~~ | Done (cl-fed): `conn_accept_tp`, `params_told` |

@@ -12,7 +12,7 @@ use crate::home_rtt::*;
 use crate::home_run::*;
 use crate::decided::*;
 use crate::judged_run::*;
-use crate::late::{had_pto, slack};
+use crate::late::{room, slack};
 use crate::live_rx::*;
 use crate::master::*;
 use crate::ruling::*;
@@ -37,10 +37,10 @@ pub open spec fn all_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) 
 }
 
 /// `pn` of `k` left, counts and is outstanding after `a`; the last packet opened acknowledged it iff `acked`. A loss is one the model allows
-/// (`master::lost_ok`), at least until the first PTO expires: whether a probe is still owed at a later one is open (row mm-evict-owed).
+/// (`master::lost_ok`).
 pub open spec fn verdict_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, acked: bool) -> bool {
     &&& find_pkt(pkts(h, a), k, pn) matches Some(x) && x.counts && outstanding(h, cfg, l, a, x) && (fated(h, cfg, l, a, x) == Some(false)) == acked
-    &&& !acked ==> lost_ok(h, cfg, l, a, k, pn) || had_pto(a)
+    &&& !acked ==> lost_ok(h, cfg, l, a, k, pn)
 }
 
 /// An act of recovery, a datagram sent, what HTTP/3 read or answered, or the client's reset.
@@ -262,7 +262,7 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
         assert(a.len() > 0);
         lemma_home_path(h, cfg, l, a, at);
         assert(!discarded(h, cfg, l, a, k));
-        if !had_pto(a) {
+        if !room(h, cfg, l, a) {
             assert(overtaken(pkts(h, a)[i], top_named(frames_in(h, a), k), time_of(h, a), loss_delay_spec(rtt(h, cfg, l, a, at))));
         }
     }
@@ -270,8 +270,10 @@ proof fn lemma_verdict(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Ac
     assert(!is_acked(a, k, pn) && !is_lost(a, k, pn));
     assert(outstanding(h, cfg, l, a, x));
     assert((fated(h, cfg, l, a, x) == Some(false)) == (y is Acked));
-    if y is Lost && !had_pto(a) {
-        if fated(h, cfg, l, a, x) is None {
+    if y is Lost {
+        if fated(h, cfg, l, a, x) is None && room(h, cfg, l, a) {
+            assert(x.eliciting);
+        } else if fated(h, cfg, l, a, x) is None {
             assert(current_path(h, cfg, l, a) == at);
             assert(rtt(h, cfg, l, a, current_path(h, cfg, l, a)) == rtt(h, cfg, l, a, at));
             assert(overtaken(

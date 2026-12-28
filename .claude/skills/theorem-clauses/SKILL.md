@@ -177,7 +177,7 @@ A lemma that puts an accepted history together: no `hide` (each adds an axiom ov
   back, and the duty comes back for what the server gave up. Say why it gave it up (`stream_error`, `turns_away`).
 - **Make that exception the ground of the duty that replaces it** (`owes_reset`), in the same words: then a server that does neither owes the other, and the exception needs no
   condition "while it cannot go". The same words are missing in `frame_ok` too: look there for the frame that goes first, or in one datagram with its reason.
-- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show (`goaway_held`), or a life claims what is never sent.
+- **`l.out` is what was written by the end of the life.** No act says when. An exception read from it needs a duty beside it, or a limit that the acts show, or a life claims what is never sent.
 - **A critic lemma that opens `owes` goes in `critic/debt.rs`**: the same three lines went from 17% to 150% of the cap in another module, with what an `use` there brought in.
 
 **A liveness bound that leaves out bad steps one by one needs a server that loses one step for each.** `master::moves` drops each unlucky turn from its count; the rotation went on after such a turn, so each cost a round, and the clause was
@@ -318,6 +318,22 @@ and the critic lemmas that build an address from nothing then need it to share `
   excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
   and word the excuse by copies on their way (`flies_with`), which is what the count bounds.
 
+## From cl-recacts3
+- **A premise that holds "until a PTO" is usually an invariant of the lives that nobody carried.** `probes owed ⇒ some space unprobed` went in `home_run::home_slot` (between units), not in `home::sync` (between datagrams of the weave),
+  and each kind of unit keeps it its own way (`probes.rs`, `home_rtt::lemma_quiet_roomed`): nothing sent, datagram by datagram, or at the PTO. A fact about where inside a poll recovery acts (eviction before the first send)
+  is proved once on the run model and lifted along the transmit chain (`probes::lemma_chain_evicts`).
+
 ## From cl-witness4
 - **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
   `forall` over the events there ran five accepted histories over the cap.
+
+## From cl-lift2-moves
+- **What is proved of a wait from `at_rest` often holds at every clock read.** `view_sound` has `units::units_inv` at every view of the schedule: a connection that is not in the backlog has no `work_due`. So the facts of a wait (all fed, no
+  request unanswered) are facts of each open connection not queued (`uses_rest`), and the premise shrinks with no statement changed.
+- **Ask of each at-wait lemma what of `at_rest` it uses.** `resting::lemma_control_at` asked `used::idle` and used `pumped` alone, which holds at every view; so it serves queued connections at every clock read. `settled::clocked_ok` (flushed
+  output) is of every clock read too, slept or not.
+
+## From hs-clock
+- **At a clock read that is no wait, loss recovery's queue may hold records**, one freed a turn. A lemma that asks `!rec_has_backlog` is of waits only. What holds beside a queue: a record in it that is not
+  lost was acknowledged by a step (`crypt_kept::lemma_queue_acked`); while it holds a lost one nothing goes but a probe, so a duty to send is owed and not done there (row moves-lost-queue).
+- **To lift an at-wait lemma to clock reads**, cut the run at the read (`resting::lemma_cut_home`, `uses_hs::lemma_polls_cut`) and take `settled::owes_none` from the clock's unit; the `home_*` lemmas then apply as they are.

@@ -3242,6 +3242,12 @@ impl Streams {
         self.resets@.contains_key(id)
     }
 
+    /// Stream `id` has a receiving part of which no byte was handed to the application (`recv_unread`): the application
+    /// cannot have heard of the stream from its bytes (RFC 9114 §4.1).
+    pub open spec fn part_unread(&self, id: u64) -> bool {
+        self.rx_part(id) matches Some(r) && recv_unread(r.rfc())
+    }
+
     /// Our sending part of stream `id` has an entry and was reset (`send_reset` while the entry is there).
     pub open spec fn part_reset(&self, id: u64) -> bool {
         self.tx_part(id) matches Some(p) && is_reset(p.state())

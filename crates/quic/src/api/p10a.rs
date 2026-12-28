@@ -1,5 +1,5 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
-//! - `AdmissionApi` (bind-maxconns, cat-C10): admission and the Retry packet;
+//! - `AdmissionApi` (bind-maxconns): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
 //! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
 //! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers. `PathEvictApi` is
@@ -108,7 +108,7 @@ pub trait AdmissionApi: Sized {
 pub trait PathEvictApi: Sized {
     spec fn paths(&self) -> Paths;
 
-    /// Room for a new path in a full table: the first evictable path (`first_evictable`) removed, every other path
+    /// Room for a new path in a full table: the victim (`victim`) removed, every other path
     /// and the active one unchanged; none when no path is evictable (the caller drops the new path's datagram and
     /// counts it). O(MAX_PATHS).
     fn evict_for_new(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathId>)
@@ -118,7 +118,9 @@ pub trait PathEvictApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             final(self).paths().wf(),
-            r == first_evictable(old(self).paths().ids(), old(self).paths()),
+            r == victim(old(self).paths()),
+            // a table of three paths or more always has one: the active path and the last one validated are two
+            old(self).paths().ids().len() >= 3 ==> r is Some,
             r matches Some(q) ==> {
                 &&& !final(self).paths().has(q)
                 &&& final(self).paths().active_spec() == old(self).paths().active_spec()

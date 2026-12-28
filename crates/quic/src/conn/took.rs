@@ -708,6 +708,11 @@ impl Connection {
             }
         }
         assert(marks_from(v0, path, len, ps, n, v, z, None, w));
+        assert(err_new(v0, z, len, ps, n, None, w)) by {
+            super::bridge::lemma_bridge_close_spec();
+            super::bridge::lemma_bridge_out_log();
+            assert(w[n] == t);
+        }
         assert(conn_counted(v0, path, len, v0));
         assert(conn_firsts(v0, z, len, ps, None, w)) by {
             lemma_marks_first_fit(v0, path, len, f, ps.take(n), took, v);

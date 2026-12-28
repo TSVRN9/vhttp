@@ -121,8 +121,8 @@ pub proof fn lemma_rx_took(c0: SpecConn, c1: SpecConn, path: PathId, len: usize,
         quic::rfc_conn::conn_took_logged(c0, c1, path, len, now, ps, e, took),
         quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
         c1.rx_log == c0.rx_log + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), ps, took),
-        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::frame_ended(c1) || quic::conn::ended_by(c1,
-            quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1) && quic::conn::first_fits(c0, len, (e->0).1),
+        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() > 0 ==> quic::rfc_conn::closed_why_of(c0, c1, len, ps, e, took),
+        c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing && ps.len() == 0 ==> quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log),
 {
     reveal(quic::rfc_conn::conn_closed_why);
     reveal(quic::rfc_conn::conn_took_logged);
@@ -692,6 +692,7 @@ proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         c1.v_phase_spec() is Closing,
         rx_pkts(c1) == got_pkts(g),
         c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
+        judged_clean(c1),
         e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
         e->Some_0.0 == code,
     ensures
@@ -1137,6 +1138,40 @@ proof fn lemma_params_given(v: SpecQuicServer)
     }
 }
 
+/// Which packet the connection's close names: a frame of one taken, unless the error did with no frame processed
+/// ending the connection before it.
+proof fn lemma_by_frame(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>, code: u64) -> (frame: bool)
+    requires
+        took.len() == ps.len(),
+        c0.v_phase_spec() is Open,
+        c1.v_phase_spec() is Closing,
+        c1.v_close_spec() matches Some((_, c, _)) && c == code,
+        c1.v_closed_for(c0, ps, took, e, code),
+        quic::conn::conn_marked(c0, c1, path, len, ps, e, took),
+        ps.len() > 0 ==> quic::rfc_conn::closed_why_of(c0, c1, len, ps, e, took),
+        ps.len() == 0 ==> quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log),
+    ensures
+        frame ==> quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code),
+        !frame ==> e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code && quic::conn::first_fits(c0, len, e->Some_0.1)
+            && judged_clean(c1),
+{
+    lemma_unfold_v_closed_for(c1, c0, ps, took, e, code);
+    if ps.len() > 0 && !(quic::conn::ended_by(c1, quic::conn::error_code_v(e)) && c1.v_refused_new(c0, ps, took, (e->0).1)
+        && quic::conn::first_fits(c0, len, (e->0).1) && quic::rfc_conn::all_judged(quic::rfc_conn::ends_of(c1), c1.rx_log, c1.out_log)) {
+        assert(quic::rfc_conn::frame_ended(c1) && quic::conn::closed_by_taken(c0, c1, ps, took));
+        true
+    } else {
+        assert(e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code);
+        assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
+            reveal(quic::conn::conn_marked);
+        }
+        assert(judged_clean(c1)) by {
+            reveal(judged_clean);
+        }
+        false
+    }
+}
+
 /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -1224,7 +1259,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         let code = c1.v_close_spec()->Some_0.1;
         lemma_unfold_v_closed_for(c1, c0, ps, took, e, code);
         reveal(closed_told);
-        if quic::rfc_conn::frame_ended(c1) && exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code) {
+        if lemma_by_frame(c0, c1, path, len, ps, e, took, code) {
             let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(c0.v_out_log(), ps[i], code);
             lemma_run_has(top, cfg, tp, a, d, gn, ps, took, i);
             let j = choose|j: int| a.len() <= j < g.len() && (#[trigger] g[j] matches TlsCall::Got { p, .. } && p == ps[i]);
@@ -1232,10 +1267,6 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
             lemma_enters_gots(c0, c1, path, len, now, rand, d, gn, ps, e, took, a, g);
             g
         } else {
-            assert(e is Some && c1.v_refused_new(c0, ps, took, e->Some_0.1) && e->Some_0.0 == code);
-            assert(quic::conn::first_fits(c0, len, e->Some_0.1)) by {
-                reveal(quic::conn::conn_marked);
-            }
             let b = lemma_rx_refused(v, ks, d, ps, e, c1, took, g, code);
             assert(b[g.len() as int] == b.last());
             assert(g.len() >= a.len()) by {
@@ -1327,6 +1358,15 @@ proof fn lemma_dgram_shut(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
         reveal(conn_step_on_datagram);
         reveal(quic::rfc_conn::conn_ends_last);
     }
+    assert(judged_clean(v.h3s.conn) ==> judged_clean(c1)) by {
+        reveal(conn_step_on_datagram);
+        lemma_kept_elim(c1, v.h3s.conn);
+        assert(c1.v_pns_same(v.h3s.conn) && c1.v_out_log() == v.h3s.conn.v_out_log());
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(c1, v.h3s.conn);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(c1);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_client_scid_spec(v.h3s.conn);
+        lemma_judged_on(c1, v.h3s.conn);
+    }
     lemma_logs_none(v, kp2, c1, d);
     lemma_app_refl(v.log);
     reveal(enters);
@@ -1416,6 +1456,7 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         c.v_live(PacketKind::Initial) ==> v.h3s.conn.v_live(PacketKind::Initial),
         c == v.h3s.conn || c.v_keyed_same(v.h3s.conn),
         c.v_close_spec() == v.h3s.conn.v_close_spec(),
+        c != v.h3s.conn ==> (judged_clean(v.h3s.conn) ==> judged_clean(c)),
         kp_led(v.kp, kp, v.log, d),
         c.v_odcid_spec() == v.h3s.conn.v_odcid_spec(),
         c.v_client_scid_spec() == v.h3s.conn.v_client_scid_spec(),
@@ -1483,6 +1524,9 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
     lemma_unfold_v_pns_same(c2, c1);
     lemma_unfold_v_client_scid_spec(c2);
     lemma_unfold_v_client_scid_spec(c1);
+    assert(c2.v_out_log() == c1.v_out_log()) by {
+        reveal(conn_step_on_reset_candidate);
+    }
     lemma_taken_kept(c2, c1, b);
     assert(conn_ran(v.h3s.conn.ld, c2, v.log, b));
     assert(v.log.len() <= b.len()) by {

@@ -154,10 +154,27 @@ pub open spec fn conn_moved_asked(old: SpecConn, new: SpecConn) -> bool {
 //# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
 //# frame so that it can associate the peer's response with the
 //# corresponding PATH_CHALLENGE.
+/// Path `q` waits for the second validation and none is underway or given up.
+pub open spec fn path_unprobed(p: crate::path::Paths, q: PathId) -> bool {
+    p.ever(q) && p.mtu_due(q) && !p.mtu_failed_spec(q)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# To ensure that the path MTU is large enough, the endpoint
+//# MUST perform a second path validation by sending a PATH_CHALLENGE
+//# frame in a datagram of at least 1200 bytes.
+/// A datagram leaves a path newly without its second validation only when both of the draws its probes may use are spent
+/// (the other two are the move's, §9.3.3), each on a challenge started (`conn_chals_drawn`). The probe is then owed with the
+/// next packet on the path.
+pub open spec fn conn_probes_kept(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] path_unprobed(new.paths.paths, q) && !path_unprobed(old.paths.paths, q) ==> new.paths.chal_used >= 2
+}
+
 /// The challenges a step starts are distinct slices of `rand`, its random input.
 pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -> bool {
     &&& new.paths.chal_used <= 4
     &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, new.paths.chal_used as int)
+    &&& crate::conn::chals_all(old.paths.paths, new.paths.paths, 0, new.paths.chal_used as int)
 }
 
 /// A step starts no challenge.

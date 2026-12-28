@@ -154,10 +154,10 @@ pub proof fn lemma_spoken_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>,
 }
 
 /// `on_stream_reset`.
-pub proof fn lemma_spoken_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_spoken_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
         !old.v_closed(),
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_inv(new),
     ensures
         h3_spoken_kept(old, new),

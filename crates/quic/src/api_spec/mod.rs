@@ -19,6 +19,9 @@ pub mod conn_fed;
 pub mod echoes;
 #[cfg(verus_keep_ghost)]
 pub mod conn_on;
+/// Proof only: what `conn_step_on_datagram` owes (RFC 9000 §8.2.3, §14).
+#[cfg(verus_keep_ghost)]
+pub mod dgram_owes;
 pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
 #[cfg(verus_keep_ghost)]
@@ -136,6 +139,7 @@ pub mod road;
 pub mod ack_due;
 pub mod path_by;
 pub mod path_heard;
+pub mod path_reset;
 #[cfg(verus_keep_ghost)]
 pub mod ld_thm;
 #[cfg(verus_keep_ghost)]

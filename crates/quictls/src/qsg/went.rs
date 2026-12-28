@@ -589,6 +589,9 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
         new.h3s.conn.v_phase_spec() is Open ==> old.h3s.conn.v_phase_spec() is Open && calm(old.h3s.conn.ld, new.h3s.conn.ld),
         new.h3s.conn.v_phase_spec() is Open ==> forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t),
         new.h3s.conn.v_phase_spec() is Open ==> unfired(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
+        // RFC 9002 §6.2.4: a packet is given up only before the poll sends any.
+        new.h3s.conn.v_phase_spec() is Open ==> forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted
+            ==> quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps),
         // RFC 9002 §7.8: only a poll that sent nothing marks the window.
         new.h3s.conn.v_phase_spec() is Open && p is Some ==> unmarked(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int),
         new.log == old.log,
@@ -600,6 +603,10 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     if new.h3s.conn.v_phase_spec() is Open {
         let mad = m.h3s.conn.v_peer_mad_spec();
         lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted implies
+            quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps) by {
+            reveal(quic::api_spec::ld_run::ld_polled);
+        }
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
         assert(mad == ack_tp_in(old.log).mad) by {
             reveal(transmit_step);

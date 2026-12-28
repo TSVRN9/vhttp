@@ -30,6 +30,7 @@ def auth(v):  # RFC 3986 section 3.2; no value of the table holds an IP literal'
     return re.fullmatch(rb"(?:(?:" + n + rb"|:)*@)?" + n + rb"*(?::[0-9]*)?", v, re.S) is not None
 def sch(v): return re.fullmatch(rb"[A-Za-z][A-Za-z0-9+.-]*", v) is not None
 def ci(v, lit): return v.lower() == lit if all(b < 128 for b in v) else False
+def pch(v): return all(0x21 <= b <= 0x7e and b not in b'"#<>' for b in v)
 def b(x): return "true" if x else "false"
 arms = []
 for i, (n, v) in enumerate(ents):
@@ -38,7 +39,8 @@ for i, (n, v) in enumerate(ents):
         f"pseudo: {b(n[:1]==b':')}, value_ok: {b(valid_value(v))}, no_at: {b(64 not in v)}, af: {b(af(v) and auth(v))}, "
         f"trailers: {b(v==b'trailers')}, connect: {b(v==b'CONNECT')}, http: {b(ci(v,b'http'))}, "
         f"https: {b(ci(v,b'https'))}, cl: {b(len(v)>0 and v.isdigit() and int(v)<2**64)}, eq_prev: true, "
-        f"tok: {b(len(v)>0 and all(c in tchar or 65 <= c <= 90 for c in v))}, auth: {b(auth(v))}, sch: {b(sch(v))} }}")
+        f"tok: {b(len(v)>0 and all(c in tchar or 65 <= c <= 90 for c in v))}, auth: {b(auth(v))}, sch: {b(sch(v))}, "
+        f"pch: {b(pch(v))} }}")
 spec = "".join(("    if" if i == 0 else " else if") + f" i == {i} {{\n{a}\n    }}" for i, a in enumerate(arms)) + \
     " else {\n" + arms[0] + "\n    }\n"
 ex = "".join(f"        {i} => {a.strip()},\n" for i, a in enumerate(arms))

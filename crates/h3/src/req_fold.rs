@@ -373,7 +373,12 @@ fn path_ok(sec: &Section, m: usize, p: usize) -> (r: bool)
     }
     let b = sec.value_byte(p, 0);
     if b == 47 {
-        return true;
+        let s = sec.sum(p);
+        proof {
+            sec.lemma_wf();
+            assert(line_sum_ok(sec@, p as int, s));
+        }
+        return s.pch;
     }
     if !(n == 1 && b == 42 && sec.value_len(m) == 7) {
         return false;

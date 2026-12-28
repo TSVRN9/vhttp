@@ -671,6 +671,35 @@ proof fn lemma_fed(r: Run, n: nat)
     }
 }
 
+/// What TLS is given is what came, in order.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_given(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        good_run(r),
+    ensures
+        act(r, n as int) matches Act::Tls { level, data, rand } && tls_ok(hist(r), upto(r, n), level, data, rand),
+{
+    lemma_fed(r, n);
+    lemma_event(r);
+    lemma_turns(r);
+    assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
+    assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
+}
+
+/// The level it is given for is not over.
+#[verifier::spinoff_prover]
+proof fn lemma_tls_level(r: Run, n: nat)
+    requires
+        n == 1 || n == 5,
+        good_run(r),
+    ensures
+        act(r, n as int) matches Act::Tls { level, .. } && !level_over(hist(r), r.cfg, life(r), upto(r, n), level),
+{
+    lemma_complete(r, n);
+    lemma_tls(r, n);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_tls_act(r: Run, n: nat)
     requires
@@ -679,13 +708,10 @@ pub proof fn lemma_tls_act(r: Run, n: nat)
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {
-    lemma_fed(r, n);
-    lemma_event(r);
-    lemma_turns(r);
-    lemma_complete(r, n);
-    lemma_tls(r, n);
-    assert(r.ch =~= r.ch.subrange(0, r.ch.len() as int));
-    assert(r.fin =~= r.fin.subrange(0, r.fin.len() as int));
+    hide(tls_ok);
+    hide(level_over);
+    lemma_tls_given(r, n);
+    lemma_tls_level(r, n);
     assert(upto(r, n).last() == act(r, n - 1));
     lemma_let_act(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int));
 }

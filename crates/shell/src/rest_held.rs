@@ -22,7 +22,7 @@ use crate::used::*;
 use crate::woven::*;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::sp;
+use quic::api::recovery::{sp, MAX_RECORDS};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fold::waiting;
 use quic::api_spec::ld_run::LdRun;
@@ -45,14 +45,15 @@ use crate::home_begun::{begun_as, lemma_begun, settled_in};
 
 verus! {
 
-/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, no RETIRE_CONNECTION_ID and no STOP_SENDING, and by a
+/// While the handshake is complete and a full datagram may go, the table of packets sent holding a place: no HANDSHAKE_DONE is
+/// owed (RFC 9001 §4.1.2). And while it holds one below `N_DATA` (`may_go`): no RETIRE_CONNECTION_ID and no STOP_SENDING, and by a
 /// server whose configuration lets a client speak HTTP/3 no credit, for the connection or a stream.
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     &&& hs_complete(h, cfg, l, a) ==> settled_in(h, cfg, l, a)
     &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
+    &&& hs_complete(h, cfg, l, a) && may_fly(h, cfg, l, a) && tracked(h, cfg, l, a) < MAX_RECORDS && !spent(h, cfg, l, a) ==> !owes_done(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
-        &&& !owes_done(h, cfg, l, a)
         &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
         &&& streams_quiet(h, cfg, a)
         &&& bytes_quiet(h, a)
@@ -128,6 +129,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         fed(cfg, run[k].slots[c].q),
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+        crate::never_out::never_excluded(run[k].slots[c].q, ls[led_of(run, units, k).0.who[c]]),
     ensures
         none_owed(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
 {
@@ -144,11 +146,15 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_begun(g, cfg, ls, r2, u2, k, c, x);
     reveal(none_owed);
     if may_go(g, cfg, l, a) {
+        crate::home_crypto::lemma_empty_free(q.h3s.conn.ld.now_state().v);
         crate::home_crypto::lemma_hs_quiet(g, cfg, ls, r2, u2, k, c, x);
+    }
+    if hs_complete(g, cfg, l, a) && may_fly(g, cfg, l, a) && tracked(g, cfg, l, a) < MAX_RECORDS && !spent(g, cfg, l, a) {
+        lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
+        lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
     }
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
-        lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
         assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
         }

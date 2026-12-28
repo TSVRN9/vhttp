@@ -137,3 +137,26 @@ fn answers_from_the_address_asked() {
         negotiates("127.0.0.1:0", &format!("{ip}:{}", s.1));
     }
 }
+
+/// No call a turn makes on the socket waits: the socket does not block, so a send the kernel has no room for is a lost
+/// datagram (docs/rca/2026-12-28-a-send-that-waited.md).
+#[test]
+fn the_socket_does_not_block() {
+    let s = serve("127.0.0.1");
+    negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
+    let dir = format!("/proc/{}", s.0.id());
+    let mut sockets = 0;
+    for e in std::fs::read_dir(format!("{dir}/fd")).unwrap() {
+        let e = e.unwrap();
+        let Ok(to) = std::fs::read_link(e.path()) else { continue };
+        // standard input, output and error are the test's
+        if e.file_name().to_str().unwrap().parse::<i32>().unwrap() < 3 || !to.to_str().unwrap().starts_with("socket:") {
+            continue;
+        }
+        let info = std::fs::read_to_string(format!("{dir}/fdinfo/{}", e.file_name().to_str().unwrap())).unwrap();
+        let flags = info.lines().find_map(|l| l.strip_prefix("flags:")).unwrap().trim();
+        assert_ne!(u32::from_str_radix(flags, 8).unwrap() & 0o4000, 0, "O_NONBLOCK, flags {flags}");
+        sockets += 1;
+    }
+    assert_eq!(sockets, 1);
+}

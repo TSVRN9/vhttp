@@ -148,6 +148,8 @@ pub open spec fn kp_inv(v: SpecKeyPhase) -> bool {
     &&& hp_same(v.cur, v.next)
     &&& v.prev_rx matches Some(k) ==> k.hp == v.cur.rx.hp
     &&& v.sent < conf_limit()
+    // past the first phase, the keys before are held until a packet under the current ones was opened (RFC 9001 §6.1)
+    &&& v.gen > 0 && v.first_rx is None ==> v.prev_rx is Some
     // the packet that began the phase is one of the phase
     &&& v.unacked_update matches Some(t) ==> (v.first_rx matches Some(f) && f <= t)
     &&& kp_history(v.phase, v.gen, v.prev_rx is Some, v.first_rx, (v.top, v.top_prev, v.top_older), v.rx, v.tx)

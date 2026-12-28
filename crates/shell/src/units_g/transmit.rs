@@ -198,14 +198,14 @@ proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option
     assert(polls_left(z) < polls_left(m));
 }
 
-/// `calls` transmits of at most `x_q(MAX_DATAGRAM)` and the bookkeeping fit `MAX_POLLS` units.
+/// `calls` transmits of at most `x_q(MAX_DATAGRAM)`, a poll's share each, and the bookkeeping fit a transmit's share.
 pub proof fn lemma_tx_room(calls: nat, n: nat)
     requires
         calls <= MAX_POLLS,
     ensures
-        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= MAX_POLLS as nat * x_unit(n),
+        calls * x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS <= x_polls(n),
         calls < MAX_POLLS ==> calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) + 4 * x_q(0) + x_tm() + SHELL_OPS
-            <= MAX_POLLS as nat * x_unit(n),
+            <= x_polls(n),
         calls * x_q(MAX_DATAGRAM as nat) + x_q(MAX_DATAGRAM as nat) == (calls + 1) * x_q(MAX_DATAGRAM as nat),
 {
     lemma_envelope_values();
@@ -213,34 +213,25 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
     quictls::api::lemma_qs_cost_values();
     let t = x_q(MAX_DATAGRAM as nat);
     let u = x_unit(n);
+    let q = x_poll(n);
     let p = MAX_POLLS as nat;
     assert(u >= 0x4000_0000_0000);
+    assert(q >= 0x40_0000_0000);
     assert(MAX_DATAGRAM == 1200);
     assert(t == x_q(0) + 1200 * 0x200_0000);
-    assert(t + 5 * x_q(0) + 2 * x_tm() <= u);
+    assert(t <= q);
+    assert(5 * x_q(0) + 2 * x_tm() <= u);
     assert(calls * t + t == (calls + 1) * t) by (nonlinear_arith);
+    assert(calls * t <= p * q) by (nonlinear_arith)
+        requires
+            t <= q,
+            calls <= p,
+    ;
     if calls < p {
-        assert(calls * t <= calls * u) by (nonlinear_arith)
+        assert(calls * t + t <= p * q) by (nonlinear_arith)
             requires
-                t <= u,
-        ;
-        assert(calls * u + u <= p * u) by (nonlinear_arith)
-            requires
+                t <= q,
                 calls + 1 <= p,
-        ;
-    } else {
-        assert((calls - 1) * t <= (calls - 1) * u) by (nonlinear_arith)
-            requires
-                t <= u,
-                calls >= 1,
-        ;
-        assert((calls - 1) * t + t == calls * t) by (nonlinear_arith)
-            requires
-                calls >= 1,
-        ;
-        assert((calls - 1) * u + u == p * u) by (nonlinear_arith)
-            requires
-                calls == p,
         ;
     }
 }
@@ -248,9 +239,9 @@ pub proof fn lemma_tx_room(calls: nat, n: nat)
 /// A transmit's share, with the bytes it sent or without.
 proof fn lemma_tx_share(k: nat, n: nat)
     ensures
-        forall|d: nat| MAX_POLLS as nat * x_unit(n) <= #[trigger] x_transmit(d, n),
+        forall|d: nat| x_polls(n) <= #[trigger] x_transmit(d, n),
 {
-    assert forall|d: nat| MAX_POLLS as nat * x_unit(n) <= #[trigger] x_transmit(d, n) by {
+    assert forall|d: nat| x_polls(n) <= #[trigger] x_transmit(d, n) by {
         assert(c_turn_byte() * d >= 0) by (nonlinear_arith);
     }
 }
@@ -433,7 +424,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let c = slot as usize;
         proof {
             lemma_turn_values();
-            assert(b0 >= MAX_POLLS as nat * x_unit(n) + SHELL_OPS) by (nonlinear_arith)
+            assert(b0 >= x_polls(n) + SHELL_OPS) by (nonlinear_arith)
                 requires
                     c_turn_byte() == 0x800_0000,
                     out_max() == 673 * 1200 && SHELL_OPS == 0x300,
@@ -691,7 +682,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             slot_on_paths(s0),
             rested::<S>(s0.q),
             tokens_held(s0.q.v_conn_spec()),
-            old(b).n() >= MAX_POLLS as nat * x_unit(n),
+            old(b).n() >= x_polls(n),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -760,7 +751,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 n0 == h0.len(),
                 h.take(n0) == h0,
                 forall|i: int| 0 <= i < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, i),
-                b0 >= MAX_POLLS as nat * x_unit(n),
+                b0 >= x_polls(n),
                 b0 - b.n() <= (k + (if done { 1int } else { 0int })) * x_q(MAX_DATAGRAM as nat),
             decreases (if done { 0int } else { 1int }), polls_left(g.q.view()),
         {

@@ -336,3 +336,20 @@ fn content_length_overflow_one_body() {
     assert_eq!(ev.len(), 2);
     assert!(matches!(&ev[1], ReqEvent::Body(b) if b == b"hello"));
 }
+
+/// RFC 9114 §4.1.2, §4.3.1: a `:path` with a byte no request target holds is malformed, through the server's own
+/// decoder (literal and static-name lines), and no head is delivered.
+#[test]
+fn path_bytes() {
+    let get = |p: &str| {
+        headers(&[fl(":method", "GET"), fl(":scheme", "https"), fl(":authority", "example.com"), fl(":path", p)])
+    };
+    for p in ["/a b", "/a\tb", "/a HTTP/1.1", "/x#frag", "/\u{e9}", "/<a>", "/\"", "/\u{7f}"] {
+        for r in [run(&get(p), true), run_bytewise(&get(p), true)] {
+            assert_eq!(r, (Err(ReqError::Stream(H3_MESSAGE_ERROR)), vec![]), "{p:?}");
+        }
+    }
+    for p in ["/", "//x", "/a?b=c&d[]=%20|{}^`\\", "/!$'()*+,;:@-._~"] {
+        assert_eq!(run(&get(p), true), (Ok(()), get_events()), "{p:?}");
+    }
+}

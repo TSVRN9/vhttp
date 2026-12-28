@@ -221,7 +221,7 @@ proof fn lemma_first_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
 }
 
 /// No CONNECTION_CLOSE among the frames.
-proof fn lemma_unclosed(fs: Seq<Fr>)
+pub proof fn lemma_unclosed(fs: Seq<Fr>)
     requires
         forall|i: int| 0 <= i < fs.len() ==> !((#[trigger] fs[i]).f is ConnectionClose),
     ensures

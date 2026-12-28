@@ -207,6 +207,23 @@ impl Connection {
         }
     }
 
+    /// Stream `id` has a receiving part of which no byte was handed over.
+    pub fn stream_unread_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            final(bud).asked() <= old(bud).asked(),
+            r == (self.view_spec().streams.streams matches Some(s) && s.part_unread(id)),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+    {
+        proof { reveal(parts::wf_streams); }
+        match &self.streams {
+            Some(s) => s.part_unread_b(id, Tracked(bud)),
+            None => false,
+        }
+    }
+
     pub fn now(&self) -> (r: u64)
         ensures
             r == self.now_spec(),

@@ -423,9 +423,9 @@ pub proof fn lemma_open_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, f
 }
 
 /// `on_stream_reset` on a request stream h3 owes or is owed: h3 resets it.
-pub proof fn lemma_silent_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_silent_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         !old.v_closed(),
         id % 4 == 0,
         h3_silent(old, id),
