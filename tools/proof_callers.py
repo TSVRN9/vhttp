@@ -49,8 +49,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rust_names  # noqa: E402
 
 MAX_UNCALLED = 81  # lower this in the commit that deletes lines
-MAX_UNSHIPPED = 181  # the same for tools/proof-unshipped.txt
+MAX_UNSHIPPED = 34  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
+WITNESSES = 'tools/proof-witnesses.txt'
+WITNESS = re.compile(r'(?:sat|sanity)_')
 MAX_PROVED = 17  # the same for tools/proved-unshipped.txt
 PROVED = 'tools/proved-unshipped.txt'
 GHOST = re.compile(r'\b(?:spec|uninterp|axiom)\b')
@@ -198,11 +200,43 @@ class Graph:
         got = [{p for p in by.get(n.split('::')[-1], ()) if ('::' + p).endswith('::' + n)} for n in names]
         return {p for ps in got if len(ps) == 1 for p in ps}
 
-    def unreached(self, listed):
-        """(proof fns no exec fn reaches, those only exec fns that do not ship reach), listed proof fns taken as roots."""
+    def unreached(self, listed, witnesses=frozenset()):
+        """(proof fns no exec fn reaches, those only exec fns that do not ship reach), listed proof fns and witnesses
+        taken as roots."""
         start = self.roots | listed
         every = self.reach(start | self.exec)
-        return set(self.proofs) - every, (set(self.proofs) & every) - self.reach(start | self.shipped)
+        return set(self.proofs) - every, (set(self.proofs) & every) - self.reach(start | self.shipped | witnesses)
+
+    def witnesses(self, listed):
+        """(the exec fns tools/proof-witnesses.txt lists, what is wrong with its lines); listed: the listed proof fns."""
+        if not os.path.exists(os.path.join(self.root, WITNESSES)):
+            return set(), []
+        got, bad, seen = {}, [], set()
+        for n, l in enumerate(self.text(WITNESSES).split('\n'), 1):
+            if not l.strip() or l.startswith('#'):
+                continue
+            k, _, why = l.partition('\t')
+            at = '%s:%d: ' % (WITNESSES, n)
+            crate, _, rest = k.partition('::')
+            hit = [p for p in self.exec if p.startswith(crate + '::') and ('::' + p).endswith('::' + rest)]
+            if k in seen:
+                bad.append(at + '%s listed twice' % k)
+            elif '\t' in why or not why.strip():
+                bad.append(at + 'not `crate::name<TAB>reason`')
+            elif len(hit) != 1:
+                bad.append(at + '%s names %d exec fns (delete the line, or write the path of the one meant)' % (k, len(hit)))
+            elif not WITNESS.match(hit[0].split('::')[-1]):
+                bad.append(at + '%s is no witness: only an exec fn named `sat_*` or `sanity_*` may be listed' % k)
+            elif hit[0] in self.shipped:
+                bad.append(at + '%s ships (delete the line)' % k)
+            else:
+                got[hit[0]] = at + k
+            seen.add(k)
+        for p, at in sorted(got.items()):   # each line earns its place
+            rest = self.roots | listed | self.shipped
+            if not (self.reach({p}) & set(self.proofs)) - self.reach(rest | (set(got) - {p})):
+                bad.append('%s: every proof it reaches is reached without it (delete the line)' % at)
+        return set(got), bad
 
     def holders(self, un):
         """{exec fns that do not ship and call into un: the part of un they reach}, the largest group first."""
@@ -264,7 +298,10 @@ def main(argv):
         elif k in g.key and k not in uncalled:
             bad.append(at + '%s has a caller now (delete the line, lower MAX_UNCALLED)' % k)
     listed = {k for _, k, _ in rows}
-    cycle, dead = g.unreached({g.key[k] for k in listed | uncalled if k in g.key})   # an uncalled one fails below, for itself alone
+    roots = {g.key[k] for k in listed | uncalled if k in g.key}   # an uncalled one fails below, for itself alone
+    witnesses, more = g.witnesses(roots)
+    bad += more
+    cycle, dead = g.unreached(roots, witnesses)
     if argv[1:] == ['--unshipped']:
         for top, ks in g.holders(dead):
             print('%d held by %s: %s' % (len(ks), ', '.join(top), ', '.join(ks)))

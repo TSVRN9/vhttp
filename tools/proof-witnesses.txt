@@ -1,0 +1,8 @@
+# Exec witnesses, read by tools/proof_callers.py: `crate::name<TAB>why it stays`. A witness is an exec fn that never ships and is named
+# `sat_*` or `sanity_*`: it builds values with the constructors themselves (no ghost code can build a `Vec`) and hands them to lemmas, so
+# Verus checks each of those lemmas' `requires` at the call. That is the gate's own concern (C30: a premise gone unsatisfiable), met
+# mechanically, which a proof fn with the same `requires` and no caller would not be. A listed witness is a root of the call graph.
+ctmir::sanity_builders	ctmir::sem's sanity facts (TRUSTED.md's audit of the trusted semantics): each small crate built and its facts drawn
+quic::sat_ConnApi_open	ConnApi's satisfiability witness from an Open view (SAT-OPEN, docs/rca/2026-12-07-sat-open-vacuous.md)
+quic::sat_conn_evicts	conn_evicts' satisfiability witness (design §7.3): a full path table evicts and replaces (sc-cf-path-evict wires the step)
+quic::sat_cack_r1	CONN-ACK completeness is not vacuous after a discard (CACK-R1, docs/rca/2026-12-09-recorded-vacuous-after-discard.md)
