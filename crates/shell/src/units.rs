@@ -373,14 +373,6 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// What callers may use of `wf`.
-    /// The ring holds a slot once.
-    proof fn lemma_ring_unique(&self)
-        requires
-            self.wf(),
-        ensures
-            self.view().backlog.no_duplicates(),
-    ;
-
     proof fn lemma_wf(&self)
         requires
             self.wf(),
@@ -392,6 +384,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             crate::theorem::routes_held(self.view()),
             // each connection keeps its own invariants (`dropped`)
             slots_sound(self.view()),
+            // the ring holds a slot once
+            self.view().backlog.no_duplicates(),
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
