@@ -22,7 +22,6 @@ use crate::opens_here::opens_under;
 use crate::reason_ids::*;
 use crate::received::at_read;
 use crate::resets_left::{lemma_clock_before, lemma_clock_next};
-use crate::second_out::none_app;
 use crate::strip::*;
 use crate::theorem::*;
 use crate::whys::*;
@@ -113,13 +112,11 @@ pub open spec fn turned_oddly(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>,
     ||| full_record(h, c, p.kind, p.pn) && !in_order_at(b, n, at, off)
 }
 
-/// The 1-RTT keys of generation `g` for the datagram `h[at]`, `m` acts into life `l`, where it is not proved that they are tried: the server began a
-/// generation of its own within the turn, before the datagram; or `g` is the one before the last used and a packet of the one after that came, or no 1-RTT
-/// packet of the client's was opened (carryover e4-gen-tried).
-pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: nat, k: PacketKind, m: int) -> bool {
-    let (c, u) = (l.acts.take(m), at_read(h, l, at));
+/// The 1-RTT keys for the datagram `h[at]`, `m` acts into life `l`, where it is not proved that they are tried: the server began a generation of its own
+/// within the turn, before the datagram (carryover e4-gen-tried).
+pub open spec fn left_behind(h: Seq<Ev>, l: Life, at: int, k: PacketKind, m: int) -> bool {
     &&& k is OneRtt
-    &&& gen_used(c) != gen_used(u) || g + 1 == gen_used(c) && (none_app(c) || shown_before(h, cfg, l, c, at, g + 2))
+    &&& gen_used(l.acts.take(m)) != gen_used(at_read(h, l, at))
 }
 
 /// Where nothing is proved of the packet at `off` of `h[at]`, which opens as `p` under generation `g` or is in error (`bad`), for life `l`, whose first
@@ -130,7 +127,7 @@ pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: n
 #[verifier::opaque]
 pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
-    ||| left_behind(h, cfg, l, at, g, p.kind, m)
+    ||| left_behind(h, l, at, p.kind, m)
     ||| bad && before_error(h, cfg, l, a, d, off)
     ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p, bad)
 }
@@ -597,13 +594,11 @@ proof fn lemma_tries_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, c: Seq<
         forall|i: int| u.len() <= i < c.len() ==> !is_rx(#[trigger] c[i]),
         tls(h, cfg, l, c) == tls(h, cfg, z, a),
         gen_used(c) == gen_used(u),
-        !(g + 1 == gen_used(c) && (none_app(c) || shown_before(h, cfg, l, c, at, g + 2))),
     ensures
         (g == gen_used(c) && !shown_before(h, cfg, l, c, at, g + 1)) || (g == gen_used(c) + 1 && may_update(c, gen_used(c), pn)) || (g + 1 == gen_used(c)
-            && !none_app(c) && !shown_before(h, cfg, l, c, at, g + 1) && !shown_before(h, cfg, l, c, at, g + 2)),
+            && !shown_before(h, cfg, l, c, at, g + 1)),
 {
     hide(shown_before);
-    hide(none_app);
     hide(tls);
     let k = PacketKind::OneRtt;
     lemma_strip_gens(u, k);
@@ -632,17 +627,16 @@ proof fn lemma_asked_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
         tries_gen(h, cfg, z, at_read(h, z, at), at, p.kind, g, p.pn),
         p.kind is OneRtt ==> kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, z, at_read(h, z, at), p.kind, g)->0.rx.hp) == (g % 2 == 1),
     ensures
-        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, cfg, l, at, g, p.kind, m),
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, l, at, p.kind, m),
 {
     hide(keys_of);
     hide(kp_bit);
     hide(shown_before);
-    hide(none_app);
     hide(tries_gen);
     hide(may_update);
     reveal(must_try);
     let k = p.kind;
-    if k is OneRtt && !left_behind(h, cfg, l, at, g, k, m) {
+    if k is OneRtt && !left_behind(h, l, at, k, m) {
         let (c, a, u) = (l.acts.take(m), at_read(h, z, at), at_read(h, l, at));
         lemma_reads_alike(h, cfg, l, z, at, m, e, k);
         assert(l.odcid == z.odcid && l.tp == z.tp) by {
@@ -1208,7 +1202,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
         each_answered(h, cfg, l, at, m, e),
         !packet_corner(h, cfg, l, at, off, g, p, bad),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
-        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, cfg, l, at, g, p.kind, m),
+        must_try(h, cfg, l, l.acts.take(m), at, off, g, p.kind, p.pn) || left_behind(h, l, at, p.kind, m),
         !odd_initial(l.acts, ev_data(h[at]), p),
         !crate::second_out::to_another(ev_data(h[at]), p.dcid),
     ensures
@@ -1223,7 +1217,7 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
 {
     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
-    assert(!left_behind(h, cfg, l, at, g, p.kind, m) && !(bad && before_error(h, cfg, l, c, d, off))) by {
+    assert(!left_behind(h, l, at, p.kind, m) && !(bad && before_error(h, cfg, l, c, d, off))) by {
         reveal(corner_at);
     }
     assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
