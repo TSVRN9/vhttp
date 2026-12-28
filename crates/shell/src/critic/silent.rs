@@ -126,6 +126,7 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
         ({
             let u = Unit::Datagram { d, from, now, rnd: work_rand(h) };
             &&& exists|at: (int, int)| #[trigger] drew_at(h, u, at)
+            &&& exists|q: int| #[trigger] work_drew(h, q, work_rand(h))
             &&& draws_once(run.push(new), units.push(u))
         }),
 {
@@ -134,6 +135,11 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
     assert(h[h.len() - 2] is Clock);
     assert(p + m =~= bytes);
     lemma_draw_start(h, run, units, p, m);
+    assert(work_drew(h, h.len() - 1, work_rand(h))) by {
+        lemma_drawn_refl(m);
+        assert(half_at(h, h.len() - 1, false, m));
+        assert(drawn_pool(m, m));
+    }
     lemma_drawn_refl(p);
     lemma_drawn_refl(m);
     assert(quiet_on(h, h)) by {

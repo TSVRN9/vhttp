@@ -201,6 +201,54 @@ pub proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     }
 }
 
+/// A pool whose ranges are all IDs of `q` gives `q` no new one.
+pub proof fn lemma_own_rand(p2: Seq<u8>, q: SpecQuicServer)
+    requires
+        p2.len() == RAND_POOL,
+        own_ranges(p2, draws_of(q)),
+    ensures
+        quictls::cids::rand_own(q, rand_of(p2)),
+{
+    let k = qs_rand_cids(rand_of(p2));
+    lemma_work_cid(p2, 0);
+    assert forall|x: Seq<u8>| #[trigger] k.contains(x) implies draws_of(q).contains(x) by {
+        let j = choose|j: int| 0 <= j < k.len() && k[j] == x;
+        lemma_work_cid(p2, j);
+        assert(draws_of(q).contains(cand(p2, j)));
+    }
+}
+
+/// What a datagram's random input lets its connection issue: IDs of the turn's draw, or none.
+pub proof fn lemma_took_drew(old: SpecServer, d: Seq<u8>, path: PathId, now: u64, rnd: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        rnd_taken(old, d, rnd),
+        !(exists|q: int| #[trigger] work_drew(old.hist, q, rnd)),
+        route_spec(old.route, d) matches SpecRoute::Existing(c) && receive_step(old.slots[c].q, d, path, now, rnd, new, ev),
+    ensures
+        drew(old.slots[route_spec(old.route, d)->Existing_0].q, new, Seq::empty()),
+{
+    let a = old.slots[route_spec(old.route, d)->Existing_0].q;
+    let q = choose|q: int| #[trigger] rnd_lent(old, d, q, rnd);
+    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(old.hist, q, false, p) && #[trigger] lent_to(old, d, p, p2) && rnd == rand_of(p2);
+    lemma_own_rand(p2, a);
+    quictls::cids::lemma_receive_own(a, d, path, now, rnd, new, ev);
+}
+
+/// The turn's draw is the last.
+pub proof fn lemma_one_draw(h: Seq<Ev>, q: int, at: int)
+    requires
+        turn_draw(h, q),
+        turn_draw(h, at),
+    ensures
+        q == at,
+{
+    if q < at {
+        assert(h[at] is Rand);
+    } else if at < q {
+        assert(h[q] is Rand);
+    }
+}
+
 /// The draw of connection ID `j` among those of the work's random input.
 pub proof fn lemma_work_cid(p2: Seq<u8>, j: int)
     requires
@@ -468,23 +516,29 @@ proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 
 /// A datagram unit.
 #[verifier::spinoff_prover]
-proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int))
+proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         slots_drawn(old),
         dispatch_ok(old, d, from, now, rnd, new),
         old.hist.is_prefix_of(new.hist),
         old.hist.len() > 0 && old.hist[0] is Start,
-        work_drew(old.hist, at.0, rnd),
+        rnd_taken(old, d, rnd),
     ensures
         slots_drawn(new),
 {
+    let at = (choose|q: int| #[trigger] work_drew(old.hist, q, rnd), 1int);
     match route_spec(old.route, d) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-            lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
-            lemma_rnd_ids(old.hist, rnd, at);
-            lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, qs_rand_cids(rnd));
+            if work_drew(old.hist, at.0, rnd) {
+                lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
+                lemma_rnd_ids(old.hist, rnd, at);
+                lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, qs_rand_cids(rnd));
+            } else {
+                lemma_took_drew(old, d, path, now, rnd, new.slots[c].q, ev);
+                lemma_conn_drew(old.hist, new.hist, old.slots[c].q, new.slots[c].q, Seq::empty());
+            }
             lemma_slots_frame(old, new, c);
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
@@ -535,7 +589,7 @@ pub proof fn lemma_slots_drawn(old: SpecServer, u: Unit, new: SpecServer)
 {
     let at = choose|at: (int, int)| #[trigger] drew_at(old.hist, u, at);
     match u {
-        Unit::Datagram { d, from, now, rnd } => lemma_datagram_drawn(old, d, from, now, rnd, new, at),
+        Unit::Datagram { d, from, now, rnd } => lemma_datagram_drawn(old, d, from, now, rnd, new),
         Unit::Timer { now, rnd } => {
             let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
                 old.timers.contains_key(c) && old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
