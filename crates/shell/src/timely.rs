@@ -824,7 +824,7 @@ proof fn lemma_refused_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
 }
 
 /// The lives one unit on have the acts that the unit gave them.
-proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
     ensures

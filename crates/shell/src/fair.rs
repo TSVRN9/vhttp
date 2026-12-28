@@ -1147,6 +1147,7 @@ pub open spec fn opens_acts(u: Unit) -> bool {
 }
 
 /// Between two units that may open packets the clock was read: a turn has at most one of them (`Server::turn`).
+#[verifier::opaque]
 pub open spec fn one_opener_a_turn(units: Seq<Unit>) -> bool {
     forall|i: int, j: int| 0 <= i < j < units.len() && opens_acts(#[trigger] units[i]) && opens_acts(#[trigger] units[j]) ==> exists|k: int|
         i < k < j && (#[trigger] units[k] matches Unit::Observe { e } && e is Clock)
@@ -1170,13 +1171,17 @@ proof fn lemma_turn_of(at: Seq<int>, j: int, n: int) -> (b: int)
 }
 
 /// The schedule's turns say `one_opener_a_turn` of the run.
-pub proof fn lemma_one_opener(r: Run, run: Seq<SpecServer>, units: Seq<Unit>)
+pub proof fn lemma_one_opener(r: Run, v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         woven(r, run, units),
-        run.len() == units.len() + 1,
+        explained(v, run, units),
     ensures
         one_opener_a_turn(units),
 {
+    assert(run.len() == units.len() + 1) by {
+        reveal(explained);
+    }
+    reveal(one_opener_a_turn);
     reveal(woven);
     let at = choose|at: Seq<int>| #[trigger] woven_at(r, run, units, at);
     assert forall|i: int, j: int| 0 <= i < j < units.len() && opens_acts(#[trigger] units[i]) && opens_acts(#[trigger] units[j]) implies exists|k: int|

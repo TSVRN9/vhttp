@@ -331,6 +331,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     lemma_explained_server_ok(s2, run0, units0);
                     led0 = lemma_story_boot(s2, run0, units0);
                     lemma_flushed_new(run0, units0, 2);
+                    assert(one_opener_a_turn(units0)) by {
+                        reveal(crate::fair::one_opener_a_turn);
+                    }
                     lemma_story_told(s2, run0, units0, led0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty(), asked: Seq::empty(), boot: 0 });
@@ -616,7 +619,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             led4 = lemma_story_turn(v0, s.run@, s.units@, s.led@, run2, units2, runt, unitst, v4, run4, units4, None, None, Some(last));
             u.lemma_wf();
-            lemma_story_told(v4, run4, units4, led4);
             s.u.lemma_wf();
             lemma_slot_push(s.sched@.ts, last);
             lemma_turn_kept(v0, v4, run4, units4, s.steps@, used, u.mem_len(), u.tables_mem(), s.asked@.push(asked));
@@ -625,6 +627,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             sched2 = lemma_sched_turn(
                 s.sched@, s.run@, run2, runt, run4, s.units@, units2, unitst, units4, v0, v2, vt, v4, e1, e2, now, p0, q0, last, s.dgrams_next, dgrams_next2,
             );
+            lemma_one_opener(sched2, v4, run4, units4);
+            lemma_story_told(v4, run4, units4, led4);
             lemma_turn_src(v0.backlog, s.dgrams_next, timer_due(v0, now), last, v4.backlog, dgrams_next2);
             theorem_master_led(
                 sched2, v4, dgrams_next2, run4, units4, led4,
@@ -714,6 +718,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(self);
             self.u.lemma_wf();
+            lemma_one_opener(self.sched@, self.u.view(), self.run@, self.units@);
             lemma_story_told(self.u.view(), self.run@, self.units@, self.led@);
             crate::held::lemma_held_for(self.u.view(), self.run@, self.units@, self.led@, self.res());
             let v = self.u.view();
@@ -824,6 +829,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             }
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             led2 = lemma_story_on(v0, run@, units@, led@, v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            lemma_one_opener(sched2, v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             lemma_story_told(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }), led2);
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@, asked: Seq::empty(), boot: 0 });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@, asked@);
@@ -1492,6 +1498,7 @@ proof fn lemma_part_none(
     lemma_ran_idle(run, units, run, units, aside());
     lemma_part_quiet_same(v0.hist, v0.last_now);
     let q = lemma_sched_part(sched, run, units, run, units, run, units, v0, an, v0.backlog, v0);
+    lemma_one_opener(q, v0, run, units);
     lemma_story_told(v0, run, units, led);
     lemma_goes_refl(Story { run, units, ls: led.0.ls });
     lemma_mem_bounded(v0, mem, tables, steps, asked);
@@ -1577,12 +1584,13 @@ proof fn lemma_part_end(
     lemma_ran_prefix(run, units, run3, units3, Some(aside()));
     lemma_ran_prefix(run3, units3, run4, units4, None);
     let led4 = lemma_story_on(v0, run, units, led, v4, run4, units4);
-    lemma_story_told(v4, run4, units4, led4);
     lemma_turn_books(v0, v4, run4, units4, steps, used, mem, tables, asked.push(more));
     lemma_peak_turn(v0.hist, v4.hist, v0.last_now, asked, more);
     lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
     lemma_key_kept(v0.hist, v4.hist, v0.cfg);
     let q = lemma_sched_part(sched, run, units, run3, units3, run4, units4, v0, an, mid, v4);
+    lemma_one_opener(q, v4, run4, units4);
+    lemma_story_told(v4, run4, units4, led4);
     theorem_master_led(q, v4, an, run4, units4, led4, Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked: asked.push(more), boot });
     (q, led4)
 }
