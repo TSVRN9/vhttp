@@ -559,6 +559,7 @@ pub fn open_datagram_kp_b(
         ),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
         r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        errors_wf(r.earlier@),
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
@@ -572,7 +573,7 @@ pub fn open_datagram_kp_b(
     let ghost n0 = bud.n();
     let ghost w = KpWalk { d: d@, keys: kd, kp: kv0, f: f0, largest: lv, nn: nn@, now, pto };
     if d.len() > MAX_UDP_PAYLOAD {
-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
+        let r = Rx { packets: Vec::new(), error: None, earlier: Vec::new(), reset_tail: None };
         assert(r@.packets =~= Seq::<SpecPlain>::empty());
         return r;
     }
@@ -585,6 +586,7 @@ pub fn open_datagram_kp_b(
     }
     let mut first_dropped = false;
     let mut error: Option<(u64, PlainPacket)> = None;
+    let mut earlier: Vec<(u64, PlainPacket)> = Vec::new();
     let mut off: usize = 0;
     proof {
         w.lemma_start();
@@ -614,6 +616,7 @@ pub fn open_datagram_kp_b(
             w.at(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            errors_wf(earlier@),
             forall|i: int|
                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i == packets@.len() - 1
                     && off == d.len(),
@@ -653,14 +656,14 @@ pub fn open_datagram_kp_b(
         if off == 0 && matches!(res, Ok((None, _))) {
             first_dropped = true;
         }
-        keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error);
+        keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error, &mut earlier);
         assert(len < rest@.len() ==> *kp == kpe);
         assert(off + len < d.len() ==> *kp == k0);
         off = off + len;
     }
     let reset_tail = reset_tail_of(d, first_dropped);
     let packets = packets.into_vec();
-    let r = Rx { packets, error, reset_tail };
+    let r = Rx { packets, error, earlier, reset_tail };
     proof {
         lemma_rx_over_sat(kv0, *f as nat, kpf);
         w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);

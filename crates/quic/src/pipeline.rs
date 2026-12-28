@@ -223,7 +223,8 @@ pub fn accept_datagram_b(
         Connection::lemma_held_le_backlog(c0);
         Connection::lemma_room_held(c0, g);
     }
-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
+    let error = c.judge_error_b(path, d.len(), &rx.packets, rx.error, rx.earlier, Tracked(bud));
+    c.on_datagram_b(path, d.len(), rx.packets, error, now, rand, Tracked(bud));
     proof {
         Connection::lemma_crypto_kept_g_elim(c, c0, g);
         Connection::lemma_held_le_backlog(c0);
@@ -294,7 +295,8 @@ pub fn receive_b(
         Connection::lemma_crypto_kept_g_refl(*c, 0);
         Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
     }
-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
+    let error = c.judge_error_b(path, d.len(), &rx.packets, rx.error, rx.earlier, Tracked(bud));
+    c.on_datagram_b(path, d.len(), rx.packets, error, now, rand, Tracked(bud));
     let ghost c1 = *c;
     proof {
         Connection::lemma_crypto_kept_refl(c1);
@@ -419,7 +421,8 @@ pub fn refeed_one_rtt_b(
             Connection::lemma_crypto_kept_g_refl(*c, 0);
             Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
         }
-        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
+        let error = c.judge_error_b(path, 0, &rx.packets, rx.error, rx.earlier, Tracked(bud));
+        c.on_datagram_b(path, 0, rx.packets, error, now, rand, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);
         }

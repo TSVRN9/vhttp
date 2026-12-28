@@ -631,6 +631,8 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,
+    /// The errors in front of `error`, in the datagram's order (`ConnApi::judge_error`). Not in the view.
+    pub earlier: Vec<(u64, PlainPacket)>,
     pub reset_tail: Option<[u8; 16]>,
 }
 
@@ -664,6 +666,11 @@ impl View for Rx {
             },
         }
     }
+}
+
+/// Each error of `es` has a code and a header that `on_datagram` takes.
+pub open spec fn errors_wf(es: Seq<(u64, PlainPacket)>) -> bool {
+    forall|i: int| 0 <= i < es.len() ==> (#[trigger] es[i]).0 <= VARINT_MAX && plain_wf(es[i].1@)
 }
 
 /// `unprotect`'s result as a spec value (vstd has no `DeepView` for `Result`).
@@ -1965,6 +1972,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
             &&& r@ == rfc_open_datagram(d@, keys.deep_view(), largest@)
             &&& (forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@))
             &&& (r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
+            &&& errors_wf(r.earlier@)
             // 3d2 binding: a short header runs to the end of the datagram.
             &&& (forall|i: int|
                 0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
@@ -1978,7 +1986,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
     let ghost kd = keys.deep_view();
     let ghost lv = largest@;
     if d.len() > MAX_UDP_PAYLOAD {
-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
+        let r = Rx { packets: Vec::new(), error: None, earlier: Vec::new(), reset_tail: None };
         assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
         return (r, Ghost(0));
     }
@@ -1991,6 +1999,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
     }
     let mut first_dropped = false;
     let mut error: Option<(u64, PlainPacket)> = None;
+    let mut earlier: Vec<(u64, PlainPacket)> = Vec::new();
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
     assert(plains_view(packets@) + open_from(d@, 0, kd, lv).0 =~= open_from(d@, 0, kd, lv).0);
@@ -2010,6 +2019,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
                 last_error(error_view(error), open_from(d@, off as nat, kd, lv).1),
             ),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            errors_wf(earlier@),
             off == 0 ==> !first_dropped && packets@.len() == 0,
             0 < off < d.len() ==> goes_on(d@),
             off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
@@ -2035,7 +2045,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         if off == 0 && matches!(res, Ok((None, _))) {
             first_dropped = true;
         }
-        keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
+        keep_own(d, off, Ghost(b@), res, &mut packets, &mut error, &mut earlier);
         proof {
             lemma_open_ct_per_byte(len as nat);
             work = work + wp + wd;
@@ -2053,7 +2063,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
     }
     let reset_tail = reset_candidate(d, first_dropped);
     let packets = packets.into_vec();
-    let r = Rx { packets, error, reset_tail };
+    let r = Rx { packets, error, earlier, reset_tail };
     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
     (r, Ghost(work))
 }
@@ -2066,6 +2076,7 @@ pub fn open_datagram(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
         r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        errors_wf(r.earlier@),
         // 3d2 binding: a short header runs to the end of the datagram.
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
@@ -2131,6 +2142,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
         r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        errors_wf(r.earlier@),
         // 3d2 binding: a short header runs to the end of the datagram.
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
@@ -2151,7 +2163,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
 #[cfg(feature = "test-support")]
 impl core::fmt::Debug for Rx {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error)
+        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error).field("earlier", &self.earlier)
             .field("reset_tail", &self.reset_tail.is_some().then_some("redacted")).finish()
     }
 }

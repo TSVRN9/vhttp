@@ -84,8 +84,9 @@ pub(crate) fn to_first(d: &[u8], off: usize, c: &[u8]) -> (r: bool)
 /// One step of the walk over `d` (`walk_own`): what the packet at `off` came to (`res`) goes to the packets, or is the last error so far, unless it is to
 /// another connection ID than the first packet.
 pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, packets: &mut CapVec<PlainPacket>,
-    error: &mut Option<(u64, PlainPacket)>)
+    error: &mut Option<(u64, PlainPacket)>, earlier: &mut Vec<(u64, PlainPacket)>)
     requires
+        errors_wf(old(earlier)@),
         old(packets).wf(),
         old(packets)@.len() < old(packets).cap(),
         off == 0 ==> (res matches Ok((Some(p), _)) ==> first_id(d@, p.dcid@)) && (res matches Err((_, h)) ==> first_id(d@, h.dcid@)),
@@ -95,6 +96,7 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
         forall|i: int| 0 <= i < old(packets)@.len() ==> plain_wf(#[trigger] old(packets)@[i]@),
         *old(error) matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
     ensures
+        errors_wf(final(earlier)@),
         final(packets).wf() && final(packets).cap() == old(packets).cap(),
         ({
             let (p, _, e) = walk_own(d@, walk_step(b, unprotect_view(res)));
@@ -111,7 +113,10 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
     match res {
         Err(e) => {
             if to_first(d, off, e.1.dcid.as_slice()) {
-                // Judged once the packets behind it are.
+                // Judged once the packets behind it are; the one it displaces stays to be judged too.
+                if let Some(x) = error.take() {
+                    earlier.push(x);
+                }
                 *error = Some(e);
             }
         },

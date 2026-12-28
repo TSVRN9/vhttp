@@ -181,7 +181,7 @@ fn reset_tail() {
 #[test]
 fn oversized() {
     let rx = open_datagram(&vec![0; 65536], &lend_keys(&KR), &NL, Tracked::assume_new());
-    assert_eq!(rx, Rx { packets: vec![], error: None, reset_tail: None });
+    assert_eq!(rx, Rx { packets: vec![], error: None, earlier: vec![], reset_tail: None });
 }
 
 // A 0-RTT packet (type 0x1) sealed with the Handshake key is still dropped, consuming exactly
@@ -210,7 +210,7 @@ fn short_long_packet_skipped() {
 
 #[test]
 fn tiny_datagrams() {
-    let none = Rx { packets: vec![], error: None, reset_tail: None };
+    let none = Rx { packets: vec![], error: None, earlier: vec![], reset_tail: None };
     assert_eq!(unprotect(&[], &lend_keys(&KR), &NL, Tracked::assume_new()).0, Ok((None, 0)));
     assert_eq!(open_datagram(&[], &lend_keys(&KR), &NL, Tracked::assume_new()), none);
     assert_eq!(unprotect(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()).0, Ok((None, 1)));
