@@ -132,6 +132,8 @@ pub mod home_new;
 #[cfg(verus_keep_ghost)]
 pub mod home_early;
 #[cfg(verus_keep_ghost)]
+pub mod home_first;
+#[cfg(verus_keep_ghost)]
 pub mod home_crypto;
 #[cfg(verus_keep_ghost)]
 pub mod home_over;

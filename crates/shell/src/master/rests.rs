@@ -102,7 +102,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
 /// while none of it is out (`crypto_out`), that all of it was sent; and so while `FLOOR` bytes or more were never sent and none acknowledged
-/// (`crypto_unheld`).
+/// (`crypto_unheld`). Before that packet, so of its probes and of the Handshake level's CRYPTO data, while what the client sent leaves room for
+/// a full datagram (`early`).
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
@@ -112,6 +113,7 @@ pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Du
     ||| past_handshake(h, cfg, l, a, d)
     ||| d matches Duty::Probe(k, _) && k is OneRtt
     ||| under_way(h, cfg, l, a, d)
+    ||| early(h, cfg, l, a, d)
     ||| params_ok(cfg) && (d is Data || d is StreamData || d is Streams)
     ||| d is Stream
     ||| d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(
@@ -205,6 +207,56 @@ pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k)))
     &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
     &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
+}
+
+/// The acts `a` took the datagram `h[e]` up: they opened a packet of it, or refused one.
+pub open spec fn drawn_on(a: Seq<Act>, e: int) -> bool {
+    exists|i: int| 0 <= i < a.len() && (((#[trigger] a[i]) matches Act::Opened { at, .. } && at == e) || (a[i] matches Act::Refused { at, .. } && at == e))
+}
+
+/// The bytes of the datagrams among the first `n` events that came from `from` and that `a` took up: no more than `bytes_from`, which has those
+/// of which no packet opened too (row owes-uncounted).
+pub open spec fn bytes_taken(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() {
+        0
+    } else {
+        bytes_taken(h, a, (n - 1) as nat, from) + match h[n - 1] {
+            Ev::Recv { from: f, bytes, .. } if f == from && drawn_on(a, n - 1) => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// Three times what `a` took up from `x` leaves room for a full datagram to it, its count below what 64 bits hold.
+pub open spec fn heard_room(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
+    &&& bytes_to(h, a, x) + MIN_INITIAL_DATAGRAM <= 3 * bytes_taken(h, a, h.len(), x)
+    &&& bytes_to(h, a, x) + MIN_INITIAL_DATAGRAM <= u64::MAX
+}
+
+/// Before the handshake is complete the Handshake space may send: the client's address is validated, or what came from it leaves room; and the
+/// key may seal one packet more.
+pub open spec fn hs_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    &&& !hs_complete(h, cfg, l, a) && count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
+    &&& discarded(h, cfg, l, a, PacketKind::Initial) || heard_room(h, a, current_path(h, cfg, l, a))
+}
+
+/// Before the client's first Handshake packet, while what came from it leaves room for a full datagram: a probe of the handshake's packets (in the
+/// Handshake space, once some CRYPTO data was sent there), or a byte of the Handshake level's CRYPTO data, as of `under_way`.
+pub open spec fn early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
+    let k = PacketKind::Handshake;
+    &&& !hs_complete(h, cfg, l, a) && !discarded(h, cfg, l, a, PacketKind::Initial) && heard_room(h, a, current_path(h, cfg, l, a))
+    &&& match d {
+        Duty::Probe(j, _) => !(j is OneRtt) && (j is Handshake ==> crypto_sent(h, a, k, 0)) && count_of(pkts(h, a), j) < quic::api_spec::p4d::conf_limit(),
+        Duty::Crypto(j, o) => j is Handshake && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k)) && count_of(pkts(h, a), k)
+            < quic::api_spec::p4d::conf_limit(),
+        _ => false,
+    }
 }
 
 /// `asleep_ok` of the duties `lifted`.
