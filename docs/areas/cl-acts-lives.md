@@ -13,3 +13,7 @@ read does not move, and time only grows.
 
 **Proof cost.** A `hide` in a lemma that unfolds little cost more than it saved (skill verus-proof-techniques, move 14). The step over the timer's own unit fit
 only as a lemma of `unit_ok` and `world_ok`, without the run.
+
+**Checked.** `shell` whole on seed 0 (max 6.9M, `used::lemma_idle_used`, not this branch's); `gone_idle`, `act_ok`, `assembly`, `critic::premises` on seeds 1 to 4
+(max 4.4M); `cargo test --workspace` and `cargo check --all-targets`. Red as on phase-cl-actok, in code this branch does not change: rfc-quantity's digests and
+the two `citations.py` gates (`quic` `rx_gone.rs`). Not run: ct-check (no exec change), seeds of the other crates, phase-srv-int's newer commits.
