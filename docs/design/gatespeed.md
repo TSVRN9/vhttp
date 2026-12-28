@@ -120,12 +120,28 @@ seeds on its own machine, and the rows of all K judged by `tools/rlseeds.py` as 
 Estimate from this machine's numbers, K = 8 machines of 4 cores: shell's five seeds in about 10 minutes instead of 66. The floor is the
 front end of one shard, and the longest module (`server`, about 100 CPU s per seed).
 
-### A crate split of shell (not proposed)
+### The crate split of shell (cl-split, done)
 
-`critic/` (33k of shell's 183k lines, the `*_rejects` lemmas) takes 14% of shell's verify CPU. As a crate of its own it would be skipped
-when nothing it reads changed, but it reads shell's statement, so any change to shell's declarations still re-runs both. It saves only on a
-change confined to `critic/`. It conflicts with every open branch. `server`, `units_g` and the run proofs are one knot of specs. So no split
-is worth its conflicts now; measured shares above are from one seed-0 run.
+The earlier refusal here (by modules, `server`, `units_g` and the run proofs are one knot of specs) holds for modules, not for items:
+of shell's 8,890 items the largest reference cycle has 5. So the cut moves 84 constants, spec fns and small lemmas down by name
+and whole files otherwise. No statement changes. `tools/shell_split.py critic|model` replays it on a branch that has not merged it.
+
+| Crate | holds | share of the old shell's verify CPU | read by |
+|---|---|---|---|
+| shellmodel | the statement, the master theorem, its lemmas | 75.6% | shell, shellcritic |
+| shell | server, units, units_g, the syscall glue; re-exports shellmodel | 9.2% | os |
+| shellcritic | critic, second_pass | 15.2% | nothing |
+
+Shares are from one seed-0 run of the whole old crate (1900 s wall, 6,629 verified, 4 cores).
+
+What a skip by `tools/incr/cratekey.py` saves: a change of exec or proof bodies, or of anything in shell or shellcritic, re-verifies
+its own crate; a change of a declaration in shellmodel re-verifies all three. Over the 283 commits before the split that changed shell's
+tokens, 68% changed such a declaration, 21% were in the critic alone, 6% in the top alone: on average 76% of the CPU would have run
+again. That counts whole commits; a single edit of a proof body does better. `scripts/verify.sh` skips nothing, so a merge is not faster
+by this, except as the crates' seed runs can go to three machines.
+
+A spec fn that no item of its own crate mentions is not exported to a dependent (`lasts` had to move to the critic, its one reader).
+A lemma can need its own solver in its new crate (`critic::get::state::lemma_tls`).
 
 ### Other things tried or seen
 

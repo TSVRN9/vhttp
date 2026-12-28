@@ -65,6 +65,7 @@ pub proof fn lemma_waits_for_nothing_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 
 /// The breach: a challenge waits for its answer, which the window lets go, and the server sleeps for want of room to remember it. RFC 9000 §8.2.2
 /// has congestion control as the only ground to delay a PATH_RESPONSE.
+#[verifier::spinoff_prover]
 pub proof fn lemma_echo_waits_for_table_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>, until: Option<u64>)
     requires
         debt(h, cfg, l, a, until, Duty::Echo(n, x)),
