@@ -28,7 +28,7 @@ pub open spec fn end_shown(c: SpecConn) -> bool {
     closed_sent(c) || peer_end(c) || quiet(c)
 }
 
-proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
+pub proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
     ensures
         closed_by_us(h, a) == closed_by_us(g, a),
     decreases a.len(),
@@ -39,7 +39,7 @@ proof fn lemma_close_at(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>)
 }
 
 /// `last_close` reads the frames alone.
-proof fn lemma_last_close_same(fs: Seq<Fr>, gs: Seq<Fr>)
+pub proof fn lemma_last_close_same(fs: Seq<Fr>, gs: Seq<Fr>)
     requires
         fs.len() == gs.len(),
         forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i]).f == gs[i].f,

@@ -407,6 +407,7 @@ pub proof fn lemma_log_got(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
 pub open spec fn slot_waits(q: SpecQuicServer) -> bool {
     &&& q.h3s.conn.v_probes_out()
     &&& q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v)
+    &&& crate::settled::hs_numbers_left(q.h3s.conn)
 }
 
 /// `lemma_view_phase`, wherever the client was.

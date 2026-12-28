@@ -25,6 +25,7 @@ How you get there is yours to decide. Only the coordinator changes scope or prio
   proof and theorem-clauses before a statement over a run. Add what you learn to them.
 
 ## Hand over (then branch-handover for the checks)
-Do not run shell's whole five seeds: the merge does that once for a whole batch. Ready means: each crate you changed passes whole on seed 0; the
-modules you changed and their users pass on seeds 0-4, one job per seed; cheap gates and cargo test pass. Put `Ready: <sha>` in that commit's
+Run no crate whole, on any seed: the integrator does that once per batch, with a warm cache, and repairs or sends back what fails. Ready means: the
+modules you changed and their direct users pass (`scripts/quick.sh CRATE/MOD`); cheap gates and cargo test pass. The one exception is a merge of
+several branches over most of a crate, once, on seed 0. Keep proving while a check runs. Put `Ready: <sha>` in that commit's
 message. Hand over every step that stands; do not hold finished work for a later one.

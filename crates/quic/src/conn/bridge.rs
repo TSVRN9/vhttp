@@ -2315,6 +2315,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         crate::api_spec::ld_reported::poll_anew(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::conn::log_spun(new.view_spec().v_out_log(), new.view_spec().paths.spin),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
+        crate::api_spec::crypto_log::spaces_unrevived(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::acks::conn_acks_told(old.view_spec(), new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crypto_step(old.view_spec(), new.view_spec()),
