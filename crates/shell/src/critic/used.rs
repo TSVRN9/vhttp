@@ -220,8 +220,10 @@ proof fn lemma_close_opens(r: Run)
 
 #[verifier::spinoff_prover]
 proof fn lemma_close_tried(r: Run)
+    requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
     ensures
-        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), PacketKind::OneRtt, late_gen(r), c_close(r).pn),
+        tries_gen(hist(r), r.cfg, life(r), upto(r, 16), 15, PacketKind::OneRtt, late_gen(r), c_close(r).pn),
 {
     lemma_gens(r, 16);
 }
@@ -247,6 +249,7 @@ proof fn lemma_not_over(r: Run)
 #[verifier::spinoff_prover]
 proof fn lemma_close_missed(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
@@ -268,6 +271,7 @@ proof fn lemma_close_missed(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_addressed_dropped_rejects(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
@@ -391,6 +395,7 @@ proof fn lemma_kept_named(r: Run)
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_id_forgotten_rejects(r: Run)
     requires
+        !shown_before(hist(r), r.cfg, life(r), upto(r, 16), 15, late_gen(r) + 1),
         good_run(r) && bytes_good(r) && closes(r),
         r.asked is None,
     ensures
