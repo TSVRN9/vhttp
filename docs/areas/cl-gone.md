@@ -56,9 +56,24 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   largest acknowledged*, or `PN_MAX`). The proof that makes the excuse (quic `numbered::lemma_end_count`) knows more, `v_no_pn(k)`: it would have to
   hand on that, and a shell lemma would have to turn it into `master::spent` (quic's largest acknowledged against `top_named(frames_in)`, and
   for the Initial and Handshake keys packets against `sealed`). Then the excuse goes altogether.
+  The shell has only the other direction (`sent_from::lemma_told_next`: `!v_no_pn` gives `!untold`, from `lemma_acked_named`: the largest
+  acknowledged is named by a frame). The converse needs every number named to be at most quic's largest acknowledged, which an ACK frame behind
+  the error that stopped its packet would break, so that packet's end has to be taken from `end_at` instead.
 - **`told_retire`.** `on_new_cid_frame` closes only if the connection is `stranded()`. After a NEW_CONNECTION_ID that breaks no rule one ID at or
   past the floor should always be left, so at one address this looks unreachable; needed is that invariant of `PeerCids` and of `settle_ids` in
   quic, and `gone.rs`'s `retire_end` would then have to say "stranded", not only "the last packet retires".
 - **A reset token.** `gone_kept` and `gone_took` set `token_came` aside. To narrow them to unreset connections, `lemma_end_late` needs a unit ended
   by `Act::Reset`, which is no `live_act`: a new lemma for the draining deadline of `on_reset_candidate`.
 
+
+## The first datagram: what the proof has to rest on (read, not yet written)
+
+The kept time is `kept_for` of the life's acts (`rtt` of its path, the client's `max_ack_delay`); the slot keeps `3 * v_pto_spec()`. For a slot
+that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot before the unit (`counts_seen`). A slot born closed has none:
+`home_rtt::home_at` speaks of open slots only. So, in order:
+
+1. quictls: after `accepted_ok` (`quic::api_spec::pipe_step::accept_mid`, then TLS's step and `settle`), loss recovery has no RTT sample (nothing
+   was sent) and `peer_tp` is what TLS learned. Nothing in `qsg/cuts.rs` or `heard_one.rs` covers accept; they begin from an open connection.
+2. shell: `home_slot`'s `sync` (or just `rtt` and `their_mad`) for that slot, whatever its phase (`home_new.rs` does it for one born open).
+3. shell: born-closed forms of `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late`, from `lemma_born_shut`.
+4. shell: the relation of the server's own lives for act 0, beside `gone_took` (which asks `0 < s`).

@@ -58,6 +58,8 @@ pub mod sends;
 pub mod feds;
 #[cfg(verus_keep_ghost)]
 pub mod recs;
+#[cfg(verus_keep_ghost)]
+pub mod born;
 pub mod acked;
 pub mod limit;
 #[cfg(verus_keep_ghost)]
