@@ -22,11 +22,23 @@ backlog turn would leave the slot unserved for ever while every other turn is go
 
 ## What the final assembly has to bring
 
-`theorem_moves` requires, and nobody ensures yet:
+`theorem_moves` requires `lives_asleep`: `asleep_ok` **at every clock read, not only when the server really slept** (a loaded server never sleeps), where what
+the backlog or a due timer has in hand is left out (`keeps`). `uses_rest::lemma_lives_asleep` (cl-lift2-moves) proves it from `uses_rest::lives_asleep_rest`,
+which is what `assembly::unproved` now asks.
 
-1. `lives_asleep` (session cl-owes3). It is `asleep_ok` **at every clock read, not only when the server really slept**: a loaded server never sleeps. For a connection in the backlog, or with its timer due, the duties of that kind are left out (`keeps`);
-   everything that is sent must still have gone.
+Proved, for any client: an open connection that is not queued owes no `Tls`, `Read`, `Fin` or `Reply` duty at any clock read. It has no work left
+(`units::units_inv`), so TLS and HTTP/3 have all that came and no request waits for its answer; a response owed and not written is one for which the master asks
+none (`not_cut::lemma_cut_excused`) or waits behind another (`held_back::lemma_ahead_clogs`). One that is queued has these in hand.
+
+Proved too, of an open connection, queued or not (`uses_rest::settled_duty`): no `Control` duty, and once the handshake is complete no CRYPTO data and no probe of
+the handshake's packets is owed. The output of every clock read is flushed (`settled::clocked_ok`), and `resting::lemma_control_at` needs of a slot only that
+HTTP/3 was fed (`pumped`), not that nothing is queued.
+
+Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
+none of its end.
 
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.
 
 That the schedule and the account are of one run (`fair::woven`), that the stop's steps are few (`asides_few`) and `accounted_by` are ensured by `crate::run`.
+
+Checked at 9f1c6893a: `shell` whole on seed 0; the changed modules and their users on seeds 1 to 4; the gates of `scripts/ready.sh`, and the tests of shell and os.
