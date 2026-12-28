@@ -4,13 +4,15 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::walk_order::{lemma_walk_placed, none_missed, placed, stops_at, walk_placed};
 use super::conn_step::*;
 use super::conn_view::SpecConn;
 use super::conn_vocab::*;
 use super::opened::*;
 use super::p4d::*;
 #[cfg(verus_keep_ghost)]
-use super::p4d_pipe::rx_over;
+use super::p4d_pipe::{rfc_open_datagram_kp, rfc_unprotect_kp, rx_over};
 use super::passes::*;
 use super::refusals::*;
 use crate::aead::MAX_UDP_PAYLOAD;
@@ -381,6 +383,251 @@ proof fn lemma_pipe_join(c0: SpecConn, n: SpecConn, path: PathId, len: usize, t:
         } else {
             assert(all[i] == rest.take(k)[i - i0]);
         }
+    }
+}
+
+/// Something of the datagram that the walk `rx` began was left unopened by the integrity limit (RFC 9001 §6.6).
+pub open spec fn listed_over(w: PassCx, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat) -> bool {
+    rx_over(kp, f) || all_over(w, rx.end, kp, f)
+}
+
+/// Each listed packet and header lies at an offset of its own, in the datagram's order; and, short of the integrity limit, every packet of the datagram
+/// that opens (and is to the first packet's connection ID) is at one of them.
+#[verifier::spinoff_prover]
+pub proof fn lemma_listed_placed(w: PassCx, kp0: Option<SpecKeyPhase>, f0: nat) -> (offs: Seq<nat>)
+    requires
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+        walk_ok(w.d, w.keys, kp0, w.largest, rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto).0.packets,
+            rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto).0.error),
+    ensures
+        ({
+            let r = rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
+            &&& placed_all(w, 0, kp0, listed(w, r.0, r.1, r.2), offs)
+            &&& !listed_over(w, r.0, r.1, r.2) ==> none_left(w, 0, kp0, offs)
+        }),
+{
+    hide(rfc_open_datagram_kp);
+    hide(opens_at);
+    hide(opened_at);
+    hide(refused_at);
+    let r = rfc_open_datagram_kp(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
+    let (rx, kp, f) = (r.0, r.1, r.2);
+    let q = lemma_walk_placed(w.d, w.keys, kp0, f0, w.largest, w.nn, w.now, w.pto);
+    let (o1, stop) = (q.0, q.1);
+    let head = rx.packets.map_values(|p: SpecPlain| (p, false)) + match rx.error {
+        Some((_, h)) => seq![(h, true)],
+        None => Seq::empty(),
+    };
+    let h_offs = if rx.error is Some { o1.push(stop) } else { o1 };
+    lemma_head_placed(w, kp0, rx, o1, stop, rx_over(kp, f));
+    let rest = all_from(w, rx.end, kp, f);
+    let all = listed(w, rx, kp, f);
+    assert(all == head + rest);
+    if rx.end < w.d.len() {
+        assert(kp == kp0);
+        let o2 = lemma_all_placed(w, rx.end, kp, f);
+        lemma_placed_join(w, kp0, head, rest, h_offs, o2, rx.end);
+        if !listed_over(w, rx, kp, f) {
+            assert(none_missed(w.d, 0, w.keys, kp0, w.largest, o1, rx.error is Some, stop)) by {
+                reveal(walk_placed);
+            }
+            assert(rx.error is Some ==> packet_at(w.d, stop)) by {
+                reveal(walk_placed);
+                reveal(stops_at);
+                reveal(refused_at);
+            }
+            lemma_none_join(w, kp0, o1, stop, h_offs, o2, rx.end);
+        }
+        h_offs + o2
+    } else {
+        assert(rest.len() == 0);
+        assert(all =~= head);
+        if !listed_over(w, rx, kp, f) {
+            lemma_none_head(w, kp0, rx, o1, stop, h_offs);
+        }
+        h_offs
+    }
+}
+
+pub open spec fn all_below(offs: Seq<nat>, at: nat) -> bool {
+    forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < at
+}
+
+/// The first pass's part.
+#[verifier::spinoff_prover]
+proof fn lemma_head_placed(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, o1: Seq<nat>, stop: nat, over: bool)
+    requires
+        walk_placed(w.d, w.keys, kp, w.largest, rx.packets, rx.error, over, o1, stop),
+        walk_ok(w.d, w.keys, kp, w.largest, rx.packets, rx.error),
+        rx.end == if rx.error is Some { packet_after(w.d, stop) } else { w.d.len() },
+    ensures
+        ({
+            let head = rx.packets.map_values(|p: SpecPlain| (p, false)) + match rx.error {
+                Some((_, h)) => seq![(h, true)],
+                None => Seq::empty(),
+            };
+            let h_offs = if rx.error is Some { o1.push(stop) } else { o1 };
+            &&& placed_all(w, 0, kp, head, h_offs)
+            &&& rx.end < w.d.len() ==> all_below(h_offs, rx.end)
+        }),
+{
+    hide(opened_at);
+    hide(refused_at);
+    reveal(walk_placed);
+    reveal(placed);
+    reveal(stops_at);
+    reveal(walk_ok);
+    let head = rx.packets.map_values(|p: SpecPlain| (p, false)) + match rx.error {
+        Some((_, h)) => seq![(h, true)],
+        None => Seq::empty(),
+    };
+    let h_offs = if rx.error is Some { o1.push(stop) } else { o1 };
+    if let Some((c, h)) = rx.error {
+        assert(stop < w.d.len() && stop < packet_after(w.d, stop)) by {
+            reveal(refused_at);
+        }
+    }
+    assert forall|i: int| 0 <= i < head.len() implies first_id(w.d, (#[trigger] head[i]).0.dcid) && if head[i].1 {
+        exists|c: u64| #[trigger] refused_at(w.d, h_offs[i], w.keys, kp, w.largest, c, head[i].0)
+    } else {
+        opened_at(w.d, h_offs[i], w.keys, kp, w.largest, head[i].0)
+    } by {
+        if i < rx.packets.len() {
+            assert(head[i] == (rx.packets[i], false));
+            assert(h_offs[i] == o1[i]);
+        } else {
+            let (c, h) = rx.error->0;
+            assert(head[i] == (h, true));
+            assert(h_offs[i] == stop);
+            assert(refused_at(w.d, h_offs[i], w.keys, kp, w.largest, c, head[i].0));
+        }
+    }
+}
+
+proof fn lemma_placed_join(w: PassCx, kp: Option<SpecKeyPhase>, a: Seq<(SpecPlain, bool)>, b: Seq<(SpecPlain, bool)>, o1: Seq<nat>, o2: Seq<nat>, at: nat)
+    requires
+        placed_all(w, 0, kp, a, o1),
+        placed_all(w, at, kp, b, o2),
+        all_below(o1, at),
+    ensures
+        placed_all(w, 0, kp, a + b, o1 + o2),
+{
+    let (all, offs) = (a + b, o1 + o2);
+    assert forall|i: int| 0 <= i < all.len() implies 0 <= #[trigger] offs[i] < w.d.len() by {
+        if i >= a.len() {
+            assert(offs[i] == o2[i - a.len()]);
+        } else {
+            assert(offs[i] == o1[i]);
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < offs.len() implies #[trigger] offs[i] < #[trigger] offs[j] by {
+        if j < o1.len() {
+            assert(offs[i] == o1[i] && offs[j] == o1[j]);
+        } else if i < o1.len() {
+            assert(offs[i] == o1[i] && offs[j] == o2[j - o1.len()]);
+            assert(at <= o2[j - o1.len()]);
+        } else {
+            assert(offs[i] == o2[i - o1.len()] && offs[j] == o2[j - o1.len()]);
+        }
+    }
+    assert forall|i: int| 0 <= i < all.len() implies first_id(w.d, (#[trigger] all[i]).0.dcid) && if all[i].1 {
+        exists|c: u64| #[trigger] refused_at(w.d, offs[i], w.keys, kp, w.largest, c, all[i].0)
+    } else {
+        opened_at(w.d, offs[i], w.keys, kp, w.largest, all[i].0)
+    } by {
+        if i < a.len() {
+            assert(all[i] == a[i] && offs[i] == o1[i]);
+        } else {
+            assert(all[i] == b[i - a.len()] && offs[i] == o2[i - a.len()]);
+        }
+    }
+}
+
+/// What the first walk did not miss lies at its offsets, or behind the packet in error.
+#[verifier::spinoff_prover]
+proof fn lemma_none_join(w: PassCx, kp: Option<SpecKeyPhase>, o1: Seq<nat>, stop: nat, h_offs: Seq<nat>, o2: Seq<nat>, end: nat)
+    requires
+        none_missed(w.d, 0, w.keys, kp, w.largest, o1, h_offs.len() > o1.len(), stop),
+        h_offs.len() > o1.len() ==> h_offs == o1.push(stop) && end == packet_after(w.d, stop) && packet_at(w.d, stop) && end < w.d.len(),
+        h_offs.len() <= o1.len() ==> h_offs == o1 && end >= w.d.len(),
+        none_left(w, end, kp, o2),
+    ensures
+        none_left(w, 0, kp, h_offs + o2),
+{
+    hide(opens_at);
+    reveal(none_missed);
+    let offs = h_offs + o2;
+    assert forall|x: nat, k: PacketKind| 0 <= x && #[trigger] opens_at(w.d, x, w.keys, kp, w.largest, k) && !passed_by(w.d, x) implies offs.contains(x) by {
+        lemma_opens_inside(w, x, kp, k);
+        if o1.contains(x) {
+            let i = choose|i: int| 0 <= i < o1.len() && o1[i] == x;
+            assert(offs[i] == x);
+        } else {
+            assert(h_offs.len() > o1.len() && stop <= x);
+            if x == stop {
+                assert(offs[o1.len() as int] == x);
+            } else {
+                lemma_next_at(w.d, stop, x);
+                assert(end <= x);
+                assert(o2.contains(x));
+                let j = choose|j: int| 0 <= j < o2.len() && o2[j] == x;
+                assert(offs[h_offs.len() + j] == x);
+            }
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_none_head(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, o1: Seq<nat>, stop: nat, h_offs: Seq<nat>)
+    requires
+        walk_placed(w.d, w.keys, kp, w.largest, rx.packets, rx.error, false, o1, stop),
+        h_offs == if rx.error is Some { o1.push(stop) } else { o1 },
+        rx.end >= w.d.len(),
+        rx.end == if rx.error is Some { packet_after(w.d, stop) } else { w.d.len() },
+    ensures
+        none_left(w, 0, kp, h_offs),
+{
+    hide(opens_at);
+    reveal(walk_placed);
+    reveal(none_missed);
+    reveal(stops_at);
+    assert forall|x: nat, k: PacketKind| 0 <= x && #[trigger] opens_at(w.d, x, w.keys, kp, w.largest, k) && !passed_by(w.d, x) implies h_offs.contains(x) by {
+        lemma_opens_inside(w, x, kp, k);
+        if o1.contains(x) {
+            let i = choose|i: int| 0 <= i < o1.len() && o1[i] == x;
+            assert(h_offs[i] == x);
+        } else {
+            if x != stop {
+                assert(packet_at(w.d, stop)) by {
+                    reveal(refused_at);
+                }
+                lemma_next_at(w.d, stop, x);
+            }
+            assert(h_offs[o1.len() as int] == stop);
+        }
+    }
+}
+
+/// With no key phase, a datagram too short to pass the integrity limit leaves nothing unopened (RFC 9001 §6.6).
+pub proof fn lemma_none_within(w: PassCx, off: nat, f: nat)
+    requires
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+        off <= w.d.len(),
+        f + (w.d.len() - off) <= integ_limit(),
+    ensures
+        !all_over(w, off, None, f),
+    decreases w.d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    if off < w.d.len() {
+        lemma_open_next(w, off, None, f);
+        let r = open_next_kp(w, off, None, f);
+        super::p4d_pipe::lemma_unprotect_kp_none(w.d.skip(off as int), w.keys, f, w.largest, w.nn, w.now, w.pto, w.nn, w.now, w.pto);
+        lemma_none_within(w, r.4, r.3);
     }
 }
 

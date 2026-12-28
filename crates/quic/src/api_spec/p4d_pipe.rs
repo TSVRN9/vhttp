@@ -908,7 +908,7 @@ pub proof fn lemma_open_datagram_kp_load(
 
 /// With no key phase, `rfc_unprotect_kp` is `rfc_unprotect`, adds at most one failure, and reads none of the key
 /// phase's inputs (`nn`, `now`, `pto`).
-pub(super) proof fn lemma_unprotect_kp_none(
+pub(crate) proof fn lemma_unprotect_kp_none(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
     f: nat,
