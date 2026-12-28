@@ -374,4 +374,18 @@ pub proof fn lemma_ack_short_kept_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     lemma_ack_overslept_rejects(h, cfg, l, a, until, i);
 }
 
+/// What the statement says today of a server that puts ACK and PING in every reply: PING may go in any packet at any time, and a datagram with
+/// one elicits, so nothing opened has to ask for it. A peer that does the same then never lets the connection rest (RFC 9000 §13.2.1).
+pub proof fn lemma_ping_loop_accepted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, pn: u64, to: Addr, p: SpecOutPacket, x: quic::ack::SpecAck)
+    requires
+        p.frames == seq![SpecFrame::Ack(x), SpecFrame::Ping],
+    ensures
+        frame_ok(h, cfg, l, a, s, p.kind, pn, to, p.frames[1]),
+        !elicits_none(seq![p]),
+        can_probe(seq![p]),
+{
+    assert(p.frames[1] is Ping);
+    assert(eliciting(seq![p][0].frames));
+}
+
 } // verus!
