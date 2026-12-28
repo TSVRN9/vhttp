@@ -691,9 +691,9 @@ impl Connection {
                 }
                 self.live_i = false;
                 // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
-                // the teardown slot, freed by `free_teardown`.
+                // the teardown slot, freed by `free_teardown_body_b`.
                 self.crx_i.retire_b(Tracked(bud));
-                // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
+                // Its three trees move to its teardown slot in O(1), freed by `free_teardown_body_b` (D10 (e)).
                 self.ctx_i.retire_b(Tracked(bud));
                 proof { Budget::ask(bud, crate::conn::m_pns()); }
                 self.recv_i.restart(k);

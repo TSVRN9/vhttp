@@ -729,7 +729,6 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_crypto_drop(z, z),
         conn_step_on_peer_params(z, z, tp_peer, 0),
         conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
-        conn_step_on_tls_alert(z, z, 0, 0),
 {
     crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
@@ -1043,7 +1042,6 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     &&& w.zt == SpecConn { streams: SpecStreams { streams: Some(p.s5), ..w.zw.streams }, ..w.zw }
     &&& w.zu == SpecConn { streams: SpecStreams { streams: Some(p.s6), ..w.zt.streams }, ..w.zt }
     &&& w.zc == SpecConn { lc: SpecLifecycle { lc: w.zc.lc.lc, ..w.zu.lc }, ..w.zu }
-    &&& w.za == SpecConn { lc: SpecLifecycle { lc: w.za.lc.lc, ..w.zu.lc }, ..w.zu }
 }
 
 /// What the stream ops' ensures give of the trace's streams.
@@ -1105,16 +1103,13 @@ pub open spec fn sat_open_path(ps: crate::path::Paths, t: Seq<AmpEv>, b: u64) ->
 }
 
 pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
-    &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc) && sat_unsent(w.za.lc.lc)
+    &&& sat_unsent(w.zx.lc.lc) && sat_unsent(w.zc.lc.lc)
     &&& w.zx.lc.lc.phase_spec() is Closing
     &&& w.zx.lc.lc.close_spec() == Some((false, 0x178u64, Seq::<u8>::empty()))
     &&& w.zx.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& w.zc.lc.lc.phase_spec() is Closing
     &&& w.zc.lc.lc.close_spec() == Some((true, 0x100u64, Seq::<u8>::empty()))
     &&& w.zc.lc.lc.deadline_spec() == Some(u64::MAX)
-    &&& w.za.lc.lc.phase_spec() is Closing
-    &&& w.za.lc.lc.close_spec() == Some((false, 0x128u64, Seq::<u8>::empty()))
-    &&& w.za.lc.lc.deadline_spec() == Some(u64::MAX)
     &&& sat_open_path(w.zd.paths.paths, seq![AmpEv::Recv(400)], 1200)
     &&& sat_open_path(w.zy.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200)], 0)
     &&& sat_open_path(w.zs.paths.paths, seq![AmpEv::Recv(400), AmpEv::Sent(1200), AmpEv::Recv(1200)], w.zs.paths.paths.path(0).budget)
@@ -1669,7 +1664,7 @@ proof fn lemma_sat_open_ld(w: SatOpen, p: SatOpenParts)
         crate::conn::conn_ld_ok(w.zp) && crate::conn::conn_ld_ok(w.zq) && crate::conn::conn_ld_ok(w.zo) && crate::conn::conn_ld_ok(w.zy),
         crate::conn::conn_ld_ok(w.zx) && crate::conn::conn_ld_ok(w.zs) && crate::conn::conn_ld_ok(w.zr) && crate::conn::conn_ld_ok(w.ze),
         crate::conn::conn_ld_ok(w.zb) && crate::conn::conn_ld_ok(w.zw) && crate::conn::conn_ld_ok(w.zt) && crate::conn::conn_ld_ok(w.zu),
-        crate::conn::conn_ld_ok(w.zc) && crate::conn::conn_ld_ok(w.za),
+        crate::conn::conn_ld_ok(w.zc),
 {
     reveal(crate::conn::conn_ld_ok);
     crate::api_spec::ld_run::lemma_sat_ld();
@@ -1804,7 +1799,6 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_tied(w.zu),
     ensures
         crate::rfc_conn::conn_tied(w.zc),
-        crate::rfc_conn::conn_tied(w.za),
 {
     use crate::rfc_conn::*;
     reveal(ids_logged);
@@ -1814,7 +1808,7 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
             assert(crate::conn::rxq_of(z).crx(k) == crate::conn::rxq_of(w.zp).crx(k));
         }
     }
-    assert(levels_fresh(crate::conn::rxq_of(w.zc)) && levels_fresh(crate::conn::rxq_of(w.za)));
+    assert(levels_fresh(crate::conn::rxq_of(w.zc)));
     assert forall|z: SpecConn, k: PacketKind| z.spaces == w.zp.spaces implies (#[trigger] z.v_recv(k)).first_unacked() is None by {
         super::unfold::lemma_unfold_v_recv(z, k);
     }
@@ -1824,12 +1818,9 @@ proof fn lemma_sat_open_tied_ends(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_limits(w, p);
     crate::rfc_conn::lemma_rets_below(w.zu);
     crate::rfc_tokens::lemma_tokens_kept(w.zu, w.zc);
-    crate::rfc_tokens::lemma_tokens_kept(w.zu, w.za);
     lemma_lawful_same(w.zu, w.zc);
-    lemma_lawful_same(w.zu, w.za);
     assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
     crate::api_spec::credit::lemma_credit_same(w.zu, w.zc);
-    crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
 }
 
 /// Each view's streams judge the next frame by its logs (`conn_tied`): the first by what `Streams::new` made, each other
@@ -1853,7 +1844,6 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
         crate::rfc_conn::conn_tied(w.zt),
         crate::rfc_conn::conn_tied(w.zu),
         crate::rfc_conn::conn_tied(w.zc),
-        crate::rfc_conn::conn_tied(w.za),
         crate::rfc_conn::conn_frames_lawful(w.zo, w.zs, None),
 {
     broadcast use crate::cid::lemma_stay_same;
@@ -1915,7 +1905,6 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv_zt(w, p);
     lemma_sat_open_inv_zu(w, p);
     lemma_sat_open_inv_zc(w, p);
-    lemma_sat_open_inv_za(w, p);
 }
 
 /// From the stop to the closes.
@@ -1990,42 +1979,6 @@ proof fn lemma_sat_open_inv_zc(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_zc_a(w, p);
     lemma_sat_open_zc_b(w, p);
     lemma_sat_halves(w.zc, w.tp);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_za_a(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        sat_half_a(w.za, w.tp),
-{
-    lemma_sat_open_limits(w, p);
-    lemma_sat_ev_data(w.tp, p);
-    reveal(sat_half_a);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_za_b(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        sat_half_b(w.za),
-{
-    lemma_sat_open_ld(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
-    lemma_sat_open_tied(w, p);
-    reveal(sat_half_b);
-}
-
-proof fn lemma_sat_open_inv_za(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_inv(w.za),
-{
-    lemma_sat_open_za_a(w, p);
-    lemma_sat_open_za_b(w, p);
-    lemma_sat_halves(w.za, w.tp);
 }
 
 /// `lemma_sat_open_inv`'s views before the send (split for the rlimit).
@@ -3864,23 +3817,6 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
-/// A TLS alert's close from `zu` (RFC 9001 §4.8).
-#[verifier::spinoff_prover]
-proof fn lemma_sat_open_alert(w: SatOpen, p: SatOpenParts)
-    requires
-        sat_open_base(w, p),
-    ensures
-        conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
-{
-    lemma_sat_open_limits(w, p);
-    crate::conn::lemma_rec_kept_same(w.zu, w.za);
-    lemma_sat_refl(w.zu, p.s6);
-    assert(crate::conn::reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
-    assert forall|q: PathId| #[trigger] w.zu.paths.paths.has(q) implies q == 0 by {
-        assert(w.zu.paths.paths.ids().contains(q));
-    }
-}
-
 /// The trace's steps, each from its own lemma.
 proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     requires
@@ -3897,7 +3833,6 @@ proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_app_a(w, p);
     lemma_sat_open_app_b(w, p);
     lemma_sat_open_close(w, p);
-    lemma_sat_open_alert(w, p);
     reveal(conn_sat_open_trace);
 }
 

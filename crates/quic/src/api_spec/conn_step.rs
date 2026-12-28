@@ -461,55 +461,6 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& conn_issued_by(old, new, Seq::empty())
 }
 
-/// `free_teardown` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
-pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.now == old.now
-    &&& new.hs == old.hs
-    &&& new.paths == old.paths
-    &&& new.lc == old.lc
-    &&& new.spaces == old.spaces
-    &&& new.live == old.live
-    &&& new.crypto.tls_left == old.crypto.tls_left
-    &&& new.streams.streams == old.streams.streams
-    &&& new.streams.events == old.streams.events
-    &&& new.cids == old.cids
-    &&& new.out_log == old.out_log
-    &&& new.rx_log == old.rx_log
-    &&& new.polled == old.polled
-    &&& new.tls_out == old.tls_out
-}
-
-/// `Connection::free_teardown`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
-/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.v_rx_measure() <= old.v_rx_measure()
-    &&& old.v_crypto_td_total() == 0 && old.v_td_pending() ==> new.v_rx_measure() < old.v_rx_measure()
-    &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_backlog() < old.v_crypto_backlog()
-    &&& old.v_crypto_td_total() > 0 ==> new.v_crypto_td_total() < old.v_crypto_td_total()
-    &&& new.v_crypto_td_total() <= old.v_crypto_td_total()
-    &&& new.v_crypto_kept(old)
-    &&& v_drained_kept(new, old)
-    &&& new.v_out_log() == old.v_out_log()
-    &&& new.v_phase_spec() == old.v_phase_spec()
-    &&& new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_end_spec(k) == old.v_crypto_end_spec(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == old.v_crypto_held(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_contiguous_spec(k) == old.v_crypto_contiguous_spec(k)
-    &&& forall|k: PacketKind| #[trigger] new.v_crypto_base_spec(k) == old.v_crypto_base_spec(k)
-    &&& forall|k: PacketKind, p: nat| #[trigger] new.v_crypto_received(k, p) == old.v_crypto_received(k, p)
-    &&& forall|k: PacketKind| #[trigger] new.v_live(k) == old.v_live(k)
-    &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
-    // The frame (design §9.10): every field the op never writes.
-    &&& frame_free_teardown(old, new)
-    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
-    &&& conn_rec_kept(old, new)
-    &&& conn_rec_same(old, new)
-    // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
-    &&& conn_rx_ended(old, new)
-    // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
-    &&& crypto_step(old, new)
-}
-
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs == old.hs
@@ -839,48 +790,6 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& crate::api_spec::echoes::echoes_out(old, new, None)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
-}
-
-/// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
-pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.hs == old.hs
-    &&& new.paths == old.paths
-    &&& new.lc.idle == old.lc.idle
-    &&& new.spaces == old.spaces
-    &&& new.live == old.live
-    &&& new.crypto == old.crypto
-    &&& new.streams.events == old.streams.events
-    &&& new.cids == old.cids
-    &&& new.out_log == old.out_log
-    &&& new.rx_log == old.rx_log
-    &&& new.polled == old.polled
-    &&& new.tls_out == old.tls_out
-}
-
-/// `Connection::on_tls_alert`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
-/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
-pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8, now: u64) -> bool {
-    &&& new.v_rx_measure() <= old.v_rx_measure()
-    &&& new.v_out_log() == old.v_out_log()
-    // The connection's clock: `now`, never back.
-    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
-    &&& old.v_phase_spec() is Open ==> new.v_phase_spec() is Closing
-        && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
-    &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
-        && new.v_close_spec() == old.v_close_spec() && new.v_closes() == old.v_closes()
-    &&& new.v_crypto_kept(old)
-    // The frame (design §9.10): every field the op never writes.
-    &&& frame_on_tls_alert(old, new)
-    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
-    &&& conn_peer_step(old, new)
-    &&& conn_hist_step(old, new, ISet::empty(), None)
-    &&& conn_turn(old, new)
-    &&& conn_judges_kept(old, new)
-    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
-    &&& conn_rec_kept(old, new)
-    &&& conn_rec_same(old, new)
-    // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
-    &&& conn_rx_ended(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

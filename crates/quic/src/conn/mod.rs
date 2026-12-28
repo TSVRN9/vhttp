@@ -10,10 +10,10 @@
 //! - After `on_timeout(now)`, poll `poll_transmit` to None before sleeping until `next_timeout`:
 //!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. The poll loop
 //!   ends: every datagram lowers `poll_left`, at most `MAX_POLL_DGRAMS` in any state (conn/poll_term.rs).
-//! - Apply each `poll_cid_updates` output to the `CidTable`, in order, before routing the next
+//! - Apply each `poll_cid_updates` output to the `RouteTable`, in order, before routing the next
 //!   datagram. Then the table holds only tokens of CIDs we have used and never those of retired
 //!   CIDs (§10.3.1), each connection registers at most `PEER_CID_CAP` tokens, and
-//!   `CidTable::apply(AddToken)` never fails at `MAX_TOKENS`. `tokens_registered` can lag
+//!   `RouteApi::apply(AddToken)` never fails at `MAX_TOKENS`. `tokens_registered` can lag
 //!   `used_tokens()` between polls (a retirement in `on_new_cid` shrinks the latter), so that is
 //!   an ensures of `poll_cid_updates` and not part of `wf`.
 //!
@@ -2587,30 +2587,6 @@ impl Connection {
         &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
     }
 
-    /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn free_teardown_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
-        &&& new.rx_measure() <= old.rx_measure()
-        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
-        &&& new.wf()
-        &&& new.settled()
-        &&& r@ <= B_PUMP
-        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
-        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
-        &&& new.crypto_td_total() <= old.crypto_td_total()
-        &&& new.crypto_kept(old)
-        &&& drained_kept(new, old)
-        &&& new.out_log() == old.out_log()
-        &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
-        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
-        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
-        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
-        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
-    }
-
     /// `crypto_read`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn crypto_read_ensures(
         old: Connection,
@@ -2756,21 +2732,6 @@ impl Connection {
         } else {
             0
         })
-    }
-
-    /// `on_tls_alert`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
-    pub open spec fn on_tls_alert_ensures(old: Connection, new: Connection, alert: u8, now: u64) -> bool {
-        &&& new.rx_measure() <= old.rx_measure()
-        &&& new.wf()
-        &&& new.settled()
-        &&& new.out_log() == old.out_log()
-        // The connection's clock: `now`, never back.
-        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
-        &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
-            && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
-        &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
-            && new.close_spec() == old.close_spec() && new.closes() == old.closes()
-        &&& new.crypto_kept(old)
     }
 
     /// `stream_write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2964,29 +2925,6 @@ impl Connection {
         &&& old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v))
         // The same of the connection IDs either side gives and retires (§13.3).
         &&& old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids())
-    }
-
-    /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
-    pub open spec fn free_teardown_ensures_b(old: Connection, new: Connection) -> bool {
-        &&& new.rx_measure() <= old.rx_measure()
-        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
-        &&& new.wf()
-        &&& new.settled()
-        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
-        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
-        &&& new.crypto_td_total() <= old.crypto_td_total()
-        &&& new.crypto_kept(old)
-        &&& drained_kept(new, old)
-        &&& new.out_log() == old.out_log()
-        &&& new.phase_spec() == old.phase_spec()
-        &&& new.close_spec() == old.close_spec() && new.closes() == old.closes()
-        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
-        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
-        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
-        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
-        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
     }
 
 

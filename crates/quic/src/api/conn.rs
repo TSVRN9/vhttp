@@ -571,18 +571,6 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(alpn@.len()),
     ;
 
-    /// TLS failed with `alert` (RFC 9001 §4.8: CRYPTO_ERROR 0x0100 + alert).
-    fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            old(b).n() >= x_conn(0),
-        ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_close(0),
-            final(self).wf(),
-            conn_step_on_tls_alert(old(self).view(), final(self).view(), alert, now),
-            old(b).n() - final(b).n() <= x_conn(0),
-    ;
-
     /// Writes up to the stream's room of `data` (and `fin`) on stream `id`.
     fn stream_write(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
         usize,
@@ -980,7 +968,6 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& peer_tp_wf(tp_peer@)
     &&& conn_step_on_peer_params(z, z, tp_peer, 0)
     &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
-    &&& conn_step_on_tls_alert(z, z, 0, 0)
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
     &&& conn_step_stream_reset(z, z, 0, 0)
     &&& conn_step_stream_stop_sending(z, z, 0, 0)
@@ -1165,7 +1152,7 @@ pub open spec fn sat_ping() -> SpecOutDatagram {
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0;
 /// - `zr`, stream 0 released; `ze`, its events polled; `zb`, one backlog step (the pump's record, the stream's
 ///   delivery if any); `zw`, an empty write on stream 0 (flushed); `zt`, stream 0 reset; `zu`, STOP_SENDING on it;
-/// - from `zu`, the application's close `zc` and a TLS alert's close `za`.
+/// - from `zu`, the application's close `zc`.
 pub struct SatOpen {
     pub zp: SpecConn,
     pub zq: SpecConn,
@@ -1181,7 +1168,6 @@ pub struct SatOpen {
     pub zt: SpecConn,
     pub zu: SpecConn,
     pub zc: SpecConn,
-    pub za: SpecConn,
     pub tp: TransportParams,
     pub tp_peer: TransportParams,
     pub pkt: SpecPlain,
@@ -1201,7 +1187,7 @@ pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
     &&& w.zr.v_phase_spec() is Open && w.ze.v_phase_spec() is Open && w.zb.v_phase_spec() is Open
     &&& w.zw.v_phase_spec() is Open && w.zt.v_phase_spec() is Open
     &&& w.zu.v_phase_spec() is Open && w.zu.v_live(PacketKind::OneRtt)
-    &&& w.zx.v_phase_spec() is Closing && w.zc.v_phase_spec() is Closing && w.za.v_phase_spec() is Closing
+    &&& w.zx.v_phase_spec() is Closing && w.zc.v_phase_spec() is Closing
     &&& w.zs.streams.streams matches Some(s) && s.rx_live(0) && !s.is_released(0)
     &&& w.zr.streams.streams matches Some(s) && s.is_released(0)
     &&& conn_has_backlog(w.ze) && v_rec_backlog(w.ze)
@@ -1226,7 +1212,6 @@ pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
     &&& conn_inv(w.zt)
     &&& conn_inv(w.zu)
     &&& conn_inv(w.zc)
-    &&& conn_inv(w.za)
 }
 
 /// The trace's steps, each under its op's requires: the ops that change an Open connection, on their Ok paths and
@@ -1252,7 +1237,6 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_stream_reset(w.zw, w.zt, 0, 0)
     &&& conn_step_stream_stop_sending(w.zt, w.zu, 0, 0)
     &&& conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0)
-    &&& conn_step_on_tls_alert(w.zu, w.za, 0x28, 0)
 }
 
 /// The ops whose witness at an Open, complete connection `z` leaves it as it is, under their requires.
@@ -1438,8 +1422,6 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     lx.enter_closing(0, u64::MAX, false, 0x178, reason.as_slice());
     let mut lcl = Lifecycle::new();
     lcl.enter_closing(0, u64::MAX, true, 0x100, reason.as_slice());
-    let mut la = Lifecycle::new();
-    la.enter_closing(0, u64::MAX, false, 0x128, reason.as_slice());
     let idle = IdleTimer::new(0);
     let recv_i = RecvPns::new(PacketKind::Initial);
     let recv_h = RecvPns::new(PacketKind::Handshake);
@@ -1598,8 +1580,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let ghost zt = SpecConn { streams: SpecStreams { streams: Some(s5), ..zw.streams }, ..zw };
     let ghost zu = SpecConn { streams: SpecStreams { streams: Some(s6), ..zt.streams }, ..zt };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lcl, ..zu.lc }, ..zu };
-    let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
-    let ghost w = SatOpen { zp, zq, zo, zd, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
+    let ghost w = SatOpen { zp, zq, zo, zd, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, tp, tp_peer, pkt };
     proof {
         local_cids.lemma_wf();
         crx_i.lemma_wf();

@@ -1,6 +1,6 @@
 //! `RouteApi`: the table from our connection IDs and the peers' stateless reset tokens to connections, and the routing
 //! of an incoming datagram (RFC 9000 §5.2, §10.3; design §9.4). Its view is `quic::route::SpecTable`; its relations
-//! are today's `CidTable` ensures over that view (text unchanged). Its implementation (fill QR-*) is the CID trie on
+//! are the ensures over that view. Its implementation (fill QR-*) is the CID trie on
 //! `byteq::avl` and the SipHash-keyed token index (§9.4).
 // A plain build erases spec code, so imports only the specs use go unused there.
 #![allow(unused_imports)]
@@ -36,7 +36,7 @@ pub open spec fn route_size(t: SpecTable) -> nat {
     t.cids.len() + t.tokens.len() + t.conns.len()
 }
 
-/// `apply(c, u)` (today's `CidTable::apply`): `false` (table unchanged) when an added key is already present for any
+/// `apply(c, u)` (the view's add rule): `false` (table unchanged) when an added key is already present for any
 /// connection, `c` is at its cap (`add_cid`) or a token list is full, or a removed key is not `c`'s.
 pub open spec fn route_step_apply(old: SpecTable, new: SpecTable, c: ConnId, u: CidUpdate, ok: bool) -> bool {
     match u {
@@ -71,7 +71,7 @@ pub open spec fn route_step_apply(old: SpecTable, new: SpecTable, c: ConnId, u: 
     }
 }
 
-/// `remove_conn(c)` (today's `CidTable::remove_conn`): connection `c` and every entry it owns are gone.
+/// `remove_conn(c)` : connection `c` and every entry it owns are gone.
 pub open spec fn route_step_remove_conn(old: SpecTable, new: SpecTable, c: ConnId) -> bool {
     &&& new.cids == drop_conn(old.cids, c)
     &&& new.tokens == drop_conn(old.tokens, c)

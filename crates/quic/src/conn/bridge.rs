@@ -1986,37 +1986,6 @@ pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, 
     lemma_bridge_updates_spec();
 }
 
-/// `free_teardown_ensures`'s ensures over the views is `conn_step_free_teardown`.
-pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r: Ghost<nat>)
-    requires
-        Connection::free_teardown_ensures(old, new, r),
-        frame_free_teardown(old.view_spec(), new.view_spec()),
-        conn_rec_kept(old.view_spec(), new.view_spec()),
-        conn_rec_same(old.view_spec(), new.view_spec()),
-        conn_rx_ended(old.view_spec(), new.view_spec()),
-        crypto_step(old.view_spec(), new.view_spec()),
-    ensures
-        conn_step_free_teardown(old.view_spec(), new.view_spec()),
-{
-    lemma_bridge_rx_measure();
-    lemma_bridge_crypto_td_total();
-    lemma_bridge_td_pending();
-    lemma_bridge_crypto_backlog();
-    lemma_bridge_crypto_kept();
-    lemma_bridge_drained_kept();
-    lemma_bridge_out_log();
-    lemma_bridge_phase_spec();
-    lemma_bridge_close_spec();
-    lemma_bridge_closes();
-    lemma_bridge_crypto_end_spec();
-    lemma_bridge_crypto_held();
-    lemma_bridge_crypto_contiguous_spec();
-    lemma_bridge_crypto_base_spec();
-    lemma_bridge_crypto_received();
-    lemma_bridge_live();
-    lemma_bridge_peer_tp_known_spec();
-}
-
 /// `on_datagram_ensures`'s ensures over the views is `conn_step_on_datagram`.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
@@ -2181,30 +2150,6 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     lemma_bridge_drained_kept();
     lemma_bridge_burst_timed();
     lemma_bridge_pto_timed();
-}
-
-/// `on_tls_alert_ensures`'s ensures over the views is `conn_step_on_tls_alert`.
-pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, alert: u8, now: u64)
-    requires
-        Connection::on_tls_alert_ensures(old, new, alert, now),
-        frame_on_tls_alert(old.view_spec(), new.view_spec()),
-        conn_peer_step(old.view_spec(), new.view_spec()),
-        conn_hist_step(old.view_spec(), new.view_spec(), ISet::empty(), None),
-        conn_turn(old.view_spec(), new.view_spec()),
-        conn_judges_kept(old.view_spec(), new.view_spec()),
-        conn_rec_kept(old.view_spec(), new.view_spec()),
-        conn_rec_same(old.view_spec(), new.view_spec()),
-        conn_rx_ended(old.view_spec(), new.view_spec()),
-    ensures
-        conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
-{
-    lemma_bridge_rx_measure();
-    lemma_bridge_out_log();
-    lemma_bridge_now_spec();
-    lemma_bridge_phase_spec();
-    lemma_bridge_close_spec();
-    lemma_bridge_closes();
-    lemma_bridge_crypto_kept();
 }
 
 /// `poll_cid_updates_ensures`'s ensures over the views is `conn_step_poll_cid_updates`.

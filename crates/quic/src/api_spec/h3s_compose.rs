@@ -48,7 +48,7 @@ verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
 /// connection call `H3ServerApi` forwards for the TLS glue (`crypto_read`, `crypto_write`, `on_peer_params`,
-/// `on_handshake_complete`, `on_tls_alert`, `poll_cid_updates`, `close`) is `conn_step_<op>(old.conn, new.conn, ..)`
+/// `on_handshake_complete`, `poll_cid_updates`, `close`) is `conn_step_<op>(old.conn, new.conn, ..)`
 /// with this frame.
 pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
     new == (SpecH3Server { conn: new.conn, ..old })

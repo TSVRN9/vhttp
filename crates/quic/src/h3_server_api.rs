@@ -921,18 +921,6 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
     ;
 
-    fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            old(b).n() >= x_h3s_call(old(self).mem_len()),
-        ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_close(0),
-            final(self).wf(),
-            conn_step_on_tls_alert(old(self).view().conn, final(self).view().conn, alert, now),
-            h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
-    ;
-
     /// The connection's routing updates, by move (9b4 Q26).
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
         requires

@@ -164,10 +164,6 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::on_handshake_complete(self, alpn, now, rand, Tracked(b))
     }
 
-    fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>) {
-        H3ServerG::<C, H>::on_tls_alert(self, alert, now, Tracked(b))
-    }
-
     fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>) {
         H3ServerG::<C, H>::poll_cid_updates(self, Tracked(b))
     }

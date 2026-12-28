@@ -5,7 +5,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::frame_crypto_drop;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_crypto_write, frame_discard_closed, frame_on_handshake_complete, frame_on_peer_params, frame_on_tls_alert};
+use crate::api_spec::conn_step::{frame_backlog_step, frame_crypto_read, frame_crypto_write, frame_discard_closed, frame_on_handshake_complete, frame_on_peer_params};
 
 verus! {
 
@@ -469,67 +469,6 @@ impl Connection {
         }
     }
 
-    /// TLS failed with this alert (RFC 9001 §4.8).
-    pub fn on_tls_alert(&mut self, alert: u8, now: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
-            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
-            // The frame (G2): every field ConnApi's frame names is unchanged.
-            frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
-            Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
-            // CONN-IF (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
-            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
-            conn_turn(old(self).view_spec(), final(self).view_spec()),
-            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
-    {
-        let ghost o_rk = *self;
-        let r_rk = {
-            let ghost o = *self;
-            self.on_tls_alert_body(alert, now);
-            proof {
-                Connection::lemma_conn_opened(o, *self);
-            }
-        };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
-        r_rk
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
-    //# A TLS alert is converted into a QUIC connection error.  The
-    //# AlertDescription value is added to 0x0100 to produce a QUIC error
-    //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
-    //# [QUIC-TRANSPORT].  The resulting value is sent in a QUIC
-    //# CONNECTION_CLOSE frame of type 0x1c.
-    pub(super) fn on_tls_alert_body(&mut self, alert: u8, now: u64)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-        ensures
-            final(self).now == crate::api_spec::ld_run::clamped(now, old(self).now),
-            Connection::shut_on(*old(self), *final(self)),
-            final(self).closes() == old(self).closes(),
-            // The frame (G2): no other field moves.
-            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
-            final(self).rx_measure() <= old(self).rx_measure(),
-            final(self).wf(),
-            final(self).settled(),
-            final(self).out_log() == old(self).out_log(),
-            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
-                && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty())),
-            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
-                && final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
-            final(self).crypto_kept(*old(self)),
-            final(self).streams is None,
-    {
-        self.close_at(CRYPTO_ERROR_BASE + alert as u64, now);
-    }
-
     /// Issues CIDs up to the peer's limit, trying each CID slice of `rand` once.
     #[verifier::spinoff_prover]
     pub(super) fn issue_cids(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
@@ -749,33 +688,6 @@ impl Connection {
         r_rk
     }
 
-    pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
-        requires
-            old(self).wf(),
-            old(self).settled(),
-            old(bud).n() >= B_PUMP,
-        ensures
-            final(bud).asked() <= old(bud).asked(),
-            Self::free_teardown_ensures_b(*old(self), *final(self)),
-            crate::api_spec::conn_step::conn_step_free_teardown(old(self).view_spec(), final(self).view_spec()),
-            old(bud).n() - final(bud).n() <= B_PUMP,
-            Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
-            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
-            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
-    {
-        let ghost o_rk = *self;
-        let r_rk = {
-            self.free_teardown_body_b(Tracked(bud))
-        };
-        proof {
-            lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self);
-            Connection::lemma_crypto_step(o_rk, *self);
-            super::bridge::lemma_step_free_teardown(o_rk, *self, Ghost(0));
-        }
-        r_rk
-    }
-
     /// The requires is the input-only bound (T17-template (b)): the ensures' output-reading bound is at most it.
     pub fn on_handshake_complete_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -942,7 +854,7 @@ impl Connection {
                 self.crx_h.lemma_wf();
                 self.crx_1.lemma_wf();
             }
-            // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
+            // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown_body_b`).
             self.crx_i.retire_b(Tracked(bud));
             self.crx_h.retire_b(Tracked(bud));
             self.crx_1.retire_b(Tracked(bud));

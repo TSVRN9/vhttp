@@ -325,7 +325,7 @@ pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
 
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
 /// streams that go away leave the phase out of Open (a close), and streams appear only while Open. The phase is the
-/// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown`), so
+/// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown_body_b`), so
 /// `dead` does not stay `Some` after a close (ruling H34F-R10).
 pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open

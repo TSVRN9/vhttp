@@ -411,7 +411,7 @@ pub open spec fn m_c_complete() -> nat {
     0x4_0000
 }
 
-/// `close` with `n` bytes of reason, and `on_tls_alert` (`n` = 0).
+/// `close` with `n` bytes of reason.
 pub open spec fn m_c_close(n: nat) -> nat {
     0x2000 + 2 * n
 }
@@ -548,7 +548,7 @@ pub open spec fn m_h3s_complete() -> nat {
     m_c_complete()
 }
 
-/// `close` with `n` bytes of reason, and `on_tls_alert` (`n` = 0).
+/// `close` with `n` bytes of reason.
 pub open spec fn m_h3s_close(n: nat) -> nat {
     m_c_close(n)
 }

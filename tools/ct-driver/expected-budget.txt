@@ -499,8 +499,6 @@ none quic::conn::tls::<impl quic::conn::Connection>::discard_closed_body_b Unsup
 none quic::conn::tls::<impl quic::conn::Connection>::drop_dead_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_crx_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::free_send_td_b Unsupported
-none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_b Unsupported
-none quic::conn::tls::<impl quic::conn::Connection>::free_teardown_body_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::issue_cids Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_b Unsupported
 none quic::conn::tls::<impl quic::conn::Connection>::on_handshake_complete_body_b Unsupported

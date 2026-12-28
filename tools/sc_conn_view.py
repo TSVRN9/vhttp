@@ -2,7 +2,7 @@
 """sc_conn_view.py [--check] SRC OUTDIR: transcribe `Connection`'s spec vocabulary over `SpecConn` (scaffold SC-3, design §9.10).
 
 Not a gate and carries no guarantee: it writes Verus source, which Verus then checks like any other. It reads the
-`quic::conn` sources (SRC: a file, or the conn/ directory once it is split), takes the spec fns the 19 op relations
+`quic::conn` sources (SRC: a file, or the conn/ directory once it is split), takes the spec fns the 17 op relations
 (`Connection::<op>_ensures`) reach, and rewrites each over the view by field substitution only:
   - a `Connection` receiver's field `f` becomes `<v>.<domain>.f` (DOMAIN below), a Vec or Ghost field loses its `@`
     (the view holds its view);
@@ -64,13 +64,11 @@ FRAME_WRITES = {
     'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
     'crypto_write': {'ctx_h', 'ctx_i', 'lc', 'tls_left', 'tls_out'},
     'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
-    'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
     'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'issued_g', 'lc', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'rx_log', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},  # not live_h: RFC 9001 §4.9.2, TLS ends the Handshake space, no packet does
     'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_peer_params': {'dead', 'lc', 'now', 'peer_tp', 'streams'},
     'on_reset_candidate': {'dead', 'lc', 'now', 'streams'},
     'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
-    'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
     'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'routed_g', 'tokens_registered'},
     'poll_stream_events': {'events', 'streams'},
     'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
@@ -265,9 +263,9 @@ STREAMS_STEP = {
 }
 # Master clause A: `conn_hist_step` is each op's step on the received and written stream bytes (streams/hist.rs); the
 # relations `conn_release_step` and `conn_poll_step` hold it already (`release_step`, `poll_steps`).
-# CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
+# CONN-IF: on_reset_candidate closes (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
-for _op in ('close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
+for _op in ('close', 'on_peer_params', 'backlog_step', 'on_reset_candidate', 'on_handshake_complete'):
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_judges_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
@@ -306,8 +304,8 @@ REC_STEP = {'backlog_step': ['conn_rec_step(old, new)', 'conn_ld_pumped(old, new
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
 # or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
 # budgeted chain writes it in sends, ACKs, the pump and discards, so only this relation speaks of it.
-for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_teardown', 'on_datagram',
-            'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
+for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'on_datagram',
+            'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout',
             'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
             'stream_write'):
     REC_STEP[_op] = ['conn_rec_kept(old, new)']
@@ -378,7 +376,7 @@ CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_
 CIDS_STEP['discard_closed'] = ['conn_issued_by(old, new, Seq::empty())']
 # conn/crypto_out.rs: every CRYPTO frame sent stays a piece of its own level's bytes. `conn_issued_by` holds it for the ops
 # above; the rest of the ops whose frame leaves a send context or the log open state it alone.
-for _op in ('backlog_step', 'free_teardown', 'crypto_write', 'poll_transmit'):
+for _op in ('backlog_step', 'crypto_write', 'poll_transmit'):
     CIDS_STEP[_op] = ['crypto_step(old, new)']
 # N11 (SCT-R10, ruling COORD-R5, conn/cid_route.rs): a poll folds the log into the routed CIDs, keeps the clean mark only
 # for a fresh log (then the log was valid), and appends token updates only after the log.

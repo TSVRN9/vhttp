@@ -1,5 +1,5 @@
 //! Facts about the table view's lists (`find_key`, `count_of`, `drop_conn`, `drop_id`) that `RouteTable` needs beyond
-//! the old `CidTable`'s.
+//! the spec table's.
 use vstd::prelude::*;
 
 use super::*;

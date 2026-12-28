@@ -172,8 +172,6 @@ ask 1 quic::recv_stream::RecvStream::on_reset -> std::vec::Vec::push
 ask 1 quic::recv_stream::RecvStream::on_reset_b -> std::vec::Vec::push
 ask 1 quic::ring::new_page -> std::boxed::Box::new
 ask 1 quic::ring::new_page_b -> std::boxed::Box::new
-ask 3 quic::route::CidTable::apply -> std::vec::Vec::push
-ask 1 quic::route::CidTable::apply -> vstd::slice::slice_to_vec
 ask 1 quic::route::keep_cids -> std::vec::Vec::push
 ask 1 quic::route::keep_cids -> vstd::slice::slice_to_vec
 ask 1 quic::route::keep_conns -> std::vec::Vec::push
