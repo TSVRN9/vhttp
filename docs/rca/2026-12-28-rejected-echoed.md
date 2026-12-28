@@ -12,6 +12,7 @@ RESET_STREAM, as RFC 9000 §3.5 suggests, so a STOP_SENDING(H3_REQUEST_REJECTED)
 **Catch.** `critic::asked::lemma_rejected_after_reply_rejects` (and `lemma_rejected_stop_cancelled`, the near case accepted). For the class: a value the server copies from the peer into its own frame must be read against every MUST NOT
 on that field, of the layer above too.
 
-**Statement.** `master::sent::frame_ok`, ResetStream. It is part of `sent_allowed`, under the premise `acts_allowed` (docs/master-theorem.md).
+**Statement.** `master::sent::frame_ok`, ResetStream. It is part of `sent_allowed`, under the premise `acts_allowed` (docs/master-theorem.md). `accounts_proved`'s `resets_unreplied`, proved of the server's own lives: a stream ever reset with H3_REQUEST_REJECTED has no reply,
+before the reset or after it.
 
 **Evidence.** `lemma_rejected_after_reply` verified before the change (the statement accepted the reset).
