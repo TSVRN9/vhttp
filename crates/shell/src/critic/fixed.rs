@@ -102,7 +102,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
         refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
-        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, g, p.pn),
         !was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
@@ -115,7 +115,7 @@ pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// The rule before MM-175: a packet in error ended the connection though another with its number was opened.
 pub open spec fn twins_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
-        h, cfg, l, a, p.kind, g, p.pn) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+        h, cfg, l, a, at, p.kind, g, p.pn) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 /// MM-175: one datagram holds a good packet and one in error with the same number. The server opens the first and discards the second (RFC 9000 §12.3).
@@ -123,7 +123,7 @@ pub open spec fn twins_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 pub proof fn lemma_twins_judged_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
         refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p),
-        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, g, p.pn),
         was_opened(b, p.kind, p.pn),
         !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),

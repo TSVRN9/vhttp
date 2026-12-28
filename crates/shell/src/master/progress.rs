@@ -952,18 +952,41 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
 //# An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
-/// The keys a server must try on the 1-RTT packet `pn`: the newest generation; the next, if the client may have begun it with that packet
-/// (`may_update`); and the one before, until a packet under the newest was opened and three PTOs
-/// went by after the first packet of the newest, received or sent: "no more than" lets it count from its own update.
-pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, g: nat, pn: u64) -> bool {
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# A QUIC endpoint MUST NOT reuse a packet number within the same packet
+//# number space in one connection.
+/// Before `h[at]` a 1-RTT packet came under the keys of the generation after `g`, numbered `pn` or lower, opened or in error, whether or not it was taken:
+/// no client that keeps to these sends `pn` under the keys of `g` then.
+pub open spec fn newer_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64) -> bool {
+    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] came_numbered(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg, pn)
+}
+
+/// The packet at `off` of `d` opens, or is in error, under the 1-RTT keys of generation `g`, and its number, read against `lg`, is `pn` or lower.
+pub open spec fn came_numbered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>, pn: u64) -> bool {
+    packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && match unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) {
+        Ok((Some(q), _)) => q.pn <= pn,
+        Ok((None, _)) => false,
+        Err((_, q)) => q.pn <= pn,
+    }
+}
+
+/// The keys a server must try on the 1-RTT packet `pn` of the datagram `h[at]`: the newest generation; the next, if the client may have begun it with that
+/// packet (`may_update`); and the one before, until a packet under the newest was opened and three PTOs went by after the first packet of the newest,
+/// received or sent: "no more than" lets it count from its own update. The keys of a generation before the next are tried only on a number below every
+/// packet that came under the newer ones (`newer_came`, RFC 9001 §6.4).
+pub open spec fn tries_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, k: PacketKind, g: nat, pn: u64) -> bool {
     let n = if gen_got(a) > gen_sent(a) { gen_got(a) } else { gen_sent(a) };
-    ||| !(k is OneRtt) || g == n || g == n + 1 && may_update(a, n, pn)
+    ||| !(k is OneRtt) || g == n + 1 && may_update(a, n, pn)
+    ||| g == n && !newer_came(h, cfg, l, a, at, g, pn)
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
     //# An endpoint MUST retain old keys until it has successfully
     //# unprotected a packet sent using the new keys.
-    ||| g + 1 == n && gen_got(a) < n
-    ||| g + 1 == n && forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a) < time_of(h, a.take(i + 1))
-        + three_ptos(h, cfg, l, a.take(i + 1))
+    ||| g + 1 == n && !newer_came(h, cfg, l, a, at, g, pn) && (gen_got(a) < n || forall|i: int| 0 <= i < a.len() && has_gen(#[trigger] a[i], n) ==> time_of(h, a)
+        < time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)))
 }
 
 /// A client that keeps to RFC 9001 §6.1 may have sent the packet `pn` under the generation after `n`: `n` is the first; or a packet of `n` with a lower
@@ -1087,7 +1110,7 @@ pub open spec fn addressed(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, p: Spe
 pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
     forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, at, k, g, p.pn) && (unprotected(
             h,
             cfg,
             l,
@@ -1121,6 +1144,7 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         cfg,
         l,
         a,
+        at,
         p.kind,
         g,
         p.pn,

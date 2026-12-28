@@ -41,7 +41,7 @@ verus! {
 /// The packet at `off` of `h[at]` is one that `all_opened` (or, `bad`, `errors_seen`) asks for: it opens as `p` under the keys of generation `g` (or
 /// is in error).
 pub open spec fn asked_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, bad: bool) -> bool {
-    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn)
+    &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, at, p.kind, g, p.pn)
     &&& match unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, largest_opened(a, p.kind)) {
         Ok((Some(q), _)) => q == p && !bad,
         Ok((None, _)) => false,
@@ -68,7 +68,7 @@ pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 {
     assert forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
-        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, at, k, g, p.pn) && (unprotected(
             h, cfg, l, a, ev_data(h[at]), off, k, g, largest_opened(a, k)) matches Ok((Some(q), _)) && q == p) implies was_opened(b, k, p.pn) || forgotten(
         a, k, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, false));
@@ -79,7 +79,7 @@ pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 #[verifier::spinoff_prover]
 proof fn lemma_refused_asked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
-        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(h, cfg, l, a, at, p.kind, g, p.pn),
     ensures
         asked_for(h, cfg, l, a, at, off, g, p, true),
 {
@@ -94,7 +94,7 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         errors_seen(h, cfg, l, a, b, at),
 {
     assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && addressed(h, cfg, l, at, p) && tries_gen(
-        h, cfg, l, a, p.kind, g, p.pn) implies was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
+        h, cfg, l, a, at, p.kind, g, p.pn) implies was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         lemma_refused_asked(h, cfg, l, a, at, off, g, p, c);
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, true));
     }
