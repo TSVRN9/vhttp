@@ -823,9 +823,6 @@ proof fn lemma_open_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     ensures
         opened_by_one(ls, at),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(opened_by_one);
     reveal(unit_processed);
     lemma_gave_to(run[k], units[k], c);
     lemma_own_taken(h, cfg, run, units, ls, k, c, j, at);
@@ -848,9 +845,6 @@ proof fn lemma_own_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         opened_by_one(ls, at),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(opened_by_one);
     lemma_opened_then(h, cfg, run, units, k, c, j, at);
     lemma_opened_later(h, cfg, run, units, ls, k + 1, j, at);
 }
