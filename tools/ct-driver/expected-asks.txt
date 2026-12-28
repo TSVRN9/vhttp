@@ -33,6 +33,7 @@ quiet std::process::exit
 quiet std::rt::panic_fmt
 quiet std::vec::Vec::remove::assert_failed
 ask 1 byteq::room::copy_in -> vstd::slice::slice_to_vec
+ask 1 byteq::room::zeros_in -> std::vec::from_elem
 ask 1 byteq::room::box_in -> std::boxed::Box::new
 ask 2 <h3::qpack::field_section::FieldLine as std::clone::Clone>::clone -> <std::vec::Vec<u8> as std::clone::Clone>::clone
 ask 1 <os::Os as shell::sys::Sys>::args -> <std::iter::Map<std::iter::Skip<std::env::ArgsOs>, {closure@crates/os/src/lib.rs:45:41: 45:44}> as std::iter::Iterator>::collect
@@ -56,8 +57,6 @@ ask 1 byteq::live::room -> std::vec::Vec::with_capacity
 ask 1 byteq::live::words -> std::vec::from_elem
 ask 1 byteq::live::zeros -> std::vec::from_elem
 ask 1 byteq::queue::ByteQueue::new -> std::vec::from_elem
-ask 2 crypto::bignum::limbs_to_be_n -> std::vec::from_elem
-ask 1 crypto::bignum::pad_be -> std::vec::from_elem
 ask 4 crypto::ecdsa::push_der_uint -> std::vec::Vec::push
 ask 2 crypto::ecdsa::serialize_ecdsa_der -> std::vec::Vec::push
 ask 1 crypto::gcm::aes128_gcm_seal -> std::vec::from_elem
@@ -70,9 +69,6 @@ ask 1 crypto::gcm_sel::keep_sel -> std::vec::Vec::with_capacity
 ask 1 crypto::gcm_sel::open_sel_in -> std::vec::from_elem
 ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::push
 ask 1 crypto::gcm_sel::shift_sel -> std::vec::Vec::with_capacity
-ask 2 crypto::hkdf::hkdf_expand_work -> std::vec::from_elem
-ask 3 crypto::rsa::emsa_pss_encode_exec -> std::vec::from_elem
-ask 3 crypto::rsa::mgf1_exec -> std::vec::from_elem
 ask 2 h3::conn::helpers::copy_fields -> vstd::slice::slice_to_vec
 ask 10 h3::conn::helpers::status_line -> std::vec::Vec::push
 ask 1 h3::conn::stream_data::<impl h3::conn::H3Conn>::end_send_b -> std::boxed::Box::new
@@ -215,7 +211,6 @@ ask 1 tls::config::build_table -> std::vec::Vec::push
 ask 1 tls::ext::check_ch_exts -> std::vec::Vec::push
 ask 1 tls::ext::parse_ext_list -> std::vec::Vec::push
 ask 1 tls::ext::parse_ext_list -> vstd::slice::slice_to_vec
-ask 1 tls::hkdf_label::hkdf_label_w -> std::vec::from_elem
 ask 1 tls::pl::parse_u16_list -> std::vec::Vec::push
 ask 1 tls::pl::parse_u16_list -> std::vec::Vec::with_capacity
 ask 2 tls::pl::put_u16 -> std::vec::Vec::push
