@@ -46,6 +46,8 @@ use quic::payload::PacketKind;
 use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::route::find_key;
+#[cfg(verus_keep_ghost)]
+use quic::route::{header_owner, opens_connection, rfc_past_token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -612,10 +614,11 @@ pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
 //# associated with the remote address on which the datagram was
 //# received.
 /// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
-/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+/// connection. From any other address the datagram goes on past the token's rule: a new connection, Version Negotiation or nobody's
+/// (`rfc_past_token`; row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
 pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
     match route_spec(old.route, d) {
-        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => rfc_past_token(d),
         r => r,
     }
 }
@@ -683,11 +686,26 @@ proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from:
     reveal(refused_close);
 }
 
+/// The shell takes a datagram for a new connection only where its DCID is nobody's and it is an Initial that may open one.
+pub proof fn lemma_new_initial(s: SpecServer, d: Seq<u8>, from: Addr)
+    requires
+        shell_route(s, d, from) == SpecRoute::NewInitial,
+    ensures
+        fresh_initial(d, s.route),
+{
+}
+
+/// An Initial that may open a connection, whose DCID is nobody's.
+pub open spec fn fresh_initial(d: Seq<u8>, t: SpecTable) -> bool {
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    header_owner(h, t) is None && opens_connection(d, h)
+}
+
 /// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
 #[verifier::spinoff_prover]
 pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
     requires
-        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+        fresh_initial(d, t),
     ensures
         initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
         d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
@@ -703,13 +721,14 @@ pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
 #[verifier::spinoff_prover]
 pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
-        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(old, d, from) == quic::route::SpecRoute::NewInitial,
         retry_sent(old, d, from, now, rnd, new),
     ensures
         !refused_sent(old, d, from, now, new),
 {
     hide(route_spec);
     reveal(refused_close);
+    lemma_new_initial(old, d, from);
     lemma_initial_ids(d, old.route);
     let (dcid, scid, _) = initial_of(d)->Some_0;
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
@@ -766,7 +785,7 @@ proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
 #[verifier::spinoff_prover]
 proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         initial_ok(v0, d, from, now, rnd, s1),
     ensures
@@ -782,7 +801,7 @@ proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Ad
 #[verifier::spinoff_prover]
 pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         s1.route == v0.route,
         v0.slots.dom().len() <= MAX_CONNS,
         refused_sent(v0, d, from, now, s1),
@@ -991,8 +1010,8 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
-        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
-            || route_spec(old.route, d) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
+        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (shell_route(old, d, from) is Existing
+            || shell_route(old, d, from) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
         Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
             old.slots[c].q,
@@ -2583,10 +2602,10 @@ pub open spec fn n_cands() -> int {
     N_RANGES + DRAW_K
 }
 
-/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the route opens a
-/// connection.
+/// The client's DCID a datagram's `accept` registers besides the drawn CIDs (`initial_dcid`), when the datagram may open a
+/// connection (`shell_route`: the table's own route, or past a token of another address).
 pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
-    if route_spec(t, d) is NewInitial {
+    if fresh_initial(d, t) {
         initial_od(d)
     } else {
         None
