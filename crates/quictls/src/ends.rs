@@ -347,7 +347,7 @@ pub proof fn lemma_over_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     ensures
         call_over(old.h3s.conn, new.h3s.conn, None, false),
         // RFC 9000 §5.1.2: of these calls only a packet that retires the last connection ID closes for good
-        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn) && quic::conn::conn_stranded(new.h3s.conn),
 {
     crate::shut::lemma_still_ends(old, new, t);
     crate::closing::lemma_close_kept(old, new);
@@ -366,7 +366,7 @@ pub proof fn lemma_over_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
     ensures
         call_over(old.h3s.conn, new.h3s.conn, tail_of(d), false),
         // RFC 9000 §5.1.2: of these calls only a packet that retires the last connection ID closes for good
-        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn) && quic::conn::conn_stranded(new.h3s.conn),
 {
     lemma_receive_drained(old, d, path, now, r, new, ev);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, tail_of(d));
@@ -386,7 +386,7 @@ pub proof fn lemma_over_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
         call_over(c0, new.h3s.conn, None, false),
         crate::shut::conn_shut(c0, new.h3s.conn, now),
         // RFC 9000 §5.1.2: of these calls only a packet that retires the last connection ID closes for good
-        new.h3s.conn.v_phase_spec() is Closed && !(c0.v_phase_spec() is Closed) ==> last_retires(c0, new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed && !(c0.v_phase_spec() is Closed) ==> last_retires(c0, new.h3s.conn) && quic::conn::conn_stranded(new.h3s.conn),
 {
     let c0 = lemma_accept_drained(d, path, now, r, tp, new, ev);
     lemma_over_drained(c0, new.h3s.conn, None);
@@ -399,7 +399,7 @@ pub proof fn lemma_over_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new:
     ensures
         call_over(old.h3s.conn, new.h3s.conn, Some(tail), false),
         // RFC 9000 §5.1.2: of these calls only a packet that retires the last connection ID closes for good
-        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn) && quic::conn::conn_stranded(new.h3s.conn),
 {
     lemma_reset_drained(old, tail, now, new, ev);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, Some(tail));
@@ -411,7 +411,7 @@ pub proof fn lemma_over_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Sp
     ensures
         call_over(old.h3s.conn, new.h3s.conn, None, false),
         // RFC 9000 §5.1.2: of these calls only a packet that retires the last connection ID closes for good
-        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed && !(old.h3s.conn.v_phase_spec() is Closed) ==> last_retires(old.h3s.conn, new.h3s.conn) && quic::conn::conn_stranded(new.h3s.conn),
 {
     lemma_pump_drained(old, now, r, new, ev, p);
     lemma_over_drained(old.h3s.conn, new.h3s.conn, None);
