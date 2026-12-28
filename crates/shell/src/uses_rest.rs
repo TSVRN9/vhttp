@@ -3,6 +3,7 @@
 //! left of `lives_asleep` (`lives_asleep_rest`) says of those four only what a connection that is no longer open owes, and shows no end.
 //! An open connection owes no `Control` duty at any clock read either, nor, once the handshake is complete, CRYPTO data or a probe of the
 //! handshake's packets (`settled_duty`, from `resting::lemma_control_at`).
+//! Before that, from the client's first Handshake packet on, `uses_hs` has the same of a client that had not moved (`hs_settled`).
 //! The connection not in the backlog has no work left (`units::units_inv`): TLS and HTTP/3 have all that came (`used`), no request waits
 //! for its answer (`requests`), and a response owed and not written is one for which the master asks none (`not_cut`) or waits behind
 //! another (`held_back`).
@@ -27,6 +28,7 @@ use crate::theorem::*;
 use crate::turn_lives::*;
 use crate::units::work_due;
 use crate::used::*;
+use crate::uses_hs::{hs_settled, lemma_hs_done};
 use crate::cut_run::{cut, lemma_cut, lemma_cut_lives};
 use crate::home_begun::{begun_as, control_begun, lemma_begun_at, lemma_crypto_free};
 use crate::home_rtt::tps_as;
@@ -51,16 +53,16 @@ pub open spec fn settled_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: D
     d is Control || (until_tick(l, n) matches Some(a) && past_handshake(h.take(n), cfg, l, a, d))
 }
 
-/// What is left of `lives_asleep`: at every clock read, what is sent, `Control`, and what waits for time is owed only where the server has
-/// it in hand (`keeps`: a due timer); and a connection that is no longer open and shows none of its end (`shut_owes::end_shown`) owes
+/// What is left of `lives_asleep`: at every clock read, what is sent, but for `settled_duty` and `uses_hs::hs_settled` of an open connection,
+/// and what waits for time is owed only where the server has it in hand (`keeps`: a due timer); and a connection that is no longer open and shows none of its end (`shut_owes::end_shown`) owes
 /// nothing of what it received.
 #[verifier::opaque]
 pub open spec fn lives_asleep_rest(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
         let (v, l) = (t.r.views[k], ls[j]);
         let n = v.hist.len() as int;
-        &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, l, n, d)) && #[trigger] owing(
-            h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
+        &&& forall|d: Duty| !uses(d) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open && (settled_duty(h, cfg, l, n, d) || hs_settled(
+            h, cfg, l, n, v.slots[c].q, d))) && #[trigger] owing(h, cfg, l, n, timer_of(v, c), d) ==> keeps(v, c, d)
         &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
     }
@@ -237,7 +239,7 @@ pub proof fn lemma_unqueued_used(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<L
 
 /// The whole life's acts before the clock read right after view `k` of the run are those it had at view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
+pub proof fn lemma_acts_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
         lives_are(run, units, ls),
@@ -363,8 +365,8 @@ proof fn lemma_rest_here(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, c:
         leads(t.run, t.units, t.at[k], c, j),
         owing(h, cfg, ls[j], pos(t.r, k), timer_of(t.r.views[k], c), d),
     ensures
-        !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ls[j], pos(t.r, k), d)) ==> keeps(
-            t.r.views[k], c, d),
+        !uses(d) && !(t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open && (settled_duty(h, cfg, ls[j], pos(t.r, k), d) || hs_settled(
+            h, cfg, ls[j], pos(t.r, k), t.r.views[k].slots[c].q, d))) ==> keeps(t.r.views[k], c, d),
         uses(d) ==> t.r.views[k].slots[c].q.h3s.conn.v_phase_spec() is Open || end_shown(t.r.views[k].slots[c].q.h3s.conn),
 {
     reveal(lives_asleep_rest);
@@ -394,6 +396,9 @@ proof fn lemma_owed_in_hand(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     lemma_rest_here(t, h, cfg, ms, c, j, k, d);
     if q.h3s.conn.v_phase_spec() is Open && settled_duty(h, cfg, ms[j], pos(t.r, k), d) {
         lemma_settled_done(t, h, cfg, ls, ms, j, c, k, d);
+    }
+    if q.h3s.conn.v_phase_spec() is Open && hs_settled(h, cfg, ms[j], pos(t.r, k), q, d) {
+        lemma_hs_done(t, h, cfg, ls, ms, j, c, k, d);
     }
     if uses(d) {
         if q.h3s.conn.v_phase_spec() is Open {
