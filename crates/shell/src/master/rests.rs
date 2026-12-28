@@ -101,7 +101,8 @@ pub open spec fn held_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: 
 /// of `timer_at`.
 /// Of the handshake's own packets, their CRYPTO data only once it was complete, their probes from the client's first Handshake packet on
 /// (`under_way`); and of the CRYPTO data from then on, that each byte already sent was acknowledged or is in a packet not lost (`crypto_sent`), and,
-/// while none of it is out (`crypto_out`), that all of it was sent.
+/// while none of it is out (`crypto_out`), that all of it was sent; and so while `FLOOR` bytes or more were never sent and none acknowledged
+/// (`crypto_unheld`).
 pub open spec fn lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)
     ||| d is Control || d is Tls || d is Read || d is Fin || d is Settle || d is Stop
@@ -188,11 +189,20 @@ pub open spec fn crypto_sent(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, o: nat) -> 
         && offset <= o < offset + data.len())
 }
 
-/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent or while none of it is out, before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
+/// At least `FLOOR` bytes of the CRYPTO data of `k` were never sent, and no ACK frame that came names a packet of `k` with CRYPTO data: then
+/// neither the count of short pieces nor the record of the ranges acknowledged can hold a byte back (RFC 9000 §13).
+pub open spec fn crypto_unheld(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> bool {
+    let n = tls_messages(tls(h, cfg, l, a).1, level_of(k)).len();
+    &&& n >= quic::ranges::FLOOR && !crypto_sent(h, a, k, (n - quic::ranges::FLOOR) as nat)
+    &&& forall|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).k == k && (frames_out(h, a)[i].f matches SpecFrame::Crypto { data, .. }
+        && data.len() > 0) ==> !ack_got(h, a, k, frames_out(h, a)[i].pn)
+}
+
+/// A probe of the handshake's packets, or a byte of their CRYPTO data that was sent, or while none of it is out, or while nothing can hold it back (`crypto_unheld`), before the handshake is complete, once a Handshake packet of the client's validated its address (RFC
 /// 9000 §8.1), while the Handshake key may seal one more (RFC 9001 §6.6): `spent` counts the datagrams each key sealed a packet of, this the
 /// packets.
 pub open spec fn under_way(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
-    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o)))
+    &&& (d matches Duty::Probe(k, _) && !(k is OneRtt)) || (d matches Duty::Crypto(k, o) && !(k is OneRtt) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k)))
     &&& !hs_complete(h, cfg, l, a) && discarded(h, cfg, l, a, PacketKind::Initial)
     &&& count_of(pkts(h, a), PacketKind::Handshake) < quic::api_spec::p4d::conf_limit()
 }
