@@ -64,5 +64,5 @@ at every view. Not proved: round trip and window. They need `current_path(acts) 
 mm-path-act) and that `master::confirms` and recovery's `LdAct::Reset` happen at the same packets, where no path's kept list
 overflowed (row mm-past-full).
 
-- Fixed on the way: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
+- Fixed on the way (handed over on phase-cl-recpaths): an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
   (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).
