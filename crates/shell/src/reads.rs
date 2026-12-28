@@ -275,7 +275,7 @@ proof fn lemma_call_took(a: SpecQuicServer, b: SpecQuicServer)
     if exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) {
         let out = choose|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
         lemma_reads_shell(a, b, out, 0, resp, Seq::empty(), true, Seq::empty(), ok, okb);
-    } else if qs_retire_step(a, b) {
+    } else if qs_retire_step(a, b) || quictls::api::qs_count_step(a, b) {
         lemma_reads_shell(a, b, Seq::empty(), 0, resp, Seq::empty(), true, Seq::empty(), ok, okb);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|

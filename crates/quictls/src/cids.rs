@@ -945,6 +945,7 @@ pub proof fn lemma_issues(
         qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         transmit_step(old, now, new, p, o) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         qs_retire_step(old, new) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
+        crate::api::qs_count_step(old, new) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
@@ -976,6 +977,9 @@ pub proof fn lemma_issues(
     }
     if transmit_step(old, now, new, p, o) {
         lemma_issues_transmit(old, now, new, p, o);
+    }
+    if crate::api::qs_count_step(old, new) {
+        lemma_issues_count(old, new);
     }
     if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
@@ -1205,6 +1209,7 @@ pub proof fn lemma_routed_poll(old: SpecQuicServer, new: SpecQuicServer, out: Se
 proof fn lemma_routed_app(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         qs_retire_step(old, new) ==> routed_kept(old, new),
+        crate::api::qs_count_step(old, new) ==> routed_kept(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> routed_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
@@ -1215,6 +1220,9 @@ proof fn lemma_routed_app(old: SpecQuicServer, new: SpecQuicServer)
     hide(routed_kept);
     if qs_retire_step(old, new) {
         lemma_issues_retire(old, new);
+    }
+    if crate::api::qs_count_step(old, new) {
+        lemma_issues_count(old, new);
     }
     assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
         respond_step(old, id, resp, fin, new, e, x) implies routed_kept(old, new) by {
@@ -1263,6 +1271,7 @@ pub proof fn lemma_routed(
         qs_reset_step(old, d, now, new, ev) ==> routed_kept(old, new),
         transmit_step(old, now, new, p, o) ==> routed_kept(old, new),
         qs_retire_step(old, new) ==> routed_kept(old, new),
+        crate::api::qs_count_step(old, new) ==> routed_kept(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> routed_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]

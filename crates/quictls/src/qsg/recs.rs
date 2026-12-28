@@ -353,6 +353,7 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     ensures
         qs_poll_cids_step(old, new, out) ==> recs_on(old, new),
         qs_retire_step(old, new) ==> recs_on(old, new),
+        crate::api::qs_count_step(old, new) ==> recs_on(old, new) && timed_to(old.h3s.conn, new.h3s.conn, 0),
         respond_step(old, id, resp, fin, new, ev, rr) ==> recs_on(old, new),
         send_body_step(old, id, data, fin, new, ev, rb) ==> recs_on(old, new),
         qs_goaway_step(old, new, ev) ==> recs_on(old, new),
@@ -374,6 +375,12 @@ pub proof fn lemma_recs_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq
     reveal(h3s_step_shutdown);
     if qs_poll_cids_step(old, new, out) || qs_end_step(old, new, now) {
         lemma_on_kept(old.h3s.conn, new.h3s.conn);
+    }
+    if crate::api::qs_count_step(old, new) {
+        quic::api_spec::conn_on::lemma_on_counted(old.h3s.conn, new.h3s.conn);
+        lemma_unfold_v_phase_spec(old.h3s.conn);
+        lemma_unfold_v_phase_spec(new.h3s.conn);
+        assert(timed_to(old.h3s.conn, new.h3s.conn, 0));
     }
     if qs_retire_step(old, new) {
         assert(timed_to(old.h3s.conn, new.h3s.conn, 0));

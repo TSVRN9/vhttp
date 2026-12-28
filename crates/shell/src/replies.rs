@@ -177,6 +177,8 @@ proof fn lemma_shell_blocked(a: SpecQuicServer, b: SpecQuicServer, id: u64)
         reveal(qs_poll_cids_step);
     } else if qs_retire_step(a, b) {
         reveal(qs_retire_step);
+    } else if quictls::api::qs_count_step(a, b) {
+        // h3 stays as it was, what waits to be sent with it
     } else {
         assert(shell_answered(a, b));
         assert(false);

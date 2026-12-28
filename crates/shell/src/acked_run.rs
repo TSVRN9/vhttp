@@ -601,6 +601,8 @@ proof fn lemma_call_acked(a: SpecQuicServer, b: SpecQuicServer)
         lemma_acks_cids(a, b, out);
     } else if qs_retire_step(a, b) {
         lemma_acks_retire(a, b);
+    } else if quictls::api::qs_count_step(a, b) {
+        quictls::qsg::acked::lemma_acks_count(a, b);
     } else {
         let (id, resp, fin, ev, r) = choose|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), quic::h3_server_api::SendError>|
             #[trigger] respond_step(a, id, resp, fin, b, ev, r);
