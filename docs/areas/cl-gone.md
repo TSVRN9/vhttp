@@ -99,3 +99,12 @@ Left before `gone_excused` can be narrowed for these (none proved):
 - that a connection born closed has not taken the client's parameters, or took ones of 25 ms or more (`lemma_born_pto`'s hypothesis);
 - the lives: that the acts of such a connection say it was born closed (for `a[0] is Refused`: `idled::lemma_born_unmoved` and `unbroken`), and the
   transport to the drop (`gone_lift::lemma_why_told` takes it; `lemma_kept_else` asks a slot before the ending unit).
+
+For the born-closed case still (nothing of it narrows `gone_excused` until all is there, since a narrowing needs a fact of the server's own lives):
+
+- the accept-level `v_peer_mad_spec() >= their_mad`, for `born_rtt::lemma_born_pto`. Both closes that skipped the parameters are mended; no
+  invariant yet says there is no third.
+- a slot born is not `Closed`. `ends::call_over` does not give it: it allows `Closed` after `resets::last_retires`, which asks only that the last
+  packet logged name a retirement. It takes the fact that accept reads Initial packets alone, and that NEW_CONNECTION_ID in one is refused.
+- the lives: show from the acts that the connection was born closed, and carry `born_gone`'s end through `woven` to the drop (the born forms of
+  `lemma_kept_else` and `lemma_end_late`, then of `gone_lift` and `gone_first`), which is `gone_took` for `s == 0`.
