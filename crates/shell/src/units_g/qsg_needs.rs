@@ -151,6 +151,7 @@ pub proof fn lemma_qsg_issues(
 )
     ensures
         receive_step(old, d, path, now, r, new, ev) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
+        receive_step(old, d, path, now, r, new, ev) && quictls::cids::rand_own(old, r) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
         timeout_step(old, now, rand, new, ev) ==> issues_from(qlog(old), qlog(new), part_ranges(rand)),
         pump_step(old, now, r, new, ev, prog) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
         quictls::api::qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
@@ -166,6 +167,9 @@ pub proof fn lemma_qsg_issues(
             )->Some_0,
 {
     quictls::api::lemma_issues(old, new, d, path, now, r, rand, ev, prog, tp, p, o);
+    if receive_step(old, d, path, now, r, new, ev) && quictls::cids::rand_own(old, r) {
+        quictls::cids::lemma_receive_own(old, d, path, now, r, new, ev);
+    }
 }
 
 /// `QsNeeds::lemma_part` at `QuicServerG`, by quictls's lemmas.

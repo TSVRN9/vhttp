@@ -17,7 +17,7 @@ use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
+use crate::api::recovery::{lost_pending, rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
@@ -288,6 +288,16 @@ pub proof fn lemma_full_fits(v: SpecConn)
     lemma_unfold_v_stream_fits(v);
 }
 
+/// Loss recovery holds back no Handshake packet of a full datagram: `unheld`; or its queue holds something, but no packet lost, and what it has
+/// to free yet leaves room in the record table.
+pub open spec fn hs_unheld(r: SpecRecovery, q: PathId) -> bool {
+    unheld(r, q) || {
+        &&& !lost_pending(r) && r.records_total < N_DATA
+        &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+        &&& r.burst_sent + MAX_DATAGRAM <= BURST
+    }
+}
+
 /// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
 /// space that could go.
 pub proof fn lemma_hs_crypto_gone(v: SpecConn)
@@ -302,7 +312,7 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
         v.v_crypto_out(),
         v.spaces.sent_h.next_pn < AEAD_CONF_LIMIT,
         v.v_client_scid_spec().len() <= MAX_CID_LEN,
-        v.rs matches Some(r) && unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[1] == 0,
+        v.rs matches Some(r) && hs_unheld(r, path_slot(v.paths.paths.active_spec())) && r.space_gen[1] == 0,
     ensures
         !v.v_crypto_due(PacketKind::Handshake),
         v.live.live_h,
@@ -314,8 +324,10 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     assert(ps.ever(ps.active_spec()) ==> tr(ps, ps.active_spec()) == p.amp_trace);
     lemma_never_small(p.amp_trace);
     assert(val_of(p).mtu_failed == p.mtu_failed);
-    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
-    assert(stale_left(r) == 0);
+    if unheld(r, path_slot(ps.active_spec())) {
+        assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+        assert(stale_left(r) == 0);
+    }
     lemma_unfold_v_phase_spec(v);
     lemma_unfold_v_live(v, k);
     lemma_unfold_v_live(v, PacketKind::OneRtt);

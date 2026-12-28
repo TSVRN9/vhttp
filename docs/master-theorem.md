@@ -22,14 +22,14 @@ empty the statement stands as written, and what is not proved is listed here, ne
 `assembly::lemma_accounts`. Where a premise is false of a run, the server ensures nothing of `accounts` as a whole for that run, only the parts listed under "Ensured today".
 
 Five of them are conjuncts of `accounts` or parts of one, word for word, so they ask no more than the statement does. `lives_asleep_rest` asks more: it is
-what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty` of an open one, proved), and what
+what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty` and `uses_hs::hs_settled` of an open one, proved), and what
 waits for time is owed only if its timer is due; and a connection no longer open, which shows no end (`shut_owes::end_shown`), owes no `Tls`, `Read`, `Fin` or
 `Reply` duty (row moves-lift). That an open connection owes none of those four but while the backlog has it queued is proved (`uses_rest::lemma_lives_asleep`).
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
 | `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, mm-evict-owed, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
-| `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, cl-fed-duties, mm-loss-time-kept, echo-held-records |
+| `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, moves-lost-queue, cl-fed-duties, mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: the life was over; a key generation that `must_try` leaves out; turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: the life was over by the end of it; an Initial whose number the server reads otherwise; turned away out of its order | E4 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-first-num, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
@@ -38,7 +38,8 @@ What is no premise, because it follows: `lives_asleep`, from `lives_asleep_rest`
 and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep_rest`. It refuses the wait
-of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while all 1024 places of its table of packets sent are in use (echo-held-records: that is a fault of the server). Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
+of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while all 1024 places of its table of packets sent are in use (echo-held-records: that is a fault of the server). It refuses too a clock read, no wait, at which loss
+recovery's queue still holds a packet found lost, whose bytes go again only after it (moves-lost-queue: `moves::keeps` is to be corrected; read off the code). Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
 A wait with four short pieces unacknowledged, with a full table of packets sent (`N_DATA`, 992, for what is no probe), it allows since MM-101 and
 MM-102. One past three PTOs without their backoff it refused rightly: there the server was at fault, and is mended (row mm-idle-endless).
 The lawful waits of a full send queue or ten busy streams, of a stream error found after the response was written and after a draw that repeated an ID, and the silence of a

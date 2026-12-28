@@ -179,7 +179,7 @@ proof fn lemma_lost_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 }
 
 /// A loss time set for `k` is no later than a packet in flight that is as old as the threshold allows.
-proof fn lemma_aged_near(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
+pub proof fn lemma_aged_near(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
         aged_by(h, cfg, l, a, k, t),
@@ -192,7 +192,7 @@ proof fn lemma_aged_near(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 }
 
 /// None is set in a space that no ACK frame named a packet of.
-proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr, k: PacketKind)
+pub proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr, k: PacketKind)
     requires
         crate::home_run::home_slot(h, cfg, l, s, a, now, x),
         ld_ok(s.q.h3s.conn.ld),
@@ -209,7 +209,7 @@ proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq
 }
 
 /// The probe timeout of `k` expires at `t`: a loss time of the space is no later, or none is set and `t` is recovery's own.
-proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
+pub proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
         pto_at(h, cfg, l, a, k) == Some(t),
@@ -235,7 +235,7 @@ proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: Ld
 // =====================================================================================================================
 
 /// The wait ended by each space's part of the loss detection timer.
-proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKind)
+pub proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKind)
     requires
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c),
@@ -263,7 +263,7 @@ proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKi
 
 /// What the timer reads of the spaces, of an open connection whose invariants hold.
 #[verifier::spinoff_prover]
-proof fn lemma_reads(q: SpecQuicServer)
+pub proof fn lemma_reads(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -274,6 +274,7 @@ proof fn lemma_reads(q: SpecQuicServer)
             &&& e.mad == q.h3s.conn.v_peer_mad_spec()
             &&& e.blocked[2] == q.h3s.conn.v_pto_blocked_spec(PacketKind::OneRtt)
             &&& e.blocked[1] == q.h3s.conn.v_pto_blocked_spec(PacketKind::Handshake)
+            &&& e.blocked[0] == q.h3s.conn.v_pto_blocked_spec(PacketKind::Initial)
             &&& e.active == quic::api_spec::evict::path_slot(q.h3s.conn.paths.paths.active_spec())
         }),
 {
@@ -584,10 +585,10 @@ proof fn lemma_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
     assert(r matches Some(t) ==> until matches Some(u) && u <= t);
 }
 
-/// A packet of `z`, not Initial, that act `i` opened and the life never acknowledged is in the connection's log, as of the act's time, and no datagram
+/// A packet of `z`, not the life's first, that act `i` opened and the life never acknowledged is in the connection's log, as of the act's time, and no datagram
 /// since acknowledges it.
 #[verifier::spinoff_prover]
-proof fn lemma_view_unacked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, z: PacketKind, i: int) -> (m: int)
+pub proof fn lemma_view_unacked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, z: PacketKind, i: int) -> (m: int)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -596,7 +597,7 @@ proof fn lemma_view_unacked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         0 <= i < whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len(),
         unacked(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], i),
         whole_of(run, units, k)[led_of(run, units, k).0.who[c]][i]->Opened_p.kind == z,
-        !(z is Initial),
+        z is Initial ==> i > 0,
     ensures
         ({
             let (v, a) = (run[k].slots[c].q.h3s.conn, whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
@@ -633,7 +634,13 @@ proof fn lemma_view_unacked(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     let n = lemma_place(b, a, i);
     assert(b[n] is Opened && b[n]->Opened_p == a[i]->Opened_p);
-    lemma_not_first(s.hist, s.cfg, l, n);
+    if z is Initial {
+        assert(a.take(i)[0] == a[0]);
+        lemma_strip_len(a.take(i));
+        assert(n > 0);
+    } else {
+        lemma_not_first(s.hist, s.cfg, l, n);
+    }
     let m = lemma_in_rx(h, s.hist, s.cfg, l, q, n);
     lemma_opened_time(h, a, b, i, n);
     lemma_blind(h, a);
@@ -815,6 +822,10 @@ pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             lemma_slot_early(g, cfg, l, a, run[k], c, until, x, t);
         } else if hs_ack_by(g, cfg, l, a, t) {
             lemma_view_hs_acks(g, cfg, ls, r2, u2, k, c, x, until, t);
+        } else if first_pto_at(g, cfg, l, a, t) {
+            crate::home_first_wake::lemma_first_pto(g, cfg, ls, r2, u2, k, c, x, until, t);
+        } else if first_ack_by(g, cfg, l, a, t) {
+            crate::home_first_wake::lemma_first_ack(g, cfg, ls, r2, u2, k, c, x, until, t);
         } else if idle_at(g, cfg, l, a, true) == Some(t) {
             assert(quic::api_spec::conn_paths::tp_rest(run[k].slots[c].q.h3s.conn.hs.local_tp@, cfg.params@)) by {
                 reveal(crate::home_streams::fed);

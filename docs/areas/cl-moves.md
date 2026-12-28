@@ -43,6 +43,10 @@ turns, and at the clock reads between, the master owes MAX_DATA while `moves::ke
 record of a lost packet that loss recovery has not handed on. To close: `keeps` takes credit of a queued connection, and `theorem_moves` bounds it
 (`rounds` gives `Data` and `Streams` one round: 1024 turns, too few if the pumps before the data is read are over five).
 
+Proved too, of one whose client had not moved, queued or not (`uses_hs::hs_settled`): before the handshake is complete, from the client's first Handshake packet
+on, no probe of the handshake's packets, and no CRYPTO data that loss recovery does not keep back. Where it does keep some back the premise is false of
+lawful runs of our server (docs/areas/cl-lift2-hs.md, row moves-lost-queue): `keeps` has to count that as in hand.
+
 Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
 none of its end.
 

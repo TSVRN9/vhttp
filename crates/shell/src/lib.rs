@@ -9,6 +9,8 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod amps;
+#[cfg(verus_keep_ghost)]
+pub mod amps_low;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -130,6 +132,10 @@ pub mod home_new;
 #[cfg(verus_keep_ghost)]
 pub mod home_early;
 #[cfg(verus_keep_ghost)]
+pub mod home_first;
+#[cfg(verus_keep_ghost)]
+pub mod home_first_wake;
+#[cfg(verus_keep_ghost)]
 pub mod home_crypto;
 #[cfg(verus_keep_ghost)]
 pub mod home_over;
@@ -221,6 +227,8 @@ pub mod shut_owes;
 pub mod rest_credit;
 #[cfg(verus_keep_ghost)]
 pub mod uses_rest;
+#[cfg(verus_keep_ghost)]
+pub mod uses_hs;
 #[cfg(verus_keep_ghost)]
 pub mod drain_told;
 #[cfg(verus_keep_ghost)]

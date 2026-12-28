@@ -221,6 +221,12 @@ spec fn hs_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) ==> !owes_probe(a, PacketKind::Handshake)
 }
 
+/// Nor, before the client's first Handshake packet, one that what came from it leaves room for.
+#[verifier::opaque]
+spec fn first_probed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    forall|k: PacketKind| early(h, cfg, l, a, Duty::Probe(k, 0)) ==> !#[trigger] owes_probe(a, k)
+}
+
 /// A probe that is due went out, by the history as it was at the wait.
 #[verifier::spinoff_prover]
 proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
@@ -238,6 +244,7 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
             let a = whole_of(run, units, k)[j];
             &&& owes_probe(a, PacketKind::OneRtt) ==> spent(run[k].hist, cfg, ls[j], a)
             &&& hs_probed(run[k].hist, cfg, ls[j], a)
+            &&& first_probed(run[k].hist, cfg, ls[j], a)
         }),
 {
     hide(server_ok_run);
@@ -256,6 +263,11 @@ proof fn lemma_probed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     reveal(hs_probed);
     if under_way(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], Duty::Probe(PacketKind::Handshake, 0)) {
         crate::home_early::lemma_hs_probe_spent(run[k].hist, cfg, ls, r2, u2, k, c, x);
+    }
+    reveal(first_probed);
+    let (l, a) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+    assert forall|kd: PacketKind| early(run[k].hist, cfg, l, a, Duty::Probe(kd, 0)) implies !#[trigger] owes_probe(a, kd) by {
+        crate::home_first::lemma_first_probe_spent(run[k].hist, cfg, ls, r2, u2, k, c, x, kd);
     }
 }
 
@@ -353,6 +365,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         none_unsettled(h, cfg, l, a),
         owes_probe(a, PacketKind::OneRtt) ==> spent(h, cfg, l, a),
         hs_probed(h, cfg, l, a),
+        first_probed(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
         crate::home_wake::woken(h, cfg, l, a, until),
         crate::rest_echo::echoes_quiet(h, cfg, l, a),
@@ -374,6 +387,8 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
                 lemma_probe_debt(h, cfg, l, a, until, n);
             } else if under_way(h, cfg, l, a, d) {
                 lemma_early_debt(h, cfg, l, a, until, k, n);
+            } else if early(h, cfg, l, a, d) {
+                lemma_first_debt(h, cfg, l, a, until, k, n);
             } else {
                 lemma_owed_debt(h, cfg, l, a, until, d);
             },
@@ -383,7 +398,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
                 reveal(crate::rest_echo::echoes_quiet);
                 assert(!owes(h, cfg, l, a, until, Duty::Echo(n, y)));
             },
-            Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
+            Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) || early(h, cfg, l, a, d) => {
                 reveal(crate::rest_held::none_owed);
                 crate::home_crypto::lemma_hs_paid(h, cfg, l, a, until, k, o);
             },
@@ -411,6 +426,18 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 {
     hide(hs_complete);
     reveal(hs_probed);
+}
+
+proof fn lemma_first_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, n: nat)
+    requires
+        first_probed(h, cfg, l, a),
+        early(h, cfg, l, a, Duty::Probe(k, n)),
+    ensures
+        !owes(h, cfg, l, a, until, Duty::Probe(k, n)),
+{
+    hide(hs_complete);
+    reveal(first_probed);
+    assert(early(h, cfg, l, a, Duty::Probe(k, 0)));
 }
 
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)

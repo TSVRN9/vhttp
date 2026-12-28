@@ -159,6 +159,17 @@ impl Connection {
         self.ids.client_scid().len()
     }
 
+    /// The first connection ID this connection drew, the one its long headers carry.
+    pub fn first_cid(&self) -> (r: [u8; 8])
+        requires
+            self.wf(),
+        ensures
+            r@ == self.view_spec().cids.issued_g[0],
+    {
+        proof { reveal(parts::wf_parts); }
+        self.ids.local_scid()
+    }
+
     /// Our transport parameters, filled in.
     pub fn local_params(&self) -> (r: &TransportParams)
         requires
