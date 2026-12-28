@@ -1476,6 +1476,7 @@ impl PieceSet {
     }
 
     /// Removes exactly the piece `[s, e)`, if it is one.
+    #[verifier::spinoff_prover]
     pub fn take_piece(&mut self, s: u64, e: u64) -> (r: (bool, Ghost<nat>))
         requires
             old(self).wf(),
