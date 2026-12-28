@@ -236,7 +236,7 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
         took(h, l.acts, q.h3s.conn.rx_log),
         took(h, b.take(x), rx_then(q, path, t, ps, taken, i)),
         0 <= i <= taken.len() == ps.len(),
-        forall|j: int| 0 <= j < i ==> lies_before(q, d, off, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < i && #[trigger] taken[j] ==> lies_before(q, d, off, ps[j]),
     ensures
         came_to(h, cfg, l, l.acts, b, d, off, x),
 {
