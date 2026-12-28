@@ -1621,6 +1621,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             quic::conn::conn_ld_ok(self.view().v_conn_spec()),
             crate::api_spec::qs_link::rx_pkts(self.view().v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(self.view().log),
             quic::api_spec::conn_fed::trs_lawful(self.view().v_conn_spec()),
+            self.view().v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(self.view().v_conn_spec()),
     {
         self.s.lemma_wf();
         self.lemma_unbroken();
