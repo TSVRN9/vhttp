@@ -173,15 +173,13 @@ pub proof fn lemma_update_possible_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.
-/// MM-45 (fixed), which was too strict: once a packet under the new keys was opened, the old ones need not be tried for longer than three PTOs
-/// after our own first packet `i` under the new keys, also if the client's came later.
-pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, gen: nat, pn: u64)
+/// MM-45 (fixed), which was too strict: once a packet under the new keys came, the old ones need not be tried.
+pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, gen: nat, pn: u64)
     requires
-        gen + 1 == gen_sent(a) && gen_got(a) == gen_sent(a),
-        0 <= i < a.len() && has_gen(a[i], gen + 1),
-        time_of(h, a) >= time_of(h, a.take(i + 1)) + three_ptos(h, cfg, l, a.take(i + 1)),
+        gen + 1 == gen_used(a),
+        shown_before(h, cfg, l, a, at, gen + 1),
     ensures
-        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen, pn),
+        !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, gen, pn),
 {
 }
 
@@ -192,7 +190,9 @@ pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// come, and it passes over the packet `p` that opens under the old ones. A client that hears of the update late sends such packets.
 pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, l, b, at),
         gen_sent(a) == gen_got(a) + 1,
+        !shown_before(h, cfg, l, a, at, gen_sent(a)),
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a), read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
@@ -208,18 +208,19 @@ pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConf
 
 /// `tries_gen` was too strict: a second update that no client may send yet, for none of its packets under the keys in use was opened with a lower number
 /// (so none was acknowledged, RFC 9001 §6.1), did have to be opened. Our server reads its Key Phase bit as the keys before those.
-pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, pn: u64)
+pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, pn: u64)
     requires
         gen_used(a) > 0,
         forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen, p, .. } ==> !(p.kind is OneRtt && gen == gen_used(a) && p.pn <= pn)),
     ensures
-        !tries_gen(h, cfg, l, a, PacketKind::OneRtt, gen_used(a) + 1, pn),
+        !tries_gen(h, cfg, l, a, at, PacketKind::OneRtt, gen_used(a) + 1, pn),
 {
 }
 
 /// And the update a client may send is owed: its number is above one of the packets opened under the keys in use.
 pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, i: int)
     requires
+        !over_then(h, cfg, l, b, at),
         0 <= i < a.len() && (a[i] matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen == gen_used(a) && q.pn < p.pn),
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_used(a) + 1, a.len(), p) && addressed(h, cfg, l, at, p),
@@ -238,7 +239,8 @@ pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 /// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
 pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
+        !over_then(h, cfg, l, b, at),
+        tries_gen(h, cfg, l, a, at, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -254,7 +256,7 @@ pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// passed over.
 #[verifier::opaque]
 pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain) -> bool {
-    &&& tries_gen(h, cfg, l, a, p.kind, g, p.pn)
+    &&& tries_gen(h, cfg, l, a, at, p.kind, g, p.pn)
     &&& taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p)
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
@@ -296,7 +298,7 @@ pub proof fn lemma_misplaced_later_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 /// `missed` from its clauses.
 pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
-        tries_gen(h, cfg, l, a, p.kind, g, p.pn),
+        tries_gen(h, cfg, l, a, at, p.kind, g, p.pn),
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, g, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
@@ -312,6 +314,7 @@ pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// No later datagram may be treated so.
 pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, l, b, at),
         missed(h, cfg, l, a, b, at, off, g, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
@@ -357,6 +360,7 @@ proof fn lemma_short_number_read_two_ways_rejects()
 /// passed over for good.
 pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, ls[0], in_turn(h, ls[0], at), at),
         ls.len() == 1 && ls[0].acts.len() > 0,
         born(ls[0]) == at,
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
@@ -371,6 +375,7 @@ pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
 /// was no fault of any server.
 pub proof fn lemma_birth_turn_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, ls[0], in_turn(h, ls[0], at), at),
         ls.len() == 1,
         0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at),
         born_with(h, ls[0], at) && !gone_by(ls[0], at) && takes_from(h, ls[0].acts.take(1), ev_peer(h[at])),
@@ -673,7 +678,7 @@ pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         p.kind is OneRtt,
         g + 1 == gen_used(l.acts.take(m)),
-        app_opened(l.acts.take(m)),
+        !crate::second_out::none_app(l.acts.take(m)),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m))),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m)) + 1),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),
