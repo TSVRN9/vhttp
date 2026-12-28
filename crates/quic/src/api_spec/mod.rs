@@ -149,6 +149,9 @@ pub mod opened;
 #[cfg(verus_keep_ghost)]
 pub mod walk_order;
 pub mod walk_gen;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod walk_held;
 pub mod p4d_pipe;
 pub mod p6;
 pub mod p9c;
