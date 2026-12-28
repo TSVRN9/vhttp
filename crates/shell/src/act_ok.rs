@@ -241,7 +241,7 @@ pub open spec fn life_had(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& reads_heard(h, l) && replies_owed(h, cfg, l) && crypto_said(h, cfg, l) && crypto_given(h, cfg, l) && params_told(h, cfg, l)
     &&& room_kept(h, l) && amp_kept(h, cfg, l) && echoes_kept(h, l) && closes_kept(h, l)
     &&& rulings_kept(h, cfg, l) && (stays(h, l) ==> probes_let(h, cfg, l) && grows_met(h, cfg, l)) && windows_fit(h, cfg, l)
-    &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
+    &&& ends_there(h, l) && all_came(h, cfg, l) && acts_heard(h, cfg, l) && all_fresh(h, cfg, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && crate::sized_since::dgrams_sized(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_under(h, l)
     &&& dgrams_news(l) && crate::asks::dgrams_asked(h, l) && crate::goaway_sent::goaways_after(h, l) && aborts_let(h, cfg, l) && crate::one_id::one_list(l) && ids_counted(h, cfg, l) && credits_opened(h, l) && closes_ok_all(h, cfg, l) && crate::born_on::begun_asked(h, l) && none_dropped(l)
     &&& crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_shut(h, l) && theirs_last(h, cfg, l) && crate::refused_when::refused_up(h, cfg, l) && keys_there(h, cfg, l) && stays_home(h, l)
     &&& crate::late_reply::replies_timely(h, l) && ticks_shut(h, cfg, l)
@@ -789,6 +789,8 @@ spec fn dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps
     &&& closed_by_us(h, a) is Some ==> heard_since(h, l, a, at)
     &&& at_home(h, a, ev_peer(h[at]))
     &&& dgram_known(h, cfg, l, a, at, ps) && dgram_from(h, cfg, a, at, ps) && dgram_news(a, ps)
+    // RFC 9000 §8.2.1
+    &&& crate::sized_since::sized(h, cfg, l, a, at, ps)
 }
 
 #[verifier::spinoff_prover]
@@ -824,7 +826,7 @@ proof fn lemma_packets_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     requires
         dgrams_sealed(h, cfg, l) && amp_kept(h, cfg, l) && closes_kept(h, l) && all_fresh(h, cfg, l),
-        errors_end(h, cfg, l) && close_last(l) && reads_heard(h, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l) && stays_home(h, l),
+        errors_end(h, cfg, l) && close_last(l) && reads_heard(h, l) && dgrams_known(h, cfg, l) && dgrams_from(h, cfg, l) && crate::sized_since::dgrams_sized(h, cfg, l) && dgrams_ordered(h, cfg, l) && dgrams_news(l) && crate::asks::dgrams_asked(h, l) && stays_home(h, l),
         0 <= n < l.acts.len(),
         l.acts[n] is Sent,
         shut_had(h, cfg, l, l.acts.take(n), l.acts[n]->Sent_ps),
@@ -837,6 +839,7 @@ proof fn lemma_dgram_had(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
     assert(sealed_ok(h, cfg, l, a, at, ps, gens));
     reveal(dgrams_known);
     reveal(dgrams_from);
+    reveal(crate::sized_since::dgrams_sized);
     reveal(dgrams_news);
     assert(asks_anew(h, l, a, at, ps)) by {
         reveal(crate::asks::dgrams_asked);
@@ -970,11 +973,11 @@ proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     ensures
         (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> ev_data(h[at]).len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, ev_peer(h[at])) || full_fits(h, a, at as nat, ev_peer(h[at]))),
+        ==> ev_data(h[at]).len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, ev_peer(h[at])) || full_fits(h, cfg, l, a, at as nat, ev_peer(h[at]))),
 {
     reveal(dgram_had);
     reveal(dgram_from);
-    reveal(crate::room_told::sized);
+    reveal(crate::sized_since::sized);
     reveal(dgram_left);
 }
 
@@ -1892,6 +1895,11 @@ pub proof fn lemma_life_had(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
         }
         reveal(crate::gone_told::run_told);
     }
+    assert(crate::gone_told::run_told(h, cfg, y.run, y.units, y.ls) && run_ok(h, cfg, y.run, y.units)) by {
+        reveal(crate::gone_told::run_told);
+    }
+    crate::sized_since::lemma_dgrams_sized(h, cfg, y.run, y.units, y.ls, j);
+    crate::sized_since::lemma_sized_whole(h, cfg, l, m);
     lemma_ticks_shut(h, cfg, y.run, y.units, y.ls, j);
     lemma_keys_there(h, cfg, y.run, y.units, y.ls, j, m);
     reveal(life_had);

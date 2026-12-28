@@ -430,6 +430,9 @@ pub mod opened_from;
 pub mod room_told;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod sized_since;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod excused;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

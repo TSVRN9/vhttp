@@ -36,17 +36,40 @@ pub open spec fn bytes_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat, from: 
     }
 }
 
-/// The bytes received from `from`, in the first `n` events, in the datagrams of which the connection opened a packet by `a`: they are the
-/// connection's beyond doubt, and from an address the client has used.
-pub open spec fn bytes_opened(h: Seq<Ev>, a: Seq<Act>, n: nat, from: Addr) -> nat
+/// The connection opened a packet of the datagram `h[at]`.
+pub open spec fn opened_of(a: Seq<Act>, at: int) -> bool {
+    exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: x, .. } && x == at)
+}
+
+/// It opened one that came from `from`.
+pub open spec fn opened_from(h: Seq<Ev>, a: Seq<Act>, from: Addr) -> bool {
+    exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: x, .. } && ev_peer(h[x]) == from)
+}
+
+/// The datagram `h[at]` counts for its address beyond doubt: a packet of it opened; or one from the same address had opened when the turn of
+/// `h[at]` began, and the datagram names the connection, whatever became of its packets. (One that came when the turn's draw left no fresh
+/// connection IDs was not taken up at all: `unlucky_turn`, here told from the history alone.)
+pub open spec fn counts_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    ||| opened_of(a, at)
+    ||| until_tick(l, tick_of(h, at)) matches Some(b) && opened_from(h, b, ev_peer(h[at])) && (dcid_of(ev_data(h[at])) matches Some(c) && names(h, cfg, l, at, c))
+        && !poor_turn(h, at)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+/// The bytes received from `from`, in the first `n` events, in the datagrams that count for it: all of the connection's since the first that
+/// opened.
+pub open spec fn bytes_since(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, from: Addr) -> nat
     decreases n,
 {
     if n == 0 || n > h.len() {
         0
     } else {
-        bytes_opened(h, a, (n - 1) as nat, from) + match h[n - 1] {
-            Ev::Recv { from: f, bytes, .. } if f == from && exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at
-                == n - 1) => bytes.len(),
+        bytes_since(h, cfg, l, a, (n - 1) as nat, from) + match h[n - 1] {
+            Ev::Recv { from: f, bytes, .. } if f == from && counts_here(h, cfg, l, a, n - 1) => bytes.len(),
             _ => 0,
         }
     }

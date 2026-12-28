@@ -171,7 +171,7 @@ proof fn lemma_keys_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: 
 // =====================================================================================================================
 
 /// The log of a state of a chain stays in those after it.
-proof fn lemma_chain_kept(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, m: int, i: int)
+pub proof fn lemma_chain_kept(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, m: int, i: int)
     requires
         0 <= m <= i <= k,
         forall|j: int| 0 <= j < k ==> #[trigger] sent_at(h, n0, s0, now, paths, chain, j),

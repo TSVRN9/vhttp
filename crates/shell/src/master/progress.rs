@@ -959,6 +959,27 @@ pub open spec fn unlucky(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
     }
 }
 
+/// `id_known`, told from the history alone: `x` was drawn as an ID in an earlier turn, or a client's Initial brought it by this one.
+pub open spec fn id_there(h: Seq<Ev>, at: int, x: Seq<u8>) -> bool {
+    ||| was_drawn(h, tick_of(h, at), Use::Id, x)
+    ||| exists|q: int| #[trigger] brings(h, q, x) && tick_of(h, q) <= tick_of(h, at)
+}
+
+#[verifier::opaque]
+pub open spec fn few_there(h: Seq<Ev>, at: int, p: Seq<u8>) -> bool {
+    vstd::set_lib::set_int_range(0, n_cands()).filter(
+        |c: int| id_there(h, at, cand(p, c)) || exists|c2: int| 0 <= c2 < n_cands() && c2 != c && #[trigger] cand(p, c2) == cand(p, c),
+    ).len() > DRAW_K
+}
+
+/// The turn of `h[at]` drew too few fresh connection IDs before it came (`unlucky_turn`), by the history alone.
+pub open spec fn poor_turn(h: Seq<Ev>, at: int) -> bool {
+    exists|r: int| tick_of(h, at) < r < at && (#[trigger] h[r] matches Ev::Rand { bytes } && {
+        let (p, q) = (crate::io::first_of(bytes), crate::io::second_of(bytes));
+        few_there(h, r, p) || few_there(h, r, q) || pools_clash(p, q)
+    })
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
 //# An endpoint SHOULD retain old read keys for no more than three times
 //# the PTO after having received a packet protected using the new keys.

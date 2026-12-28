@@ -561,7 +561,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     // and §8.2.2 the same of a PATH_RESPONSE
     &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, to) || full_fits(h, a, at as nat, to))
+        ==> d.len() >= MIN_INITIAL_DATAGRAM || !(validated(h, a, to) || full_fits(h, cfg, l, a, at as nat, to))
     // only to an address the client has used, and to one not validated at most three times what came from it
     &&& exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == to || a[i]
         is Refused && ev_peer(h[a[i]->Refused_at]) == to)
@@ -687,11 +687,11 @@ pub open spec fn roomy(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat
     validated(h, a, to) || bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM <= 3 * bytes_from(h, cfg, l, n, to)
 }
 
-/// The limit lets a datagram of 1200 bytes go to `to` though it is not validated: what came from there by the first `n` events in datagrams
-/// that opened (`bytes_opened`) is enough for it. No more than 2^64 bytes go to an address that is not validated.
-pub open spec fn full_fits(h: Seq<Ev>, a: Seq<Act>, n: nat, to: Addr) -> bool {
+/// The limit lets a datagram of 1200 bytes go to `to` though it is not validated: what came from there by the first `n` events, since the first
+/// datagram that opened (`bytes_since`), is enough for it. No more than 2^64 bytes go to an address that is not validated.
+pub open spec fn full_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, to: Addr) -> bool {
     let b = bytes_to(h, a, to) + MIN_INITIAL_DATAGRAM;
-    b <= 3 * bytes_opened(h, a, n, to) && b <= u64::MAX
+    b <= 3 * bytes_since(h, cfg, l, a, n, to) && b <= u64::MAX
 }
 
 /// What each byte of a pool of random bytes is for, by its offset: no two uses share a byte, and none of what is sent is

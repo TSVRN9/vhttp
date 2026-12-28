@@ -37,3 +37,19 @@ Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-secon
 Ruled on 2026-12-26: mm-id-twice, mm-id-chain, cl-spent-ack and dq-migrate-zero-cid, closed (docs/rca/2026-12-27-ids-and-numbers-refused.md, docs/rca/2026-12-27-empty-id-not-followed.md); mm-resent-acked, closed for STREAM frames; its RESET_STREAM half is a gap in quic (row mm-reset-through). mm-persist-all, done but for its converse; mm-path-room, done where the acts have not validated the address (`full_fits`, docs/rca/2026-12-27-path-size-refused.md).
 
 Rows: mm-path-window (since the path answers take of the probes' records), mm-reset-through, mm-persist-all, mm-rec-acts, mm-rec-paths, mm-path-act (closed: refusals-why, mm-late-reply, mm-close-road, audit-late-initial, mm-resent-acked, mm-dropped-act, mm-credit-opened, mm-burst-pump, mm-id-chain), mm-path-room, mm-quits-settled; of `Gone` e5-deadlines; of the waits (`act_ok::slept_well`) cl-fed-duties, mm-ended-owes and mm-rec-paths.
+
+## Stopped 2026-12-28, 05:50 UTC (usage limit)
+
+**Merge b1f7b435c, not what comes after it.** The commit after it is work in progress: `crates/shell/src/sized_since.rs` is not all proved.
+
+Done, in b1f7b435c: MM-189 (`space_done`), MM-198 (a) (`held_id`), the MM-202 clause (`!all_through && !told_first`; row mm-resent-acked open again, as a server bug).
+
+In progress, MM-203: `full_fits` counts by `bytes_since` (master/limits.rs) every datagram that names the connection, from the first that opened on; one of a turn whose draw left no fresh IDs does not count (`poor_turn`, `few_there`, master/progress.rs), nor one that names an ID the client may no longer use (`names`). Proof: sized_since.rs. In the last finished check (seed 0; that file alone) 26 passed and 7 failed: `lemma_slot_there`, `lemma_dgram_sized`, `lemma_life_sized`, `lemma_counted`, `lemma_moved_its`, `lemma_one_its`, `lemma_taken_in`, six of them by rlimit; `lemma_all_its` and `lemma_now_its` were over 8M. More hides and a split (`lemma_delivered`) were written since and are not checked. act_ok.rs, sent_from.rs and room_told.rs are changed for it: in an earlier run of sized_since, room_told and sent_from the only failures were in sized_since; act_ok and critic::fixed were not run.
+
+Next steps:
+
+1. sized_since.rs: `addrs_apart` is in amps.rs and in slot_paths.rs; `lemma_slot_there` has to say it of the one that `lemma_room_chain` asks for. Then the costs.
+2. Check shell/{room_told,sent_from,stay_sent,act_ok,critic::fixed}; a critic lemma that a discarded datagram since the first that opened gives room; the row MM-203 in docs/master-theorem.md, docs/rca/2026-12-27-path-size-refused.md and the row mm-path-room, which all still name `bytes_opened` or `lemma_lift_sized`.
+3. MM-198 (b): the address groups an ID went to are no more than the numbers that gave it. quic keeps no history of paths by number, so it needs a new ghost invariant.
+4. mm-resent-acked, in the server: no stream data goes while loss recovery still has acknowledgments to take in; with it mm-reset-through.
+5. The merge of phase-srv-int (34 files conflict) is not begun.

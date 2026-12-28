@@ -1,8 +1,7 @@
-//! RFC 9000 §8.2.1: a datagram with a PATH_CHALLENGE or a PATH_RESPONSE has 1200 bytes, unless the anti-amplification limit does not let them
-//! go (master clause B, `full_fits`). quic says it by what each path's history counts (`conn_counted::lemma_path_sized`). Here that count is no
-//! less than the bytes of the datagrams from the path's address of which the life opened a packet: a path's history begins with the
-//! datagram whose packet added it, and counts every datagram the connection is given there since, opened or not (`path_room`). By induction
-//! over the run (docs/areas/cl-actok.md).
+//! What each path's history counts: no less than the bytes of the datagrams that the connection took from the path's address since the first
+//! whose packet opened (`path_room`). A path's history begins with the datagram whose packet added it, and counts every datagram the connection
+//! is given there since, opened or not (`conn_counted::counted_fed`). By induction over the run. For the size of a datagram with a path frame
+//! (`sized_since.rs`; docs/areas/cl-actok.md).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -46,27 +45,6 @@ use quictls::qsg::recs::last_dgram;
 use quictls::qsg::sends::lemma_sent_transmit;
 
 verus! {
-
-// =====================================================================================================================
-// The clause
-// =====================================================================================================================
-
-/// Of the packets `ps` of the datagram `h[at]`, sent after the acts `a`: with a path frame it is of full size, or has no room to be.
-#[verifier::opaque]
-pub open spec fn sized(h: Seq<Ev>, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    (exists|i: int, j: int| #![trigger ps[i].frames[j]]
-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> ev_data(h[at]).len() >= quic::codes::MIN_INITIAL_DATAGRAM || !full_fits(h, a, at as nat, ev_peer(h[at]))
-}
-
-pub open spec fn act_sized(h: Seq<Ev>, a: Seq<Act>, x: Act) -> bool {
-    x matches Act::Sent { at, ps, .. } ==> sized(h, a, at, ps)
-}
-
-#[verifier::opaque]
-pub open spec fn lives_sized(h: Seq<Ev>, ls: Seq<Life>) -> bool {
-    forall|j: int, i: int| 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() ==> act_sized(h, ls[j].acts.take(i), #[trigger] ls[j].acts[i])
-}
 
 // =====================================================================================================================
 // What a path's history counts
@@ -214,28 +192,6 @@ proof fn lemma_sent_still(t: Seq<AmpEv>, u: Seq<AmpEv>)
             assert(d[i] == u[i]);
         }
         lemma_sent_still(t, d);
-    }
-}
-
-/// What opened is no more than what came since the first of it.
-proof fn lemma_opened_least(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, from: Addr, f: int, k: int)
-    requires
-        acts_owned(h, o, j, n, a),
-        0 <= f <= n <= h.len(),
-        0 <= k <= h.len(),
-        forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == from ==> f <= at),
-    ensures
-        bytes_opened(h, a, k as nat, from) <= sum_from(h, o, j, f, if k < n { k } else { n }, from),
-    decreases k,
-{
-    if k > 0 {
-        let y = k - 1;
-        lemma_opened_least(h, o, j, n, a, from, f, y);
-        if h[y] is Recv && ev_peer(h[y]) == from && exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at == y) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at == y);
-            assert(a[i] is Opened && a[i]->Opened_at == y);
-            assert(f <= y < n);
-        }
     }
 }
 
@@ -507,7 +463,7 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     ensures
         ({
             let x = Act::Sent { at, ps: last_dgram(q2).packets, gens };
-            room_told(h, o, j, n, a.push(x), q2, m) && act_sized(h, a, x)
+            room_told(h, o, j, n, a.push(x), q2, m)
         }),
 {
     let dg = last_dgram(q2);
@@ -546,42 +502,11 @@ proof fn lemma_room_sent(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
             assert(path_room(h, o, j, n, b, u, m[e], kept_on(q2, e), f));
         }
     }
-    lemma_room_sized(h, o, j, n, a, q, q2, m, now, p, at);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_room_sized(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, q2: SpecQuicServer, m: Map<PathId, Addr>, now: u64,
-    p: PathId, at: int)
-    requires
-        room_told(h, o, j, n, a, q, m),
-        transmit_step(q, now, q2, Some(p), ev_data(h[at])),
-        0 <= n <= at < h.len(),
-        ev_peer(h[at]) == m[p],
-    ensures
-        sized(h, a, at, last_dgram(q2).packets),
-{
-    let dg = last_dgram(q2);
-    reveal(sized);
-    crate::sent_known::lemma_step_len(q, now, q2, p, ev_data(h[at]));
-    if carries_path_frame(dg) && ev_data(h[at]).len() < 1200 {
-        quictls::polled::lemma_step_sized(q, now, q2, p, ev_data(h[at]));
-        reveal(room_told);
-        let t = tr(q.h3s.conn.paths.paths, p);
-        assert(has_room_at(h, o, j, n, a, q, m, p));
-        let f = choose|f: int| #[trigger] path_room(h, o, j, n, a, t, m[p], kept_on(q, p), f);
-        lemma_opened_least(h, o, j, n, a, m[p], f, at);
-        assert(!full_fits(h, a, at as nat, m[p]));
-    } else {
-        assert forall|i: int, k: int| #![trigger dg.packets[i].frames[k]]
-            0 <= i < dg.packets.len() && 0 <= k < dg.packets[i].frames.len() && (dg.packets[i].frames[k] is PathChallenge || dg.packets[i].frames[k]
-                is PathResponse) implies carries_path_frame(dg) by {
-        }
-    }
 }
 
 /// A transmit unit's datagrams, `i` of them.
 #[verifier::spinoff_prover]
-proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
+pub proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<Ev>, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>,
     k: int, a: Seq<Act>, gs: Seq<Seq<nat>>, i: int)
     requires
         0 <= i <= k,
@@ -595,7 +520,6 @@ proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<
     ensures
         room_told(h, o, j, n, a + sent_acts(n, s0.q, chain[i], i, gs), chain[i], s0.addrs),
         chain[i].h3s.conn.rs is Some,
-        forall|x: int| 0 <= x < i ==> act_sized(h, a + sent_acts(n, s0.q, chain[i], i, gs).take(x), #[trigger] sent_acts(n, s0.q, chain[i], i, gs)[x]),
     decreases i,
 {
     if i == 0 {
@@ -616,14 +540,6 @@ proof fn lemma_room_chain(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, h1: Seq<
         let _ = lemma_poll_same(chain[y], now, chain[i], paths[y], ev_data(h[n + y]));
         lemma_room_sent(h, o, j, n, a + xs, chain[y], chain[i], s0.addrs, now, paths[y], n + y, gs[y]);
         assert((a + xs).push(x) =~= a + ys);
-        assert forall|z: int| 0 <= z < i implies act_sized(h, a + ys.take(z), #[trigger] ys[z]) by {
-            if z < y {
-                assert(ys.take(z) =~= xs.take(z) && ys[z] == xs[z]);
-                assert(act_sized(h, a + xs.take(z), xs[z]));
-            } else {
-                assert(ys.take(z) =~= xs);
-            }
-        }
     }
 }
 
@@ -1068,40 +984,6 @@ proof fn lemma_born_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     lemma_room_rest(h, old, new, w, w2, Some(c));
 }
 
-/// The acts that a unit gives the lives have their size.
-pub open spec fn new_sized(h: Seq<Ev>, ls: Seq<Life>, ls2: Seq<Life>) -> bool {
-    forall|j: int, i: int| 0 <= j < ls2.len() && (if j < ls.len() { ls[j].acts.len() as int } else { 0 }) <= i < ls2[j].acts.len()
-        ==> act_sized(h, ls2[j].acts.take(i), #[trigger] ls2[j].acts[i])
-}
-
-/// The acts `xs` are all that the unit gives.
-#[verifier::spinoff_prover]
-proof fn lemma_touched_sized(h: Seq<Ev>, old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
-    requires
-        world_ok(old, w),
-        old.slots.contains_key(c),
-        acts_as(w2, touched(old, new, w, c, xs)),
-        forall|x: int| 0 <= x < xs.len() ==> act_sized(h, w.ls[w.who[c]].acts + xs.take(x), #[trigger] xs[x]),
-    ensures
-        new_sized(h, w.ls, w2.ls),
-{
-    let j = w.who[c];
-    let a = w.ls[j].acts;
-    assert(w.who.dom().contains(c));
-    assert forall|x: int, i: int| 0 <= x < w2.ls.len() && (if x < w.ls.len() { w.ls[x].acts.len() as int } else { 0 }) <= i < w2.ls[x].acts.len()
-        implies act_sized(h, w2.ls[x].acts.take(i), #[trigger] w2.ls[x].acts[i]) by {
-        assert(w2.ls.len() == w.ls.len());
-        if x == j {
-            let z = i - a.len();
-            assert(w2.ls[x].acts[i] == xs[z]);
-            assert(w2.ls[x].acts.take(i) =~= a + xs.take(z));
-            assert(act_sized(h, a + xs.take(z), xs[z]));
-        } else {
-            assert(w2.ls[x].acts == w.ls[x].acts);
-        }
-    }
-}
-
 #[verifier::spinoff_prover]
 proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
@@ -1109,7 +991,6 @@ proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
         turn_room(h, cfg, old, u, new, w, w2),
     ensures
         rooms_told(h, new, w2),
-        new_sized(h, w.ls, w2.ls),
 {
     let (c, now, n) = (u->Transmit_slot, u->Transmit_now, old.hist.len() as int);
     let k = new.hist.len() - n;
@@ -1149,7 +1030,6 @@ proof fn lemma_transmit_room(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     lemma_room_quiet(h, old.hist, new.hist, w.owner, w2.owner, j, b, b, p, q, m);
     assert(slot_room(h, new, w2, c));
     lemma_room_rest(h, old, new, w, w2, Some(c));
-    lemma_touched_sized(h, old, new, w, w2, c, xs);
 }
 
 /// A unit that read no datagram and sent none.
@@ -1278,51 +1158,6 @@ proof fn lemma_rooms_as(h: Seq<Ev>, s: SpecServer, v: World, w: World)
     }
 }
 
-/// A unit that is no transmit gives no life a send.
-#[verifier::spinoff_prover]
-proof fn lemma_silent_sized(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
-    requires
-        world_ok(old, w),
-        unit_ok(old, u, new),
-        grows(w.ls, w2.ls),
-        acts_as(w2, acts_next(old, u, new, w)),
-        !(u is Transmit),
-    ensures
-        new_sized(h, w.ls, w2.ls),
-{
-    crate::numbers::lemma_unit_silent(old, u, new, w);
-    let v = acts_next(old, u, new, w);
-    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }) <= i < w2.ls[j].acts.len()
-        implies act_sized(h, w2.ls[j].acts.take(i), #[trigger] w2.ls[j].acts[i]) by {
-        assert(sents(v.ls[j].acts) == sents(w2.ls[j].acts));
-        let a = if j < w.ls.len() { w.ls[j].acts } else { Seq::empty() };
-        if j < w.ls.len() {
-            assert(life_grows(w.ls[j], w2.ls[j]));
-        }
-        lemma_none_sent(a, w2.ls[j].acts, i);
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_sized_on(h: Seq<Ev>, ls: Seq<Life>, ls2: Seq<Life>)
-    requires
-        lives_sized(h, ls),
-        grows(ls, ls2),
-        new_sized(h, ls, ls2),
-    ensures
-        lives_sized(h, ls2),
-{
-    reveal(lives_sized);
-    assert forall|j: int, i: int| 0 <= j < ls2.len() && 0 <= i < ls2[j].acts.len() implies act_sized(h, ls2[j].acts.take(i), #[trigger] ls2[j].acts[i]) by {
-        if j < ls.len() && i < ls[j].acts.len() {
-            assert(life_grows(ls[j], ls2[j]));
-            assert(ls2[j].acts[i] == ls[j].acts[i]);
-            assert(ls2[j].acts.take(i) =~= ls[j].acts.take(i));
-            assert(act_sized(h, ls[j].acts.take(i), ls[j].acts[i]));
-        }
-    }
-}
-
 /// `v` is `w` and what the unit did, `w2` the lives of the next view.
 #[verifier::spinoff_prover]
 proof fn lemma_room_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, v: World, w2: World)
@@ -1334,10 +1169,8 @@ proof fn lemma_room_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         slots_on_paths(new),
         grows(w.ls, w2.ls),
         rooms_told(h, old, w),
-        lives_sized(h, w.ls),
     ensures
         rooms_told(h, new, w2),
-        lives_sized(h, w2.ls),
 {
     assert(world_ok(new, v) && world_ok(old, w) && unit_ok(old, u, new) && new.hist.is_prefix_of(h)) by {
         reveal(unit_at);
@@ -1349,16 +1182,9 @@ proof fn lemma_room_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     lemma_moved(old, u, new, w);
     if u is Transmit {
         lemma_transmit_room(h, cfg, old, u, new, w, v);
-        assert forall|j: int, i: int| 0 <= j < w2.ls.len() && (if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }) <= i < w2.ls[j].acts.len()
-            implies act_sized(h, w2.ls[j].acts.take(i), #[trigger] w2.ls[j].acts[i]) by {
-            assert(w2.ls[j].acts == v.ls[j].acts);
-            assert(act_sized(h, v.ls[j].acts.take(i), v.ls[j].acts[i]));
-        }
     } else {
         lemma_unit_room(h, cfg, old, u, new, w, v);
-        lemma_silent_sized(h, old, u, new, w, w2);
     }
-    lemma_sized_on(h, w.ls, w2.ls);
     lemma_said_room(h, new, v, b);
     lemma_rooms_as(h, new, b, w2);
 }
@@ -1372,7 +1198,6 @@ pub proof fn lemma_room_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         0 <= k <= units.len(),
     ensures
         rooms_told(h, run[k], led_of(run, units, k).0),
-        lives_sized(h, led_of(run, units, k).0.ls),
     decreases k,
 {
     hide(server_ok_run);
@@ -1389,67 +1214,7 @@ pub proof fn lemma_room_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_room_step(h, cfg, run[i], units[i], run[k], w, v, w2);
     } else {
         reveal(rooms_told);
-        reveal(lives_sized);
     }
-}
-
-/// Of a life of a run, each datagram.
-pub proof fn lemma_lift_sized(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int, n: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        lives_are(run, units, ls),
-        0 <= j < ls.len(),
-        0 <= n < ls[j].acts.len(),
-    ensures
-        act_sized(h, ls[j].acts.take(n), ls[j].acts[n]),
-{
-    hide(server_ok_run);
-    lemma_room_upto(h, cfg, run, units, units.len() as int);
-    reveal(lives_are);
-    reveal(lives_sized);
-}
-
-// ---- With loss recovery's acts.
-
-/// `bytes_opened` reads none of them.
-#[verifier::spinoff_prover]
-proof fn lemma_opened_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, n: nat, from: Addr)
-    requires
-        alike(l, m, a, b),
-    ensures
-        bytes_opened(h, b, n, from) == bytes_opened(h, a, n, from),
-    decreases n,
-{
-    if 0 < n <= h.len() {
-        let y = n - 1;
-        lemma_opened_same(h, cfg, l, m, a, b, y as nat, from);
-        if exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at == y) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && at == y);
-            let x = lemma_act_in(a, b, i);
-            assert(b[x] is Opened);
-        }
-        if exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, .. } && at == y) {
-            let i = choose|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at, .. } && at == y);
-            let x = lemma_act_in(b, a, i);
-            assert(a[x] is Opened);
-        }
-    }
-}
-
-#[verifier::spinoff_prover]
-pub proof fn lemma_sized_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, ps: Seq<SpecOutPacket>)
-    requires
-        alike(l, m, a, b),
-        sized(h, a, at, ps),
-    ensures
-        sized(h, b, at, ps),
-{
-    reveal(sized);
-    let to = ev_peer(h[at]);
-    lemma_opened_same(h, cfg, l, m, a, b, at as nat, to);
-    crate::blind::lemma_blind_to(h, a, to);
-    crate::blind::lemma_blind_to(h, b, to);
 }
 
 } // verus!

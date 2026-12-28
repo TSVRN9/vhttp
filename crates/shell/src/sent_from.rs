@@ -71,8 +71,6 @@ pub open spec fn numbered(h: Seq<Ev>, a: Seq<Act>, p: SpecOutPacket) -> bool {
 #[verifier::opaque]
 pub open spec fn dgram_from(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
     &&& used(h, a, ev_peer(h[at]))
-    // RFC 9000 §8.2.1
-    &&& crate::room_told::sized(h, a, at, ps)
     // of every space, whether the datagram has a packet of it or not
     &&& forall|k: PacketKind| !#[trigger] untold(h, a, k)
     &&& forall|j: int| 0 <= j < ps.len() ==> numbered(h, a, #[trigger] ps[j])
@@ -491,7 +489,6 @@ proof fn lemma_dgram_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, s: SpecS
         all_came(h, cfg, l),
         acts_heard(h, cfg, l),
         0 <= n < l.acts.len(),
-        crate::room_told::sized(h, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps),
     ensures
         dgram_from(h, cfg, l.acts.take(n), l.acts[n]->Sent_at, l.acts[n]->Sent_ps),
 {
@@ -629,7 +626,6 @@ proof fn lemma_from_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     assert(ev_now(h[l.acts[n]->Sent_at]) == now) by {
         lemma_sent_now(h, cfg, run, units, k, l, j, n, i);
     }
-    crate::room_told::lemma_lift_sized(h, cfg, run, units, ls, j, n);
     lemma_dgram_from(h, cfg, l, n, s, o, q, p);
 }
 
@@ -747,7 +743,6 @@ proof fn lemma_from_blind(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     reveal(dgram_from);
     lemma_folds(h, cfg, l, m, a, b);
     lemma_untold_blind(h, cfg, l, m, a, b);
-    crate::room_told::lemma_sized_blind(h, cfg, l, m, a, b, at, ps);
     let to = ev_peer(h[at]);
     let i = choose|i: int| 0 <= i < a.len() && from_there(h, #[trigger] a[i], to);
     let y = lemma_act_in(a, b, i);
