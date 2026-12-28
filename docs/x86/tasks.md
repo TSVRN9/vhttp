@@ -194,6 +194,10 @@ Open: two pointers compared (`<Vec<Frame> as Clone>::clone`: `slice::Iter` asks 
 one object. `CK::Word` does not say of which object a word is; it takes a fact that two words are of one, which `Offset` gives for its result and its operand.
 
 Open: `ptr::offset_from_unsigned` (three functions) is a difference divided by a size, defined only for two places of one object. As a term it would have a value where MIR has none, so it needs a step with a fact of its own.
+That MIR has no value for some pairs is no obstacle (`ef_prim::gave` allows undefined behaviour, and a fact can say that the division is exact). The obstacle is the pair with one address: MIR gives 0 for it whatever the two
+objects are, as Rust does, and MIR's addresses are not the machine's, so the two words may differ: the end of one object may be the start of the next in MIR's layout alone. This is the comparison of pointers again, and both rows
+close with one invariant of the simulation: MIR's address of a seen object is the machine's, or lies where no other object begins or ends. A pointer without an object, a plain number, has to be kept off such addresses too.
+Calling the pair undefined in `sem_eff_leaf::ptr_dist` would hide it and is not what Rust says.
 
 A second: `packet_len` builds a `Vec` to ask for its length, and LLVM removed the allocation, the writes and the release. The walk pairs each `__rust_alloc` of MIR with one of the machine. It takes a step of MIR alone that gets a block from the
 model's allocator, never null, and a check that nothing of the block is left at the next cut.

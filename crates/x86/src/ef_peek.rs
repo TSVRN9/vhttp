@@ -20,6 +20,9 @@ verus! {
 /// How many instructions are looked at.
 const FAR: usize = 64;
 
+/// And how many once a branch has been met whose side is known: LLVM swaps two structs word by word in a loop that goes round a constant number of times.
+const ROUND: usize = 640;
+
 /// How many bytes from its address on a store or a load is taken to be allowed.
 const ROOM: u64 = 64;
 
@@ -57,11 +60,14 @@ fn allow(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
     let k = konst(a, ROOM);
     let ghost a2 = *a;
     let t = intern(a, Node::Can(w, x, k));
-    fs.push(Fact { t, v: 1 });
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, *a);
         lemma_facts_ext(a0, *a, f0);
+    }
+    if known(a, fs, t).is_some() { return; }
+    fs.push(Fact { t, v: 1 });
+    proof {
         assert forall|j: int| 0 <= j < fs@.len() implies (#[trigger] fs@[j]).t < a.ns@.len() by { if j < f0.len() { assert(fs@[j] == f0[j]); } }
     }
 }
@@ -83,8 +89,8 @@ fn allow_copy(g: &Gl, a: &mut Arena, fs: &mut Vec<Fact>, m: &MS)
 }
 
 /// `n` instructions from `m` on, a copy by `memcpy` as one, or as many as go: how many did, and the state after them if all did.
-fn ahead(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize) -> (r: (usize, Option<MS>))
-    requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
+fn ahead(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize, far: usize) -> (r: (usize, Option<MS>))
+    requires n <= far, old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures r.1 is Some ==> final(a).wf() && ext(*old(a), *final(a)),
 {
     let ghost a0 = *a;
@@ -92,9 +98,10 @@ fn ahead(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize
     let mut m1 = ms_clone(m, m.pc);
     proof { lemma_ext(a0, a0); crate::tv_glue::lemma_view(a0.ns@, g.stk, *m, m1); }
     let mut k: usize = 0;
+    let mut n = n;
     while k < n
-        invariant a.wf(), ext(a0, *a), ms_in(a.ns@, g.stk, m1), facts_in(a.ns@, fs@), k <= n,
-        decreases n - k,
+        invariant a.wf(), ext(a0, *a), ms_in(a.ns@, g.stk, m1), facts_in(a.ns@, fs@), k <= n <= far,
+        decreases far - k,
     {
         let ghost a1 = *a;
         k += 1;
@@ -111,6 +118,14 @@ fn ahead(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS, n: usize
         proof { lemma_ms_ext(a1, a2, g.stk, m1); lemma_ext_trans(a0, a1, a2); }
         match one(g, a, &fs, &mut m1) {
             Some((Go::On, _)) => { proof { lemma_ext_trans(a0, a2, *a); lemma_facts_ext(a2, *a, fs@); } },
+            Some((Go::Br { c, t, f }, _)) => {
+                proof { lemma_ext_trans(a0, a2, *a); lemma_facts_ext(a2, *a, fs@); }
+                let to = match known(a, &fs, c) { Some(v) => if v == 1 { t } else { f }, None => return (k - 1, None) };
+                n = far;
+                let ghost m2 = m1;
+                m1 = ms_clone(&m1, to);
+                proof { crate::tv_glue::lemma_view(a.ns@, g.stk, m2, m1); }
+            },
             _ => return (k - 1, None),
         }
     }
@@ -141,7 +156,7 @@ fn placed(a: &mut Arena, facts: &Vec<Fact>, log: Vec<Wr>) -> (r: Vec<Wr>)
     r
 }
 
-/// The log as it may be when the machine comes to the next branch, call or return.
+/// The log as it may be when the machine comes to the next branch of which nobody knows the side, or the next call or return.
 fn peek_raw(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r: Vec<Wr>)
     requires old(a).wf(), ms_in(old(a).ns@, g.stk, *m), facts_in(old(a).ns@, facts@),
     ensures final(a).wf(), ext(*old(a), *final(a)),
@@ -150,11 +165,11 @@ fn peek_raw(img: &Image, g: &Gl, a: &mut Arena, facts: &Vec<Fact>, m: &MS) -> (r
     proof { lemma_ext(a0, a0); }
     let mut b = arena_clone(a);
     proof { assert(b.ns@ == a0.ns@); }
-    let (k, all) = ahead(img, g, &mut b, facts, m, FAR);
+    let (k, all) = ahead(img, g, &mut b, facts, m, FAR, ROUND);
     if let Some(m1) = all { *a = b; return m1.log; }
     let mut b = arena_clone(a);
     proof { assert(b.ns@ == a0.ns@); }
-    match ahead(img, g, &mut b, facts, m, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
+    match ahead(img, g, &mut b, facts, m, k, k).1 { Some(m1) => { *a = b; m1.log }, None => m.log.clone() }
 }
 
 /// The same, by `placed`.

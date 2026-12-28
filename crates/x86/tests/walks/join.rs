@@ -771,6 +771,20 @@ impl J<'_> {
         }
         (0..2).all(|s| self.back(s, f.t).is_some_and(|t| if deep { super::trial::is(&mut self.a[s], self.f[s], t, f.v) } else { known(&self.a[s], self.f[s], t).or_else(|| super::trial::decide(&mut self.a[s], self.f[s], t)) == Some(f.v) || x86::ef_same::like_fact(&mut self.a[s], self.f[s], t, f.v) }))
     }
+    /// Whether a counter that is below `c` is so after the next lap: the side that has counted on, with `c` in place of the bound that the cut had. What is not would go one bound further a lap.
+    fn keeps(&mut self, sides: [usize; 2], c: u64) -> bool {
+        (0..2).all(|s| {
+            let Node::Bin(Op::Add, x, d) = self.a[s].ns[sides[s]] else { return true };
+            if !matches!(self.a[s].ns[d], Node::Const(_)) || !matches!(self.a[s].ns[x], Node::Var(v) if v >= V_CUT) || !matches!(self.a[1 - s].ns[sides[1 - s]], Node::Var(_)) { return true; }
+            let a = &mut self.a[s];
+            let (mut g, mut had) = (self.f[s].clone(), false);
+            for f in &mut g { if let (Node::Bin(Op::Lt, y, z), 1) = (a.ns[f.t], f.v) { if y == x && matches!(a.ns[z], Node::Const(_)) { f.t = bin_c(a, Op::Lt, x, c, 8); had = true; } } }
+            // (what is known of its low bytes is of the first laps too)
+            g.retain(|f| !matches!(a.ns[f.t], Node::Bin(Op::Lt | Op::Eq, l, _) if matches!(a.ns[l], Node::Low(_, y) if y == x)) && !matches!(a.ns[f.t], Node::Low(_, y) if y == x));
+            let t = bin_c(a, Op::Lt, sides[s], c, 8);
+            !had || super::trial::is(a, &g, t, 1)
+        })
+    }
     fn facts(&mut self) -> Vec<Fact> {
         let mut v: Vec<Fact> = vec![];
         // `c - x`, as `neg` leaves it, is `x * -1 + c` to MIR
@@ -833,7 +847,7 @@ impl J<'_> {
             let mut top = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).max().unwrap();
             // (a borrow is a bit, though each step of it is cut to a byte or to 2)
             if (2..=0xffff).contains(&top) { top = (0..2).map(|s| { let t = x86::tv_mx::simp(&mut self.a[s], self.f[s], sides[s], 16); x86::tv_term::range(&self.a[s], self.f[s], t).1 }).max().unwrap().min(top); }
-            for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
+            for c in [2, 0x100, 0x1_0000, 0x1_0000_0000] { if top >= c || !self.keeps(sides, c) { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); }
             // of what is a variable on both sides the facts tell already
             let made = (0..2).any(|s| !matches!(self.a[s].ns[sides[s]], Node::Var(_)));
             if made && top < 0x1_0000 { 
@@ -849,8 +863,10 @@ impl J<'_> {
                 let tops: Vec<u64> = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).1).collect();
                 let past = (0..2).any(|s| matches!(self.a[s].ns[sides[s]], Node::Var(v) if v >= V_CUT) && tops[s] < tops[1 - s]);
                 if past && v0.iter().any(|c| self.bounds.contains(c)) { v0.retain(|c| self.bounds.contains(c) || own.contains(c)); }
+                // or else straight to the largest that anybody asks of anything, and no further
+                else if past { v0.retain(|c| own.contains(c)); v0.extend(asked.last().filter(|c| **c > top)); }
                 v0.sort(); v0.dedup();
-                for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
+                for c in v0 { if !self.keeps(sides, c) { continue; } let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 1 }); } }
             // and what it is not below
             let least = (0..2).map(|s| x86::tv_term::range(&self.a[s], self.f[s], sides[s]).0).min().unwrap();
             if made { let v0: Vec<u64> = self.asked.iter().rev().copied().filter(|c| *c <= least).take(2).collect(); for c in v0 { let t = bin_c(&mut self.out, Op::Lt, x, c, 8); v.push(Fact { t, v: 0 }); } }

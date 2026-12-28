@@ -301,6 +301,7 @@ or because no value is left between the bounds they give (`tv_few`).
 | `a ^ b` is below the power of two that `a` and `b` are below | `tv_term::top` |
 | an address of the frame that has the number in the base register and the frame in the index register | `tv_step_rg::turned` |
 | what the machine is to write next, a `memcpy` of a constant length included, which MIR takes for bytes of no value, has its places as the facts have them | `ef_peek::{placed, ahead}` |
+| the same where LLVM swaps two structs in a loop (`Option::take`): MIR's `None` has no payload, the machine leaves there what was in its frame | the look ahead takes a branch whose side is known, so it goes through the loop | `ef_peek::ahead` |
 | writes into a hole of its frame, past what MIR's next block reads | the read is off the hole where no local lies (`ef_hole`). What the machine is about to write counts as well as what it has written, and running it ahead goes past loads whose permission is not known yet, since it is a hint only | `ef_walk::mir_on`, `ef_peek` |
 | an object that nothing has been written to and nothing points to stays MIR's own wherever the two sides are compared, until a block cannot go on without its address: its place may be lent to a call for its result | `ef_see::blank` |
 | the borrow that goes on from one word to the next, by `add`, `setb`, `sub`, `sbb` or as MIR writes it, where the facts say that the one that came is a bit | `tv_rule_brw::goes_on` |
@@ -395,6 +396,7 @@ named by its halves in the join.
 - An argument that nothing in the function reads is dropped by LLVM, and those after it move up. The producer guesses the entry from what MIR reads of its arguments and which registers the machine reads before it writes them (`args::closed`, `CLOSED` under `SHOW`). A fact on an argument moves with it.
 - A loop of the machine that only moves words a constant number of times (LLVM's swap of two structs) is gone through and has no cut (`moves` in `tests/walk.rs`).
 - A term whose value is known as a number is no sign that MIR and the machine are at the same lap (`told` in `pin`).
+- A bound is proposed for a counter only if one more lap keeps it (`J::keeps` in `tests/walks/join.rs`); else each lap would refuse the bound and try the next number that somebody asks for.
 - What a register's old stack slot holds counts as written only as far as somebody wrote it, places with an index that is a number now included (`unwritten`).
 - An index into a ring, `if i < n { i } else { i - n }`, is a difference with a choice in it whose two words are both still in memory, or counted on by a constant since. A cut keeps its form instead of a new variable, and two cuts are joined piece by piece (`ring` in `tests/walks/mod.rs`, `ringed` in `tests/walks/join.rs`): the bounds check after it needs both.
 - A value that the machine has put into a hole of its frame before a call of the allocator, while MIR has it in a private local, gives that local its place there (`spilled` in `tests/walks/mod.rs`). A value that nobody reads again is known by its size only.
