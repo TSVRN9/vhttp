@@ -661,7 +661,6 @@ proof fn lemma_run_out(t: Seq<AmpEv>, u: Seq<AmpEv>, d: [u8; 8]) -> (i: int)
     requires
         tr_grew(t, u),
         !val_run(u).owed && (val_run(u).challenge matches Some(c) && c.0 == d),
-        forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Started),
     ensures
         i < 0 ==> !val_run(t).owed && (val_run(t).challenge matches Some(c) && c.0 == d),
         i >= 0 ==> t.len() <= i < u.len() && (u[i] matches AmpEv::Asked { data, .. } && data == d),
@@ -673,7 +672,8 @@ proof fn lemma_run_out(t: Seq<AmpEv>, u: Seq<AmpEv>, d: [u8; 8]) -> (i: int)
     } else if u.last() is Asked {
         u.len() - 1
     } else {
-        assert(!(u[u.len() - 1] is Started));
+        // a challenge that started last would be owed
+        assert(!(u.last() is Started));
         let v = u.drop_last();
         let i = lemma_run_out(t, v, d);
         assert(i >= 0 ==> v[i] == u[i]);
@@ -689,7 +689,6 @@ proof fn lemma_path_out(a: SpecConn, b: SpecConn, q: PathId, d: [u8; 8]) -> (i: 
         a.paths.paths.has(q),
         asked_out(b, q, d),
         tr_grew(tr(a.paths.paths, q), tr(b.paths.paths, q)),
-        forall|i: int| tr(a.paths.paths, q).len() <= i < tr(b.paths.paths, q).len() ==> !((#[trigger] tr(b.paths.paths, q)[i]) is Started),
     ensures
         i < 0 ==> asked_out(a, q, d),
         i >= 0 ==> tr(a.paths.paths, q).len() <= i < tr(b.paths.paths, q).len() && (tr(b.paths.paths, q)[i] matches AmpEv::Asked { data, .. } && data == d),
@@ -717,7 +716,7 @@ proof fn lemma_asks_timed(a: SpecConn, b: SpecConn)
         reveal(paths_step);
         let w = PathWhy::Timer(a.v_pto_spec());
         assert(tr_grew(tr(x, q), tr(y, q)));
-        assert forall|i: int| tr(x, q).len() <= i < tr(y, q).len() implies !((#[trigger] tr(y, q)[i]) is Started) && !(tr(y, q)[i] is Asked) by {
+        assert forall|i: int| tr(x, q).len() <= i < tr(y, q).len() implies !((#[trigger] tr(y, q)[i]) is Asked) by {
             assert(why_ok(w, tr(y, q)[i], b.now, Seq::empty()));
         }
         let i = lemma_path_out(a, b, q, d);

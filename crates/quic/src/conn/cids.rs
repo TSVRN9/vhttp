@@ -2380,6 +2380,8 @@ impl Connection {
             crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
             Connection::crx_kept(*old(self), *final(self)),
             *final(self) == (Connection { paths: final(self).paths, chal_used: final(self).chal_used, ..*old(self) }),
+            crate::path::kept(old(self).paths, final(self).paths, q),
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;

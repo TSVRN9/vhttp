@@ -2526,6 +2526,22 @@ impl Connection {
         r_rk
     }
 
+    /// `fallback_target` reads which paths are usable.
+    proof fn lemma_target_same(hist: Seq<PathId>, a: crate::path::Paths, b: crate::path::Paths)
+        requires
+            a.ids() == b.ids(),
+            forall|q: PathId| #[trigger] crate::api_spec::p10a::usable(b, q) == crate::api_spec::p10a::usable(a, q),
+        ensures
+            crate::api_spec::p10a::fallback_target(hist, b) == crate::api_spec::p10a::fallback_target(hist, a),
+        decreases hist.len(),
+    {
+        if hist.len() > 0 {
+            let q = hist.last();
+            assert(crate::api_spec::p10a::usable(b, q) == crate::api_spec::p10a::usable(a, q));
+            Connection::lemma_target_same(hist.drop_last(), a, b);
+        }
+    }
+
     /// What a timeout ensured before its last step (`timeout_probe`), it ensures after: that step starts a challenge and no more.
     #[verifier::spinoff_prover]
     proof fn lemma_probed_timeout(o: Connection, m: Connection, c: Connection, now: u64, rand: &[u8; RAND_LEN])
@@ -2555,6 +2571,11 @@ impl Connection {
             c.amp_grew(m),
             c.paths.active_spec() == m.paths.active_spec(),
             c.paths.ids() == m.paths.ids(),
+            c.paths.hist_spec() == m.paths.hist_spec(),
+            !(m.lc.phase_spec() is Open) ==> c == m,
+            c.ld_env() == m.ld_env(),
+            c != m ==> c.paths.has(c.paths.active_spec()) && c.paths.path(c.paths.active_spec()).state is Validated,
+            forall|q: PathId| #[trigger] c.paths.path(q).dcid == m.paths.path(q).dcid,
             forall|q: PathId| #[trigger] c.paths.path(q).state == m.paths.path(q).state && c.paths.path(q).mtu_failed == m.paths.path(q).mtu_failed
                 && (crate::path::timed(c.paths.path(q)) ==> c.paths.path(q) == m.paths.path(q)),
             crate::api_spec::path_heard::paths_step(m.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, m.now, rand@),
@@ -2586,6 +2607,100 @@ impl Connection {
             assert(y.paths.paths.chals(q) == x.paths.paths.chals(q));
         }
         crate::conn::lemma_chals_ext(y.paths.paths, z.paths.paths, x.paths.paths, z.paths.paths, rand@, 1, 1);
+        assert forall|q: PathId| #[trigger] crate::api_spec::p10a::usable(c.paths, q) == crate::api_spec::p10a::usable(m.paths, q) by {
+            assert(c.paths.path(q).state == m.paths.path(q).state);
+            assert(c.paths.has(q) == m.paths.has(q));
+        }
+        Connection::lemma_target_same(m.paths.hist_spec(), m.paths, c.paths);
+        assert forall|q: PathId| #[trigger] c.paths.has(q) == m.paths.has(q) by {}
+        assert(c.view_spec().v_pto_spec() == m.view_spec().v_pto_spec()) by {
+            super::bridge::lemma_bridge_pto_spec();
+        }
+        assert(Connection::rs_kept(o, c)) by {
+            assert(c.rs == m.rs && c.rx_log == m.rx_log);
+            assert(Connection::burst_kept(m, c));
+            assert(c.rec_w() == m.rec_w());
+            assert forall|k: PacketKind| #[trigger] c.sent(k).next_pn_spec() == m.sent(k).next_pn_spec() by {}
+        }
+        assert(c.timed_out(o, now)) by {
+            super::bridge::lemma_bridge_timed_out();
+            assert(c.view_spec().v_timed_out(o.view_spec(), now) == m.view_spec().v_timed_out(o.view_spec(), now)) by {
+                reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
+            }
+        }
+        assert(c.timers_later(now)) by {
+            assert(c.pto_spec() == m.pto_spec());
+            assert forall|k: PacketKind| #[trigger] c.rs_term(k) == m.rs_term(k) by {}
+            assert forall|q: PathId| #[trigger] c.paths.has(q) && crate::path::timed(c.paths.path(q)) implies m.paths.has(q) && c.paths.path(q) == m.paths.path(q) by {
+                assert(c.paths.path(q).state == m.paths.path(q).state);
+            }
+        }
+        let (mv, cv) = (m.view_spec(), c.view_spec());
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_closes();
+        super::bridge::lemma_bridge_ld_env();
+        super::bridge::lemma_bridge_now_spec();
+        super::bridge::lemma_bridge_peer_mad_spec();
+        super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_sent();
+        assert(conn_issued_by(o.view_spec(), cv, rand_cids(rand@))) by {
+            c.lemma_cids_inv();
+            super::bridge::lemma_bridge_out_log();
+            Connection::lemma_crypto_step(o, c);
+        }
+        assert(conn_peer_step(o.view_spec(), cv)) by {
+            assert(conn_no_revival(o.view_spec(), mv));
+        }
+        assert(conn_rec_kept(o.view_spec(), c.view_spec())) by {
+            reveal(conn_rec_kept);
+            assert(v_rec_measure(cv) <= v_rec_measure(o.view_spec()));
+            assert(o.view_spec().v_burst_live() ==> cv.v_burst_live()) by {
+                assert(cv.v_live(PacketKind::OneRtt) == mv.v_live(PacketKind::OneRtt));
+                assert(mv.v_burst_live() ==> cv.v_burst_live());
+            }
+            assert((cv.rs is Some) == (o.view_spec().rs is Some));
+            assert(crate::api_spec::ld_run::ld_quiet(o.view_spec().ld, cv.ld));
+            assert forall|k: PacketKind| #[trigger] cv.v_sent(k).next_pn_spec() == mv.v_sent(k).next_pn_spec() by {
+                assert(c.sent(k) == m.sent(k));
+            }
+            assert(cv.v_tx_pns_same(o.view_spec())) by {
+                assert(mv.v_tx_pns_same(o.view_spec()));
+                assert forall|k: PacketKind| #[trigger] cv.v_sent(k).next_pn_spec() == o.view_spec().v_sent(k).next_pn_spec() by {
+                    assert(cv.v_sent(k).next_pn_spec() == mv.v_sent(k).next_pn_spec());
+                }
+            }
+        }
+        assert(conn_ld_timed(o.view_spec(), cv)) by {
+            assert(cv.v_ld_env() == mv.v_ld_env());
+            reveal(crate::conn::rec_view::let_out);
+            if c != m && cv.v_phase_spec() is Open {
+                let q = c.paths.active_spec();
+                assert(c.paths.wf()) by { reveal(parts::wf_parts); }
+                c.paths.lemma_room_of(q);
+                assert(cv.paths.paths.has(q));
+            }
+        }
+        Connection::lemma_ended_less_view(o, m);
+        assert(conn_ended_less(o.view_spec(), c.view_spec())) by {
+            if m.lc.phase_spec() is Open {
+                Connection::lemma_ended_less_view(o, c);
+                assert(Connection::shut_on(o, m));
+                assert(Connection::shut_on(o, c));
+            }
+        }
+        assert(c.crypto_kept(o)) by {
+            super::bridge::lemma_bridge_crypto_kept();
+        }
+        assert(c.burst_timed(o, now)) by {
+            super::bridge::lemma_bridge_burst_timed();
+        }
+        assert(c.pto_timed(o, now)) by {
+            super::bridge::lemma_bridge_pto_timed();
+        }
+        assert(drained_kept(c, o)) by {
+            super::bridge::lemma_bridge_drained_kept();
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
@@ -2610,6 +2725,13 @@ impl Connection {
             Connection::crx_kept(*old(self), *final(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).paths.ids() == old(self).paths.ids(),
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
+            !(old(self).lc.phase_spec() is Open) ==> *final(self) == *old(self),
+            final(self).ld_env() == old(self).ld_env(),
+            *final(self) != *old(self) ==> final(self).paths.has(final(self).paths.active_spec()) && final(self).paths.path(
+                final(self).paths.active_spec(),
+            ).state is Validated,
+            forall|q: PathId| #[trigger] final(self).paths.path(q).dcid == old(self).paths.path(q).dcid,
             forall|q: PathId| #[trigger] final(self).paths.path(q).state == old(self).paths.path(q).state && final(self).paths.path(q).mtu_failed
                 == old(self).paths.path(q).mtu_failed && (crate::path::timed(final(self).paths.path(q)) ==> final(self).paths.path(q)
                 == old(self).paths.path(q)),
@@ -2643,6 +2765,14 @@ impl Connection {
                     } else {
                         crate::conn::lemma_chals_ext(s0.paths, s1.paths, o.paths, self.paths, rand@, s1.chal_used as int, 1);
                     }
+                }
+                // a path that owes the probe is validated: no PTO of it is blocked, before or after
+                assert(o.paths.path(q).state is Validated);
+                assert(self.paths.path(q).state is Validated);
+                assert(self.ld_env() =~= o.ld_env()) by {
+                    assert(self.paths.state_spec(q) == self.paths.path(q).state);
+                    assert(o.paths.state_spec(q) == o.paths.path(q).state);
+                    assert(self.ld_env().blocked =~= o.ld_env().blocked);
                 }
                 assert forall|p: PathId| #[trigger] self.paths.path(p).state == o.paths.path(p).state && self.paths.path(p).mtu_failed
                     == o.paths.path(p).mtu_failed && (crate::path::timed(self.paths.path(p)) ==> self.paths.path(p) == o.paths.path(p)) by {
