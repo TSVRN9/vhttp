@@ -932,8 +932,7 @@ pub open spec fn rfc_open_datagram(
         SpecRx {
             packets: r.0,
             error: r.1,
-            reset_tail: if d.len() >= MIN_SHORT_PACKET && rfc_unprotect(d, keys, largest)
-                matches Ok((None, _)) {
+            reset_tail: if d.len() >= MIN_SHORT_PACKET {
                 Some(d.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int))
             } else {
                 None
@@ -1924,14 +1923,18 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// The last 16 bytes of `d` when its first packet did not decrypt and `d` could be a stateless
-/// reset (at least 21 bytes).
-fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# This comparison can be performed for every inbound datagram.
+/// The last 16 bytes of `d`, where `d` could be a stateless reset (at least 21 bytes). Of every such datagram, not only of one whose first
+/// packet did not decrypt: a packet that opens may still not be processed (a number seen before, a drop by the gate), and then nothing shows
+/// that `d` is no reset.
+fn reset_candidate(d: &[u8]) -> (t: Option<[u8; 16]>)
     ensures
         t matches Some(x) ==> x@ == d@.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int),
-        t is Some <==> first_dropped && d.len() >= MIN_SHORT_PACKET,
+        t is Some <==> d.len() >= MIN_SHORT_PACKET,
 {
-    if !first_dropped || d.len() < MIN_SHORT_PACKET {
+    if d.len() < MIN_SHORT_PACKET {
         return None;
     }
     let s = d.len() - 16;
@@ -2011,7 +2014,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         bud.ask((d.len() / 21 + 1) as nat * byteq::capvec::slot_bytes::<PlainPacket>());
         lemma_packet_slots((d.len() / 21 + 1) as nat);
     }
-    let mut first_dropped = false;
     let mut error: Option<(u64, PlainPacket)> = None;
     let mut off: usize = 0;
     assert(d@.skip(0) =~= d@);
@@ -2032,9 +2034,8 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
                 last_error(error_view(error), open_from(d@, off as nat, kd, lv).1),
             ),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-            off == 0 ==> !first_dropped && packets@.len() == 0,
+            off == 0 ==> packets@.len() == 0,
             0 < off < d.len() ==> goes_on(d@),
-            off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             forall|i: int|
                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
@@ -2054,9 +2055,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
             lemma_unprotect_id(b@, kd, lv);
             lemma_goes_on(b@);
         }
-        if off == 0 && matches!(res, Ok((None, _))) {
-            first_dropped = true;
-        }
         keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
         proof {
             lemma_open_ct_per_byte(len as nat);
@@ -2072,7 +2070,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
             lemma_step_acc(acc, plains_view(packets@), walk_own(d@, walk_step(b@, view)).0, r.0, open_from(d@, before as nat, kd, lv).0);
         }
     }
-    let reset_tail = reset_candidate(d, first_dropped);
+    let reset_tail = reset_candidate(d);
     let packets = packets.into_vec();
     let r = Rx { packets, error, reset_tail };
     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);

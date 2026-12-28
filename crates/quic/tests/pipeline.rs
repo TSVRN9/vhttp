@@ -454,3 +454,36 @@ fn refeed_in_closing_sends_nothing() {
     }
     assert_eq!(n1, 0, "refeed in Closing sent another CONNECTION_CLOSE");
 }
+
+/// RFC 9000 §10.3.1: a datagram of which no packet is processed is compared, also where its first packet opens (a number
+/// already received).
+#[test]
+fn replay_ending_in_reset_token_drains() {
+    let d = ini_c1(2, crypto(), 909);
+    let mut c = accept_datagram(&d, 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
+    c.on_peer_params(&ptp(), 10);
+    c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
+    let one = |pn: u64, frames: Vec<Frame>| {
+        let p = OutPacket {
+            kind: PacketKind::OneRtt,
+            dcid: L0.to_vec(),
+            scid: vec![],
+            pn,
+            pn_len: 4,
+            frames,
+            padding: 3,
+            spin: false,
+        };
+        protected(&p, &T)
+    };
+    let replayed = one(1, vec![Frame::Ping]);
+    receive(&mut c, &replayed, 0, 10, &rnd(2), &K1);
+    let token: [u8; 16] = replayed[replayed.len() - 16..].try_into().unwrap();
+    let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xd1; 8], reset_token: token };
+    receive(&mut c, &one(2, vec![id]), 0, 11, &rnd(2), &K1);
+    let mut out = Vec::new();
+    while transmit(&mut c, 12, &K1, &mut out).is_some() {}
+    assert_eq!(c.phase(), Phase::Open);
+    receive(&mut c, &replayed, 0, 13, &rnd(2), &K1);
+    assert_eq!(c.phase(), Phase::Draining);
+}

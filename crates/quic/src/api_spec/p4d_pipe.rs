@@ -295,8 +295,8 @@ pub open spec fn open_from_kp(
 }
 
 /// `rfc_open_datagram` with the key phase: the opened datagram, then the key phase and count after it. The reset tail
-/// is today's (the first packet a drop), read off the walk's first step; past the integrity limit nothing is opened,
-/// so no tail either.
+/// is `rfc_open_datagram`'s, of every datagram that could be a reset; past the integrity limit nothing is opened,
+/// and there is no tail either.
 pub open spec fn rfc_open_datagram_kp(
     d: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -315,16 +315,7 @@ pub open spec fn rfc_open_datagram_kp(
             SpecRx {
                 packets: r.0,
                 error: r.1,
-                reset_tail: if !rx_over(kp, f) && d.len() >= MIN_SHORT_PACKET && rfc_unprotect_kp(
-                    d,
-                    keys,
-                    kp,
-                    f,
-                    largest,
-                    nn,
-                    now,
-                    pto,
-                ).0 matches Ok((None, _)) {
+                reset_tail: if !rx_over(kp, f) && d.len() >= MIN_SHORT_PACKET {
                     Some(d.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int))
                 } else {
                     None

@@ -136,7 +136,8 @@ fn coalesced_skip_unkeyed() {
     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
     assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
     assert_eq!(rx.error, None);
-    assert_eq!(rx.reset_tail, None);
+    // §10.3.1: compared of every datagram, whatever opened.
+    assert_eq!(rx.reset_tail, Some(d[d.len() - 16..].try_into().unwrap()));
 }
 
 #[test]
@@ -166,7 +167,7 @@ fn error_is_passed() {
     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
     assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
     assert!(matches!(rx.error, Some((0x0a, _))), "{:?}", rx.error);
-    assert_eq!(rx.reset_tail, None);
+    assert_eq!(rx.reset_tail, Some(d[d.len() - 16..].try_into().unwrap()));
 }
 
 #[test]
@@ -175,7 +176,9 @@ fn reset_tail() {
     let rx = open_datagram(&d, &[None; 3], &NL, Tracked::assume_new());
     assert_eq!(rx.packets, vec![]);
     assert_eq!(rx.reset_tail, Some([0x77; 16]));
-    assert_eq!(open_datagram(&A2, &lend_keys(&KR), &NL, Tracked::assume_new()).reset_tail, None);
+    assert_eq!(open_datagram(&A2, &lend_keys(&KR), &NL, Tracked::assume_new()).reset_tail, Some(A2[1184..].try_into().unwrap()));
+    // Too short to be a Stateless Reset (§10.3).
+    assert_eq!(open_datagram(&d[..20], &[None; 3], &NL, Tracked::assume_new()).reset_tail, None);
 }
 
 #[test]
