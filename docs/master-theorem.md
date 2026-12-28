@@ -427,6 +427,8 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
 | MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
 | MM-198 the second datagram of a probe timeout stayed allowed past the window after an acknowledgment | 9002 7, 6.2.4 | `past_window` in `sent_allowed`: after an `Acked` only the probe of a space that still waits (`probes`, `waiting`, `unprobed`) |
+| MM-200 a byte in a packet declared lost and acknowledged afterwards was on its way for ever, and excused holding back a stream's new bytes; a stream whose end was acknowledged so was never over, and no more request streams were owed | 9000 13.3, 3.1, 4.6 | `on_way`: `flies_with`, a packet neither acknowledged nor lost; `stream_over`: `they_have`, an ACK in time, or a late one with no copy still in flight |
+| MM-201 fewer than 256 bytes of the connection's credit left excused every stream, so eleven of them excused each other for ever | 9000 4.1 | `unfunded`: the credit is used up, or a stream is `stuck` behind short pieces in flight |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:
