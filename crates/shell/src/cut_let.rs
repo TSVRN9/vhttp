@@ -260,4 +260,49 @@ proof fn lemma_through_let(h: Seq<Ev>, a: Seq<Act>, id: u64, z: nat, n: nat)
     }
 }
 
+/// Once each acknowledgment of the stream was taken in, `says_new` of a STREAM frame asks no less than `!all_through`: a stream whose reset
+/// went takes no data, and of one whole the frame's first byte was taken in.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stream_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, f: SpecFrame)
+    requires
+        replies_owed(h, cfg, l),
+        dgrams_ordered(h, cfg, l),
+        0 <= n <= l.acts.len(),
+        f is Stream,
+        f->Stream_offset + f->Stream_data.len() <= l.out[f->Stream_stream_id].len(),
+        counted_on(h, l.acts.take(n), f->Stream_stream_id),
+        !told_first(h, l.acts.take(n), f),
+        !reset_by(frames_out(h, l.acts.take(n)), f->Stream_stream_id),
+    ensures
+        !all_through(h, l.acts.take(n), f->Stream_stream_id),
+{
+    let a = l.acts.take(n);
+    let (id, offset, len) = (f->Stream_stream_id, f->Stream_offset, f->Stream_data.len());
+    let z = l.out[id].len();
+    let g = frames_out(h, a);
+    if all_through(h, a, id) {
+        lemma_acts_capped(h, cfg, l, n, id);
+        reveal(capped);
+        reveal(counted_on);
+        let c = |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id;
+        if reached_them(h, a, c) {
+            let i = choose|i: int| 0 <= i < g.len() && c(#[trigger] g[i]) && is_acked(a, g[i].k, g[i].pn);
+            assert(reset_by(g, id));
+        } else {
+            let e = choose|e: nat| #[trigger] ended_at(g, id, e) && forall|o: nat| o <= e ==> #[trigger] byte_reached(h, a, id, o);
+            let w = choose|w: int| 0 <= w < g.len() && ((#[trigger] g[w]).f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && fin
+                && offset + data.len() == e);
+            assert(ends(g[w], id));
+            assert(end_on(g[w].f, id) <= z);
+            assert(e == z);
+            let o = if len > 0 { offset as nat } else { e };
+            assert(byte_reached(h, a, id, o));
+            let y = choose|y: int| 0 <= y < g.len() && covers(#[trigger] g[y], id, o) && is_acked(a, g[y].k, g[y].pn);
+            assert(end_on(g[y].f, id) <= z && (ends(g[y], id) ==> end_on(g[y].f, id) == z));
+            assert(stream_of(g[y].f) == Some(id));
+            assert(says_first(g[y], f));
+        }
+    }
+}
+
 } // verus!

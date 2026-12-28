@@ -544,6 +544,20 @@ pub open spec fn settled(h: Seq<Ev>, a: Seq<Act>) -> bool {
     &&& streams_late(h, a)
 }
 
+/// So each acknowledgment of each stream was taken in.
+pub proof fn lemma_settled_counts(h: Seq<Ev>, a: Seq<Act>, id: u64)
+    requires
+        settled(h, a),
+    ensures
+        crate::cut_let::counted_on(h, a, id),
+{
+    reveal(crate::cut_let::counted_on);
+    let fo = frames_out(h, a);
+    assert forall|i: int| 0 <= i < fo.len() && stream_of((#[trigger] fo[i]).f) == Some(id) && is_acked(a, fo[i].k, fo[i].pn) implies is_counted(a, fo[i].k, fo[i].pn) by {
+        assert(fo[i].k is OneRtt);
+    }
+}
+
 proof fn lemma_sent_step(s: Seq<LdStep>, z: int) -> (t: int)
     requires
         0 <= z < sents_of(s).len(),
