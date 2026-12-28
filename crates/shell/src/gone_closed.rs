@@ -113,9 +113,6 @@ proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, 
     ensures
         gone_ok(h, cfg, m, a),
 {
-    hide(ending);
-    hide(end_at);
-    hide(ended_for);
     lemma_end_first(h, cfg, m, a, s + 1);
 }
 
@@ -161,11 +158,6 @@ proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s
     ensures
         gone_ok(h, cfg, m, a),
 {
-    hide(ending);
-    hide(end_at);
-    hide(kept_for);
-    hide(kept_upto);
-    hide(time_of);
     let b = a.take(s + 1);
     assert(b.last() == a[s]);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
@@ -484,11 +476,6 @@ proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: in
     ensures
         gone_ok(h, cfg, m, a),
 {
-    hide(ending);
-    hide(end_at);
-    hide(kept_for);
-    hide(kept_upto);
-    hide(time_of);
     let b = a.take(e);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
         if b.last() is Opened {
