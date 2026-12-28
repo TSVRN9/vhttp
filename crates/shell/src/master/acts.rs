@@ -119,7 +119,7 @@ pub open spec fn frames_out(h: Seq<Ev>, a: Seq<Act>) -> Seq<Fr>
 }
 
 /// A sent packet, as loss detection and congestion control see it (RFC 9002 §2, A.1): `eliciting` it holds a frame
-/// other than ACK, PADDING and CONNECTION_CLOSE; `counts` it is in flight, that is ack-eliciting or padded; `probe` it
+/// other than ACK, PADDING and CONNECTION_CLOSE; `counts` it is in flight, that is ack-eliciting or padded (`padding` has all of it: `pads_counted`); `probe` it
 /// only validates a path.
 pub struct Pkt {
     pub k: PacketKind,

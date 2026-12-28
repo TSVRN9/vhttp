@@ -64,6 +64,7 @@ pub mod sealed;
 pub mod spent;
 pub mod shut;
 pub mod outgoing;
+pub mod padding;
 pub mod paths;
 pub mod peak;
 #[cfg(verus_keep_ghost)]

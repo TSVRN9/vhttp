@@ -247,9 +247,10 @@ pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     ensures
         !rests(h, cfg, l),
 {
-    hide(debt);
     let (g, a, d) = (h.take(at), l.acts.take(i), Duty::Echo(n, x));
-    assert(owes(g, cfg, l, a, until, d));
+    assert(owes(g, cfg, l, a, until, d)) by {
+        crate::critic::debt::lemma_echo_goes(g, cfg, l, a, n, x);
+    }
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
 }
 

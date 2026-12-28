@@ -564,6 +564,21 @@ proof fn lemma_rest_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+proof fn lemma_rest_pads(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        pads_counted(l),
+    ensures
+        pads_counted(m),
+{
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> no_pad_frame(ps)) by {
+        if m.acts[i] is Sent {
+            let n = lemma_at(l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+        }
+    }
+}
+
 proof fn lemma_rest_resets(l: Life, m: Life)
     requires
         same_life(l, m),
@@ -874,6 +889,10 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
     assert forall|j: int| 0 <= j < ms.len() implies stays_home(h, #[trigger] ms[j]) by {
         assert(stays_home(h, ls[j]));
         lemma_blind_home(h, cfg, ls[j], ms[j]);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies pads_counted(#[trigger] ms[j]) by {
+        assert(pads_counted(ls[j]));
+        lemma_rest_pads(ls[j], ms[j]);
     }
     assert forall|j: int| 0 <= j < ms.len() implies closes_first(h, cfg, #[trigger] ms[j]) && closes_timely(h, cfg, ms[j]) by {
         assert(closes_first(h, cfg, ls[j]) && closes_timely(h, cfg, ls[j]));

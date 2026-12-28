@@ -28,15 +28,16 @@ verus! {
 //# multiple times;
 /// Frame `f`, if a STREAM frame, carries what h3 emitted on its stream (`em`) at its offset, and says something: bytes, or
 /// the end. Its stream is a request's or our control stream; only a request stream ends, after all h3 emitted there, which is not nothing.
+/// And it is no PADDING: that is counted in `SpecOutPacket::padding`.
 pub open spec fn frame_said(em: spec_fn(u64) -> Seq<u8>, f: SpecFrame) -> bool {
-    f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
+    !(f is Padding) && (f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
         let m = em(stream_id);
         &&& stream_id % 4 == 0 || stream_id == 3
         &&& data.len() > 0 || fin
         &&& offset + data.len() <= m.len()
         &&& data == m.subrange(offset as int, offset + data.len())
         &&& fin ==> stream_id % 4 == 0 && offset + data.len() == m.len() && m.len() > 0
-    }
+    })
 }
 
 /// `frame_said` of every frame of datagram `d`.
