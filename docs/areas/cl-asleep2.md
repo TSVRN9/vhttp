@@ -13,10 +13,15 @@ What the merge needed, none of it a change of statement:
   `resting::lemma_rested_told` asks `wrote_last`, which `uses_rest::lemma_wrote_of` gives; two proofs split or put on their own prover;
   `owed::lemma_step_known` was 11.6M and hides `server_ok_run` now (1.4M).
 
+## Step 2: closed connections (`cl-close-asleep/closed.patch`, applied)
+Of a connection that is no longer open and shows none of its end, the premise now asks for no `Tls`, `Read`, `Fin` or `Reply` duty only when it
+is over for one of the reasons of `shut_silent::unshown`: the client's reset token came, its last packet retired the IDs, a packet number space is
+spent, a challenge has no answer, or it went still. For every other one the duty is proved absent (`lemma_silent_owes_none`).
+
 ## Not merged, and why
 - `claude/lift2-echo-done-duty-nigzee`: the record bound (`home_fits::lemma_tracked_any`); only the carryovers rows conflict.
 - `phase-cl-lift2-stream`: conflicts with the change of `reset_corner` that `phase-srv-int` already has. It is about `resets_answered`.
-- Unverified patches: `docs/wip/lift2-stopclose.patch`, `lift2-settle.patch`; `cl-close-asleep/{closed,queued}.patch` on
+- Unverified patches: `docs/wip/lift2-stopclose.patch`, `lift2-settle.patch`; `cl-close-asleep/queued.patch` on
   `claude/cl-close-asleep-proof-dq1pc6`; `cl-lift2-wip-{self,shut}.patch` on `phase-cl-lift2-stream`.
 
 ## Left of the premise (row moves-lift)
