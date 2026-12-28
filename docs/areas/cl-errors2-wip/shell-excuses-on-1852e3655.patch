@@ -1,0 +1,288 @@
+diff --git a/crates/shell/src/excused.rs b/crates/shell/src/excused.rs
+index 85d0552ac..f142f4155 100644
+--- a/crates/shell/src/excused.rs
++++ b/crates/shell/src/excused.rs
+@@ -55,14 +55,12 @@ pub open spec fn turned_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b:
+ 
+ /// Why the packet `p` at `off` of the datagram `d`, that came from `from` when life `l` had done `a`, is none of the acts up to `b`:
+ /// it is to another ID than the datagram's first packet (§12.2); it is an Initial as no client sends it; it is of the handshake and came from elsewhere than the life's
+-/// first datagram (§9); or it was turned away when its turn came, which for one in error (`bad`) is after all others of the datagram; or it is in error
+-/// and another is behind it. A packet that opens has no excuse in one that does not (§12.2: each is processed individually).
++/// first datagram (§9); or it was turned away when its turn came. A packet that opens has no excuse in one that does not (§12.2: each is processed individually).
+ pub open spec fn excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, d: Seq<u8>, from: Addr, off: nat, p: SpecPlain, bad: bool) -> bool {
+     ||| to_another(d, p.dcid)
+-    ||| bad && before_error(h, cfg, l, a, d, off)
+     ||| odd_initial(l.acts, d, p)
+     ||| !(p.kind is OneRtt) && from != ev_peer(h[born(l)])
+-    ||| exists|x: int| #[trigger] turned_at(h, cfg, l, a, b, d, from, judged_after(d, off, bad), p, x)
++    ||| exists|x: int| #[trigger] turned_at(h, cfg, l, a, b, d, from, off, p, x)
+ }
+ 
+ /// What is known of the connection and its life when the datagram came.
+@@ -173,14 +171,13 @@ proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
+         turn_known(h, cfg, l, q, n, b, path, from),
+         d.len() <= usize::MAX,
+         opens_under(h, cfg, l, l.acts, d, off, g, p, bad),
+-        turn_lost(q, n, d, path, now, judged_after(d, off, bad), y, ps, taken, i),
++        turn_lost(q, n, d, path, now, off, y, ps, taken, i),
+         same_head(p, y),
+     ensures
+         excused(h, cfg, l, l.acts, b, d, from, off, p, bad),
+ {
+     reveal(turn_known);
+-    let z = judged_after(d, off, bad);
+-    let x = lemma_turn_cut(h, cfg, l, q, n, b, d, path, now, z, y, ps, taken, i);
++    let x = lemma_turn_cut(h, cfg, l, q, n, b, d, path, now, off, y, ps, taken, i);
+     let t = rx_time(q.h3s.conn, now);
+     assert(0 <= x <= b.len()) by {
+         reveal(came_to);
+@@ -207,7 +204,7 @@ proof fn lemma_turn_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicSer
+     } else {
+         lemma_turn_away(h, cfg, l, q, n, b.take(x), path, from, d, t, ps, taken, i);
+         if turned_away(h, cfg, l, b.take(x), from, y) {
+-            assert(turned_at(h, cfg, l, l.acts, b, d, from, z, p, x));
++            assert(turned_at(h, cfg, l, l.acts, b, d, from, off, p, x));
+         }
+     }
+ }
+@@ -248,12 +245,9 @@ pub proof fn lemma_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
+     reveal(why_unmet);
+     if quic::api_spec::opened::passed_by(d, off) {
+         lemma_passed_other(h, cfg, l, d, off, g, p, bad);
+-    } else if bad && exists|y: nat| off < y && #[trigger] errs_at(q, d, y) {
+-        let y = choose|y: nat| off < y && #[trigger] errs_at(q, d, y);
+-        lemma_errs_front(h, cfg, l, q, d, y, off);
+     } else {
+         let (r, ps, taken, i) = choose|r: SpecPlain, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int| #[trigger]
+-            turn_lost(q, n, d, path, now, judged_after(d, off, bad), r, ps, taken, i) && same_head(p, r);
++            turn_lost(q, n, d, path, now, off, r, ps, taken, i) && same_head(p, r);
+         lemma_turn_excused(h, cfg, l, q, n, b, d, path, now, from, off, g, p, bad, r, ps, taken, i);
+     }
+ }
+diff --git a/crates/shell/src/excused_run.rs b/crates/shell/src/excused_run.rs
+index eae2c6e1b..2ad152992 100644
+--- a/crates/shell/src/excused_run.rs
++++ b/crates/shell/src/excused_run.rs
+@@ -349,14 +349,10 @@ pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b
+ {
+     lemma_there_life(h, cfg, l, z, l.acts, d);
+     assert(l.acts[0] == z.acts[0]);
+-    let y = judged_after(d, off, bad);
+     if crate::second_out::to_another(d, p.dcid) {
+-    } else if bad && before_error(h, cfg, l, l.acts, d, off) {
+-        let (x, q, b2) = choose|x: nat, q: SpecPlain, b2: bool| off < x && #[trigger] there(h, cfg, l, l.acts, d, x, q, b2) && (b2 || q.kind is OneRtt);
+-        assert(there(h, cfg, z, l.acts, d, x, q, b2));
+-    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x) {
+-        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x);
+-        lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, y, p, x);
++    } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x) {
++        let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, off, p, x);
++        lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, off, p, x);
+     }
+ }
+ 
+diff --git a/crates/shell/src/first_met.rs b/crates/shell/src/first_met.rs
+index 0205a0c1c..3a7b7a330 100644
+--- a/crates/shell/src/first_met.rs
++++ b/crates/shell/src/first_met.rs
+@@ -24,7 +24,6 @@ use quic::datagram::SpecPlain;
+ use quic::payload::PacketKind;
+ use quictls::api_spec::qs_first::*;
+ use quictls::keys::rfc_initial_keys;
+-use quictls::api_spec::qs_where::judged_after;
+ use quictls::cids::initial_od;
+ 
+ verus! {
+@@ -36,16 +35,14 @@ verus! {
+ /// The number of the packet `p` at `off` of `h[at]` was refused at its turn, `x` acts into the life, for a full record, and by the offsets in the acts it was not
+ /// its turn, which the master asks for.
+ pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, x: int) -> bool {
+-    &&& first_turn(l, ev_data(h[at]), judged_after(ev_data(h[at]), off, bad), x)
++    &&& first_turn(l, ev_data(h[at]), off, x)
+     &&& full_record(h, l.acts.take(x), PacketKind::Initial, p.pn)
+     &&& !in_order_at(in_turn(h, l, at), x, at, off)
+ }
+ 
+ /// Where nothing is proved of the packet at `off` of `h[at]`, that opens as `p` or is in error (`bad`), for life `l`, which `h[at]` began and which did its first `e` acts with it:
+-/// - it is in error, and a later one of the datagram is (row gate-walk-errors);
+ /// - its number was refused out of order (`full_oddly`).
+ pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, e: int) -> bool {
+-    ||| bad && first_behind(ev_data(h[at]), off)
+     ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x)
+ }
+ 
+@@ -277,8 +274,7 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
+     if !bad && act_since(l, 0, e as nat, at, p) {
+         (e, 0)
+     } else {
+-        let y = judged_after(d, off, bad);
+-        let x = choose|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, y, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
++        let x = choose|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, off, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
+             h, l.acts.take(x), PacketKind::Initial, p.pn));
+         assert(!full_oddly(h, l, at, off, p, bad, x));
+         (e, x)
+diff --git a/crates/shell/src/first_out.rs b/crates/shell/src/first_out.rs
+index 2f1b1a0cc..46804b598 100644
+--- a/crates/shell/src/first_out.rs
++++ b/crates/shell/src/first_out.rs
+@@ -33,7 +33,6 @@ use quic::route::ConnId;
+ use quictls::api_spec::qs_acts::*;
+ use quictls::api_spec::qs_first::*;
+ use quictls::api_spec::qs_view::SpecQuicServer;
+-use quictls::api_spec::qs_where::judged_after;
+ use quictls::cids::initial_od;
+ use quictls::glue::TlsCall;
+ 
+@@ -53,13 +52,11 @@ pub open spec fn first_turn(l: Life, d: Seq<u8>, off: nat, x: int) -> bool {
+     forall|i: int| 0 <= i < x ==> ((#[trigger] l.acts[i]) matches Act::Opened { p, .. } ==> first_front(d, off, p))
+ }
+ 
+-/// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error
+-/// (`bad`), and so is one behind it; or when its turn came, for one in error after all others of the datagram, its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
++/// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); or when its turn came its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
+ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
+     ||| p.dcid != l.odcid
+     ||| p.scid != first_scid(l.acts)
+-    ||| bad && first_behind(d, off)
+-    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, judged_after(d, off, bad), x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
++    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, off, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
+         h,
+         l.acts.take(x),
+         PacketKind::Initial,
+@@ -222,11 +219,10 @@ proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d:
+     ensures
+         first_reason(h, z, d, m.acts.len() as int, off, p, bad),
+ {
+-    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) && !(bad && first_behind(d, off)) {
+-        let y = judged_after(d, off, bad);
+-        let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, y, p.pn, rx);
+-        let x = lemma_first_cut(h, m, z, q, d, y, p.pn, rx);
+-        assert(first_turn(z, d, y, x));
++    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) {
++        let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, off, p.pn, rx);
++        let x = lemma_first_cut(h, m, z, q, d, off, p.pn, rx);
++        assert(first_turn(z, d, off, x));
+     }
+ }
+ 
+diff --git a/crates/shell/src/packets_left.rs b/crates/shell/src/packets_left.rs
+index e1d6fea01..1ad08e853 100644
+--- a/crates/shell/src/packets_left.rs
++++ b/crates/shell/src/packets_left.rs
+@@ -32,7 +32,6 @@ use quic::datagram::SpecPlain;
+ use quic::api_spec::p4d::kp_bit;
+ use quic::frame::SpecFrame;
+ use quic::payload::PacketKind;
+-use quictls::api_spec::qs_where::judged_after;
+ 
+ verus! {
+ 
+@@ -125,14 +124,12 @@ pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: n
+ /// Where nothing is proved of the packet at `off` of `h[at]`, which opens as `p` under generation `g` or is in error (`bad`), for life `l`, whose first
+ /// `m` acts it had done when the datagram was taken up, and `e` when it was done with it:
+ /// - it is of a generation left behind (`left_behind`, row e4-gen-tried);
+-/// - it is in error, and a later one of the datagram is (row gate-walk-errors);
+ /// - it was turned away out of order (`turned_oddly`).
+ #[verifier::opaque]
+ pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
+     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+     ||| left_behind(h, cfg, l, at, g, p.kind, m)
+-    ||| bad && before_error(h, cfg, l, a, d, off)
+-    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
++    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, off, p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
+ }
+ 
+ /// The corners of a packet for life `l`, by its acts without loss recovery's: `corner_at`.
+@@ -905,7 +902,7 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
+             &&& a == z.acts.take(a.len() as int) && a.len() <= in_turn(h, z, at).len() <= z.acts.len()
+             &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
+         }),
+-        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n),
++        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), off, p, n),
+         !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
+     ensures
+         seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
+@@ -1086,7 +1083,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
+         assert(x != current_path(h, cfg, z, a));
+         assert(passed_over(h, cfg, z, a, in_turn(h, z, at), at, off, p));
+     } else {
+-        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n);
++        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n);
+         lemma_turned_there(h, cfg, l, z, at, off, p, bad, m, e, n);
+     }
+ }
+@@ -1186,17 +1183,17 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
+             let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+             ||| !bad && act_since(l, c.len(), e as nat, at, p)
+             ||| !(p.kind is OneRtt) && x != ev_peer(h[born(l)])
+-            ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n)
++            ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n)
+         }),
+-        forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
++        forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), off, p, n)
+             ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
+ {
+     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
+     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
+-    assert(!left_behind(h, cfg, l, at, g, p.kind, m) && !(bad && before_error(h, cfg, l, c, d, off))) by {
++    assert(!left_behind(h, cfg, l, at, g, p.kind, m)) by {
+         reveal(corner_at);
+     }
+-    assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
++    assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n) implies !turned_oddly(
+         h, cfg, l, in_turn(h, l, at), n, at, off, p) by {
+         reveal(corner_at);
+     }
+diff --git a/crates/shell/src/whys.rs b/crates/shell/src/whys.rs
+index afa68b064..55bcaf737 100644
+--- a/crates/shell/src/whys.rs
++++ b/crates/shell/src/whys.rs
+@@ -57,12 +57,6 @@ pub open spec fn came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
+     &&& forall|i: int| a.len() <= i < x ==> ((#[trigger] b[i]) matches Act::Opened { p, .. } ==> front(h, cfg, l, a, d, off, p))
+ }
+ 
+-/// Behind `off` lies a packet in error too, or a 1-RTT packet, which may break the rules of key updates (RFC 9001 §6.2, §6.4): of the packets in error of
+-/// one datagram the server judges the last alone (row gate-walk-errors).
+-pub open spec fn before_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, off: nat) -> bool {
+-    exists|x: nat, q: SpecPlain, bad: bool| off < x && #[trigger] there(h, cfg, l, a, d, x, q, bad) && (bad || q.kind is OneRtt)
+-}
+-
+ // ---- a key of the log is the life's ---------------------------------------------------------------------------------------
+ 
+ proof fn lemma_there_too(d: Seq<u8>, off: nat)
+@@ -159,18 +153,6 @@ pub proof fn lemma_before_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQui
+     lemma_lies_there(h, cfg, l, q, d, x, p, false);
+ }
+ 
+-pub proof fn lemma_errs_front(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, d: Seq<u8>, y: nat, off: nat)
+-    requires
+-        stands(h, cfg, l, q),
+-        errs_at(q, d, y),
+-        off < y,
+-    ensures
+-        before_error(h, cfg, l, l.acts, d, off),
+-{
+-    let (p, b) = choose|p: SpecPlain, b: bool| #[trigger] lies_at(q, d, y, p, b) && (b || p.kind is OneRtt);
+-    lemma_lies_there(h, cfg, l, q, d, y, p, b);
+-}
+-
+ // ---- what the life had opened then ----------------------------------------------------------------------------------------
+ 
+ /// Act `i`, a packet opened, is the packet of its place.
+@@ -236,7 +218,7 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer,
+         took(h, l.acts, q.h3s.conn.rx_log),
+         took(h, b.take(x), rx_then(q, path, t, ps, taken, i)),
+         0 <= i <= taken.len() == ps.len(),
+-        forall|j: int| 0 <= j < i ==> lies_before(q, d, off, #[trigger] ps[j]),
++        forall|j: int| 0 <= j < i && #[trigger] taken[j] ==> lies_before(q, d, off, ps[j]),
+     ensures
+         came_to(h, cfg, l, l.acts, b, d, off, x),
+ {
+@@ -254,6 +236,7 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer,
+             let n = got_pkts(raw(h, b.take(e))).len() - r0.len();
+             let j = lemma_marked_from(ps, taken.take(i), n);
+             assert(ps[j] == b[e]->Opened_p);
++            assert(taken.take(i)[j] == taken[j]);
+             lemma_before_front(h, cfg, l, q, d, off, ps[j]);
+         }
+     }
