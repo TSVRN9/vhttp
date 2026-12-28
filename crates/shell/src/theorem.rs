@@ -14,7 +14,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
+use quictls::api::{qs_count_step, qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::closes::{closes_ok, lemma_closes};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -1010,6 +1010,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| shell_answered(a, b)
 }
 
@@ -1059,15 +1060,16 @@ pub open spec fn route_chain(
 }
 
 /// T1's table clause (a): in a `Unit::Slot` step on `c` the table moves only by a CID poll, whose updates are applied
-/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a response) leave it.
+/// in order as `c`'s (`route_applied`); the shell's other calls (a retire, a record counted, a response) leave it.
 pub open spec fn route_by_poll(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, t0: SpecTable, t1: SpecTable) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out) && route_applied(t0, c, out, t1)
     ||| t1 == t0 && shell_sent(a, b)
 }
 
-/// The shell's calls on a connection other than the CID poll: a retire, a response.
+/// The shell's calls on a connection other than the CID poll: a retire, a record of loss recovery counted, a response.
 pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| shell_answered(a, b)
 }
 
@@ -1089,6 +1091,7 @@ pub open spec fn request_answered(names: Seq<Seq<u8>>, a: SpecQuicServer, b: Spe
 pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| request_answered(names, a, b)
 }
 
@@ -1332,6 +1335,7 @@ pub open spec fn conn_moved(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicS
         && h3s_held_ok(b.h3s) && accept_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
+    ||| qs_count_step(a, b)
     ||| exists|ev: Seq<AppEvent>| #[trigger] qs_goaway_step(a, b, ev)
     ||| exists|now: u64| #[trigger] qs_end_step(a, b, now)
 }

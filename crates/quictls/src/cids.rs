@@ -543,6 +543,19 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
+/// `count_record` issues nothing either.
+pub proof fn lemma_issues_count(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        crate::api::qs_count_step(old, new),
+    ensures
+        drew(old, new, Seq::empty()),
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+        routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
+{
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
 /// `retire` keeps the CIDs of the log's `Add`s, polled or not: what they are drawn from and that no two are one still hold.
 /// (`lemma_issues_retire` says so only of a log with none.)
 pub proof fn lemma_retire_adds(old: SpecQuicServer, new: SpecQuicServer, ks: Seq<Seq<u8>>)
@@ -1307,6 +1320,7 @@ pub proof fn lemma_accept_kept(old: SpecQuicServer, new: SpecQuicServer)
             transmit_step(old, now, new, p, o) ==> accept_kept(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> accept_kept(old, new),
         qs_retire_step(old, new) ==> accept_kept(old, new),
+        crate::api::qs_count_step(old, new) ==> accept_kept(old, new),
         forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
             respond_step(old, id, resp, fin, new, e, x) ==> accept_kept(old, new),
         forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]

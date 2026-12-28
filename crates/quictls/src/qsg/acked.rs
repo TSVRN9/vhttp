@@ -281,6 +281,22 @@ pub proof fn lemma_acks_retire(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
+/// A record counted: the recovery takes it, and the log stays.
+pub proof fn lemma_acks_count(old: SpecQuicServer, new: SpecQuicServer)
+    requires
+        acks_told(old),
+        crate::api::qs_count_step(old, new),
+    ensures
+        acks_told(new),
+{
+    if old.h3s.conn.v_phase_spec() is Open {
+        reveal(quic::conn::conn_ld_pumped);
+        if new.h3s.conn.ld != old.h3s.conn.ld {
+            lemma_named_pumped(old.h3s.conn.ld, new.h3s.conn.ld, old.h3s.conn.v_peer_mad_spec(), old.h3s.conn.v_phase_spec() is Closed, acks_got(old.log));
+        }
+    }
+}
+
 pub proof fn lemma_acks_respond(old: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, new: SpecQuicServer, ev: Seq<AppEvent>, r: Result<
     (),
     SendError,

@@ -104,6 +104,16 @@ pub proof fn lemma_on_kept(a: SpecConn, b: SpecConn)
     reveal(conn_rec_kept);
 }
 
+pub proof fn lemma_on_counted(a: SpecConn, b: SpecConn)
+    requires
+        conn_step_counted(a, b),
+    ensures
+        conn_on(a, b),
+{
+    reveal(conn_on);
+    reveal(trs_on);
+}
+
 pub proof fn lemma_on_backlog(a: SpecConn, b: SpecConn)
     requires
         conn_step_backlog_step(a, b),
