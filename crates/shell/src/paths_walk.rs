@@ -166,6 +166,39 @@ pub proof fn lemma_tab_upto(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o
     }
 }
 
+/// All the frames of a packet, and the steps after them that no frame decides: where the history ends every path is the model's.
+pub proof fn lemma_tab_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, r: LdRun, e: LdRun, m: Map<PathId, Addr>, w: PathId, at: u64, tp: AckTp)
+    requires
+        tab_home(h, q, o, m),
+        forall|j: int| 0 <= j <= o->Opened_p.frames.len() ==> #[trigger] unconfirmed(h, q, o, j, m),
+        tp_is(h, cfg, l, q, tp),
+        m.contains_key(w) && m[w] == current_path(h, cfg, l, q),
+        clamped(at, r.now_state().clock) == time_of(h, q.push(o)),
+        mid_tab(h, cfg, l, q, o, 0, r.now_state(), m),
+        ld_ok(r) && ld_ok(e),
+        e.grew(r),
+        one_path(r, e),
+        ld_on(r, e, w),
+        ld_frames(r, e, of_kind(o->Opened_p.kind, o->Opened_p.frames), at, tp),
+        o->Opened_p.kind is OneRtt || e.now_state().v.space_gen[sp(o->Opened_p.kind)] == 0,
+    ensures
+        mid_tab(h, cfg, l, q, o, o->Opened_p.frames.len() as int, e.now_state(), m),
+        e.now_state().clock == r.now_state().clock,
+{
+    let (k, n) = (o->Opened_p.kind, o->Opened_p.frames.len() as int);
+    assert(o->Opened_p.frames.take(n) =~= o->Opened_p.frames);
+    let d = lemma_tab_upto(h, cfg, l, q, o, n, r, e, m, w, at, tp);
+    assert(one_path(d, e)) by {
+        reveal(LdRun::grew);
+        assert forall|i: int| d.steps.len() <= i < e.steps.len() implies !((#[trigger] e.steps[i]).act is Path) && !(e.steps[i].act is Reset) by {
+            assert(r.steps.len() <= d.steps.len());
+        }
+    }
+    lemma_still(d, e, k, e.steps.len() as int);
+    assert(e.at(e.steps.len() as int) == e.now_state());
+    lemma_tab_still(h, cfg, l, q, o, n, d.now_state(), e.now_state(), m);
+}
+
 /// What holds of the steps from `r` to `e` holds of every stretch of them.
 proof fn lemma_part(r: LdRun, a: LdRun, b: LdRun, e: LdRun, w: PathId)
     requires

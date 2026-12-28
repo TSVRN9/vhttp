@@ -121,6 +121,12 @@ steps (`fated::lemma_mid_upto`), the unit and the run are not done, and neither 
 the frames is by path `w`'s threshold (`ld_heard::ld_on`, which quic proves of the path active as the datagram arrived) and
 `m[w] == current_path(acts before the datagram)`. It relies on no `Dropped` act.
 
+`paths_walk::lemma_tab_packet`: the same to the end of the packet's steps, with those after its last frame that decide nothing.
+
+For the confirming packet: `paths_fated::of_tab` compares a record's epoch with `too_old(h, q, x)` of the acts before the packet, which
+a `Reset` in the packet's frames makes false; it has to compare with `too_old` of `q.push(cut_to(o, n))`, and `lemma_tab_rtt`,
+`lemma_tab_aloft` and `lemma_tab_due` follow.
+
 Not done: the packet that confirms an address (its `Reset` step: `of_tab` and `mid_tab` need the epoch moved for that address); the
 packet's steps before and after its frames; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths.
 So `paths_told` at every view is not proved.
