@@ -2718,6 +2718,9 @@ impl Connection {
             && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec() && new.closes() == old.closes()
+        // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> new.peer_tp_known_spec()
+            && new.peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay)
         &&& new.tp_by(old, tp@)
         &&& new.crypto_kept_base(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)

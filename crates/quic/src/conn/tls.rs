@@ -409,6 +409,9 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            // The PTO is of the client's max_ack_delay, parameters refused too: the closing period is three PTOs (RFC 9000 §10.2).
+            old(self).phase_spec() is Open && !old(self).peer_tp_known_spec() ==> final(self).peer_tp_known_spec()
+                && final(self).peer_mad_spec() == spec_ms_to_us(tp@.max_ack_delay),
             final(self).phase_spec() is Open ==> final(self).now == old(self).now,
             old(self).now <= final(self).now <= crate::api_spec::ld_run::clamped(now, old(self).now),
             Connection::rs_kept(*old(self), *final(self)),
@@ -446,10 +449,7 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
-        if let Err(c) = self.ids.check_peer_tp(tp) {
-            self.close_at(c, now);
-            return;
-        }
+        let checked = self.ids.check_peer_tp(tp);
         proof {
             // only the install path needs the parts unfolded (rlimit: 7.76M with them at the top)
             reveal(parts::wf_streams);
@@ -468,6 +468,10 @@ impl Connection {
             Connection::lemma_ev_fresh(c0, *self);
             crate::rfc_close::lemma_tied_new(self.local_tp@, self.streams->0);
             crate::api_spec::ids_held::lemma_allowed_tp(self.local_cids, self.peer_tp);
+        }
+        // Refused parameters are kept too: the closing period is three PTOs (RFC 9000 §10.2), of the client's max_ack_delay.
+        if let Err(c) = checked {
+            self.close_at(c, now);
         }
     }
 
