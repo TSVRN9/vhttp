@@ -1856,6 +1856,7 @@ pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held_ok`'s body.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
     ensures
         v_crypto_held_ok(c) == ({
