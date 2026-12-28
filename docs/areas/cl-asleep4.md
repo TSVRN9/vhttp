@@ -21,6 +21,23 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 - A connection the client closed owes no `Close` (`gone::peer_end`, `shut_owes::lemma_shut_ending`), and one that logged
   a close in a space owes none in that space (`shut_owes::closed_in`, `lemma_close_sent_in`).
 
+## What `lives_asleep_rest` still asks
+
+A duty owed at a clock read must be `keeps` (queued, for what a clock read uses; a due timer, for what waits for time).
+
+| Arm | Duties | Who |
+|---|---|---|
+| open connection, not queued or queued, outside `settled_duty`, `hs_settled`, `queued_duty`, `again_owed`, `rested_duty`: what rests on records waiting in recovery's queue | all sent ones | lostq (`keeps`) |
+| open connection: what rests on work left, a client that moved | sent ones | here / recpaths |
+| `owes_wide` of a client that moved | `Challenge` | here |
+| `Echo`, `Done` with all records in use | | echofull |
+| `NewId` | | newid |
+| no longer open: `Close` in a space it logged none in, and with no close sent | `Close` | here |
+| no longer open: `Wake` | `Wake` | here |
+| no longer open, shows no end and is `unshown` (`told_retire`, `token_came`, packet counts, `asked_path`, `went_still`) | all, and what a clock read uses | goneids (`told_retire`, for `gone_ok`); rest here |
+
+Proved away here (2026-12-28): of a connection that is no longer open and shows its end or is not `unshown`, only `Wake` and `Close` are asked.
+
 ## Open
 
 - `owes_wide` of a client that moved.

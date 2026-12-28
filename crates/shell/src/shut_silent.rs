@@ -838,18 +838,18 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_shut_so(h, cfg, l, m, a, b, n);
 }
 
-/// What is ending, or lapsed, owes nothing of what it received.
+/// What is ending, or lapsed, has nothing left to do but close, and wake for it.
 #[verifier::spinoff_prover]
 proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         ending(h, cfg, l, a) || lapsed(h, cfg, l, a),
-        d is Tls || d is Read || d is Fin || d is Reply,
+        !(d is Wake || d is Close),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
 }
 
-/// **So a connection that is over, and not `unshown`, owes nothing of what it received**, at any clock read.
+/// **So a connection that is over, and not `unshown`, owes nothing but its close, and to wake**, at any clock read.
 #[verifier::spinoff_prover]
 pub proof fn lemma_shut_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, ms: Seq<Life>, k: int, c: ConnId, j: int, until: Option<u64>, d: Duty)
     requires
@@ -868,7 +868,7 @@ pub proof fn lemma_shut_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         h[run[k].hist.len() as int] is Clock,
         !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
         !unshown(h, cfg, ms[j], until_tick(ms[j], run[k].hist.len() as int)->0, run[k].hist.len() as int),
-        d is Tls || d is Read || d is Fin || d is Reply,
+        !(d is Wake || d is Close),
     ensures
         ({
             let n = run[k].hist.len() as int;
