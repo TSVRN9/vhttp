@@ -69,13 +69,13 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::integ_limit;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_pipe_rx, lemma_rx_kp_none, rx_of_kp};
+use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, lemma_rx_kp_none, pipe_receive_rx, rx_of_kp};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::{conn_step_close, conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 #[cfg(verus_keep_ghost)]
 use h3::codes::H3_NO_ERROR;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::{allowed_accept_err, pipe_receive_step};
+use quic::api_spec::pipe_step::{allowed_accept_err, pass_cx, pipe_mid, pipe_receive_step};
 
 verus! {
 
@@ -1082,51 +1082,38 @@ proof fn sat_qs_rx_fails(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, nn: SpecKe
     rx_of_kp(c, keys, None, 0, nn, d, now).2
 }
 
-/// The step, by what the walk gave.
-#[verifier::spinoff_prover]
-proof fn sat_qs_rx_step(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
-    requires
-        h3s_step_receive(h0, keys, d, path, now, rand, h1),
-    ensures
-        quic::api_spec::p4d_pipe::pipe_receive_rx(h0.conn, quic::api_spec::pipe_step::rx_of(h0.conn, keys, d), d, path, now, rand, h1.conn),
-        h3s_conn_only(h0, h1),
-{
-    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
-    reveal(h3s_step_receive);
-    lemma_pipe_rx(h0.conn, keys, d, path, now, rand, h1.conn);
-}
-
-/// The key phase's step is the pipeline's on what the key phase's walk gave: said of any keys, so that no walk is in sight.
-#[verifier::spinoff_prover]
-proof fn sat_qs_rx_joined(h0: SpecH3Server, h1: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
-    rand: Seq<u8>)
-    requires
-        quic::api_spec::p4d_pipe::pipe_receive_rx(h0.conn, rx_of_kp(h0.conn, keys, None, f, nn, d, now).0, d, path, now, rand, h1.conn),
-        h3s_conn_only(h0, h1),
-    ensures
-        h3s_step_receive_kp(h0, keys, None, f, nn, d, path, now, rand, h1, rx_of_kp(h0.conn, keys, None, f, nn, d, now).1,
-            rx_of_kp(h0.conn, keys, None, f, nn, d, now).2),
-{
-    reveal(h3s_step_receive_kp);
-}
-
-/// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
-/// the datagram's bytes.
+/// `sat_qs_receive`'s key-phase walk, of a connection that had ended (no pass runs behind the first packet in error): with no key phase the pipeline's
+/// step is the key phase's, its failures at most the datagram's bytes.
 #[verifier::spinoff_prover]
 proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
     -> (f: nat)
     requires
         h3s_step_receive(h0, seq![None, None, None], d, path, now, rand, h1),
+        !(h0.conn.v_phase_spec() is Open),
         d.len() <= integ_limit(),
     ensures
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
     let keys = seq![None::<SpecKeyPair>, None, None];
+    hide(quic::protect::rfc_open_datagram);
     lemma_rx_kp_none(h0.conn, keys, 0, nn, d, now);
     let f = sat_qs_rx_fails(h0.conn, keys, nn, d, now);
-    sat_qs_rx_step(h0, h1, keys, d, path, now, rand);
-    sat_qs_rx_joined(h0, h1, keys, 0, nn, d, path, now, rand);
+    reveal(h3s_step_receive);
+    reveal(pipe_receive_step);
+    let (c0, c2) = (h0.conn, h1.conn);
+    let rx = quic::api_spec::pipe_step::rx_of(c0, keys, d);
+    let (nn0, kp0, f0) = choose|nn0: SpecKeyPair, kp0: Option<quic::api_spec::p4d::SpecKeyPhase>, f0: nat| #[trigger] pipe_receive_rx(
+        pass_cx(c0, keys, nn0, d, path, now, rand), c0, rx, None, 0, c2, kp0, f0);
+    let w0 = pass_cx(c0, keys, nn0, d, path, now, rand);
+    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w0, c0, rx, None, 0, m, c1, c2, kp0, f0);
+    crate::qsg::receive::lemma_dgram_phase(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    reveal_with_fuel(quic::api_spec::passes::passes, 2);
+    assert(c1 == m);
+    let w = pass_cx(c0, keys, nn, d, path, now, rand);
+    assert(pipe_mid(w, c0, rx, None, f, m, m, c2, None, f));
+    assert(pipe_receive_rx(w, c0, rx, None, f, c2, None, f));
+    reveal(h3s_step_receive_kp);
     f
 }
 
@@ -1299,6 +1286,8 @@ proof fn sat_qs_receive_states(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8
 ))
     requires
         pipe_receive_step(c0, seq![None, None, None], d, path, now, r.conn, c1),
+        !(c0.v_phase_spec() is Open),
+        !(c0.v_phase_spec() is Open),
         v_crypto_held_ok(c0),
         sat_tls_ok(c0, t),
         h3s_silent(c0),
@@ -1349,7 +1338,7 @@ proof fn sat_qs_receive_told(s1: SpecQuicServer, new: SpecQuicServer, t: SpecTls
     crate::api_spec::qs_credit::lemma_few_told(new);
 }
 
-/// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
+/// `receive`, wherever the pipeline's relation is met under no key, of a connection that had ended.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
     SpecQuicServer,
@@ -1357,6 +1346,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
 ))
     requires
         pipe_receive_step(c0, seq![None, None, None], d, path, now, r.conn, c1),
+        !(c0.v_phase_spec() is Open),
         v_crypto_held_ok(c0),
         sat_tls_ok(c0, t),
         h3s_silent(c0),

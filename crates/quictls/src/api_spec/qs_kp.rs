@@ -9,6 +9,8 @@
 #[allow(unused_imports)]
 use crate::glue::TlsCall;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::accept_counted;
 
 use super::qs_ensures::*;
 use super::qs_acts::*;
@@ -670,7 +672,7 @@ pub open spec fn pump_mid_kp(
     &&& new.stash == s3c.stash
 }
 
-/// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
+/// `accept_mid` with the key phase: the accepting datagram's failures counted, in all its passes (`accept_counted`), no key phase until
 /// TLS installs the 1-RTT keys.
 #[verifier::opaque]
 pub open spec fn accept_mid_kp(
@@ -687,7 +689,7 @@ pub open spec fn accept_mid_kp(
     s2: SpecQuicServer,
 ) -> bool {
     &&& super::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
-    &&& s1.kp is None && s1.sec is None && s1.failed_lh == accept_failed(d, k)
+    &&& s1.kp is None && s1.sec is None && accept_counted(d, path, now, r.conn, tp, k, c, s1.failed_lh)
     // the datagram's packets are entered in the log
     &&& born_logged(s1, d)
     &&& qs_kp_glue(s1, s2)
