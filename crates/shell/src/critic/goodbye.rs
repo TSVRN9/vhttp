@@ -753,6 +753,43 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// Its life is fine, and its clocks are the run's two.
+#[verifier::spinoff_prover]
+proof fn lemma_parted_lived(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
+    d: Seq<u8>, w: Seq<u8>, n: nat)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+        plain_header(d, p),
+        sealed_as(w, pool, p),
+        opens_to(d, p.dcid, p, n),
+    ensures
+        life_fine(h, cfg, l),
+        one_clock(h) && clocks(h).len() == 2 && tick_of(h, 3) == 1,
+        until_tick(l, 1) is None,
+{
+    lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
+    lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
+    lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);
+    lemma_parted_ticks(l);
+    lemma_sleeps(h, cfg, l, p, ch, read, later, pool, from, d, w);
+    lemma_parted_wakes(h, cfg, l, (read + first_closing()) as u64);
+    lemma_parted_life(h, cfg, l);
+}
+
+/// Its one datagram has no 1-RTT packet and no RESET_STREAM.
+#[verifier::spinoff_prover]
+proof fn lemma_parted_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
+    d: Seq<u8>, w: Seq<u8>)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+    ensures
+        dgrams_spun(l),
+        resets_unreplied(l),
+{
+    crate::critic::asked::lemma_flat_spun(l);
+    crate::critic::asked::lemma_never_reset(l);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,
     from: Addr, d: Seq<u8>, w: Seq<u8>, n: nat)
@@ -765,20 +802,13 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     ensures
         accounts(h, cfg, ls),
 {
-    lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
-    lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_parted_clocks(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_parted_ticks(l);
-    lemma_sleeps(h, cfg, l, p, ch, read, later, pool, from, d, w);
-    lemma_parted_wakes(h, cfg, l, (read + first_closing()) as u64);
-    lemma_parted_life(h, cfg, l);
+    lemma_parted_lived(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
+    lemma_parted_sent(h, cfg, l, p, ch, read, later, pool, from, d, w);
     crate::critic::get::opens::lemma_first_whole(h, cfg, l, 3, d, p, n);
     lemma_parted_heard(h, cfg, ls, p);
     lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
     crate::critic::first::lemma_hello_first(h, cfg, l);
     lemma_parted_over(h, cfg, l);
-    crate::critic::asked::lemma_flat_spun(l);
-    crate::critic::asked::lemma_never_reset(l);
     lemma_parted_accounts(h, cfg, l, ls);
 }
 
