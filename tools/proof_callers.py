@@ -53,7 +53,7 @@ MAX_UNSHIPPED = 34  # the same for tools/proof-unshipped.txt
 LIST, HELD = 'tools/proof-uncalled.txt', 'tools/proof-unshipped.txt'
 WITNESSES = 'tools/proof-witnesses.txt'
 WITNESS = re.compile(r'(?:sat|sanity)_')
-MAX_PROVED = 17  # the same for tools/proved-unshipped.txt
+MAX_PROVED = 0  # the same for tools/proved-unshipped.txt
 PROVED = 'tools/proved-unshipped.txt'
 GHOST = re.compile(r'\b(?:spec|uninterp|axiom)\b')
 
