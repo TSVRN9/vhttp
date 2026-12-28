@@ -79,9 +79,41 @@ pub open spec fn frames_probe(fs: Seq<SpecFrame>) -> bool {
 //# (Section 8.2) to verify the peer's ownership of the address if
 //# validation is not already underway.
 /// The table `c` after the 1-RTT packet of frames `fs`, received on `path` with the highest number yet: unless it only probed, the
-/// connection is on `path` now, or could not go there.
+/// connection is on `path` now (`went_there`), or could not go there.
 pub open spec fn path_followed(c: crate::path::Paths, path: PathId, fs: Seq<SpecFrame>, zero_len: bool) -> bool {
-    frames_probe(fs) || c.active_spec() == path || !reaches(c, path) && (zero_len ==> has_dcid(c, path))
+    frames_probe(fs) || went_there(c, path) || !reaches(c, path) && (zero_len ==> has_dcid(c, path))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// The connection is on path `q`, which its client was just heard on, and would revert to it: not to another that was validated since `q` was,
+/// which the client has left (docs/rca/2026-12-28-reverts-to-the-path-left.md).
+pub open spec fn went_there(c: crate::path::Paths, q: PathId) -> bool {
+    c.active_spec() == q && newest_here(c, q)
+}
+
+/// Path `q`, if it is usable, is the newest of the validation history, which `p10a::fallback_target` goes back to.
+pub open spec fn newest_here(c: crate::path::Paths, q: PathId) -> bool {
+    crate::path::usable(c.path(q)) ==> c.last_validated_spec() == Some(q)
+}
+
+/// The client went from `path` to `other`, which was validated, and came back: the connection followed it, but would still revert to `other`.
+pub proof fn lemma_reverts_to_the_path_left_rejects(c: crate::path::Paths, path: PathId, other: PathId, fs: Seq<SpecFrame>, zero_len: bool)
+    requires
+        !frames_probe(fs),
+        c.active_spec() == path,
+        reaches(c, path),
+        c.path(path).state is Validated,
+        other != path,
+        c.has(other) && crate::path::usable(c.path(other)),
+        c.last_validated_spec() == Some(other),
+    ensures
+        crate::api_spec::p10a::fallback_target(c.hist_spec(), c) == Some(other),
+        !path_followed(c, path, fs, zero_len),
+{
+    reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
 }
 
 /// Path `q` has a connection ID of the peer's to send to (the empty one, if the peer's is empty).
@@ -100,11 +132,12 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
 {
 }
 
-/// The connection is on the same path, and could go to the same ones.
+/// The connection is on the same path, could go to the same ones, and would revert to the same one.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
     &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
     &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q)
+    &&& forall|q: PathId| #[trigger] newest_here(a, q) == newest_here(b, q)
 }
 
 pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate::path::Paths)
@@ -119,6 +152,9 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
     }
     assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) by {
         assert(has_dcid(b, q) == has_dcid(z, q));
+    }
+    assert forall|q: PathId| #[trigger] newest_here(a, q) == newest_here(z, q) by {
+        assert(newest_here(b, q) == newest_here(z, q));
     }
 }
 

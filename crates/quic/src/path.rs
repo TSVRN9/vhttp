@@ -2315,6 +2315,42 @@ impl Paths {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+    //# To protect the connection from failing due to such a spurious
+    //# migration, an endpoint MUST revert to using the last validated peer
+    //# address when validation of a new peer address fails.
+    /// The peer's newest packet came from path `id`: send there from now on, and, if it is usable, revert to it, not to one that was validated
+    /// since and that the peer has left.
+    pub fn follow(&mut self, id: PathId)
+        requires
+            old(self).wf(),
+            old(self).has(id),
+        ensures
+            final(self).wf(),
+            final(self).active_spec() == id,
+            final(self).ids() == old(self).ids(),
+            final(self).timed_count() == old(self).timed_count(),
+            final(self).retired_spec() == old(self).retired_spec(),
+            final(self).hist_spec() == if usable(old(self).path(id)) {
+                hist_note(old(self).hist_spec(), id)
+            } else {
+                old(self).hist_spec()
+            },
+            usable(old(self).path(id)) ==> final(self).last_validated_spec() == Some(id),
+            forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
+    {
+        let i = self.find(id);
+        let ghost a = *self;
+        if matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed {
+            self.note_validated(id);
+            proof {
+                assert(path_wf(a.paths@[i as int]));
+                Paths::lemma_set(a, *self, i as int);
+            }
+        }
+        self.set_active(id);
+    }
+
     pub fn last_validated(&self) -> (r: Option<PathId>)
         ensures
             r == self.last_validated_spec(),

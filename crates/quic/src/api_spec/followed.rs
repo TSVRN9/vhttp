@@ -161,6 +161,7 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
         lemma_marked_prefix(path, now, sent, ps, took, i);
         assert(reaches(n.paths.paths, path) == reaches(v.paths.paths, path));
         assert(has_dcid(n.paths.paths, path) == has_dcid(v.paths.paths, path));
+        assert(newest_here(n.paths.paths, path) == newest_here(v.paths.paths, path));
     }
 }
 

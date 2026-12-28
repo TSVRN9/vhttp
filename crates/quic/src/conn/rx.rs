@@ -3476,7 +3476,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths.has(path),
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
-            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+            k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> crate::api_spec::conn_paths::went_there(final(self).paths, path)
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
             k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),

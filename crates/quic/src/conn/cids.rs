@@ -2378,7 +2378,7 @@ impl Connection {
                 && old(self).recv_1.largest_spec() == Some(pn) && final(self).paths.active_spec()
                 == path,
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
-            non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
+            non_probing && old(self).recv_1.largest_spec() == Some(pn) ==> crate::api_spec::conn_paths::went_there(final(self).paths, path)
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
@@ -2402,10 +2402,20 @@ impl Connection {
             // (`chal_used`): then it starts here, with the next packet on the path. So does the next probe of a path
             // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
             proof { reveal(parts::wf_parts); reveal(parts::wf_dcids); }
+            // Another path may have been validated since the client was last heard here.
+            if non_probing && self.recv_1.largest() == Some(pn) && self.paths.dcid(path).is_some() {
+                self.go_active(path);
+            }
+            let ghost s1 = *self;
             if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
                 self.challenge_path(path, now, rand);
             } else {
-                proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+                proof { crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+            }
+            proof {
+                Connection::lemma_n9_trans(*old(self), s1, *self, rand@);
+                crate::api_spec::path_heard::lemma_step_same(old(self).paths, s1.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                crate::api_spec::path_heard::lemma_step_trans(old(self).paths, s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
             return;
         }
@@ -2543,7 +2553,7 @@ impl Connection {
             } else {
                 old(self).paths.active_spec()
             },
-            final(self).paths.active_spec() == path || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            crate::api_spec::conn_paths::went_there(final(self).paths, path) || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -2588,7 +2598,7 @@ impl Connection {
         reveal(parts::wf_dcids);
     }
 
-    /// `migrate_to`'s move: `path` active, nothing else changed.
+    /// The client was heard on `path`: it is active and, if usable, the newest of the validation history; nothing else changed.
     fn go_active(&mut self, path: PathId)
         requires
             old(self).wf(),
@@ -2600,6 +2610,7 @@ impl Connection {
             final(self).paths.active_spec() == path,
             forall|q: PathId| #[trigger] final(self).paths.has(q) == old(self).paths.has(q),
             forall|q: PathId| #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            crate::api_spec::conn_paths::went_there(final(self).paths, path),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).frames_kept(*old(self)),
@@ -2609,7 +2620,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
-        self.paths.set_active(path);
+        self.paths.follow(path);
         proof {
             self.lemma_active_set(s0, path);
             self.lemma_grew_same(s0);

@@ -257,11 +257,57 @@ fn f4_control_challenged_anew() {
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
 #[test]
-#[ignore = "row cl-pathfix-left-fallback"]
 fn f4_falls_back_to_where_the_client_is_not() {
     let t = back(true, 1_000);
     let late = t.went(10_000 * MS, 25_000 * MS);
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open), "{late:?}");
+}
+
+/// F4, the path left validated after the one the client is on: the client goes 0, 1, answers at 0, and speaks at 1 once more. A copy from path 2.
+#[test]
+fn f4_the_path_left_answers_late() {
+    let mut t = open();
+    let id1 = t.ids[0].clone();
+    t.send(1, &id1, vec![Frame::Ping], 100 * MS);
+    t.answer(1, &id1, 150 * MS);
+    t.answer(0, &L0, 200 * MS);
+    t.send(1, &id1, vec![Frame::Ping], 250 * MS);
+    t.send(2, &id1, vec![Frame::Ping], 300 * MS);
+    assert_eq!(t.c.active_path(), 2);
+    t.wait(25_000 * MS);
+    assert_eq!((t.c.active_path(), t.c.phase()), (1, Phase::Open));
+}
+
+/// The order that F4 needs, used against the client: it is at 0, and packets come from 1, which it left. An old one changes nothing.
+#[test]
+fn f4_old_packet_from_the_path_left() {
+    let mut t = open();
+    let id1 = t.ids[0].clone();
+    t.send(1, &id1, vec![Frame::Ping], 100 * MS);
+    t.answer(1, &id1, 150 * MS);
+    let old = t.hold();
+    t.send(0, &L0, vec![Frame::Ping], 1_000 * MS);
+    t.deliver(1, &id1, old, 1200, vec![Frame::Ping], 1_050 * MS);
+    assert_eq!(t.c.active_path(), 0);
+    t.send(2, &L0, vec![Frame::Ping], 1_100 * MS);
+    t.wait(25_000 * MS);
+    assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
+}
+
+/// The newest one, raced, from 1, then another from 2: the client's answer at 0, the path left, has the server go back there.
+#[test]
+fn f4_raced_from_the_path_left() {
+    let mut t = open();
+    let id1 = t.ids[0].clone();
+    t.send(1, &id1, vec![Frame::Ping], 100 * MS);
+    t.answer(1, &id1, 150 * MS);
+    t.send(0, &L0, vec![Frame::Ping], 4_000 * MS);
+    t.send(1, &L0, vec![Frame::Ping], 4_100 * MS);
+    t.send(2, &L0, vec![Frame::Ping], 4_110 * MS);
+    t.answer(0, &L0, 4_150 * MS);
+    assert_eq!(t.c.active_path(), 2);
+    t.wait(25_000 * MS);
+    assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
 
 /// F5. An unvalidated path that is not active keeps the ID, and the validated path the client comes back to loses it.
@@ -406,7 +452,6 @@ fn f3_healed_by_one_packet() {
 
 /// F4 with one raced packet that holds an ACK alone: the client has nothing in flight and waits.
 #[test]
-#[ignore = "row cl-pathfix-left-fallback"]
 fn f4_one_raced_ack() {
     let mut t = open();
     let id1 = t.ids[0].clone();
