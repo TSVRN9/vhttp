@@ -73,7 +73,7 @@ proof fn lemma_last_read(a: Seq<Act>, n: int, t: int)
 proof fn lemma_reset_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: int)
     requires
         life_timed(h, l),
-        acts_reset(h, l),
+        acts_reset(h, cfg, l),
         0 <= at,
         0 <= e < l.acts.len(),
         l.acts[e] == (Act::Reset { at }),
@@ -110,7 +110,7 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     requires
         same_life(ls[j], m),
         life_timed(h, m),
-        acts_reset(h, m),
+        acts_reset(h, cfg, m),
         0 <= at,
         reset_heard(h, cfg, ls[j], at),
         until_tick(m, tick_of(h, at)) is Some && !gone_by(m, at),
@@ -143,7 +143,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         all_resets_heard(h, cfg, ls),
         same_lives(ls, ms),
         forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
-        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, ms[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]) && acts_reset(h, cfg, ms[j]),
         1 <= at < h.len() && h[at] is Recv,
         0 <= j < ms.len(),
         !unlucky_turn(h, ms, at),

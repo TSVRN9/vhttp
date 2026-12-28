@@ -1,6 +1,6 @@
 //! Nothing goes out after a Stateless Reset (`master::resets_last`, RFC 9000 §10.3.1). A `Reset` act says that the unit left the slot's connection
-//! draining with no close of its own (`exact::reset_now`); no step reopens it or gives it one (`closes::close_kept`), and a connection
-//! that is not open and has no close sends nothing (`shut::one_sent`). By induction over the run.
+//! draining (`exact::reset_now`); no step takes it back from there (`closes::close_kept`), and a connection
+//! that drains or is over sends nothing, though it may have closed first (`quictls::ends::call_over`). By induction over the run.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -21,9 +21,9 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// The connection has ended and has no close to send.
+/// The connection drains, or is over: it sends nothing, though it may have a close (RFC 9000 §10.2.2).
 pub open spec fn mute(v: SpecConn) -> bool {
-    !(v.v_phase_spec() is Open) && v.v_close_spec() is None
+    v.v_phase_spec() is Draining || v.v_phase_spec() is Closed
 }
 
 /// Every life sent nothing after a Reset, and a connection whose life has one is mute.
@@ -34,6 +34,19 @@ pub open spec fn all_drained(s: SpecServer, w: World) -> bool {
 }
 
 // ---- a transmit --------------------------------------------------------------------------------------------------------------
+
+proof fn lemma_mute_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
+    requires
+        quictls::api_spec::qs_step::transmit_step(old, now, new, r, out),
+        mute(old.v_conn_spec()),
+    ensures
+        sent_log(new).len() == sent_log(old).len(),
+{
+    quictls::ends::lemma_over_transmit(old, now, new, r, out);
+    reveal(quictls::ends::call_over);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(old.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(new.h3s.conn);
+}
 
 proof fn lemma_chain_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
     requires
@@ -49,7 +62,9 @@ proof fn lemma_chain_mute(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
         lemma_chain_mute(old, slot, now, new, chain, paths, i);
         let n0 = old.hist.len() as int;
         assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, i));
-        let _ = lemma_one_sent(chain[i], now, chain[i + 1], Some(paths[i]), new.hist[n0 + i]->Sent_bytes);
+        let out = new.hist[n0 + i]->Sent_bytes;
+        let _ = lemma_one_sent(chain[i], now, chain[i + 1], Some(paths[i]), out);
+        lemma_mute_sent(chain[i], now, chain[i + 1], Some(paths[i]), out);
     }
 }
 

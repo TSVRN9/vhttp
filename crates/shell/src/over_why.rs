@@ -31,11 +31,14 @@ use crate::why_run::*;
 use crate::wrote::*;
 use quic::api_spec::p9c::close_frame_spec;
 use quic::codes::*;
+use quic::ack::ack_contains;
+use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
 use quic::route::ConnId;
 use quictls::api_spec::qs_link::pkts_told;
 use quictls::api_spec::qs_view::SpecQuicServer;
 use quictls::why_known::*;
+use tls::config::SpecCertChain;
 
 verus! {
 
@@ -145,6 +148,127 @@ proof fn lemma_view_closing(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<i
         lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
         assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused) && exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, z.tp, od, at)) by {
             reveal(slot_said);
+        }
+        lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
+    }
+    lemma_known_so(h, cfg, z, a, k, app, c, why);
+    lemma_so_known(h, cfg, z, a, k, app, c, why);
+}
+
+/// A `Reset` says nothing of what came: the acts before it show what `ground` and `early_in` have.
+#[verifier::spinoff_prover]
+proof fn lemma_ground_push(h: Seq<Ev>, chains: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer)
+    requires
+        ground(h, chains, tp, b, Seq::empty(), q),
+        b.len() > 0 && b.last() is Reset && b.drop_last() == a,
+        q.h3s.conn.v_close_spec() matches Some((app, _, _)) && !app,
+    ensures
+        ground(h, chains, tp, a, Seq::empty(), q),
+        sents(a) == sents(b),
+{
+    reveal(ground);
+    assert(raw(h, b).drop_last() =~= raw(h, a));
+    assert(frames_out(h, a) =~= frames_out(h, b));
+    assert(ended_so(h, a, q)) by {
+        reveal(ended_so);
+    }
+    assert(placed(a, q.h3s.conn.rx_log)) by {
+        reveal(placed);
+        assert forall|n: int| 0 <= n < a.len() implies #[trigger] placed_at(a, q.h3s.conn.rx_log, n) by {
+            assert(placed_at(b, q.h3s.conn.rx_log, n));
+            assert(a.take(n) =~= b.take(n) && a[n] == b[n]);
+        }
+    }
+    assert forall|i: int| 0 <= i < a.len() implies !(#[trigger] a[i] matches Act::Refused { code, .. } && code == KEY_UPDATE_ERROR) by {
+        assert(a[i] == b[i]);
+    }
+}
+
+/// `lemma_view_early` of the acts before a `Reset`.
+#[verifier::spinoff_prover]
+proof fn lemma_early_push(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        refused_in(q.log, KEY_UPDATE_ERROR),
+        l.acts.len() > 0 && l.acts.last() is Reset && l.acts.drop_last() == a,
+    ensures
+        update_early(h, cfg, ls[j], a) || keys_crossed(h, cfg, ls[j], a),
+{
+    reveal(slot_said);
+    let b = l.acts;
+    let m = Life { acts: a, ..l };
+    lemma_told_idle(h1, h, cfg.chains, l, l, q.log);
+    assert(told_by(h, cfg.chains, m, q.log)) by {
+        reveal(told_by);
+        reveal(acts_in);
+        assert(raw(h, b).drop_last() =~= raw(h, a));
+        assert forall|i: int| 0 <= i < a.len() implies match #[trigger] a[i] {
+            Act::Opened { at, seen, .. } => since_ok(h, a, i, at, seen),
+            Act::Refused { at, seen, code, .. } => since_ok(h, a, i, at, seen) && code != KEY_UPDATE_ERROR,
+            Act::Tls { rand, .. } => 0 <= rand < h.len() && h[rand] is Rand,
+            _ => true,
+        } by {
+            assert(a[i] == b[i]);
+            assert forall|at: int, seen: nat| since_ok(h, b, i, at, seen) implies #[trigger] since_ok(h, a, i, at, seen) by {
+                assert forall|k: int| seen <= k < i implies !((#[trigger] a[k]) is Tick) && (a[k] matches Act::Opened { at: c, .. } ==> c == at) by {
+                    assert(a[k] == b[k]);
+                }
+            }
+        }
+    }
+    assert(b =~= b.take(b.len() as int));
+    assert(time_of(h, a) == time_of(h, b));
+    assert forall|at: int| 0 <= at < h1.len() && (#[trigger] h[at]) is Recv implies ev_now(h[at]) <= time_of(h, a) by {
+        crate::gens::lemma_came_by(h1, h, cfg, l, b, at);
+    }
+    assert(early_in(h1, a, q.log)) by {
+        reveal(early_told);
+        let (at, g, pn) = choose|at: int, g: nat, pn: u64| #[trigger] early_at(h1, b, q.log, at, g, pn);
+        if g > 1 && acked_before(a, (g - 1) as nat, at) {
+            lemma_acked_push(a, b, (g - 1) as nat, at);
+        }
+        assert(early_at(h1, a, q.log, at, g, pn));
+    }
+    lemma_early_acts(h1, h, cfg, m, a, q.log);
+    lemma_early_life(h, cfg, m, ls[j], a);
+}
+
+proof fn lemma_acked_push(a: Seq<Act>, b: Seq<Act>, n: nat, at: int)
+    requires
+        b.len() > 0 && b.drop_last() == a,
+        acked_before(a, n, at),
+    ensures
+        acked_before(b, n, at),
+{
+    let (i, j, m, r) = choose|i: int, j: int, m: int, r: int| #![trigger a[i]->Sent_ps[j].frames[m], a[r]->Opened_p]
+        0 <= i < a.len() && a[i] is Sent && a[i]->Sent_at < at && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt
+            && a[i]->Sent_gens[j] == n && 0 <= m < a[i]->Sent_ps[j].frames.len() && 0 <= r < i && a[r] is Opened && a[r]->Opened_p.kind is OneRtt
+            && a[r]->Opened_gen == n && (a[i]->Sent_ps[j].frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[r]->Opened_p.pn));
+    assert(a[i] == b[i] && a[r] == b[r]);
+    assert(b[i]->Sent_ps[j].frames[m] == a[i]->Sent_ps[j].frames[m] && b[r]->Opened_p == a[r]->Opened_p);
+}
+
+/// A connection that the datagram it closed for reset, too, drains with its close: the acts before the `Reset` have the reason.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_fell(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, o: Map<int, int>, j: int, h1: Seq<Ev>, l: Life, a: Seq<Act>, q: SpecQuicServer)
+    requires
+        slot_said(h, cfg, ls, o, j, h1, l, q),
+        l.acts.len() > 0 && l.acts.last() is Reset && l.acts.drop_last() == a,
+        !(q.h3s.conn.v_phase_spec() is Open),
+        q.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app && reason_by(false, q, c),
+    ensures
+        exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, ls[j], a, k, app, c),
+{
+    let (z, k) = (ls[j], PacketKind::OneRtt);
+    let (app, c, why) = q.h3s.conn.v_close_spec()->0;
+    if c == KEY_UPDATE_ERROR && refused_in(q.log, c) {
+        lemma_early_push(h, cfg, ls, o, j, h1, l, a, q);
+    } else {
+        lemma_view_ground(h, cfg, ls, o, j, h1, l, q);
+        lemma_ground_push(h, cfg.chains, z.tp, a, l.acts, q);
+        assert(a.len() > 0 && (a[0] is Opened || a[0] is Refused) && exists|od: Seq<u8>, at: int| #[trigger] ids_told(h, cfg, z.tp, od, at)) by {
+            reveal(slot_said);
+            assert(l.acts[0] == a[0]);
         }
         lemma_reason_judged(h, cfg, z, a, Seq::empty(), q, c);
     }
@@ -319,7 +443,7 @@ proof fn lemma_none_sent_by(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Uni
 
 /// The slot `c` at view `k`.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub proof fn lemma_slot_said(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),
@@ -390,7 +514,7 @@ proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
 }
 
 /// A closing connection.
-proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
     requires
         run_told(h, cfg, run, units, ls),
         one_clock(h),

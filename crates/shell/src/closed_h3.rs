@@ -532,6 +532,29 @@ proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<
     }
 }
 
+/// A connection that had ended says no more of what it read: at most that it was reset.
+#[verifier::spinoff_prover]
+proof fn lemma_ended_read(a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
+    requires
+        !conn_open(p) && !conn_open(q),
+        unsaid(a, b),
+        m == b || m == b + said_acts(Some(p), q, b, at),
+    ensures
+        forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x),
+        forall|i: int| 0 <= i < a.len() ==> i < m.len() && #[trigger] m[i] == a[i],
+{
+    assert forall|i: int| 0 <= i < a.len() implies i < m.len() && #[trigger] m[i] == a[i] by {
+        assert(b[i] == a[i]);
+    }
+    assert(m =~= b || at is Some && m =~= b.push(Act::Reset { at: at->0 }));
+    assert forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x) by {
+        lemma_unsaid_read(a, b, x);
+        if m.len() > b.len() {
+            assert(m.drop_last() =~= b);
+        }
+    }
+}
+
 /// A connection that had ended: its life took in nothing and read nothing in the unit.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer, at: Option<int>)
@@ -554,13 +577,11 @@ proof fn lemma_slot_ended(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, m: Seq<Act>, b: 
         lemma_close_kept(p, q);
     }
     if app_shut(q) {
-        assert(m =~= b) by {
-            assert(!conn_open(q));
-        }
-        assert forall|x: u64| #[trigger] h3_read(m, x) == h3_read(a, x) by {
-            lemma_unsaid_read(a, b, x);
-        }
+        lemma_ended_read(a, m, b, p, q, at);
         if stop_ticked(h, a) {
+            assert forall|i: int| 0 <= i < a.len() && #[trigger] a[i] is Tick implies i < m.len() && m[i] == a[i] by {
+                assert(m[i] == a[i]);
+            }
             lemma_stop_kept(h, h2, a, m);
         }
         if app_so(h, p, a, shut_code(q)) {
