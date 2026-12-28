@@ -41,3 +41,8 @@ cost root for a selftest vector that completes, and it has none; reverted. It ne
 | `copy_from_slice` in `parse_new_connection_id` | it, `parse_frame`, `parse_frame_body`, `parse_frame_fields` | Reading the 16 bytes one by one was tried: `parse_frame_fields` and `parse_new_connection_id` got step bounds, `parse_frame` and `_body` stopped at `CapVec::new`, and ct-check's budget run then said `UnpaidCycle` for the first two (their callees loop, and they spend no tick). The unpaid cap is 3 and was full. Ticking them changes `parse_frame_fields`' `final(bud).n() == old(bud).n()`. Reverted. |
 | a loop that calls a fn with a `&mut` argument (by reading `ctcore::loops::block_writer`, not by experiment) | `huffman_decode`, and `decode_string`, `scan_string`, `decode_field_line` which call it | A counted-loop rule that proves such a call cannot reach the counter, or a decoder whose loop passes its state by value. |
 | a tuple constant in `section_start` | `decode_field_section_bounded` (also in the first row) | Binding one return's `None` to a local did not clear it. |
+
+## Not run at the handover
+
+The changed shell modules on seeds 3 and 4 (0 is the whole crate, 1 and 2 the modules and their users: green); ct-check
+to its end (its run stopped at the parse_path claim, since reverted, before the budget, taint and semconf stages).
