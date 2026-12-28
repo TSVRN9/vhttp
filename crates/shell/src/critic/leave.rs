@@ -82,13 +82,13 @@ proof fn lemma_early_reads(h: Seq<Ev>, after: nat)
     }
 }
 
-/// So the stop ends by the count of all reads too: no more than the time it is given, and the turns after it.
-pub proof fn lemma_stops_in_reads(h: Seq<Ev>)
+/// So by the count of all reads: a clock that goes on and more reads than the time and the turns after it hold are refused too.
+pub proof fn lemma_reads_past_the_stop_rejects(h: Seq<Ev>)
     requires
         clock_goes_on(h),
-        stop_ends(h),
+        reads_after_stop(h, 0) > drain_most() + end_turns(),
     ensures
-        reads_after_stop(h, 0) <= drain_most() + end_turns(),
+        !stop_ends(h),
 {
     lemma_early_reads(h, drain_most());
 }
