@@ -29,8 +29,11 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 
 ## Where the server and the statement differ with several paths (found reading; to fix before step 4)
 
-- M1: `master::validated` takes a PATH_RESPONSE to any PATH_CHALLENGE ever sent to the address (RFC 9000 §8.2.3: "the data that was
-  sent in a previous PATH_CHALLENGE frame"); quic takes only the one that is outstanding (`path::answers`). A late answer resets
-  `rtt` and `cc` in the acts and not in quic.
+- M1: `master::validated` takes a PATH_RESPONSE to any PATH_CHALLENGE sent to the address since its path was last forgotten
+  (RFC 9000 §8.2.3: "the data that was sent in a previous PATH_CHALLENGE frame"); quic takes only the one it still holds
+  (`path::answers`). Since cl-earlier no challenge is replaced while it runs, so what is left is the answer to a challenge whose
+  time was over (§8.2.4; docs/rca/2026-12-26-earlier-challenge-forgotten.md, "Still passed over"). Such an answer resets `rtt` and
+  `cc` in the acts and not in quic, so step 4 cannot be proved of that life. The statement is not to be narrowed: the server has to
+  know the data of abandoned challenges. cl-pathact's fix of small path datagrams (2026-12-28-late-path-response) is another matter.
 - M3 (suspected): quic notes a path as last validated on every accepted response (`path.rs`, `fallback_target`);
   `master::last_valid` takes newly validated addresses only.
