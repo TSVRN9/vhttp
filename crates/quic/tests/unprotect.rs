@@ -216,3 +216,10 @@ fn tiny_datagrams() {
     assert_eq!(unprotect(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()).0, Ok((None, 1)));
     assert_eq!(open_datagram(&[0xc0], &lend_keys(&KR), &NL, Tracked::assume_new()), none);
 }
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
+}

@@ -8,11 +8,6 @@ fn hex(s: &str) -> Vec<u8> {
 #[test]
 fn a2_client_initial_header() {
     let dcid = hex("8394c8f03e515708");
-    let mut out = Vec::new();
-    let off = serialize_long_header(LongType::Initial, &dcid, &[], 2, 4, 1178, &mut out);
-    assert_eq!(out, hex("c300000001088394c8f03e5157080000449e00000002"));
-    assert_eq!(off, 18);
-
     let mut pkt = hex("c000000001088394c8f03e5157080000449e");
     pkt.resize(1200, 0);
     assert_eq!(
@@ -31,11 +26,6 @@ fn a2_client_initial_header() {
 #[test]
 fn a3_server_initial_header() {
     let scid = hex("f067a5502a4262b5");
-    let mut out = Vec::new();
-    let off = serialize_long_header(LongType::Initial, &[], &scid, 1, 2, 115, &mut out);
-    assert_eq!(out, hex("c1000000010008f067a5502a4262b50040750001"));
-    assert_eq!(off, 18);
-
     // The real protected header: reserved and pn-length bits are not interpreted.
     let mut pkt = hex("cf000000010008f067a5502a4262b5004075");
     pkt.resize(135, 0);
@@ -125,11 +115,14 @@ fn reserved_bits() {
 fn header_roundtrip() {
     let dcid: Vec<u8> = (0..20).collect();
     let scid: Vec<u8> = (100..120).collect();
-    let mut b = Vec::new();
-    let off = serialize_long_header(LongType::Handshake, &dcid, &scid, 7, 1, 30, &mut b);
+    // first byte (Handshake, 1-byte pn), version 1, both CIDs, Length 31, pn 7
+    let mut b = vec![0xe0, 0, 0, 0, 1, 20];
+    b.extend_from_slice(&dcid);
+    b.push(20);
+    b.extend_from_slice(&scid);
+    b.extend([31, 7]);
     b.extend([0xee; 30]);
     assert_eq!(first_byte_pn_len(b[0]), 1);
-    assert_eq!(off, 48);
     assert_eq!(
         parse_header(&b, 8).0,
         Some(Header::Long {

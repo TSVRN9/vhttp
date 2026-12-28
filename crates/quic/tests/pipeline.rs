@@ -500,3 +500,17 @@ fn refeed_in_closing_sends_nothing() {
     }
     assert_eq!(n1, 0, "refeed in Closing sent another CONNECTION_CLOSE");
 }
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
+}
+
+/// `protect_datagram_b`'s bytes, appended to a `Vec`.
+fn protect_datagram(d: &quic::datagram::OutDatagram, keys: &[Option<quic::aead::KeyPair>; 3], out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_datagram_b(d, keys, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
+}

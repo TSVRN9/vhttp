@@ -12,7 +12,6 @@ use quic::header::{parse_header, Header, LongType};
 use quic::hp::{apply_hp, remove_hp};
 use quic::payload::PacketKind;
 use quic::pn::decode_pn;
-use quic::protect::protect;
 use quictls::keys::{initial_keys, packet_keys};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::{default_provider, kx_group};
@@ -1187,7 +1186,7 @@ fn initial_1199() -> Vec<u8> {
         spin: false,
     };
     let mut d = Vec::new();
-    quic::protect::protect(&p, &qc::CLIENT, &mut d);
+    protect(&p, &qc::CLIENT, &mut d);
     assert_eq!(d.len(), 1199);
     d
 }
@@ -1690,4 +1689,11 @@ fn clients_that_are_gone_free_their_slots() {
 #[test]
 fn clients_that_vanish_free_the_table() {
     assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (0, true));
+}
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
 }

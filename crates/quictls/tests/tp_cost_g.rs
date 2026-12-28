@@ -14,7 +14,6 @@ use quic::datagram::OutPacket;
 use quic::frame::Frame;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::protect;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
 use quictls::qsg::QuicServerG;
@@ -254,4 +253,11 @@ fn tp_bytewise() {
     }
     eprintln!("completing call: {} bytes at the larger TP, {} at the smaller (not asserted)", last[1], last[0]);
     assert!(fails.is_empty(), "{fails:#?}");
+}
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
 }

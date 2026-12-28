@@ -14,9 +14,6 @@ h3::lemma_view_body_err
 h3::lemma_view_send_body
 h3::lemma_wlen_send_body
 quic::lemma_ans_body
-quic::lemma_cat4
-quic::lemma_long_header_out
-quic::lemma_long_header_parses
 quictls::lemma_body_kept
 quictls::lemma_send_body_composes
 tls::ext::lemma_bit_zero

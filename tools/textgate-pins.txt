@@ -868,13 +868,6 @@ debug crates/quic/src/header.rs enum Header
 ask crates/quic/src/header.rs slice_to_vec
 ask crates/quic/src/header.rs extend_from_slice
 ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
-ask crates/quic/src/header.rs push
 ask crates/quic/src/hp.rs slice_to_vec
 ask crates/quic/src/hp.rs slice_to_vec
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
@@ -1011,7 +1004,6 @@ ask crates/quic/src/pkt_ct.rs push
 ask crates/quic/src/pkt_ct.rs push
 ask crates/quic/src/pkt_ct.rs push
 ask crates/quic/src/pn.rs extend_from_slice
-ask crates/quic/src/protect.rs extend_from_slice
 attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 ask crates/quic/src/protect.rs CapVec
 attr crates/quic/src/protect.rs # [ cfg ( feature = "test-support" ) ]

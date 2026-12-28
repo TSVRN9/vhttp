@@ -7,7 +7,6 @@ use quic::aead::KeyPair;
 use quic::frame::Frame;
 use quic::payload::PacketKind;
 use quic::datagram::OutPacket;
-use quic::protect::protect;
 use tls::codes::*;
 use tls::hkdf_label::*;
 use quictls::keys::*;
@@ -113,4 +112,11 @@ fn a5_next_secret() {
     let s: [u8; 32] = s.try_into().unwrap();
     let ku = hkdf_expand_label_32(&s, &LABEL_QUIC_KU, &[]);
     assert_eq!(ku.to_vec(), hex("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9"));
+}
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
 }

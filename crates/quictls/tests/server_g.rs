@@ -13,7 +13,7 @@ use quic::frame::Frame;
 use quic::header::{parse_long_header, Header, LongType};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::protect::{lend_keys, open_datagram, protect};
+use quic::protect::{lend_keys, open_datagram};
 use quic::tp::parse_transport_params;
 use quictls::keys::initial_keys;
 use quictls::glue::Rand;
@@ -441,4 +441,11 @@ fn peer_tp_mismatch_no_keys() {
     let mut s = accept(&pkt(&qc::S1, &[0xc2; 8], 0, || vec![cr(0, &ch)], 1200));
     assert_eq!(close_code(&mut s), 0x08);
     assert_eq!(key_slots(&s), [true, false, false]);
+}
+
+/// `protect_c`'s bytes, appended to a `Vec` (the server protects into a `CapVec`).
+fn protect(p: &quic::datagram::OutPacket, k: &quic::aead::PacketKeys, out: &mut Vec<u8>) {
+    let mut c = byteq::capvec::CapVec::<u8>::new(0x10000);
+    quic::protect_b::protect_c(p, k, &mut c, vstd::prelude::Tracked::assume_new());
+    out.extend_from_slice(c.as_slice());
 }
