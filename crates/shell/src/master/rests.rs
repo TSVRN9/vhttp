@@ -142,6 +142,8 @@ pub open spec fn timer_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: 
         }
         ||| hs_pto_at(h, cfg, l, a, t)
         ||| hs_ack_by(h, cfg, l, a, t)
+        ||| first_pto_at(h, cfg, l, a, t)
+        ||| first_ack_by(h, cfg, l, a, t)
         ||| idle_at(h, cfg, l, a, true) == Some(t)
     }
 }
@@ -158,6 +160,20 @@ pub open spec fn hs_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t:
 pub open spec fn hs_ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     under_way(h, cfg, l, a, Duty::Probe(PacketKind::Handshake, 0)) && exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
         && a[i]->Opened_p.kind is Handshake && t == time_of(h, a.take(i))
+}
+
+/// So of the Initial and Handshake spaces before the client's first Handshake packet, while their probes are of `early`; one loss timer of the Initial
+/// space, had an ACK set it, would hold both.
+pub open spec fn first_pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    let i = PacketKind::Initial;
+    &&& exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && early(h, cfg, l, a, Duty::Probe(k, 0))
+    &&& top_named(frames_in(h, a), i) is None || aged_by(h, cfg, l, a, i, t)
+}
+
+/// And of an Initial packet, not the first act of all (`time_of` has no time before that), as of `hs_ack_by`.
+pub open spec fn first_ack_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    early(h, cfg, l, a, Duty::Probe(PacketKind::Initial, 0)) && exists|i: int| 0 < i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
+        && a[i]->Opened_p.kind is Initial && t == time_of(h, a.take(i))
 }
 
 /// `t` is our max_ack_delay after a 1-RTT packet came that elicits an ACK and that none sent has acknowledged.
