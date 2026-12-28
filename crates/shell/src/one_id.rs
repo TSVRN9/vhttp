@@ -100,6 +100,7 @@ proof fn lemma_given_more(a: Seq<Act>, g: Seq<Seq<u8>>, g2: Seq<Seq<u8>>)
 #[verifier::spinoff_prover]
 proof fn lemma_draws_stay(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), c: ConnId)
     requires
+        unit_turn(old, u),
         unit_ok(old, u, new),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -118,6 +119,7 @@ proof fn lemma_draws_stay(old: SpecServer, u: Unit, new: SpecServer, at: (int, i
 #[verifier::spinoff_prover]
 proof fn lemma_sent_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int, n: int) -> (c: ConnId)
     requires
+        unit_turn(old, u),
         step_known(old, u, new, w, g),
         slots_drawn(old),
         old.hist.is_prefix_of(new.hist),
@@ -142,6 +144,7 @@ proof fn lemma_sent_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g
 #[verifier::spinoff_prover]
 proof fn lemma_life_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int), c: ConnId)
     requires
+        unit_turn(old, u),
         unit_ok(old, u, new),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -202,6 +205,7 @@ proof fn lemma_life_given(old: SpecServer, u: Unit, new: SpecServer, w: World, g
 #[verifier::spinoff_prover]
 proof fn lemma_left_list(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, j: int)
     requires
+        unit_turn(old, u),
         step_known(old, u, new, w, g),
         grows(w.ls, g.ls),
         ids_listed(old, w),
@@ -243,6 +247,7 @@ proof fn lemma_left_list(old: SpecServer, u: Unit, new: SpecServer, w: World, g:
 #[verifier::spinoff_prover]
 proof fn lemma_step_listed(old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, at: (int, int))
     requires
+        unit_turn(old, u),
         unit_ok(old, u, new),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.len() > 0 && old.hist[0] is Start,
@@ -298,6 +303,9 @@ proof fn lemma_unit_listed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     lemma_sourced_upto(h, cfg, run, units, i);
     lemma_sourced_upto(h, cfg, run, units, i + 1);
     lemma_differ_at(h, cfg, run, units, i + 1);
+    assert(unit_turn(run[i], units[i])) by {
+        reveal(server_ok_run);
+    }
     lemma_step_listed(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, place_of(run, units, i));
 }
 

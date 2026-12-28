@@ -267,22 +267,21 @@ proof fn lemma_after_pass_grew(old: SpecQuicServer, d: Seq<u8>, path: PathId, no
     ensures
         recv_sum(tr(s1.h3s.conn.paths.paths, path)) <= recv_sum(tr(new.h3s.conn.paths.paths, path)),
 {
+    // step by step: what a path counts never shrinks
     let (c1, c2) = (s1.h3s.conn, s2.h3s.conn);
     let p = Some(path);
-    lemma_fed_kept(c1, c1, p, 0);
-    lemma_feds_then(c1, c1, c2, p, 0);
+    lemma_fed_counts(c1, c2, None, 0, path);
     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
-        lemma_fed_some(c1, c2, p, 0);
+        lemma_fed_some(c1, c2, None, 0);
         lemma_feds_refeed(s2, d, path, now, r.refeed, s2b);
+        lemma_fed_counts(c2, s2b.h3s.conn, p, again_len(c2, path, d) as nat, path);
         lemma_feds_feed(s2b, s3, Level::OneRtt, true, now, r, feed_max(d));
-        lemma_feds_then(c1, c2, s2b.h3s.conn, p, 0);
-        lemma_feds_then(c1, s2b.h3s.conn, s3.h3s.conn, p, 0);
+        lemma_fed_counts(s2b.h3s.conn, s3.h3s.conn, None, 0, path);
     }
     lemma_feds_aead(s3, s3c, now);
     lemma_feds_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
-    lemma_feds_then(c1, s3.h3s.conn, s3c.h3s.conn, p, 0);
-    lemma_feds_then(c1, s3c.h3s.conn, new.h3s.conn, p, 0);
-    lemma_fed_counts(c1, new.h3s.conn, p, 0, path);
+    lemma_fed_counts(s3.h3s.conn, s3c.h3s.conn, None, 0, path);
+    lemma_fed_counts(s3c.h3s.conn, new.h3s.conn, None, 0, path);
 }
 
 /// RFC 9000 §8.1: `receive` counts the whole datagram on its path, if the connection has the path and is neither draining nor closed, even

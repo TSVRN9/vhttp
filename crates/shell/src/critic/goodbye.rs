@@ -792,8 +792,9 @@ proof fn lemma_parted_over(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     }
 }
 
+/// What the history gives of the clauses of `accounts` (split from `lemma_parted_run` for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,
+proof fn lemma_parted_facts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,
     from: Addr, d: Seq<u8>, w: Seq<u8>, n: nat)
     requires
         parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
@@ -802,7 +803,25 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         opens_to(d, p.dcid, p, n),
         ls.len() == 1 && ls[0] == l,
     ensures
-        accounts(h, cfg, ls),
+        life_fine(h, cfg, l),
+        l.acts.len() == 5 && takes(l.acts[2], 4),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
+        close_last(l),
+        closes_first(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
+        one_clock(h),
+        clocks(h).len() == 2,
+        heard(h, cfg, ls),
+        h.len() == 6 && h[0] == (Ev::Start { cfg }),
+        h[1] is Clock && h[2] is Rand && h[3] is Recv && h[4] is Sent && h[5] is Clock,
+        woken_by(h, cfg, l),
+        born(l) == 3,
+        dgrams_spun(l),
+        resets_unreplied(l),
 {
     lemma_parted_acts(h, cfg, l, p, ch, read, later, pool, from, d, w, n);
     lemma_parted_tokens(h, cfg, l, p, ch, read, later, pool, from, d, w);
@@ -818,6 +837,21 @@ proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
     lemma_parted_over(h, cfg, l);
     crate::critic::asked::lemma_flat_spun(l);
     crate::critic::asked::lemma_never_reset(l);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_parted_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>,
+    from: Addr, d: Seq<u8>, w: Seq<u8>, n: nat)
+    requires
+        parted(h, cfg, l, p, ch, read, later, pool, from, d, w),
+        plain_header(d, p),
+        sealed_as(w, pool, p),
+        opens_to(d, p.dcid, p, n),
+        ls.len() == 1 && ls[0] == l,
+    ensures
+        accounts(h, cfg, ls),
+{
+    lemma_parted_facts(h, cfg, l, ls, p, ch, read, later, pool, from, d, w, n);
     lemma_parted_accounts(h, cfg, l, ls);
 }
 

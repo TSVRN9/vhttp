@@ -54,7 +54,8 @@ pub open spec fn cancel_why(v: SpecH3Server, x: u64, c: u64) -> bool {
 pub open spec fn heard_reason(v: SpecH3Server, fs: Seq<SpecFrame>, f: SpecFrame) -> bool {
     match f {
         SpecFrame::ResetStream { stream_id: x, error_code: c, .. } => {
-            ||| frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: c })
+            // RFC 9000 §3.5: the client's code, but for H3_REQUEST_REJECTED (`send_stream::echo_code`)
+            ||| crate::streams::stop_echoed(frame_set(fs), x, c)
             ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
             ||| read_why(v, fs, x, c) && cancel_why(v, x, c)
         },
@@ -119,7 +120,26 @@ pub proof fn lemma_none_heard(v: SpecH3Server, fs: Seq<SpecFrame>)
     }
 }
 
+/// With no event left to be fed, what h3 read of a stream is what its events give (split from `lemma_one_heard` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_fed_all(v: SpecH3Server, x: u64)
+    requires
+        v.conn.v_events_spec().len() == 0,
+        v.conn.streams.streams is Some,
+    ensures
+        h3s_read(v, x) == (data_of(v.conn.streams.streams->0.rx_spec(x).events).len(), crate::h3s_rxall::rx_fin(v.conn.streams.streams->0.rx_spec(x).events)),
+{
+    let s = v.conn.streams.streams->0;
+    let e = s.rx_spec(x).events;
+    lemma_unfold_v_events_spec(v.conn);
+    let z = Seq::<SpecStreamEvent>::empty();
+    assert(rx_of(z, x) =~= z);
+    assert(event_views(v.conn.streams.events) =~= z);
+    assert(rx_fed(v.conn, s, z, x) =~= e);
+}
+
 /// `lemma_run_heard` of stream `x`: the reset and the stop on record.
+#[verifier::spinoff_prover]
 proof fn lemma_one_heard(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64)
     requires
         c0.streams.streams is None,
@@ -168,12 +188,7 @@ proof fn lemma_one_heard(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u
                 assert(fin_in(fs, x, 0));
                 assert(false);
             }
-            lemma_unfold_v_events_spec(v.conn);
-            let z = Seq::<SpecStreamEvent>::empty();
-            assert(rx_of(z, x) =~= z);
-            assert(event_views(v.conn.streams.events) =~= z);
-            assert(rx_fed(v.conn, s, z, x) =~= e);
-            assert(h3s_read(v, x) == (n, fin));
+            lemma_fed_all(v, x);
         }
     }
 }
