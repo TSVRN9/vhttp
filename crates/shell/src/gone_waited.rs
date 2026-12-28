@@ -92,7 +92,7 @@ pub open spec fn slot_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
 }
 
 /// Three times the probe timeout `p` waited, or the idle timeout `t` advertised: `idle_end`.
-proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, p: u64, t: u64, now: u64)
+pub(crate) proof fn lemma_idle_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, p: u64, t: u64, now: u64)
     requires
         current_path(h, cfg, l, a) == x,
         p >= rtt_base(rtt(h, cfg, l, a, x), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt),
@@ -118,7 +118,7 @@ pub proof fn lemma_three(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: A
 }
 
 /// What the connection's two deadlines are, in numbers.
-proof fn lemma_deadline_open(k: SpecConn, now: u64)
+pub(crate) proof fn lemma_deadline_open(k: SpecConn, now: u64)
     requires
         k.v_phase_spec() is Open,
         k.v_deadline_passed(now),
@@ -138,7 +138,7 @@ proof fn lemma_deadline_open(k: SpecConn, now: u64)
     lemma_unfold_v_hs_dl_spec(k);
 }
 
-proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
+pub(crate) proof fn lemma_waited_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64)
     requires
         time_of(h, a) == now,
         (idle_end(h, cfg, l, a) matches Some(d) && d <= now) || !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= now,

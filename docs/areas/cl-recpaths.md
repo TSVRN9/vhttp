@@ -126,3 +126,11 @@ left after the address was last confirmed. `ld_persist::theorem_persistent` now 
 `paths_lasting::lemma_tab_step_lasting`: a pump step keeps `all_lasting` of the acts, one `Persist` per declared path, so an induction over
 the steps can call it (`ripe`: `level`, `fresh` and the paths' estimators per declared path; `counted_anew` as `home_lasting` has it).
 
+## `gone_ok` of a client that moved (`gone_moved`, on phase-cl-goneshut 0aa4e402a, merged here)
+
+`gone_ok` reads a path only through `three_ptos` of the current one. The timer's arm, with the premises `paths_told` and `on_the_road` at
+the view: `lemma_moved_pto_low` (the connection's PTO is at least the acts' for that path), `lemma_moved_waited` (a timer that fired had
+waited in full) and `lemma_moved_late` (the acts after it keep `gone_ok`, while they forget no current path and move it nowhere).
+Not done: the run-level lift of the arm to `Act::Gone`, the other arms (packet, our close, stop, TLS, held, birth), and `gone_excused`'s
+`!one_address`, which stays until the views' premises are proved.
+
