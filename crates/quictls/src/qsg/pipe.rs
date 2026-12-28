@@ -289,6 +289,16 @@ proof fn lemma_grown_step(c0: SpecConn, a: SpecConn, b: SpecConn, g: nat, c: nat
 {
     crate::qsg::accept::lemma_kept_g_add(b, a, c0, g, c);
     lemma_kept_g_mono(b, c0, g + c, g + n);
+    // the quiet facts compose only as `b` did not reopen the connection or a space
+    lemma_unfold_v_crypto_kept_g(b, a, c);
+    lemma_unfold_v_crypto_kept_bg(b, a, None, c);
+    lemma_unfold_v_crypto_recv_kept(b, a, None, c);
+    lemma_unfold_v_phase_spec(a);
+    lemma_unfold_v_phase_spec(b);
+    lemma_unfold_v_live(a, PacketKind::Initial);
+    lemma_unfold_v_live(b, PacketKind::Initial);
+    lemma_unfold_v_live(a, PacketKind::Handshake);
+    lemma_unfold_v_live(b, PacketKind::Handshake);
 }
 
 /// The first pass and those behind it: the positions grow by at most `dgram_g(d)`, the events' load by at most `d`'s bytes.
@@ -320,15 +330,22 @@ pub proof fn lemma_pipe_grown(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<Sp
         reveal(conn_step_pass);
     }
     lemma_pass_grown(c0, m, w.path, len, rx.packets, rx.error, w.now, w.rand, true, ks);
-    let g = if rx.end < d.len() { rx.end } else { dgram_g(d) };
-    lemma_kept_g_mono(m, c0, p, g);
-    assert(grown_from(m, c0, g, ks));
-    lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, g);
     let none = rx.packets.len() == 0 && all_bad(all_from(w, rx.end, kp, f));
     if none {
         assert(rx.packets =~= Seq::<SpecPlain>::empty());
         assert(p == 0 && plains_load(rx.packets) == 0);
-        lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, 0);
+    }
+    if d.len() <= MAX_UDP_PAYLOAD {
+        lemma_kept_g_mono(m, c0, p, rx.end);
+        assert(grown_from(m, c0, rx.end, ks));
+        lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, rx.end);
+        if none {
+            lemma_passes_grown(c0, w, m, rx.end, kp, f, c1, kp1, f1, 0);
+        }
+    } else {
+        // no packet begins past the first walk, so there is no further pass
+        assert(rx.end == d.len() && p == 0);
+        assert(c1 == m);
     }
     if rx.reset_tail is Some {
         lemma_tp_kept_of(c2, c1);

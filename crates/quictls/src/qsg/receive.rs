@@ -244,6 +244,7 @@ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuic
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
     requires
         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+        v0.keys.len() == 3,
         v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
         quic::api::conn::conn_inv(v0.h3s.conn),
         quic::api::conn::conn_inv(v3c.h3s.conn),
@@ -360,7 +361,26 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
     lemma_g_phase(c1, c0, quic::crypto_count::plains_crypto(ps));
 }
 
+/// Nor do the pipeline's passes over an opened datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_pipe_rx_phase(w: quic::api_spec::passes::PassCx, c0: SpecConn, c1: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat)
+    requires
+        quic::api_spec::p4d_pipe::pipe_receive_rx(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1),
+        w.keys.len() == 3,
+        w.largest.len() == 3,
+    ensures
+        !(c0.v_phase_spec() is Open) ==> !(c1.v_phase_spec() is Open),
+        c1.v_client_scid_spec() == c0.v_client_scid_spec(),
+{
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    quic::api_spec::passes::lemma_first_none(w.d, w.keys, w.largest);
+    quic::api_spec::open_kinds::lemma_open_datagram_kinds(w.d, w.keys, w.largest);
+    crate::qsg::pipe::lemma_pipe_grown(w, c0, quic::protect::rfc_open_datagram(w.d, w.keys, w.largest), None, 0, c1, kp1, f1);
+}
+
 /// Nor does the pipeline's step.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
     requires
         quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
@@ -370,14 +390,12 @@ pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: S
         c1.v_client_scid_spec() == c0.v_client_scid_spec(),
 {
     hide(quic::protect::rfc_open_datagram);
-    hide(rfc_open_datagram_kp);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
     reveal(quic::api_spec::pipe_step::pipe_receive_step);
     let (nn, kp1, f1) = choose|nn: SpecKeyPair, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat| #[trigger] quic::api_spec::p4d_pipe::pipe_receive_rx(
         quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand), c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
     let w = quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand);
-    quic::api_spec::passes::lemma_first_none(d, w.keys, w.largest);
-    quic::api_spec::open_kinds::lemma_open_datagram_kinds(d, w.keys, w.largest);
-    crate::qsg::pipe::lemma_pipe_grown(w, c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
+    lemma_pipe_rx_phase(w, c0, c1, kp1, f1);
 }
 
 /// The pipeline's step keeps the glue's parts and bounds TLS's input (D6): every level within `max` more than it may
