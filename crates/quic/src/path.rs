@@ -433,6 +433,11 @@ pub open spec fn usable(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_failed
 }
 
+/// A path that has proved all a validation asks (RFC 9000 §8.2, §8.2.1): its address, and that it carries 1200 bytes. It stays so.
+pub open spec fn proven(p: SpecPath) -> bool {
+    p.state is Validated && p.mtu_ok
+}
+
 /// An expiring challenge on this path was an MTU probe.
 pub open spec fn mtu_fail(p: SpecPath) -> bool {
     p.state is Validated && !p.mtu_ok
@@ -466,10 +471,10 @@ pub open spec fn answered_path(p: SpecPath, data: [u8; 8]) -> SpecPath {
     }
 }
 
-/// The history once `id`, `valid` before or not and failed after or not, had an answer: only a path newly usable is noted as the
-/// last validated (§9.3.2: a second validation of one already validated does not make it the address to go back to).
+/// The history once `id`, failed after or not, had an answer: each validation makes it the last validated, a first one or
+/// once more (§8.2.3; `master::last_valid`, docs/rca/2026-12-28-reverts-to-the-path-left.md). A failed one stays out.
 pub open spec fn hist_after(h: Seq<PathId>, id: PathId, failed: bool) -> Seq<PathId> {
-    if h.contains(id) || failed {
+    if failed {
         h
     } else {
         hist_note(h, id)
@@ -810,7 +815,7 @@ impl Paths {
         self.active
     }
 
-    /// The validation history: every validated usable path, the most recently validated last (RFC 9000 §9.3.2).
+    /// The validation history: every validated usable path, last the one validated, or that the peer was heard on (`follow`), most recently (RFC 9000 §9.3.2).
     pub closed spec fn hist_spec(&self) -> Seq<PathId> {
         if self.nh <= MAX_PATHS {
             self.hist@.take(self.nh as int)
@@ -946,6 +951,74 @@ impl Paths {
         assert forall|q: PathId| self.last_validated_spec() is None && #[trigger] self.has(q) implies !usable(self.path(q)) by {
             assert(!self.hist_spec().contains(q));
         }
+    }
+
+    /// `last_homed`'s loop: the entries from `n` on have no connection ID.
+    proof fn lemma_homed(&self, n: int)
+        requires
+            self.wf(),
+            0 <= n <= self.hist_spec().len(),
+            forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
+        ensures
+            crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self) == crate::api_spec::p10a::homed_target(self.hist_spec().take(n), *self, *self),
+        decreases self.hist_spec().len() - n,
+    {
+        let h = self.hist_spec();
+        if n < h.len() {
+            self.lemma_homed(n + 1);
+            let t = h.take(n + 1);
+            assert(t.drop_last() =~= h.take(n));
+            assert(t.last() == h[n]);
+            assert(self.path(h[n]).dcid is None);
+        } else {
+            assert(h.take(n) =~= h);
+        }
+    }
+
+    /// The most recent usable path that has a connection ID to send under.
+    pub fn last_homed(&self) -> (r: Option<PathId>)
+        requires
+            self.wf(),
+        ensures
+            r == crate::api_spec::p10a::homed_target(self.hist_spec(), *self, *self),
+            r matches Some(q) ==> self.has(q) && usable(self.path(q)) && self.path(q).dcid is Some,
+            r is None ==> forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) ==> self.path(q).dcid is None,
+    {
+        proof { self.lemma_wf(); }
+        let mut n = self.nh;
+        while n > 0
+            invariant
+                self.wf(),
+                n <= self.nh,
+                self.nh <= MAX_PATHS,
+                forall|k: int| n <= k < self.hist_spec().len() ==> (#[trigger] self.path(self.hist_spec()[k]).dcid) is None,
+            decreases n,
+        {
+            let q = self.hist[n - 1];
+            proof {
+                self.lemma_wf();
+                assert(self.hist_spec()[n - 1] == q);
+                assert(self.hist_spec().contains(q));
+            }
+            if self.dcid(q).is_some() {
+                proof {
+                    self.lemma_homed(n as int);
+                    let t = self.hist_spec().take(n as int);
+                    assert(t.last() == q);
+                }
+                return Some(q);
+            }
+            n -= 1;
+        }
+        proof {
+            self.lemma_homed(0);
+            assert forall|q: PathId| #[trigger] self.has(q) && usable(self.path(q)) implies self.path(q).dcid is None by {
+                assert(self.hist_spec().contains(q));
+                let k = choose|k: int| 0 <= k < self.hist_spec().len() && self.hist_spec()[k] == q;
+                assert(self.path(self.hist_spec()[k]).dcid is None);
+            }
+        }
+        None
     }
 
     /// The invariant, as the rest of the crate sees it.
@@ -1801,6 +1874,21 @@ impl Paths {
         }
     }
 
+    /// Nothing was sent on path `id` yet; asked while §8.1 limits what may.
+    pub fn unsent(&self, id: PathId) -> (b: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            self.budget_spec(id) < u64::MAX ==> b == (sent_sum(self.amp_trace(id)) == 0),
+    {
+        let i = self.find(id);
+        proof {
+            assert(path_wf(self.paths@[i as int]));
+        }
+        self.paths.index(i).amp.unsent()
+    }
+
     /// How many bytes may be sent on path `id` now.
     pub fn budget(&self, id: PathId) -> (b: u64)
         requires
@@ -2256,9 +2344,8 @@ impl Paths {
             wide
         };
         let failed = !cur && self.paths.index(i).mtu_failed && !wide;
-        // In the history already: it is where it was. A failed one is not in it.
-        let was = matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed;
-        if !was && !failed {
+        // A failed one is not in the history.
+        if !failed {
             self.note_validated(id);
         }
         if cur {
@@ -2664,6 +2751,42 @@ impl Paths {
         proof {
             Paths::lemma_retired_same(*old(self), *self);
         }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+    //# To protect the connection from failing due to such a spurious
+    //# migration, an endpoint MUST revert to using the last validated peer
+    //# address when validation of a new peer address fails.
+    /// The peer's newest packet came from path `id`: send there from now on, and, if it is usable, revert to it, not to one that was validated
+    /// since and that the peer has left.
+    pub fn follow(&mut self, id: PathId)
+        requires
+            old(self).wf(),
+            old(self).has(id),
+        ensures
+            final(self).wf(),
+            final(self).active_spec() == id,
+            final(self).ids() == old(self).ids(),
+            final(self).timed_count() == old(self).timed_count(),
+            final(self).retired_spec() == old(self).retired_spec(),
+            final(self).hist_spec() == if usable(old(self).path(id)) {
+                hist_note(old(self).hist_spec(), id)
+            } else {
+                old(self).hist_spec()
+            },
+            usable(old(self).path(id)) ==> final(self).last_validated_spec() == Some(id),
+            forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
+    {
+        let i = self.find(id);
+        let ghost a = *self;
+        if matches!(self.paths.index(i).state, PathState::Validated) && !self.paths.index(i).mtu_failed {
+            self.note_validated(id);
+            proof {
+                assert(path_wf(a.paths@[i as int]));
+                Paths::lemma_set(a, *self, i as int);
+            }
+        }
+        self.set_active(id);
     }
 
     pub fn last_validated(&self) -> (r: Option<PathId>)

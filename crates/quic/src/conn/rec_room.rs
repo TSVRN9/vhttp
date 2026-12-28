@@ -753,7 +753,7 @@ impl Connection {
             assert(o.challenges_recorded(d@));
             assert(o.phase_spec() is Closing ==> only_close(d@) && n.close_sent(o, out_datagram_len(d@)));
             assert(o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@));
-            assert(path_expanded(d@, o.budget_at(d@.path)));
+            assert(path_expanded(d@, o.budget_at(d@.path), o.sent_at(d@.path)));
         }
         assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
         if o.phase_spec() is Open {

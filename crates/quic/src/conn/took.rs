@@ -16,6 +16,8 @@ use super::rfcq::packet_refused;
 
 verus! {
 
+broadcast use crate::api_spec::conn_paths::lemma_homes_refl;
+
 /// The CRYPTO frames among `fs`: offset and data.
 pub open spec fn crypto_chunks(fs: Seq<SpecFrame>) -> Seq<(nat, Seq<u8>)>
     decreases fs.len(),
@@ -537,6 +539,7 @@ impl Connection {
             c.rxq() == b.rxq(),
             gate_kept(b.view_spec(), c.view_spec(), path, len),
             crate::api_spec::conn_paths::paths_stand(c.paths, b.paths),
+            c.peer_cids == b.peer_cids && c.hs_path == b.hs_path,
         ensures
             c.took_all(o, path, len, ps, e),
     {

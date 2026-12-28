@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_n_path_frames, v_rx_moved_ok, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -1598,6 +1598,16 @@ pub(super) proof fn lemma_bridge_responses_echoed()
     }
 }
 
+/// `v_rx_moved_ok` is `rx_moved_ok` on the view.
+pub(super) proof fn lemma_bridge_rx_moved_ok()
+    ensures
+        forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets),
+{
+    assert forall|o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>| #![trigger v_rx_moved_ok(o, n, i, j, path, packets)] #![trigger super::rx_rec::rx_moved_ok(o, n, i, j, path, packets)] v_rx_moved_ok(o, n, i, j, path, packets) == super::rx_rec::rx_moved_ok(o, n, i, j, path, packets) by {
+        lemma_unfold_v_rx_moved_ok(o, n, i, j, path, packets);
+    }
+}
+
 /// `v_rx_paths` is `rx_paths` on the view.
 pub(super) proof fn lemma_bridge_rx_paths()
     ensures
@@ -1665,6 +1675,16 @@ pub(super) proof fn lemma_bridge_send_room_spec()
 {
     assert forall|cn: Connection, id: u64| #![trigger cn.view_spec().v_send_room_spec(id)] #![trigger cn.send_room_spec(id)] cn.view_spec().v_send_room_spec(id) == cn.send_room_spec(id) by {
         lemma_unfold_v_send_room_spec(cn.view_spec(), id);
+    }
+}
+
+/// `v_sent_at` is `sent_at` on the view.
+pub(super) proof fn lemma_bridge_sent_at()
+    ensures
+        forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q),
+{
+    assert forall|cn: Connection, q: PathId| #![trigger cn.view_spec().v_sent_at(q)] #![trigger cn.sent_at(q)] cn.view_spec().v_sent_at(q) == cn.sent_at(q) by {
+        lemma_unfold_v_sent_at(cn.view_spec(), q);
     }
 }
 
@@ -2322,6 +2342,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_responses_echoed();
     lemma_bridge_challenges_recorded();
     lemma_bridge_budget_at();
+    lemma_bridge_sent_at();
     lemma_bridge_dcid_unshared();
     lemma_bridge_send_ends();
     lemma_bridge_tx_pns_same();

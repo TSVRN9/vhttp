@@ -2436,7 +2436,7 @@ impl Connection {
         // §8.2.1: challenge data is what was drawn for the path.
         &&& r matches Some(d) ==> old.challenges_recorded(d@)
         // P13.
-        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
+        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path), old.sent_at(d@.path))
         // P14.
         &&& r matches Some(d) ==> new.dcid_unshared(d@)
         // MC-18: a connection with nothing to send stays open, but for want of a packet number.
@@ -2580,7 +2580,8 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
-        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
+        // The client's IDs are the same (`rx_followed`).
+        &&& crate::api_spec::conn_paths::ids_stand(new.peer_ids(), old.peer_ids())
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

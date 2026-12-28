@@ -29,7 +29,7 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|
-| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-room, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
+| `acts_left` | `life_ok`: `act_ok` of every act, but for what is proved of it (`act_ok::lemma_lives_ok`): of each act, `act_ok` or what its arm names as open (`act_ok::act_left`) | B, C, D, E5 | mm-rec-paths, mm-path-act, mm-path-window, mm-persist-all, mm-reset-through, mm-quits-settled, e5-deadlines |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, moves-lost-queue, cl-fed-duties, mm-loss-time-kept, echo-held-records |
 | `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: turned away out of its order | E4 | cl-recv, e4-gen-tried, gate-log-offsets |
 | `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |
@@ -48,7 +48,7 @@ connection that has lapsed, it accepts since cl-debt (`held_up`, `replied_first`
 
 Mended in the statement too: three lawful ends that the acts do not show (`shuts`, `stays_to_close`, `shut_unsaid`; docs/rca/2026-12-26-ends-the-acts-do-not-show.md).
 
-Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md).
+Mended in the statement: where the connection is once a challenge had no answer. `current_path` leaves an address, and `last_valid` passes over one, only if it is `path_failed` (docs/rca/2026-12-26-come-back-and-given-up.md). The last address validated is the one where the client was last heard, once validated, or last answered a challenge (docs/rca/2026-12-28-reverts-to-the-path-left.md).
 
 No longer among them: the idle timeout of a client that vanishes with a packet of ours unacknowledged, which never came. The server was at fault, and for a day the statement was too, when `idle_at` had the PTO's backoff. Now three PTOs are three of RFC 9002 §6.2.1's periods without the backoff of the probes, in the server and in both bounds of the statement (row mm-idle-endless, docs/rca/2026-12-26-idle-timeout-that-never-comes.md).
 

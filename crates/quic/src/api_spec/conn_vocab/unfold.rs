@@ -1072,6 +1072,7 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
                         room >= 1200
                     } else {
                         &&& !this.paths.paths.mtu_failed_spec(q)
+                        &&& crate::amp::sent_sum(this.paths.paths.amp_trace(q)) == 0
                         &&& this.v_path_packet_len(q, 4) <= this.paths.paths.budget_spec(q)
                         &&& this.v_path_packet_len(q, 4) <= room
                     }
@@ -1528,6 +1529,15 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_sent_at`'s body.
+pub proof fn lemma_unfold_v_sent_at(this: SpecConn, q: PathId)
+    ensures
+        this.v_sent_at(q) == ({
+            crate::amp::sent_sum(this.paths.paths.amp_trace(q))
+        }),
+{
+}
+
 /// `v_stream_backlog`'s body.
 pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
     ensures
@@ -1618,13 +1628,14 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
             &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
+                && crate::api_spec::p10a::fallback_home(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()) == Some(this.paths.paths.active_spec())
             &&& this.lc.lc.phase_spec() is Closing ==> o.lc.lc.phase_spec() is Closing && this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Draining ==> o.lc.lc.phase_spec() is Draining
             &&& this.lc.lc.phase_spec() is Open ==> this.v_closes() == o.v_closes()
             &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
                 expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
-                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
+                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids, this.hs.hs_path)
+                && crate::api_spec::p10a::none_before(this.paths.paths, o.paths.paths, o.cids.peer_cids.entries()))
         }),
 {
 }
@@ -1845,6 +1856,7 @@ pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held_ok`'s body.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
     ensures
         v_crypto_held_ok(c) == ({
@@ -1894,6 +1906,19 @@ pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
     ensures
         v_n_path_frames(a) == ({
             a.responses.len() + if a.owed { 1nat } else { 0 }
+        }),
+{
+}
+
+/// `v_rx_moved_ok`'s body.
+pub proof fn lemma_unfold_v_rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>)
+    ensures
+        v_rx_moved_ok(o, n, i, j, path, packets) == ({
+            &&& n.v == o.v
+            &&& n.ld == o.ld
+            &&& i < packets.len()
+            &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
+                || j == rx_frames_len(packets, i) + 2
         }),
 {
 }
