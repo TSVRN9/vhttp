@@ -667,6 +667,7 @@ mod crates/quic/src/api_spec/mod.rs pub ld_gone ;
 mod crates/quic/src/api_spec/mod.rs pub ld_from ;
 mod crates/quic/src/api_spec/mod.rs pub ld_named ;
 mod crates/quic/src/api_spec/mod.rs pub ld_path ;
+mod crates/quic/src/api_spec/mod.rs pub ld_begun ;
 mod crates/quic/src/api_spec/mod.rs pub ld_rtt ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fence ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fired ;

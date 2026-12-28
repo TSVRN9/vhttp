@@ -14,8 +14,25 @@ use crate::home_tally::lemma_home_tally;
 use crate::judged_run::{judged_at, lemma_judged_upto, lemma_told_last, lemma_unit_at, lemma_whole_flights, unit_at};
 use crate::lives::*;
 use crate::master::*;
-use crate::recs::{flights, recorded, recs_told, tied, Flown};
-use crate::slot_paths::{addrs_apart, lemma_slots_on_paths, slots_on_paths};
+use crate::recs::{conn_rec, flights, recorded, recs_told, tied, Flown};
+use crate::slot_paths::{addrs_apart, lemma_gained, lemma_slots_on_paths, slot_on_paths, slots_on_paths};
+#[cfg(verus_keep_ghost)]
+use crate::units_g::qsg_needs::lemma_qsg_paths;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_paths::{conn_paths, conn_paths_within, lemma_conn_paths};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_begun::{lemma_begun_grew, lemma_begun_keys, slot_begun};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_path::homed;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::*;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::paths::lemma_begun_receive;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::went::lemma_went_accept;
+use crate::judged_run::lemma_unit_before;
+use quic::h3s_event::AppEvent;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::strip::*;
 use crate::theorem::*;
 use crate::woven::*;
@@ -41,6 +58,107 @@ use quic::payload::PacketKind;
 use quic::route::ConnId;
 
 verus! {
+
+/// An open connection whose recovery the life tells has one.
+proof fn lemma_rec_some(h: Seq<Ev>, a: Seq<Act>, c: quic::api_spec::conn_view::SpecConn, addrs: Map<PathId, Addr>, t: u64)
+    requires
+        conn_rec(h, a, c, addrs, t),
+        c.v_phase_spec() is Open,
+    ensures
+        c.rs is Some,
+{
+    reveal(conn_rec);
+}
+
+/// Every path of `q`'s connection has had its recovery slot begun.
+spec fn slots_begun(q: SpecQuicServer) -> bool {
+    forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) ==> slot_begun(q.h3s.conn.ld, path_slot(p))
+}
+
+/// The connection that slot `c` got with its first datagram.
+proof fn lemma_begun_born(q: SpecQuicServer, d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, 0, now, r, tp, Some(q), ev),
+        q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        slots_begun(q),
+{
+    lemma_went_accept(d, 0, now, r, tp, q, ev);
+    lemma_qsg_paths(q, q, 0);
+    lemma_conn_paths(q.v_conn_spec());
+    assert forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) implies slot_begun(q.h3s.conn.ld, path_slot(p)) by {
+        assert(conn_paths(q.v_conn_spec()).contains(p));
+        assert(p == 0);
+        assert(path_slot(0) == 0);
+        assert(q.h3s.conn.ld.first == 0) by {
+            reveal(homed);
+        }
+    }
+}
+
+/// At view `k`, every path of the open slot `c`'s connection has had its recovery slot begun.
+#[verifier::spinoff_prover]
+proof fn lemma_begun_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        slots_begun(run[k].slots[c].q),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
+    } else {
+        let (w, w2) = (led_of(run, units, k - 1).0, led_of(run, units, k).0);
+        let (old, u, new) = (run[k - 1], units[k - 1], run[k]);
+        lemma_unit_at(h, cfg, run, units, k - 1);
+        assert(run_ok(h, cfg, run, units)) by {
+            reveal(server_ok_run);
+        }
+        assert(unit_ok(run[k - 1], u, run[k - 1 + 1]));
+        lemma_slots_on_paths(h, cfg, run, units, k - 1);
+        assert(new.slots.contains_key(c) && (w.who.contains_key(c) <==> old.slots.contains_key(c))) by {
+            reveal(unit_at);
+            assert(new.slots.dom().contains(c) <==> w2.who.dom().contains(c));
+            assert(old.slots.dom().contains(c) <==> w.who.dom().contains(c));
+        }
+        lemma_gained(old, u, new, c);
+        let q = new.slots[c].q;
+        if !old.slots.contains_key(c) {
+            let (d, now, r, tp, ev) = choose|d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                #[trigger] accepted_ok(d, 0, now, r, tp, Some(new.slots[c].q), ev);
+            lemma_begun_born(q, d, now, r, tp, ev);
+        } else {
+            lemma_unit_before(h, old, u, new, w, w2, c);
+            lemma_begun_upto(h, cfg, run, units, k - 1, c);
+            let p0 = old.slots[c].q;
+            assert(p0.h3s.conn.rs is Some) by {
+                reveal(unit_at);
+                assert(old.slots.dom().contains(c));
+                lemma_told_last(h, old, w, c);
+                lemma_rec_some(old.hist, w.ls[w.who[c]].acts, p0.h3s.conn, old.slots[c].addrs, old.last_now);
+            }
+            assert forall|p: PathId| #[trigger] q.h3s.conn.paths.paths.has(p) implies slot_begun(q.h3s.conn.ld, path_slot(p)) by {
+                lemma_conn_paths(q.v_conn_spec());
+                lemma_conn_paths(p0.v_conn_spec());
+                assert(conn_paths(q.v_conn_spec()).contains(p));
+                if p0.h3s.conn.paths.paths.has(p) {
+                    lemma_begun_grew(p0.h3s.conn.ld, q.h3s.conn.ld, path_slot(p));
+                } else {
+                    assert(!conn_paths(p0.v_conn_spec()).contains(p));
+                    let (d, path, now, r, ev) = choose|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>|
+                        conn_paths_within(p0.v_conn_spec(), q.v_conn_spec(), path) && #[trigger] receive_step(p0, d, path, now, r, q, ev);
+                    assert(q.v_conn_spec().paths.paths.has(p));
+                    assert(p == path);
+                    lemma_begun_receive(p0, d, path, now, r, q, ev);
+                }
+            }
+        }
+    }
+}
 
 /// Some packet numbered `pn` of `k` was sent on path `q`. (There is one such packet at most.)
 spec fn on_q(r: LdRun, q: PathId, k: PacketKind, pn: u64) -> bool {
@@ -236,7 +354,7 @@ proof fn lemma_unstripped(b: Seq<Act>, j: int)
     }
 }
 
-/// At view `k`: each path of the open slot `c`'s table that recovery keeps has in flight what the whole acts of its life have to its
+/// At view `k`: recovery keeps each path of the open slot `c`'s table, and it has in flight what the whole acts of its life have to its
 /// address (no overflow premise: an abandoned challenge changes no packet's flight).
 #[verifier::spinoff_prover]
 pub proof fn lemma_paths_load(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -250,8 +368,8 @@ pub proof fn lemma_paths_load(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         ({
             let j = led_of(run, units, k).0.who[c];
             let (a, v, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state().v, run[k].slots[c].addrs);
-            forall|q: PathId| #[trigger] m.contains_key(q) && v.cc.contains_key(path_slot(q)) ==> flight_bytes(h, cfg, ls[j], a, m[q])
-                == v.cc[path_slot(q)].bytes_in_flight
+            forall|q: PathId| #[trigger] m.contains_key(q) ==> v.rtt.contains_key(path_slot(q)) && v.cc.contains_key(path_slot(q))
+                && flight_bytes(h, cfg, ls[j], a, m[q]) == v.cc[path_slot(q)].bytes_in_flight
         }),
 {
     hide(server_ok_run);
@@ -294,8 +412,16 @@ pub proof fn lemma_paths_load(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         reveal(amp_told);
     }
     lemma_no_drop(a, w.ls[j].acts);
-    assert forall|q: PathId| #[trigger] m.contains_key(q) && r.now_state().v.cc.contains_key(path_slot(q)) implies flight_bytes(h, cfg, ls[j], a, m[q])
-        == r.now_state().v.cc[path_slot(q)].bytes_in_flight by {
+    lemma_begun_upto(h, cfg, run, units, k, c);
+    assert(slot_on_paths(s.slots[c])) by {
+        reveal(slots_on_paths);
+    }
+    lemma_conn_paths(s.slots[c].q.v_conn_spec());
+    assert forall|q: PathId| #[trigger] m.contains_key(q) implies r.now_state().v.rtt.contains_key(path_slot(q)) && r.now_state().v.cc.contains_key(
+        path_slot(q)) && flight_bytes(h, cfg, ls[j], a, m[q]) == r.now_state().v.cc[path_slot(q)].bytes_in_flight by {
+        assert(m.dom().contains(q));
+        assert(conn_paths(s.slots[c].q.v_conn_spec()).contains(q));
+        lemma_begun_keys(r, path_slot(q));
         vstd::arithmetic::div_mod::lemma_small_mod(q as nat, quic::path::MAX_PATHS as nat);
         assert(path_slot(q) == q);
         lemma_load_to(h, cfg, ls[j], a, r, m, q);

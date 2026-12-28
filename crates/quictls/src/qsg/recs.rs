@@ -146,7 +146,7 @@ proof fn lemma_recs_then(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer
 
 /// The pipeline, and TLS's step on what it took (split from `lemma_recs_receive`, as the next two are).
 #[verifier::spinoff_prover]
-proof fn lemma_recs_piped(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_recs_piped(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         old.h3s.conn.rs is Some,
@@ -166,7 +166,7 @@ proof fn lemma_recs_piped(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 
 /// The refeed, if TLS completed on this datagram.
 #[verifier::spinoff_prover]
-proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         s2.h3s.conn.rs is Some,
@@ -184,7 +184,7 @@ proof fn lemma_recs_refed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The AEAD limit's check and what settles.
-proof fn lemma_recs_closed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub(super) proof fn lemma_recs_closed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
         old.h3s.conn.rs is Some,

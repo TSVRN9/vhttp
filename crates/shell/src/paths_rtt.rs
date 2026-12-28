@@ -8,7 +8,11 @@ use crate::home_ack::{flew_as, lemma_pkt_flown};
 use crate::judged_run::{lemma_told_last, lemma_unit_at, lemma_whole_flights, unit_at};
 use crate::lives::*;
 use crate::master::*;
+use crate::home_rtt::tps_as;
 use crate::paths_home::path_unmet;
+use crate::paths_load::lemma_paths_load;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::evict::path_slot;
 use crate::recs::{flights, recorded, recs_told, tied};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_sent::carries;
@@ -190,6 +194,33 @@ pub proof fn lemma_paths_unmet(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Sp
         lemma_unmet_rtt(h, cfg, l, a, to);
         lemma_unmet_flight(h, cfg, l, a, pkts(h, a), to);
     }
+}
+
+// =====================================================================================================================
+// What is told of every path
+// =====================================================================================================================
+
+/// At view `k`, of the open slot `c`'s table: recovery keeps each path, and it has in flight what the whole acts of the life have to its
+/// address; an address with no path is unmet (two of `paths_told`'s parts).
+pub proof fn lemma_paths_flights(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (a, v, m) = (whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state().v, run[k].slots[c].addrs);
+            &&& forall|q: PathId| #[trigger] m.contains_key(q) ==> v.rtt.contains_key(path_slot(q)) && v.cc.contains_key(path_slot(q))
+                && flight_bytes(h, cfg, ls[j], a, m[q]) == v.cc[path_slot(q)].bytes_in_flight
+            &&& forall|to: Addr| !m.contains_value(to) ==> #[trigger] path_unmet(h, cfg, ls[j], a, to)
+        }),
+{
+    hide(server_ok_run);
+    lemma_paths_load(h, cfg, ls, run, units, k, c);
+    lemma_paths_unmet(h, cfg, ls[led_of(run, units, k).0.who[c]], run, units, k, c);
 }
 
 } // verus!
