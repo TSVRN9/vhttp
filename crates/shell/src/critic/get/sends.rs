@@ -97,7 +97,7 @@ pub open spec fn path_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     &&& current_path(h, cfg, l, a) == to
     &&& validated(h, a, to) || bytes_to(h, a, to) == 0 && bytes_from(h, cfg, l, at as nat, to) >= 1200 && bytes_for(h, l, at as nat, to) >= 1200
     &&& flight_bytes(h, cfg, l, a, to) + 1200 <= cc(h, a, to).cwnd
-    &&& burst(h, a, false) + 1200 <= BURST
+    &&& burst(h, cfg, l, a) + 1200 <= BURST
     &&& losses_counted(h, cfg, l, a)
     &&& at_home(h, a, to)
 }
@@ -132,6 +132,25 @@ pub proof fn lemma_ps_flight(p: SpecOutPacket, q: SpecOutPacket)
     assert(ps_flight(just(p)) <= out_packet_len(p));
 }
 
+/// What `sent_allowed` asks of the path, for a datagram of at most 1200 bytes.
+proof fn lemma_path_lets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>)
+    requires
+        0 <= at < h.len(),
+        ev_data(h[at]).len() <= 1200,
+        ps_flight(ps) <= 1200,
+        path_open(h, cfg, l, a, at, ev_peer(h[at])),
+    ensures
+        exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == ev_peer(h[at])),
+        current_path(h, cfg, l, a) == ev_peer(h[at]),
+        at_home(h, a, ev_peer(h[at])),
+        amp_ok(h, cfg, l, a, at),
+        losses_counted(h, cfg, l, a),
+        flight_bytes(h, cfg, l, a, ev_peer(h[at])) + ps_flight(ps) <= cc(h, a, ev_peer(h[at])).cwnd,
+        burst(h, cfg, l, a) + ps_flight(ps) <= BURST,
+{
+    reveal(path_open);
+}
+
 /// `sent_allowed` of a datagram on the validated or still small path of a connection that is not ending.
 #[verifier::spinoff_prover]
 proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
@@ -158,7 +177,7 @@ proof fn lemma_sent_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     reveal(fits);
     reveal(wired);
     reveal(fresh_fine);
-    reveal(path_open);
+    lemma_path_lets(h, cfg, l, a, at, ps);
     reveal(sendable);
 }
 
@@ -206,7 +225,7 @@ proof fn lemma_no_burst(r: Run, n: nat)
     requires
         sending(n),
     ensures
-        burst(hist(r), upto(r, n), false) == 0 && burst(hist(r), upto(r, n), true) == 0,
+        burst(hist(r), r.cfg, life(r), upto(r, n)) == 0,
 {
     let m = (n - 1) as nat;
     let k = (n - 2) as nat;
@@ -216,11 +235,11 @@ proof fn lemma_no_burst(r: Run, n: nat)
         lemma_upto(r, 9);
         lemma_upto(r, 8);
         lemma_upto(r, 10);
-        assert(burst(hist(r), upto(r, 9), false) == 0 && burst(hist(r), upto(r, 9), true) == 0);
-        assert(burst(hist(r), upto(r, 10), false) == 0 && burst(hist(r), upto(r, 10), true) == 0);
-        assert(burst(hist(r), upto(r, k), false) == 0 && burst(hist(r), upto(r, k), true) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, 9)) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, 10)) == 0);
+        assert(burst(hist(r), r.cfg, life(r), upto(r, k)) == 0);
     }
-    assert(burst(hist(r), upto(r, m), false) == 0 && burst(hist(r), upto(r, m), true) == 0);
+    assert(burst(hist(r), r.cfg, life(r), upto(r, m)) == 0);
 }
 
 /// The window has room.
@@ -378,6 +397,7 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
             hist(r),
             upto(r, n),
         )[i].pn < q.pn,
+        none_of(pkts(hist(r), upto(r, n)), q.kind) ==> q.pn == 0,
         gen_ok(hist(r), r.cfg, life(r), upto(r, n), q, gen_out(r, n)),
         sealed(upto(r, n), q.kind, gen_out(r, n)) < quic::api_spec::p4d::conf_limit(),
 {

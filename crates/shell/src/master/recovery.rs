@@ -706,19 +706,44 @@ pub open spec fn ps_flight(ps: Seq<SpecOutPacket>) -> nat
     }
 }
 
+/// A datagram with a packet in flight left since the clock was last read or a packet last opened.
+pub open spec fn flew_now(a: Seq<Act>) -> bool
+    decreases a.len(),
+{
+    a.len() > 0 && match a.last() {
+        Act::Tick { .. } | Act::Opened { .. } => false,
+        Act::Sent { ps, .. } => ps_flight(ps) > 0 || flew_now(a.drop_last()),
+        _ => flew_now(a.drop_last()),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Sending multiple packets into the network without any delay between them creates a
+//# packet burst that might cause short-term congestion and losses.
 /// Bytes in flight sent since the last packet was received or a loss detection timer expired (RFC 9002 §7.7's bursts), the
-/// probes of a PTO apart. A loss may have been declared by that timer or by an acknowledgement: `most` counts on.
-pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>, most: bool) -> nat
+/// probes of a PTO apart. A timer that expired shows as the losses it declares or as a PTO, and is a delay only if nothing left at the
+/// same clock read (`flew_now`): losses declared one by one between sends start no new burst. The packet of the client's that completes the handshake
+/// may be read late, after others left: that starts one too, once in a life, for it gives up the keys and their packets in flight with them.
+pub open spec fn burst(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> nat
     decreases a.len(),
 {
     if a.len() == 0 {
         0
     } else {
+        let b = a.drop_last();
         match a.last() {
-            Act::Opened { .. } | Act::Pto { .. } => 0,
-            Act::Lost { .. } if !most => 0,
-            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 || !can_probe(ps) => burst(h, a.drop_last(), most) + ps_flight(ps),
-            _ => burst(h, a.drop_last(), most),
+            Act::Opened { .. } => 0,
+            Act::Lost { .. } if !flew_now(b) => 0,
+            Act::Pto { .. } if !flew_now(b) => 0,
+            //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
+            //# When
+            //# Initial or Handshake keys are discarded, the PTO and loss detection
+            //# timers MUST be reset, because discarding keys indicates forward
+            //# progress and the loss detection timer might have been set for a now-
+            //# discarded packet number space.
+            Act::Tls { .. } if hs_complete(h, cfg, l, a) && !hs_complete(h, cfg, l, b) => 0,
+            Act::Sent { ps, .. } if probes(h, b) == 0 || !can_probe(ps) => burst(h, cfg, l, b) + ps_flight(ps),
+            _ => burst(h, cfg, l, b),
         }
     }
 }
