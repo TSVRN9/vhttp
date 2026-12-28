@@ -49,16 +49,16 @@ pub closed spec fn out_of(q: SpecQuicServer) -> Map<u64, Seq<u8>> {
 }
 
 /// STREAM frame `f` is a piece of `out`, on a request stream or our control stream; only a request stream ends, where what
-/// was written on it does.
+/// was written on it does. No frame is PADDING (`master::pads_counted`).
 pub open spec fn frame_from(out: Map<u64, Seq<u8>>, f: SpecFrame) -> bool {
-    f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
+    !(f is Padding) && (f matches SpecFrame::Stream { stream_id, offset, data, fin } ==> {
         &&& stream_id % 4 == 0 || stream_id == 3
         &&& data.len() > 0 || fin
         &&& fin ==> stream_id % 4 == 0
         &&& out.contains_key(stream_id)
         &&& is_piece(data, out[stream_id], offset)
         &&& fin ==> offset + data.len() == out[stream_id].len()
-    }
+    })
 }
 
 pub open spec fn packets_from(out: Map<u64, Seq<u8>>, ps: Seq<SpecOutPacket>) -> bool {
@@ -72,6 +72,25 @@ pub open spec fn all_from(out: Map<u64, Seq<u8>>, ds: Seq<Seq<SpecOutPacket>>) -
 /// Every STREAM frame life `l` sent is a piece of what it wrote.
 pub open spec fn said_all(l: Life) -> bool {
     all_from(l.out, sents(l.acts))
+}
+
+/// So no life lists PADDING among a packet's frames.
+pub proof fn lemma_pads_counted(l: Life)
+    requires
+        said_all(l),
+    ensures
+        pads_counted(l),
+{
+    assert forall|n: int| 0 <= n < l.acts.len() implies ((#[trigger] l.acts[n]) matches Act::Sent { ps, .. } ==> no_pad_frame(ps)) by {
+        if let Act::Sent { ps, .. } = l.acts[n] {
+            crate::owed::lemma_sent_in(l.acts, n);
+            let k = choose|k: int| 0 <= k < sents(l.acts).len() && #[trigger] sents(l.acts)[k] == ps;
+            assert(packets_from(l.out, sents(l.acts)[k]));
+            assert forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() implies !((#[trigger] ps[j].frames[i]) is Padding) by {
+                assert(frame_from(l.out, ps[j].frames[i]));
+            }
+        }
+    }
 }
 
 /// Only request streams and our control stream, which begins with SETTINGS and goes on with GOAWAY frames alone (`answered`).
