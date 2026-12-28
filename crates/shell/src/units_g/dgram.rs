@@ -722,7 +722,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_drawn_refl(rnd@);
             lemma_unit_covers(d@.len() as nat, v0.size);
-            assert(x_rt() >= PATH_SCAN + X_RESET) by {
+            assert(x_rt() >= PATH_SCAN + PAST_TOKEN + X_RESET) by {
                 quic::api::cost::lemma_conn_cost_values();
             }
             self.route.lemma_wf();

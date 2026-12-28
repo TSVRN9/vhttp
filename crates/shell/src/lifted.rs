@@ -132,7 +132,7 @@ proof fn lemma_retry_drew(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_turn(old, Unit::Datagram { d, from, now, rnd }),
-        route_spec(old.route, d) is NewInitial,
+        !(route_spec(old.route, d) is Existing),
         old.hist.is_prefix_of(h),
         old.hist.len() <= at < h.len(),
         forall|i: int| old.hist.len() <= i <= at ==> !(#[trigger] h[i] is Clock),
@@ -247,6 +247,39 @@ proof fn lemma_retry_one(scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, d: Seq<u8>, u: S
     lemma_retry_id(scid, d, u, od);
 }
 
+/// A Retry's new ID was drawn in the unit that sent it.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_drawn(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
+    requires
+        unit_turn(old, Unit::Datagram { d, from, now, rnd }),
+        !(route_spec(old.route, d) is Existing),
+        old.hist.len() > 0 && old.hist[0] is Start,
+        answered(h, old, d, from, now, at),
+        new.hist.len() == at + 1,
+        new.hist[at] == h[at],
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        drawn_now(h, at, Use::Id, retry_scid(rnd)),
+{
+    hide(crate::theorem::units_frame);
+    assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
+        assert(i == at - 1 || i == at);
+    }
+    lemma_retry_drew(old, d, from, now, rnd, h, at);
+}
+
+/// Its token gives that ID, and nobody held it.
+#[verifier::spinoff_prover]
+proof fn lemma_retry_free(h: Seq<Ev>, old: SpecServer, at: int, c: Seq<u8>, t: Seq<u8>)
+    requires
+        retry_gives(h, at, c, t),
+        unissued(old, c),
+    ensures
+        retry_unheld(h, old, at),
+{
+    reveal(retry_unheld);
+}
+
 /// A Retry.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: int)
@@ -266,22 +299,20 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
         unissued(old, dcid_retried(h, at)),
         retry_unheld(h, old, at),
 {
-    assert(drawn_now(h, at, Use::Id, retry_scid(rnd))) by {
-        assert forall|i: int| old.hist.len() <= i <= at implies !(#[trigger] h[i] is Clock) by {
-            assert(i == at - 1 || i == at);
-        }
-        lemma_retry_drew(old, d, from, now, rnd, h, at);
-    }
+    hide(route_spec);
+    hide(unit_turn);
+    crate::theorem::lemma_new_initial(old, d, from);
+    crate::theorem::lemma_initial_ids(d, old.route);
+    lemma_retry_drawn(h, old, d, from, now, rnd, new, at);
+    assert(new.hist.last() == h[at]);
+    let t = retry_token(old.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0);
+    assert(retry_gives(h, at, retry_scid(rnd), t));
+    lemma_retry_free(h, old, at, retry_scid(rnd), t);
     assert(new.hist.last() == h[at]);
     assert(quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat)));
     assert(initial_of(d) is Some);
     assert(token_in(h, cfg, at - 1) is NotOurs);
-    let c = retry_scid(rnd);
-    assert(retry_unheld(h, old, at)) by {
-        reveal(retry_unheld);
-        assert(retry_gives(h, at, c, retry_token(old.cfg.retry_key, (retry_stamp(now) + retry_ttl_us()) as u64, from.b@, initial_of(d)->Some_0.0)));
-    }
-    lemma_retry_is(h, cfg, at, c, initial_of(d)->Some_0.1);
+    lemma_retry_is(h, cfg, at, retry_scid(rnd), initial_of(d)->Some_0.1);
 }
 
 /// A refusing close.
