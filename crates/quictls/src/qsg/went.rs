@@ -602,18 +602,13 @@ pub proof fn lemma_went_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     let m = super::acked::lemma_tx_mid(old, now, new, p, out);
     let none = p is None;
     if new.h3s.conn.v_phase_spec() is Open {
-        let mad = m.h3s.conn.v_peer_mad_spec();
         lemma_calm_sent(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
         assert forall|v: int| old.h3s.conn.ld.steps.len() <= v < new.h3s.conn.ld.steps.len() && (#[trigger] new.h3s.conn.ld.steps[v]).act is Evicted implies
             quic::api_spec::ld_run::sents(new.h3s.conn.ld.steps.take(v)) == quic::api_spec::ld_run::sents(old.h3s.conn.ld.steps) by {
             reveal(quic::api_spec::ld_run::ld_polled);
         }
         lemma_unfired_sent(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
-        assert(mad == ack_tp_in(old.log).mad) by {
-            reveal(transmit_step);
-            reveal(timer_told);
-        }
-        lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, mad, p is None);
+        lemma_mads_sent(old.h3s.conn.ld, new.h3s.conn.ld, ack_tp_in(old.log).mad, p is None);
         lemma_marks_polled(old.h3s.conn.ld, new.h3s.conn.ld, p is None);
         assert forall|t: u64| #[trigger] lost_by(new.h3s.conn.ld, old.h3s.conn.ld.steps.len() as int, t) by {
             lemma_late_sent(old.h3s.conn.ld, new.h3s.conn.ld, t, p is None);
