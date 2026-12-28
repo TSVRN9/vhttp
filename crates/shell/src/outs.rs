@@ -1064,7 +1064,7 @@ proof fn lemma_refused_answers(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
         new.slots == old.slots && new.cfg == old.cfg,
 {
     hide(route_spec);
-    reveal(refused_sent);
+    reveal(refused_close);
     reveal(close_bytes);
     crate::theorem::lemma_initial_ids(d, old.route);
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });

@@ -233,7 +233,7 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         ),
 {
     hide(unmatched_ok);
-    reveal(refused_sent);
+    reveal(refused_close);
     reveal(refused_by);
     let n = old.hist.len() as int;
     crate::compose::lemma_dispatch_moves(old, d, from, now, rnd, new);

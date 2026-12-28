@@ -469,13 +469,18 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 /// Client Initial `d` answered with a close and no connection: no state kept, one datagram sent to `from`, the
 /// CONNECTION_CLOSE of `refusal_of` (INVALID_TOKEN for a token of ours that is no longer good, else CONNECTION_REFUSED),
 /// no longer than `d`.
-#[verifier::opaque]
 pub open spec fn refused_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     &&& units_frame(old, new, None) && new.slots == old.slots
-    &&& unissued(old, initial_of(d)->Some_0.0)
     &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
-    &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
+    &&& new.hist.last() is Sent && refused_close(old, d, from, now, new.hist.last())
+}
+
+/// `e` is the close that `refused_sent` sends.
+#[verifier::opaque]
+pub open spec fn refused_close(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, e: Ev) -> bool {
+    &&& unissued(old, initial_of(d)->Some_0.0)
+    &&& e matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
         d,
         token_of(old, d, from, now) is Stale,
     ) && bytes.len() <= d.len()
@@ -654,7 +659,7 @@ proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from:
     hide(accepted);
     hide(retry_sent);
     hide(allowed_refuse_err);
-    reveal(refused_sent);
+    reveal(refused_close);
 }
 
 /// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
@@ -683,7 +688,7 @@ pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, no
         !refused_sent(old, d, from, now, new),
 {
     hide(route_spec);
-    reveal(refused_sent);
+    reveal(refused_close);
     lemma_initial_ids(d, old.route);
     let (dcid, scid, _) = initial_of(d)->Some_0;
     let e = (retry_stamp(now) + retry_ttl_us()) as u64;
@@ -723,7 +728,7 @@ pub proof fn lemma_initial_cases(old: SpecServer, d: Seq<u8>, from: Addr, now: u
     hide(initial_adm);
     hide(token_of);
     hide(allowed_refuse_err);
-    reveal(refused_sent);
+    reveal(refused_close);
 }
 
 /// No slot made: `admitted_ok`.
@@ -773,7 +778,7 @@ pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, 
     hide(allowed_refuse_err);
     hide(dispatch_ok);
     hide(admitted_ok);
-    reveal(refused_sent);
+    reveal(refused_close);
     lemma_refused_initial(v0, s1, d, from, now, rnd);
     lemma_new_dispatch(v0, s1, d, from, now, rnd);
     lemma_refused_admitted(v0, s1);

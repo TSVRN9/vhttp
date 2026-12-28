@@ -584,7 +584,7 @@ proof fn lemma_refuse_done(
         admitted_ok(v0, s1),
 {
     hide(token_check);
-    reveal(refused_sent);
+    reveal(refused_close);
     lemma_refuse_pre(v0, d, from, now);
     let recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
     assert(s1.hist.take(recv.len() as int) =~= recv);
