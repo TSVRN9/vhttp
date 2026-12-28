@@ -203,6 +203,7 @@ pub open spec fn unended(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
 /// What `act_ok` asks before a `Refused` act, of `ending`: nothing that came before the packet's datagram had to end the connection
 /// (`closed_promptly`), no frame before the packet did, and the client had sent no CONNECTION_CLOSE (RFC 9000 §11.1: the error of the
 /// packet is why the connection closes).
+#[verifier::opaque]
 pub open spec fn refused_live(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Refused ==> live_before(h, cfg, l, l.acts.take(i))
 }

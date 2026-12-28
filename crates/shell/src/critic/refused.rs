@@ -16,6 +16,7 @@ pub proof fn lemma_life_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         refused_live(h, cfg, l),
 {
     hide(act_ok);
+    reveal(refused_live);
     assert forall|i: int| 0 <= i < l.acts.len() && (#[trigger] l.acts[i]) is Refused implies live_before(h, cfg, l, l.acts.take(i)) by {
         reveal(live_before);
         let a = l.acts.take(i);
@@ -51,6 +52,7 @@ pub proof fn lemma_refused_after_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
     ensures
         !refused_live(h, cfg, l),
 {
+    reveal(refused_live);
     reveal(live_before);
 }
 

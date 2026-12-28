@@ -311,6 +311,7 @@ pub proof fn lemma_rest_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 {
     hide(alike);
     hide(strip);
+    reveal(refused_live);
     assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Refused implies live_before(h, cfg, m, m.acts.take(i)) by {
         let n = lemma_at(l, m, i);
         assert(l.acts[n] is Refused);
