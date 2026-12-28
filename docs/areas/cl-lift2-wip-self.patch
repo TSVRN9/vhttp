@@ -356,7 +356,7 @@ index 9cf043284..e876a5f59 100644
  
  #[test]
 diff --git a/crates/quictls/src/resets.rs b/crates/quictls/src/resets.rs
-index a5fada9e7..d645b29bb 100644
+index a5fada9e7..8f6764eda 100644
 --- a/crates/quictls/src/resets.rs
 +++ b/crates/quictls/src/resets.rs
 @@ -26,6 +26,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
@@ -394,7 +394,7 @@ index a5fada9e7..d645b29bb 100644
      lemma_drained_tls(s1, s2, now, r, feed_max(d));
      if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
          lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
-@@ -282,10 +283,150 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
+@@ -282,10 +283,161 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
      lemma_drained_trans(b, s3.h3s.conn, s3c.h3s.conn, None);
      lemma_drained_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
      lemma_drained_trans(b, s3c.h3s.conn, new.h3s.conn, None);
@@ -507,6 +507,20 @@ index a5fada9e7..d645b29bb 100644
 +    c1
 +}
 +
++/// The pipeline's pass has its middle state.
++#[verifier::spinoff_prover]
++proof fn lemma_pass_exists(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
++    requires
++        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
++    ensures
++        exists|c: SpecConn| #[trigger] pipe_mid(old.h3s.conn, rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0, d, path, now, rand, c, s1.h3s.conn),
++{
++    hide(rfc_open_datagram_kp);
++    hide(rx_of_kp);
++    hide(pipe_mid);
++    reveal(h3s_step_receive_kp);
++}
++
 +/// `lemma_receive_reset` of the pipeline's pass.
 +#[verifier::spinoff_prover]
 +proof fn lemma_reset_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
@@ -527,14 +541,11 @@ index a5fada9e7..d645b29bb 100644
 +    hide(pipe_mid);
 +    hide(conn_inv);
 +    hide(rx_of_kp);
-+    hide(SpecConn::v_phase_spec);
 +    let (a, b) = (old.h3s.conn, s1.h3s.conn);
 +    let t = d.subrange(d.len() - 16, d.len() as int);
 +    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
 +    lemma_tail_there(old, d, now);
-+    assert(exists|c: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c, b)) by {
-+        reveal(h3s_step_receive_kp);
-+    }
++    lemma_pass_exists(old, d, path, now, rand, s1);
 +    let c1 = lemma_reset_mid(a, rx, d, path, now, rand, b, t);
 +    lemma_none_taken(a, c1, path, d.len() as usize, rx, now, rand);
 +    if c1.rx_log.len() == a.rx_log.len() {
@@ -545,6 +556,35 @@ index a5fada9e7..d645b29bb 100644
  /// An open connection that is given a token it looks for is reset: it drains with no close, its own or the client's (RFC 9000 §10.3.1).
  #[verifier::spinoff_prover]
  pub proof fn lemma_reset_quiet(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+diff --git a/docs/areas/cl-recv.md b/docs/areas/cl-recv.md
+index c485dc360..fe6ed6bfd 100644
+--- a/docs/areas/cl-recv.md
++++ b/docs/areas/cl-recv.md
+@@ -81,13 +81,19 @@ The ways out, each with its reason:
+   that connection ends the second one's token is in no table, so "gone" cannot be left out;
+ - the connection was over (`was_over`), or the turn's draw was unlucky.
+ 
+-Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
++Not said yet: a datagram whose first bytes name the connection itself, and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
+ 
+ Where the two stand (read by cl-resets, not proved):
+-- **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
+-  passes it to `on_reset_candidate`. Proved of it is one direction (`resets::lemma_receive_drained`: nothing else drains). Missing: `rx.reset_tail` matching ends an open connection, through
+-  `lemma_drained_pass`'s `c1`, then the `Reset` act in the server, and `reset_corner` narrowed from `!names_nobody`. Where any packet of the datagram opened, `received_ok` already excuses it
+-  (`opened_by_one`).
++- **Names itself.** The server compares the tail of every datagram of 21 bytes or more (docs/rca/2026-12-28-reset-behind-a-duplicate.md: it did so only where the first packet did
++  not open, which a duplicate does). `quictls::resets::lemma_receive_reset`: an open connection given a token it has to take, and left open, processed a packet, which `received_ok`
++  excuses (`opened_by_one`). Still under `reset_corner`, to do in `reset_out`:
++  1. The route: the table has the ID, `answers::lemma_named_slot` gives its life, which is this one (not names-another), so the datagram is `Existing`. A slot shut out takes none
++     (`heard_out::lemma_shut_out`; refute by `packets_left::lemma_room` from `there_for`, which needs `brought`).
++  2. Left open: `lemma_receive_reset`, then `home_unit::lemma_more_heard`. Drained with no close: the `Reset` act (`resets::lemma_receive_drained`, `exact::reset_now`), or the
++     peer's close, an `Opened` act.
++  3. Not said of the logs: a header error alone closes and the token then drains, with no packet entered. The log has its `Bad` entry when `on_datagram` returns, but
++     `qs_taken::rx_logged` keeps it only while the connection is Closing, and `lemma_logs_reset` leaves it Draining with the close. Widen that conjunct to "was open, is not, and
++     has a close". A `Bad` of KEY_UPDATE_ERROR makes no act either.
+ - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
+   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
+   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
 diff --git a/docs/rca/2026-12-28-reset-behind-a-duplicate.md b/docs/rca/2026-12-28-reset-behind-a-duplicate.md
 new file mode 100644
 index 000000000..9018c2b90

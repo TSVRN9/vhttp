@@ -33,10 +33,23 @@ cap. It is an opaque predicate now (`resting::wrote_last`).
 `quic` whole on seed 0; the changed `shell` modules by `scripts/quick.sh`; the cheap gates. Not run: `shell` whole after the last
 two critic fixes, seeds 1-4, `cargo test`.
 
-## WIP (not applied, not merged; saved 05:23 UTC in case the session ends)
+## State at the stop (05:44 UTC, usage limit)
 
-Each `cl-lift2-wip-*.patch` is one agent's work so far against 006253b54, committed and uncommitted; apply with `git apply -3`.
-`over` and `token` are since merged into the code (their patches removed); the merged head is not verified until a later `Ready:` says so.
+Done and checked: the two `Reset` cases, `Ready: 1ed33aedab67` (changed modules by `quick.sh`, `quic` whole, the cheap gates).
 
-- `self`: `resets_answered`, a Stateless Reset naming its own connection (quic protect, quictls resets, an RCA). Unfinished.
-- `shut`: row moves-lift, what a connection not open owes (`shut_owes.rs`). Unfinished.
+In the code after it, not verified together (`c473e69e8`):
+- `resets_answered`: a connection over and `ending` is proved (its changed modules passed alone).
+- `resets_answered`: the ID given again is closed; `reset_seen` asks less there (needs review, docs/rca/2026-12-28-reset-owed-for-an-id-given-again.md).
+  `quic` and `shell` passed whole on seed 0 on that branch alone (fbd610b57).
+- The two changes to `reset_corner` and `lemma_one_heard` were merged by hand.
+
+Saved, not applied (each against 006253b54, `git apply -3`), unfinished:
+- `cl-lift2-wip-self.patch`: a reset naming its own connection (quic compares the tail of every datagram of 21 bytes or more).
+- `cl-lift2-wip-shut.patch`: row moves-lift, `shut_owes::lemma_hs_lapsed`, not verified; then narrow `moves::lives_asleep` by `!hs_late`.
+
+Left of `resets_answered`: a datagram naming another connection (a server gap: routing), a token given to two connections, a
+connection over and not `ending`. Left of `Reset` over the lives: the answered-after-error corner above.
+
+Next step: `scripts/quick.sh quic shell` on the head, then seeds 1-4 on the changed modules and `cargo test`.
+
+Not run since 1ed33aedab67: any check of the merged head, textgate included.

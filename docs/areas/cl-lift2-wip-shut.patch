@@ -120,3 +120,16 @@ index 841eef3fa..65dee9be4 100644
 +}
 +
  } // verus!
+diff --git a/crates/shell/src/shut_owes.rs b/crates/shell/src/shut_owes.rs
+index 65dee9be4..55fc42b2a 100644
+--- a/crates/shell/src/shut_owes.rs
++++ b/crates/shell/src/shut_owes.rs
+@@ -15,7 +15,7 @@ use crate::master::*;
+ use crate::strip::*;
+ use crate::theorem::*;
+ use crate::turn_lives::{lemma_slot_ticks, leads, ticks_all};
+-use crate::heard::*;
++use crate::heard_step::heard_ok;
+ use crate::heard_step::slot_told;
+ use crate::lives::ticks_ok;
+ use crate::wrote::lemma_led_heard;
