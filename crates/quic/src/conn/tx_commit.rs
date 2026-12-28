@@ -1298,7 +1298,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
         !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
-            <= crate::api::recovery::gate_room(old(rs).view(), q, pd),
+            <= crate::api::recovery::gate_room(old(rs).view(), q, pd || p@.frames.contains(SpecFrame::HandshakeDone)),
         old(bud).n() >= c_tx_com(),
     ensures
         sized() ==> final(bud).asked() <= old(bud).asked() + m_record(),
@@ -1355,7 +1355,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let c = rs.clock_val();
     let t = if now > c { now } else { c };
     let epoch = rs.epoch_core(q);
-    let (owed, _) = rs.probe_state_core(k, 0);
+    let (owed, _) = rs.probe_state_core(k, 0, false);
     let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
     proof {
         if sized() {
@@ -1381,6 +1381,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     let ghost r0 = *rs;
     proof {
         crate::recovery::spaces::lemma_descs_pieces(p@.frames);
+        crate::rec_frames::lemma_descs_done(p@.frames);
     }
     rs.on_sent_b(k, rec, !pd && owed, Tracked(bud));
     proof {
@@ -1466,7 +1467,7 @@ impl Connection {
             self.rs.view().records_total < crate::api::recovery::MAX_RECORDS,
             self.rs.view().space_gen[crate::api::recovery::sp(p.kind)] == 0,
             !pd && self.rs.view().probes_owed[crate::api::recovery::sp(p.kind)] > 0 || out_packet_len(p)
-                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd),
+                <= crate::api::recovery::gate_room(self.rs.view(), path_slot(q), pd || p.frames.contains(SpecFrame::HandshakeDone)),
             self.tx_live(p.kind),
             crate::conn::sizes::log_below(self.out_log@, p.kind, p.pn),
             frame_pieces(p.frames) == pend_of(self.pend@, p.kind),
@@ -1641,7 +1642,7 @@ impl Connection {
         &&& pend_of(c.pend@, k) == frame_pieces(p.frames)
         &&& rs_pn(o.rs, c.rs, k)
         &&& p.frames.len() <= MAX_REC_FRAMES
-        &&& if eliciting { o.room_after(k, n) } else { lone_ack(p) }
+        &&& if eliciting { o.room_after_for(k, n, p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) }
         &&& !eliciting ==> c.acks_due() < o.acks_due()
         &&& polled_in_packet(c.polled@, p)
         &&& k is Initial && eliciting ==> can_pad
@@ -1683,7 +1684,7 @@ impl Connection {
             m.paths == o.paths,
             o.packet_ok(p, k, room),
             eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
-            if eliciting { o.room_after(k, n) } else { lone_ack(p) },
+            if eliciting { o.room_after_for(k, n, p.frames.contains(SpecFrame::HandshakeDone)) } else { lone_ack(p) },
             p.frames.len() <= crate::sent::MAX_REC_FRAMES,
             polled_in_packet(m.polled@, p),
             k is Initial && eliciting ==> can_pad && length_field(p) >= 64,
