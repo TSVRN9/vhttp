@@ -1,5 +1,5 @@
 //! Every datagram of data of every life fits the path it goes on (`paths_fits::lemma_path_fits`, along the run; row mm-rec-paths;
-//! RFC 9002 §7), given `paths_told` of each open slot at each view.
+//! RFC 9002 §7), given `windows_told` of each open slot at each view.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -20,7 +20,6 @@ use crate::outs::lives_told;
 #[cfg(verus_keep_ghost)]
 use crate::pathed::{lemma_pathed_still, pathed, road};
 use crate::paths_fits::*;
-use crate::paths_home::*;
 use crate::paths_kept::*;
 use crate::recs::{closes_from, flights, tied};
 use crate::strip::{is_rec, same_lives};
@@ -65,10 +64,11 @@ pub open spec fn data_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         ps) ==> path_fits(h, cfg, l, l.acts.take(i), at as int, ps))
 }
 
-/// What recovery keeps of each path of the open slot `c` at view `k` is what the acts of its life say (`paths_home::paths_told`).
+/// Recovery's window on each path of the open slot `c` at view `k` is the one the acts of its life have (`paths_fits::windows_told`; what
+/// `paths_home::paths_told` says of the window, but the epoch).
 pub open spec fn told_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
     let j = led_of(run, units, k).0.who[c];
-    paths_told(h, cfg, ls[j], whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
+    windows_told(h, whole_of(run, units, k)[j], run[k].slots[c].q.h3s.conn.ld.now_state(), run[k].slots[c].addrs)
 }
 
 /// ... at every view, of every open slot with a life.
@@ -548,7 +548,7 @@ proof fn lemma_fit_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 // What callers use
 // =====================================================================================================================
 
-/// Every datagram of data of a whole life of a run fits its path, given `paths_told` at each view.
+/// Every datagram of data of a whole life of a run fits its path, given `windows_told` at each view.
 #[verifier::spinoff_prover]
 pub proof fn lemma_data_fits_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
