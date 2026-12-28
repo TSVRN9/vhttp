@@ -28,6 +28,8 @@ use quic::api_spec::ld_rtt::lemma_steps_kept;
 use quic::api_spec::ld_after::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_verdict::ruled;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::SpecPathRtt;
 use quic::datagram::PathId;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
@@ -42,8 +44,32 @@ pub open spec fn doom(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act,
 }
 
 /// So of all that a step detects.
+/// A packet that one of the first `n` frames declared lost, with the estimates `rtts` then: those are what that frame left (RFC 9002 A.7 samples
+/// before it looks for losses), which is what the statement prices the loss by (`master::lost_rtt`).
+pub open spec fn dated(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, rtts: Map<PathId, SpecPathRtt>, f: Fate) -> bool {
+    forall|j: int, z: PathId|
+        0 <= j < pkts(h, q).len() && (#[trigger] pkts(h, q)[j]).k == o->Opened_p.kind && pkts(h, q)[j].pn == f.r.pn && pkts(h, q)[j].counts
+            && #[trigger] rtts.contains_key(z) ==> exists|m: int|
+            #[trigger] lost_by_frame(h, cfg, l, q, o, pkts(h, q)[j], m) && m <= n && rtt_acked(h, cfg, l, q, o, m, pkts(h, q)[j].to) == rtts[z]
+}
+
 pub open spec fn doom_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, s: LdState, act: LdAct) -> bool {
-    forall|m: int| 0 <= m < detects(s, act).len() ==> doom(h, cfg, l, q, o, n, #[trigger] detects(s, act)[m])
+    &&& forall|m: int| 0 <= m < detects(s, act).len() ==> doom(h, cfg, l, q, o, n, #[trigger] detects(s, act)[m])
+    &&& act is Lost ==> forall|m: int| 0 <= m < detects(s, act).len() ==> dated(h, cfg, l, q, o, n, s.v.rtt, #[trigger] detects(s, act)[m])
+}
+
+proof fn lemma_dated_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, rtts: Map<PathId, SpecPathRtt>, f: Fate)
+    requires
+        dated(h, cfg, l, q, o, n, rtts, f),
+    ensures
+        dated(h, cfg, l, q, o, n + 1, rtts, f),
+{
+    assert forall|j: int, z: PathId|
+        0 <= j < pkts(h, q).len() && (#[trigger] pkts(h, q)[j]).k == o->Opened_p.kind && pkts(h, q)[j].pn == f.r.pn && pkts(h, q)[j].counts
+            && #[trigger] rtts.contains_key(z) implies exists|m: int|
+            #[trigger] lost_by_frame(h, cfg, l, q, o, pkts(h, q)[j], m) && m <= n + 1 && rtt_acked(h, cfg, l, q, o, m, pkts(h, q)[j].to) == rtts[z] by {
+        let m = choose|m: int| #[trigger] lost_by_frame(h, cfg, l, q, o, pkts(h, q)[j], m) && m <= n && rtt_acked(h, cfg, l, q, o, m, pkts(h, q)[j].to) == rtts[z];
+    }
 }
 
 /// And of the steps `i` to `j` of `r`.
@@ -78,6 +104,7 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
         ld_idle(m, a),
         b.grew(a),
         forall|w: int| a.steps.len() <= w < b.steps.len() ==> #[trigger] ruled(a.now_state(), b, w, o->Opened_p.kind, x),
+        forall|w: int| a.steps.len() <= w < b.steps.len() && (#[trigger] b.steps[w]).act is Lost ==> b.at(w).v.rtt == b.now_state().v.rtt,
     ensures
         doomed(h, cfg, l, q, o, n + 1, b, m.steps.len() as int, b.steps.len() as int),
 {
@@ -94,6 +121,32 @@ pub proof fn lemma_doomed_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
             assert(b.steps[w] == a.steps[w]);
         } else {
             assert(ruled(a.now_state(), b, w, k, x));
+            if b.steps[w].act is Lost {
+                assert forall|v: int| 0 <= v < d.len() implies dated(h, cfg, l, q, o, n + 1, b.at(w).v.rtt, #[trigger] d[v]) by {
+                    assert(d[v].lost);
+                    assert(b.at(w).v.rtt == b.now_state().v.rtt);
+                    let y = choose|y: int| 0 <= y < f.len() && (#[trigger] f[y]).pn == d[v].r.pn;
+                    assert forall|j: int, p: PathId|
+                        0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].pn == d[v].r.pn && xs[j].counts
+                            && #[trigger] b.at(w).v.rtt.contains_key(p) implies exists|i: int|
+                            #[trigger] lost_by_frame(h, cfg, l, q, o, xs[j], i) && i <= n + 1 && rtt_acked(h, cfg, l, q, o, i, xs[j].to) == b.at(w).v.rtt[p] by {
+                        reveal(mid);
+                        assert(p == z);
+                        assert(of_pkt(xs, k, a.now_state(), z, y));
+                        let i = choose|i: int| 0 <= i < xs.len() && (#[trigger] xs[i]).k == k && xs[i].counts && rec_is(f[y], xs[i], z);
+                        assert(i == j);
+                        assert(aloft(f, xs[j], z));
+                        assert(fate(h, cfg, l, q, o, n, xs[j]) is None);
+                        if aloft(g, xs[j], z) {
+                            let u = choose|u: int| 0 <= u < g.len() && rec_is(#[trigger] g[u], xs[j], z);
+                            assert(holds(g, d[v].r.pn));
+                        }
+                        assert(fate(h, cfg, l, q, o, n + 1, xs[j]) == Some(true));
+                        assert(xs[j].to == to);
+                        assert(lost_by_frame(h, cfg, l, q, o, xs[j], n + 1));
+                    }
+                }
+            }
             assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) by {
                 let y = choose|y: int| 0 <= y < f.len() && (#[trigger] f[y]).pn == d[v].r.pn;
                 assert forall|j: int| 0 <= j < xs.len() && (#[trigger] xs[j]).k == k && xs[j].pn == d[v].r.pn && xs[j].counts implies fate(
@@ -155,6 +208,11 @@ pub proof fn lemma_doomed_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, 
             assert(doom_at(h, cfg, l, q, o, n, m.at(w), m.steps[w].act));
             assert forall|v: int| 0 <= v < d.len() implies doom(h, cfg, l, q, o, n + 1, #[trigger] d[v]) by {
                 lemma_doom_on(h, cfg, l, q, o, n, d[v]);
+            }
+            if m.steps[w].act is Lost {
+                assert forall|v: int| 0 <= v < d.len() implies dated(h, cfg, l, q, o, n + 1, m.at(w).v.rtt, #[trigger] d[v]) by {
+                    lemma_dated_on(h, cfg, l, q, o, n, m.at(w).v.rtt, d[v]);
+                }
             }
         }
     }
