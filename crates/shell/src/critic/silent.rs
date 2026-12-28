@@ -174,6 +174,7 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     lemma_as_drawn(h, run, units, bytes, from, now, new);
     let rnd = work_rand(h);
     if route_spec(t, bytes) is NewInitial {
+        crate::theorem::lemma_new_initial(v, bytes, from);
         lemma_initial_ids(bytes, v.route);
         super::frames::lemma_no_load(v, bytes, from, now);
         super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);

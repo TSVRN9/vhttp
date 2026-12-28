@@ -763,7 +763,7 @@ proof fn lemma_begun_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
         unit_ok(old, u, new),
         new.slots.contains_key(c) && !old.slots.contains_key(c),
     ensures
-        u matches Unit::Datagram { d, from, now, rnd } && route_spec(old.route, d) is NewInitial && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+        u matches Unit::Datagram { d, from, now, rnd } && shell_route(old, d, from) is NewInitial && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
         new_slot(old, new) == c,
 {
     let (d0, now0, r0, tp0, ev0) = crate::compose::lemma_new_slot_accepted(old, u, new, c);

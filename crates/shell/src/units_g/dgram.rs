@@ -47,6 +47,7 @@ use quic::api_spec::p10a::{Admission, Token};
 use quic::api_spec::p10a::{initial_of, token_check, token_view, tp_for};
 use quic::h3s_event::AppEvent;
 use quic::api::route::RouteApi;
+use quic::route::table::past_token;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 use quic::conn::RAND_LEN;
@@ -100,6 +101,9 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
 /// What `unmatched` ticks: `quic::stateless::ResetKey::answer`'s work, and its bytes sent.
 pub const X_RESET: u64 = 0x800;
 
+/// `past_token`'s work: the header's classification and the Version Negotiation answer's charge.
+pub const PAST_TOKEN: u64 = 16 + 2048;
+
 /// The reset key is in no CID range of the random input (N9).
 proof fn lemma_keyed_ranges(r: SpecRand, key: Seq<u8>)
     requires
@@ -131,7 +135,7 @@ proof fn lemma_new_pre<'a, S: QsNeeds<'a>>(
         !v0.slots.contains_key(c),
         v0.slots.dom().finite(),
         v0.slots.dom().len() < MAX_CONNS,
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        fresh_initial(d, v0.route),
         accepted_ok(d, 0, now, rand_keyed(rand_of(pool), v0.cfg.reset_key), tp, Some(q), ev),
         v0.cfg.reset_key.len() == 16,
         pool.len() == RAND_POOL,
@@ -566,7 +570,7 @@ proof fn lemma_refuse_done(
     ok: bool,
 )
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         initial_of(d) == Some(ids),
         ids.0.len() <= 20 && ids.1.len() <= 20,
         stale == token_of(v0, d, from, now) is Stale,
@@ -598,7 +602,7 @@ proof fn lemma_refuse_done(
 #[verifier::spinoff_prover]
 proof fn lemma_refuse_pre(v0: SpecServer, d: Seq<u8>, from: Addr, now: u64)
     requires
-        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial,
         v0.stop || initial_adm(v0, d, from, now) is Refuse || initial_adm(v0, d, from, now) is New
             && handshakes(v0).len() >= RETRY_THRESHOLD,
     ensures
@@ -607,6 +611,7 @@ proof fn lemma_refuse_pre(v0: SpecServer, d: Seq<u8>, from: Addr, now: u64)
             || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
 {
     hide(token_check);
+    crate::theorem::lemma_new_initial(v0, d, from);
     lemma_od_fresh(d, v0.route);
     reveal(initial_adm);
     reveal(allowed_refuse_err);
@@ -727,38 +732,49 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A datagram that the table gives to slot `c` by its token: a reset candidate for it at an address of its connection, and at any other
-    /// nobody's (RFC 9000 §10.3.1).
+    /// the
+    /// token counts for nothing: a new connection, Version Negotiation or nobody's, as without it (RFC 9000 §10.3.1).
     #[verifier::spinoff_prover]
-    fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &mut Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
             c < MAX_CONNS,
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs()
-                + x_finish(),
+            old(b).n() >= PATH_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
             old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(final(self).v@.hist),
             final(self).inv(),
-            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).v@,
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
             ring_grew(old(self).v@.backlog, final(self).v@.backlog),
-            old(b).n() - final(b).n() <= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
-                + x_finish(),
+            old(b).n() - final(b).n() <= PATH_SCAN + PAST_TOKEN + x_adm(d@.len() as nat) + x_open(d@.len() as nat),
             calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
     {
         proof {
+            lemma_drawn_refl(rnd@);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
+            lemma_envelope_values();
+            lemma_rt_mono(0);
         }
         if self.seen_at(c, &from, Tracked(b)) {
             self.reset(c, d, from, now, Tracked(b))
         } else {
-            self.unmatched(d, from, now, rnd, io, Tracked(b))
+            match past_token(d, Tracked(b)) {
+                Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
+                Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+                _ => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+            }
         }
     }
 
@@ -910,7 +926,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::VersionNegotiation(v@),
+            shell_route(old(self).v@, d, from) == quic::route::SpecRoute::VersionNegotiation(v@),
         ensures
             kept(*old(io), *final(io)),
             final(io).seen().only_sent(old(io).seen()),
@@ -1145,7 +1161,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::NewInitial,
             d@.len() <= MAX_RECV,
             old(b).n() >= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
@@ -1171,6 +1187,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         hide(m_accept);
         proof {
             lemma_drawn_refl(rnd@);
+            crate::theorem::lemma_new_initial(self.v@, d@, from);
             lemma_od_fresh(d@, self.v@.route);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
             quic::api::cost::lemma_conn_cost_values();
@@ -1241,7 +1258,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d, from) == quic::route::SpecRoute::NewInitial,
             initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
             p.dcid@.len() <= 20 && p.scid@.len() <= 20,
             stale == token_of(old(self).v@, d, from, now) is Stale,
@@ -1278,7 +1295,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let (Ghost(pkt), ok) = send_refusal(dcid, scid, stale, from, io, Tracked(b));
         let r = self.record_refusal(Ghost(d), from, now, Ghost(pkt), ok);
         proof {
-            assert(route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial);
+            assert(shell_route(v0, d, from) == quic::route::SpecRoute::NewInitial);
             assert(initial_of(d) == Some(ids));
             assert(ids.0.len() <= 20 && ids.1.len() <= 20);
             assert(stale == token_of(v0, d, from, now) is Stale);
@@ -1299,7 +1316,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d, from) == quic::route::SpecRoute::NewInitial,
         ensures
             unissued(old(self).v@, initial_of(d)->Some_0.0),
             final(self).inv(),
@@ -1326,6 +1343,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.route.lemma_wf();
             lemma_slots_at(v0);
             self.lemma_slots_inv();
+            crate::theorem::lemma_new_initial(v0, d, from);
             lemma_unissued::<S>(v0, d);
             h = lemma_refused_hist(v0.hist, Ev::Recv { now, from, bytes: d }, now, from, pkt, ok);
         }
@@ -1347,7 +1365,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d, from) == quic::route::SpecRoute::NewInitial,
             d.len() <= MAX_RECV,
             initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
             p.dcid@.len() <= 20 && p.scid@.len() <= 20,
@@ -1381,6 +1399,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
+            crate::theorem::lemma_new_initial(v0, d, from);
             lemma_od_fresh(d, v0.route);
         }
         let od = Some(byteq::room::copy_in(p.dcid.as_slice(), Tracked(Budget::room(b, p.dcid@.len()))));
@@ -1409,7 +1428,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d, from) == quic::route::SpecRoute::NewInitial,
             d.len() <= MAX_RECV,
             initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
             p.dcid@.len() <= 20 && p.scid@.len() <= 20,
@@ -1440,6 +1459,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.route.lemma_wf();
             lemma_slots_at(v0);
             self.lemma_slots_inv();
+            crate::theorem::lemma_new_initial(v0, d, from);
             lemma_unissued::<S>(v0, d);
         }
         let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
@@ -1496,7 +1516,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     ) -> (r: UnitOut)
         requires
             old(self).inv(),
-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::NewInitial,
             initial_od(d@) == Some(dcid@),
             !old(self).stop,
             initial_adm(old(self).v@, d@, from, now) is New,
@@ -1585,7 +1605,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         requires
             old(self).reserved(a, c as u64),
             !a.stop,
-            route_spec(a.v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            shell_route(a.v@, d@, from) == quic::route::SpecRoute::NewInitial,
             initial_adm(a.v@, d@, from, now) is New,
             tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
             ev.wf(),
@@ -1712,7 +1732,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).reserved(a, c as u64),
             !a.stop,
             a.hs < RETRY_THRESHOLD,
-            route_spec(a.v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            shell_route(a.v@, d@, from) == quic::route::SpecRoute::NewInitial,
             initial_adm(a.v@, d@, from, now) is New,
             tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
             q.wf(),
@@ -1753,6 +1773,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(addrs_ok(g.addrs, sl.addrs));
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(!handshakes(v0).contains(cc));
+            crate::theorem::lemma_new_initial(v0, d@, from);
             lemma_new_pre::<S>(v0, cc, g.q.view(), d@, now, pool, tpg, ev@);
             assert(self.slots@ =~= a.slots@.update(c as int, None));
         }
