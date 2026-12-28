@@ -74,3 +74,14 @@ What these do not say:
 | ~~That the account has no more than the log~~ | Done (cl-exact): `lives_are`, `critic::exact::lemma_act_invented_rejects`, `lemma_no_connection_rejects` |
 | That TLS is given the CRYPTO bytes that came, not only that what it is given is the next of them | `v_tls_going`, `v_tls_fed` (quictls, `lemma_wf`) have it of the connection while it is open; lift them to the lives |
 | 4. MC-8: `life_ok` of the account, and `lives_apart` | `accounted_by` has `lives_told`, the clauses proved so far. The finished theorem asks `accounts` of the same `Server::story` |
+
+## State when cl-e4ends3 stopped (2026-12-28, usage limit)
+
+Done: `must_try` asks for the old 1-RTT keys for a window after a newer packet came (`still_due`, `old_keys`); `tries_gen` is restated to what RFC 9001 §6 lets a server do
+(MM-196); a Retire Prior To ends a connection only once its client had two addresses (e4-end-wide part 2).
+
+Checked at the merge of the three pieces: the changed modules of quic, quictls and shell by `scripts/dev.sh` on seed 0, and the cheap gates. Not run at this head: any
+whole crate, the unchanged users of changed statements, seeds 1-4, `cargo test`, ct-check. The last head checked on whole crates is 455eb0573 (`Ready`).
+
+Left: rows e4-gen-tried and e4-end-wide, each saying what. Next step: `scripts/quick.sh` on quic, quictls and shell at this head; then the connection's PTO by the acts
+for `still_due` (rows mm-rec-acts, mm-rec-paths).
