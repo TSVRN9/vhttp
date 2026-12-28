@@ -684,7 +684,9 @@ pub proof fn lemma_overtaken_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
     hide(number_under);
     hide(may_update);
     hide(gen_used);
+    hide(least_wait);
     reveal(must_try);
+    lemma_least_some(h, cfg, l, l.acts.take(m));
     assert(still_due(h, cfg, l, l.acts.take(m), at, g, p.pn));
 }
 
@@ -693,14 +695,14 @@ pub proof fn lemma_overtaken_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
 //# packet number from the current key phase requires the use of the next
 //# packet protection keys.
 /// And the near cases stay lawful: a packet of the keys before those in use is not owed once a packet under these came with a number no higher, or
-/// three times the timer's granularity ago (a server keeps the older for three probe timeouts: what is left of row e4-gen-tried).
+/// three times `least_wait` ago (a server keeps the older for three probe timeouts: what is left of row e4-gen-tried).
 #[verifier::spinoff_prover]
 pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64, i: int, x: nat, lg: Option<u64>)
     requires
         g + 1 == gen_used(a),
         0 <= i < at && h[i] is Recv,
         shows_gen(h, cfg, l, a, ev_data(h[i]), gen_used(a), x, lg),
-        pn >= number_under(h, cfg, l, a, ev_data(h[i]), gen_used(a), x, lg) || ev_now(h[at]) >= ev_now(h[i]) + 3_000,
+        pn >= number_under(h, cfg, l, a, ev_data(h[i]), gen_used(a), x, lg) || ev_now(h[at]) >= ev_now(h[i]) + 3 * least_wait(h, cfg, l, a),
     ensures
         !must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
 {
@@ -710,6 +712,7 @@ pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Li
     hide(number_under);
     hide(may_update);
     hide(gen_used);
+    hide(least_wait);
     reveal(must_try);
 }
 

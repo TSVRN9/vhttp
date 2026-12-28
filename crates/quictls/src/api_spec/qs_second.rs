@@ -545,7 +545,7 @@ proof fn lemma_mid_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
 
 /// Without 1-RTT keys to open with, a datagram moves no key phase.
 #[verifier::spinoff_prover]
-proof fn lemma_walk_same(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64)
+pub proof fn lemma_walk_same(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>, nn: SpecKeyPair, now: u64, pto: u64)
     requires
         keys.len() == 3 && keys[2] is None,
     ensures

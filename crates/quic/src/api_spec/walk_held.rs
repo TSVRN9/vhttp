@@ -172,12 +172,13 @@ pub proof fn lemma_rx_held(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Opti
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# The PTO period MUST be at least kGranularity to avoid the timer
 //# expiring immediately.
-/// A connection's probe timeout is no less than the timer's granularity.
+/// A connection's probe timeout is no less than the timer's granularity, and that and the client's max_ack_delay.
 pub proof fn lemma_pto_floor(c: SpecConn)
     requires
         crate::api::conn::conn_inv(c),
     ensures
         c.v_pto_spec() >= crate::api::recovery::K_GRANULARITY_US,
+        c.v_pto_spec() >= crate::recovery::sat_add(crate::api::recovery::K_GRANULARITY_US, c.v_peer_mad_spec()),
 {
     super::conn_vocab::unfold::lemma_unfold_v_pto_spec(c);
     let ps = c.paths.paths;

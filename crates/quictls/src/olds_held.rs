@@ -9,6 +9,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_second::*;
 use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_taken::rx_logged;
 use crate::api_spec::qs_view::*;
 use h3::message::SpecResponse;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
@@ -32,6 +33,11 @@ pub open spec fn first_phase(x: SpecKeyPhase) -> bool {
     x.gen == 0 && x.prev_rx is None && x.first_rx is None && x.rx.len() == 0
 }
 
+/// If `b` has a packet opened under its current keys, `a` had: the same keys.
+pub open spec fn first_kept(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>) -> bool {
+    b matches Some(y) ==> y.first_rx is Some ==> (a matches Some(x) && x.gen == y.gen && x.first_rx is Some)
+}
+
 /// From the key phase `a` to `b`, at the time `now`, by the packets of one datagram at most: `held_on`, from `a` or from keys installed
 /// on the way.
 #[verifier::opaque]
@@ -42,32 +48,7 @@ pub open spec fn olds_held(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now
     }
 }
 
-/// What a step makes of its connection's probe timeout to time the keys: that of a connection whose handshake was complete. A step in which
-/// it completes has another of its own, no less than the timer's granularity.
-#[verifier::opaque]
-pub open spec fn timed_by(v: SpecQuicServer) -> u64 {
-    if v.h3s.conn.v_live(PacketKind::OneRtt) { v.h3s.conn.v_pto_spec() } else { K_GRANULARITY_US }
-}
-
-pub proof fn lemma_timed(v: SpecQuicServer)
-    requires
-        v.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
-    ensures
-        K_GRANULARITY_US <= timed_by(v) <= v.h3s.conn.v_pto_spec(),
-{
-    reveal(timed_by);
-}
-
-proof fn lemma_untimed(v: SpecQuicServer)
-    requires
-        !v.h3s.conn.v_live(PacketKind::OneRtt),
-    ensures
-        timed_by(v) == K_GRANULARITY_US,
-{
-    reveal(timed_by);
-}
-
-proof fn lemma_olds_same(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: u64, w: u64)
+pub proof fn lemma_olds_same(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: u64, w: u64)
     requires
         b is None || b == a,
     ensures
@@ -158,7 +139,7 @@ proof fn lemma_olds_rx(c: quic::api_spec::conn_view::SpecConn, keys: Seq<Option<
 
 /// Those of the datagram given again once the handshake was complete.
 #[verifier::spinoff_prover]
-proof fn lemma_olds_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, rand: Seq<u8>, w: u64)
+pub proof fn lemma_olds_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, rand: Seq<u8>, w: u64)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, p, now, rand, b.h3s, b.kp, b.failed_lh),
         a.h3s.conn.v_phase_spec() is Open && !rx_over(a.kp, a.failed_lh) ==> w <= a.h3s.conn.v_pto_spec(),
@@ -178,16 +159,14 @@ proof fn lemma_olds_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, p: P
 proof fn lemma_olds_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, p: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, p, now, rand, b.h3s, b.kp, b.failed_lh),
-        a.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
     ensures
-        olds_held(a.kp, b.kp, now, timed_by(a)),
+        olds_held(a.kp, b.kp, now, a.h3s.conn.v_pto_spec()),
 {
     hide(qs_nn);
     hide(rx_of_kp);
     hide(pipe_receive_rx);
     reveal(h3s_step_receive_kp);
-    lemma_timed(a);
-    lemma_olds_rx(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, timed_by(a));
+    lemma_olds_rx(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now, a.h3s.conn.v_pto_spec());
 }
 
 /// AEAD_LIMIT_REACHED's close keeps the key phase.
@@ -199,38 +178,6 @@ proof fn lemma_olds_close(a: SpecQuicServer, b: SpecQuicServer, now: u64, w: u64
 {
     crate::qsg::kp::lemma_aead_close_kept(a, b, now);
     lemma_olds_same(a.kp, b.kp, now, w);
-}
-
-/// What of `receive_mid_kp` bears on the key phase.
-#[verifier::opaque]
-pub open spec fn mid_parts(refed: bool, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer) -> bool {
-    if refed {
-        &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
-        &&& s2.h3s.conn.v_phase_spec() is Open && !rx_over(s2.kp, s2.failed_lh) ==> s2.h3s.conn.v_pto_spec() >= K_GRANULARITY_US
-        &&& qs_kp_glue(s2b, s3)
-    } else {
-        s3 == s2
-    }
-}
-
-/// The datagram given again, if it was.
-#[verifier::spinoff_prover]
-proof fn lemma_olds_mid(refed: bool, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer)
-    requires
-        mid_parts(refed, d, path, now, r, s2, s2b, s3),
-    ensures
-        olds_held(s2.kp, s3.kp, now, K_GRANULARITY_US),
-{
-    hide(qs_kp_glue);
-    reveal(mid_parts);
-    let w = K_GRANULARITY_US;
-    if refed {
-        lemma_olds_refed(s2, s2b, d, path, now, r.refeed, w);
-        lemma_olds_glue(s2b, s3, now, w);
-        lemma_olds_trans(s2.kp, s2b.kp, s3.kp, now, w);
-    } else {
-        lemma_olds_same(s2.kp, s3.kp, now, w);
-    }
 }
 
 /// The close and what follows it.
@@ -250,22 +197,9 @@ proof fn lemma_olds_end(a: Option<SpecKeyPhase>, s3: SpecQuicServer, s3c: SpecQu
     lemma_olds_trans(a, s3c.kp, new.kp, now, w);
 }
 
-proof fn lemma_mid_floor(v: SpecQuicServer)
-    requires
-        mid_sound(v),
-    ensures
-        v.h3s.conn.v_phase_spec() is Open && !rx_over(v.kp, v.failed_lh) ==> v.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
-{
-    reveal(mid_sound);
-    reveal(sound_here);
-    if v.h3s.conn.v_phase_spec() is Open && !rx_over(v.kp, v.failed_lh) {
-        lemma_pto_floor(v.h3s.conn);
-    }
-}
-
 /// What of `receive_mid_kp` bears on the key phase, as it stands there.
 #[verifier::spinoff_prover]
-proof fn lemma_receive_steps(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+pub proof fn lemma_receive_steps(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
@@ -273,7 +207,7 @@ proof fn lemma_receive_steps(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
         qs_kp_glue(s1, s2),
         refed ==> !old.h3s.conn.v_live(PacketKind::OneRtt) && mid_sound(s2) && qs_kp_glue(s2b, s3) && h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp,
-            s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
+            s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh) && rx_logged(s2, s2b, d),
         !refed ==> s3 == s2,
         qs_aead_close(s3, s3c, now),
         qs_kp_glue(s3c, new),
@@ -281,62 +215,30 @@ proof fn lemma_receive_steps(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
     !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_receive_mids(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
-    s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
-    requires
-        receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
-        old.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
-    ensures
-        olds_held(old.kp, s1.kp, now, timed_by(old)),
-        qs_kp_glue(s1, s2),
-        refed ==> timed_by(old) == K_GRANULARITY_US,
-        mid_parts(refed, d, path, now, r, s2, s2b, s3),
-        qs_aead_close(s3, s3c, now),
-        qs_kp_glue(s3c, new),
-{
-    hide(receive_mid_kp);
-    hide(qs_nn);
-    hide(qs_kp_glue);
-    hide(qs_aead_close);
-    let refed = lemma_receive_steps(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
-    lemma_olds_first(old, s1, d, path, now, r.conn);
-    if refed {
-        lemma_untimed(old);
-        lemma_mid_floor(s2);
-    }
-    reveal(mid_parts);
-    refed
-}
-
-/// `receive`.
+/// `receive` of a connection that opens 1-RTT packets: it times the keys by its probe timeout as it was.
 #[verifier::spinoff_prover]
 pub proof fn lemma_olds_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         receive_step(old, d, path, now, r, new, ev),
-        old.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
+        old.h3s.conn.v_live(PacketKind::OneRtt),
     ensures
-        olds_held(old.kp, new.kp, now, timed_by(old)),
+        olds_held(old.kp, new.kp, now, old.h3s.conn.v_pto_spec()),
 {
     hide(receive_mid_kp);
     hide(qs_kp_glue);
     hide(qs_aead_close);
-    let w = timed_by(old);
+    hide(qs_nn);
+    let w = old.h3s.conn.v_pto_spec();
     let (s1, s2, s2b, s3, s3c) = lemma_receive_at(old, d, path, now, r, new, ev);
-    let refed = lemma_receive_mids(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let refed = lemma_receive_steps(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    lemma_olds_first(old, s1, d, path, now, r.conn);
     lemma_olds_glue(s1, s2, now, w);
     lemma_olds_trans(old.kp, s1.kp, s2.kp, now, w);
-    if refed {
-        lemma_olds_mid(refed, d, path, now, r, s2, s2b, s3);
-        lemma_olds_trans(old.kp, s2.kp, s3.kp, now, w);
-    } else {
-        reveal(mid_parts);
-    }
     lemma_olds_end(old.kp, s3, s3c, new, now, w);
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_receive_at(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>) -> (s: (
+pub proof fn lemma_receive_at(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>) -> (s: (
     SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer))
     requires
         receive_step(old, d, path, now, r, new, ev),
@@ -350,47 +252,25 @@ proof fn lemma_receive_at(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     (s1, s2, s2b, s3, s3c)
 }
 
+/// What of `pump_mid_kp` bears on the key phase, as it stands there.
 #[verifier::spinoff_prover]
-proof fn lemma_pump_mids(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
+pub proof fn lemma_pump_steps(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer) -> (refed: bool)
     requires
         pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c),
     ensures
         qs_kp_glue(old, s2),
-        mid_parts(refed, old.stash->Some_0.0, old.stash->Some_0.1, now, r, s2, s2b, s3),
-        s3c.kp == s3.kp,
+        refed ==> old.stash is Some && timed_well(s2) && qs_kp_glue(s2b, s3) && qs_aead_close(s3, s3c, now) && h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp,
+            s2.failed_lh, qs_nn(s2), old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh)
+            && rx_logged(s2, s2b, old.stash->Some_0.0),
+        !refed ==> s3c.kp == s2.kp,
         qs_kp_glue(s3c, new),
 {
-    hide(qs_kp_glue);
-    reveal(mid_parts);
-    if pump_refeeds(old, s2) {
-        crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
-    }
     pump_refeeds(old, s2)
 }
 
-/// `pump_backlog`: the packets of the datagram kept until the handshake was complete.
 #[verifier::spinoff_prover]
-pub proof fn lemma_olds_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
-    requires
-        pump_step(old, now, r, new, ev, p),
-    ensures
-        olds_held(old.kp, new.kp, now, K_GRANULARITY_US),
-{
-    hide(pump_mid_kp);
-    hide(qs_kp_glue);
-    let w = K_GRANULARITY_US;
-    let (s2, s2b, s3, s3c) = lemma_pump_at(old, now, r, new, ev, p);
-    let refed = lemma_pump_mids(old, now, r, new, s2, s2b, s3, s3c);
-    lemma_olds_glue(old, s2, now, w);
-    lemma_olds_mid(refed, old.stash->Some_0.0, old.stash->Some_0.1, now, r, s2, s2b, s3);
-    lemma_olds_trans(old.kp, s2.kp, s3.kp, now, w);
-    lemma_olds_glue(s3c, new, now, w);
-    lemma_olds_trans(old.kp, s3c.kp, new.kp, now, w);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_pump_at(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat)) -> (s: (
+pub proof fn lemma_pump_at(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat)) -> (s: (
     SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer))
     requires
         pump_step(old, now, r, new, ev, p),
@@ -474,6 +354,39 @@ pub proof fn lemma_olds_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     lemma_olds_trans(old.kp, m.kp, new.kp, now, w);
 }
 
+/// Nor does it open a packet.
+#[verifier::spinoff_prover]
+pub proof fn lemma_first_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, out),
+    ensures
+        first_kept(old.kp, new.kp),
+{
+    hide(qs_aead_close);
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, out);
+    assert(first_kept(old.kp, i.kp));
+    assert(m.kp == i.kp) by {
+        reveal(qs_aead_close);
+    }
+    lemma_first_sealed(m, now, new, p, out);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_first_sealed(m: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        qs_tx_kp(m, now, new, p, out),
+    ensures
+        first_kept(m.kp, new.kp),
+{
+    hide(protect_keyed_kp);
+    reveal(qs_tx_kp);
+    if p is Some && m.kp is Some {
+        lemma_rx_sealed(new.h3s.conn.v_out_log().last().packets, m.keys, m.kp->Some_0);
+    }
+}
+
 /// The key phase forgotten, or kept as it was.
 pub open spec fn olds_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     b.kp is None || b.kp == a.kp
@@ -484,6 +397,7 @@ pub proof fn lemma_olds_kept(a: SpecQuicServer, b: SpecQuicServer, now: u64, w: 
         olds_kept(a, b),
     ensures
         olds_held(a.kp, b.kp, now, w),
+        first_kept(a.kp, b.kp),
 {
     lemma_olds_same(a.kp, b.kp, now, w);
 }

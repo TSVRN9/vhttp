@@ -595,6 +595,26 @@ pub open spec fn pump_refeeds(old: SpecQuicServer, s2: SpecQuicServer) -> bool {
     &&& old.stash is Some
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# PTO = smoothed_rtt + max(4*rttvar, kGranularity) + max_ack_delay
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO period MUST be at least kGranularity to avoid the timer
+//# expiring immediately.
+/// The least probe timeout for 1-RTT packets by the log `log`: the timer's granularity and the client's max_ack_delay.
+pub open spec fn least_pto(log: Seq<crate::glue::TlsCall>) -> u64 {
+    quic::recovery::sat_add(quic::api::recovery::K_GRANULARITY_US, super::qs_ran::ack_tp_in(log).mad)
+}
+
+/// By the log `log` TLS answered with the client's transport parameters.
+pub open spec fn params_known(log: Seq<crate::glue::TlsCall>) -> bool {
+    tls::rfc8446_run::params_in(super::qs_tls::answers(log)) is Some
+}
+
+/// What times the old keys at the connection `v`: the client's parameters are known, and its probe timeout is no less than `least_pto`.
+pub open spec fn timed_well(v: SpecQuicServer) -> bool {
+    params_known(v.log) && v.h3s.conn.v_pto_spec() >= least_pto(v.log)
+}
+
 /// The stash's refeed in a pump, from `s2` (the CRYPTO feed's state) to `s3c`: `receive_mid_kp`'s refeed half and
 /// AEAD_LIMIT_REACHED's check, or nothing of the key phase.
 pub open spec fn pump_refeed_kp(
@@ -609,7 +629,7 @@ pub open spec fn pump_refeed_kp(
 ) -> bool {
     if refed {
         // the connection's probe timeout, by which a phase of the stash's packet is timed (RFC 9001 §6.5)
-        &&& s2.h3s.conn.v_pto_spec() >= quic::api::recovery::K_GRANULARITY_US
+        &&& timed_well(s2)
         &&& h3s_step_refeed_kp(
             s2.h3s,
             s2.keys,

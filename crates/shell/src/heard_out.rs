@@ -101,13 +101,25 @@ pub open spec fn number_under(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //# packet number from the current key phase uses the previous packet
 //# protection keys;
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-//# The PTO period MUST be at least kGranularity to avoid the timer
-//# expiring immediately.
+//# PTO = smoothed_rtt + max(4*rttvar, kGranularity) + max_ack_delay
+/// The least that the probe timeout for 1-RTT packets can be, whatever the round trip: the timer's granularity and the client's max_ack_delay.
+pub open spec fn least_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> u64 {
+    quic::recovery::sat_add(K_GRANULARITY_US, their_mad(tls(h, cfg, l, a).1))
+}
+
 /// The keys of generation `g` are still due for the packet `pn` of `h[at]`, whatever showed the next: it is numbered below each packet that did
-/// before `h[at]`, and came less than three times the least probe timeout there is, the timer's granularity, after each.
+/// before `h[at]`, and came less than three times `least_wait` after each.
 pub open spec fn still_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat, pn: u64) -> bool {
     forall|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg)
-        ==> pn < number_under(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg) && ev_now(h[at]) < pto3_after(ev_now(h[i]), K_GRANULARITY_US)
+        ==> pn < number_under(h, cfg, l, a, ev_data(h[i]), g + 1, off, lg) && ev_now(h[at]) < pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a))
+}
+
+pub proof fn lemma_least_some(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        least_wait(h, cfg, l, a) >= 1_000,
+{
+    hide(their_mad);
+    hide(tls);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
@@ -116,9 +128,9 @@ pub open spec fn still_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 /// A generation that a server has to try on the packet at `off` of `h[at]`, by the acts `a` before it (RFC 9001 §6.1 to §6.5): the packet has its Key
 /// Phase bit, and it is the last one used, no packet of the next having come; or the next one, if a client may have sent the packet `pn` under it
 /// (`master::may_update`); or, once a 1-RTT packet of the client's was opened (`app_opened`), the last one used, or the one before it if no packet
-/// came under the next after the last used, while it is due (`still_due`): until a packet under the generation after it came, and a short while
-/// on. That while is three times the granularity of the timer, not yet three times the connection's probe timeout: docs/carryovers.tsv,
-/// e4-gen-tried.
+/// came under the next after the last used, while it is due (`still_due`): until a packet under the generation after it came, and a while on. That
+/// while is three times the least that the client's max_ack_delay lets the probe timeout be, not yet three times the connection's own, which its
+/// round trips make longer: docs/carryovers.tsv, e4-gen-tried.
 #[verifier::opaque]
 pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind, pn: u64) -> bool {
     k is OneRtt ==> {
@@ -281,14 +293,27 @@ proof fn lemma_came_opened(log: Seq<TlsCall>, d: Seq<u8>, g: nat, pn: u64) -> (r
 }
 
 /// What the key phase `x` has of the keys before its own, told by the datagrams before `h[at]`: they are gone only if one that showed `x`'s generation
-/// came three times the least probe timeout before `h[at]` or earlier; and the lowest number under `x`'s own is one that such a datagram showed.
+/// came three times `least_wait` before `h[at]` or earlier; and the lowest number under `x`'s own is one that such a datagram showed.
 pub open spec fn olds_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, x: SpecKeyPhase) -> bool {
     x.gen > 0 ==> {
         &&& x.prev_rx is None ==> x.first_rx is Some && exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg,
-            l, a, ev_data(h[i]), x.gen, off, lg) && ev_now(h[at]) >= pto3_after(ev_now(h[i]), K_GRANULARITY_US)
+            l, a, ev_data(h[i]), x.gen, off, lg) && ev_now(h[at]) >= pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a))
         &&& x.first_rx matches Some(f) ==> exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg,
             l, a, ev_data(h[i]), x.gen, off, lg) && number_under(h, cfg, l, a, ev_data(h[i]), x.gen, off, lg) == f
     }
+}
+
+/// The least probe timeout by the connection's log is that by the acts of its life.
+proof fn lemma_least_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+    requires
+        slot_told(h, cfg, l, q),
+    ensures
+        least_wait(h, cfg, l, l.acts) == quictls::api_spec::qs_kp::least_pto(q.log),
+{
+    hide(tls);
+    crate::ran::lemma_tls_at(h, cfg, l, q);
+    reveal(crate::ran::tls_at);
+    crate::home_log::lemma_tp_same(q.log);
 }
 
 /// So of an open connection, at the time of `h[at]` (`old_keys::olds_told`).
@@ -301,6 +326,7 @@ proof fn lemma_olds_shown(s: SpecServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, c
         at == s.hist.len(),
         ev_now(h[at]) == s.last_now,
         told_by(h, cfg.chains, l, s.slots[c].q.log),
+        least_wait(h, cfg, l, l.acts) == quictls::api_spec::qs_kp::least_pto(s.slots[c].q.log),
         s.slots[c].q.log.len() > 0,
         s.slots[c].q.kp is Some,
         all_rx_came(s.hist, s.slots[c].q.log, kp_rx(s.slots[c].q.kp)),
@@ -309,6 +335,9 @@ proof fn lemma_olds_shown(s: SpecServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, c
 {
     hide(keys_of);
     hide(kp_pn);
+    hide(least_wait);
+    hide(quictls::api_spec::qs_kp::least_pto);
+    hide(quictls::api_spec::qs_kp::params_known);
     let (q, hist) = (s.slots[c].q, s.hist);
     let x = q.kp->0;
     assert(slot_olds(hist, q, s.last_now)) by {
@@ -325,7 +354,7 @@ proof fn lemma_olds_shown(s: SpecServer, h: Seq<Ev>, cfg: SpecConfig, l: Life, c
             assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
         }
         if x.prev_rx is None {
-            let i = choose|i: int| #[trigger] timed_from(hist, q.log, x, K_GRANULARITY_US, i);
+            let i = choose|i: int| #[trigger] timed_from(hist, q.log, x, quictls::api_spec::qs_kp::least_pto(q.log), i);
             assert(h[i] == hist[i]);
             let pn = choose|pn: u64| #[trigger] came_as(q.log, ev_data(hist[i]), x.gen, pn);
             let r = lemma_came_shown(h, cfg, l, q.log, ev_data(h[i]), x.gen, pn);
@@ -480,11 +509,12 @@ proof fn lemma_olds_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
 {
     hide(keys_of);
     hide(kp_pn);
+    hide(least_wait);
     let g = (x.gen - 1) as nat;
     assert(g + 1 == x.gen);
     if x.prev_rx is None {
         let (i, off, lg) = choose|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg,
-            l, a, ev_data(h[i]), x.gen, off, lg) && ev_now(h[at]) >= pto3_after(ev_now(h[i]), K_GRANULARITY_US);
+            l, a, ev_data(h[i]), x.gen, off, lg) && ev_now(h[at]) >= pto3_after(ev_now(h[i]), least_wait(h, cfg, l, a));
         lemma_shows_life(h, cfg, l, z, a, ev_data(h[i]), g + 1, off, lg);
     }
     if let Some(f) = x.first_rx {
@@ -495,6 +525,7 @@ proof fn lemma_olds_tried(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
 }
 
 /// `shows_gen` and `number_under` read of a life its ID and its transport parameters.
+#[verifier::spinoff_prover]
 proof fn lemma_shows_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, d: Seq<u8>, g: nat, off: nat, lg: Option<u64>)
     requires
         l.odcid == z.odcid && l.tp == z.tp,
@@ -502,8 +533,11 @@ proof fn lemma_shows_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
     ensures
         shows_gen(h, cfg, z, a, d, g, off, lg),
         number_under(h, cfg, z, a, d, g, off, lg) == number_under(h, cfg, l, a, d, g, off, lg),
+        least_wait(h, cfg, z, a) == least_wait(h, cfg, l, a),
 {
     hide(keys_of);
+    hide(tls);
+    crate::sealed::lemma_tls_life(h, cfg, l, z, a);
     crate::sealed::lemma_keys_life(h, cfg, l, z, a);
     let k = PacketKind::OneRtt;
     let x = quic::conn::space_idx(k);
@@ -831,11 +865,12 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
     assert(l.odcid == z.odcid && l.tp == z.tp && s.hist.is_prefix_of(h) && at == s.hist.len()) by {
         reveal(led_here);
     }
-    assert(q.log.len() > 0 && told_by(h, cfg.chains, l, q.log)) by {
+    assert(q.log.len() > 0 && slot_told(h, cfg, l, q)) by {
         reveal(view_known);
         reveal(first_rx);
     }
     if q.kp is Some {
+        lemma_least_same(h, cfg, l, q);
         lemma_phase_there(s, w, h, cfg, c, at);
         assert(all_rx_came(s.hist, q.log, kp_rx(q.kp))) by {
             reveal(slots_led);

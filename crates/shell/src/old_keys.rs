@@ -1,6 +1,6 @@
 //! RFC 9001 §6.1, §6.5 over the run: a connection that has no receive keys of the phase before the current one had a packet under the current one
-//! and kept them until their time was up (`slot_olds`), which is at least three probe timeouts after a datagram that showed the current phase
-//! came. quictls says what each step does to them (`olds_held`); here it is kept over each connection, by induction over the run.
+//! and kept them until their time was up (`slot_olds`), which is at least three times `least_pto`, the least that the probe timeout can be for
+//! this client, after a datagram that showed the current phase came. quictls says what each step does to them (`olds_held`); here it is kept over each connection, by induction over the run.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -15,22 +15,24 @@ use crate::outs::*;
 use crate::recovered::chain_of;
 use crate::theorem::*;
 use crate::wrote::*;
-use quic::api::recovery::K_GRANULARITY_US;
 use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::p4d::{pto3_after, SpecKeyPhase};
-use quic::api_spec::walk_held::{held_on, lemma_pto_floor};
+use quic::api_spec::pipe_step::opens_1rtt;
+use quic::api_spec::walk_held::held_on;
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::route::{ConnId, SpecRoute};
 use quictls::api::*;
 use quictls::api_spec::qs_held::{installed, log_ext};
-use quictls::api_spec::qs_kp::kp_timeout_next;
+use quictls::api_spec::qs_kp::{kp_timeout_next, least_pto, params_known, timed_well};
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_taken::came_as;
+use quictls::api_spec::qs_tls::ran_ok;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quictls::glue::TlsCall;
 use quictls::olds_held::*;
+use quictls::olds_least::*;
 use quictls::updates::*;
 use tls::flight::Level;
 
@@ -54,7 +56,7 @@ pub open spec fn timed_from(h: Seq<Ev>, log: Seq<TlsCall>, x: SpecKeyPhase, w: u
 pub open spec fn slot_olds(h: Seq<Ev>, q: SpecQuicServer, t: u64) -> bool {
     q.kp matches Some(x) ==> x.gen > 0 ==> {
         &&& x.prev_rx is None ==> x.first_rx is Some && t >= x.prev_until
-        &&& x.first_rx matches Some(f) ==> x.rx.contains((f, x.gen)) && exists|at: int| #[trigger] timed_from(h, q.log, x, K_GRANULARITY_US, at)
+        &&& x.first_rx matches Some(f) ==> x.rx.contains((f, x.gen)) && params_known(q.log) && exists|at: int| #[trigger] timed_from(h, q.log, x, least_pto(q.log), at)
     }
 }
 
@@ -77,7 +79,9 @@ pub open spec fn olds_told(s: SpecServer) -> bool {
 proof fn lemma_olds_on(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, t: u64)
     requires
         slot_olds(h, p, t),
-        olds_held(p.kp, q.kp, t, K_GRANULARITY_US),
+        olds_held(p.kp, q.kp, t, least_pto(q.log)),
+        params_known(q.log) || first_kept(p.kp, q.kp),
+        ran_ok(q.log, q.tls),
         log_ext(p.log, q.log),
         h.is_prefix_of(h2),
         come_by(h2, t),
@@ -85,13 +89,18 @@ proof fn lemma_olds_on(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicSe
     ensures
         slot_olds(h2, q, t),
 {
+    hide(least_pto);
+    hide(params_known);
     reveal(slot_olds);
     if let Some(y) = q.kp {
         if y.gen > 0 {
-            let w = K_GRANULARITY_US;
+            let w = least_pto(q.log);
             let x = lemma_from_phase(p.kp, y, t, w);
             let same = x.gen == y.gen && x.first_rx is Some;
             assert(same ==> p.kp == Some(x));
+            if p.kp matches Some(z) && z.gen > 0 && z.first_rx is Some {
+                lemma_least_stays(p.log, q);
+            }
             if let Some(f) = y.first_rx {
                 if same {
                     if y.first_rx == x.first_rx {
@@ -155,8 +164,8 @@ proof fn lemma_olds_due(h: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, t: u64
     if q.kp is Some && q.kp->Some_0.gen > 0 {
         let (x, y) = (p.kp->Some_0, q.kp->Some_0);
         if x.first_rx is Some {
-            let at = choose|at: int| #[trigger] timed_from(h, p.log, x, K_GRANULARITY_US, at);
-            assert(timed_from(h, q.log, y, K_GRANULARITY_US, at));
+            let at = choose|at: int| #[trigger] timed_from(h, p.log, x, least_pto(p.log), at);
+            assert(timed_from(h, q.log, y, least_pto(q.log), at));
         }
     }
 }
@@ -173,9 +182,9 @@ proof fn lemma_olds_later(h: Seq<Ev>, h2: Seq<Ev>, q: SpecQuicServer, t: u64, t2
     reveal(slot_olds);
     if q.kp is Some && q.kp->Some_0.first_rx is Some && q.kp->Some_0.gen > 0 {
         let x = q.kp->Some_0;
-        let at = choose|at: int| #[trigger] timed_from(h, q.log, x, K_GRANULARITY_US, at);
+        let at = choose|at: int| #[trigger] timed_from(h, q.log, x, least_pto(q.log), at);
         quictls::api_spec::qs_held::lemma_ext_refl(q.log);
-        lemma_timed_on(h, h2, q.log, q.log, x, x, K_GRANULARITY_US, at);
+        lemma_timed_on(h, h2, q.log, q.log, x, x, least_pto(q.log), at);
     }
 }
 
@@ -183,8 +192,76 @@ proof fn lemma_olds_later(h: Seq<Ev>, h2: Seq<Ev>, q: SpecQuicServer, t: u64, t2
 
 /// What a unit at the time `t` does to a connection it does not send for.
 pub open spec fn olds_went(p: SpecQuicServer, q: SpecQuicServer, t: u64) -> bool {
-    ||| olds_held(p.kp, q.kp, t, K_GRANULARITY_US)
+    ||| olds_held(p.kp, q.kp, t, least_pto(q.log)) && (params_known(q.log) || first_kept(p.kp, q.kp))
     ||| (q.kp is None || p.kp is Some && q.kp == Some(kp_timeout_next(p.kp->Some_0, t))) && q.log == p.log
+}
+
+/// Whether the connection opens 1-RTT packets, and then by what it times the old keys.
+proof fn lemma_well_here(s: SpecServer, c: ConnId)
+    requires
+        crate::dropped::slots_sound(s),
+        ran_ok(s.slots[c].q.log, s.slots[c].q.tls),
+        s.slots.contains_key(c),
+    ensures
+        s.slots[c].q.keys.len() == 3,
+        opens_1rtt(s.slots[c].q.h3s.conn) ==> timed_well(s.slots[c].q),
+{
+    hide(timed_well);
+    reveal(crate::dropped::slots_sound);
+    reveal(crate::dropped::slot_sound);
+    if opens_1rtt(s.slots[c].q.h3s.conn) {
+        lemma_well(s.slots[c].q);
+    }
+}
+
+/// A datagram that reaches the connection.
+#[verifier::spinoff_prover]
+proof fn lemma_deliver_olds(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        delivered(old, c, d, from, now, rnd, new),
+        crate::dropped::slots_sound(old),
+        ran_ok(old.slots[c].q.log, old.slots[c].q.tls),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+    ensures
+        olds_held(old.slots[c].q.kp, new.slots[c].q.kp, now, least_pto(new.slots[c].q.log)),
+        params_known(new.slots[c].q.log) || first_kept(old.slots[c].q.kp, new.slots[c].q.kp),
+{
+    hide(least_pto);
+    hide(params_known);
+    hide(timed_well);
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+    lemma_well_here(old, c);
+    lemma_least_receive(p, d, path, now, rnd, q, ev);
+    lemma_least_held(p.kp, q.kp, now, q.log);
+}
+
+/// One that does not leaves it as it was, but for a Stateless Reset.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_past(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        !(route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new)),
+    ensures
+        olds_kept(old.slots[c].q, new.slots[c].q),
+{
+    let (p, q) = (old.slots[c].q, new.slots[c].q);
+    match route_spec(old.route, d) {
+        SpecRoute::Reset(e) if e == c => {
+            let tail = d.subrange(d.len() - 16, d.len() as int);
+            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
+            lemma_olds_others(p, q);
+        },
+        SpecRoute::NewInitial => {
+            assert(initial_ok(old, d, from, now, rnd, new));
+            assert(new.slots[c] == old.slots[c]);
+        },
+        _ => {
+            assert(new.slots[c] == old.slots[c]);
+        },
+    }
 }
 
 #[verifier::spinoff_prover]
@@ -192,40 +269,19 @@ proof fn lemma_dgram_olds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     requires
         dispatch_ok(old, d, from, now, rnd, new),
         crate::dropped::slots_sound(old),
+        ran_ok(old.slots[c].q.log, old.slots[c].q.tls),
         old.slots.contains_key(c) && new.slots.contains_key(c),
     ensures
-        olds_held(old.slots[c].q.kp, new.slots[c].q.kp, now, K_GRANULARITY_US),
+        olds_held(old.slots[c].q.kp, new.slots[c].q.kp, now, least_pto(new.slots[c].q.log)),
+        params_known(new.slots[c].q.log) || first_kept(old.slots[c].q.kp, new.slots[c].q.kp),
 {
-    let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let w = K_GRANULARITY_US;
-    match route_spec(old.route, d) {
-        SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
-            let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
-                path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
-            assert(p.h3s.conn.v_pto_spec() >= w) by {
-                reveal(crate::dropped::slots_sound);
-                reveal(crate::dropped::slot_sound);
-                lemma_pto_floor(p.h3s.conn);
-            }
-            lemma_olds_receive(p, d, path, now, rnd, q, ev);
-            lemma_timed(p);
-            lemma_olds_less(p.kp, q.kp, now, timed_by(p), w);
-        },
-        SpecRoute::Reset(e) if e == c => {
-            let tail = d.subrange(d.len() - 16, d.len() as int);
-            let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(p, tail, now, q, ev);
-            lemma_olds_others(p, q);
-            lemma_olds_kept(p, q, now, w);
-        },
-        SpecRoute::NewInitial => {
-            assert(initial_ok(old, d, from, now, rnd, new));
-            assert(new.slots[c] == old.slots[c]);
-            lemma_olds_kept(p, q, now, w);
-        },
-        _ => {
-            assert(new.slots[c] == old.slots[c]);
-            lemma_olds_kept(p, q, now, w);
-        },
+    hide(dispatch_ok);
+    hide(delivered);
+    if route_spec(old.route, d) == SpecRoute::Existing(c) && delivered(old, c, d, from, now, rnd, new) {
+        lemma_deliver_olds(old, c, d, from, now, rnd, new);
+    } else {
+        lemma_dgram_past(old, d, from, now, rnd, new, c);
+        lemma_olds_kept(old.slots[c].q, new.slots[c].q, now, least_pto(new.slots[c].q.log));
     }
 }
 
@@ -234,13 +290,14 @@ proof fn lemma_unit_olds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
         unit_turn(old, u),
+        ran_ok(old.slots[c].q.log, old.slots[c].q.tls),
         old.slots.contains_key(c) && new.slots.contains_key(c),
         !(u matches Unit::Transmit { slot, .. } && slot == c),
     ensures
         olds_went(old.slots[c].q, new.slots[c].q, old.last_now),
 {
     let (p, q) = (old.slots[c].q, new.slots[c].q);
-    let (t, w) = (old.last_now, K_GRANULARITY_US);
+    let (t, w) = (old.last_now, least_pto(q.log));
     lemma_olds_kept(p, p, t, w);
     match u {
         Unit::Datagram { d, from, now, rnd } => lemma_dgram_olds(old, d, from, now, rnd, new, c),
@@ -260,7 +317,8 @@ proof fn lemma_unit_olds(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
                 old.backlog.contains(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] pump_step(
                     old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e));
             if e == c {
-                lemma_olds_pump(p, now, rnd, q, ev, prog);
+                lemma_least_pump(p, now, rnd, q, ev, prog);
+                lemma_least_held(p.kp, q.kp, t, q.log);
             }
         },
         Unit::Transmit { slot, now } => {
@@ -304,11 +362,12 @@ proof fn lemma_chain_olds(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
         sends_chain(old, c, now, new, chain, paths),
         0 <= m < chain.len(),
     ensures
-        olds_held(old.slots[c].q.kp, chain[m].kp, now, K_GRANULARITY_US),
+        olds_held(old.slots[c].q.kp, chain[m].kp, now, least_pto(old.slots[c].q.log)),
+        first_kept(old.slots[c].q.kp, chain[m].kp),
         chain[m].log == old.slots[c].q.log,
     decreases m,
 {
-    let w = K_GRANULARITY_US;
+    let w = least_pto(old.slots[c].q.log);
     let k = new.hist.len() - old.hist.len();
     if m == 0 {
         lemma_olds_kept(old.slots[c].q, chain[0], now, w);
@@ -319,9 +378,11 @@ proof fn lemma_chain_olds(old: SpecServer, c: ConnId, now: u64, new: SpecServer,
             assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, m - 1));
             let out = ev_data(new.hist[old.hist.len() + m - 1]);
             lemma_olds_transmit(p, now, q, Some(paths[m - 1]), out, w);
+            lemma_first_transmit(p, now, q, Some(paths[m - 1]), out);
             lemma_transmit_went(p, now, q, Some(paths[m - 1]), out);
         } else if q != p {
             lemma_olds_transmit(p, now, q, None, Seq::empty(), w);
+            lemma_first_transmit(p, now, q, None, Seq::empty());
             lemma_transmit_went(p, now, q, None, Seq::empty());
         } else {
             lemma_olds_kept(p, q, now, w);
@@ -399,6 +460,7 @@ proof fn lemma_slot_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         old.last_now <= new.last_now,
         u is Observe || new.last_now == old.last_now,
         sends_told(old, w),
+        sends_told(new, w2),
         slots_led(old, w),
         slots_led(new, w2),
         w.who.dom() == old.slots.dom(),
@@ -425,6 +487,9 @@ proof fn lemma_slot_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
     }
     assert(w.who.dom().contains(c));
     assert(gens_told(old.hist, w.ls[w.who[c]].acts, p));
+    assert(ran_ok(p.log, p.tls) && ran_ok(q.log, q.tls)) by {
+        reveal(heard_ok);
+    }
     if u is Observe {
         assert(q == p);
         lemma_olds_later(old.hist, new.hist, p, t, new.last_now);
@@ -436,7 +501,7 @@ proof fn lemma_slot_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
         lemma_olds_on(old.hist, new.hist, p, q, t);
     } else {
         lemma_unit_olds(old, u, new, c);
-        if olds_held(p.kp, q.kp, t, K_GRANULARITY_US) {
+        if olds_held(p.kp, q.kp, t, least_pto(q.log)) && (params_known(q.log) || first_kept(p.kp, q.kp)) {
             assert(stash_told(old.hist, w.owner, w.who[c], old.slots[c])) by {
                 reveal(heard_ok);
             }
@@ -495,7 +560,8 @@ pub proof fn lemma_olds_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(unit_ok(old, u, run[i + 1]) && unit_turn(old, u));
     lemma_led_step(h, cfg, run, units, i);
     lemma_wrote_upto(h, cfg, run, units, i);
-    assert(sends_told(old, w)) by {
+    lemma_wrote_upto(h, cfg, run, units, k);
+    assert(sends_told(old, w) && sends_told(new, w2)) by {
         reveal(led_at);
     }
     lemma_slots_upto(h, cfg, run, units, i);

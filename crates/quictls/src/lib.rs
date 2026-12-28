@@ -36,6 +36,9 @@ pub mod updates;
 pub mod olds_held;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod olds_least;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
 pub mod worn_out;
 pub mod qsg;
 pub mod glue;

@@ -1102,9 +1102,34 @@ pub proof fn lemma_tp_logged(v: SpecQuicServer)
     }
 }
 
+/// So the old 1-RTT keys of one whose handshake is complete are timed by those parameters.
+#[verifier::spinoff_prover]
+pub proof fn lemma_timed_well(v: SpecQuicServer)
+    requires
+        qsg_core_ok(v),
+        ran_ok(v.log, v.tls),
+        tls::rfc8446::rfc8446_server(v.tls.cfg, v.tls.tp, v.tls.wire),
+        tls::api_spec::tls_left_ok(v.tls),
+        quic::api::conn::conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.h3s.conn.v_live(PacketKind::OneRtt),
+    ensures
+        crate::api_spec::qs_kp::timed_well(v),
+{
+    let c = v.h3s.conn;
+    lemma_tp_logged(v);
+    lemma_unfold_v_peer_ack_tp_spec(c);
+    quic::api_spec::walk_held::lemma_pto_floor(c);
+    assert(v.tls.hs.phase is Complete) by {
+        reveal(qsg_done_ok);
+        reveal(qsg_known_ok);
+    }
+    crate::olds_least::lemma_known(v);
+}
+
 /// The client's parameters go on TLS's record with the handshake secrets.
 #[verifier::spinoff_prover]
-proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, w: tls::rfc8446::SpecHsWire)
+pub proof fn lemma_params_secrets(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, w: tls::rfc8446::SpecHsWire)
     requires
         tls::rfc8446::rfc8446_server(cfg, tp, w),
         w.peer_tp is Some,
