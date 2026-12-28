@@ -39,3 +39,9 @@ Checked per module (seed 0): quic `api_spec::numbered`, `api_spec::ld_acked`, `c
 `api_spec::qs_step`, `compose`, `qsg::ops`, `qsg::worn`, `api`, `resets`, `shut`; shell `gone_pn`, `gone_idle`, `gone_home`, `blind_gone`, `act_ok`.
 `cargo test -p quic -p quictls -p shell` passes. No crate ran whole on the merged tree, no five seeds, no ct-check.
 Not of this branch: the subagent's whole-shell run had `home_crypto.rs:835` fail a precondition, as it does on the base.
+
+## Merged with phase-cl-gone at 23396c974
+
+Two conflicts: `gone.rs` (both additions kept) and `shut_ticks.rs` (the base's split of `lemma_idle_unit` taken, mine dropped). One break:
+`gone_kept::lemma_drained_step`, new on the base, now requires the old slot's stash on its path. Red here and on the base alike: `proof-callers`
+(three born lemmas), `sc_conn_view --check` (`conn_step.rs`, `bridge.rs`), `carryovers`.
