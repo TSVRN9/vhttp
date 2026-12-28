@@ -56,7 +56,7 @@ pub open spec fn call_over(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>, timed: 
 /// A timer closed `a` at `now`: a deadline of its own had passed, or the validation of the path it sends on had failed.
 pub open spec fn timer_over(a: SpecConn, now: u64) -> bool {
     ||| a.v_deadline_passed(clamped(now, a.now))
-    ||| expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now), a.v_pto_spec())
+    ||| expired(a.paths.paths.path(a.paths.paths.active_spec()), clamped(now, a.now))
 }
 
 /// A call that sends nothing and is no timer's.
