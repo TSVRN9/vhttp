@@ -106,7 +106,7 @@ pub open spec fn plains(a: Seq<Act>) -> Seq<SpecPlain>
     }
 }
 
-proof fn lemma_plains_strip(a: Seq<Act>)
+pub proof fn lemma_plains_strip(a: Seq<Act>)
     ensures
         plains(strip(a)) == plains(a),
     decreases a.len(),
@@ -183,7 +183,7 @@ proof fn lemma_plains_top(a: Seq<Act>, k: PacketKind)
 }
 
 /// The whole life's packets are those its connection processed.
-proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
+pub proof fn lemma_plains_told(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         w.who.contains_key(c),
         world_ok(s, w),
@@ -778,8 +778,14 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     }
 }
 
+/// Slot `c`'s connection is open. Opaque: the open term in the `requires` of a lemma over a whole run sends Z3 into a matching loop.
+#[verifier::opaque]
+pub open spec fn open_slot(s: SpecServer, c: ConnId) -> bool {
+    s.slots[c].q.h3s.conn.v_phase_spec() is Open
+}
+
 /// An act opened after the packets that `a` had is one of the packets after them.
-proof fn lemma_plain_new(a: Seq<Act>, b: Seq<Act>, i: int) -> (x: int)
+pub proof fn lemma_plain_new(a: Seq<Act>, b: Seq<Act>, i: int) -> (x: int)
     requires
         a.len() <= i < b.len(),
         b.take(a.len() as int) == a,
@@ -818,46 +824,39 @@ proof fn lemma_plains_grew(a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-/// Over unit `k`, of an open slot that was there: the acts of its life go on, and each packet they opened since is one the
-/// connection logged since, on one path, whose address it came from.
+/// Each packet that the acts of `a` to `b` opened is one that `p` to `q` logged since, on `path`, whose address in `m` it came from.
+pub open spec fn opened_on(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, p: SpecConn, q: SpecConn, m: Map<PathId, Addr>, path: PathId) -> bool {
+    forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> {
+        &&& m.contains_key(path)
+        &&& ev_peer(h[b[i]->Opened_at]) == m[path]
+        &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
+    }
+}
+
+/// ... of one unit, by what it goes by.
 #[verifier::spinoff_prover]
-pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> (path: PathId)
+proof fn lemma_new_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId) -> (path: PathId)
     requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        0 <= k < units.len(),
-        run[k].slots.contains_key(c),
-        run[k + 1].slots.contains_key(c),
-        run[k + 1].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        road_facts(h, old, u, new, w, w2, fs),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        open_slot(new, c),
     ensures
-        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k + 1).0.who.contains_key(c)
-            && led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
-        ({
-            let j = led_of(run, units, k).0.who[c];
-            let (a, b) = (whole_of(run, units, k)[j], whole_of(run, units, k + 1)[j]);
-            let (p, q) = (run[k].slots[c].q.h3s.conn, run[k + 1].slots[c].q.h3s.conn);
-            &&& a.len() <= b.len() && b.take(a.len() as int) == a
-            &&& forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened ==> {
-                &&& run[k + 1].slots[c].addrs.contains_key(path)
-                &&& ev_peer(h[b[i]->Opened_at]) == run[k + 1].slots[c].addrs[path]
-                &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
-            }
-        }),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        fs[w.who[c]].len() <= whole_next(old, u, new, w, w2, fs)[w.who[c]].len(),
+        whole_next(old, u, new, w, w2, fs)[w.who[c]].take(fs[w.who[c]].len() as int) == fs[w.who[c]],
+        opened_on(h, fs[w.who[c]], whole_next(old, u, new, w, w2, fs)[w.who[c]], old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn,
+            new.slots[c].addrs, path),
 {
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(led_of);
-    hide(whole_of);
     hide(came_along);
-    let (old, u, new) = (run[k], units[k], run[k + 1]);
-    let (w, w2) = (led_of(run, units, k).0, led_of(run, units, k + 1).0);
-    let (fs, gs) = (whole_of(run, units, k), whole_of(run, units, k + 1));
-    lemma_road_facts(h, cfg, run, units, k);
     reveal(road_facts);
     lemma_both_lead(h, old, u, new, w, w2, c);
     crate::home_rtt::lemma_same_who(h, old, u, new, w, w2, c);
+    let gs = whole_next(old, u, new, w, w2, fs);
     let j = w.who[c];
     let (a, b) = (fs[j], gs[j]);
+    assert(new.slots[c].q.h3s.conn.v_phase_spec() is Open) by {
+        reveal(open_slot);
+    }
     lemma_new_opened(old, u, new, w, w2, fs, h, c);
     assert(world_ok(old, w) && world_ok(new, w2) && new.hist.is_prefix_of(h)) by {
         reveal(unit_at);
@@ -865,6 +864,7 @@ pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_plains_told(h, cfg, old, w, fs, c);
     lemma_plains_told(h, cfg, new, w2, gs, c);
     let (p, q) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let m2 = new.slots[c].addrs;
     assert(p.rs is Some) by {
         reveal(amps_told);
         assert(slot_amp(h, old, w, c));
@@ -877,8 +877,8 @@ pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         let len = choose|len: nat| #[trigger] conn_fed(p, q, Some(path), len);
         reveal(quic::api_spec::conn_fed::conn_fed);
         assert forall|i: int| a.len() <= i < b.len() && (#[trigger] b[i]) is Opened implies {
-            &&& new.slots[c].addrs.contains_key(path)
-            &&& ev_peer(h[b[i]->Opened_at]) == new.slots[c].addrs[path]
+            &&& m2.contains_key(path)
+            &&& ev_peer(h[b[i]->Opened_at]) == m2[path]
             &&& exists|x: int| p.rx_log.len() <= x < q.rx_log.len() && (#[trigger] q.rx_log[x]).p == b[i]->Opened_p && q.rx_log[x].path == path
         } by {
             let x = lemma_plain_new(a, b, i);
@@ -892,6 +892,35 @@ pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     } else {
         0
     }
+}
+
+/// Over unit `k`, of an open slot that was there: the acts of its life go on, and each packet they opened since is one the
+/// connection logged since, on one path, whose address it came from.
+#[verifier::spinoff_prover]
+pub proof fn lemma_new_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> (path: PathId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k + 1].slots.contains_key(c),
+        open_slot(run[k + 1], c),
+    ensures
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k + 1).0.who.contains_key(c)
+            && led_of(run, units, k + 1).0.who[c] == led_of(run, units, k).0.who[c],
+        whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() <= whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]].len(),
+        whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]].take(whole_of(run, units, k)[led_of(run, units, k).0.who[c]].len() as int)
+            == whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+        opened_on(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]],
+            run[k].slots[c].q.h3s.conn, run[k + 1].slots[c].q.h3s.conn, run[k + 1].slots[c].addrs, path),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(led_of);
+    hide(whole_of);
+    hide(opened_on);
+    lemma_road_facts(h, cfg, run, units, k);
+    lemma_new_at(h, cfg, run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, whole_of(run, units, k), c)
 }
 
 /// The connections of a run follow their clients.

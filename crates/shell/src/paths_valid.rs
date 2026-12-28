@@ -1,5 +1,6 @@
 //! An address that a path of the slot's table validated is `master::validated` by the acts of its life, at every view
-//! (`lemma_paths_valid`): however often the client moved (row mm-rec-paths, docs/areas/cl-recpaths.md).
+//! (`lemma_paths_valid`): however often the client moved (row mm-rec-paths, docs/areas/cl-recpaths.md). And the converse
+//! (`lemma_paths_same`), but where the server's path for an answered address no longer had the challenge (`answers_kept`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -9,6 +10,8 @@ use crate::blind::lemma_blind_valid;
 use crate::exact::led_of;
 use crate::judged_run::{lemma_unit_at, unit_at};
 use crate::lives::*;
+use crate::heard_step::heard_ok;
+use crate::roads::{open_slot, opened_on};
 use crate::master::*;
 use crate::slot_paths::{lemma_slots_on_paths, slot_on_paths, slots_on_paths};
 use crate::strip::*;
@@ -29,11 +32,24 @@ use quic::api_spec::path_run::run_may;
 use quictls::api_spec::qs_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::tp_for;
-use quictls::api_spec::qs_view::SpecQuicServer;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use quic::frame::SpecFrame;
 use quic::route::SpecRoute;
 use quic::datagram::PathId;
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_fed::{got_resp, hs_validated, takes_fed};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::path_heard::paths_sent;
+use crate::amps::{hs_from, is_hs_from};
+use crate::asks::asks_told;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::stash_on_path;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::stash_path;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_link::rx_pkts;
+use crate::echoes::hits;
 
 verus! {
 
@@ -352,6 +368,786 @@ pub proof fn lemma_paths_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let (ps, m) = (run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs);
     assert forall|p: PathId| #[trigger] m.contains_key(p) && validated_in(tr(ps, p)) implies validated(h, fs[j], m[p]) by {
             lemma_blind_valid(h, w.ls[j].acts, fs[j], m[p]);
+    }
+}
+
+// ---- The converse.
+
+/// `run_ok`, apart from the rest of `server_ok_run`: revealed among a slot's terms, that sends Z3 into a matching loop.
+proof fn lemma_of_server(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        server_ok_run(h, cfg, run, units),
+    ensures
+        run_ok(h, cfg, run, units),
+{
+}
+
+
+/// A path of slot `s`'s table with the address `to` is validated.
+pub open spec fn path_told(s: SpecServer, c: ConnId, to: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.slots[c].addrs.contains_key(p) && s.slots[c].addrs[p] == to && validated_in(tr(s.slots[c].q.h3s.conn.paths.paths, p))
+}
+
+/// Over unit `i`, the acts of slot `c`'s life came to validate `to`, and not by a Handshake packet: by a PATH_RESPONSE.
+pub open spec fn newly_answered(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr) -> bool {
+    let j = led_of(run, units, i + 1).0.who[c];
+    let (a, b) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+    &&& run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c)
+    &&& !validated(h, a, to) && validated(h, b, to) && !hs_from(h, b, to)
+}
+
+/// ... and the path for `to` had the challenge: it is validated, or a PATH_RESPONSE that unit `i` logged has data that the path
+/// still answers for (`path::takes`; no other path had the same eight random bytes).
+pub open spec fn holds_answer(old: SpecServer, new: SpecServer, c: ConnId, to: Addr) -> bool {
+    let (a, s) = (old.slots[c].q.h3s.conn, new.slots[c]);
+    let b = s.q.h3s.conn;
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == to && (validated_in(tr(b.paths.paths, p)) || exists|d: [u8; 8]|
+        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && !quic::conn::other_takes(a.paths.paths, p, d))
+}
+
+/// No answer was lost, before view `k`: each PATH_RESPONSE that first validated an address in the acts answered a challenge that
+/// the server's path for it still held. It can fail where a path abandoned more than `path::MAX_PAST` validations (row mm-past-full).
+pub open spec fn answers_kept(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId) -> bool {
+    forall|i: int, to: Addr| 0 <= i < k && #[trigger] newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to)
+}
+
+/// What a step does to the connection of slot `c`: each path's history goes on; nothing reopens; and what it logged, it did as
+/// `takes_fed` says.
+pub open spec fn grew(a: SpecConn, b: SpecConn) -> bool {
+    &&& forall|p: PathId| tr_grew(tr(a.paths.paths, p), #[trigger] tr(b.paths.paths, p))
+    &&& b.v_phase_spec() is Open ==> a.v_phase_spec() is Open && (b.rx_log == a.rx_log || takes_fed(a, b))
+}
+
+proof fn lemma_grew_fed(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)
+    requires
+        conn_fed(a, b, path, n),
+    ensures
+        grew(a, b),
+{
+    reveal(conn_fed);
+    assert(b.v_phase_spec() is Open ==> a.v_phase_spec() is Open) by {
+        reveal(quic::api_spec::echoes::echoes_fed);
+    }
+}
+
+/// One `transmit_step`.
+#[verifier::spinoff_prover]
+proof fn lemma_grew_sent(q0: SpecQuicServer, now: u64, q1: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
+    requires
+        transmit_step(q0, now, q1, p, out),
+    ensures
+        grew(q0.h3s.conn, q1.h3s.conn),
+        q1.h3s.conn.rx_log == q0.h3s.conn.rx_log,
+{
+    let r = quictls::qsg::feds::lemma_feds_transmit(q0, now, q1, p, out);
+    let (a, m, b, dg) = (q0.h3s.conn, r.0, q1.h3s.conn, r.1);
+    assert(quictls::qsg::feds::feds_polled(q0, m, q1, dg));
+    lemma_grew_fed(a, m, None, 0);
+    reveal(conn_fed);
+    assert(m.rx_log =~= a.rx_log) by {
+        if m.rx_log.len() > a.rx_log.len() {
+            assert(None == Some(m.rx_log[a.rx_log.len() as int].path));
+        }
+        assert(m.rx_log.take(a.rx_log.len() as int) =~= m.rx_log);
+    }
+    assert forall|i: PathId| tr_grew(tr(a.paths.paths, i), #[trigger] tr(b.paths.paths, i)) by {
+        assert(tr_grew(tr(a.paths.paths, i), tr(m.paths.paths, i)));
+        assert(tr_grew(tr(m.paths.paths, i), tr(b.paths.paths, i))) by {
+            reveal(paths_sent);
+            reveal(quic::api_spec::path_heard::tr_same);
+        }
+        assert forall|k: int| 0 <= k < tr(a.paths.paths, i).len() implies #[trigger] tr(b.paths.paths, i)[k] == tr(a.paths.paths, i)[k] by {
+            assert(tr(m.paths.paths, i)[k] == tr(a.paths.paths, i)[k]);
+        }
+    }
+}
+
+/// The states a `transmit` passed through.
+proof fn lemma_grew_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
+    requires
+        sends_chain(old, c, now, new, chain, paths),
+        0 <= i < chain.len(),
+    ensures
+        grew(chain[0].h3s.conn, chain[i].h3s.conn),
+        chain[i].h3s.conn.rx_log == chain[0].h3s.conn.rx_log,
+    decreases i,
+{
+    if i > 0 {
+        lemma_grew_chain(old, c, now, new, chain, paths, i - 1);
+        let k = new.hist.len() - old.hist.len();
+        let (x, y, z) = (chain[0].h3s.conn, chain[i - 1].h3s.conn, chain[i].h3s.conn);
+        if chain[i] != chain[i - 1] {
+            if i - 1 < k {
+                assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
+                let e = new.hist[old.hist.len() as int + i - 1];
+                lemma_grew_sent(chain[i - 1], now, chain[i], Some(paths[i - 1]), e->Sent_bytes);
+            } else {
+                lemma_grew_sent(chain[i - 1], now, chain[i], None, Seq::empty());
+            }
+            assert forall|p: PathId| tr_grew(tr(x.paths.paths, p), #[trigger] tr(z.paths.paths, p)) by {
+                assert(tr_grew(tr(x.paths.paths, p), tr(y.paths.paths, p)));
+                assert(tr_grew(tr(y.paths.paths, p), tr(z.paths.paths, p)));
+                assert forall|m: int| 0 <= m < tr(x.paths.paths, p).len() implies #[trigger] tr(z.paths.paths, p)[m] == tr(x.paths.paths, p)[m] by {
+                    assert(tr(y.paths.paths, p)[m] == tr(x.paths.paths, p)[m]);
+                }
+            }
+        }
+    }
+}
+
+/// What a unit is to do for slot `c`'s connection.
+pub open spec fn unit_did(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    &&& grew(a, b)
+    &&& b.rx_log != a.rx_log ==> trs_lawful(b) && (b.v_phase_spec() is Open ==> hs_validated(b))
+}
+
+/// A slot left as it was, or by a step that took no packet.
+proof fn lemma_did_still(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        slot_still(old, new, c),
+    ensures
+        unit_did(old, new, c),
+{
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    lemma_grew_fed(a, b, None, 0);
+    lemma_fed_silent(a, b);
+}
+
+/// A datagram for the slot.
+#[verifier::spinoff_prover]
+proof fn lemma_did_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId)
+    requires
+        delivered(old, c, d, from, now, rnd, new),
+        old.slots[c].q.h3s.conn.rs is Some,
+    ensures
+        unit_did(old, new, c),
+{
+    let (path, ev) = choose|path: PathId, ev: Seq<quic::h3s_event::AppEvent>|
+        path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+    let (q, q2) = (old.slots[c].q, new.slots[c].q);
+    assert(trs_lawful(q2.h3s.conn) && (q2.h3s.conn.v_phase_spec() is Open ==> hs_validated(q2.h3s.conn))) by {
+        reveal(receive_step);
+    }
+    quictls::qsg::feds::lemma_feds_receive(q, d, path, now, rnd, q2, ev);
+    lemma_grew_fed(q.h3s.conn, q2.h3s.conn, Some(path), d.len());
+}
+
+/// The backlog's datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_did_pump(old: SpecServer, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId, ev: Seq<quic::h3s_event::AppEvent>, prog: (nat, nat, nat))
+    requires
+        pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
+        stash_on_path(old.slots[c].q),
+    ensures
+        unit_did(old, new, c),
+{
+    let (q, q2) = (old.slots[c].q, new.slots[c].q);
+    assert(trs_lawful(q2.h3s.conn) && (q2.h3s.conn.v_phase_spec() is Open ==> hs_validated(q2.h3s.conn))) by {
+        reveal(pump_step);
+    }
+    quictls::qsg::feds::lemma_feds_pump(q, now, rnd, q2, ev, prog);
+    lemma_grew_fed(q.h3s.conn, q2.h3s.conn, stash_path(q), 0);
+}
+
+/// The slot's sends.
+#[verifier::spinoff_prover]
+proof fn lemma_did_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, c, now, new),
+    ensures
+        unit_did(old, new, c),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
+    lemma_grew_chain(old, c, now, new, chain, paths, chain.len() - 1);
+}
+
+/// A unit: what it does to a slot's connection, and, if it logged a packet, that the connection's invariant is kept.
+#[verifier::spinoff_prover]
+proof fn lemma_unit_grew(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        stash_on_path(old.slots[c].q),
+        old.slots[c].q.h3s.conn.rs is Some,
+    ensures
+        unit_did(old, new, c),
+{
+    hide(unit_did);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            match shell_route(old, d, from) {
+                SpecRoute::Existing(e) if old.slots.contains_key(e) && delivered(old, e, d, from, now, rnd, new) => {
+                    if c == e {
+                        lemma_did_datagram(old, d, from, now, rnd, new, c);
+                    } else {
+                        assert(new.slots[c] == old.slots[c]);
+                        crate::amps::lemma_same_still(old, new, c);
+                        lemma_did_still(old, new, c);
+                    }
+                },
+                _ => {
+                    lemma_unit_still(old, u, new, c);
+                    lemma_did_still(old, new, c);
+                },
+            }
+        },
+        Unit::Transmit { slot, now } => {
+            assert(sent_ok(old, slot, now, new));
+            if c == slot {
+                lemma_did_transmit(old, c, now, new);
+            } else {
+                assert(new.slots[c] == old.slots[c]);
+                crate::amps::lemma_same_still(old, new, c);
+                lemma_did_still(old, new, c);
+            }
+        },
+        Unit::Pump { now, rnd } => {
+            let (e, ev, prog) = choose|e: ConnId, ev: Seq<quic::h3s_event::AppEvent>, prog: (nat, nat, nat)|
+                old.backlog.contains(e) && old.slots.contains_key(e) && new.slots.contains_key(e) && #[trigger] pump_step(
+                    old.slots[e].q, now, rnd, new.slots[e].q, ev, prog) && units_frame(old, new, Some(e)) && new.hist == old.hist;
+            if c == e {
+                lemma_did_pump(old, now, rnd, new, c, ev, prog);
+            } else {
+                assert(new.slots[c] == old.slots[c]);
+                crate::amps::lemma_same_still(old, new, c);
+                lemma_did_still(old, new, c);
+            }
+        },
+        _ => {
+            lemma_unit_still(old, u, new, c);
+            lemma_did_still(old, new, c);
+        },
+    }
+}
+
+/// The datagram a slot keeps is on a path it holds.
+proof fn lemma_slot_stash(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+    ensures
+        stash_on_path(run[k].slots[c].q),
+{
+    lemma_slots_on_paths(h, cfg, run, units, k);
+    reveal(slots_on_paths);
+}
+
+/// A step on no path logged nothing.
+proof fn lemma_fed_silent(a: SpecConn, b: SpecConn)
+    requires
+        conn_fed(a, b, None, 0),
+    ensures
+        b.rx_log == a.rx_log,
+{
+    reveal(conn_fed);
+    if b.rx_log.len() > a.rx_log.len() {
+        assert(None == Some(b.rx_log[a.rx_log.len() as int].path));
+    }
+    assert(b.rx_log.take(a.rx_log.len() as int) =~= b.rx_log);
+}
+
+/// A challenge among the frames sent to `to` is counted.
+proof fn lemma_hit_at(fs: Seq<Fr>, i: int)
+    requires
+        0 <= i < fs.len(),
+    ensures
+        hits(fs, fs[i].f, fs[i].peer) > 0,
+    decreases fs.len(),
+{
+    if i < fs.len() - 1 {
+        assert(fs.drop_last()[i] == fs[i]);
+        lemma_hit_at(fs.drop_last(), i);
+    }
+}
+
+proof fn lemma_no_asks(t: Seq<AmpEv>, y: Seq<u8>)
+    requires
+        forall|i: int| 0 <= i < t.len() ==> !((#[trigger] t[i]) is Asked),
+    ensures
+        quic::api_spec::chals_by::asked_n(t, y) == 0,
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        assert forall|i: int| 0 <= i < t.drop_last().len() implies !((#[trigger] t.drop_last()[i]) is Asked) by {
+            assert(t.drop_last()[i] == t[i]);
+        }
+        lemma_no_asks(t.drop_last(), y);
+        assert(!(t[t.len() - 1] is Asked));
+    }
+}
+
+/// The view after the datagram that made the connection: every address the acts validate is validated.
+#[verifier::spinoff_prover]
+proof fn lemma_born_at(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, to: Addr)
+    requires
+        unit_ok(old, u, new),
+        world_ok(new, w),
+        amps_told(h, new, w),
+        heard_ok(new, w),
+        wholes(w.ls, fs),
+        !old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        open_slot(new, c),
+        w.who.contains_key(c),
+        validated(h, fs[w.who[c]], to),
+    ensures
+        path_told(new, c, to),
+{
+    let j = w.who[c];
+    let (q, m) = (new.slots[c].q, new.slots[c].addrs);
+    let b = q.h3s.conn;
+    crate::birthplace::lemma_addrs_new(old, u, new, c);
+    let r = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+    let c0 = quictls::qsg::feds::lemma_feds_accept(r.0, 0, r.1, r.2, r.3, q, r.4);
+    assert(hs_validated(b)) by {
+        reveal(accepted_ok);
+        reveal(open_slot);
+    }
+    let la = w.ls[j].acts;
+    assert(0 <= j < w.ls.len() && strip(fs[j]) == strip(la)) by {
+        reveal(wholes);
+    }
+    lemma_blind_valid(h, fs[j], la, to);
+    assert(slot_amp(h, new, w, c)) by {
+        reveal(amps_told);
+    }
+    assert(no_drop(la) && asks_told(h, la, b, m) && crate::opened_from::heard_from(h, la, b, m)) by {
+        reveal(amp_told);
+    }
+    lemma_since_all(la, to);
+    crate::roads::lemma_plains_told(h, cfg, new, w, fs, c);
+    crate::roads::lemma_plains_strip(fs[j]);
+    crate::roads::lemma_plains_strip(la);
+    assert(takes_fed(c0, b) && (forall|y: int| 0 <= y < b.rx_log.len() ==> (#[trigger] b.rx_log[y]).path == 0)) by {
+        reveal(open_slot);
+        reveal(conn_fed);
+        assert forall|y: int| 0 <= y < b.rx_log.len() implies (#[trigger] b.rx_log[y]).path == 0 by {
+            assert(Some(0nat as PathId) == Some(b.rx_log[y].path));
+        }
+    }
+    if exists|x: int| 0 <= x < la.len() && ((#[trigger] la[x]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to) {
+        let x = choose|x: int| 0 <= x < la.len() && ((#[trigger] la[x]) matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+        assert(crate::opened_from::addr_held(m, to)) by {
+            reveal(crate::opened_from::heard_from);
+            assert(la[x] is Opened);
+        }
+        let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to;
+        assert(p == 0);
+        assert(la.take(0) =~= Seq::<Act>::empty());
+        let y = crate::roads::lemma_plain_new(Seq::<Act>::empty(), la, x);
+        assert(rx_pkts(b)[y] == b.rx_log[y].p);
+        let e = b.rx_log[y];
+        assert(c0.rx_log.len() == 0 && c0.hs.hs_path == 0);
+        assert(e.path == 0);
+        assert(b.hs.hs_path == c0.hs.hs_path) by {
+            reveal(takes_fed);
+        }
+        assert(validated_in(tr(b.paths.paths, b.hs.hs_path))) by {
+            reveal(hs_validated);
+            assert(b.rx_log[y].p.kind is Handshake);
+        }
+        assert(m.contains_key(p) && validated_in(tr(b.paths.paths, p)));
+    } else {
+        assert(answered_in(h, la, to));
+        let (x, y) = choose|x: int, y: int| #![trigger frames_out(h, la)[x], frames_in(h, la)[y]]
+            0 <= x < frames_out(h, la).len() && 0 <= y < frames_in(h, la).len() && frames_out(h, la)[x].peer == to && (frames_out(h, la)[x].f matches SpecFrame::PathChallenge(d)
+                && frames_in(h, la)[y].f == SpecFrame::PathResponse(d));
+        let d = frames_out(h, la)[x].f->PathChallenge_0;
+        lemma_hit_at(frames_out(h, la), x);
+        reveal(asks_told);
+        if m.contains_key(0) && m[0] == to {
+            let t = tr(b.paths.paths, 0);
+            assert forall|z: int| 0 <= z < t.len() implies !((#[trigger] t[z]) is Asked) by {
+                assert(tr(c0.paths.paths, 0).len() == 0);
+                reveal(conn_fed);
+                assert(!quic::api_spec::conn_on::of_send(t[z]));
+            }
+            lemma_no_asks(t, d);
+            assert(hits(frames_out(h, la), SpecFrame::PathChallenge(d), m[0]) <= quic::api_spec::chals_by::asked_n(tr(b.paths.paths, 0), d));
+        } else {
+            assert(forall|p: PathId| #[trigger] m.contains_key(p) ==> m[p] != to);
+            assert(hits(frames_out(h, la), SpecFrame::PathChallenge(d), to) == 0);
+        }
+        assert(false);
+    }
+}
+
+/// ... at view `i + 1`.
+#[verifier::spinoff_prover]
+proof fn lemma_born_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        !run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        validated(h, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], to),
+    ensures
+        path_told(run[i + 1], c, to),
+{
+    hide(server_ok_run);
+    lemma_amps_upto(h, cfg, run, units, i + 1);
+    crate::wrote::lemma_led_heard(h, cfg, run, units, i + 1);
+    lemma_wholes_upto(h, cfg, run, units, i + 1, i + 1);
+    lemma_unit_at(h, cfg, run, units, i);
+    let w = led_of(run, units, i + 1).0;
+    assert(unit_ok(run[i], units[i], run[i + 1]) && world_ok(run[i + 1], w)) by {
+        reveal(unit_at);
+    }
+    lemma_born_at(h, cfg, run[i], units[i], run[i + 1], w, whole_of(run, units, i + 1), c, to);
+}
+
+/// A path validated before stays so, at the same address.
+proof fn lemma_told_stays(old: SpecServer, new: SpecServer, c: ConnId, to: Addr)
+    requires
+        forall|p: PathId| tr_grew(tr(old.slots[c].q.h3s.conn.paths.paths, p), #[trigger] tr(new.slots[c].q.h3s.conn.paths.paths, p)),
+        crate::recs::addrs_grew(old.slots[c].addrs, new.slots[c].addrs),
+        path_told(old, c, to),
+    ensures
+        path_told(new, c, to),
+{
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let (m, m2) = (old.slots[c].addrs, new.slots[c].addrs);
+    let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && validated_in(tr(a.paths.paths, p));
+    assert(tr_grew(tr(a.paths.paths, p), tr(b.paths.paths, p)));
+    quic::amp::lemma_valid_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
+    assert(m2.contains_key(p) && m2[p] == to && validated_in(tr(b.paths.paths, p)));
+}
+
+/// A Handshake packet that the unit opened from `to` validated the path for it (RFC 9000 §8.1).
+#[verifier::spinoff_prover]
+proof fn lemma_told_hs(h: Seq<Ev>, new: SpecServer, a: SpecConn, c: ConnId, x: Seq<Act>, y: Seq<Act>, path: PathId, z: int, to: Addr)
+    requires
+        opened_on(h, x, y, a, new.slots[c].q.h3s.conn, new.slots[c].addrs, path),
+        x.len() <= z < y.len(),
+        y[z] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to,
+        new.slots[c].q.h3s.conn.rx_log != a.rx_log ==> takes_fed(a, new.slots[c].q.h3s.conn) && hs_validated(new.slots[c].q.h3s.conn),
+    ensures
+        path_told(new, c, to),
+{
+    let b = new.slots[c].q.h3s.conn;
+    let m2 = new.slots[c].addrs;
+    assert(y[z] is Opened);
+    let k = choose|k: int| a.rx_log.len() <= k < b.rx_log.len() && (#[trigger] b.rx_log[k]).p == y[z]->Opened_p && b.rx_log[k].path == path;
+    assert(b.rx_log != a.rx_log);
+    assert(path == b.hs.hs_path) by {
+        reveal(takes_fed);
+        assert(b.rx_log[k].p.kind is Handshake);
+    }
+    assert(validated_in(tr(b.paths.paths, path))) by {
+        reveal(hs_validated);
+        assert(b.rx_log[k].p.kind is Handshake);
+    }
+    assert(m2.contains_key(path) && m2[path] == to);
+}
+
+/// A PATH_RESPONSE that the path for `to` held the challenge of validated it (RFC 9000 §8.2.3).
+#[verifier::spinoff_prover]
+proof fn lemma_told_answer(old: SpecServer, new: SpecServer, c: ConnId, to: Addr)
+    requires
+        holds_answer(old, new, c, to),
+        new.slots[c].q.h3s.conn.rx_log != old.slots[c].q.h3s.conn.rx_log ==> takes_fed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn) && trs_lawful(
+            new.slots[c].q.h3s.conn),
+    ensures
+        path_told(new, c, to),
+{
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    let m2 = new.slots[c].addrs;
+    let p = choose|p: PathId| #[trigger] m2.contains_key(p) && m2[p] == to && (validated_in(tr(b.paths.paths, p)) || exists|d: [u8; 8]|
+        b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d) && !quic::conn::other_takes(a.paths.paths, p, d));
+    if !validated_in(tr(b.paths.paths, p)) {
+        let d = choose|d: [u8; 8]| b.paths.paths.has(p) && #[trigger] quic::path::takes(b.paths.paths.path(p), d) && got_resp(a, b, d)
+            && !quic::conn::other_takes(a.paths.paths, p, d);
+        assert(b.rx_log.len() > a.rx_log.len());
+        assert(b.paths.paths.state_spec(p) is Validated) by {
+            reveal(takes_fed);
+        }
+        assert(b.paths.paths.wf()) by {
+            reveal(trs_lawful);
+        }
+        b.paths.paths.lemma_wf();
+        assert(b.paths.paths.ever(p));
+        assert(quic::path::path_ok(b.paths.paths.path(p)));
+    }
+    assert(m2.contains_key(p) && validated_in(tr(b.paths.paths, p)));
+}
+
+/// The first act past `x` that validated `to`, if a Handshake packet, is one of the acts after `x`.
+proof fn lemma_hs_new(h: Seq<Ev>, x: Seq<Act>, y: Seq<Act>, to: Addr) -> (z: int)
+    requires
+        x.len() <= y.len(),
+        y.take(x.len() as int) == x,
+        !validated(h, x, to),
+        hs_from(h, y, to),
+    ensures
+        x.len() <= z < y.len(),
+        y[z] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to,
+{
+    let z = choose|z: int| 0 <= z < y.len() && is_hs_from(h, #[trigger] y[z], to);
+    if z < x.len() {
+        assert(y.take(x.len() as int)[z] == x[z]);
+        assert(x[z] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to);
+    }
+    z
+}
+
+/// What a unit did, of a connection still open (apart: the open term sends Z3 into a matching loop among other facts).
+proof fn lemma_open_did(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        unit_did(old, new, c),
+        open_slot(new, c),
+    ensures
+        ({
+            let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+            &&& forall|p: PathId| tr_grew(tr(a.paths.paths, p), #[trigger] tr(b.paths.paths, p))
+            &&& b.rx_log != a.rx_log ==> takes_fed(a, b) && hs_validated(b) && trs_lawful(b)
+        }),
+{
+    reveal(open_slot);
+}
+
+proof fn lemma_amp_rs(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
+    requires
+        slot_amp(h, s, w, c),
+    ensures
+        s.slots[c].q.h3s.conn.rs is Some,
+{
+    reveal(amp_told);
+}
+
+/// The premise of `answers_kept`, at unit `i`.
+proof fn lemma_answered_at(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
+    requires
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to),
+    ensures
+        ({
+            let j = led_of(run, units, i + 1).0.who[c];
+            let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+            !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(run[i], run[i + 1], c, to)
+        }),
+{
+}
+
+/// A slot's connection has its recovery.
+proof fn lemma_slot_rs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+    ensures
+        run[k].slots[c].q.h3s.conn.rs is Some,
+{
+    hide(server_ok_run);
+    hide(led_of);
+    lemma_amps_upto(h, cfg, run, units, k);
+    let w = led_of(run, units, k).0;
+    assert(slot_amp(h, run[k], w, c)) by {
+        reveal(amps_told);
+    }
+    lemma_amp_rs(h, run[k], w, c);
+}
+
+/// A connection open after a unit was open before it (nothing reopens).
+proof fn lemma_open_before(old: SpecServer, new: SpecServer, c: ConnId)
+    requires
+        grew(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
+        open_slot(new, c),
+    ensures
+        open_slot(old, c),
+{
+    reveal(open_slot);
+}
+
+/// Each unit of a run was run at the server's clock.
+proof fn lemma_turn_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+    ensures
+        unit_turn(run[i], units[i]),
+{
+}
+
+/// One unit of a slot that was there, by the acts `x` before it and `y` after it.
+#[verifier::spinoff_prover]
+proof fn lemma_told_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, x: Seq<Act>, y: Seq<Act>, path: PathId, to: Addr)
+    requires
+        unit_ok(old, u, new),
+        unit_turn(old, u),
+        old.slots.contains_key(c),
+        new.slots.contains_key(c),
+        open_slot(new, c),
+        old.slots[c].q.h3s.conn.rs is Some,
+        stash_on_path(old.slots[c].q),
+        x.len() <= y.len(),
+        y.take(x.len() as int) == x,
+        opened_on(h, x, y, old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, new.slots[c].addrs, path),
+        validated(h, x, to) ==> path_told(old, c, to),
+        !validated(h, x, to) && validated(h, y, to) && !hs_from(h, y, to) ==> holds_answer(old, new, c, to),
+        validated(h, y, to),
+    ensures
+        path_told(new, c, to),
+{
+    hide(unit_ok);
+    hide(unit_turn);
+    hide(path_told);
+    hide(holds_answer);
+    hide(opened_on);
+    hide(validated);
+    hide(unit_did);
+    hide(hs_from);
+    let (a, b) = (old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn);
+    lemma_unit_grew(old, u, new, c);
+    lemma_open_did(old, new, c);
+    if validated(h, x, to) {
+        crate::birthplace::lemma_addrs_on(old, u, new, c);
+        lemma_told_stays(old, new, c, to);
+    } else if hs_from(h, y, to) {
+        let z = lemma_hs_new(h, x, y, to);
+        lemma_told_hs(h, new, a, c, x, y, path, z, to);
+    } else {
+        lemma_told_answer(old, new, c, to);
+    }
+}
+
+/// ... at views `i` and `i + 1`.
+#[verifier::spinoff_prover]
+proof fn lemma_told_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= i < units.len(),
+        run[i].slots.contains_key(c),
+        run[i + 1].slots.contains_key(c),
+        open_slot(run[i + 1], c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to),
+        validated(h, whole_of(run, units, i)[led_of(run, units, i + 1).0.who[c]], to) ==> path_told(run[i], c, to),
+        validated(h, whole_of(run, units, i + 1)[led_of(run, units, i + 1).0.who[c]], to),
+    ensures
+        path_told(run[i + 1], c, to),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let w = led_of(run, units, i).0;
+    let j = led_of(run, units, i + 1).0.who[c];
+    let (x, y) = (whole_of(run, units, i)[j], whole_of(run, units, i + 1)[j]);
+    let path = crate::roads::lemma_new_from(h, cfg, run, units, i, c);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(unit_ok(old, u, new) && world_ok(old, w)) by {
+        reveal(unit_at);
+    }
+    lemma_slot_stash(h, cfg, run, units, i, c);
+    lemma_slot_rs(h, cfg, run, units, i, c);
+    lemma_turn_of(h, cfg, run, units, i);
+    lemma_answered_at(h, run, units, i, c, to);
+    lemma_told_at(h, old, u, new, c, x, y, path, to);
+}
+
+/// At each view of an open slot, of every address that the acts of its life validate.
+#[verifier::spinoff_prover]
+proof fn lemma_told_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        open_slot(run[k], c),
+        led_of(run, units, k).0.who.contains_key(c),
+        answers_kept(h, run, units, k, c),
+        validated(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], to),
+    ensures
+        path_told(run[k], c, to),
+    decreases k,
+{
+    hide(server_ok_run);
+    if k == 0 {
+        assert(led_of(run, units, k).0.who =~= Map::<ConnId, int>::empty());
+    } else {
+        let i = k - 1;
+        if !run[i].slots.contains_key(c) {
+            lemma_born_told(h, cfg, run, units, i, c, to);
+        } else {
+            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+            lemma_unit_at(h, cfg, run, units, i);
+            assert(unit_ok(run[i], units[i], run[i + 1]) && world_ok(run[i], w) && world_ok(run[i + 1], w2)) by {
+                reveal(unit_at);
+            }
+            assert(run[i].slots.dom().contains(c));
+            assert(w.who.dom().contains(c));
+            assert(w.who.contains_key(c));
+            crate::home_rtt::lemma_same_who(h, run[i], units[i], run[i + 1], w, w2, c);
+            lemma_slot_stash(h, cfg, run, units, i, c);
+            lemma_slot_rs(h, cfg, run, units, i, c);
+            lemma_unit_grew(run[i], units[i], run[i + 1], c);
+            assert(grew(run[i].slots[c].q.h3s.conn, run[i + 1].slots[c].q.h3s.conn)) by {
+                reveal(unit_did);
+            }
+            lemma_open_before(run[i], run[i + 1], c);
+            if validated(h, whole_of(run, units, i)[w2.who[c]], to) {
+                assert(answers_kept(h, run, units, i, c));
+                lemma_told_upto(h, cfg, run, units, i, c, to);
+            }
+            assert(newly_answered(h, run, units, i, c, to) ==> holds_answer(run[i], run[i + 1], c, to));
+            lemma_told_step(h, cfg, run, units, i, c, to);
+        }
+    }
+}
+
+/// A path told validated: the acts validate its address (`lemma_paths_valid`).
+proof fn lemma_told_valid(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c),
+        path_told(run[k], c, to),
+    ensures
+        validated(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], to),
+{
+    hide(server_ok_run);
+    lemma_paths_valid(h, cfg, run, units, k, c);
+    let (a, ps, m) = (whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q.h3s.conn.paths.paths, run[k].slots[c].addrs);
+    let p = choose|p: PathId| #[trigger] m.contains_key(p) && m[p] == to && validated_in(tr(ps, p));
+    assert(m.contains_key(p) && m[p] == to && validated_in(tr(ps, p)));
+    assert(validated(h, a, m[p]));
+}
+
+/// At view `k` of an open slot, the acts and its path table validate the same addresses: `to` is `master::validated` by the
+/// whole acts of the life exactly when the path for `to` is validated (or was), but where the server lost an answer
+/// (`answers_kept`; row mm-past-full).
+#[verifier::spinoff_prover]
+pub proof fn lemma_paths_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        open_slot(run[k], c),
+        led_of(run, units, k).0.who.contains_key(c),
+        answers_kept(h, run, units, k, c),
+    ensures
+        forall|to: Addr| #[trigger] validated(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], to) <==> path_told(run[k], c, to),
+{
+    hide(server_ok_run);
+    lemma_of_server(h, cfg, run, units);
+    let a = whole_of(run, units, k)[led_of(run, units, k).0.who[c]];
+    assert forall|to: Addr| #[trigger] validated(h, a, to) <==> path_told(run[k], c, to) by {
+        if validated(h, a, to) {
+            lemma_told_upto(h, cfg, run, units, k, c, to);
+        }
+        if path_told(run[k], c, to) {
+            lemma_told_valid(h, cfg, run, units, k, c, to);
+        }
     }
 }
 
