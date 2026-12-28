@@ -93,14 +93,14 @@ proof fn lemma_tallied_all(a: Seq<Act>)
     }
 }
 
-proof fn lemma_persist_acts(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_acts(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> #[trigger] persist_acts(v, b, mad, addrs, n)[x] is Persist,
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> #[trigger] persist_acts(v, b, addrs, n)[x] is Persist,
     decreases n,
 {
     if n > 0 {
-        lemma_persist_acts(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        lemma_persist_acts(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies #[trigger] ys[x] is Persist by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);
@@ -109,14 +109,14 @@ proof fn lemma_persist_acts(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: M
     }
 }
 
-proof fn lemma_pump_acts(a: LdState, b: LdState, mad: u64, addrs: Map<PathId, Addr>, pto: bool)
+proof fn lemma_pump_acts(a: LdState, b: LdState, addrs: Map<PathId, Addr>, pto: bool)
     ensures
-        tallied(pump_acts(a.v, b.v, mad, addrs), pto) == 0,
+        tallied(pump_acts(a.v, b.v, addrs), pto) == 0,
 {
-    let ys = pump_acts(a.v, b.v, mad, addrs);
+    let ys = pump_acts(a.v, b.v, addrs);
     if ys.len() > 0 {
         let c = a.v.backlog[0];
-        lemma_persist_acts(b.v, c, mad, addrs, c.records.len() as int);
+        lemma_persist_acts(b.v, c, addrs, c.records.len() as int);
         assert forall|i: int| 0 <= i < ys.len() implies !picked(#[trigger] ys[i], pto) by {}
         lemma_tallied_none(ys, pto);
     }
@@ -132,9 +132,9 @@ proof fn lemma_tallied_step(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
 {
     let ys = step_acts(a, act, b, addrs);
     match act {
-        LdAct::Pump { mad, .. } => {
-            lemma_pump_acts(a, b, mad, addrs, true);
-            lemma_pump_acts(a, b, mad, addrs, false);
+        LdAct::Pump { .. } => {
+            lemma_pump_acts(a, b, addrs, true);
+            lemma_pump_acts(a, b, addrs, false);
         },
         LdAct::Acked { i, j, .. } => {
             assert forall|x: int| 0 <= x < ys.len() implies #[trigger] ys[x] is Acked by {}

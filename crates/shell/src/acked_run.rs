@@ -318,23 +318,23 @@ proof fn lemma_no_acked(s: quic::api_spec::ld_run::LdState, act: LdAct, t: quic:
     ensures
         !(step_acts(s, act, t, addrs)[y] is Acked),
 {
-    if let LdAct::Pump { mad, .. } = act {
+    if let LdAct::Pump { .. } = act {
         let b = s.v.backlog[0];
         if y > 0 {
-            lemma_persist_kind(t.v, b, mad, addrs, b.records.len() as int, y - 1);
+            lemma_persist_kind(t.v, b, addrs, b.records.len() as int, y - 1);
         }
     }
 }
 
-proof fn lemma_persist_kind(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int, y: int)
+proof fn lemma_persist_kind(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int, y: int)
     requires
-        0 <= y < persist_acts(v, b, mad, addrs, n).len(),
+        0 <= y < persist_acts(v, b, addrs, n).len(),
     ensures
-        persist_acts(v, b, mad, addrs, n)[y] is Persist,
+        persist_acts(v, b, addrs, n)[y] is Persist,
     decreases n,
 {
-    if n > 0 && y < persist_acts(v, b, mad, addrs, n - 1).len() {
-        lemma_persist_kind(v, b, mad, addrs, n - 1, y);
+    if n > 0 && y < persist_acts(v, b, addrs, n - 1).len() {
+        lemma_persist_kind(v, b, addrs, n - 1, y);
     }
 }
 

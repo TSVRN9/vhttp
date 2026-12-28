@@ -167,24 +167,24 @@ pub proof fn lemma_step_is(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
             assert(space_kind(sp(k) as nat) == k);
             assert(d.len() > 0 ==> ys =~= Seq::new(d.len(), |m: int| verdict(d[m])));
         },
-        LdAct::Pump { mad, .. } => {
+        LdAct::Pump { .. } => {
             if a.v.backlog.len() > 0 {
                 let x = a.v.backlog[0];
-                lemma_persist_idle(b.v, x, mad, addrs, x.records.len() as int);
+                lemma_persist_idle(b.v, x, addrs, x.records.len() as int);
             }
         },
         _ => {},
     }
 }
 
-pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+pub proof fn lemma_persist_idle(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, mad, addrs, n)[x]),
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> idle_act(#[trigger] persist_acts(v, b, addrs, n)[x]),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_idle(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        lemma_persist_idle(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies idle_act(#[trigger] ys[x]) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);

@@ -177,13 +177,13 @@ proof fn lemma_still_trans(a: Seq<Act>, b: Seq<Act>, c: Seq<Act>)
 // Steps
 // =====================================================================================================================
 
-proof fn lemma_persist_none(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_none(v: quic::api_spec::conn_api::SpecRecovery, b: quic::api_spec::conn_api::SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|i: int| 0 <= i < persist_acts(v, b, mad, addrs, n).len() ==> !((#[trigger] persist_acts(v, b, mad, addrs, n)[i]) is Pto),
+        forall|i: int| 0 <= i < persist_acts(v, b, addrs, n).len() ==> !((#[trigger] persist_acts(v, b, addrs, n)[i]) is Pto),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_none(v, b, mad, addrs, n - 1);
+        lemma_persist_none(v, b, addrs, n - 1);
     }
 }
 
@@ -198,7 +198,7 @@ proof fn lemma_step_pto(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, A
         step_acts(a, act, b, addrs).len() == 1,
 {
     if act is Pump {
-        lemma_persist_none(b.v, a.v.backlog[0], act->Pump_mad, addrs, a.v.backlog[0].records.len() as int);
+        lemma_persist_none(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
     }
 }
 

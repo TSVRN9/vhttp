@@ -21,7 +21,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{pc_declared, pc_duration, pc_rtt};
+use quic::api::recovery::{dur_on, pc_declared, pc_rtt};
 use quic::api_spec::conn_api::{SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
@@ -61,19 +61,19 @@ pub open spec fn slot_addr(addrs: Map<PathId, Addr>, s: PathId) -> Addr {
 }
 
 /// The lost batch `rs` showed persistent congestion on slot `q` (RFC 9002 §7.6), as `pc_apply` judges it.
-pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, mad: u64, q: PathId) -> bool {
-    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), pc_duration(v.rtt[q], mad))
+pub open spec fn persists_on(v: SpecRecovery, b: SpecRecBatch, q: PathId) -> bool {
+    v.cc.contains_key(q) && pc_declared(b.records, q, v.cc[q], pc_rtt(v.rtt[q], b.floor), dur_on(b.durs, q))
 }
 
 /// One act for each path that the first `n` records of the batch are of, if it did.
-pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int) -> Seq<Act>
+pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int) -> Seq<Act>
     decreases n,
 {
     if n <= 0 {
         Seq::empty()
     } else {
-        let (xs, q) = (persist_acts(v, b, mad, addrs, n - 1), b.records[n - 1].path);
-        if persists_on(v, b, mad, q) && forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != q {
+        let (xs, q) = (persist_acts(v, b, addrs, n - 1), b.records[n - 1].path);
+        if persists_on(v, b, q) && forall|i: int| 0 <= i < n - 1 ==> (#[trigger] b.records[i]).path != q {
             xs.push(Act::Persist { to: slot_addr(addrs, q) })
         } else {
             xs
@@ -82,7 +82,7 @@ pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs:
 }
 
 /// The controller takes the backlog's next record; after a lost batch's last, persistent congestion is judged.
-pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>) -> Seq<Act> {
+pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, addrs: Map<PathId, Addr>) -> Seq<Act> {
     if v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int] {
         Seq::empty()
     } else {
@@ -90,7 +90,7 @@ pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Ma
         let r = b.records[b.next as int];
         let grow = !b.lost && v.cc.contains_key(r.path) && !v.cc[r.path].app_limited;
         seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && b.next + 1 >= b.records.len() {
-            persist_acts(w, b, mad, addrs, b.records.len() as int)
+            persist_acts(w, b, addrs, b.records.len() as int)
         } else {
             Seq::empty()
         }
@@ -118,7 +118,7 @@ pub open spec fn step_acts(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId
             Some((_, k)) => seq![Act::Pto { k }],
             None => Seq::empty(),
         },
-        LdAct::Pump { mad, .. } => pump_acts(a.v, b.v, mad, addrs),
+        LdAct::Pump { .. } => pump_acts(a.v, b.v, addrs),
         _ => Seq::empty(),
     }
 }
@@ -400,22 +400,22 @@ pub proof fn lemma_step_rec(a: LdState, act: LdAct, b: LdState, addrs: Map<PathI
     ensures
         forall|x: int| 0 <= x < step_acts(a, act, b, addrs).len() ==> is_rec(#[trigger] step_acts(a, act, b, addrs)[x]) && !(step_acts(a, act, b, addrs)[x] is Path),
 {
-    if let LdAct::Pump { mad, .. } = act {
+    if let LdAct::Pump { .. } = act {
         if a.v.backlog.len() > 0 {
-            lemma_persist_rec(b.v, a.v.backlog[0], mad, addrs, a.v.backlog[0].records.len() as int);
+            lemma_persist_rec(b.v, a.v.backlog[0], addrs, a.v.backlog[0].records.len() as int);
         }
     }
 }
 
-proof fn lemma_persist_rec(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs: Map<PathId, Addr>, n: int)
+proof fn lemma_persist_rec(v: SpecRecovery, b: SpecRecBatch, addrs: Map<PathId, Addr>, n: int)
     ensures
-        forall|x: int| 0 <= x < persist_acts(v, b, mad, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, mad, addrs, n)[x])
-            && !(persist_acts(v, b, mad, addrs, n)[x] is Path),
+        forall|x: int| 0 <= x < persist_acts(v, b, addrs, n).len() ==> is_rec(#[trigger] persist_acts(v, b, addrs, n)[x])
+            && !(persist_acts(v, b, addrs, n)[x] is Path),
     decreases n,
 {
     if n > 0 {
-        lemma_persist_rec(v, b, mad, addrs, n - 1);
-        let (xs, ys) = (persist_acts(v, b, mad, addrs, n - 1), persist_acts(v, b, mad, addrs, n));
+        lemma_persist_rec(v, b, addrs, n - 1);
+        let (xs, ys) = (persist_acts(v, b, addrs, n - 1), persist_acts(v, b, addrs, n));
         assert forall|x: int| 0 <= x < ys.len() implies is_rec(#[trigger] ys[x]) && !(ys[x] is Path) by {
             if x < xs.len() {
                 assert(ys[x] == xs[x]);

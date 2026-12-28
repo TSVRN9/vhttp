@@ -184,9 +184,9 @@ proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Add
     ensures
         act is Acked,
 {
-    if let LdAct::Pump { mad, .. } = act {
+    if let LdAct::Pump { .. } = act {
         if s.v.backlog.len() > 0 {
-            lemma_persist_kind(t.v, s.v.backlog[0], mad, m, s.v.backlog[0].records.len() as int);
+            lemma_persist_kind(t.v, s.v.backlog[0], m, s.v.backlog[0].records.len() as int);
         }
     }
 }

@@ -591,8 +591,62 @@ pub open spec fn can_probe(ps: Seq<SpecOutPacket>) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# *  across all packet number spaces, none of the packets sent between
 //# the send times of these two packets are acknowledged;
+/// The act of `a` that first declared packet `pn` of `k` lost.
+pub open spec fn lost_first(a: Seq<Act>, k: PacketKind, pn: u64) -> int {
+    choose|n: int| 0 <= n < a.len() && #[trigger] a[n] == (Act::Lost { k, pn }) && !is_lost(a.take(n), k, pn)
+}
+
+/// The last act of `a` that opened a packet.
+pub open spec fn latest_opened(a: Seq<Act>) -> Option<int>
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        None
+    } else if a.last() is Opened {
+        Some(a.len() - 1)
+    } else {
+        latest_opened(a.drop_last())
+    }
+}
+
+/// Frame `n` of the packet that `o` opened after `q` is the one that declared `x` lost: `m` is the frames up to and with it.
+pub open spec fn lost_by_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, x: Pkt, m: int) -> bool {
+    &&& 0 < m <= o->Opened_p.frames.len()
+    &&& fate(h, cfg, l, q, o, m, x) == Some(true)
+    &&& fate(h, cfg, l, q, o, m - 1, x) != Some(true)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# OnPacketsLost(lost_packets):
+/// The round trip to `to` that stood when `x` was declared lost, after the acts `b`: if an ACK frame of the last packet opened did it, as that
+/// frame's own sample left it (RFC 9002 A.7 samples before it looks for losses), else as the acts leave it.
+pub open spec fn lost_rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x: Pkt, to: Addr) -> SpecPathRtt {
+    match latest_opened(b) {
+        Some(i) if fate(h, cfg, l, b.take(i), b[i], b[i]->Opened_p.frames.len() as int, x) == Some(true) => rtt_acked(
+            h,
+            cfg,
+            l,
+            b.take(i),
+            b[i],
+            choose|m: int| #[trigger] lost_by_frame(h, cfg, l, b.take(i), b[i], x, m),
+            to,
+        ),
+        _ => rtt(h, cfg, l, b, to),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.1
+//# The persistent congestion duration is computed as follows:
+/// The persistent congestion duration on the path to `to` when packet `pn` of `k` was declared lost, by the acts `a`: of the round trip and the
+/// client's `max_ack_delay` as they stood then, whatever came between that and the controller's taking the packet.
+pub open spec fn lost_duration(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, to: Addr) -> u64 {
+    let b = a.take(lost_first(a, k, pn));
+    quic::api::recovery::pc_duration(lost_rtt(h, cfg, l, b, find_pkt(pkts(h, b), k, pn)->0, to), their_mad(tls(h, cfg, l, b).1))
+}
+
 /// Packets `i` and `j`, ack-eliciting packets to `to` sent after the first RTT sample, are lost with none between them
-/// acknowledged, and lie further apart than the persistent congestion duration (RFC 9002 §7.6.1). Path probes do not count.
+/// acknowledged, and lie further apart than the persistent congestion duration that stood when the later was declared lost (RFC 9002 §7.6.1,
+/// B.8). Path probes do not count.
 pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     let xs = pkts(h, a);
     let r = rtt(h, cfg, l, a, to);
@@ -602,7 +656,7 @@ pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     &&& is_lost(a, xs[i].k, xs[i].pn) && is_lost(a, xs[j].k, xs[j].pn)
     &&& forall|m: int| i <= m <= j ==> !is_acked(a, (#[trigger] xs[m]).k, xs[m].pn)
     &&& r.first_sample_time matches Some(t) && t < xs[i].time
-    &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, a).1))
+    &&& xs[j].time - xs[i].time > lost_duration(h, cfg, l, a, xs[j].k, xs[j].pn, to)
 }
 
 /// Two packets show persistent congestion on the path to `to` after the acts `a`, and none was counted for the two yet.
@@ -635,8 +689,8 @@ pub open spec fn persist_new(h: Seq<Ev>, a: Seq<Act>, to: Addr, i: int, j: int) 
 //# across packet number spaces MAY use state for just the packet number
 //# space that was acknowledged.
 /// The pairs a server must find: of one space, declared lost together, and sent after the last packet came that acknowledged one
-/// of another space. A pair is judged once, when the controller takes the second of the two, by the estimate held then: a later
-/// packet's sample neither judges it again nor lifts what it showed.
+/// of another space. A pair is judged once, when the controller takes the second of the two, by the estimate that stood when the later was declared
+/// lost (B.8): a later packet's sample neither judges it again nor lifts what it showed.
 pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     exists|n: int| 0 < n <= a.len() && #[trigger] persistent_judged(h, cfg, l, a.take(n), to, i, j)
 }
@@ -644,17 +698,52 @@ pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 /// The last act of `b` counted the second of packets `i` and `j`, and they showed persistent congestion then.
 pub open spec fn persistent_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     let xs = pkts(h, b);
-    &&& persistent_loss(h, cfg, l, b, to, i, j) && xs[i].k == xs[j].k && lost_together(b, xs[i], xs[j])
+    &&& persistent_loss(h, cfg, l, b, to, i, j) && xs[i].k == xs[j].k && lost_together(h, cfg, l, b, xs[i], xs[j])
     &&& b.last() matches Act::Counted { k, pn, .. } && k == xs[i].k && (pn == xs[i].pn || pn == xs[j].pn)
     &&& is_counted(b, xs[i].k, xs[i].pn) && is_counted(b, xs[j].k, xs[j].pn)
     &&& forall|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Acked { k, .. } && k != xs[i].k) ==> time_of(h, b.take(n))
         < xs[i].time
 }
 
-/// Packets `x` and `y` were declared lost with nothing between but other losses.
-pub open spec fn lost_together(a: Seq<Act>, x: Pkt, y: Pkt) -> bool {
+/// No clock read, packet or datagram sent lies between the acts `m` and `n` of `a`.
+pub open spec fn still_between(a: Seq<Act>, m: int, n: int) -> bool {
+    forall|i: int| m <= i <= n || n <= i <= m ==> !((#[trigger] a[i]) is Tick || a[i] is Opened || a[i] is Sent)
+}
+
+/// What declared packet `x` lost at act `n` of `a`: the frame of the packet last opened (`Some`, its place among the frames), or no frame.
+pub open spec fn loser(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Pkt) -> Option<int> {
+    let b = a.take(n);
+    match latest_opened(b) {
+        Some(i) if fate(h, cfg, l, b.take(i), b[i], b[i]->Opened_p.frames.len() as int, x) == Some(true) => Some(
+            choose|m: int| #[trigger] lost_by_frame(h, cfg, l, b.take(i), b[i], x, m),
+        ),
+        _ => None,
+    }
+}
+
+/// Packet `x`, by the acts before `n`, met a threshold of RFC 9002 §6.1.
+pub open spec fn due_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Pkt) -> bool {
+    let b = a.take(n);
+    overtaken(x, top_named(frames_in(h, b), x.k), time_of(h, b), loss_delay_spec(rtt(h, cfg, l, b, current_path(h, cfg, l, b))))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# OnPacketsLost(lost_packets):
+/// Packets `x` and `y` were declared lost together: with nothing between their losses but other losses, or by one look for losses, that of
+/// one ACK frame or one of the loss timer's, whatever the controller did between the two acts.
+pub open spec fn lost_together(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, y: Pkt) -> bool {
     exists|m: int, n: int| 0 <= m < a.len() && 0 <= n < a.len() && #[trigger] a[m] == (Act::Lost { k: x.k, pn: x.pn }) && #[trigger] a[n] == (
-    Act::Lost { k: y.k, pn: y.pn }) && forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
+    Act::Lost { k: y.k, pn: y.pn }) && {
+        ||| forall|i: int| m <= i <= n || n <= i <= m ==> (#[trigger] a[i]) is Lost
+        ||| still_between(a, m, n) && loser(h, cfg, l, a, m, x) == loser(h, cfg, l, a, n, y) && (loser(h, cfg, l, a, m, x) is None ==> due_lost(
+            h,
+            cfg,
+            l,
+            a,
+            m,
+            x,
+        ) && due_lost(h, cfg, l, a, n, y))
+    }
 }
 
 /// Persistent congestion on the path to `to` was counted since packets `i` and `j` were both declared lost.

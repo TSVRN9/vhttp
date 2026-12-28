@@ -562,7 +562,7 @@ proof fn lemma_grow_step(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, 
     let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
     if act is Pump && i > 0 {
         let e = a.v.backlog[0];
-        crate::home_cc::lemma_persist_kind(b.v, e, act->Pump_mad, addrs, e.records.len() as int);
+        crate::home_cc::lemma_persist_kind(b.v, e, addrs, e.records.len() as int);
         assert(false);
     }
 }
@@ -595,7 +595,7 @@ pub proof fn lemma_steps_may(r: LdRun, addrs: Map<PathId, Addr>, o: int, down: b
         if y is Acked {
             if r.steps[v].act is Pump && i > 0 {
                 let e = r.at(v).v.backlog[0];
-                crate::home_cc::lemma_persist_kind(r.steps[v].to.v, e, r.steps[v].act->Pump_mad, addrs, e.records.len() as int);
+                crate::home_cc::lemma_persist_kind(r.steps[v].to.v, e, addrs, e.records.len() as int);
             }
             assert(r.steps[v].act is Acked);
         }
@@ -799,7 +799,7 @@ pub proof fn lemma_unit_burst(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx
                 let i = choose|i: int| 0 <= i < ys.len() && ys[i] == y;
                 if r.steps[v].act is Pump && i > 0 {
                     let e = r.at(v).v.backlog[0];
-                    crate::home_cc::lemma_persist_kind(r.steps[v].to.v, e, r.steps[v].act->Pump_mad, addrs, e.records.len() as int);
+                    crate::home_cc::lemma_persist_kind(r.steps[v].to.v, e, addrs, e.records.len() as int);
                 }
             }
         }

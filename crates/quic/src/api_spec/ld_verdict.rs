@@ -157,4 +157,49 @@ pub proof fn lemma_ruled(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, 
     }
 }
 
+/// Of the ACK frame `a`, a loss pass is the last step but the loss time's: it judges by the estimate the frame leaves, its own sample in
+/// it, and by the frame's `max_ack_delay` (RFC 9002 A.7).
+pub proof fn lemma_lost_sampled(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, tp: AckTp)
+    requires
+        ld_ok(o),
+        ld_ack(o, n, k, a, t, tp.mad),
+        ld_ran(o, n, k, a, t, tp),
+    ensures
+        forall|w: int| o.steps.len() <= w < n.steps.len() && (#[trigger] n.steps[w]).act is Lost ==> n.at(w).v.rtt == n.now_state().v.rtt
+            && n.steps[w].act->Lost_mad == tp.mad,
+{
+    reveal(ld_ack);
+    reveal(ld_ran);
+    reveal(ld_by);
+    let (m, p) = choose|m: LdRun, q: u64| #[trigger] ld_by(m, n, LdCause::Ack { k, a, now: t, q, mad: tp.mad })
+        && did_one(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_heard_one_grew(o, m, LdAct::Named { k, largest: a.largest });
+    lemma_grew_trans(o, m, n);
+    let s = o.now_state();
+    let (l, z) = (o.steps.len() as int, n.steps.len() as int);
+    let cut = z - tail_len(s, k, a);
+    assert(n.steps[l].act == LdAct::Named { k, largest: a.largest }) by {
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m.steps.len() as int)[l] == m.steps[l]);
+    }
+    assert forall|w: int| l <= w < z && (#[trigger] n.steps[w]).act is Lost implies n.at(w).v.rtt == n.now_state().v.rtt && n.steps[w].act->Lost_mad
+        == tp.mad by {
+        assert(w > l);
+        assert(caused(LdCause::Ack { k, a, now: t, q: p, mad: tp.mad }, n.steps[w].act));
+        if w < cut {
+            assert(n.steps[w].act is Acked);
+        }
+        assert(acks_new(s, k, a));
+        let q = choose|q: u64| #[trigger] ended(n.steps, k, t, q);
+        if sample_due(s, k, a) && w == z - 4 {
+            let x = choose|x: int| 0 <= x < s.fl[sp(k)].len() && (#[trigger] s.fl[sp(k)][x]).pn == a.largest && s.fl[sp(k)][x].epoch
+                == s.v.cc[s.fl[sp(k)][x].path].epoch;
+            assert(sampled(n.steps, z - 4, k, a, t, tp, sent_as(s.fl[sp(k)][x])));
+        }
+        assert(w == z - 2);
+        lemma_step_at(n, w);
+        lemma_step_at(n, w + 1);
+    }
+}
+
 } // verus!
