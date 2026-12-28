@@ -1,0 +1,1828 @@
+diff --git a/crates/shell/src/gone_idle.rs b/crates/shell/src/gone_idle.rs
+index 5711cc8d7..99bc0c8b9 100644
+--- a/crates/shell/src/gone_idle.rs
++++ b/crates/shell/src/gone_idle.rs
+@@ -255,7 +255,7 @@ proof fn lemma_blind_mute(b: Seq<Act>, g: Seq<Act>, p: int, n: int)
+ 
+ /// A unit that takes no packet and pumps nothing makes no life hear.
+ #[verifier::spinoff_prover]
+-proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
++pub proof fn lemma_unit_mute(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led, j: int)
+     requires
+         world_ok(old, r.0),
+         unit_ok(old, u, new),
+diff --git a/crates/shell/src/gone_told.rs b/crates/shell/src/gone_told.rs
+index 56111d3c8..47ecb7d7d 100644
+--- a/crates/shell/src/gone_told.rs
++++ b/crates/shell/src/gone_told.rs
+@@ -160,7 +160,7 @@ proof fn lemma_first_frame(now: u64, to: Addr, ps: Seq<SpecOutPacket>)
+ }
+ 
+ /// A CONNECTION_CLOSE sent.
+-proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
++pub proof fn lemma_close_sent(h: Seq<Ev>, a: Seq<Act>, n: int)
+     requires
+         0 <= n < sents(a).len(),
+         sents(a)[n].len() > 0 && sents(a)[n][0].frames.len() > 0 && sents(a)[n][0].frames[0] is ConnectionClose,
+diff --git a/crates/shell/src/home_end.rs b/crates/shell/src/home_end.rs
+index 460c3bdbd..308395f3a 100644
+--- a/crates/shell/src/home_end.rs
++++ b/crates/shell/src/home_end.rs
+@@ -175,7 +175,7 @@ proof fn lemma_right_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs
+ 
+ /// Datagrams sent by a connection that had everything done.
+ #[verifier::spinoff_prover]
+-proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
++pub proof fn lemma_settled_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
+     requires
+         all_settled(h, cfg, l, b),
+         all_verdicts(h, cfg, l, b),
+@@ -609,7 +609,7 @@ pub proof fn lemma_ends_start(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
+ 
+ /// What such a unit sent before the connection ended has numbers above every one named.
+ #[verifier::spinoff_prover]
+-proof fn lemma_ends_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
++pub proof fn lemma_ends_risen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, y: Rec)
+     requires
+         server_ok_run(h, cfg, run, units),
+         0 <= i < units.len(),
+diff --git a/crates/shell/src/lib.rs b/crates/shell/src/lib.rs
+index b69e77cb5..6ad0e052f 100644
+--- a/crates/shell/src/lib.rs
++++ b/crates/shell/src/lib.rs
+@@ -241,6 +241,8 @@ pub mod gone_took;
+ #[cfg(verus_keep_ghost)]
+ pub mod gone_idle;
+ #[cfg(verus_keep_ghost)]
++pub mod quits_told;
++#[cfg(verus_keep_ghost)]
+ pub mod gone_waited;
+ #[cfg(verus_keep_ghost)]
+ pub mod open_until;
+diff --git a/crates/shell/src/over_why.rs b/crates/shell/src/over_why.rs
+index 2d0a7889f..a9fa188cc 100644
+--- a/crates/shell/src/over_why.rs
++++ b/crates/shell/src/over_why.rs
+@@ -428,7 +428,7 @@ proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
+ }
+ 
+ /// A closing connection.
+-proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
++pub proof fn lemma_closing_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+     requires
+         run_told(h, cfg, run, units, ls),
+         one_clock(h),
+@@ -612,7 +612,7 @@ proof fn lemma_logs_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
+ }
+ 
+ /// The clock is not at its last value.
+-proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
++pub proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
+     requires
+         run_told(h, cfg, run, units, ls),
+         0 <= k <= units.len(),
+@@ -624,7 +624,7 @@ proof fn lemma_clock_short(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+ }
+ 
+ /// The state it is in.
+-proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
++pub proof fn lemma_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+     requires
+         run_told(h, cfg, run, units, ls),
+         0 <= k <= units.len(),
+diff --git a/crates/shell/src/quits_told.rs b/crates/shell/src/quits_told.rs
+new file mode 100644
+index 000000000..0017001e2
+--- /dev/null
++++ b/crates/shell/src/quits_told.rs
+@@ -0,0 +1,1704 @@
++//! `master::act_ok` of the acts from which on a connection to one address only closes (`master::quits`): each clock read, packet opened and
++//! datagram sent finds everything done that the last packet decided (`settled`), or the connection `ending`, or `shuts`; what is left is named
++//! (`still_open`). A connection that no packet ended had its recovery done, for the unit that ended it took nothing in; one that a packet ended has
++//! the reason in its acts (over_why.rs), at every view from there on. By induction over the run, of the whole lives.
++#![allow(unused_imports)]
++use vstd::prelude::*;
++
++use crate::blind_gone::{lemma_blind_closed, lemma_moved, lemma_rest_told, lemma_unproved_blind};
++use crate::blind_rest::{alike, lemma_folds, lemma_known};
++use crate::blind_timely::lemma_them_same;
++use crate::exact::*;
++use crate::gone::{closed_sent, over_told, peer_end, retire_end, since, stays, times_out, token_end};
++use crate::gone_told::*;
++use crate::heard::is_rx;
++use crate::home::*;
++use crate::home_end::*;
++use crate::home_rtt::*;
++use crate::home_run::*;
++use crate::home_unit::acts_as;
++use crate::judged_run::*;
++use crate::lives::*;
++use crate::master::*;
++use crate::outs::*;
++use crate::over_why::{lemma_clock_short, lemma_closing_end, lemma_state};
++use crate::plain::*;
++use crate::recs::*;
++use crate::ruling::*;
++use crate::settling::*;
++use crate::shut::lemma_who;
++use crate::slept::{shut_at, lemma_dropped_acts, lemma_stayed_at, lemma_tick_new, lemma_went_on};
++use crate::story::*;
++use crate::strip::*;
++use crate::theorem::*;
++use crate::woven::*;
++use crate::wrote::*;
++use quic::api_spec::conn_step::conn_step_poll_transmit;
++use quic::api_spec::conn_vocab::unfold::*;
++use quic::api_spec::conn_view::SpecConn;
++use quic::api_spec::h3s_compose::h3s_step_transmit;
++use quic::api_spec::numbered::{spent_all, spent_count};
++use quic::codes::*;
++use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
++use quic::frame::SpecFrame;
++use quic::payload::PacketKind;
++use quic::route::ConnId;
++use quic::tp::rfc_transport_params;
++use quictls::api_spec::qs_step::transmit_step;
++use quictls::api_spec::qs_view::SpecQuicServer;
++use quictls::resets::quiet;
++use quictls::shut::closes_it;
++
++verus! {
++
++// =====================================================================================================================
++// What is left
++// =====================================================================================================================
++
++/// Before act `n` of `a` the connection took something in, a packet or what one brought, and from there on it only closed: that ended it.
++pub open spec fn shut_in(a: Seq<Act>, n: int) -> bool {
++    exists|m: int| 0 <= m < n && is_rx(#[trigger] a[m]) && quits(a, m)
++}
++
++/// The acts `a` have an error that a connection may be closed for, and that need not end it (`must_close` has those that must): in a frame
++/// (`may_pass`), or in what HTTP/3 read.
++#[verifier::opaque]
++pub open spec fn passed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    ||| exists|n: int, c: u64| #[trigger] act_broken(h, cfg, a, n, c)
++    ||| exists|c: u64| #[trigger] broken(h, cfg, l, a, true, c)
++}
++
++/// The acts `a` have a ground to end with no CONNECTION_CLOSE sent: the last packet took the connection IDs to send with, no number is left, a
++/// path was asked and failed, the address was not proved, so that the close may be held back (RFC 9000 §8.1), or a datagram ended in a
++/// reset token.
++#[verifier::opaque]
++pub open spec fn mute(h: Seq<Ev>, a: Seq<Act>) -> bool {
++    ||| told_retire(a)
++    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
++    ||| asked_ever(h, a)
++    ||| unproved(a)
++    ||| token_came(h, a, h.len() as int)
++}
++
++/// Act `n` of life `l`, a clock read, a packet opened or a datagram sent, from which on the connection only closes: what of `act_ok` is not proved.
++/// A packet ended the connection, and `n` is one more packet of its datagram (the acts have none of what recovery did in that unit), or the ground
++/// is an error that need not end it, or one that goes with no close.
++#[verifier::opaque]
++pub open spec fn still_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
++    shut_in(l.acts, n) && (l.acts[n] is Opened || passed(h, cfg, l, l.acts.take(n)) || mute(h, l.acts.take(n)))
++}
++
++/// Every other such act is as `act_ok` has it.
++#[verifier::opaque]
++pub open spec fn quits_told(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
++    (exists|x: Addr| #[trigger] one_address(h, l, x)) ==> forall|n: int| 0 <= n < l.acts.len() && turns(#[trigger] l.acts[n]) && quits(l.acts, n)
++        ==> settled(h, cfg, l, l.acts.take(n)) || ending(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]) || still_open(h, cfg, l, n)
++}
++
++pub open spec fn turns(x: Act) -> bool {
++    x is Tick || x is Opened || x is Sent
++}
++
++// =====================================================================================================================
++// Of acts
++// =====================================================================================================================
++
++/// `settled`, closed.
++#[verifier::opaque]
++spec fn done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    settled(h, cfg, l, a)
++}
++
++/// The acts `xs` are none of recovery's, and no datagram but of closes.
++#[verifier::opaque]
++spec fn quitting(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> quit_act(#[trigger] xs[i])
++}
++
++/// None takes a packet in.
++#[verifier::opaque]
++spec fn deaf(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> !is_rx(#[trigger] xs[i])
++}
++
++#[verifier::opaque]
++spec fn still(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> !turns(#[trigger] xs[i])
++}
++
++/// A clock read among them is all there is.
++#[verifier::opaque]
++spec fn one_read(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) is Tick ==> xs.len() == 1)
++}
++
++#[verifier::opaque]
++spec fn unsaid(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> !((#[trigger] xs[i]) is Sent)
++}
++
++/// All are datagrams that begin with a close.
++#[verifier::opaque]
++spec fn all_ends(xs: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < xs.len() ==> ((#[trigger] xs[i]) matches Act::Sent { ps, .. } && ends_it(ps))
++}
++
++/// Why a connection that something ended is over.
++#[verifier::opaque]
++spec fn why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    ||| ending(h, cfg, l, a)
++    ||| exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)
++    ||| passed(h, cfg, l, a)
++    ||| mute(h, a)
++}
++
++spec fn none_from(a: Seq<Act>, i: int) -> bool {
++    forall|v: int| i <= v < a.len() ==> !((#[trigger] a[v]) is Opened)
++}
++
++/// Act `i` of `a`, once it is there.
++spec fn turn_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int) -> bool {
++    ||| done(h, cfg, l, a.take(i))
++    ||| shut_in(a, i) && (a[i] is Opened || why(h, cfg, l, a.take(i)) && none_from(a, i))
++}
++
++#[verifier::opaque]
++spec fn held_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < a.len() && turns(#[trigger] a[i]) ==> turn_ok(h, cfg, l, a, i)
++}
++
++/// Nothing of it hangs on a reason yet: so of a connection that was open before the unit.
++#[verifier::opaque]
++spec fn pure_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    forall|i: int| 0 <= i < a.len() && turns(#[trigger] a[i]) ==> done(h, cfg, l, a.take(i)) || shut_in(a, i) && a[i] is Opened
++}
++
++#[verifier::opaque]
++spec fn rest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    done(h, cfg, l, a) || shut_in(a, a.len() as int)
++}
++
++proof fn lemma_quits_push(b: Seq<Act>, y: Act, m: int)
++    requires
++        quits(b, m),
++        quit_act(y),
++    ensures
++        quits(b.push(y), m),
++{
++    let g = b.push(y);
++    assert forall|v: int| m <= v < g.len() implies match #[trigger] g[v] {
++        Act::Acked { .. } | Act::Lost { .. } | Act::Counted { .. } | Act::Pto { .. } | Act::Persist { .. } => false,
++        Act::Sent { ps, .. } => forall|n: int, f: int| 0 <= n < ps.len() && 0 <= f < ps[n].frames.len() ==> #[trigger] ps[n].frames[f] is ConnectionClose,
++        _ => true,
++    } by {
++        if v < b.len() {
++            assert(g[v] == b[v]);
++        }
++    }
++}
++
++proof fn lemma_shut_in_push(b: Seq<Act>, y: Act, n: int)
++    requires
++        shut_in(b, n),
++        n <= b.len(),
++        quit_act(y),
++    ensures
++        shut_in(b.push(y), n),
++{
++    let m = choose|m: int| 0 <= m < n && is_rx(#[trigger] b[m]) && quits(b, m);
++    lemma_quits_push(b, y, m);
++    assert(b.push(y)[m] == b[m]);
++}
++
++/// A datagram of closes, and an act that takes no packet, leave nothing to do.
++#[verifier::spinoff_prover]
++proof fn lemma_settled_keep(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, y: Act)
++    requires
++        done(h, cfg, l, f),
++        quit_act(y),
++        !is_rx(y),
++    ensures
++        done(h, cfg, l, f.push(y)),
++{
++    reveal(done);
++    let g = f.push(y);
++    assert(g.drop_last() =~= f && g.last() == y);
++    let (ps, qs) = (pkts(h, f), pkts(h, g));
++    assert(tls(h, cfg, l, g) == tls(h, cfg, l, f));
++    assert forall|i: int| 0 <= i < qs.len() && #[trigger] qs[i].counts && outstanding(h, cfg, l, g, qs[i]) implies fated(h, cfg, l, g, qs[i]) is None by {
++        let x = qs[i];
++        if i < ps.len() {
++            assert(qs[i] == ps[i]);
++            assert(ps[i].counts);
++            assert(outstanding(h, cfg, l, f, x)) by {
++                if is_acked(f, x.k, x.pn) {
++                    let e = choose|e: int| 0 <= e < f.len() && ((#[trigger] f[e]) matches Act::Acked { k: k2, pn: n, .. } && k2 == x.k && n == x.pn);
++                    assert(g[e] == f[e]);
++                }
++                if is_lost(f, x.k, x.pn) {
++                    let e = choose|e: int| 0 <= e < f.len() && ((#[trigger] f[e]) matches Act::Lost { k: k2, pn: n, .. } && k2 == x.k && n == x.pn);
++                    assert(g[e] == f[e]);
++                }
++                if discarded(h, cfg, l, f, x.k) && x.k is Initial {
++                    let e = choose|e: int| 0 <= e < f.len() && ((#[trigger] f[e]) matches Act::Opened { p, .. } && p.kind is Handshake);
++                    assert(g[e] == f[e]);
++                }
++            }
++        } else {
++            let p = y->Sent_ps[i - ps.len()];
++            assert(all_close(y->Sent_ps));
++            assert(p.padding == 0);
++            assert forall|e: int| 0 <= e < p.frames.len() implies !quic::payload::ack_eliciting(quic::frame::spec_frame_type(#[trigger] p.frames[e])) by {
++                assert(y->Sent_ps[i - ps.len()].frames[e] is ConnectionClose);
++            }
++            assert(!eliciting(p.frames));
++        }
++    }
++}
++
++/// One more act of a connection that was not open before it.
++#[verifier::spinoff_prover]
++proof fn lemma_push_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
++    requires
++        held_ok(h, cfg, l, b),
++        rest(h, cfg, l, b),
++        quit_act(y),
++        !is_rx(y),
++        turns(y) ==> done(h, cfg, l, b) || why(h, cfg, l, b),
++    ensures
++        held_ok(h, cfg, l, b.push(y)),
++        rest(h, cfg, l, b.push(y)),
++{
++    let g = b.push(y);
++    let n = b.len() as int;
++    reveal(rest);
++    if done(h, cfg, l, b) {
++        lemma_settled_keep(h, cfg, l, b, y);
++    } else {
++        lemma_shut_in_push(b, y, n);
++        let m = choose|m: int| 0 <= m < n && is_rx(#[trigger] g[m]) && quits(g, m);
++        assert(shut_in(g, n + 1)) by {
++            assert(is_rx(g[m]));
++        }
++    }
++    reveal(held_ok);
++    assert forall|i: int| 0 <= i < g.len() && turns(#[trigger] g[i]) implies turn_ok(h, cfg, l, g, i) by {
++        assert(g.take(i) =~= b.take(i));
++        if i < n {
++            assert(g[i] == b[i]);
++            assert(turn_ok(h, cfg, l, b, i));
++            if shut_in(b, i) {
++                lemma_shut_in_push(b, y, i);
++            }
++        } else {
++            assert(b.take(n) =~= b);
++        }
++    }
++}
++
++/// One more act of the unit that ended the connection.
++#[verifier::spinoff_prover]
++proof fn lemma_push_pure(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, y: Act)
++    requires
++        pure_ok(h, cfg, l, b),
++        rest(h, cfg, l, b),
++        quit_act(y),
++        turns(y) ==> done(h, cfg, l, b) || y is Opened,
++    ensures
++        pure_ok(h, cfg, l, b.push(y)),
++        rest(h, cfg, l, b.push(y)),
++{
++    let g = b.push(y);
++    let n = b.len() as int;
++    reveal(rest);
++    if is_rx(y) {
++        assert(quits(g, n)) by {
++            assert(quits(b, n));
++            lemma_quits_push(b, y, n);
++        }
++        assert(is_rx(g[n]));
++        assert(shut_in(g, n + 1));
++    } else if done(h, cfg, l, b) {
++        lemma_settled_keep(h, cfg, l, b, y);
++    }
++    if shut_in(b, n) {
++        lemma_shut_in_push(b, y, n);
++        let m = choose|m: int| 0 <= m < n && is_rx(#[trigger] g[m]) && quits(g, m);
++        assert(shut_in(g, n + 1)) by {
++            assert(is_rx(g[m]));
++        }
++    }
++    reveal(pure_ok);
++    assert forall|i: int| 0 <= i < g.len() && turns(#[trigger] g[i]) implies done(h, cfg, l, g.take(i)) || shut_in(g, i) && g[i] is Opened by {
++        assert(g.take(i) =~= b.take(i));
++        if i < n {
++            assert(g[i] == b[i]);
++            if shut_in(b, i) {
++                lemma_shut_in_push(b, y, i);
++            }
++        } else {
++            assert(b.take(n) =~= b);
++        }
++    }
++}
++
++proof fn lemma_pure_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
++    requires
++        pure_ok(h, cfg, l, a),
++    ensures
++        held_ok(h, cfg, l, a),
++{
++    reveal(pure_ok);
++    reveal(held_ok);
++}
++
++proof fn lemma_all_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
++    requires
++        all_settled(h, cfg, l, a),
++    ensures
++        pure_ok(h, cfg, l, a),
++{
++    reveal(done);
++    reveal(all_settled);
++    reveal(pure_ok);
++}
++
++/// The acts of a unit that ended an open connection, or the first ones of a life.
++#[verifier::spinoff_prover]
++proof fn lemma_unit_pure(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
++    requires
++        pure_ok(h, cfg, l, b),
++        done(h, cfg, l, b),
++        quitting(xs) && unsaid(xs) && one_read(xs),
++    ensures
++        pure_ok(h, cfg, l, put_all(b, xs)),
++        rest(h, cfg, l, put_all(b, xs)),
++    decreases xs.len(),
++{
++    reveal(quitting);
++    reveal(unsaid);
++    reveal(one_read);
++    if xs.len() == 0 {
++        reveal(rest);
++    } else {
++        let ys = xs.drop_last();
++        let y = xs[xs.len() - 1];
++        assert forall|i: int| 0 <= i < ys.len() implies quit_act(#[trigger] ys[i]) && !(ys[i] is Sent) && !(ys[i] is Tick) by {
++            assert(ys[i] == xs[i]);
++        }
++        lemma_unit_pure(h, cfg, l, b, ys);
++        let f = put_all(b, ys);
++        assert(quit_act(y) && !(y is Sent));
++        assert(quit_act(moved(f, y)));
++        if y is Tick {
++            assert(ys =~= Seq::<Act>::empty());
++        }
++        lemma_push_pure(h, cfg, l, f, moved(f, y));
++    }
++}
++
++/// The acts of a unit on a connection that was not open: no packet, and a clock read or a datagram only where the ones before have a reason.
++#[verifier::spinoff_prover]
++proof fn lemma_unit_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
++    requires
++        held_ok(h, cfg, l, b),
++        rest(h, cfg, l, b),
++        done(h, cfg, l, b) || why(h, cfg, l, b) || still(xs),
++        quitting(xs) && deaf(xs) && one_read(xs),
++        unsaid(xs) || all_ends(xs),
++    ensures
++        held_ok(h, cfg, l, put_all(b, xs)),
++        rest(h, cfg, l, put_all(b, xs)),
++        done(h, cfg, l, b) ==> done(h, cfg, l, put_all(b, xs)),
++    decreases xs.len(),
++{
++    reveal(quitting);
++    reveal(deaf);
++    reveal(still);
++    reveal(one_read);
++    reveal(unsaid);
++    reveal(all_ends);
++    if xs.len() > 0 {
++        let ys = xs.drop_last();
++        let y = xs[xs.len() - 1];
++        assert(forall|i: int| 0 <= i < ys.len() ==> #[trigger] ys[i] == xs[i]);
++        lemma_unit_held(h, cfg, l, b, ys);
++        let f = put_all(b, ys);
++        assert(quit_act(y) && !is_rx(y));
++        assert(moved(f, y) == y);
++        if turns(y) && ys.len() > 0 {
++            assert(y is Sent);
++            let z = ys[ys.len() - 1];
++            assert(xs[ys.len() - 1] is Sent);
++            assert(z is Sent);
++            assert(f == put_all(b, ys.drop_last()).push(z));
++            lemma_said_so(h, f);
++            reveal(why);
++        } else if turns(y) {
++            assert(ys =~= Seq::<Act>::empty());
++        }
++        lemma_push_held(h, cfg, l, f, y);
++        if done(h, cfg, l, b) {
++            lemma_settled_keep(h, cfg, l, f, y);
++        }
++    }
++}
++
++/// The first frame of the datagram is a CONNECTION_CLOSE.
++pub open spec fn ends_it(ps: Seq<SpecOutPacket>) -> bool {
++    ps.len() > 0 && ps[0].frames.len() > 0 && ps[0].frames[0] is ConnectionClose
++}
++
++/// The last act sent a close.
++proof fn lemma_said_so(h: Seq<Ev>, f: Seq<Act>)
++    requires
++        f.len() > 0,
++        f.last() matches Act::Sent { ps, .. } && ends_it(ps),
++    ensures
++        closed_by_us(h, f) is Some,
++{
++    let n = sents(f).len() - 1;
++    assert(sents(f)[n] == f.last()->Sent_ps);
++    lemma_close_sent(h, f, n);
++}
++
++// =====================================================================================================================
++// The reason
++// =====================================================================================================================
++
++/// The reason of a close, by what `act_ok` asks.
++#[verifier::spinoff_prover]
++proof fn lemma_known_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64)
++    requires
++        close_known(h, cfg, l, a, k, app, c),
++    ensures
++        why(h, cfg, l, a),
++{
++    reveal(why);
++    if app {
++        lemma_app_why(h, cfg, l, a, c);
++    } else if broken(h, cfg, l, a, false, c) {
++        lemma_broken_why(h, cfg, l, a, c);
++    } else if may_close(h, cfg, l, a, false, c) {
++    } else if closed_by_them(h, a) {
++    } else {
++        let y = choose|y: u64| #[trigger] app_known(h, cfg, l, a, y);
++        lemma_app_why(h, cfg, l, a, y);
++    }
++}
++
++proof fn lemma_why_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
++    requires
++        passed(h, cfg, l, a) || must_close(h, cfg, l, a) || exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c),
++    ensures
++        why(h, cfg, l, a),
++{
++    hide(ending);
++    if must_close(h, cfg, l, a) {
++        lemma_ending_must(h, cfg, l, a);
++    }
++    reveal(why);
++}
++
++proof fn lemma_ending_must(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
++    requires
++        must_close(h, cfg, l, a),
++    ensures
++        ending(h, cfg, l, a),
++{
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_app_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
++    requires
++        app_known(h, cfg, l, a, c),
++    ensures
++        why(h, cfg, l, a),
++{
++    hide(broken);
++    if broken(h, cfg, l, a, true, c) {
++        assert(passed(h, cfg, l, a)) by {
++            reveal(passed);
++        }
++    }
++    lemma_why_of(h, cfg, l, a);
++}
++
++/// A transport error that no frame has must end the connection.
++#[verifier::spinoff_prover]
++proof fn lemma_broken_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
++    requires
++        broken(h, cfg, l, a, false, c),
++    ensures
++        why(h, cfg, l, a),
++{
++    hide(must_end);
++    if exists|n: int| #[trigger] act_broken(h, cfg, a, n, c) {
++        lemma_passed_act(h, cfg, l, a, c);
++    } else {
++        lemma_must_end(h, cfg, l, a, c);
++        assert(must_close(h, cfg, l, a));
++    }
++    lemma_why_of(h, cfg, l, a);
++}
++
++proof fn lemma_passed_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
++    requires
++        exists|n: int| #[trigger] act_broken(h, cfg, a, n, c),
++    ensures
++        passed(h, cfg, l, a),
++{
++    hide(act_broken);
++    reveal(passed);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_must_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
++    requires
++        broken(h, cfg, l, a, false, c),
++        !exists|n: int| #[trigger] act_broken(h, cfg, a, n, c),
++    ensures
++        must_end(h, cfg, l, a),
++{
++    hide(act_broken);
++    hide(act_ends);
++    hide(left_behind);
++}
++
++/// A timer closed slot `c`'s connection at unit `m`, open until then.
++spec fn timed_open(run: Seq<SpecServer>, units: Seq<Unit>, m: int, k: int, c: ConnId) -> bool {
++    &&& 0 <= m < k && stays(run, c, m, k) && times_out(run[m], units[m], run[m + 1], c)
++    &&& run[m].slots[c].q.h3s.conn.v_phase_spec() is Open
++}
++
++/// Why slot `c`'s connection is not open at view `k`, by the acts `a` that the run has.
++#[verifier::opaque]
++spec fn blind_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
++    ||| exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a, k, app, c)
++    ||| closed_by_them(h, a)
++    ||| end_told(h, a, h.len() as int)
++    ||| unproved(a)
++    ||| asked_ever(h, a)
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_blind_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, c: ConnId)
++    requires
++        run_told(h, cfg, run, units, ts),
++        one_clock(h),
++        0 <= k <= units.len(),
++        led_of(run, units, k).0.who.contains_key(c),
++        run[k].slots.contains_key(c),
++        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
++    ensures
++        ({
++            let w = led_of(run, units, k).0;
++            ||| blind_why(h, cfg, ts[w.who[c]], w.ls[w.who[c]].acts)
++            ||| moved_about(h, ts[w.who[c]])
++            ||| exists|m: int| #[trigger] timed_open(run, units, m, k, c)
++        }),
++{
++    hide(server_ok_run);
++    let w = led_of(run, units, k).0;
++    let (v, a, x) = (run[k].slots[c].q.h3s.conn, w.ls[w.who[c]].acts, since(run, units, k, c));
++    lemma_state(h, cfg, run, units, ts, k, c);
++    if v.v_phase_spec() is Closing {
++        lemma_closing_end(h, cfg, run, units, ts, k, c);
++        reveal(blind_why);
++    } else if closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || spent_all(v.out_log) {
++        lemma_logs_why(h, cfg, run, units, ts, k, c);
++        reveal(blind_why);
++    } else if x.held {
++        let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] crate::gone::holds_back(run[m], units[m], c);
++        lemma_held_told(h, cfg, run, units, ts, m, k, c);
++        reveal(held_told);
++        reveal(blind_why);
++    } else if x.timed {
++        let m = choose|m: int| 0 <= m < k && stays(run, c, m, k) && #[trigger] times_out(run[m], units[m], run[m + 1], c);
++        if run[m].slots[c].q.h3s.conn.v_phase_spec() is Open {
++            assert(timed_open(run, units, m, k, c));
++        } else {
++            lemma_ever_told(h, cfg, run, units, ts, m, k, c);
++            reveal(blind_why);
++        }
++    } else {
++        lemma_clock_short(h, cfg, run, units, ts, k);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_logs_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, k: int, c: ConnId)
++    requires
++        run_told(h, cfg, run, units, ts),
++        0 <= k <= units.len(),
++        led_of(run, units, k).0.who.contains_key(c),
++        ({
++            let v = run[k].slots[c].q.h3s.conn;
++            closed_sent(v) || peer_end(v) || token_end(run[k].hist, v) || retire_end(v) || spent_all(v.out_log)
++        }),
++    ensures
++        end_told(h, led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts, h.len() as int),
++{
++    hide(server_ok_run);
++    reveal(run_told);
++    let (s, w) = (run[k], led_of(run, units, k).0);
++    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
++    let at = s.hist.len() as int;
++    crate::taken::lemma_prefix(h, cfg, run, units, k);
++    crate::client_reset::lemma_view_told(h, cfg, run, units, k, c);
++    lemma_logs_as(h, s, l, q);
++    lemma_logs_gone(h, l.acts, at, q.h3s.conn);
++    reveal(end_told);
++    if token_came(h, l.acts, at) {
++        assert(token_came(h, l.acts, h.len() as int));
++    }
++}
++
++/// The same of the whole acts.
++#[verifier::spinoff_prover]
++proof fn lemma_whole_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
++    requires
++        alike(l, m, a, b),
++        same_life(l, m),
++        life_timed(h, l),
++        life_timed(h, m),
++        blind_why(h, cfg, l, a),
++    ensures
++        why(h, cfg, m, b),
++{
++    hide(close_known);
++    reveal(blind_why);
++    if exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a, k, app, c) {
++        let (k, app, c) = choose|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a, k, app, c);
++        lemma_known(h, cfg, l, m, a, b, k, app, c);
++        lemma_known_why(h, cfg, m, b, k, app, c);
++    } else if closed_by_them(h, a) {
++        lemma_them_same(h, cfg, l, m, a, b);
++        reveal(why);
++    } else if end_told(h, a, h.len() as int) {
++        lemma_rest_told(h, a, b, h.len() as int);
++        lemma_told_why(h, cfg, m, b);
++    } else {
++        lemma_folds(h, cfg, l, m, a, b);
++        if unproved(a) {
++            lemma_unproved_blind(a, b);
++        }
++        reveal(mute);
++        reveal(why);
++    }
++}
++
++proof fn lemma_told_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>)
++    requires
++        end_told(h, b, h.len() as int),
++    ensures
++        why(h, cfg, l, b),
++{
++    reveal(end_told);
++    reveal(mute);
++    reveal(why);
++    if asked_path(h, b) {
++        let (i, d, x) = choose|i: int, d: Seq<u8>, x: Addr| #[trigger] asks_open(h, b, i, d, x);
++        lemma_asks_ever(h, b, i, d);
++    }
++}
++
++/// A PATH_CHALLENGE that act `i` sent.
++proof fn lemma_asks_ever(h: Seq<Ev>, b: Seq<Act>, i: int, d: Seq<u8>)
++    requires
++        0 <= i < b.len(),
++        b[i] matches Act::Sent { ps, .. } && exists|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d)),
++    ensures
++        asked_ever(h, b),
++    decreases b.len(),
++{
++    let ps = b[i]->Sent_ps;
++    let j = choose|j: int| 0 <= j < ps.len() && (#[trigger] ps[j]).frames.contains(SpecFrame::PathChallenge(d));
++    if i < b.len() - 1 {
++        let q = b.drop_last();
++        assert(q[i] == b[i]);
++        lemma_asks_ever(h, q, i, d);
++        let e = choose|e: int| 0 <= e < frames_out(h, q).len() && (#[trigger] frames_out(h, q)[e]).f is PathChallenge;
++        assert(frames_out(h, b)[e] == frames_out(h, q)[e]);
++    } else {
++        let n = sents(b).len() - 1;
++        assert(sents(b)[n] == ps);
++        let y = choose|y: int| 0 <= y < ps[j].frames.len() && ps[j].frames[y] == SpecFrame::PathChallenge(d);
++        let e = crate::came_when::lemma_in_out(h, b, n, j, y);
++        assert(frames_out(h, b)[e].f is PathChallenge);
++    }
++}
++// =====================================================================================================================
++// The run
++// =====================================================================================================================
++
++/// A closing connection's datagram begins with a close, and one that ended otherwise sends none.
++#[verifier::spinoff_prover]
++proof fn lemma_closing_out(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
++    requires
++        transmit_step(old, now, new, r, out),
++        !(old.h3s.conn.v_phase_spec() is Open),
++    ensures
++        !(new.h3s.conn.v_phase_spec() is Open),
++        r is None ==> new.h3s.conn.v_out_log() == old.h3s.conn.v_out_log(),
++        r is Some ==> exists|d: SpecOutDatagram| closes_it(d) && new.h3s.conn.v_out_log() == #[trigger] old.h3s.conn.v_out_log().push(d),
++{
++    let (m, dg) = crate::shut::lemma_step_opened(old, now, new, r, out);
++    lemma_closing_poll(m, now, new, dg);
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_closing_poll(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: Option<SpecOutDatagram>)
++    requires
++        h3s_step_transmit(m.h3s, new.h3s, now, dg),
++        !(m.h3s.conn.v_phase_spec() is Open),
++    ensures
++        !(new.h3s.conn.v_phase_spec() is Open),
++        dg is None ==> new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log(),
++        dg matches Some(d) ==> closes_it(d) && new.h3s.conn.v_out_log() == m.h3s.conn.v_out_log().push(d),
++{
++    hide(conn_step_poll_transmit);
++    reveal(h3s_step_transmit);
++    let (c, n) = (m.h3s.conn, new.h3s.conn);
++    quictls::shut::lemma_polled_close(c, n, now, dg);
++    if let Some(d) = dg {
++        lemma_poll_told(c, n, now, d);
++    }
++}
++
++proof fn lemma_poll_told(c: SpecConn, n: SpecConn, now: u64, d: SpecOutDatagram)
++    requires
++        conn_step_poll_transmit(c, n, now, Some(d)),
++    ensures
++        quic::api_spec::conn_vocab::v_transmit_ok(c, n, d),
++        c.v_phase_spec() is Open || c.v_phase_spec() is Closing,
++{
++    lemma_unfold_v_transmit_ok(c, n, d);
++}
++
++/// The datagrams of a transmit unit on a connection that was not open.
++#[verifier::spinoff_prover]
++proof fn lemma_closing_chain(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
++    requires
++        sends_chain(old, c, now, new, chain, paths),
++        old.hist.len() <= new.hist.len(),
++        !(old.slots[c].q.h3s.conn.v_phase_spec() is Open),
++        0 <= i < chain.len(),
++    ensures
++        !(chain[i].h3s.conn.v_phase_spec() is Open),
++        old.slots[c].q.h3s.conn.v_out_log().len() <= chain[i].h3s.conn.v_out_log().len(),
++        forall|v: int| old.slots[c].q.h3s.conn.v_out_log().len() <= v < chain[i].h3s.conn.v_out_log().len() ==> closes_it(#[trigger] chain[i].h3s.conn.v_out_log()[v]),
++    decreases i,
++{
++    if i > 0 {
++        lemma_closing_chain(old, c, now, new, chain, paths, i - 1);
++        let (p, q) = (chain[i - 1], chain[i]);
++        let k = new.hist.len() - old.hist.len();
++        if i <= k {
++            assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
++            let b = new.hist[old.hist.len() + i - 1]->Sent_bytes;
++            lemma_closing_out(p, now, q, Some(paths[i - 1]), b);
++        } else if !(k > 0 && chain[k + 1] == chain[k]) {
++            lemma_closing_out(p, now, q, None, Seq::empty());
++        }
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_closing_logs(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
++    requires
++        sent_ok(old, c, now, new),
++        !(old.slots[c].q.h3s.conn.v_phase_spec() is Open),
++    ensures
++        ({
++            let (s, t) = (old.slots[c].q.h3s.conn.v_out_log(), new.slots[c].q.h3s.conn.v_out_log());
++            t.len() == s.len() + (new.hist.len() - old.hist.len()) && forall|v: int| s.len() <= v < t.len() ==> closes_it(#[trigger] t[v])
++        }),
++{
++    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, c, now, new, chain, paths);
++    let k = new.hist.len() - old.hist.len();
++    lemma_closing_chain(old, c, now, new, chain, paths, k + 1);
++    lemma_chain_len(old, c, now, new, chain, paths, k);
++    if !(k > 0 && chain[k + 1] == chain[k]) {
++        lemma_closing_chain(old, c, now, new, chain, paths, k);
++        lemma_closing_out(chain[k], now, chain[k + 1], None, Seq::empty());
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_sent_more(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
++    requires
++        u matches Unit::Transmit { slot, .. } && slot == c,
++        w.who.contains_key(c),
++        0 <= w.who[c] < w.ls.len(),
++    ensures
++        acts_next(old, u, new, w).ls[w.who[c]].acts == w.ls[w.who[c]].acts + sent_acts(
++            old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), crate::sealed::unit_gens(old, c, u->Transmit_now, new)),
++{
++    reveal(moved_next);
++    reveal(acts_next);
++    assert(acts_next(old, u, new, w) == sent_next(old, new, w, c, u->Transmit_now));
++}
++
++/// So of the acts that the unit gives its life.
++#[verifier::spinoff_prover]
++proof fn lemma_closing_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        units[i] matches Unit::Transmit { slot, .. } && slot == c,
++        led_of(run, units, i).0.who.contains_key(c),
++        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
++    ensures
++        ({
++            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++            let j = w.who[c];
++            forall|v: int| w.ls[j].acts.len() <= v < w2.ls[j].acts.len() ==> ((#[trigger] w2.ls[j].acts[v]) matches Act::Sent { ps, .. } ==> ends_it(ps))
++        }),
++{
++    hide(server_ok_run);
++    let (old, u, new) = (run[i], units[i], run[i + 1]);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    let (j, now) = (w.who[c], u->Transmit_now);
++    lemma_unit_at(h, cfg, run, units, i);
++    assert(unit_ok(old, u, new) && world_ok(old, w)) by {
++        reveal(unit_at);
++    }
++    lemma_sent_slot(old, u, new, w);
++    assert(sent_ok(old, c, now, new));
++    lemma_closing_logs(old, c, now, new);
++    let k = new.hist.len() - old.hist.len();
++    let (q0, q1) = (old.slots[c].q, new.slots[c].q);
++    let m = q0.h3s.conn.v_out_log().len() as int;
++    assert(q1.h3s.conn.v_out_log().len() == m + k);
++    lemma_view_leads(h, cfg, run, units, i, c);
++    lemma_transmit_acts(h, cfg, run, units, i, j);
++    let xs = sent_acts(old.hist.len() as int, q0, q1, k, crate::sealed::unit_gens(old, c, now, new));
++    assert(acts_as(w2, acts_next(old, u, new, w))) by {
++        reveal(led_next);
++    }
++    lemma_sent_more(old, u, new, w, c);
++    assert(w2.ls[j].acts == acts_next(old, u, new, w).ls[j].acts);
++    assert forall|v: int| w.ls[j].acts.len() <= v < w2.ls[j].acts.len() implies ((#[trigger] w2.ls[j].acts[v]) matches Act::Sent { ps, .. } ==> ends_it(ps)) by {
++        let e = v - w.ls[j].acts.len();
++        assert(w2.ls[j].acts[v] == xs[e]);
++        assert(closes_it(q1.h3s.conn.v_out_log()[m + e]));
++    }
++}
++
++proof fn lemma_chain_len(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int)
++    requires
++        sends_chain(old, c, now, new, chain, paths),
++        old.hist.len() <= new.hist.len(),
++        !(old.slots[c].q.h3s.conn.v_phase_spec() is Open),
++        0 <= i <= new.hist.len() - old.hist.len(),
++    ensures
++        chain[i].h3s.conn.v_out_log().len() == old.slots[c].q.h3s.conn.v_out_log().len() + i,
++    decreases i,
++{
++    if i > 0 {
++        lemma_chain_len(old, c, now, new, chain, paths, i - 1);
++        lemma_closing_chain(old, c, now, new, chain, paths, i - 1);
++        assert(sent_at(new.hist, old.hist.len() as int, old.slots[c], now, paths, chain, i - 1));
++        lemma_closing_out(chain[i - 1], now, chain[i], Some(paths[i - 1]), new.hist[old.hist.len() + i - 1]->Sent_bytes);
++    }
++}
++
++/// The whole acts of life `j` before unit `i`.
++spec fn had(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> Seq<Act> {
++    if j < led_of(run, units, i).0.ls.len() {
++        whole_of(run, units, i)[j]
++    } else {
++        Seq::empty()
++    }
++}
++
++/// Those that unit `i` gave it, but for loss recovery's.
++#[verifier::opaque]
++spec fn gained(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> Seq<Act> {
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    w2.ls[j].acts.skip(if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 })
++}
++
++/// Life `j` is led at view `k` by an open connection.
++#[verifier::opaque]
++spec fn up(run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int) -> bool {
++    let w = led_of(run, units, k).0;
++    led(w, j) && run[k].slots[leader(w, j)].q.h3s.conn.v_phase_spec() is Open
++}
++
++/// How many acts life `j` had before unit `i`.
++spec fn held(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int) -> int {
++    let w = led_of(run, units, i).0;
++    if j < w.ls.len() {
++        w.ls[j].acts.len() as int
++    } else {
++        0
++    }
++}
++
++/// Where the acts of the unit stand.
++#[verifier::spinoff_prover]
++proof fn lemma_gained(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i + 1).0.ls.len(),
++    ensures
++        gained(run, units, i, j).len() == led_of(run, units, i + 1).0.ls[j].acts.len() - held(run, units, i, j),
++        forall|v: int| 0 <= v < gained(run, units, i, j).len() ==> #[trigger] gained(run, units, i, j)[v] == led_of(run, units, i + 1).0.ls[j].acts[held(run, units, i, j) + v],
++{
++    hide(server_ok_run);
++    lemma_unit_at(h, cfg, run, units, i);
++    lemma_unit_grew(h, run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0, j);
++    reveal(gained);
++}
++
++proof fn lemma_whole_put(run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i + 1).0.ls.len(),
++        !up(run, units, i + 1, j),
++    ensures
++        whole_of(run, units, i + 1)[j] == put_all(had(run, units, i, j), gained(run, units, i, j)),
++{
++    reveal(whole_next);
++    reveal(up);
++    reveal(gained);
++}
++
++proof fn lemma_nothing(xs: Seq<Act>)
++    requires
++        xs.len() == 0,
++    ensures
++        quitting(xs) && unsaid(xs) && deaf(xs) && all_ends(xs),
++{
++    reveal(quitting);
++    reveal(unsaid);
++    reveal(deaf);
++    reveal(all_ends);
++}
++
++/// What a unit does to a life with no open connection after it.
++#[verifier::spinoff_prover]
++proof fn lemma_unit_shape(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i + 1).0.ls.len(),
++        !up(run, units, i + 1, j),
++    ensures
++        whole_of(run, units, i + 1)[j] == put_all(had(run, units, i, j), gained(run, units, i, j)),
++        !(units[i] is Transmit) ==> quitting(gained(run, units, i, j)) && unsaid(gained(run, units, i, j)),
++        units[i] is Transmit ==> j < led_of(run, units, i).0.ls.len(),
++        units[i] is Transmit && led_of(run, units, i).0.who[units[i]->Transmit_slot] != j ==> gained(run, units, i, j).len() == 0,
++{
++    hide(server_ok_run);
++    let (old, u, new) = (run[i], units[i], run[i + 1]);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    let xs = gained(run, units, i, j);
++    let n = held(run, units, i, j);
++    lemma_gained(h, cfg, run, units, i, j);
++    lemma_unit_at(h, cfg, run, units, i);
++    lemma_unit_grew(h, old, u, new, w, w2, j);
++    lemma_whole_put(run, units, i, j);
++    lemma_plain_upto(h, cfg, run, units, i + 1);
++    if u is Transmit {
++        lemma_transmit_acts(h, cfg, run, units, i, j);
++    } else {
++        assert forall|v: int| 0 <= v < xs.len() implies quit_act(#[trigger] xs[v]) && !(xs[v] is Sent) by {
++            assert(xs[v] == w2.ls[j].acts[n + v]);
++            reveal(all_plain);
++            reveal(plain_acts);
++            assert(plain_acts(w2.ls[j].acts));
++        }
++        reveal(quitting);
++        reveal(unsaid);
++    }
++}
++
++/// A clock read is a unit of its own, of a life that a connection leads.
++#[verifier::spinoff_prover]
++proof fn lemma_unit_ticks(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i + 1).0.ls.len(),
++    ensures
++        one_read(gained(run, units, i, j)),
++{
++    hide(server_ok_run);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    lemma_went_on(h, cfg, run, units, i);
++    lemma_gained(h, cfg, run, units, i, j);
++    let xs = gained(run, units, i, j);
++    let n = held(run, units, i, j);
++    assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Tick implies xs.len() == 1 by {
++        assert(xs[v] == w2.ls[j].acts[n + v]);
++        lemma_tick_new(h, run[i], units[i], run[i + 1], w, w2, j, n + v, xs[v]->Tick_at);
++    }
++    reveal(one_read);
++}
++
++/// A connection that is not open takes nothing in, and no unit makes one do so but a datagram's or a pump's.
++#[verifier::spinoff_prover]
++proof fn lemma_unit_deaf_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        lives_are(run, units, ts),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i).0.ls.len(),
++        !up(run, units, i, j) || !(units[i] is Datagram || units[i] is Pump),
++    ensures
++        j < led_of(run, units, i + 1).0.ls.len(),
++        deaf(gained(run, units, i, j)),
++        !led(led_of(run, units, i).0, j) ==> still(gained(run, units, i, j)),
++{
++    hide(server_ok_run);
++    let (old, u, new) = (run[i], units[i], run[i + 1]);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    let n = w.ls[j].acts.len() as int;
++    reveal(deaf);
++    reveal(still);
++    let xs = gained(run, units, i, j);
++    crate::slept::lemma_led_lens(h, cfg, run, units, i, i + 1);
++    lemma_went_on(h, cfg, run, units, i);
++    lemma_gained(h, cfg, run, units, i, j);
++    if !led(w, j) {
++        assert(!led(w2, j)) by {
++            lemma_leads_back(h, cfg, run, units, i, j);
++        }
++    }
++    if !led(w2, j) {
++        lemma_dropped_acts(h, old, u, new, w, w2, j);
++        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) && !turns(xs[v]) by {
++            assert(xs[v] == w2.ls[j].acts[n + v]);
++        }
++    } else if up(run, units, i, j) {
++        lemma_unit_at(h, cfg, run, units, i);
++        assert(world_ok(old, w) && unit_ok(old, u, new)) by {
++            reveal(unit_at);
++        }
++        crate::gone_idle::lemma_unit_mute(old, u, new, crate::exact::place_of(run, units, i), led_of(run, units, i), j);
++        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
++            assert(xs[v] == w2.ls[j].acts[n + v]);
++        }
++    } else {
++        let c = leader(w, j);
++        assert(!(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
++            reveal(up);
++        }
++        crate::over::lemma_over(h, cfg, run, units, ts, i, c, j);
++        crate::received::lemma_lives_then(h, cfg, run, units, ts, i + 1, j);
++        assert(life_grows(w2.ls[j], ts[j]));
++        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
++            assert(xs[v] == w2.ls[j].acts[n + v]);
++            assert(ts[j].acts.take(w2.ls[j].acts.len() as int)[n + v] == ts[j].acts[n + v]);
++        }
++    }
++}
++
++/// Who leads a life that was there led it before.
++#[verifier::spinoff_prover]
++proof fn lemma_leads_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i).0.ls.len(),
++    ensures
++        led(led_of(run, units, i + 1).0, j) ==> led(led_of(run, units, i).0, j),
++{
++    hide(server_ok_run);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    if led(w2, j) {
++        let c = leader(w2, j);
++        lemma_unit_at(h, cfg, run, units, i);
++        assert(world_ok(run[i], w)) by {
++            reveal(unit_at);
++        }
++        assert(w2.who == acts_next(run[i], units[i], run[i + 1], w).who) by {
++            reveal(led_next);
++        }
++        lemma_who(run[i], units[i], run[i + 1], w, c);
++        assert(w.who.contains_key(c) && w.who[c] == j);
++    }
++}
++
++proof fn lemma_settled_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
++    requires
++        done(h, cfg, l, b),
++        quitting(xs) && deaf(xs),
++    ensures
++        done(h, cfg, l, put_all(b, xs)),
++    decreases xs.len(),
++{
++    reveal(quitting);
++    reveal(deaf);
++    if xs.len() > 0 {
++        let ys = xs.drop_last();
++        assert forall|i: int| 0 <= i < ys.len() implies quit_act(#[trigger] ys[i]) && !is_rx(ys[i]) by {
++            assert(ys[i] == xs[i]);
++        }
++        lemma_settled_all(h, cfg, l, b, ys);
++        let y = xs[xs.len() - 1];
++        assert(quit_act(y) && !is_rx(y));
++        lemma_settled_keep(h, cfg, l, put_all(b, ys), y);
++    }
++}
++
++/// Closes, sent by a connection that had everything done.
++#[verifier::spinoff_prover]
++proof fn lemma_sents_pure(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
++    requires
++        pure_ok(h, cfg, l, b),
++        done(h, cfg, l, b),
++        forall|i: int| 0 <= i < xs.len() ==> quit_act(#[trigger] xs[i]) && xs[i] is Sent,
++    ensures
++        pure_ok(h, cfg, l, put_all(b, xs)),
++        done(h, cfg, l, put_all(b, xs)),
++    decreases xs.len(),
++{
++    if xs.len() > 0 {
++        let ys = xs.drop_last();
++        assert forall|i: int| 0 <= i < ys.len() implies quit_act(#[trigger] ys[i]) && ys[i] is Sent by {
++            assert(ys[i] == xs[i]);
++        }
++        lemma_sents_pure(h, cfg, l, b, ys);
++        let y = xs[xs.len() - 1];
++        assert(quit_act(y) && y is Sent);
++        reveal(rest);
++        lemma_push_pure(h, cfg, l, put_all(b, ys), y);
++        lemma_settled_keep(h, cfg, l, put_all(b, ys), y);
++    }
++}
++
++/// The closes of a transmit unit on a connection that was not open: each is quit.
++#[verifier::spinoff_prover]
++proof fn lemma_shut_sends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        units[i] is Transmit,
++        0 <= j < led_of(run, units, i).0.ls.len(),
++        !up(run, units, i, j),
++        !up(run, units, i + 1, j),
++    ensures
++        quitting(gained(run, units, i, j)) && all_ends(gained(run, units, i, j)),
++{
++    hide(server_ok_run);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    let c = units[i]->Transmit_slot;
++    let xs = gained(run, units, i, j);
++    let m = w.ls[j].acts.len() as int;
++    lemma_transmit_acts(h, cfg, run, units, i, j);
++    reveal(quitting);
++    reveal(all_ends);
++    lemma_gained(h, cfg, run, units, i, j);
++    if w.who[c] == j {
++        lemma_view_leads(h, cfg, run, units, i, c);
++        assert(!(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) && (w2.who.contains_key(c) && leader(w2, j) == c && led(w2, j) ==> !(
++        run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open))) by {
++            reveal(up);
++        }
++        lemma_unit_at(h, cfg, run, units, i);
++        lemma_leads(run[i], units[i], run[i + 1], w, w2, h, c);
++        let y = lemma_transmit_ends(h, cfg, run, units, i, c);
++        lemma_closing_acts(h, cfg, run, units, i, c);
++        assert forall|v: int| 0 <= v < xs.len() implies quit_act(#[trigger] xs[v]) && xs[v] is Sent && ends_it(xs[v]->Sent_ps) by {
++            reveal(closes_from);
++            assert(xs[v] == w2.ls[j].acts[m + v]);
++        }
++    } else {
++        assert(xs.len() == 0);
++    }
++}
++
++/// The slot that leads a life is the one that does.
++proof fn lemma_view_leads(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i <= units.len(),
++        led_of(run, units, i).0.who.contains_key(c),
++    ensures
++        led(led_of(run, units, i).0, led_of(run, units, i).0.who[c]),
++        leader(led_of(run, units, i).0, led_of(run, units, i).0.who[c]) == c,
++        run[i].slots.contains_key(c),
++        0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len(),
++{
++    hide(server_ok_run);
++    let w = led_of(run, units, i).0;
++    lemma_led_heard(h, cfg, run, units, i);
++    assert(run[i].slots.dom().contains(c)) by {
++        assert(w.who.dom().contains(c));
++    }
++    assert(led(w, w.who[c]));
++    let d = leader(w, w.who[c]);
++    assert(w.who.contains_key(d) && w.who[d] == w.who[c]);
++}
++
++/// At a view of an open connection everything is done.
++#[verifier::spinoff_prover]
++proof fn lemma_home_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= k <= units.len(),
++        tps_as(led_of(run, units, k).0, ls),
++        led_of(run, units, k).0.who.contains_key(c),
++        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
++        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
++    ensures
++        pure_ok(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
++        done(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
++{
++    hide(server_ok_run);
++    lemma_home_settled(h, cfg, ls, run, units, k, c, x);
++    reveal(done);
++    lemma_all_held(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
++}
++
++/// What a transmit unit sent that ended an open connection: datagrams with everything done, and then closes.
++#[verifier::spinoff_prover]
++proof fn lemma_transmit_pure(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        units[i] matches Unit::Transmit { slot, .. } && slot == c,
++        tps_as(led_of(run, units, i).0, ls),
++        led_of(run, units, i).0.who.contains_key(c),
++        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
++        !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
++        stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
++    ensures
++        ({
++            let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++            let j = w.who[c];
++            let g = put_all(whole_of(run, units, i)[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
++            pure_ok(h, cfg, ls[j], g) && done(h, cfg, ls[j], g)
++        }),
++{
++    hide(server_ok_run);
++    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
++    let j = w.who[c];
++    let (a, a2, b, l) = (w.ls[j].acts, w2.ls[j].acts, whole_of(run, units, i)[j], ls[j]);
++    let m = a.len() as int;
++    let xs = a2.skip(m);
++    let y = lemma_transmit_ends(h, cfg, run, units, i, c);
++    lemma_transmit_acts(h, cfg, run, units, i, j);
++    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent by {
++        assert(xs[v] == a2[m + v]);
++    }
++    assert forall|v: int| 0 <= v < xs.len() && y.n <= m + v implies quit_act(#[trigger] xs[v]) by {
++        reveal(closes_from);
++        assert(xs[v] == a2[m + v]);
++    }
++    lemma_home_settled(h, cfg, ls, run, units, i, c, x);
++    if y.n <= m {
++        reveal(done);
++        lemma_all_held(h, cfg, l, b);
++        lemma_sents_pure(h, cfg, l, b, xs);
++    } else {
++        let n = y.n - m;
++        lemma_ends_risen(h, cfg, ls, run, units, i, c, x, y);
++        lemma_mixed_pure(h, cfg, l, x, b, xs, n);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_mixed_pure(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, b: Seq<Act>, xs: Seq<Act>, n: int)
++    requires
++        all_settled(h, cfg, l, b),
++        all_verdicts(h, cfg, l, b),
++        rulings(h, cfg, l, x, b),
++        0 <= n <= xs.len(),
++        risen(h, b, xs.take(n)),
++        forall|i: int| 0 <= i < xs.len() ==> (#[trigger] xs[i]) is Sent,
++        forall|i: int| n <= i < xs.len() ==> quit_act(#[trigger] xs[i]),
++    ensures
++        pure_ok(h, cfg, l, put_all(b, xs)),
++        done(h, cfg, l, put_all(b, xs)),
++{
++    let (zs, us) = (xs.take(n), xs.skip(n));
++    assert(zs.take(n) =~= zs);
++    assert forall|v: int| 0 <= v < zs.len() implies (#[trigger] zs[v]) is Sent by {
++        assert(zs[v] == xs[v]);
++    }
++    lemma_settled_sent(h, cfg, l, x, b, zs, n);
++    let g = b + zs;
++    lemma_over_settled(h, cfg, l, g);
++    reveal(done);
++    lemma_all_held(h, cfg, l, g);
++    assert forall|v: int| 0 <= v < us.len() implies quit_act(#[trigger] us[v]) && us[v] is Sent by {
++        assert(us[v] == xs[n + v]);
++    }
++    lemma_sents_pure(h, cfg, l, g, us);
++    lemma_put_all_sent(g, us);
++    lemma_put_all_sent(b, xs);
++    assert(g + us =~= b + xs);
++}
++
++/// A connection that a timer ended had everything done, and nothing came since.
++#[verifier::spinoff_prover]
++proof fn lemma_since_timer(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, m: int, k: int, c: ConnId, x: Addr)
++    requires
++        server_ok_run(h, cfg, run, units),
++        lives_are(run, units, ts),
++        k <= units.len(),
++        timed_open(run, units, m, k, c),
++        tps_as(led_of(run, units, k).0, ls),
++        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
++    ensures
++        done(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]),
++        !(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open),
++    decreases k - m,
++{
++    hide(server_ok_run);
++    let i = k - 1;
++    assert(stays(run, c, i, k) && stays(run, c, m, i) && stays(run, c, m, m + 1));
++    lemma_who_back(h, cfg, run, units, i, k, c);
++    let j = led_of(run, units, i).0.who[c];
++    lemma_stayed_at(h, cfg, run, units, ls, i, k, j, x);
++    lemma_view_leads(h, cfg, run, units, i, c);
++    lemma_view_leads(h, cfg, run, units, k, c);
++    if i == m {
++        lemma_home_done(h, cfg, ls, run, units, m, c, x);
++    } else {
++        lemma_since_timer(h, cfg, run, units, ts, ls, m, i, c, x);
++        lemma_unit_at(h, cfg, run, units, i);
++        assert(world_ok(run[i], led_of(run, units, i).0)) by {
++            reveal(unit_at);
++        }
++        lemma_shut_alone(run[i], led_of(run, units, i).0, c);
++        crate::slept::lemma_quiet_on(h, cfg, run, units, i, k, j);
++        assert(shut_at(run[k], led_of(run, units, k).0, j));
++    }
++    assert(!up(run, units, k, j) && (i == m || !up(run, units, i, j))) by {
++        reveal(up);
++    }
++    lemma_step_settled(h, cfg, run, units, ts, ls[j], i, j);
++}
++
++/// One unit more on what was settled.
++#[verifier::spinoff_prover]
++proof fn lemma_step_settled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, l: Life, i: int, j: int)
++    requires
++        server_ok_run(h, cfg, run, units),
++        lives_are(run, units, ts),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i).0.ls.len(),
++        j < led_of(run, units, i + 1).0.ls.len(),
++        !up(run, units, i, j) || units[i] is Timer,
++        !up(run, units, i + 1, j),
++        done(h, cfg, l, whole_of(run, units, i)[j]),
++    ensures
++        done(h, cfg, l, whole_of(run, units, i + 1)[j]),
++{
++    hide(server_ok_run);
++    lemma_unit_shape(h, cfg, run, units, i, j);
++    lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
++    if units[i] is Transmit {
++        lemma_shut_sends(h, cfg, run, units, i, j);
++    }
++    lemma_settled_all(h, cfg, l, whole_of(run, units, i)[j], gained(run, units, i, j));
++}
++
++/// What of the lives in the end the views are read by: `ts` as the run has them, `ls` the whole ones.
++#[verifier::opaque]
++spec fn lives_so(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int, x: Addr) -> bool {
++    &&& run_told(h, cfg, run, units, ts) && one_clock(h)
++    &&& 0 <= j < ts.len() && j < ls.len()
++    &&& same_life(ts[j], ls[j]) && life_timed(h, ts[j]) && life_timed(h, ls[j])
++    &&& one_address(h, ls[j], x)
++}
++
++/// Why a connection that is not open is over, by the whole acts.
++#[verifier::spinoff_prover]
++proof fn lemma_view_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, j: int, x: Addr)
++    requires
++        lives_so(h, cfg, run, units, ts, ls, j, x),
++        0 <= k <= units.len(),
++        led(led_of(run, units, k).0, j),
++        !up(run, units, k, j),
++        tps_as(led_of(run, units, k).0, ls),
++        stayed(h, led_of(run, units, k).0, j, x),
++    ensures
++        done(h, cfg, ls[j], whole_of(run, units, k)[j]) || why(h, cfg, ls[j], whole_of(run, units, k)[j]),
++{
++    hide(server_ok_run);
++    reveal(lives_so);
++    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ts)) by {
++        reveal(run_told);
++    }
++    let w = led_of(run, units, k).0;
++    let c = leader(w, j);
++    assert(w.who.contains_key(c) && w.who[c] == j);
++    lemma_view_leads(h, cfg, run, units, k, c);
++    assert(!(run[k].slots[c].q.h3s.conn.v_phase_spec() is Open)) by {
++        reveal(up);
++    }
++    lemma_blind_why(h, cfg, run, units, ts, k, c);
++    let (l, m, a, b) = (ts[j], ls[j], w.ls[j].acts, whole_of(run, units, k)[j]);
++    if blind_why(h, cfg, l, a) {
++        lemma_wholes_upto(h, cfg, run, units, k, k);
++        lemma_plain_upto(h, cfg, run, units, k);
++        assert(alike(l, m, a, b)) by {
++            reveal(wholes);
++            reveal(all_plain);
++            reveal(plain_acts);
++            reveal(same_life);
++            assert(plain_acts(w.ls[j].acts));
++        }
++        lemma_whole_why(h, cfg, l, m, a, b);
++    } else if moved_about(h, l) {
++        lemma_moved(h, l, m);
++        assert(false);
++    } else {
++        let e = choose|e: int| #[trigger] timed_open(run, units, e, k, c);
++        lemma_since_timer(h, cfg, run, units, ts, ls, e, k, c, x);
++    }
++}
++
++/// The clause at every view, of the lives as they came to be.
++#[verifier::spinoff_prover]
++proof fn lemma_held_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, j: int, x: Addr)
++    requires
++        lives_so(h, cfg, run, units, ts, ls, j, x),
++        0 <= k <= units.len(),
++        0 <= j < led_of(run, units, k).0.ls.len(),
++        tps_as(led_of(run, units, k).0, ls),
++        stayed(h, led_of(run, units, k).0, j, x),
++    ensures
++        held_ok(h, cfg, ls[j], whole_of(run, units, k)[j]),
++        rest(h, cfg, ls[j], whole_of(run, units, k)[j]),
++    decreases k,
++{
++    hide(server_ok_run);
++    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ts)) by {
++        reveal(lives_so);
++        reveal(run_told);
++    }
++    let l = ls[j];
++    if up(run, units, k, j) {
++        reveal(up);
++        lemma_home_done(h, cfg, ls, run, units, k, leader(led_of(run, units, k).0, j), x);
++        lemma_pure_held(h, cfg, l, whole_of(run, units, k)[j]);
++        reveal(rest);
++    } else {
++        let i = k - 1;
++        lemma_unit_shape(h, cfg, run, units, i, j);
++        let (b, xs) = (had(run, units, i, j), gained(run, units, i, j));
++        lemma_unit_ticks(h, cfg, run, units, i, j);
++        if j >= led_of(run, units, i).0.ls.len() {
++            lemma_none_yet(h, cfg, l);
++            lemma_unit_pure(h, cfg, l, b, xs);
++            lemma_pure_held(h, cfg, l, put_all(b, xs));
++        } else {
++            lemma_stayed_at(h, cfg, run, units, ls, i, k, j, x);
++            if up(run, units, i, j) {
++                lemma_ended_now(h, cfg, run, units, ts, ls, i, j, x);
++            } else {
++                lemma_held_upto(h, cfg, run, units, ts, ls, i, j, x);
++                lemma_ended_on(h, cfg, run, units, ts, ls, i, j, x);
++            }
++        }
++    }
++}
++
++proof fn lemma_none_yet(h: Seq<Ev>, cfg: SpecConfig, l: Life)
++    ensures
++        done(h, cfg, l, Seq::empty()),
++        pure_ok(h, cfg, l, Seq::empty()),
++{
++    reveal(done);
++    reveal(pure_ok);
++}
++
++/// The unit that ended the connection.
++#[verifier::spinoff_prover]
++proof fn lemma_ended_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, i: int, j: int, x: Addr)
++    requires
++        server_ok_run(h, cfg, run, units),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i).0.ls.len(),
++        j < led_of(run, units, i + 1).0.ls.len(),
++        tps_as(led_of(run, units, i).0, ls),
++        stayed(h, led_of(run, units, i).0, j, x),
++        up(run, units, i, j),
++        !up(run, units, i + 1, j),
++        one_read(gained(run, units, i, j)),
++    ensures
++        held_ok(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
++        rest(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
++{
++    hide(server_ok_run);
++    let l = ls[j];
++    let w = led_of(run, units, i).0;
++    let c = leader(w, j);
++    let (b, xs) = (had(run, units, i, j), gained(run, units, i, j));
++    lemma_unit_shape(h, cfg, run, units, i, j);
++    if units[i] is Transmit && w.who[units[i]->Transmit_slot] == j {
++        let d = units[i]->Transmit_slot;
++        lemma_transmit_acts(h, cfg, run, units, i, j);
++        lemma_view_leads(h, cfg, run, units, i, d);
++        lemma_view_leads(h, cfg, run, units, i + 1, d);
++        assert(run[i].slots[d].q.h3s.conn.v_phase_spec() is Open && !(run[i + 1].slots[d].q.h3s.conn.v_phase_spec() is Open)) by {
++            reveal(up);
++        }
++        assert(xs == led_of(run, units, i + 1).0.ls[j].acts.skip(w.ls[j].acts.len() as int)) by {
++            reveal(gained);
++        }
++        lemma_transmit_pure(h, cfg, ls, run, units, i, d, x);
++        reveal(rest);
++    } else {
++        assert(led(w, j) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open) by {
++            reveal(up);
++        }
++        lemma_home_done(h, cfg, ls, run, units, i, c, x);
++        if units[i] is Transmit {
++            lemma_nothing(xs);
++        }
++        lemma_unit_pure(h, cfg, l, b, xs);
++    }
++    lemma_pure_held(h, cfg, l, put_all(b, xs));
++}
++
++/// A unit after that.
++#[verifier::spinoff_prover]
++proof fn lemma_ended_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, i: int, j: int, x: Addr)
++    requires
++        lives_so(h, cfg, run, units, ts, ls, j, x),
++        server_ok_run(h, cfg, run, units),
++        lives_are(run, units, ts),
++        0 <= i < units.len(),
++        0 <= j < led_of(run, units, i).0.ls.len(),
++        j < led_of(run, units, i + 1).0.ls.len(),
++        tps_as(led_of(run, units, i).0, ls),
++        stayed(h, led_of(run, units, i).0, j, x),
++        !up(run, units, i, j),
++        !up(run, units, i + 1, j),
++        one_read(gained(run, units, i, j)),
++        held_ok(h, cfg, ls[j], whole_of(run, units, i)[j]),
++        rest(h, cfg, ls[j], whole_of(run, units, i)[j]),
++    ensures
++        held_ok(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
++        rest(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
++{
++    hide(server_ok_run);
++    let (b, xs) = (had(run, units, i, j), gained(run, units, i, j));
++    lemma_unit_shape(h, cfg, run, units, i, j);
++    lemma_unit_deaf_on(h, cfg, run, units, ts, i, j);
++    if led(led_of(run, units, i).0, j) {
++        lemma_view_why(h, cfg, run, units, ts, ls, i, j, x);
++    }
++    if units[i] is Transmit {
++        lemma_shut_sends(h, cfg, run, units, i, j);
++    }
++    lemma_unit_held(h, cfg, ls[j], b, xs);
++}
++
++// =====================================================================================================================
++// The clause
++// =====================================================================================================================
++
++/// At the end of the life.
++#[verifier::spinoff_prover]
++proof fn lemma_told_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
++    requires
++        held_ok(h, cfg, l, l.acts),
++        0 <= n < l.acts.len(),
++        turns(l.acts[n]),
++        quits(l.acts, n),
++    ensures
++        settled(h, cfg, l, l.acts.take(n)) || ending(h, cfg, l, l.acts.take(n)) || shuts(h, cfg, l, l.acts.take(n), l.acts[n]) || still_open(h, cfg, l, n),
++{
++    hide(ending);
++    let a = l.acts.take(n);
++    assert(turn_ok(h, cfg, l, l.acts, n)) by {
++        reveal(held_ok);
++    }
++    reveal(done);
++    if !settled(h, cfg, l, a) && !ending(h, cfg, l, a) {
++        assert(shut_in(l.acts, n));
++        if !(l.acts[n] is Opened) {
++            assert(why(h, cfg, l, a) && none_from(l.acts, n));
++            assert(passed(h, cfg, l, a) || mute(h, a) || exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) by {
++                reveal(why);
++            }
++            if exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c) {
++                lemma_shuts_of(h, cfg, l, n);
++            }
++        }
++        reveal(still_open);
++    }
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_shuts_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
++    requires
++        0 <= n < l.acts.len(),
++        turns(l.acts[n]) && !(l.acts[n] is Opened),
++        quits(l.acts, n),
++        none_from(l.acts, n),
++        exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, l.acts.take(n), app, c),
++    ensures
++        shuts(h, cfg, l, l.acts.take(n), l.acts[n]),
++{
++    hide(may_close);
++    assert(!works_on(l.acts, n)) by {
++        if works_on(l.acts, n) {
++            let i = choose|i: int| n <= i < l.acts.len() && #[trigger] live_act(l.acts[i]);
++            assert(l.acts[i] is Sent);
++        }
++    }
++    assert(l.acts[n] matches Act::Sent { ps, .. } ==> only_closes(ps));
++    reveal(shuts);
++}
++
++/// Every life of an account is so.
++#[verifier::spinoff_prover]
++pub proof fn lemma_quits_told(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
++    requires
++        accounted_by(h, cfg, y),
++        one_clock(h),
++        0 <= j < y.whole().len(),
++    ensures
++        quits_told(h, cfg, y.whole()[j]),
++{
++    reveal(accounted_by);
++    let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
++    let m = ls[j];
++    if exists|x: Addr| #[trigger] one_address(h, m, x) {
++        let x = choose|x: Addr| #[trigger] one_address(h, m, x);
++        let n = units.len() as int;
++        assert(run_ok(h, cfg, run, units)) by {
++            crate::story::lemma_shape(h, cfg, run, units);
++        }
++        assert(run_told(h, cfg, run, units, ts)) by {
++            reveal(run_told);
++        }
++        lemma_stayed_end(h, cfg, run, units, ts, j, x);
++        assert(led_of(run, units, n).0.ls == ts) by {
++            reveal(lives_are);
++        }
++        assert(tps_as(led_of(run, units, n).0, ls)) by {
++            assert forall|v: int| 0 <= v < ts.len() implies (#[trigger] ts[v]).tp == ls[v].tp by {
++                reveal(same_lives);
++                reveal(same_life);
++            }
++        }
++        assert(m.acts == whole_of(run, units, n)[j]);
++        assert(same_life(ts[j], m) && life_timed(h, ts[j]) && life_timed(h, m)) by {
++            reveal(same_lives);
++        }
++        assert(lives_so(h, cfg, run, units, ts, ls, j, x)) by {
++            reveal(lives_so);
++        }
++        lemma_held_upto(h, cfg, run, units, ts, ls, n, j, x);
++        assert forall|e: int| 0 <= e < m.acts.len() && turns(#[trigger] m.acts[e]) && quits(m.acts, e) implies settled(h, cfg, m, m.acts.take(e)) || ending(
++            h, cfg, m, m.acts.take(e)) || shuts(h, cfg, m, m.acts.take(e), m.acts[e]) || still_open(h, cfg, m, e) by {
++            lemma_told_at(h, cfg, m, e);
++        }
++    }
++    reveal(quits_told);
++}
++
++} // verus!
+diff --git a/crates/shell/src/shut.rs b/crates/shell/src/shut.rs
+index 2f304fc46..ce8a309fd 100644
+--- a/crates/shell/src/shut.rs
++++ b/crates/shell/src/shut.rs
+@@ -132,7 +132,7 @@ proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d
+ 
+ /// The step opened: the state `m` that the poll starts from, and the datagram polled.
+ #[verifier::spinoff_prover]
+-proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (z: (SpecQuicServer, Option<SpecOutDatagram>))
++pub proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (z: (SpecQuicServer, Option<SpecOutDatagram>))
+     requires
+         transmit_step(old, now, new, r, out),
+     ensures
+diff --git a/crates/shell/src/slept.rs b/crates/shell/src/slept.rs
+index 440e8dbac..81ea905ad 100644
+--- a/crates/shell/src/slept.rs
++++ b/crates/shell/src/slept.rs
+@@ -523,7 +523,7 @@ proof fn lemma_born_hist(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+ 
+ /// A `Tick` that a life gained in the unit is of the clock read the unit is.
+ #[verifier::spinoff_prover]
+-proof fn lemma_tick_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int, at: int)
++pub proof fn lemma_tick_new(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, n: int, at: int)
+     requires
+         went_on(h, old, u, new, w, w2),
+         0 <= j < w2.ls.len(),
