@@ -571,6 +571,7 @@ impl Connection {
             // RFC 9000 §8: a path new to the connection starts with no history.
             ok && !old(self).paths.has(path) ==> !old(self).paths.ever(path) && final(self).paths.amp_trace(path) == Seq::<AmpEv>::empty(),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.ever(q) == old(self).paths.ever(q),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1619,6 +1620,7 @@ impl Connection {
             conn_frames_judged(sc.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
             exists|v: Seq<RxRecEv>| #[trigger] Connection::rx_work(sc, c, v, cx)
                 && crate::api_spec::ack_path::acks_active(sc.paths.active_spec(), cx.path, cx.packets, v),
+            sc.paths.active_spec() == o.paths.active_spec(),
         ensures
             c.took_all(o, cx.path, len, cx.packets, e),
             conn_frames_judged(o.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
@@ -3262,6 +3264,7 @@ impl Connection {
             Connection::rs_left(*old(self), *final(self)),
             final(self).burst_live(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+            final(self).paths == old(self).paths,
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost c0 = *self;
@@ -3413,6 +3416,8 @@ impl Connection {
                 }
             }
             s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
+            assert(s00.paths.active_spec() == old(self).paths.active_spec());
+            assert(s01.paths.active_spec() == old(self).paths.active_spec());
             Connection::lemma_after_record(*old(self), s00, s1, cx, i);
             s1.lemma_grew_same(s00);
             s1.lemma_grew_trans(s00, *old(self));

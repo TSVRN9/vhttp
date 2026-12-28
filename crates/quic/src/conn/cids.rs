@@ -1060,6 +1060,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
+            final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
