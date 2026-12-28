@@ -112,7 +112,7 @@ proof fn lemma_active_tick(h: Seq<Ev>, a: Seq<Act>, at: int)
 }
 
 /// The acts of a log's entries: packets, and calls of TLS.
-proof fn lemma_log_unmoved(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
+pub proof fn lemma_log_unmoved(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: nat)
     ensures
         unmoved(log_acts(log, n, k, at, r, m)),
     decreases k,

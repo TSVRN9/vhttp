@@ -29,6 +29,7 @@
 | room_told.rs (quic conn_counted.rs, quictls polled.rs) | a small datagram with a path frame goes only where quic's own count of the path has no room for 1200 bytes, and that count is no less than what came from the address in datagrams that opened (RFC 9000 §8.2.1) |
 | keys_live.rs (quictls tls_broke.rs `unbroken`) | a packet opened is of a space whose keys the packets before it left in use (RFC 9001 §4.9.1, §4.9.2, `keys_gone`, MM-195); of a packet refused: refused_when.rs |
 | late_reply.rs (quic h3s_ans.rs, quictls talked.rs `began_one`) | no `Reply` comes for a request in whose bytes an earlier clock read had found a stream error (RFC 9114 §4.1.2, MM-193) |
+| shut_ticks.rs | of such a client: a clock read after the connection closed for a reason, in the middle of a packet, may come though the packet's ACK frames were not acted on (`master::shuts`) |
 | hushed.rs (quic ld_reported.rs) | of such a client: no STREAM frame begins with what an acknowledgment taken in had |
 
 Three clauses that refused a lawful server, corrected: docs/rca/2026-12-26-second-packet-refused.md, docs/rca/2026-12-26-first-close-refused.md, docs/rca/2026-12-26-equal-draws-refused.md. A fourth by a ruling, MM-197 (row mm-burst-pump). Two bugs found and fixed: docs/rca/2026-12-25-probe-behind-another.md, docs/rca/2026-12-25-burst-for-nothing-lost.md.

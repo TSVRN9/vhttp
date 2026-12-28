@@ -900,13 +900,19 @@ pub open spec fn ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bo
 //# sequence number is used for different connection IDs, the endpoint
 //# MAY treat that receipt as a connection error of type
 //# PROTOCOL_VIOLATION.
-/// The server closes for an error that it need not close for (`may_close`), and does nothing else from act `x` on, the next after `a`: it opens no
-/// packet, sends CONNECTION_CLOSE alone, and has no more to do with loss recovery. It read no further than that error, so
+/// The first `m` of the acts `a` gave a reason to close the connection, one that a CONNECTION_CLOSE of ours would carry (`close_known`), and from there
+/// on it did nothing that an open connection does.
+pub open spec fn shut_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int) -> bool {
+    0 <= m <= a.len() && !works_on(a, m) && exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a.take(m), k, app, c)
+}
+
+/// The server closed for an error, be it one that it need not close for (`may_close`, `may_pass`), and does nothing else from act `x` on, the next
+/// after `a`: it opens no packet, sends CONNECTION_CLOSE alone, and has no more to do with loss recovery. It read no further than that error, so
 /// what an ACK frame behind it in the packet decided is not done.
 #[verifier::opaque]
 pub open spec fn shuts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& x is Tick || (x matches Act::Sent { ps, .. } && only_closes(ps))
-    &&& exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)
+    &&& exists|m: int| #[trigger] shut_from(h, cfg, l, a, m)
     &&& quits(l.acts, a.len() as int) && !works_on(l.acts, a.len() as int)
 }
 

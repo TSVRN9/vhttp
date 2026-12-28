@@ -80,7 +80,7 @@ proof fn lemma_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>,
     assert(timed_out_at(h, cfg, m, b, k));
 }
 
-proof fn lemma_starts_take(a: Seq<Act>, n: int)
+pub proof fn lemma_starts_take(a: Seq<Act>, n: int)
     requires
         starts(a),
         0 <= n <= a.len(),
@@ -123,7 +123,7 @@ pub proof fn lemma_moved(h: Seq<Ev>, l: Life, m: Life)
     assert(h[i] is Recv && h[n] is Recv);
 }
 
-proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_retire_blind(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
         told_retire(a),
