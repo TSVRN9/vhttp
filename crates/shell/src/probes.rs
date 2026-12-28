@@ -102,6 +102,37 @@ proof fn lemma_nth_sents_from(r: LdRun, o: int, v: int)
     lemma_sents_grow(r.steps, o, v);
 }
 
+/// What the `n`th of `xs` sent, among all that `b` and `xs` did.
+proof fn lemma_nth_flown(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        1 <= n <= xs.len(),
+    ensures
+        ({
+            let fs = flights(h, b) + flights(h, xs);
+            let before = flights(h, b).len() + flights(h, xs.take(n - 1)).len();
+            let mine = flights(h, seq![xs[n - 1]]).len();
+            &&& before + mine <= fs.len()
+            &&& fs.subrange(before as int, (before + mine) as int) == flights(h, seq![xs[n - 1]])
+        }),
+{
+    let fs = flights(h, b) + flights(h, xs);
+    let x = xs[n - 1];
+    let before = flights(h, b).len() + flights(h, xs.take(n - 1)).len();
+    let mine = flights(h, seq![x]).len();
+    lemma_flights_marks(h, xs, n - 1);
+    lemma_flights_marks(h, xs, n);
+    let pre = flights(h, xs.take(n));
+    assert(pre == flights(h, xs.take(n - 1)) + flights(h, seq![x]));
+    assert(pre.is_prefix_of(flights(h, xs)));
+    assert(fs.subrange(before as int, (before + mine) as int) =~= flights(h, seq![x])) by {
+        assert forall|y: int| 0 <= y < mine implies #[trigger] fs.subrange(before as int, (before + mine) as int)[y] == flights(h, seq![x])[y] by {
+            let z = flights(h, xs.take(n - 1)).len() + y;
+            assert(flights(h, xs).take(pre.len() as int)[z] == flights(h, xs)[z]);
+            assert(pre[z] == flights(h, seq![x])[y]);
+        }
+    }
+}
+
 /// The datagram `ps` probes `k`, and recovery has recorded it by the `v`th step: `k` owes no probe then.
 proof fn lemma_paid(h: Seq<Ev>, r: LdRun, o: int, v: int, before: nat, x: Act, fs: Seq<Flown>, addrs: Map<PathId, Addr>, k: PacketKind)
     requires
@@ -339,16 +370,7 @@ proof fn lemma_act_probing(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
         let mine = flights(h, seq![x]).len();
         lemma_flights_marks(h, xs, n - 1);
         lemma_flights_marks(h, xs, n);
-        let pre = flights(h, xs.take(n));
-        assert(pre == flights(h, xs.take(n - 1)) + flights(h, seq![x]));
-        assert(pre.is_prefix_of(flights(h, xs)));
-        assert(fs.subrange(before as int, (before + mine) as int) =~= flights(h, seq![x])) by {
-            assert forall|y: int| 0 <= y < mine implies #[trigger] fs.subrange(before as int, (before + mine) as int)[y] == flights(h, seq![x])[y] by {
-                let z = flights(h, xs.take(n - 1)).len() + y;
-                assert(flights(h, xs).take(pre.len() as int)[z] == flights(h, xs)[z]);
-                assert(pre[z] == flights(h, seq![x])[y]);
-            }
-        }
+        lemma_nth_flown(h, b, xs, n);
         assert(sents(s.take(s.len() as int)).len() == fs.len()) by {
             assert(s.take(s.len() as int) =~= s);
             reveal(tied);

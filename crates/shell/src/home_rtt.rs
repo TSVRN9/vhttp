@@ -22,7 +22,7 @@ use crate::home_run::*;
 use crate::home_unit::*;
 use crate::home_tally::{lemma_spaces, lemma_tally_upto, spaces_told, tally_at, tally_slot};
 use crate::late::{given_too, probes_waited};
-use crate::probes::{lemma_evicts_unsent, lemma_fired_roomed, lemma_sent_evicts, lemma_woven_probing, roomed};
+use crate::probes::{evicts_between, lemma_evicts_unsent, lemma_fired_roomed, lemma_sent_evicts, lemma_woven_probing, roomed};
 use crate::home_fired::{lemma_heard_ran, lemma_timer_acts};
 use crate::home_tally::lemma_born_ran;
 use quic::api_spec::ld_gone::paired;
@@ -668,6 +668,52 @@ pub proof fn lemma_tally_use(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: Spec
     reveal(given_too);
 }
 
+/// A transmit lets no PTO expire, and gives a packet up only between its datagrams.
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_sent(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, a: Seq<Act>, c: ConnId)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        unit_ok(old, u, new),
+        world_ok(old, w),
+        u is Transmit,
+        acts_as(w2, acts_next(old, u, new, w)),
+        w.who.contains_key(c) && w2.who.contains_key(c) && w2.who[c] == w.who[c],
+        0 <= w.who[c] < w.ls.len() && w.who[c] < w2.ls.len(),
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Open,
+        sents(old.slots[c].q.h3s.conn.ld.steps).len() == flights(h, a).len(),
+    ensures
+        unfired(new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
+        evicts_between(h, new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)),
+{
+    let j = w.who[c];
+    let (s, n) = (old.slots[c], new.slots[c]);
+    let (slot, now) = (u->Transmit_slot, u->Transmit_now);
+    let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+    if slot == c {
+        assert(recs_told(old, w) && now == old.last_now && old.hist.is_prefix_of(new.hist)) by {
+            reveal(unit_at);
+        }
+        assert(conn_rec(old.hist, w.ls[w.who[c]].acts, s.q.h3s.conn, s.addrs, old.last_now));
+        assert(acts_rec(old.hist, w.ls[j].acts));
+        lemma_owned_in(old, w, j);
+        let gs = crate::sealed::unit_gens(old, c, now, new);
+        lemma_sent_evicts(h, old, c, now, new, w.ls[j].acts, a, gs);
+        let ys = sent_acts(old.hist.len() as int, s.q, n.q, new.hist.len() - old.hist.len(), gs);
+        assert(w2.ls[j].acts == w.ls[j].acts + ys) by {
+            lemma_moved(old, u, new, w);
+            reveal(moved_next);
+        }
+        assert(xs =~= ys);
+    } else {
+        let (e, o) = (s.q.h3s.conn.ld, s.q.h3s.conn.ld.steps.len() as int);
+        assert(n.q.h3s.conn.ld == e);
+        lemma_unfired_none(e, o);
+    }
+}
+
 /// A unit that does not hear for slot `c` keeps the probes owed and gives no packet up without room.
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_roomed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId)
@@ -717,26 +763,7 @@ proof fn lemma_quiet_roomed(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServe
     assert(sents(r.steps.take(o)).len() == flights(h, a).len());
     lemma_unit_acts(h, old, u, new, w, w2, j);
     if u is Transmit {
-        let (slot, now) = (u->Transmit_slot, u->Transmit_now);
-        if slot == c {
-            assert(recs_told(old, w) && now == old.last_now && old.hist.is_prefix_of(new.hist) && world_ok(old, w)) by {
-                reveal(unit_at);
-            }
-            assert(conn_rec(old.hist, w.ls[w.who[c]].acts, s.q.h3s.conn, s.addrs, old.last_now));
-            assert(acts_rec(old.hist, w.ls[j].acts));
-            lemma_owned_in(old, w, j);
-            let gs = crate::sealed::unit_gens(old, c, now, new);
-            lemma_sent_evicts(h, old, c, now, new, w.ls[j].acts, a, gs);
-            let ys = sent_acts(old.hist.len() as int, s.q, n.q, new.hist.len() - old.hist.len(), gs);
-            assert(w2.ls[j].acts == w.ls[j].acts + ys) by {
-                lemma_moved(old, u, new, w);
-                reveal(moved_next);
-            }
-            assert(xs =~= ys);
-        } else {
-            assert(n.q.h3s.conn.ld == e);
-            lemma_unfired_none(e, o);
-        }
+        lemma_quiet_sent(h, old, u, new, w, w2, a, c);
         lemma_woven_probing(h, cfg, l, r, n.addrs, true, o, a, xs);
     } else if unfired(r, o) {
         lemma_evicts_unsent(h, r, o, a, xs, n.addrs);
