@@ -470,6 +470,7 @@ impl KpWalk {
         assert(Seq::<SpecPlain>::empty() + r.0 =~= r.0);
     }
 
+    #[verifier::spinoff_prover]
     proof fn lemma_step(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
         requires
             self.at(ps, None, off, kp, f, dropped),

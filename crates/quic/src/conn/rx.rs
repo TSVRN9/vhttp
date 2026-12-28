@@ -1179,8 +1179,8 @@ impl Connection {
             crate::api_spec::conn_paths::conn_chals_in(old(self).view_spec(), final(self).view_spec(), rand@, first),
             // What a further pass starts from; behind a 1-RTT packet, its datagram's last, there is none.
             has_short(crate::protect::plains_view(packets@)) || !(final(self).phase_spec() is Open) || final(self).mid(path, now),
-            // §17.4: the spin bit is kept or drawn.
-            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
+            // §17.4: the spin bit is kept.
+            conn_spin_kept(old(self).view_spec(), final(self).view_spec()),
             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
             crate::api_spec::conn_paths::conn_moved_asked(old(self).view_spec(), final(self).view_spec()),
             // §8.2.1: the second validation is put off only for want of a draw.
@@ -1297,7 +1297,7 @@ impl Connection {
             conn_rec_kept(o.view_spec(), c.view_spec()),
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),
             crate::api_spec::conn_paths::conn_chals_in(o.view_spec(), c.view_spec(), rand, first),
-            conn_spin_by(o.view_spec(), c.view_spec(), rand_spin(rand)),
+            conn_spin_kept(o.view_spec(), c.view_spec()),
             crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_conn_rx(o, c, src);

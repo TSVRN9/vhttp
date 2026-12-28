@@ -6,6 +6,8 @@ use crate::excused_run::packet_answered;
 #[cfg(verus_keep_ghost)]
 use crate::heard_out::*;
 #[cfg(verus_keep_ghost)]
+use crate::second_out::none_app;
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::master::progress::*;
@@ -678,7 +680,7 @@ pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     requires
         p.kind is OneRtt,
         g + 1 == gen_used(l.acts.take(m)),
-        !crate::second_out::none_app(l.acts.take(m)),
+        !none_app(l.acts.take(m)),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m))),
         !shown_before(h, cfg, l, l.acts.take(m), at, gen_used(l.acts.take(m)) + 1),
         opens_under(h, cfg, l, l.acts.take(m), ev_data(h[at]), off, g, p, bad),

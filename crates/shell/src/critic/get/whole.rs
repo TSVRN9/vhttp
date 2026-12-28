@@ -722,7 +722,7 @@ proof fn lemma_chances_le(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, m:
     }
 }
 
-pub proof fn lemma_moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+proof fn lemma_moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         clocks(h).len() < 1024,
     ensures
@@ -778,6 +778,8 @@ pub proof fn lemma_accounts_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<L
         woken_by(h, cfg, l),
         crate::critic::begun::one_a_turn(h),
         0 <= born(l) < h.len() && h[born(l)] is Recv,
+        dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -823,6 +825,8 @@ pub proof fn lemma_proved_each(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> answered_for(h, cfg, ls, at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
         woken_by(h, cfg, l),
+        dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, cfg, ls),
@@ -854,6 +858,8 @@ pub proof fn lemma_accounts_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Lif
         woken_by(h, cfg, l),
         crate::critic::begun::one_a_turn(h),
         0 <= born(l) < h.len() && h[born(l)] is Recv,
+        dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts(h, cfg, ls),
 {
@@ -987,6 +993,8 @@ pub proof fn lemma_proved_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> exists|i: int| 0 <= i < l.acts.len() && takes(#[trigger] l.acts[i], at),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
         woken_by(h, cfg, l),
+        dgrams_spun(l),
+        resets_unreplied(l),
     ensures
         accounts_proved(h, cfg, ls),
         recovery_proved(h, cfg, ls),
@@ -1024,6 +1032,16 @@ proof fn lemma_good_turns(r: Run)
     lemma_event(r);
     lemma_kinds(r);
     assert(life(r).acts[0] == act(r, 0));
+}
+
+/// Its packets all have the spin bit zero, and no RESET_STREAM.
+proof fn lemma_good_flat(r: Run)
+    ensures
+        dgrams_spun(life(r)),
+        resets_unreplied(life(r)),
+{
+    crate::critic::asked::lemma_flat_spun(life(r));
+    crate::critic::asked::lemma_never_reset(life(r));
 }
 
 /// The whole run, on the wire and in between.
@@ -1092,6 +1110,7 @@ pub proof fn lemma_good_get(r: Run)
     crate::critic::slept::lemma_good_woken(r);
     crate::critic::gone::lemma_good_gone(r);
     lemma_good_turns(r);
+    lemma_good_flat(r);
     lemma_accounts_each(h, r.cfg, l, ls);
 }
 

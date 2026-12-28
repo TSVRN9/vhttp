@@ -347,11 +347,10 @@ pub open spec fn owes_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# For malformed requests, a server MAY send an HTTP response indicating
 //# the error prior to closing or resetting the stream.
-/// The response to request `id` was written when no earlier clock read had shown a stream error in its bytes (`error_known`): we may let it
-/// finish.
+/// The response to request `id` was written when it might be (`may_reply`): we may let it finish.
 #[verifier::opaque]
 pub open spec fn replied_first(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
-    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && !error_known(h, a.take(i), id)
+    exists|i: int| 0 <= i < a.len() && #[trigger] a[i] == (Act::Reply { id }) && may_reply(h, a.take(i), id)
 }
 
 /// Stream `id` is owed a RESET_STREAM: we reset it, in packets all lost; or it has not sent its end, and the client asked us to
@@ -1275,13 +1274,14 @@ pub open spec fn dropped(g: Seq<Fr>, id: u64) -> bool {
 //# An endpoint sends a CONNECTION_CLOSE frame (Section 19.19) to
 //# terminate the connection immediately.
 /// The connection is over, though no frame says so: it has been idle too long, or its handshake took too long (the times at which `gone_ok`
-/// lets its state go); or it has a reason to close that an RFC allows (`may_close`) and its address has no room for the CONNECTION_CLOSE
-/// (`may_answer`), so that nothing shows that it closed. Nothing more is due of it.
+/// lets its state go); or it has a reason to close that an RFC allows (`may_close`), its address has no room for the CONNECTION_CLOSE
+/// (`may_answer`), so that nothing shows that it closed, and it opened and sent nothing afterwards (`works_on`): one that did had not closed.
+/// Nothing more is due of it.
 #[verifier::opaque]
 pub open spec fn lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     ||| idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
     ||| !hs_complete(h, cfg, l, a) && hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)
-    ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a)
+    ||| (exists|app: bool, c: u64| #[trigger] may_close(h, cfg, l, a, app, c)) && !may_answer(h, cfg, l, a) && !works_on(l.acts, a.len() as int)
 }
 
 /// `d` is still to be done after `a`, if the connection does nothing more until time `until` (`None`: with no limit). `h` is the

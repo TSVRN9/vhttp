@@ -22,6 +22,8 @@ use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
 use crate::datagram::{out_datagram_len, PathId, SpecOutDatagram, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::conn::recv_counted;
 use crate::protect::SpecRx;
 
 verus! {
@@ -365,6 +367,7 @@ pub proof fn lemma_fed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
 }
 
 /// ... from what the connection says of its paths and its log.
+#[verifier::spinoff_prover]
 proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u64, SpecPlain)>, now: u64, took: Seq<bool>, evs: Seq<crate::conn::RxRecEv>,
     hs: PathId, cx: crate::conn::RxCx, first: bool)
     requires
@@ -474,6 +477,84 @@ pub proof fn lemma_fed_pipe(w: PassCx, a: SpecConn, rx: SpecRx, kp: Option<SpecK
         lemma_fed_kept(b, c, Some(w.path), 0);
         lemma_fed_trans(a, b, c, Some(w.path), w.d.len(), 0);
     }
+}
+
+/// A trace that goes on has received no less.
+pub proof fn lemma_recv_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        tr_grew(a, b),
+    ensures
+        recv_sum(a) <= recv_sum(b),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        assert forall|i: int| 0 <= i < a.len() implies #[trigger] b.drop_last()[i] == a[i] by {
+            assert(b[i] == a[i]);
+        }
+        lemma_recv_grew(a, b.drop_last());
+    }
+}
+
+/// RFC 9000 §8.1: a datagram counts whole on its path, if the connection has the path and is neither draining nor closed, even when no
+/// packet of it opens. The other side of `lemma_fed_datagram`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_counted_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+        a.v_has_path(path),
+        !(a.v_phase_spec() is Draining),
+        !(a.v_phase_spec() is Closed),
+    ensures
+        recv_sum(tr(a.paths.paths, path)) + len <= recv_sum(tr(b.paths.paths, path)),
+{
+    let (t0, t1) = (a.v_amp_trace(path), b.v_amp_trace(path));
+    assert(recv_counted(t0, t1, len as nat));
+    reveal(recv_counted);
+    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(a, path);
+    super::conn_vocab::unfold::lemma_unfold_v_amp_trace(b, path);
+    super::conn_vocab::unfold::lemma_unfold_v_has_path(a, path);
+    assert(t1.take(t0.len() + 1 as int).drop_last() =~= t0);
+    lemma_recv_grew(t1.take(t0.len() + 1 as int), t1);
+    assert(tr(a.paths.paths, path) == t0);
+}
+
+/// ... and so by the whole of a received datagram's work. The other side of `lemma_fed_pipe`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_counted_pipe(a: SpecConn, rx: SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn)
+    requires
+        a.rs is Some,
+        d.len() <= usize::MAX,
+        pipe_receive_rx(a, rx, d, path, now, rand, c),
+        a.v_has_path(path),
+        !(a.v_phase_spec() is Draining),
+        !(a.v_phase_spec() is Closed),
+    ensures
+        recv_sum(tr(a.paths.paths, path)) + d.len() <= recv_sum(tr(c.paths.paths, path)),
+{
+    let b = choose|b: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, b, c);
+    lemma_counted_datagram(a, b, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    if rx.reset_tail is Some {
+        reveal(crate::conn::conn_rec_kept);
+        lemma_fed_kept(b, c, Some(path), 0);
+    } else {
+        lemma_fed_kept(b, c, Some(path), 0);
+    }
+    lemma_fed_counts(b, c, Some(path), 0, path);
+}
+
+/// What a path counts as received is not taken back.
+pub proof fn lemma_fed_counts(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat, p: PathId)
+    requires
+        conn_fed(a, b, path, n),
+    ensures
+        recv_sum(tr(a.paths.paths, p)) <= recv_sum(tr(b.paths.paths, p)),
+{
+    reveal(conn_fed);
+    assert(tr_grew(tr(a.paths.paths, p), tr(b.paths.paths, p)));
+    lemma_recv_grew(tr(a.paths.paths, p), tr(b.paths.paths, p));
 }
 
 pub proof fn lemma_fed_some(a: SpecConn, b: SpecConn, path: Option<PathId>, n: nat)

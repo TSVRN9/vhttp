@@ -178,7 +178,7 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
             Unit::Datagram { d, from, now, rnd } => {
                 assert(dispatch_ok(old, d, from, now, rnd, new));
                 lemma_goaways_step(a, b);
-                match route_spec(old.route, d) {
+                match shell_route(old, d, from) {
                     SpecRoute::Existing(c1) => {
                         assert(old.slots.contains_key(c1) && delivered(old, c1, d, from, now, rnd, new));
                         assert(c1 == c);

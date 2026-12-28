@@ -49,6 +49,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
 - `2026-12-27-server-name-has-no-use.md`: RFC 8446 §9.2's server_name was met by a remark; now a ruling with a lemma behind it (C20).
 - `2026-12-26-ends-the-acts-do-not-show.md`: three lawful closes that `act_ok` refused: before an ACK behind the violation, to the path the client left, and one that could not be sent (C6).
+- `2026-12-28-starved-draw-drops-a-datagram.md`: a datagram of a connection was dropped uncounted when the draw had no fresh connection ID, which only issuing needs (C6).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -211,4 +212,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-26-validation-that-never-fails.md`: the server's deadline for a PATH_RESPONSE grows with the backoff of the probes it sends meanwhile, so to a silent client the validation never failed and the server never went back (RFC 9000 §9.3.2); mended (C6).
 - `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged kept its slot for ever, and 102 of them shut the server; mended: three PTOs without backoff (C10).
 - `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.
+- `2026-12-27-excuse-had-for-nothing.md`: ten unsent streams excused an eleventh while less than a piece of credit was left, and a permission to close that was not used silenced every duty (C12).
 - `2026-12-27-moved-client-without-a-cid.md`: a client with a zero-length CID that moved got no DCID for the new path, so the server never followed it; the clauses excused a path with no DCID whatever the reason (C6).
+- `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
+- `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).

@@ -197,6 +197,7 @@ proof fn lemma_drawn_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w
     requires
         drawn_for(old, w),
         unit_ok(old, u, new),
+        unit_turn(old, u),
         draws(u) ==> drew_at(old.hist, u, at),
         old.hist.is_prefix_of(new.hist),
         slots_drawn(old),
@@ -347,6 +348,7 @@ proof fn lemma_drawn_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 {
     hide(server_ok_run);
     lemma_led_step(h, cfg, run, units, k);
+    lemma_led_recs(h, cfg, run, units, k);
     lemma_drawn_unit(run[k], units[k], run[k + 1], led_of(run, units, k).0, led_of(run, units, k + 1).0, place_of(run, units, k));
 }
 

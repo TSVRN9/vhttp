@@ -96,7 +96,8 @@ pub open spec fn given_elsewhere(h: Seq<Ev>, ls: Seq<Life>, at: int, j: int) -> 
 #[verifier::opaque]
 pub open spec fn reset_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool {
     until_tick(l, tick_of(h, at)) is Some && !gone_by(l, at) ==> exists|m: int| #[trigger]
-        there_by(h, l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, m, at))
+        there_by(h, l, at, m) && had_by(l, at, m) && (was_over(h, cfg, l, m, at) || !token_alone(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))
+            || reset_then(l, m, at))
 }
 
 /// After its first `m` acts `l` was reset by `h[at]`.
@@ -242,6 +243,63 @@ proof fn lemma_match_held(q: SpecQuicServer, t: Seq<u8>)
 
 // ---- the unit ------------------------------------------------------------------------------------------------------------
 
+/// A life for which a datagram from `to` is a Stateless Reset sent there. Apart from `lemma_token_addr`, which is at the cap with it
+/// in the whole crate.
+#[verifier::spinoff_prover]
+proof fn lemma_token_went(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>, to: Addr) -> (n: int)
+    requires
+        token_alone(h, a, d, to),
+    ensures
+        0 <= n < a.len(),
+        a[n] is Sent,
+        ev_peer(h[a[n]->Sent_at]) == to,
+{
+    reveal(token_alone);
+    let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
+    let cid = frames_in(h, a)[i].f->NewConnectionId_cid;
+    choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to)
+}
+
+/// An address that the life of a slot sent to is one of the slot's paths'.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_sent(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId, n: int)
+    requires
+        crate::amps::amps_told(h, s, w),
+        w.who.contains_key(c),
+        0 <= n < w.ls[w.who[c]].acts.len(),
+        w.ls[w.who[c]].acts[n] is Sent,
+    ensures
+        !crate::amps::addr_free(s.slots[c].addrs, ev_peer(h[w.ls[w.who[c]].acts[n]->Sent_at])),
+{
+    assert(crate::amps::slot_amp(h, s, w, c)) by {
+        reveal(crate::amps::amps_told);
+    }
+    crate::amps::lemma_sent_holds(h, w.owner, w.who[c], s.hist.len() as int, w.ls[w.who[c]].acts, s.slots[c].q, s.slots[c].addrs, n);
+}
+
+/// A datagram that is a Stateless Reset for a life, by the address it came from, came from an address of one of its connection's paths.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, d: Seq<u8>, to: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= k <= units.len(),
+        run[k].slots.contains_key(c),
+        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+        token_alone(h, led_of(run, units, k).0.ls[j].acts, d, to),
+    ensures
+        holds_addr(run[k].slots[c], to),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    crate::amps::lemma_amps_upto(h, cfg, run, units, k);
+    let n = lemma_token_went(h, w.ls[j].acts, d, to);
+    lemma_slot_sent(h, s, w, c, n);
+    reveal(holds_addr);
+}
+
+
 /// The datagram goes to the connection whose token it ends in.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_reset_route(s: SpecServer, d: Seq<u8>, c: ConnId)
@@ -262,6 +320,7 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, 
         unit_ok(old, u, new),
         u is Datagram,
         route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(old.slots[c], u->Datagram_from),
         old.slots.contains_key(c),
         slot_sound(old.slots[c].q),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
@@ -420,6 +479,7 @@ pub(crate) proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
         run[k].slots.contains_key(c),
         0 <= j < led_of(run, units, k).0.ls.len(),
         there_by(h, ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
+        had_by(ls[j], at, led_of(run, units, k).0.ls[j].acts.len() as int),
         ls[j].acts.take(led_of(run, units, k).0.ls[j].acts.len() as int) == led_of(run, units, k).0.ls[j].acts,
 {
     hide(server_ok_run);
@@ -427,6 +487,12 @@ pub(crate) proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecS
     let c = lemma_slot_then(h, cfg, run, units, ls, k, j, at);
     lemma_as_read(h, cfg, run, units, ls, k, j);
     lemma_there_by(h, w.ls[j], ls[j], at);
+    assert(had_by(ls[j], at, w.ls[j].acts.len() as int)) by {
+        lemma_led_step(h, cfg, run, units, k);
+        crate::named::lemma_later(h, cfg, run, units, k, units.len() as int);
+        reveal(lives_are);
+        crate::tokens_here::lemma_had(run[k], w, h, ls, j);
+    }
     c
 }
 
@@ -509,6 +575,7 @@ proof fn lemma_reset_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(run[k].slots[c], units[k]->Datagram_from),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
     ensures
@@ -539,6 +606,7 @@ proof fn lemma_reset_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
+        holds_addr(run[k].slots[c], units[k]->Datagram_from),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
         0 <= j < led_of(run, units, k).0.ls.len(),
     ensures
@@ -600,6 +668,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         at == run[k].hist.len(),
         at < h.len(),
         units[k]->Datagram_d == ev_data(h[at]),
+        units[k]->Datagram_from == ev_peer(h[at]),
         names_nobody(h, ls, at),
         run[k].slots.contains_key(c),
         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
@@ -627,6 +696,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         lemma_unowned(h, cfg, run, units, ls, k, at);
         lemma_reset_route(s, d, c);
         lemma_held_match(q, d.skip(d.len() - 16));
+        lemma_token_addr(h, cfg, run, units, k, c, j, d, ev_peer(h[at]));
         lemma_reset_led(h, cfg, run, units, ls, k, c, j);
     }
 }

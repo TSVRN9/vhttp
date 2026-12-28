@@ -99,7 +99,7 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{all_through, clocks, frames_in, high, times_in, too_small, was_replied, Act, Life, Res};
+use crate::master::{all_through, clocks, ev_peer, frames_in, high, one_rtt_at, times_in, too_small, was_replied, Act, Life, Res};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -176,13 +176,30 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
-    // redteam4's open rows (`rt4-*`)
+    // redteam4's findings
     let id = w.3.0;
     let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
-    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
-        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+    if was_replied(w.1, id) {
+        asked::lemma_rejected_after_reply_rejects(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
     }
-    asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
+    if id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+        asked::lemma_rejected_stop_cancelled(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+    }
+    let reset = |code: u64| SpecFrame::ResetStream { stream_id: id, error_code: code, final_size: 0 };
+    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }, Act::Reply { id }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_REJECTED)] {
+        assert(w.0.acts[1] == (Act::Reply { id }));
+        asked::lemma_rejected_and_replied_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, id, 0);
+    }
+    if w.0.acts == seq![Act::Reply { id }, Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] && w.4.frames == seq![reset(h3::codes::H3_REQUEST_CANCELLED)] {
+        asked::lemma_replied_reset_kept(w.0, id, h3::codes::H3_REQUEST_CANCELLED, 0, 0, w.4, seq![0nat]);
+    }
+    if one_rtt_at(w.0.acts, 0, 0) && one_rtt_at(w.0.acts, 0, 1) && w.0.acts[0]->Sent_ps[0].dcid == w.0.acts[0]->Sent_ps[1].dcid && w.0.acts[0]->Sent_ps[0].spin
+        != w.0.acts[0]->Sent_ps[1].spin {
+        asked::lemma_reflected_spin_rejects(h, cfg, seq![w.0], 0, 0, 0, 0, 1);
+    }
+    if w.0.acts == seq![Act::Sent { at: 0, ps: seq![w.4], gens: seq![0nat] }] {
+        asked::lemma_ids_spin_apart(w.0, 0, seq![w.4], seq![0nat]);
+    }
     if too_small(h, cfg, w.0, w.1, from) {
         asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
     }
@@ -256,7 +273,7 @@ proof fn lemma_open_slot_findings(
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
-    if s.slots.contains_key(c) && route_spec(s.route, d) == SpecRoute::Reset(c) && dispatch_ok(s, d, from, now, rnd, t) && conns::rekeyed(
+    if s.slots.contains_key(c) && shell_route(s, d, from) == SpecRoute::Reset(c) && dispatch_ok(s, d, from, now, rnd, t) && conns::rekeyed(
         t.slots[c].q,
         s.slots[c].q,
         new.keys,

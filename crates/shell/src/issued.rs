@@ -260,7 +260,8 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
     (spec_fn(int) -> int, (int, int))))
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
-        work_drew(old.hist, at.0, rnd),
+        work_took(old.hist, at.0, rnd),
+        rnd_taken(old, d, rnd),
         at.1 == 1,
         dispatch_ok(old, d, from, now, rnd, new),
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> ids_differ(old.slots[c].q),
@@ -269,13 +270,23 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
         r.1.1 == at,
 {
     let none = (|n: int| 0int, at);
-    lemma_work_keys(old.hist, rnd, at);
-    match route_spec(old.route, d) {
+    let given = exists|q: int| #[trigger] work_drew(old.hist, q, rnd);
+    if given {
+        let q = choose|q: int| #[trigger] work_drew(old.hist, q, rnd);
+        lemma_one_draw(old.hist, q, at.0);
+        lemma_work_keys(old.hist, rnd, at);
+    }
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
-            lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
-            (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at))
+            if given {
+                lemma_drew(old.slots[c].q, new.slots[c].q, d, path, now, rnd, Seq::empty(), ev, (0, 0, 0));
+                (Some(c), lemma_slot_issued(old, new, c, qs_rand_cids(rnd), RAND_POOL as int, at))
+            } else {
+                lemma_took_drew(old, d, path, now, rnd, new.slots[c].q, ev);
+                (Some(c), lemma_slot_issued(old, new, c, Seq::empty(), 0, at))
+            }
         },
         SpecRoute::Reset(c) if old.slots.contains_key(c) => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
@@ -308,6 +319,7 @@ pub proof fn lemma_unit_issued(old: SpecServer, u: Unit, new: SpecServer, at: (i
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
         unit_ok(old, u, new),
+        unit_turn(old, u),
         draws(u) ==> drew_at(old.hist, u, at),
         forall|c: ConnId| #[trigger] old.slots.contains_key(c) ==> ids_differ(old.slots[c].q),
     ensures

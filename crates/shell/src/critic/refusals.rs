@@ -7,6 +7,8 @@ use crate::critic::debt::*;
 use crate::critic::get::http::*;
 use crate::master::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_own::rfc_own_status;
 use h3::api_spec::h3_refused::rfc_h3_abort;
 use h3::conn::spec_requests::no_internal;
 use h3::conn::spec_control::{ctrl_preamble, goaway_frames};
@@ -207,6 +209,8 @@ pub proof fn lemma_reset_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         stream_id % 4 == 0 && read_ids(a).contains(stream_id),
         !all_through(h, a, stream_id) && !reset_by(s, stream_id),
         high(s, stream_id) <= u64::MAX,
+        // an answered one was processed (RFC 9114 §4.1.1)
+        !was_replied(a, stream_id),
     ensures
         frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: high(s, stream_id) as u64 }),
 {
@@ -216,7 +220,7 @@ pub proof fn lemma_reset_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 pub proof fn lemma_unread_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
     requires
         !read_ids(a).contains(stream_id),
-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
+        !echoes_stop(frames_in(h, a), stream_id, error_code),
         !reset_by(frames_in(h, a), stream_id),
         !over_their_limit(h, cfg, l, a, stream_id),
     ensures
@@ -320,14 +324,48 @@ pub proof fn lemma_malformed_get_answered_rejects(h: Seq<Ev>, cfg: SpecConfig, l
     lemma_get_twice_reply(cfg);
 }
 
-/// The clause nearest to it is too strict: in one turn the head may be answered, and the bytes behind it found malformed after.
-pub proof fn lemma_error_of_the_turn_rejects(h: Seq<Ev>, a: Seq<Act>, id: u64)
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# Malformed requests or responses that are
+//# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+/// Fixed, a hole where the statement was laxer: the reads of the turn had already shown the error and no clock read had passed (`error_known`), so the
+/// response of a good request was let, and no RESET_STREAM was owed after it.
+pub proof fn lemma_reply_in_the_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
-        forall|n: int| 0 <= n < a.len() && #[trigger] a[n] is Tick ==> !stream_error(h, a.take(n), id),
+        stream_error(h, a, id),
+        rfc_own_status(read_bytes(h, a, id)) is None,
     ensures
-        !error_known(h, a, id),
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
 {
-    reveal(error_known);
+    reveal(unspoilt);
+}
+
+/// HTTP/3 does not answer that GET itself.
+#[verifier::spinoff_prover]
+proof fn lemma_get_twice_not_own()
+    ensures
+        rfc_own_status(get_bytes() + get_bytes()) is None,
+{
+    hide(rfc_request_stream);
+    hide(get_bytes);
+    lemma_get_twice();
+    reveal(rfc_own_status);
+    reveal(get_request);
+}
+
+/// There is such a request: a GET whose HEADERS frame comes twice, read in this turn.
+#[verifier::spinoff_prover]
+pub proof fn lemma_malformed_get_in_the_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
+    requires
+        id % 4 == 0 && !h3_read(a, id).1,
+        read_bytes(h, a, id) == get_bytes() + get_bytes(),
+    ensures
+        owed_reply(h, cfg, a, id) is Some,
+        !act_ok(h, cfg, l, a, Act::Reply { id }),
+{
+    hide(act_ok);
+    lemma_malformed_get_rejects(h, cfg, l, a, None, id);
+    lemma_get_twice_not_own();
+    lemma_reply_in_the_turn_rejects(h, cfg, l, a, id);
 }
 
 } // verus!

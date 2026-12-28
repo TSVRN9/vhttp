@@ -506,6 +506,8 @@ struct MockIo {
     out: Vec<(Vec<u8>, Addr)>,
     now: u64,
     draws: u64,
+    /// Every byte drawn is this one, so no two connection IDs of a draw differ.
+    flat: Option<u8>,
     idle: u32,
     /// Every `send` fails, as a full or unreachable socket's does.
     down: bool,
@@ -521,7 +523,7 @@ struct MockIo {
 
 impl MockIo {
     fn new() -> MockIo {
-        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
     }
 }
 
@@ -561,6 +563,7 @@ impl Io for MockIo {
         self.draws += 1;
         for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
+            *x = self.flat.unwrap_or(*x);
         }
     }
     fn stopped(&mut self) -> bool {
@@ -879,7 +882,7 @@ fn authority_outside_the_certificate_is_misdirected() {
 }
 
 /// A server asked to stop with a request in hand (RFC 9114 §5.2): the request is answered, the client is told by a GOAWAY
-/// naming the first request it did not take, a new client gets nothing, and once `DRAIN` has passed the connection is
+/// naming the first request it did not take, a new client gets CONNECTION_REFUSED, and once `DRAIN` has passed the connection is
 /// closed with H3_NO_ERROR and the run ends.
 #[test]
 fn stop_answers_tells_and_ends() {
@@ -897,7 +900,13 @@ fn stop_answers_tells_and_ends() {
     let t0 = r.io.now;
     shell::run(r.s.take().unwrap(), &mut r.io);
     assert!(r.io.now - t0 >= shell::DRAIN && r.io.now - t0 < shell::DRAIN + 1_000_000);
-    assert!(r.io.out.iter().all(|(_, a)| a.b == from.b));
+    let (refused, out): (Vec<_>, Vec<_>) = std::mem::take(&mut r.io.out).into_iter().partition(|(_, a)| a.b == late.b);
+    assert!(!refused.is_empty());
+    for (d, _) in &refused {
+        assert_refusal(d, &[9; 8], &qc::C1, CONNECTION_REFUSED);
+    }
+    assert!(out.iter().all(|(_, a)| a.b == from.b));
+    r.io.out = out;
     let mut closes = Vec::new();
     for (d, _) in std::mem::take(&mut r.io.out) {
         for (k, frames) in c.absorb(&d) {
@@ -1142,6 +1151,21 @@ fn assert_a2_close(d: &[u8]) {
     assert_eq!(p.frames, [Frame::ConnectionClose { app: false, error_code: 0x178, frame_type: 0, reason: vec![] }]);
 }
 
+/// `d` is one Initial holding only CONNECTION_CLOSE `code`, to SCID `scid` from `dcid`, under `dcid`'s Initial keys
+/// (RFC 9000 §5.2.2).
+fn assert_refusal(d: &[u8], dcid: &[u8], scid: &[u8], code: u64) {
+    let kc = [Some(swapped(initial_keys(dcid))), None, None];
+    let (p, used) = quic::protect::unprotect(d, &quic::protect::lend_keys(&kc), &[None; 3], Tracked::assume_new()).0.ok().unwrap();
+    assert_eq!(used, d.len());
+    let p = p.unwrap();
+    assert!(matches!(p.kind, PacketKind::Initial));
+    assert_eq!((&p.dcid[..], &p.scid[..], p.pn), (scid, dcid, 0));
+    assert_eq!(p.frames, [Frame::ConnectionClose { app: false, error_code: code, frame_type: 0, reason: vec![] }]);
+}
+
+const CONNECTION_REFUSED: u64 = 0x02;
+const INVALID_TOKEN: u64 = 0x0b;
+
 /// A.2's Initial (a ClientHello without h3) is answered by one Initial holding CONNECTION_CLOSE 0x178; the same
 /// datagram again finds the registered connection (no second connection, nothing else sent that fails).
 #[test]
@@ -1266,9 +1290,11 @@ fn retry_under_load() {
     let (scid, token) = retry_of(&out);
     assert_ne!(scid, qc::S1.to_vec());
     assert!(out[0].len() <= first.len());
-    // From another address: neither another Retry nor a connection (RFC 9000 §8.1.2).
+    // From another address: INVALID_TOKEN, neither another Retry nor a connection (RFC 9000 §8.1.2).
     let again = token_initial(&scid, &token, &ch, 1);
-    assert!(r.answers(addr(10), vec![again.clone()]).is_empty());
+    let out = r.answers(addr(10), vec![again.clone()]);
+    assert_eq!(out.len(), 1);
+    assert_refusal(&out[0], &scid, &qc::C1, INVALID_TOKEN);
     // A token that is not ours counts as none: a Retry.
     let mut bad = token.clone();
     bad[0] ^= 1;
@@ -1279,7 +1305,7 @@ fn retry_under_load() {
 }
 
 #[test]
-fn expired_retry_token_is_dropped() {
+fn expired_retry_token_is_closed() {
     let mut r = Rig::new();
     let from = addr(9);
     load(&mut r);
@@ -1291,7 +1317,8 @@ fn expired_retry_token_is_dropped() {
     r.exchange(addr(1), vec![]);
     let d = token_initial(&scid, &token, &ch, 1);
     let out = r.answers(from, vec![d]);
-    assert!(out.is_empty());
+    assert_eq!(out.len(), 1);
+    assert_refusal(&out[0], &scid, &qc::C1, INVALID_TOKEN);
 }
 
 fn unknown_version(len: usize) -> Vec<u8> {
@@ -1702,7 +1729,6 @@ fn clients_that_vanish_free_the_table() {
 /// that gives sixteen zero bytes as a token must not take the datagrams of another address that end so: they are answered as if it
 /// had not (here with a Stateless Reset, §10.3), and the connection goes on.
 #[test]
-#[ignore = "row reset-token-addr: the server matches a reset token from any address"]
 fn a_reset_token_counts_at_its_own_address_only() {
     let mut r = Rig::new();
     let (a, b) = (addr(50001), addr(50002));
@@ -1723,4 +1749,31 @@ fn a_reset_token_counts_at_its_own_address_only() {
     assert_eq!(out.len(), 1, "the other address's datagram was swallowed");
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
+}
+
+/// RFC 9000 §8.1: "servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection." A draw with no
+/// fresh connection ID in it costs a connection no datagram (row owes-uncounted): the client's Finished and its request
+/// come in such turns, and are answered.
+#[test]
+fn a_starved_draw_drops_no_datagram_of_a_connection() {
+    let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(50000), Vec::new());
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let mut starved = 0;
+    for round in 0..5 {
+        let asks = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)];
+        let ds = c.datagrams(if round == 4 { Some(asks) } else { None });
+        r.io.flat = Some(0x5a);
+        for d in ds {
+            r.io.inq.push_back((d, from.clone()));
+            r.turn();
+            assert!(r.io.inq.is_empty(), "the starved turn took the datagram");
+            starved += 1;
+        }
+        r.io.flat = None;
+        step(&mut r, &mut c, from.clone(), vec![], &mut got);
+        assert!(round < 3 || !c.handshaking());
+    }
+    assert!(starved >= 2);
+    check_response(&got.iter().find(|(id, _)| *id == 0).expect("the request is answered").1);
 }

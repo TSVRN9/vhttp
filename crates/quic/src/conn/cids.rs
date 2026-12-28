@@ -632,9 +632,6 @@ impl Connection {
         }
     }
 
-    // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
-    // (`rewrite_all`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
-    // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
@@ -1844,8 +1841,8 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on, the active path's connection ID being retired.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
-            // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
-            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
+            // §17.4: the drawn bit is kept; a new CID changes the bit sent with it alone (`spin_for`).
+            final(self).spin == old(self).spin,
             Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -1859,10 +1856,6 @@ impl Connection {
     {
         let moved = self.walk_stale(rand, Tracked(bud));
         let ghost c0 = *self;
-        // E4: a new CID on the active path redraws the spin bit.
-        if moved {
-            self.spin = rand[128] & 1 == 1;
-        }
         proof {
             Connection::lemma_respun(*old(self), c0, *self, c0.paths.ids(), rand@);
         }
@@ -1908,11 +1901,11 @@ impl Connection {
         self.lemma_wf_of_weak();
     }
 
-    /// The end of `rewrite_stale`: the connection its walk left (`m`), the spin bit drawn afresh or not (split from it for the rlimit).
+    /// The end of `rewrite_stale`: the connection its walk left (`m`) (split from it for the rlimit).
     proof fn lemma_respun(o: Connection, m: Connection, c: Connection, ids: Seq<PathId>, rand: Seq<u8>)
         requires
             c == (Connection { spin: c.spin, ..m }),
-            c.spin == o.spin || c.spin == rand_spin(rand),
+            c.spin == o.spin,
             m.wf_rest(),
             m.dcids_weak(),
             m.paths.ids() == ids,

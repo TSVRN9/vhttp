@@ -128,6 +128,13 @@ pub proof fn lemma_reset_trans(
         reset_took(r0, r2, a + b, id),
 {
     lemma_frame_set_add(a, b);
+    if r0 is None && (r2 matches Some(c) && !c.1) {
+        let c = (r2->0).0;
+        let src = if r1 is Some { frame_set(a) } else { frame_set(b) };
+        assert(stop_echoed(src, id, c));
+        let e = choose|e: u64| #[trigger] src.contains(SpecFrame::StopSending { stream_id: id, error_code: e }) && c == crate::send_stream::echo_code(e);
+        assert(frame_set(a + b).contains(SpecFrame::StopSending { stream_id: id, error_code: e }));
+    }
 }
 
 /// `part_took`, `reset_took` and `end_took` of every stream.
