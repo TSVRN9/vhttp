@@ -9,6 +9,7 @@ use crate::critic::ended::lemma_upto_bounds;
 use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
+use crate::gone_kept::heard_at;
 use crate::gone_lift::*;
 use crate::gone_told::*;
 use crate::gone_took::{left_by, lemma_left, lemma_left_kept};
