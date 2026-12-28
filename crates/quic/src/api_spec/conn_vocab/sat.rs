@@ -3604,7 +3604,6 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
         forall|k: PacketKind| #[trigger] w.zs.v_rs_term(k) == w.zr.v_rs_term(k),
 {
     lemma_sat_open_limits(w, p);
-    crate::api_spec::ld_run::lemma_sat_ld();
 }
 
 /// The release leaves the timers as late as they were.
