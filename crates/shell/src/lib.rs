@@ -262,6 +262,8 @@ pub mod gone_home;
 #[cfg(verus_keep_ghost)]
 pub mod gone_kept;
 #[cfg(verus_keep_ghost)]
+pub mod gone_reset;
+#[cfg(verus_keep_ghost)]
 pub mod gone_lift;
 #[cfg(verus_keep_ghost)]
 pub mod gone_tied;
@@ -271,6 +273,8 @@ pub mod gone_told;
 pub mod gone_took;
 #[cfg(verus_keep_ghost)]
 pub mod born_rtt;
+#[cfg(verus_keep_ghost)]
+pub mod born_gone;
 #[cfg(verus_keep_ghost)]
 pub mod gone_closed;
 #[cfg(verus_keep_ghost)]

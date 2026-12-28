@@ -894,15 +894,16 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
     ;
 
-    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+    fn on_peer_params(&mut self, tp: &TransportParams, first: Option<u64>, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
+            first matches Some(c) ==> c <= VARINT_MAX,
             old(self).wf(),
             peer_tp_wf(tp@),
             old(b).n() >= x_h3s_call(old(self).mem_len()),
         ensures
             sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_params(),
             final(self).wf(),
-            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
+            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, first, now),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
     ;
