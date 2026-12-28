@@ -598,6 +598,7 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 }
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
