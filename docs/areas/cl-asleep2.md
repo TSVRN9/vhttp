@@ -32,3 +32,6 @@ server has to take more records in one turn (within `cost_ok`), or not leave the
 The ratchet walk reads every commit of the branch, and `phase-cl-lift2-moves` has one (0a6e1fb2d) whose `carryovers.tsv` has a row broken over
 two lines, which the walk then takes for a row that was deleted. A branch that contains that commit cannot pass; the handover commit is
 therefore on a history without it.
+
+Handed over at eaf6956e9ac4db90b72c6a837fa26bc6d7a7d83c: quic, quictls and shell whole on seed 0, the changed modules on seeds 1 to 4, cargo test, the cheap gates.
+Not run: ct-check (the exec code changed is what the merged branches bring), interop, mutant runs.
