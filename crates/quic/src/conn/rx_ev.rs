@@ -368,6 +368,7 @@ impl Connection {
     pub(super) proof fn lemma_work_pass(a: Connection, b: Connection, cx: RxCx)
         requires
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(a, b, e, cx),
+            cx.at == a.paths.active_spec(),
         ensures
             b.crypto_came(a, cx.packets),
             Connection::rx_steps(a, b, cx, false),
