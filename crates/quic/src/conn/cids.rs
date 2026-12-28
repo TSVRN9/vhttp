@@ -2705,7 +2705,7 @@ impl Connection {
     //
     /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
-    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent and
+    /// validation of it is underway or done, its 1200 bytes and all; the old one unless a challenge to it is drawn and not sent yet, or was sent and
     /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
         requires
@@ -2749,7 +2749,9 @@ impl Connection {
         }
         let path = self.paths.active();
         // §9, §9.3: not if validation is already underway (preflight M9).
-        let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+        // §8.2.1: and a path come back to that was validated in a short datagram alone gets its second validation here: the packets that moved
+        // the connection there came while it was not active (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+        let fresh = matches!(self.paths.state(path), PathState::Unvalidated) || self.paths.needs_mtu_probe(path);
         self.ask_if(fresh, path, now, rand);
         let ghost s1 = *self;
         proof {

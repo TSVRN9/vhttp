@@ -39,9 +39,14 @@ impl Client {
     }
 
     fn send(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64) {
+        self.send_of(path, dcid, frames, now, 1200);
+    }
+
+    /// `send` in a datagram of `len` bytes.
+    fn send_of(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd((10 + 37 * self.pn) as u8), Tracked::assume_new());
         assert_eq!(self.c.phase(), Phase::Open);
         self.drain(now);
     }
@@ -81,11 +86,15 @@ impl Client {
 }
 
 fn open() -> Client {
+    open_with(ltp())
+}
+
+fn open_with(ours: quic::tp::TransportParams) -> Client {
     let first = || PlainPacket {
         kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
-    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ours, Tracked::assume_new()).unwrap();
     c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
@@ -200,4 +209,37 @@ fn a_lost_response_has_the_server_go_back() {
     t.c.close(0x100, true, &[], 2 * THREE);
     t.drain(2 * THREE);
     assert_eq!(t.went(THREE, 3 * THREE), [0]);
+}
+
+/// Paths 1 to 3 each get a short challenge (the client's datagrams from there are small, so the amplification limit allows no more), and one
+/// datagram answers all three: a datagram's draws serve the second probes (RFC 9000 §8.2.1) of two, and path 3 is validated without one.
+fn three_answered() -> Client {
+    let mut ours = ltp();
+    ours.active_connection_id_limit = 8;
+    let mut t = open_with(ours);
+    for seq in 2..5u64 {
+        let id = Frame::NewConnectionId { seq, retire_prior_to: 0, cid: vec![0xd0 + seq as u8; 8], reset_token: [seq as u8; 16] };
+        t.send(0, &L0, vec![id], 30 + seq);
+    }
+    let ids = t.ids.clone();
+    for q in 1..4u64 {
+        t.send_of(q, &ids[q as usize - 1], vec![Frame::Ping], (100 + 10 * q) * MS, 100);
+    }
+    t.send(0, &L0, vec![Frame::Ping], 140 * MS);
+    let answers = (1..4u64).map(|q| Frame::PathResponse(t.asked(q).2)).collect();
+    t.send(0, &L0, answers, 150 * MS);
+    let probed = |q| t.asked(q).0 == 150 * MS;
+    assert_eq!((probed(1), probed(2), probed(3)), (true, true, false));
+    t
+}
+
+/// Path 3 is owed its probe "with the next packet on the path": here that packet is one with which the client moves back to path 3, where the
+/// server does not send when it takes it in (docs/rca/2026-12-28-probe-owed-on-a-path-come-back-to.md).
+#[test]
+fn a_path_come_back_to_gets_its_second_probe() {
+    let mut t = three_answered();
+    let id = t.ids[2].clone();
+    t.send(3, &id, vec![Frame::Ping], 160 * MS);
+    assert_eq!(t.c.active_path(), 3);
+    assert_eq!(t.asked(3).0, 160 * MS);
 }
