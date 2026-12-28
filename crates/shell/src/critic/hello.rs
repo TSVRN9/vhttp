@@ -473,6 +473,50 @@ proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, 
     }
 }
 
+/// The proved clauses, and what came in its birth turn.
+proof fn lemma_hello_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
+    requires
+        ls.len() == 1 && ls[0] == l,
+        life_ok(h, cfg, l),
+        forall|i: int| 0 <= i < l.acts.len() ==> !(#[trigger] l.acts[i] is Pto),
+        close_last(l),
+        closes_first(h, cfg, l),
+        crate::critic::first::none_piled(h, cfg, l),
+        gone_known(h, cfg, l),
+        gone_waited(h, cfg, l),
+        gone_kept(h, cfg, l),
+        gone_took(h, cfg, l),
+        one_clock(h),
+        clocks(h).len() == 1,
+        received_ok(h, cfg, ls, 3) && answered_ok(h, cfg, ls, 3),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
+        forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
+        woken_by(h, cfg, l),
+        l.acts.len() > 0 && born(l) == 3,
+    ensures
+        accounts_proved(h, cfg, ls),
+        recovery_proved(h, cfg, ls),
+        born_turns(h, cfg, ls),
+{
+    lemma_alone(h, cfg, ls);
+    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
+    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
+    assert(born_turns(h, cfg, ls)) by {
+        reveal(born_turns);
+        assert(born(l) == 3);
+    }
+}
+
+/// It read the clock once, so no turn lies between two reads.
+proof fn lemma_hello_moves(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
+    requires
+        clocks(h).len() == 1,
+    ensures
+        forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d),
+{
+}
+
 proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
         ls.len() == 1 && ls[0] == l,
@@ -496,13 +540,8 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
-    lemma_alone(h, cfg, ls);
-    crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
-    crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
-    assert(born_turns(h, cfg, ls)) by {
-        reveal(born_turns);
-        assert(born(l) == 3);
-    }
+    lemma_hello_proved(h, cfg, l, ls);
+    lemma_hello_moves(h, cfg, ls);
 }
 
 pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
