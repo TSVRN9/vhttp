@@ -146,14 +146,14 @@ pub proof fn lemma_hist_rx(
             };
             lemma_hist_tops(v, sel, pn, g, n);
             let l = v.rx.len() as int;
-            assert forall|i: nat| 1 <= i < n.gen implies #[trigger] rx_has(n.rx, i) by {
+            assert forall|i: nat| 1 <= i < n.gen implies #[trigger] phase_opened(n.rx, i) by {
                 if i < v.gen {
-                    assert(rx_has(v.rx, i));
+                    assert(phase_opened(v.rx, i));
                 } else {
                     // the next keys are tried past the first phase only once a packet of the current ones was opened
                     let (bit, x) = (choose|bit: bool| sel == #[trigger] key_sel(v, bit, pn), v.gen);
                     assert(v.first_rx is Some);
-                    assert(rx_has(v.rx, x));
+                    assert(phase_opened(v.rx, x));
                 }
                 let j = choose|j: int| 0 <= j < v.rx.len() && (#[trigger] v.rx[j]).1 == i;
                 assert(n.rx[j] == v.rx[j]);
@@ -199,11 +199,11 @@ pub proof fn lemma_hist_rotate(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: 
     reveal(kp_history);
     let n = rotated(v, nn, now, pto);
     lemma_top_up(v.rx, v.top, v.gen as int + 1);
-    assert forall|i: nat| 1 <= i < n.gen implies #[trigger] rx_has(n.rx, i) by {
+    assert forall|i: nat| 1 <= i < n.gen implies #[trigger] phase_opened(n.rx, i) by {
         if i == v.gen {
             assert(v.first_rx is Some);
         } else {
-            assert(rx_has(v.rx, i));
+            assert(phase_opened(v.rx, i));
         }
     }
     assert forall|i: nat| i <= n.gen && !#[trigger] rx_held(n.gen, true, i) implies rx_after(n.rx, i) by {

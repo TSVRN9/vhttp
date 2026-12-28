@@ -124,7 +124,7 @@ pub open spec fn rx_after(rx: Seq<(u64, nat)>, i: nat) -> bool {
 //# An endpoint MUST retain old keys until it has successfully
 //# unprotected a packet sent using the new keys.
 /// Some packet of phase `i` was opened.
-pub open spec fn rx_has(rx: Seq<(u64, nat)>, i: nat) -> bool {
+pub open spec fn phase_opened(rx: Seq<(u64, nat)>, i: nat) -> bool {
     exists|j: int| 0 <= j < rx.len() && (#[trigger] rx[j]).1 == i
 }
 
@@ -145,7 +145,7 @@ pub open spec fn kp_history(phase: bool, gen: nat, prev: bool, first_rx: Option<
         <= rx[i].0))
     &&& first_rx is Some ==> exists|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 == gen
     &&& forall|i: nat| i <= gen && !#[trigger] rx_held(gen, prev, i) ==> rx_after(rx, i)
-    &&& forall|i: nat| 1 <= i < gen ==> #[trigger] rx_has(rx, i)
+    &&& forall|i: nat| 1 <= i < gen ==> #[trigger] phase_opened(rx, i)
     &&& forall|i: int| 0 <= i < tx.len() ==> (#[trigger] tx[i]).1 <= gen
     &&& forall|i: int, j: int| 0 <= i < j < tx.len() ==> (#[trigger] tx[i]).1 <= (#[trigger] tx[j]).1
 }

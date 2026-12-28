@@ -358,7 +358,7 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
                     lemma_shown_life(h, cfg, l, z, l.acts, at, n);
                 }
                 if x.gen == n + 1 {
-                    assert(rx_has(x.rx, n)) by {
+                    assert(phase_opened(x.rx, n)) by {
                         reveal(kp_history);
                     }
                 }
