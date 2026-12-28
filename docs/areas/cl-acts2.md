@@ -26,6 +26,16 @@ Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with
   H3_REQUEST_CANCELLED, so `h3s_whyread::heard_reason` and `aborted::abort_let` now say the echoed code (`stop_echoed`, `echoes_stop`).
 - `rec_room_for` (no new packet while a probe is owed) made `road_early::lemma_early_crypto_gone` ask that probes are sent out; `home_crypto` has it from the run.
 
+## Merged with phase-srv-int bc339165f
+
+- `qsg/logrx.rs`: phase-srv-int added the walk's offsets (`placed_told`) to the lemmas one of our branches had split. The split is kept; `lemma_rx_bad` goes
+  through their `lemma_cut_refused`.
+- `rec_room_for` (no new packet while a probe is owed) and `lemma_early_crypto_gone` together need the Initial space to have a packet number left. No server
+  change: the poll closes a connection one of whose spaces cannot number a packet, so a drained open one has numbers in both (`settled::hs_numbers_left`, in
+  `owes_none` and `home_road::slot_waits`). For that the step spec of `poll_transmit` now also says that a send opens no space anew
+  (`crypto_log::spaces_unrevived`).
+
+## Left
 
 mm-reset-through, mm-path-room, mm-persist-all, mm-path-window (patches in docs/areas/cl-close-acts-wip/), then cl-actok's rest (MM-203, MM-198 second half,
 mm-resent-acked). `assembly::unproved` still has `acts_left`.
