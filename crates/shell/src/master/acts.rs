@@ -168,6 +168,17 @@ pub open spec fn pkts(h: Seq<Ev>, a: Seq<Act>) -> Seq<Pkt>
     }
 }
 
+/// None of the packets `s` is of kind `k`.
+pub open spec fn none_of(s: Seq<Pkt>, k: PacketKind) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).k != k
+}
+
+/// The first of the packets `s` of each kind has the number 0.
+#[verifier::opaque]
+pub open spec fn firsts_zero(s: Seq<Pkt>) -> bool {
+    forall|j: int| 0 <= j < s.len() && none_of(s.take(j), (#[trigger] s[j]).k) ==> s[j].pn == 0
+}
+
 /// The chunks of CRYPTO data in packets of kind `k`.
 pub open spec fn crypto_chunks(fs: Seq<Fr>, k: PacketKind) -> Seq<(nat, Seq<u8>)>
     decreases fs.len(),

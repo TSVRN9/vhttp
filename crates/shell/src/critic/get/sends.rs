@@ -378,6 +378,7 @@ proof fn lemma_newer(r: Run, n: nat, q: SpecOutPacket)
             hist(r),
             upto(r, n),
         )[i].pn < q.pn,
+        none_of(pkts(hist(r), upto(r, n)), q.kind) ==> q.pn == 0,
         gen_ok(hist(r), r.cfg, life(r), upto(r, n), q, gen_out(r, n)),
         sealed(upto(r, n), q.kind, gen_out(r, n)) < quic::api_spec::p4d::conf_limit(),
 {

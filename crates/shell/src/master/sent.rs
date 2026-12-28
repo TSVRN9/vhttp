@@ -330,6 +330,11 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     //# A QUIC endpoint MUST NOT reuse a packet number within the same packet
     //# number space in one connection.
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+    //# Packet numbers in each space start at packet number 0.
+    // A kind is a space here: 0-RTT shares that of 1-RTT, and only a client sends it. The packets with no number (Retry, Version
+    // Negotiation, Stateless Reset) are none of a life's, and one datagram has no two packets of a kind (below).
+    &&& none_of(pkts(h, a), p.kind) ==> p.pn == 0
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     // a short header has no length, so nothing can follow it (RFC 9000 §12.2)
     &&& forall|i: int| 0 <= i < j ==> !((#[trigger] ps[i]).kind is OneRtt)
