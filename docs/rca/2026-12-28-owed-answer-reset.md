@@ -15,7 +15,7 @@ rejects).
 response written and `over_their_limit`. STOP_SENDING is unchanged. `reset_reason` refuses H3_NO_ERROR, and H3_REQUEST_REJECTED unless the limit is tight or a GOAWAY excluded the
 request; `lemma_run_why` (proved) gets both from `reset_why`. That no rejected stream held bytes of a response is not in the run clause: row h3holes-rejected-unwritten.
 
-**Catch.** `critic::clauses::lemma_owed_answer_reset_rejects`, `lemma_answer_rejected_rejects`, the near case `lemma_no_room_rejected_taken`; `quic::h3s_whyrun::lemma_reset_reason_rejects`.
+**Catch.** `critic::clauses::lemma_owed_answer_reset_rejects`, `lemma_answer_rejected_rejects`, the near case `lemma_rejected_with_no_room_rejects`; `quic::h3s_whyrun::lemma_reset_reason_rejects`.
 For the class: a critic of a clause asks it of each reason of a predicate the clause borrows, not only of "no reason".
 
 **Statement.** `frame_ok`'s ResetStream arm and `resets_reasoned` are stricter.
