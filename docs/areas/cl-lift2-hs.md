@@ -10,7 +10,30 @@ That is the server's first flight before the client's first ACK of it. The state
   `crypt_kept::lemma_hs_fresh`: with nothing due and `FLOOR` bytes unsent, the client acknowledged some byte.
 - shell: `home_crypto::lemma_byte_unheld`, `lemma_low_named`.
 
+At every clock read, slept or not (`uses_hs::lemma_hs_done`; the premise `uses_rest::lives_asleep_rest` leaves it out as `hs_settled`): an open
+connection whose client had not moved (`stayed_till`), queued or not, owes no duty of `under_way`: no probe of the Handshake space, and no CRYPTO byte that
+loss recovery does not keep back (`byte_free`):
+- its queue holds no packet found lost, and if it holds any the table of packets sent has fewer than 992 (`home_crypto::rec_free`); and
+- the queue is empty, or the byte was sent before, or nothing can hold it (`home_crypto::byte_lets`: `crypto_sent`, `crypto_unheld`).
+
+The polls before the clock read ended (`polls_end`), and the run cut there is one of the history as it was. quic: a packet that waits in recovery's queue
+and is not lost was acknowledged by a step (`crypt_kept::lemma_queue_acked`), so a byte in it is not owed.
+
+## Found: the premise is false while recovery's queue is not empty (row moves-lost-queue)
+Read off the code, not shown by a run. A turn takes one datagram or one step of the backlog, and such a step takes one record from recovery's queue
+(`pump_rec_b`). While the queue holds a packet found lost nothing goes but a probe (`cwnd_gate`). So:
+1. The server's first flight has CRYPTO data in Handshake packets 0 to 4, and all of them went. The client's Handshake ACK names only packet 4.
+2. The turn that takes it finds 4 acknowledged and 0 and 1 lost (packet threshold 3). Three records wait in the queue, and the connection is in the backlog.
+3. The next turn reads the clock with the queue not empty. By the acts, packet 0 is lost, no other packet has its bytes and a full datagram may go: `Duty::Crypto` is
+   owed. `moves::keeps` counts only what was received as in hand of the backlog, so `lives_asleep_rest` (and `moves::lives_asleep`) refuse this lawful run.
+The bytes go once the queue is worked off, a turn or two for each record. A wait is not concerned: nothing is queued then.
+Mend: `keeps` has to count what is sent as in hand while the connection is in the backlog and recovery's queue is not empty, and `moves::done_soon` then needs a
+bound on the backlog steps that takes (`rec_measure` falls with each). It is no matter of the handshake alone: a stream's lost bytes are held the same way.
+
 ## Left
+- The duties of `under_way` at a clock read when the client had moved: a datagram that named the connection came from another address, though before the
+  handshake is complete the connection opens no packet of it. The acts are at home all the same (`early_home`: `homebody`); but every `home_*` lemma asks
+  `home_rtt::stayed`, whose second half is of every datagram that came for the life. It has to ask that only of those the connection took.
 - A byte never sent once a CRYPTO packet was acknowledged, or with fewer than 256 left. quic may hold it behind 4 short pieces or 64 ranges
   (`SendStream::lemma_new_held`). `able` has no such excuse, so it needs a ruling and a `kept_back` of CRYPTO frames. The proof then needs of quic,
   for the Handshake context, what `streams::told` has of a stream: each of the 4 places holds a piece that was sent as a frame (`cuts_said`), and a

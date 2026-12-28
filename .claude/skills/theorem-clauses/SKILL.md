@@ -327,3 +327,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   request unanswered) are facts of each open connection not queued (`uses_rest`), and the premise shrinks with no statement changed.
 - **Ask of each at-wait lemma what of `at_rest` it uses.** `resting::lemma_control_at` asked `used::idle` and used `pumped` alone, which holds at every view; so it serves queued connections at every clock read. `settled::clocked_ok` (flushed
   output) is of every clock read too, slept or not.
+
+## From hs-clock
+- **At a clock read that is no wait, loss recovery's queue may hold records**, one freed a turn. A lemma that asks `!rec_has_backlog` is of waits only. What holds beside a queue: a record in it that is not
+  lost was acknowledged by a step (`crypt_kept::lemma_queue_acked`); while it holds a lost one nothing goes but a probe, so a duty to send is owed and not done there (row moves-lost-queue).
+- **To lift an at-wait lemma to clock reads**, cut the run at the read (`resting::lemma_cut_home`, `uses_hs::lemma_polls_cut`) and take `settled::owes_none` from the clock's unit; the `home_*` lemmas then apply as they are.

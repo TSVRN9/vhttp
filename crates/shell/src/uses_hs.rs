@@ -8,7 +8,7 @@
 //! backlog, which frees one record of loss recovery's queue, so a clock read may find the queue not empty. While it holds a packet found lost
 //! no packet goes but a probe (`quic::api::recovery::cwnd_gate`, RFC 9002 §7.6.2), nor while the table of packets is full (`rec_free`); and
 //! data that never went may wait behind short pieces whose acknowledgement is in the queue still (`byte_lets`). The acts say that such a byte
-//! is owed, and `moves::keeps` does not count what is sent as in hand (docs/areas/cl-lift2-hs.md, row moves-lift).
+//! is owed, and `moves::keeps` does not count what is sent as in hand (row moves-lost-queue).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
