@@ -96,7 +96,6 @@ proof fn lemma_log_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer,
 }
 
 /// What the log has not discarded, the acts have not.
-#[verifier::spinoff_prover]
 proof fn lemma_still_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, k: PacketKind)
     requires
         norm(raw(h, a)) == norm(y),
@@ -229,7 +228,6 @@ proof fn lemma_marked_from(ps: Seq<SpecPlain>, taken: Seq<bool>, n: int) -> (j: 
 }
 
 /// So each packet that the life opened of the datagram up to act `x` lies in front.
-#[verifier::spinoff_prover]
 proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, x: int)
     requires
         stands(h, cfg, l, q),
@@ -262,7 +260,6 @@ proof fn lemma_came_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, 
 }
 
 /// The acts done when the packet's turn came, for any of the reasons that read them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_turn_cut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: SpecQuicServer, b: Seq<Act>, d: Seq<u8>, path: PathId, now: u64, off: nat, p: SpecPlain,
     ps: Seq<SpecPlain>, taken: Seq<bool>, i: int) -> (x: int)
     requires

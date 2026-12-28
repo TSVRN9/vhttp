@@ -48,7 +48,6 @@ proof fn lemma_got_from(log: Seq<TlsCall>, i: int) -> (j: int)
 }
 
 /// Where the largest number acknowledged is below `f`, or there is none, no ACK frame of the log names one from `f` on.
-#[verifier::spinoff_prover]
 proof fn lemma_acks_before(v: SpecQuicServer, f: u64)
     requires
         conn_inv(v.h3s.conn),
@@ -84,7 +83,6 @@ proof fn lemma_unmet(k: SpecKeyPhase)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_gen_told(v: SpecQuicServer, now: u64)
     requires
         qsg_core_ok(v),

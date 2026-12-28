@@ -55,7 +55,6 @@ proof fn lemma_flies(r: LdRun, p: (u64, u64)) -> (y: int)
 }
 
 /// A step acknowledged byte `o`, or a packet in flight has CRYPTO data.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_got(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
     requires
         conn_crypt(v),

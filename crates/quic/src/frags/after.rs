@@ -529,7 +529,6 @@ pub closed spec fn gap_of(m: Map<nat, u8>, p: nat) -> nat {
 }
 
 /// A position not held, at or past `p`, exists below `hi` if one does at `hi`.
-#[verifier::spinoff_prover]
 proof fn lemma_gap_ex(m: Map<nat, u8>, p: nat, hi: nat)
     requires
         p <= hi,

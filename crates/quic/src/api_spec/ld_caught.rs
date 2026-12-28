@@ -94,7 +94,6 @@ pub open spec fn said_more(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<
     forall|q: Claim| #[trigger] st_all(st2, q) ==> st_all(st, q) || exists|t: int| o.steps.len() <= t < n.steps.len() && #[trigger] sent_it(n, t, q)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_all_sent_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
     requires
         all_sent(o, st),
@@ -136,7 +135,6 @@ pub open spec fn got_on(st: Option<Streams>, st2: Option<Streams>) -> bool {
 }
 
 /// So none was acknowledged.
-#[verifier::spinoff_prover]
 proof fn lemma_unspoken_acks(r: LdRun, m: int, q: Claim)
     requires
         ld_ok(r),
@@ -173,7 +171,6 @@ proof fn lemma_unspoken_voiced(r: LdRun, st: Option<Streams>)
 }
 
 /// What was acknowledged of a stream's sending part, the streams had said.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_voiced(r: LdRun, m: int, st: Option<Streams>, q: Claim)
     requires
         ld_ok(r),
@@ -278,7 +275,6 @@ proof fn lemma_due_step(r: LdRun, m: int, q: Claim)
 }
 
 /// The history went on with no report.
-#[verifier::spinoff_prover]
 proof fn lemma_due_on(r: LdRun, i: int, m: int, q: Claim)
     requires
         ld_ok(r),
@@ -317,7 +313,6 @@ proof fn lemma_acked_back(o: LdRun, n: LdRun, q: Claim)
 }
 
 /// No report, and no 1-RTT packet before the streams are there: every call but a report's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
@@ -371,7 +366,6 @@ pub proof fn lemma_caught_on(o: LdRun, n: LdRun, st: Option<Streams>, st2: Optio
 }
 
 /// A packet of `ps` with `q` is one of the steps.
-#[verifier::spinoff_prover]
 proof fn lemma_packed_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, d: PathId, t: u64, q: Claim) -> (t0: int)
     requires
         n.grew(o),
@@ -472,7 +466,6 @@ pub proof fn lemma_caught_unsent(o: LdRun, n: LdRun, st: Option<Streams>, st2: O
 }
 
 /// A report.
-#[verifier::spinoff_prover]
 pub proof fn lemma_caught_pump(o: LdRun, n: LdRun, act: LdAct, st: Option<Streams>, st2: Option<Streams>)
     requires
         ld_ok(o),
@@ -558,7 +551,6 @@ proof fn lemma_got_kept(v: SpecRecovery, st: Option<Streams>, st2: Option<Stream
     reveal(told_to);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_due_pump(a: LdState, act: LdAct, b: LdState, st: Option<Streams>, st2: Option<Streams>, q: Claim)
     requires
         rec_inv(a.v),

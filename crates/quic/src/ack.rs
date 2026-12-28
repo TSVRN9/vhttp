@@ -452,7 +452,6 @@ proof fn lemma_ranges_parse(b: Seq<u8>, p: int, r: Seq<(u64, u64)>, tail: Seq<u8
 }
 
 /// The three ECN counts read back at `q` (split from `lemma_ack_layout` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_ecn_layout(b: Seq<u8>, q: int, e0: u64, e1: u64, ce: u64, rest: Seq<u8>)
     requires
         e0 <= VARINT_MAX,

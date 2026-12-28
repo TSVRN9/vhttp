@@ -70,7 +70,6 @@ proof fn lemma_over_drained(a: SpecConn, b: SpecConn, t: Option<Seq<u8>>)
 }
 
 /// `on_timeout`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_over_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -118,7 +117,6 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 }
 
 /// The close an AEAD limit makes: from open to closing.
-#[verifier::spinoff_prover]
 proof fn lemma_over_closed(i: SpecQuicServer, m: SpecQuicServer, now: u64)
     requires
         qs_aead_close(i, m, now),
@@ -137,7 +135,6 @@ proof fn lemma_over_closed(i: SpecQuicServer, m: SpecQuicServer, now: u64)
 }
 
 /// The poll.
-#[verifier::spinoff_prover]
 proof fn lemma_over_polled(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOutDatagram>)
     requires
         numbered(b),
@@ -162,7 +159,6 @@ proof fn lemma_over_polled(b: SpecConn, c: SpecConn, now: u64, dg: Option<SpecOu
 }
 
 /// The calls that read no clock and hear nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_over_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         crate::api::qs_end_step(old, new, t) || still_call(old, new),
@@ -261,7 +257,6 @@ pub open spec fn ended_in(a: SpecConn, b: SpecConn, now: u64, timed: bool) -> bo
 }
 
 /// One call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_call(a: SpecConn, b: SpecConn, now: u64, t: Option<Seq<u8>>, timed: bool)
     requires
         a.v_phase_spec() is Open,
@@ -276,7 +271,6 @@ pub proof fn lemma_ended_call(a: SpecConn, b: SpecConn, now: u64, t: Option<Seq<
 }
 
 /// One more, that sends.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_next(a: SpecConn, b: SpecConn, c: SpecConn, now: u64)
     requires
         a.v_phase_spec() is Open,

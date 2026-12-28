@@ -284,7 +284,6 @@ proof fn lemma_hs_held(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer
 }
 
 /// The Initial feed did not complete the handshake.
-#[verifier::spinoff_prover]
 proof fn lemma_initial_on(v0: SpecQuicServer, v1: SpecQuicServer, now: u64, r: SpecRand, max: nat, go: bool, ok: bool, w: (SpecQuicServer, Seq<u8>))
     requires
         hs_part(v0, v1, Level::Initial, now, r, max, go, ok, w),
@@ -497,7 +496,6 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool, rt: Seq<u8>)
 }
 
 /// `superseded` let the step go on, or closed: the Initial half of `ended_ok` holds again, and the feeds keep it.
-#[verifier::spinoff_prover]
 proof fn lemma_ended_again(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, was: bool,
     rt: Seq<u8>, cont: bool)
     requires
@@ -565,7 +563,6 @@ proof fn lemma_step_told(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicSer
 }
 
 /// S4's two clauses of `qs_ensures_tls_step`, from `feeds_stopped` (split from `lemma_tls_step_post` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_tls_step_stops(v0: SpecQuicServer, va: SpecQuicServer, vb: SpecQuicServer, v: SpecQuicServer, now: u64,
     r: SpecRand, max: nat, was: bool, cont: bool)
     requires

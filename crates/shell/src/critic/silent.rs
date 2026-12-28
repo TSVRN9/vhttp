@@ -442,7 +442,6 @@ proof fn lemma_dead_hears(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>,
 }
 
 /// `lemma_stop_dead`'s step for a clock read or a random pool.
-#[verifier::spinoff_prover]
 proof fn lemma_dead_reads(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, g: Seq<Ev>) -> (u: Unit)
     requires
         g.len() > 0 && !(g.last() is Recv),

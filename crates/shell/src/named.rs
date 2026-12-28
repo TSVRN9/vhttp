@@ -302,7 +302,6 @@ pub proof fn lemma_new_born(old: SpecServer, u: Unit, new: SpecServer, at: (int,
 }
 
 /// One unit keeps `later`.
-#[verifier::spinoff_prover]
 proof fn lemma_later_unit(n: int, a: Seq<Life>, old: SpecServer, new: SpecServer, w: World, w2: World)
     requires
         later(n, a, w.ls),
@@ -352,7 +351,6 @@ proof fn lemma_drawn_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The IDs that the lives gave are draws, at every view.
-#[verifier::spinoff_prover]
 pub proof fn lemma_drawn_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -371,7 +369,6 @@ pub proof fn lemma_drawn_for(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// One unit keeps `later`, said of the lives the step fn gives.
-#[verifier::spinoff_prover]
 proof fn lemma_later_led(n: int, a: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
     requires
         later(n, a, r.0.ls),
@@ -407,7 +404,6 @@ proof fn lemma_later_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// The lives of view `k` came from those of view `k0`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -431,7 +427,6 @@ pub proof fn lemma_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// Life `l` of the end, there and not gone when the history had `n` events, was one of view `s`'s, led by a connection of its.
-#[verifier::spinoff_prover]
 pub proof fn lemma_there(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int)
     requires
         world_ok(s, w),
@@ -483,7 +478,6 @@ pub proof fn lemma_unheld(s: SpecServer, w: World, j: int, x: Seq<u8>)
 }
 
 /// An act of such a life before event `n` gives no ID that is none of the draws there.
-#[verifier::spinoff_prover]
 proof fn lemma_act_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, i: int, x: Seq<u8>)
     requires
         world_ok(s, w),
@@ -516,7 +510,6 @@ proof fn lemma_act_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j
 }
 
 /// So the acts before event `n` do not.
-#[verifier::spinoff_prover]
 proof fn lemma_before_unnamed(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int, x: Seq<u8>)
     requires
         world_ok(s, w),

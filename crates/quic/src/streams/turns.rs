@@ -525,7 +525,6 @@ proof fn lemma_queued_ids(s: Seq<Entry>)
 }
 
 /// `deliver_at_head`'s step on entry `i`, the head.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_turn_served(s0: Streams, s1: Streams, i: int, budget: nat)
     requires
         s0.wf(),

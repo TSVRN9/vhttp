@@ -24,7 +24,6 @@ pub open spec fn kept_on(log: Seq<TlsCall>) -> bool {
 }
 
 /// A packet taken before the handshake was complete.
-#[verifier::spinoff_prover]
 proof fn lemma_got_early(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
     requires
         acts_ok(cfg, tp, log),
@@ -49,7 +48,6 @@ proof fn lemma_got_early(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>
 }
 
 /// The first `n` entries of a log over which the handshake did not complete.
-#[verifier::spinoff_prover]
 proof fn lemma_kept_upto(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
     requires
         acts_ok(cfg, tp, log),

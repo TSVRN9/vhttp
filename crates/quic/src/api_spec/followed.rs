@@ -56,7 +56,6 @@ proof fn lemma_has_push(l: Seq<RxPkt>, x: RxPkt, k: PacketKind, q: u64)
 }
 
 /// The packets `ps` from `v` to `v2`, `l` processed before them: the last one processed, if any.
-#[verifier::spinoff_prover]
 proof fn lemma_marks_followed(l: Seq<RxPkt>, now: u64, sent: nat, v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>,
     v2: SpecConn)
     requires
@@ -104,7 +103,6 @@ proof fn lemma_marked_less(path: PathId, now: u64, sent: nat, ps: Seq<SpecPlain>
 }
 
 /// One packet processed, `x` in the log.
-#[verifier::spinoff_prover]
 proof fn lemma_one_followed(l: Seq<RxPkt>, x: RxPkt, m: SpecConn, v2: SpecConn)
     requires
         top_in(m, l),
@@ -131,7 +129,6 @@ proof fn lemma_one_followed(l: Seq<RxPkt>, x: RxPkt, m: SpecConn, v2: SpecConn)
 }
 
 /// `on_datagram`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, sent: nat, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>,
     took: Seq<bool>)
     requires

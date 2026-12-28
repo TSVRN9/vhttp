@@ -110,7 +110,6 @@ pub(crate) proof fn lemma_has_stays(c: SpecConn, t: Streams, g: RecFrame)
 }
 
 /// A piece that rides is in flight, or waits.
-#[verifier::spinoff_prover]
 proof fn lemma_rider_up(r: LdRun, id: u64, p: (u64, u64), o: nat) -> (g: RecFrame)
     requires
         rides(r.now_state(), 2, (Some(id), p)),
@@ -159,7 +158,6 @@ proof fn lemma_flying_lofted(c: SpecConn, t: Streams, id: u64)
 }
 
 /// All that the streams count sent is in the log.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_ends_logged(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
@@ -206,7 +204,6 @@ pub(crate) proof fn lemma_ends_logged(c: SpecConn, t: Streams, id: u64)
 }
 
 /// So is their sum.
-#[verifier::spinoff_prover]
 proof fn lemma_used_logged(c: SpecConn, t: Streams)
     requires
         clear(c),
@@ -235,7 +232,6 @@ pub open spec fn credit_all(c: SpecConn) -> u64 {
 }
 
 /// The credit that the streams go by.
-#[verifier::spinoff_prover]
 pub proof fn lemma_credit_is(c: SpecConn, t: Streams, id: u64)
     requires
         clear(c),
@@ -380,7 +376,6 @@ pub open spec fn told_all(c: SpecConn, t: Streams) -> bool {
 }
 
 /// The part's record of what was acknowledged is the client's.
-#[verifier::spinoff_prover]
 proof fn lemma_heard_is(c: SpecConn, t: Streams, id: u64, p: SendStream, o: nat)
     requires
         told_all(c, t),
@@ -404,7 +399,6 @@ proof fn lemma_heard_is(c: SpecConn, t: Streams, id: u64, p: SendStream, o: nat)
 }
 
 /// The first byte not acknowledged flies.
-#[verifier::spinoff_prover]
 proof fn lemma_base_on(c: SpecConn, t: Streams, id: u64, p: SendStream)
     requires
         told_all(c, t),
@@ -425,7 +419,6 @@ proof fn lemma_base_on(c: SpecConn, t: Streams, id: u64, p: SendStream)
     let g = lemma_rider_up(c.ld, id, q, o);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_shorts_on(c: SpecConn, t: Streams, id: u64)
     requires
         told_all(c, t),
@@ -454,7 +447,6 @@ proof fn lemma_shorts_on(c: SpecConn, t: Streams, id: u64)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gaps_on(c: SpecConn, t: Streams, id: u64, p: SendStream, s: Seq<nat>)
     requires
         told_all(c, t),
@@ -479,7 +471,6 @@ proof fn lemma_gaps_on(c: SpecConn, t: Streams, id: u64, p: SendStream, s: Seq<n
     }
 }
 
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u64>, id: u64)
     requires
         told_all(v.conn, t),
@@ -508,7 +499,6 @@ pub(crate) proof fn lemma_holders_unpaid(v: SpecH3Server, t: Streams, js: Seq<u6
 }
 
 /// A connection that wrote something knows the client's transport parameters.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_tp(v: SpecH3Server, id: u64)
     requires
         clear(v.conn),
@@ -524,7 +514,6 @@ pub proof fn lemma_new_tp(v: SpecH3Server, id: u64)
 }
 
 /// A write waits, with fewer than `FLOOR` bytes of the stream written and not sent: its queue is full, or `BUFFERS` others hold theirs.
-#[verifier::spinoff_prover]
 proof fn lemma_room_why(v: SpecH3Server, t: Streams, id: u64)
     requires
         told_all(v.conn, t),
@@ -563,7 +552,6 @@ proof fn lemma_room_why(v: SpecH3Server, t: Streams, id: u64)
 }
 
 /// Bytes written and not sent wait.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
     requires
         told_all(v.conn, t),
@@ -612,7 +600,6 @@ proof fn lemma_sent_why(v: SpecH3Server, t: Streams, id: u64)
 
 /// RFC 9000 §4.1, §13.3: of a connection at rest whose glue can write no more, bytes of a stream never sent, with the client's credit for
 /// them, wait for the client.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_why(v: SpecH3Server, id: u64)
     requires
         clear(v.conn),

@@ -88,7 +88,6 @@ spec fn frame_trace_post(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<u8>) -
 
 /// What a consistent trace with no RESET_STREAM has received: ranges of `s`, within the trace's ranges, and all of them
 /// until delivery reaches the FIN ("Data Read" ignores later frames); the final size is `s`'s once a FIN arrived.
-#[verifier::spinoff_prover]
 proof fn lemma_frame_trace_ind(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<u8>)
     requires
         no_reset(t),
@@ -193,7 +192,6 @@ proof fn lemma_ins_of_push(ins: Seq<(nat, Seq<u8>)>, x: (nat, Seq<u8>), s: Seq<u
 /// One trace's facts, in terms of its covered offsets: the contiguous prefix `n` is the least offset the trace does not
 /// cover, the bytes received up to it are `s`'s, the delivered bytes are `s`'s prefix, all data is received exactly when
 /// a FIN arrived and `n` is `s`'s length, and "Data Read" means all of `s` was delivered.
-#[verifier::spinoff_prover]
 proof fn lemma_frame_trace(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<u8>)
     requires
         no_reset(t),
@@ -246,7 +244,6 @@ proof fn lemma_frame_trace(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<u8>)
 /// Recvd" or, once delivered, "Data Read"); in each, the bytes delivered so far are `s`'s prefix, in any chunking, and
 /// a delivered FIN means all of `s` was delivered. (What was delivered depends on where the deliveries fall, so it is
 /// not order-free; "Data Recvd" alone is not either: a delivery before the last frame leaves it, one after moves on.)
-#[verifier::spinoff_prover]
 pub proof fn theorem_recv_frame_order_free(
     id: u64,
     window: u64,

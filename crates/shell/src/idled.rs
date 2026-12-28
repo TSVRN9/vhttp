@@ -717,7 +717,6 @@ proof fn lemma_first_at(log: Seq<TlsCall>, n: int, k: int, at: int, r: int, m: n
 }
 
 /// The connection that `accept` made is idle since the datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_accept_idle(d: Seq<u8>, now: u64, r: quictls::api_spec::qs_view::SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, 0, now, r, tp, Some(q), ev),

@@ -78,7 +78,6 @@ proof fn lemma_ordered_push(rx: Seq<(u64, nat)>, t: u64, pn: u64, h: nat)
 }
 
 /// `lemma_hist_rx`'s order and its highest numbers: `g` the phase whose keys opened the packet, `n` the phase after it.
-#[verifier::spinoff_prover]
 proof fn lemma_hist_tops(v: SpecKeyPhase, sel: KeySel, pn: u64, g: nat, n: SpecKeyPhase)
     requires
         hist_ok(v),
@@ -121,7 +120,6 @@ proof fn lemma_hist_tops(v: SpecKeyPhase, sel: KeySel, pn: u64, g: nat, n: SpecK
 }
 
 /// A packet opened with the keys `key_sel` names for its number.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hist_rx(
     v: SpecKeyPhase,
     r: Option<(u64, Result<Seq<SpecFrame>, u64>, KeySel)>,
@@ -300,7 +298,6 @@ proof fn lemma_keyed_rises(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>
 }
 
 /// `a + b` rises: so does `b`, from its first number on, which `a` is below.
-#[verifier::spinoff_prover]
 proof fn lemma_rise_split(a: Seq<u64>, b: Seq<u64>, n1: u64) -> (n0: u64)
     requires
         pns_ok(a + b, n1),
@@ -331,7 +328,6 @@ proof fn lemma_rise_split(a: Seq<u64>, b: Seq<u64>, n1: u64) -> (n0: u64)
 }
 
 /// `kp_logged`'s two facts from `rises`: `t`'s numbers are `z`'s, which are in `a`, or in `b`.
-#[verifier::spinoff_prover]
 proof fn lemma_rises_logged(t: Seq<(u64, nat)>, z: Seq<(u64, nat)>, a: Seq<u64>, b: Seq<u64>)
     requires
         rises(t, z, b),

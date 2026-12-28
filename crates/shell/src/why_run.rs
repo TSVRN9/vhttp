@@ -69,7 +69,6 @@ pub proof fn lemma_counts(a: Seq<Act>, n: int)
 }
 
 /// Acts that took in packets sent nothing, or the other way round.
-#[verifier::spinoff_prover]
 proof fn lemma_placed_on(a: Seq<Act>, x: Seq<RxPkt>, b: Seq<Act>, y: Seq<RxPkt>)
     requires
         placed(a, x),
@@ -163,7 +162,6 @@ pub proof fn lemma_rx_len(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServe
 }
 
 /// What a step of the shell's on a connection keeps.
-#[verifier::spinoff_prover]
 pub proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
@@ -191,7 +189,6 @@ pub proof fn lemma_moved_known(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQu
 }
 
 /// A connection the unit found, whose life went on from `l` to `m`.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_on(names: Seq<Seq<u8>>, h: Seq<Ev>, cfg: SpecConfig, l: Life, a: SpecQuicServer, m: Life, b: SpecQuicServer)
     requires
         led_ok(l, a),
@@ -333,7 +330,6 @@ pub open spec fn logs_kept(old: SpecServer, new: SpecServer) -> bool {
 }
 
 /// A transmit logs nothing for TLS.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_logs(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
@@ -350,7 +346,6 @@ pub open spec fn closes_told(old: SpecServer, new: SpecServer) -> bool {
 }
 
 /// One `transmit`.
-#[verifier::spinoff_prover]
 proof fn lemma_one_told(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(a, now, b, r, out),
@@ -397,7 +392,6 @@ pub proof fn lemma_chain_told(old: SpecServer, slot: ConnId, now: u64, new: Spec
 }
 
 /// A transmit's closes have their reasons.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
@@ -416,7 +410,6 @@ proof fn lemma_sent_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 }
 
 /// What a transmit unit moves of its connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World)
     requires
         sent_ok(old, c, now, new),
@@ -437,7 +430,6 @@ pub proof fn lemma_transmit_led(old: SpecServer, c: ConnId, now: u64, new: SpecS
 }
 
 /// What a unit of a run moves of the lives that its slots lead (split from `lemma_led_known` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_run_carried(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
@@ -453,7 +445,6 @@ proof fn lemma_run_carried(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 }
 
 /// What a unit that transmits moves of its connection.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_sent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     requires
         unit_ok(old, u, new),
@@ -488,7 +479,6 @@ proof fn lemma_led_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_led_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),

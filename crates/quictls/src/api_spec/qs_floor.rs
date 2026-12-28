@@ -73,7 +73,6 @@ proof fn lemma_acts_first(cfg: Seq<SpecCertChain>, tp: Seq<u8>, x: Seq<TlsCall>,
 }
 
 /// When a packet of `k` is taken, no ACK frame of a later space had come.
-#[verifier::spinoff_prover]
 proof fn lemma_last_at(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, m: int, s: LdState)
     requires
         acts_ok(cfg, tp, log),
@@ -196,7 +195,6 @@ proof fn lemma_ok_before(m: LdRun, n: LdRun)
 }
 
 /// The spaces before one that an ACK frame came in are given up.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ordered(cfg: Seq<SpecCertChain>, tp: Seq<u8>, q: SpecQuicServer)
     requires
         q.h3s.conn.v_phase_spec() is Open,

@@ -27,7 +27,6 @@ use crate::payload::frames_elicit;
 verus! {
 
 /// The ACK fits.
-#[verifier::spinoff_prover]
 proof fn lemma_ack_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -54,7 +53,6 @@ proof fn lemma_ack_fits(v: SpecConn)
 }
 
 /// So the timer runs for packet `j` of the log, and ends no later than `answer_by`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ack_timed(v: SpecConn, j: int)
     requires
         conn_inv(v),
@@ -81,7 +79,6 @@ pub proof fn lemma_ack_timed(v: SpecConn, j: int)
 }
 
 /// So does one of the Handshake space's, before the handshake is complete, once a Handshake packet came.
-#[verifier::spinoff_prover]
 proof fn lemma_hs_ack_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -115,7 +112,6 @@ proof fn lemma_hs_ack_fits(v: SpecConn)
 }
 
 /// And the timer runs for Handshake packet `j` of the log, over since it came (§13.2.1 has it acknowledged at once).
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_ack_timed(v: SpecConn, j: int)
     requires
         conn_inv(v),

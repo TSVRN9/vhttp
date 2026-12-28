@@ -32,6 +32,8 @@ use crate::resets_left::{lemma_clock_before, lemma_reset_heard, reset_corner};
 #[cfg(verus_keep_ghost)]
 use crate::strip::{same_life, same_lives};
 #[cfg(verus_keep_ghost)]
+use crate::outs::lives_told;
+#[cfg(verus_keep_ghost)]
 use crate::turn_lives::{clock_next, leads, ticks_all};
 #[cfg(verus_keep_ghost)]
 use crate::units::{deadline_ok, slot_due, timer_due};
@@ -141,7 +143,6 @@ pub open spec fn reset_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 // `received_ok`
 // =====================================================================================================================
 
-#[verifier::spinoff_prover]
 proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         answered_ok(h, cfg, ls, at),
@@ -151,7 +152,6 @@ proof fn lemma_met_version(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(answered_ok);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         answered_ok(h, cfg, ls, at),
@@ -161,7 +161,6 @@ proof fn lemma_met_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     reveal(answered_ok);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
@@ -375,7 +374,6 @@ spec fn first_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         packets_all(h, cfg, ls),
@@ -396,7 +394,6 @@ proof fn lemma_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_received_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         unlucky_turn(h, ls, at) || there_ok(h, cfg, ls, at) && first_ok(h, cfg, ls, at) && met_as_asked(h, cfg, ls, at),
@@ -431,7 +428,6 @@ spec fn all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_all_received(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
@@ -533,7 +529,6 @@ spec fn waits_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         ==> asleep_ok(h.take(at), cfg, l, a, until)))
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_waits_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -564,7 +559,6 @@ spec fn life_known(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     life_timed(h, l) && tokens_ok(h, cfg, l) && ids_drawn_for(h, l) && goaways_ok(h, l)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life_known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         accounts_proved(h, cfg, ls),
@@ -575,7 +569,6 @@ proof fn lemma_life_known(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     reveal(life_known);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_life(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     requires
         life_known(h, cfg, ls[j]),
@@ -590,7 +583,6 @@ proof fn lemma_life(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int)
     reveal(waits_fine);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -613,8 +605,31 @@ proof fn lemma_lives_fine(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m
 // The theorem
 // =====================================================================================================================
 
-/// The five conjuncts of `accounts`, each by its name.
+/// `born_turns`: no datagram came in the turn that a connection was born in, after its first, for a turn takes one.
 #[verifier::spinoff_prover]
+proof fn lemma_born_turns(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ys: Seq<Life>, ms: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_told(h, cfg, ys),
+        same_lives(ys, ms),
+        h.len() > 0 && h[0] is Start,
+    ensures
+        born_turns(h, cfg, ms),
+{
+    assert(run_ok(h, cfg, run, units));
+    reveal(born_turns);
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies born_turn_heard(h, cfg, ms, at) by {
+        crate::once::lemma_born_apart(h, cfg, run, units, ys, at);
+        assert forall|j: int| 0 <= j < ms.len() implies !born_with(h, #[trigger] ms[j], at) by {
+            reveal(same_lives);
+            assert(same_life(ys[j], ms[j]));
+            crate::blind::lemma_blind_ends(h, ys[j], ms[j]);
+            assert(!born_with(h, ys[j], at));
+        }
+    }
+}
+
+/// The conjuncts of `accounts`, each by its name.
 proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         accounts_proved(h, cfg, ls),
@@ -622,6 +637,7 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
         lives_fine(h, cfg, ls),
         all_move(h, cfg, ls),
         all_received(h, cfg, ls),
+        born_turns(h, cfg, ls),
     ensures
         accounts(h, cfg, ls),
 {
@@ -630,7 +646,6 @@ proof fn lemma_accounts_are(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 }
 
 /// `accounts` of the server's whole lives, but for what is `unproved`.
-#[verifier::spinoff_prover]
 proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
     requires
         run_at(r, v, next),
@@ -659,6 +674,10 @@ proof fn lemma_accounts(r: Run, v: SpecServer, next: bool, y: Story)
     lemma_packets_all(h, cfg, y.ls, ms);
     lemma_errors_all(h, cfg, y.ls, ms);
     lemma_all_received(h, cfg, ms);
+    assert(server_ok_run(h, cfg, y.run, y.units) && lives_told(h, cfg, y.ls) && same_lives(y.ls, ms) && begins_with(h, cfg)) by {
+        reveal(accounted_by);
+    }
+    lemma_born_turns(h, cfg, y.run, y.units, y.ls, ms);
     lemma_accounts_are(h, cfg, ms);
 }
 
@@ -677,6 +696,7 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
         accounted_by(v.hist, v.cfg, y),
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
+        df_asked(v.hist),
         mem_bounded(x),
         held_for(y.whole(), x),
         cost_ok(v.hist, x),
@@ -693,7 +713,6 @@ pub proof fn theorem_master(r: Run, v: SpecServer, next: bool, y: Story, x: Res)
 }
 
 /// The same from the parts that `Server` keeps: whose the bytes are that it counts (`held_for`) follows from its account.
-#[verifier::spinoff_prover]
 pub proof fn theorem_master_led(r: Run, v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, led: Led, x: Res)
     requires
         run_at(r, v, next),
@@ -703,6 +722,7 @@ pub proof fn theorem_master_led(r: Run, v: SpecServer, next: bool, run: Seq<Spec
         accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
+        df_asked(v.hist),
         x.conns == crate::master_proof::slot_bytes(v.slots),
         v.slots.dom().finite(),
         mem_bounded(x),
@@ -721,7 +741,6 @@ pub proof fn theorem_master_led(r: Run, v: SpecServer, next: bool, run: Seq<Spec
 // =====================================================================================================================
 
 /// The start's own events begin no life.
-#[verifier::spinoff_prover]
 proof fn lemma_no_life(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), g: Led)
     requires
         u matches Unit::Observe { e } && !(e is Clock),
@@ -736,7 +755,6 @@ proof fn lemma_no_life(old: SpecServer, u: Unit, new: SpecServer, at: (int, int)
 
 /// Of a server that has done nothing yet all that is `unproved` is true: there is no life, no turn and no datagram. So `Server::boot` ensures the
 /// master statement as it stands, and `unproved` can be met.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     requires
         r.ts.len() == 0,
@@ -778,7 +796,6 @@ pub proof fn lemma_mastered(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story, x: Re
 }
 
 /// The master statement of a server just booted, with no premise.
-#[verifier::spinoff_prover]
 pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, led: Led, x: Res)
     requires
         r.ts.len() == 0,
@@ -791,6 +808,7 @@ pub proof fn lemma_boot_master(r: Run, v: SpecServer, next: bool, run: Seq<SpecS
         accounted_by(v.hist, v.cfg, Story { run, units, ls: led.0.ls }),
         params_ok(v.cfg) && crate::tp_ids::params_wide(v.cfg),
         key_drawn(v.hist, v.cfg),
+        df_asked(v.hist),
         mem_bounded(x),
         held_for(Story { run, units, ls: led.0.ls }.whole(), x),
         cost_ok(v.hist, x),

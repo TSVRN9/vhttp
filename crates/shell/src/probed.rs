@@ -131,7 +131,6 @@ proof fn lemma_owed_fired(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_probe_step(xs: Seq<Act>, a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
         ld_step(a, act, b),
@@ -382,7 +381,6 @@ proof fn lemma_probe_join(a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, o: in
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_probe_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int)
     requires
         starts_at(h, r, tx, o, b, xs, m),
@@ -427,7 +425,6 @@ proof fn lemma_probe_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: b
 }
 
 /// Over a unit's acts, woven with its steps.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probe_woven(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, tx, o, b, xs, m),

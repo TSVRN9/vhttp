@@ -16,7 +16,6 @@ use quic::payload::PacketKind;
 verus! {
 
 /// What must close the one must close the other.
-#[verifier::spinoff_prover]
 proof fn lemma_must_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -44,7 +43,6 @@ proof fn lemma_must_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// Act `i` of `b`, one behind the first `k`, in `a`: it is behind the first `n`.
-#[verifier::spinoff_prover]
 proof fn lemma_behind(a: Seq<Act>, b: Seq<Act>, n: int, k: int, i: int) -> (p: int)
     requires
         strip(a) == strip(b),
@@ -93,7 +91,6 @@ proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -142,7 +139,6 @@ proof fn lemma_them_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// Both have a violation not yet answered, or neither.
-#[verifier::spinoff_prover]
 proof fn lemma_open_wrong(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -166,7 +162,6 @@ pub open spec fn milder_not(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x
     not_milder(h, cfg, l, a, x, y)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_milder_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, app: bool, c: u64)
     requires
         alike(l, m, a, b),
@@ -186,7 +181,6 @@ proof fn lemma_milder_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq
 }
 
 /// The arms of `close_timely`.
-#[verifier::spinoff_prover]
 proof fn lemma_arms(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, app: bool, c: u64) -> (y: u64)
     requires
         close_timely(h, cfg, l, a, k, app, c),
@@ -210,7 +204,6 @@ proof fn lemma_arm_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pack
     reveal(milder_not);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_close_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind, app: bool, c: u64)
     requires
         alike(l, m, a, b),
@@ -229,7 +222,6 @@ proof fn lemma_close_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     lemma_arm_of(h, cfg, m, b, k, app, c, y);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),

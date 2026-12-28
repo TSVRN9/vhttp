@@ -23,7 +23,6 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// Life `j`, not over at view `s`, had by then the acts that it has there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_had(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: int)
     requires
         world_ok(s, w),
@@ -68,7 +67,6 @@ pub proof fn lemma_had(s: SpecServer, w: World, h: Seq<Ev>, ls: Seq<Life>, j: in
 }
 
 /// The acts of life `l`, whose connection is slot `s`'s, have the token at the end of `d` that the table holds for it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_held_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>)
     requires
         view_known(h, cfg, l, s),
@@ -108,7 +106,6 @@ pub proof fn lemma_held_here(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, 
 }
 
 /// The token of an ID in use.
-#[verifier::spinoff_prover]
 proof fn lemma_open_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>)
     requires
         view_known(h, cfg, l, s),
@@ -161,7 +158,6 @@ proof fn lemma_side(a: Seq<Act>, b: Seq<Act>, m: int, n: int, i: int) -> (k: int
 }
 
 /// `had_by` and `over_since` read none of them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_had(l: Life, m: Life, at: int, e: int) -> (n: int)
     requires
         same_life(l, m),
@@ -198,7 +194,6 @@ pub proof fn lemma_blind_had(l: Life, m: Life, at: int, e: int) -> (n: int)
 }
 
 /// A token that excuses a datagram by the one list of lives does by the other.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind_given(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, at: int, e: int) -> (n: int)
     requires
         same_life(l, m),

@@ -258,7 +258,6 @@ proof fn lemma_named_none(fs: Seq<Fr>, xs: Seq<Fr>, k: PacketKind)
 }
 
 /// At a view: an ACK frame of a 1-RTT packet came only once the handshake was complete.
-#[verifier::spinoff_prover]
 pub proof fn lemma_app_told(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
@@ -552,7 +551,6 @@ proof fn lemma_tally_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
 }
 
 /// Loss recovery of a slot that the datagram made, from its first path on.
-#[verifier::spinoff_prover]
 pub proof fn lemma_born_ran(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId) -> (o: LdRun)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -690,7 +688,6 @@ pub proof fn lemma_tally_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
 }
 
 /// At view `k`: the open connection of slot `c` counts the PTOs its life's whole acts do, and gave up the spaces they discarded.
-#[verifier::spinoff_prover]
 pub proof fn lemma_home_tally(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

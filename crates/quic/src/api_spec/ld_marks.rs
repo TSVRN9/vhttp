@@ -161,7 +161,6 @@ pub proof fn lemma_burst_sum(r: LdRun, i: int, j: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_burst_step(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -320,7 +319,6 @@ pub proof fn lemma_rs_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usiz
 }
 
 /// A datagram with a packet processed gives a new allowance.
-#[verifier::spinoff_prover]
 pub proof fn lemma_renewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
     now: u64, rand: Seq<u8>, took: Seq<bool>, z: int)
     requires

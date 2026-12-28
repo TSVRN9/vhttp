@@ -14,7 +14,6 @@ use quic::payload::PacketKind;
 
 verus! {
 
-#[verifier::spinoff_prover]
 proof fn lemma_packet_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -25,7 +24,6 @@ proof fn lemma_packet_room(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),

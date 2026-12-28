@@ -22,7 +22,7 @@ use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::assembly::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, held_for, key_drawn, master, mem_bounded, params_ok, peak_ok};
+use crate::master::{cost_ok, df_asked, held_for, key_drawn, master, mem_bounded, params_ok, peak_ok};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::mem_ask::sized;
 #[cfg(verus_keep_ghost)]
@@ -162,6 +162,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& flushed(self.run@, self.units@, self.run@.len() - 1)
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
         &&& key_drawn(self.u.view().hist, self.u.view().cfg)
+        &&& df_asked(self.u.view().hist)
     }
 
     pub closed spec fn view(&self) -> SpecServer {
@@ -264,6 +265,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& mem_bounded(s.res())
                 &&& params_ok(s.cfg_spec()) && params_plain(s.cfg_spec()) && params_wide(s.cfg_spec())
                 &&& key_drawn(s.hist(), s.cfg_spec())
+                &&& df_asked(s.hist())
                 &&& cost_ok(s.hist(), s.res())
                 &&& peak_ok(s.hist(), s.res().asked)
                 &&& s.res().boot == final(lv).peak()
@@ -399,6 +401,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
@@ -577,6 +580,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             mem_bounded(r.res()),
             params_ok(r.cfg_spec()) && params_plain(r.cfg_spec()) && params_wide(r.cfg_spec()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             cost_ok(r.hist(), r.res()),
             peak_ok(r.hist(), r.res().asked),
             r.res().boot == s.res().boot && r.res().boot <= BOOT_MEM(),
@@ -637,7 +641,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// The server of these parts: the type invariant, proved apart from what a turn says of them.
-    #[verifier::spinoff_prover]
     fn seated(
         u: U,
         cfg: core::marker::PhantomData<&'a ServerConfig>,
@@ -670,6 +673,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             flushed(run@, units@, run@.len() - 1),
             held matches Some((len, _)) ==> len <= MAX_RECV,
             key_drawn(u.view().hist, u.view().cfg),
+            df_asked(u.view().hist),
         ensures
             r.view() == u.view(),
             r.now_spec() == now,
@@ -768,6 +772,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // the master statement itself, but for what `assembly::unproved` names
             mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             // `crate::fair`: no turn, and the schedule stands where it stood
             run_aside(s.sched(), r.sched()),
             run_at(r.sched(), r.view(), r.next_spec()),
@@ -878,6 +883,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // the master statement itself, but for what `assembly::unproved` names
             mastered(r.sched(), r.hist(), r.cfg_spec(), r.story(), r.res()),
             key_drawn(r.hist(), r.cfg_spec()),
+            df_asked(r.hist()),
             timers_armed(r.view()),
             // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
             rested(r.view()),
@@ -941,11 +947,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 /// The boot's draw holds the Retry key.
 proof fn lemma_key_boot(h: Seq<Ev>, cfg: SpecConfig)
     requires
-        h.len() == 3 && !(h[1] is Clock) && !(h[2] is Clock),
+        h.len() == 3 && h[1] == (Ev::DfRequested { ok: true }) && !(h[2] is Clock),
         h[2] matches Ev::Rand { bytes } && bytes.len() >= RAND_POOL && cfg.retry_key == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key
             == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64),
     ensures
         key_drawn(h, cfg),
+        df_asked(h),
 {
     reveal_with_fuel(crate::master::tick_of, 3);
     assert(crate::master::tick_of(h, 2) == 0);
@@ -955,18 +962,20 @@ proof fn lemma_key_boot(h: Seq<Ev>, cfg: SpecConfig)
 proof fn lemma_key_kept(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig)
     requires
         key_drawn(h, cfg),
+        df_asked(h),
         h.len() <= h2.len() && h2.take(h.len() as int) == h,
     ensures
         key_drawn(h2, cfg),
+        df_asked(h2),
 {
     let q = choose|q: int| 0 <= q < h.len() && crate::master::tick_of(h, q) == 0 && ((#[trigger] h[q]) matches Ev::Rand { bytes } && bytes.len() >= RAND_POOL
         && cfg.retry_key == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64));
     assert(h2[q] == h[q]);
+    assert(h2[1] == h2.take(h.len() as int)[1]);
     lemma_tick_prefix(h, h2, q);
 }
 
 /// `part_work`'s clock and draw (split off for the rlimit). No unit of this step draws, so both pools are wiped here.
-#[verifier::spinoff_prover]
 fn part_seen<'a, U: Units<'a>, I: Io>(u: &mut U, last_now: u64, io: &mut I, run: Ghost<Seq<SpecServer>>, units: Ghost<Seq<Unit>>)
     -> (r: (u64, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
     requires
@@ -1110,7 +1119,6 @@ fn part_work<'a, U: Units<'a>, I: Io>(
 }
 
 /// What is told of the connections over `Server::part`'s step.
-#[verifier::spinoff_prover]
 proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: SpecServer, now: u64, t: Option<ConnId>, c: ConnId)
     requires
         v2.slots == v0.slots,
@@ -1139,7 +1147,6 @@ proof fn lemma_part_told(v0: SpecServer, v2: SpecServer, v3: SpecServer, v4: Spe
 }
 
 /// The run over `Server::part`'s step: after the clock and the draw, after its unit and after its transmit.
-#[verifier::spinoff_prover]
 proof fn lemma_part_runs(
     v: (SpecServer, SpecServer, SpecServer, SpecServer),
     run: Seq<SpecServer>,
@@ -1248,7 +1255,6 @@ proof fn lemma_part_done(
 }
 
 /// `Server::part`'s two steps, its unit on slot `t` (`v.0` to `v.1`) and `t`'s transmit (to `v.2`), leave no output behind.
-#[verifier::spinoff_prover]
 proof fn lemma_part_flushed(
     v: (SpecServer, SpecServer, SpecServer),
     run0: Seq<SpecServer>,
@@ -1430,7 +1436,6 @@ proof fn lemma_turn_books(
 }
 
 /// `Server::part` with nothing to do: the server as it was, one aside later.
-#[verifier::spinoff_prover]
 proof fn lemma_part_none(
     v0: SpecServer,
     run: Seq<SpecServer>,
@@ -1462,6 +1467,7 @@ proof fn lemma_part_none(
         mem <= MEM_TOTAL(),
         params_ok(v0.cfg) && params_wide(v0.cfg),
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         peak_ok(v0.hist, asked),
         boot <= BOOT_MEM(),
@@ -1522,6 +1528,7 @@ proof fn lemma_part_end(
         led_ok(run, units, led),
         v0.size <= n_max(),
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         cost_ok(v0.hist, Res { conns: Seq::empty(), mem: 0, steps, asked: Seq::empty(), boot: 0 }),
         peak_ok(v0.hist, asked),
         boot <= BOOT_MEM(),
@@ -1559,6 +1566,7 @@ proof fn lemma_part_end(
         run4.last() == v4,
         rested(v4),
         key_drawn(v4.hist, v4.cfg),
+        df_asked(v4.hist),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
         peak_ok(v4.hist, asked.push(more)),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked: asked.push(more), boot }),
@@ -1610,6 +1618,7 @@ proof fn lemma_turn_kept(
 )
     requires
         key_drawn(v0.hist, v0.cfg),
+        df_asked(v0.hist),
         told_kept(v0, v4),
         crate::dropped::slots_sound(v4),
         explained(v4, run4, units4),
@@ -1627,6 +1636,7 @@ proof fn lemma_turn_kept(
         v4.hist.len() >= v0.hist.len(),
         v4.hist.take(v0.hist.len() as int) == v0.hist,
         key_drawn(v4.hist, v0.cfg),
+        df_asked(v4.hist),
         ended_ok(v0, v4),
         cost_ok(v4.hist, Res { conns: Seq::empty(), mem: 0, steps: steps.push(used), asked: Seq::empty(), boot: 0 }),
         mem_bounded(Res { conns: slot_bytes(v4.slots), mem, steps: steps.push(used), asked, boot: 0 }),
@@ -2252,7 +2262,6 @@ proof fn lemma_work_drew(
 }
 
 /// The same for a stopping server's step on `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_part_run(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, end: bool, now: u64, tc: ConnId, vs: Seq<SpecServer>) -> (r: (Seq<SpecServer>, Seq<Unit>))
     requires
         now == v.last_now,
@@ -3185,7 +3194,6 @@ fn first_half<'a, U: Units<'a>, I: Io>(
 }
 
 /// The first half of a turn with no timer due: nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         !timer_due(v, now),
@@ -3210,7 +3218,6 @@ proof fn lemma_first_idle(v: SpecServer, now: u64, run: Seq<SpecServer>, units: 
 }
 
 /// What the first half's two steps keep, its unit on slot `t` (`v.0` to `v.1`) and `t`'s transmit (to `v.2`).
-#[verifier::spinoff_prover]
 proof fn lemma_first_kept(
     v: (SpecServer, SpecServer, SpecServer),
     now: u64,
@@ -3416,7 +3423,6 @@ proof fn lemma_clash_drawn(p2: Seq<u8>, p: Seq<u8>, q: Seq<u8>)
 }
 
 /// The spare part is fresh after a unit on pool `q0`: the table has gained only the first part's IDs and `q0`'s.
-#[verifier::spinoff_prover]
 proof fn lemma_again_after(p: Seq<u8>, q0: Seq<u8>, t0: SpecTable, t1: SpecTable, t2: SpecTable)
     requires
         p.len() == RAND_POOL,
@@ -3626,7 +3632,6 @@ spec fn rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>,
 
 /// `rest_two` from what the timer's second turn (`again`) and the transmit cost: `sizes` before each, `n` the bytes taken in, those the
 /// transmit sent, and its datagrams.
-#[verifier::spinoff_prover]
 proof fn lemma_rest_two(a: SpecServer, b: SpecServer, now: u64, served: Option<ConnId>, due: bool, again: bool, sizes: (nat, nat), n: (nat, nat, nat), left: (nat, nat), asked: (nat, nat), capped: bool)
     requires
         again ==> due,
@@ -3858,7 +3863,6 @@ proof fn lemma_half_two(a: SpecServer, m: SpecServer, b: SpecServer, now: u64, s
 }
 
 /// The run over `second_half`, its unit and then the rest (split from it for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_half_runs(
     vt: SpecServer,
     v4: SpecServer,
@@ -4159,7 +4163,6 @@ proof fn lemma_late_work(vt: SpecServer, v4: SpecServer, now: u64, q: Seq<u8>, a
 }
 
 /// The label of a turn's work, with whether its timer was put off (`lemma_late`, `lemma_late_work`).
-#[verifier::spinoff_prover]
 proof fn lemma_late_both(
     vt: SpecServer, v4: SpecServer, now: u64, q: Seq<u8>, run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, a: Turn, late: bool,
     due: bool, an: bool, zn: bool,

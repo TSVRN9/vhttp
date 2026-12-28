@@ -95,7 +95,6 @@ proof fn lemma_first_place(h: Seq<Ev>, u: Unit, b: int, x: (int, int)) -> (at: (
 }
 
 /// Every unit that draws has its place, after those of the units before it: taking the first part left never runs out.
-#[verifier::spinoff_prover]
 pub proof fn lemma_place_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         draws_once(run, units),

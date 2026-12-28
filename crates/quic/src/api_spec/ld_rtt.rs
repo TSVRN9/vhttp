@@ -35,7 +35,6 @@ pub proof fn lemma_declared_same(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc
 
 /// The round trip after a step that takes no sample and starts no estimator: the same, but that persistent congestion puts the least one
 /// to the latest.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rtt_step(a: LdState, act: LdAct, b: LdState, z: PathId)
     requires
         ld_step(a, act, b),
@@ -59,7 +58,6 @@ pub proof fn lemma_rtt_step(a: LdState, act: LdAct, b: LdState, z: PathId)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rtt_pump(a: LdState, mad: u64, now: u64, b: LdState, z: PathId)
     requires
         rec_step_pump(a.v, b.v, mad, now),
@@ -315,7 +313,6 @@ pub proof fn lemma_sents_eliciting(r: LdRun, m: int)
 }
 
 /// The packet in flight `y` at step `m` is the `x`th sent, by then.
-#[verifier::spinoff_prover]
 pub proof fn lemma_aloft_sent(r: LdRun, m: int, k: PacketKind, y: int) -> (x: int)
     requires
         ld_ok(r),
@@ -362,7 +359,6 @@ pub proof fn lemma_idle_count(o: LdRun, n: LdRun)
 }
 
 /// Each ACK frame of a packet begins with one step `Named`, and nothing else does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_frames_count(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(o, n, xs, now, tp),
@@ -413,7 +409,6 @@ proof fn lemma_none_numbered(r: LdRun, i: int, k: PacketKind)
 }
 
 /// The first packet with frames has no ACK: it would name a packet never sent (RFC 9000 §13.1).
-#[verifier::spinoff_prover]
 pub proof fn lemma_first_ackless(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(o, n, xs, now, tp),

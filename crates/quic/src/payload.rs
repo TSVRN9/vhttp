@@ -219,7 +219,6 @@ pub open spec fn prepend(acc: Seq<SpecFrame>, r: Result<Seq<SpecFrame>, u64>) ->
 
 /// A frame's type reads back in front of its body, and the body is what follows it (split from `lemma_frame_step` for the
 /// rlimit: here the frame's codec is out of sight).
-#[verifier::spinoff_prover]
 proof fn lemma_type_step(ty: u64, body: Seq<u8>, tail: Seq<u8>)
     requires
         ty <= FRAME_HANDSHAKE_DONE,
@@ -235,7 +234,6 @@ proof fn lemma_type_step(ty: u64, body: Seq<u8>, tail: Seq<u8>)
 }
 
 /// One frame written in front of `tail` reads back: its type, then its body.
-#[verifier::spinoff_prover]
 proof fn lemma_frame_step(f: SpecFrame, tail: Seq<u8>, k: PacketKind)
     requires
         frame_wf(f),

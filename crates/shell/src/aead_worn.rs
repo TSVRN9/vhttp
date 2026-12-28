@@ -179,7 +179,6 @@ proof fn lemma_sealed_one(a: Seq<Act>, g: nat) -> (i: int)
 }
 
 /// Acts that send nothing leave the keys where they were.
-#[verifier::spinoff_prover]
 proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bool)
     requires
         stuck(a, log, done),
@@ -197,7 +196,6 @@ proof fn lemma_stuck_quiet(a: Seq<Act>, b: Seq<Act>, log: Seq<TlsCall>, done: bo
 }
 
 /// The key phase that quictls closes for is the last one the acts sent in.
-#[verifier::spinoff_prover]
 proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQuicServer)
     requires
         crate::gens::gens_told(h, a, p),
@@ -218,7 +216,6 @@ proof fn lemma_held_cause(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, q: SpecQui
 }
 
 /// An open connection that closes for the limits, once `n` packets more came: its life's acts, `b` by now, and events say why.
-#[verifier::spinoff_prover]
 proof fn lemma_near(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, n: nat, h2: Seq<Ev>, o2: Map<int, int>, b: Seq<Act>, q: SpecQuicServer)
     requires
         worn_told(h, o, j, a, p),
@@ -239,7 +236,6 @@ proof fn lemma_near(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQu
 }
 
 /// An ended connection keeps its reason.
-#[verifier::spinoff_prover]
 proof fn lemma_worn_kept(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, h2: Seq<Ev>, o2: Map<int, int>, b: Seq<Act>, q: SpecQuicServer)
     requires
         worn_by(h, o, j, h.len() as int, a, p),
@@ -270,7 +266,6 @@ proof fn lemma_open_so(w: bool, p: SpecQuicServer)
 // =====================================================================================================================
 
 /// The reason after a call that sends nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_why(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer,
     q: SpecQuicServer, n: nat)
     requires
@@ -307,7 +302,6 @@ proof fn lemma_quiet_why(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int,
 }
 
 /// A call that sends nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_quiet(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer,
     q: SpecQuicServer, n: nat)
     requires
@@ -330,7 +324,6 @@ pub proof fn lemma_worn_quiet(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map
 }
 
 /// No call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_same(h: Seq<Ev>, h2: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, a: Seq<Act>, b: Seq<Act>, q: SpecQuicServer)
     requires
         worn_told(h, o, j, a, q),
@@ -371,7 +364,6 @@ pub open spec fn sent_act(p: SpecQuicServer, now: u64, q: SpecQuicServer, at: in
 }
 
 /// What it holds.
-#[verifier::spinoff_prover]
 proof fn lemma_act_sent(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
     requires
         transmit_step(p, now, q, Some(path), out),
@@ -399,7 +391,6 @@ proof fn lemma_act_sent(p: SpecQuicServer, now: u64, q: SpecQuicServer, path: Pa
 }
 
 /// The keys stay worn through a datagram sent with them.
-#[verifier::spinoff_prover]
 proof fn lemma_stuck_sent(h: Seq<Ev>, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int, log: Seq<TlsCall>, done: bool)
     requires
         crate::gens::gens_told(h, a, p),
@@ -471,7 +462,6 @@ proof fn lemma_sent_why(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: Sp
 }
 
 /// What a datagram seals is counted.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_count(a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, path: PathId, out: Seq<u8>, at: int)
     requires
         p.kp matches Some(k) ==> k.sent <= sealed(a, PacketKind::OneRtt, k.gen),
@@ -524,7 +514,6 @@ pub proof fn lemma_worn_sent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, 
 }
 
 /// A transmit with nothing to send.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_unsent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, p: SpecQuicServer, now: u64, q: SpecQuicServer, out: Seq<u8>)
     requires
         worn_told(h, o, j, a, p),
@@ -552,7 +541,6 @@ pub proof fn lemma_worn_unsent(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>
 }
 
 /// A connection just accepted.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_born(h: Seq<Ev>, o: Map<int, int>, j: int, a: Seq<Act>, d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams,
     q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -713,7 +701,6 @@ proof fn lemma_unit_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
 }
 
 /// So too, of the datagram `x`.
-#[verifier::spinoff_prover]
 proof fn lemma_given_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World, x: Option<Seq<u8>>) -> (k: nat)
     requires
         old.hist.is_prefix_of(new.hist),
@@ -746,7 +733,6 @@ proof fn lemma_given_pkts(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
 }
 
 /// One unit, for a slot it does not send for.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World, b: Seq<Act>)
     requires
         unit_ok(old, u, new),
@@ -788,7 +774,6 @@ proof fn lemma_begun_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// The slot that a unit began leads the newest life, whose first datagram is the unit's.
-#[verifier::spinoff_prover]
 proof fn lemma_begun_own(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World)
     requires
         unit_ok(old, u, new),
@@ -885,7 +870,6 @@ proof fn lemma_chain_reasoned(w: bool, old: SpecServer, c: ConnId, now: u64, new
 }
 
 /// They call TLS no more and take nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_chain_log(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, m: int)
     requires
         sends_chain(old, c, now, new, chain, paths),

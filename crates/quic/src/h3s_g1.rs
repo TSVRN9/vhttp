@@ -639,7 +639,6 @@ pub proof fn lemma_batch_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
 }
 
 /// Stream `x`'s events in the batch minus its first event are still the end of its history.
-#[verifier::spinoff_prover]
 proof fn lemma_suf_skip(s: Streams, rest: Seq<SpecStreamEvent>, x: u64)
     requires
         rest.len() > 0,

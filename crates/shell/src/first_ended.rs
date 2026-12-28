@@ -113,7 +113,6 @@ proof fn lemma_others(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, p: Ends, rx: Seq
 }
 
 /// No frame before the `j`th of the last packet had to end the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_none_sooner(cfg: SpecConfig, p: Ends, g0: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: Seq<RxFr>, all: Seq<Fr>, s: Seq<Fr>, i: int, m: int)
     requires
         none_must(p, g0, log, y),
@@ -257,7 +256,6 @@ pub proof fn lemma_no_close(l: Seq<RxPkt>, i: int)
 }
 
 /// None among the first `j + 1` frames of act `n`'s packet, nor before it.
-#[verifier::spinoff_prover]
 proof fn lemma_close_behind(h: Seq<Ev>, a: Seq<Act>, l0: Seq<RxPkt>, n: int, j: int)
     requires
         0 <= n < a.len() && a[n] is Opened,
@@ -286,7 +284,6 @@ proof fn lemma_close_behind(h: Seq<Ev>, a: Seq<Act>, l0: Seq<RxPkt>, n: int, j: 
 }
 
 /// The connection `v` took in the client's close, and closed for a frame in front of it (RFC 9000 §10.2.2).
-#[verifier::spinoff_prover]
 proof fn lemma_broke_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, app: bool, c: u64)
     requires
         conn_lawful(v),

@@ -84,7 +84,6 @@ pub open spec fn one_sent(a: SpecConn, b: SpecConn, d: SpecOutDatagram) -> bool 
 }
 
 /// One more datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_push(s: Seq<Seq<SpecOutPacket>>, a: SpecConn, b: SpecConn, d: SpecOutDatagram)
     requires
         shut(s),
@@ -152,7 +151,6 @@ proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r
 }
 
 /// The poll from `m`: the datagram is logged, and is `one_sent`.
-#[verifier::spinoff_prover]
 proof fn lemma_polled_out(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: Option<SpecOutDatagram>)
     requires
         h3s_step_transmit(m.h3s, new.h3s, now, dg),
@@ -173,7 +171,6 @@ proof fn lemma_polled_out(m: SpecQuicServer, now: u64, new: SpecQuicServer, dg: 
 }
 
 /// One `transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_one_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, r: Option<PathId>, out: Seq<u8>) -> (d: SpecOutDatagram)
     requires
         transmit_step(old, now, new, r, out),

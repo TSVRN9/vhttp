@@ -234,7 +234,6 @@ pub(super) open(super) spec fn count_ch(s: Seq<Frame>) -> nat
 }
 
 /// The PATH_CHALLENGE frames in `frames`.
-#[verifier::spinoff_prover]
 pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
     ensures
         r == count_ch(frames@),
@@ -263,7 +262,6 @@ pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
 
 /// One pass over a packet's frames, one unit a frame: whether the packet is ack-eliciting (`is_ack_eliciting`),
 /// whether some frame is not a probing frame (§9.1), and its PATH_CHALLENGE frames (`count_challenges`).
-#[verifier::spinoff_prover]
 pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
     requires
         old(bud).n() >= frames@.len(),
@@ -397,7 +395,6 @@ pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
     }
 }
 
-#[verifier::spinoff_prover]
 pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
     requires
         v.wf(),
@@ -426,7 +423,6 @@ pub(super) fn has_token(v: &CapVec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 }
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
-#[verifier::spinoff_prover]
 pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
     requires
         reg.wf(),
@@ -502,7 +498,6 @@ pub(super) fn push_removes(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out:
 }
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
-#[verifier::spinoff_prover]
 pub(super) fn push_adds(reg: &CapVec<[u8; 16]>, used: &CapVec<[u8; 16]>, out: &mut Vec<CidUpdate>)
     requires
         reg.wf(),

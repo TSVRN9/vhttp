@@ -210,7 +210,6 @@ pub proof fn lemma_pto_beside_news_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 }
 
 /// What the loss timer waits by, then.
-#[verifier::spinoff_prover]
 proof fn lemma_news_waited(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, o: Act, n: int, y: SpecAck)
     requires
         o is Opened && 0 <= n < o->Opened_p.frames.len(),
@@ -475,7 +474,6 @@ proof fn lemma_heeded_after(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64)
     assert(frames_in(h, a) =~= frames_in(h, a.drop_last()));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_no_app_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         id % 4 == 0 && !request_ends(h, l, a, id),
