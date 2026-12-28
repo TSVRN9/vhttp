@@ -45,7 +45,7 @@ use crate::story::{accounted_by, Story};
 use crate::shut_ticks::*;
 use crate::strip::{same_life, same_lives};
 #[allow(unused_imports)]
-use crate::home_fits::{none_kept, weighs_any};
+use crate::home_fits::{none_kept, takes_reserve, weighs_any};
 #[allow(unused_imports)]
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
