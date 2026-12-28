@@ -1816,9 +1816,16 @@ pub closed spec fn c_turn_level() -> nat {
     0x1_0000
 }
 
+/// Per datagram a transmit may poll for: `c_poll_share()` and, for the height the two units before it may add, twelve
+/// levels' share.
+pub closed spec fn c_turn_poll() -> nat {
+    0x40_0003_0000
+}
+
 /// T8's Verus half: the units one turn may tick, for `d_in` bytes received, `d_out` sent, and a server of size `n`.
 pub open spec fn x_turn(d_in: nat, d_out: nat, n: nat) -> nat {
-    c_turn_byte() * (d_in + d_out + 1) + (MAX_POLLS as nat + 2) * (c_turn_unit() + c_turn_level() * (log2(n) + 1))
+    c_turn_byte() * (d_in + d_out + 1) + 3 * (c_turn_unit() + c_turn_level() * (log2(n) + 1)) + 2 * MAX_POLLS as nat * (
+    c_turn_poll() + c_turn_level() * (log2(n) + 1))
 }
 
 /// The largest size `n` a server reaches: the slots and the trees' caps.
@@ -1857,10 +1864,26 @@ pub proof fn lemma_x_turn_size(d_in: nat, d_out: nat, n: nat)
         requires
             log2(n) <= log2(n_max()),
     ;
-    let x = c_turn_unit() + b * (log2(n) + 1);
-    let y = c_turn_unit() + b * (log2(n_max()) + 1);
-    let k = MAX_POLLS as nat + 2;
-    assert(k * x <= k * y) by (nonlinear_arith)
+    lemma_turn_terms(log2(n), log2(n_max()));
+}
+
+/// `x_turn`'s two level terms at a larger height cost no less.
+proof fn lemma_turn_terms(l: nat, k: nat)
+    requires
+        l <= k,
+    ensures
+        3 * (c_turn_unit() + c_turn_level() * (l + 1)) <= 3 * (c_turn_unit() + c_turn_level() * (k + 1)),
+        2 * MAX_POLLS as nat * (c_turn_poll() + c_turn_level() * (l + 1)) <= 2 * MAX_POLLS as nat * (c_turn_poll()
+            + c_turn_level() * (k + 1)),
+{
+    let b = c_turn_level();
+    assert(b * (l + 1) <= b * (k + 1)) by (nonlinear_arith)
+        requires
+            l <= k,
+    ;
+    let q = 2 * MAX_POLLS as nat;
+    let (x, y) = (c_turn_poll() + b * (l + 1), c_turn_poll() + b * (k + 1));
+    assert(q * x <= q * y) by (nonlinear_arith)
         requires
             x <= y,
     ;
@@ -1876,21 +1899,11 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
 {
     lemma_log2_mono(n, n_max());
     let a = c_turn_byte();
-    let b = c_turn_level();
     assert(a * (d_in + d_out + 1) <= a * (MAX_RECV + MAX_POLLS * MAX_DATAGRAM + 1)) by (nonlinear_arith)
         requires
             d_in + d_out + 1 <= MAX_RECV + MAX_POLLS * MAX_DATAGRAM + 1,
     ;
-    assert(b * (log2(n) + 1) <= b * (log2(n_max()) + 1)) by (nonlinear_arith)
-        requires
-            log2(n) <= log2(n_max()),
-    ;
-    let u = c_turn_unit();
-    assert((MAX_POLLS + 2) * (u + b * (log2(n) + 1)) <= (MAX_POLLS + 2) * (u + b * (log2(n_max()) + 1)))
-        by (nonlinear_arith)
-        requires
-            b * (log2(n) + 1) <= b * (log2(n_max()) + 1),
-    ;
+    lemma_turn_terms(log2(n), log2(n_max()));
 }
 
 // The units' shares of `x_turn` (Task 22): `turn` runs a due timer and then a datagram or a backlog step, each
@@ -1913,6 +1926,21 @@ pub closed spec fn c_unit_share() -> nat {
 
 pub closed spec fn c_level_share() -> nat {
     0x4000
+}
+
+/// One poll of a transmit: the least power of two over one `QuicServerApi::transmit` call (`units_g::transmit::lemma_tx_room`).
+pub closed spec fn c_poll_share() -> nat {
+    0x40_0000_0000
+}
+
+/// One poll's work at size `n`, bytes aside.
+pub open spec fn x_poll(n: nat) -> nat {
+    c_poll_share() + c_level_share() * (log2(n) + 1)
+}
+
+/// A transmit's work at size `n`, bytes aside: its bookkeeping (a unit) and at most `MAX_POLLS` polls.
+pub open spec fn x_polls(n: nat) -> nat {
+    x_unit(n) + MAX_POLLS as nat * x_poll(n)
 }
 
 /// One unit's work at size `n`, bytes aside; also `turn`'s own work (clock, deadline, records, dispatch).
@@ -1938,7 +1966,7 @@ pub open spec fn x_pump(n: nat) -> nat {
 
 /// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
 pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
-    c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+    c_turn_byte() * d_out + x_polls(n)
 }
 
 /// Looking for one of a pool's four ranges among another pool's candidates (`units_g::draw::clash`).
@@ -2065,13 +2093,20 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
             x_unit(n0) == su + sl * (l0 + 1),
             su + sl * (l0 + 12) <= t,
     ;
-    assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
+    assert(x_unit(n1) <= t);
+    let tp = c_turn_poll() + cl * (l0 + 1);
+    assert(sl * (l0 + 12) <= 12 * sl + cl * (l0 + 1)) by (nonlinear_arith)
         requires
-            x_unit(n1) <= t,
+            cl == 4 * sl,
+    ;
+    assert(x_poll(n1) <= tp);
+    let p = MAX_POLLS as nat;
+    assert(p * x_poll(n1) <= 2 * p * tp) by (nonlinear_arith)
+        requires
+            x_poll(n1) <= tp,
     ;
     assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
     nonlinear_arith);
-    assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
 }
 
 /// A unit costs no less at a larger size.
@@ -2082,6 +2117,8 @@ pub proof fn lemma_x_mono(a: nat, b: nat)
         x_unit(a) <= x_unit(b),
         forall|d: nat| #[trigger] x_datagram(d, a) <= x_datagram(d, b),
         forall|d: nat| #[trigger] x_transmit(d, a) <= x_transmit(d, b),
+        x_poll(a) <= x_poll(b),
+        x_polls(a) <= x_polls(b),
 {
     lemma_log2_mono(a, b);
     let sl = c_level_share();
@@ -2089,9 +2126,9 @@ pub proof fn lemma_x_mono(a: nat, b: nat)
         requires
             log2(a) <= log2(b),
     ;
-    assert(MAX_POLLS as nat * x_unit(a) <= MAX_POLLS as nat * x_unit(b)) by (nonlinear_arith)
+    assert(MAX_POLLS as nat * x_poll(a) <= MAX_POLLS as nat * x_poll(b)) by (nonlinear_arith)
         requires
-            x_unit(a) <= x_unit(b),
+            x_poll(a) <= x_poll(b),
     ;
 }
 
@@ -2124,8 +2161,8 @@ proof fn lemma_log2_four(n: nat)
     }
 }
 
-/// The two units and their transmits fit `x_turn` of the turn's own bytes at its starting size: `x_turn` has a unit's
-/// share twice over for each of `MAX_POLLS + 2` calls, and the halves make `2 * MAX_POLLS + 3`.
+/// The two units and their transmits fit `x_turn` of the turn's own bytes at its starting size: `x_turn` has six unit
+/// shares for the halves' five units and the look at a pool, and a poll's share for each poll of the two transmits.
 pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     ensures
         x_two(due, d_in, d_out, n) <= x_turn(d_in, d_out, n),
@@ -2138,31 +2175,42 @@ pub proof fn lemma_two_fit(due: bool, d_in: nat, d_out: nat, n: nat)
     lemma_x_mono(n + 3 * size_step(), m);
     let (l, k) = (log2(n), log2(m));
     let u = x_unit(m);
+    let q = x_poll(m);
     let p = MAX_POLLS as nat;
     let c = c_turn_byte();
     assert(c * (d_in + 1) + c * d_out == c * (d_in + d_out + 1)) by (nonlinear_arith);
-    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + (2 * p + 3) * u + x_clash()) by {
-        assert(x_transmit(0, m) == p * u) by (nonlinear_arith)
+    assert(x_two(due, d_in, d_out, n) <= c * (d_in + d_out + 1) + 5 * u + 2 * p * q + x_clash()) by {
+        assert(x_transmit(0, m) == u + p * q) by (nonlinear_arith)
             requires
-                x_transmit(0, m) == c * 0 + p * u,
+                x_transmit(0, m) == c * 0 + (u + p * q),
         ;
-        assert((2 * p + 3) * u == p * u + p * u + 3 * u) by (nonlinear_arith);
-        assert(x_transmit(d_out, m) == c * d_out + p * u);
+        assert(2 * p * q == p * q + p * q) by (nonlinear_arith);
+        assert(x_transmit(d_out, m) == c * d_out + (u + p * q));
     }
-    let sl = c_level_share();
+    let (su, sl) = (c_unit_share(), c_level_share());
+    lemma_turn_values();
     assert(sl * (k + 1) <= sl * (l + 13)) by (nonlinear_arith)
         requires
             k <= l + 12,
     ;
-    assert(sl * (l + 13) == sl * (l + 1) + sl * 12) by (nonlinear_arith);
     let y = sl * (l + 1);
+    assert(sl * (l + 13) == y + 12 * sl) by (nonlinear_arith)
+        requires
+            y == sl * (l + 1),
+    ;
+    let t = c_turn_unit() + c_turn_level() * (l + 1);
+    let tp = c_turn_poll() + c_turn_level() * (l + 1);
     assert(c_turn_level() * (l + 1) == 4 * y) by (nonlinear_arith)
         requires
             c_turn_level() == 4 * sl,
             y == sl * (l + 1),
     ;
-    assert(u <= c_unit_share() + y + sl * 12);
-    assert(2051 * u + x_clash() <= 1026 * (c_turn_unit() + 4 * y));
+    assert(5 * u + x_clash() <= 3 * t);
+    assert(q <= tp);
+    assert(2 * p * q <= 2 * p * tp) by (nonlinear_arith)
+        requires
+            q <= tp,
+    ;
 }
 
 /// A turn's budget covers its second half once a timer's unit and its transmit of `out` bytes are paid.
@@ -2178,22 +2226,34 @@ pub proof fn lemma_half_left(n0: nat, n1: nat, out: nat)
     lemma_x_mono(n1, n_max());
     lemma_bytes_mono(out, out_max(), n_max());
     assert(log2(n_max()) == 24) by (compute);
-    let (c, p, u) = (c_turn_byte(), MAX_POLLS as nat, x_unit(n_max()));
+    lemma_turn_values();
+    let (c, p, u, q) = (c_turn_byte(), MAX_POLLS as nat, x_unit(n_max()), x_poll(n_max()));
     let full = (MAX_POLLS * MAX_DATAGRAM) as nat;
-    assert(X_TURN() == c * (MAX_RECV as nat + full + 1) + (p + 2) * (c_turn_unit() + c_turn_level() * 25)) by {
-        lemma_turn_values();
-    }
+    let t = c_turn_unit() + c_turn_level() * 25;
+    let tp = c_turn_poll() + c_turn_level() * 25;
+    assert(X_TURN() == c * (MAX_RECV as nat + full + 1) + 3 * t + 2 * p * tp);
     assert(u == c_unit_share() + c_level_share() * 25);
     assert(x_timer(n_max()) == u);
-    assert(x_transmit(out_max(), n_max()) == c * out_max() + p * u);
-    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + c * out_max() + p * u);
-    lemma_turn_values();
+    assert(x_transmit(out_max(), n_max()) == c * out_max() + (u + p * q));
+    assert(x_half_max() == c * (MAX_RECV as nat + 1) + 2 * u + (c * out_max() + (u + p * q)));
     assert(x_transmit(out, n1) <= x_transmit(out, n_max()));
     assert(x_timer(n0) <= u);
     assert(u == 0x4000_0000_0000 + 0x4000 * 25);
-    assert(p * u == 1024 * u);
+    assert(q == 0x40_0000_0000 + 0x4000 * 25);
+    assert(p == 1024);
     assert(full == 1024 * 1200 && out_max() == 673 * 1200);
-    assert(X_TURN() == 0x800_0000 * (65535 + 1024 * 1200 + 1) + 1026 * (0x8000_0000_0000 + 0x1_0000 * 25));
+    assert(t == 0x8000_0000_0000 + 0x1_0000 * 25);
+    assert(tp == 0x40_0003_0000 + 0x1_0000 * 25);
+    assert(c == 0x800_0000);
+    assert(x_timer(n1) == x_unit(n1));
+    assert(c * (MAX_RECV as nat + full + 1) == c * (MAX_RECV as nat + 1) + c * full) by (nonlinear_arith);
+    assert(p * q <= p * tp) by (nonlinear_arith)
+        requires
+            q <= tp,
+    ;
+    assert(2 * p * tp == p * tp + p * tp) by (nonlinear_arith);
+    assert(5 * u + x_clash() + 2 * (c * out_max()) <= 3 * t + c * full);
+    assert(x_transmit(out_max(), n_max()) + x_half_max() + u + x_clash() <= X_TURN());
 }
 
 /// The halves' costs, each at the size it ran at, sum to at most `x_two`; `n2`: the size after the first half, `n4` at the
@@ -2217,11 +2277,10 @@ pub proof fn lemma_two_sum(due: bool, d_in: nat, o1: nat, o2: nat, n0: nat, n1: 
         lemma_x_mono(n2, n0 + 2 * s);
         lemma_x_mono(n2 + s, n0 + 3 * s);
         lemma_x_mono(n4, n0 + 4 * s);
-        let p = MAX_POLLS as nat;
-        assert(x_transmit(o1, n0 + s) == c * o1 + p * x_unit(n0 + s));
-        assert(x_transmit(0, n0 + s) == p * x_unit(n0 + s)) by (nonlinear_arith)
+        assert(x_transmit(o1, n0 + s) == c * o1 + x_polls(n0 + s));
+        assert(x_transmit(0, n0 + s) == x_polls(n0 + s)) by (nonlinear_arith)
             requires
-                x_transmit(0, n0 + s) == c * 0 + p * x_unit(n0 + s),
+                x_transmit(0, n0 + s) == c * 0 + x_polls(n0 + s),
         ;
     } else {
         lemma_x_mono(n4, n0 + s);
@@ -2236,6 +2295,7 @@ pub proof fn lemma_shares()
         c_turn_unit() == 2 * c_unit_share(),
         c_turn_level() == 4 * c_level_share(),
         8 * c_level_share() <= c_unit_share(),
+        c_turn_poll() == c_poll_share() + 12 * c_level_share(),
 {
 }
 
@@ -2272,6 +2332,8 @@ pub proof fn lemma_turn_values()
         c_turn_level() == 0x1_0000,
         c_unit_share() == 0x4000_0000_0000,
         c_level_share() == 0x4000,
+        c_turn_poll() == 0x40_0003_0000,
+        c_poll_share() == 0x40_0000_0000,
 {
 }
 

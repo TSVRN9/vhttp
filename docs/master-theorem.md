@@ -222,7 +222,7 @@ Each is a question for its area: change the code, or show that the RFC allows it
 | MC-3, MC-6 clocks | `clock_ok`: one clock, monotone, and every time in the history is its turn's |
 | MC-4 every Initial refused | `opens_conn`: one that opens is accepted unless `MAX_CONNS` or `RETRY_THRESHOLD` is reached |
 | MC-5 invented peer addresses | `sent_allowed`: only an address this connection received from; only probes elsewhere than the newest path |
-| MC-7 the size of the cost bound | `x_turn` is as it was; costcid and costtls lower its constants |
+| MC-7 the size of the cost bound | `x_turn`'s fixed term is 9.8e14 (cl-costs, docs/areas/cl-costs.md): a transmit's polls are charged a poll's share |
 | MC-8 a new run each turn | the run and the lives are the server's own ghost (`Server::story`), ending at its own state, and each call's are the last one's and more (`goes_on`, with `grows`; shell/story.rs). Of the lives it has what `accounted` has; the finished theorem asks `accounts` of them |
 | MC-9 constant randomness | `fresh_ok`, `tls_rand`, `rand_apart` |
 | MC-10 any response | `reply` |
