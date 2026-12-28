@@ -112,7 +112,7 @@ pub open spec fn open_view(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
     &&& forall|x: u64| x % 2 == 1 ==> #[trigger] h3_read(l.acts, x) == (0nat, false)
 }
 
-proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
+pub proof fn lemma_view_scid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer)
     requires
         open_view(h, cfg, l, q),
     ensures
@@ -255,7 +255,7 @@ proof fn lemma_slots_fine(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World)
 }
 
 /// The logs of a view of the run, and its history.
-proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_view_logs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -674,9 +674,9 @@ pub open spec fn all_due(h: Seq<Ev>, cfg: SpecConfig, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> due(h, cfg, w.ls[w.who[c]], w.ls[w.who[c]].acts)
 }
 
-/// Before each datagram that `l` sent.
+/// Before each datagram that `l` sent, and each packet in error that it took.
 pub open spec fn sent_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int) -> bool {
-    l.acts[i] is Sent ==> due(h, cfg, l, l.acts.take(i))
+    l.acts[i] is Sent || l.acts[i] is Refused ==> due(h, cfg, l, l.acts.take(i))
 }
 
 #[verifier::opaque]
@@ -698,6 +698,9 @@ pub open spec fn unit_adds(old: SpecServer, u: Unit, new: SpecServer, w: World, 
     // only a slot's life sends, and in a transmit
     &&& forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Sent
         ==> u is Transmit && j < w.ls.len() && exists|c: ConnId| #[trigger] w.who.contains_key(c) && w2.who.contains_key(c) && w.who[c] == j && w2.who[c] == j
+    // and only a slot's life refuses a packet
+    &&& forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Refused
+        ==> exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j
 }
 
 /// The life of slot `c`, one unit on.
@@ -771,6 +774,55 @@ proof fn lemma_sent_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
     }
 }
 
+/// Act `i` of life `j`, a packet in error.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_step(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, j: int, i: int)
+    requires
+        unit_adds(old, u, new, w, w2),
+        all_due(h, cfg, w),
+        lives_due(h, cfg, w.ls),
+        opens_fine(h, cfg, old, w),
+        0 <= j < w2.ls.len(),
+        0 <= i < w2.ls[j].acts.len(),
+        w2.ls[j].acts[i] is Refused,
+    ensures
+        due(h, cfg, w2.ls[j], w2.ls[j].acts.take(i)),
+{
+    reveal(unit_adds);
+    let (a, m) = (crate::h3_run::acts_before(w, j), w2.ls[j]);
+    if j < w.ls.len() {
+        assert(life_grows(w.ls[j], m));
+        assert(a =~= m.acts.take(a.len() as int));
+    }
+    let b = m.acts.take(i);
+    if i < a.len() {
+        let l = w.ls[j];
+        assert(l.acts[i] == m.acts[i]);
+        assert(l.acts.take(i) =~= b);
+        assert(sent_due(h, cfg, l, i)) by { reveal(lives_due) }
+        lemma_due_more(h, cfg, l, m, b, b);
+    } else {
+        let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
+        let n = a.len() as int;
+        assert(at_once(m.acts, n));
+        assert(at_once(b, n));
+        assert(b.take(n) =~= m.acts.take(n));
+        if !old.slots.contains_key(c) {
+            assert(a =~= Seq::<Act>::empty());
+            assert(b.take(0) =~= Seq::<Act>::empty());
+            lemma_empty_end(h, cfg, m);
+            lemma_due_at(h, cfg, m, b, 0);
+        } else {
+            assert(takes_in(m.acts[i]));
+            let l = w.ls[j];
+            assert(no_end(h, cfg, l, a)) by { reveal(opens_fine) }
+            lemma_no_end_grows(h, cfg, l, m, a);
+            assert(b.take(n) =~= a);
+            lemma_due_at(h, cfg, m, b, n);
+        }
+    }
+}
+
 /// The lives one unit on have the acts that the unit gave them.
 proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
@@ -785,7 +837,7 @@ proof fn lemma_filled_acts(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 }
 
 /// What a step of a run adds.
-proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
+pub proof fn lemma_adds(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -832,6 +884,13 @@ proof fn lemma_adds_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, 
         implies u is Transmit && j < w.ls.len() && exists|c: ConnId| #[trigger] w.who.contains_key(c) && w2.who.contains_key(c) && w.who[c] == j && w2.who[c] == j by {
         lemma_sender(old, u, new, w, w1, j, i);
     }
+    assert forall|j: int, i: int| 0 <= j < w2.ls.len() && crate::h3_run::acts_before(w, j).len() <= i < w2.ls[j].acts.len() && #[trigger] w2.ls[j].acts[i] is Refused
+        implies exists|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j by {
+        assert(w2.ls[j].acts == w1.ls[j].acts);
+        lemma_refuser(old, u, new, w, w1, j, i);
+        let c = choose|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j;
+        assert(w2.who.contains_key(c));
+    }
     reveal(unit_adds);
 }
 
@@ -865,6 +924,118 @@ proof fn lemma_sender(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: W
             assert(w1.ls[j].acts == w.ls[j].acts);
         }
         assert(w1.who.contains_key(c));
+    }
+}
+
+/// Who refuses.
+#[verifier::spinoff_prover]
+proof fn lemma_refuser(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int, i: int)
+    requires
+        crate::h3_run::stepped(old, u, new),
+        crate::h3_run::worlds_on(old, u, new, w, w1),
+        0 <= j < w1.ls.len(),
+        crate::h3_run::acts_before(w, j).len() <= i < w1.ls[j].acts.len(),
+        w1.ls[j].acts[i] is Refused,
+    ensures
+        exists|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j,
+{
+    reveal(crate::h3_run::stepped);
+    reveal(crate::h3_run::worlds_on);
+    let m = moved_next(old, u, new, w);
+    lemma_moved(old, u, new, w);
+    assert(said_on(m.ls[j], w1.ls[j]));
+    assert(i < m.ls[j].acts.len() && m.ls[j].acts[i] == w1.ls[j].acts[i]);
+    reveal(moved_next);
+    assert forall|c: ConnId| old.slots.contains_key(c) implies w.who.contains_key(c) && 0 <= w.who[c] < w.ls.len() by {
+        assert(old.slots.dom().contains(c));
+        assert(w.who.dom().contains(c));
+    }
+    match u {
+        Unit::Observe { e } => {
+            assert(e is Clock ==> m.ls[j].acts.len() > 0 && crate::h3_run::acts_before(w, j) =~= m.ls[j].acts.take(crate::h3_run::acts_before(w, j).len() as int));
+        },
+        Unit::Datagram { .. } => {
+            lemma_refuser_dgram(old, u, new, w, w1, j);
+        },
+        Unit::Pump { now, rnd } => {
+            let c = pumped(old, u, new).0;
+            lemma_pumped_step(old, u, new);
+            crate::fed_once::lemma_pumped(old, u, new);
+            assert(w.who.contains_key(c));
+            assert(w.who[c] == j);
+            assert(w1.who.contains_key(c));
+        },
+        Unit::Transmit { slot, now } => {
+            lemma_sender_not(old, u, new, w, w1, j, i);
+        },
+        Unit::Slot { c } => {
+            if !new.slots.contains_key(c) && w.who.contains_key(c) && w.who[c] == j {
+                assert(m.ls[j].acts.take(crate::h3_run::acts_before(w, j).len() as int) =~= crate::h3_run::acts_before(w, j));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Of a datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_refuser_dgram(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int)
+    requires
+        u is Datagram,
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        w1.who == moved_next(old, u, new, w).who,
+        0 <= j < moved_next(old, u, new, w).ls.len(),
+        crate::h3_run::acts_before(w, j) != moved_next(old, u, new, w).ls[j].acts,
+    ensures
+        exists|c: ConnId| #[trigger] w1.who.contains_key(c) && w1.who[c] == j,
+{
+    reveal(moved_next);
+    let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+    match route_spec(old.route, d) {
+        SpecRoute::Existing(c) => {
+            if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+                assert(old.slots.dom().contains(c));
+                assert(w.who.dom().contains(c));
+                assert(w.who[c] == j);
+                assert(w1.who.contains_key(c));
+            }
+        },
+        SpecRoute::NewInitial => {
+            if new.slots != old.slots {
+                lemma_born_slot(old, u, new);
+                assert(j == w.ls.len());
+                assert(w1.who.contains_key(new_slot(old, new)));
+            }
+        },
+        _ => {},
+    }
+}
+
+/// A transmit adds only datagrams.
+proof fn lemma_sender_not(old: SpecServer, u: Unit, new: SpecServer, w: World, w1: World, j: int, i: int)
+    requires
+        u is Transmit,
+        w1 == acts_next(old, u, new, w),
+        world_ok(old, w),
+        unit_ok(old, u, new),
+        0 <= j < w1.ls.len(),
+        crate::h3_run::acts_before(w, j).len() <= i < w1.ls[j].acts.len(),
+    ensures
+        !(w1.ls[j].acts[i] is Refused),
+{
+    lemma_moved(old, u, new, w);
+    reveal(moved_next);
+    let c = u->Transmit_slot;
+    assert(old.slots.dom().contains(c));
+    assert(w.who.dom().contains(c));
+    let a = crate::h3_run::acts_before(w, j);
+    if w.who[c] != j {
+        assert(w1.ls[j].acts == w.ls[j].acts);
+    } else {
+        let xs = sent_acts(old.hist.len() as int, old.slots[c].q, new.slots[c].q, new.hist.len() - old.hist.len(), crate::sealed::unit_gens(old, c, u->Transmit_now, new));
+        assert(w1.ls[j].acts == a + xs);
+        assert(w1.ls[j].acts[i] == xs[i - a.len()]);
     }
 }
 
@@ -926,6 +1097,9 @@ proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
         if w2.ls[j].acts[i] is Sent {
             lemma_sent_step(h, cfg, old, u, new, w, w2, j, i);
         }
+        if w2.ls[j].acts[i] is Refused {
+            lemma_refused_step(h, cfg, old, u, new, w, w2, j, i);
+        }
     }
     reveal(lives_due);
 }
@@ -934,7 +1108,7 @@ proof fn lemma_due_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // The clause
 // =====================================================================================================================
 
-proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_due_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         due(h, cfg, l, a),
         wrote_on(l, l),

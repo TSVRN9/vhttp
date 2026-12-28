@@ -91,7 +91,7 @@ proof fn lemma_once_same(a: Seq<Act>, b: Seq<Act>, n: int, k: int)
     }
 }
 
-proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_timely_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
         closed_promptly(h, cfg, l, a),
@@ -220,6 +220,89 @@ proof fn lemma_close_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
         lemma_milder_same(h, cfg, l, m, a, b, true, y);
     }
     lemma_arm_of(h, cfg, m, b, k, app, c, y);
+}
+
+/// No frame of `b` had to end it if none of `a` had.
+#[verifier::spinoff_prover]
+proof fn lemma_unended_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        unended(h, cfg, a),
+    ensures
+        unended(h, cfg, b),
+{
+    hide(act_ends);
+    hide(alike);
+    reveal(unended);
+    lemma_turn(l, m, a, b);
+    assert forall|k: int| !#[trigger] act_ends(h, cfg, b, k) by {
+        if act_ends(h, cfg, b, k) {
+            lemma_act_ends(h, cfg, m, l, b, a, k);
+        }
+    }
+}
+
+/// The client had closed by `b` only if it had by `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_unclosed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        last_close(frames_in(h, a)) is None,
+    ensures
+        last_close(frames_in(h, b)) is None,
+{
+    hide(alike);
+    lemma_folds(h, cfg, l, m, a, b);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_quiet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        quiet_before(h, cfg, a),
+    ensures
+        quiet_before(h, cfg, b),
+{
+    hide(alike);
+    hide(last_close);
+    hide(frames_in);
+    lemma_unclosed_same(h, cfg, l, m, a, b);
+    lemma_unended_same(h, cfg, l, m, a, b);
+}
+
+/// Of one `Refused` act.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        live_before(h, cfg, l, a),
+    ensures
+        live_before(h, cfg, m, b),
+{
+    hide(closed_promptly);
+    hide(quiet_before);
+    hide(alike);
+    reveal(live_before);
+    lemma_timely_same(h, cfg, l, m, a, b);
+    lemma_quiet_same(h, cfg, l, m, a, b);
+}
+
+/// Nor does `master::refused_live`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rest_refused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        same_life(l, m),
+        refused_live(h, cfg, l),
+    ensures
+        refused_live(h, cfg, m),
+{
+    hide(alike);
+    hide(strip);
+    assert forall|i: int| 0 <= i < m.acts.len() && (#[trigger] m.acts[i]) is Refused implies live_before(h, cfg, m, m.acts.take(i)) by {
+        let n = lemma_at(l, m, i);
+        assert(l.acts[n] is Refused);
+        lemma_refused_at(h, cfg, l, m, l.acts.take(n), m.acts.take(i));
+    }
 }
 
 pub proof fn lemma_rest_timely(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
