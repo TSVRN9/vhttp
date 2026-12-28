@@ -583,23 +583,95 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let rt = self.route.lookup(d, Tracked(b));
         match rt {
-            Route::Existing(c) => {
-                if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
-                    self.existing(c as usize, d, from, now, rnd, Tracked(b))
-                } else {
-                    self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
-                }
-            },
+            Route::Existing(c) => self.routed_existing(c, d, from, now, rnd, Tracked(b)),
             Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
             Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
-            Route::Reset(c) => {
-                if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
-                    self.reset(c as usize, d, from, now, Tracked(b))
-                } else {
-                    self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
-                }
-            },
+            Route::Reset(c) => self.routed_reset(c, d, from, now, rnd, Tracked(b)),
             Route::Drop => self.unmatched(d, from, now, rnd, io, Tracked(b)),
+        }
+    }
+
+    /// A datagram for connection `c`, if a slot holds one (`existing`).
+    #[verifier::spinoff_prover]
+    fn routed_existing(
+        &mut self,
+        c: ConnId,
+        d: &[u8],
+        from: Addr,
+        now: u64,
+        rnd: &mut Pool,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c),
+            d@.len() <= MAX_RECV,
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + quictls::api::mem_qs() + x_draw() + x_finish(),
+        ensures
+            sent_of(final(self).v@.hist) == sent_of(old(self).v@.hist),
+            final(self).inv(),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).v@,
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, final(rnd)@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_q(0) + x_draw() + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+    {
+        hide(m_receive);
+        let ghost v0 = self.v@;
+        proof {
+            lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
+            lemma_drawn_refl(rnd@);
+        }
+        if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+            self.existing(c as usize, d, from, now, rnd, Tracked(b))
+        } else {
+            self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
+        }
+    }
+
+    /// A Stateless Reset of connection `c`, if a slot holds one (`reset`).
+    #[verifier::spinoff_prover]
+    fn routed_reset(
+        &mut self,
+        c: ConnId,
+        d: &[u8],
+        from: Addr,
+        now: u64,
+        rnd: &Pool,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c),
+            d@.len() <= MAX_RECV,
+            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+        ensures
+            sent_of(final(self).v@.hist) == sent_of(old(self).v@.hist),
+            final(self).inv(),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
+            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_receive(d@.len()) + m_tail(),
+    {
+        hide(m_receive);
+        let ghost v0 = self.v@;
+        proof {
+            lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
+        }
+        if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+            self.reset(c as usize, d, from, now, Tracked(b))
+        } else {
+            self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
         }
     }
 
