@@ -1,5 +1,6 @@
 //! No packet number is used twice in one connection, and they rise as its life sent them (master clause B3, `master::numbers_rise`; RFC
-//! 9000 §12.3). quic says it of each connection's log after each transmit (`pn_inv`); a life sent what its connection logged (`logs_ok`),
+//! 9000 §12.3); and the first of each space is 0 (`from_zero`; quic's `numbered`, `quictls::ends::lemma_numbered_transmit`). quic says it of
+//! each connection's log after each transmit (`pn_inv`); a life sent what its connection logged (`logs_ok`),
 //! and only a transmit adds to what a life sent. So by induction over the run it is so of every life, over or not.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -18,14 +19,22 @@ use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::pn_inv;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{lemma_pns_len, log_pns, packets_pns, pn_end, pns_ok};
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::numbered::numbered;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{lemma_pns_len, log_pns, packets_pns, pn_end, pns_built, pns_ok};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
+#[cfg(verus_keep_ghost)]
+use quictls::ends::lemma_numbered_transmit;
 use quictls::glue::TlsCall;
+#[cfg(verus_keep_ghost)]
+use quictls::qsg::sends::lemma_sent_transmit;
 
 verus! {
 
@@ -48,10 +57,15 @@ pub open spec fn rising(s: Seq<u64>) -> bool {
     forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
 }
 
-/// Of each kind, they rise, and are no more than there may be (`pn_end`: below 1-RTT, what one key may seal).
+/// The first is 0.
+pub open spec fn from_zero(s: Seq<u64>) -> bool {
+    s.len() > 0 ==> s[0] == 0
+}
+
+/// Of each kind, they rise from 0 on, and are no more than there may be (`pn_end`: below 1-RTT, what one key may seal).
 #[verifier::opaque]
 pub open spec fn all_rise(s: Seq<Seq<SpecOutPacket>>) -> bool {
-    forall|k: PacketKind| rising(#[trigger] said_pns(s, k)) && said_pns(s, k).len() <= pn_end(k)
+    forall|k: PacketKind| rising(#[trigger] said_pns(s, k)) && from_zero(said_pns(s, k)) && said_pns(s, k).len() <= pn_end(k)
 }
 
 /// The same of the packets `s`.
@@ -158,6 +172,42 @@ proof fn lemma_nums_rise(s: Seq<Pkt>, i: int, j: int)
     }
 }
 
+/// The numbers of a front are a front of the numbers.
+proof fn lemma_nums_front(s: Seq<Pkt>, j: int, k: PacketKind)
+    requires
+        0 <= j < s.len(),
+    ensures
+        nums(s.take(j), k).len() <= nums(s, k).len(),
+        s[j].k == k ==> nums(s.take(j), k).len() < nums(s, k).len() && nums(s, k)[nums(s.take(j), k).len() as int] == s[j].pn,
+    decreases s.len(),
+{
+    let p = s.drop_last();
+    if j == s.len() - 1 {
+        assert(s.take(j) =~= p);
+    } else {
+        assert(s.take(j) =~= p.take(j));
+        lemma_nums_front(p, j, k);
+    }
+}
+
+proof fn lemma_nums_none(s: Seq<Pkt>, k: PacketKind)
+    requires
+        none_of(s, k),
+    ensures
+        nums(s, k).len() == 0,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert(s.last() == s[s.len() - 1]);
+        assert(none_of(s.drop_last(), k)) by {
+            assert forall|i: int| 0 <= i < s.drop_last().len() implies (#[trigger] s.drop_last()[i]).k != k by {
+                assert(s.drop_last()[i] == s[i]);
+            }
+        }
+        lemma_nums_none(s.drop_last(), k);
+    }
+}
+
 pub proof fn lemma_numbers_rise(h: Seq<Ev>, l: Life)
     requires
         all_rise(sents(l.acts)),
@@ -170,6 +220,17 @@ pub proof fn lemma_numbers_rise(h: Seq<Ev>, l: Life)
         lemma_acts_nums(h, l.acts, s[i].k);
         assert(rising(said_pns(sents(l.acts), s[i].k)));
         lemma_nums_rise(s, i, j);
+    }
+    assert(firsts_zero(s)) by {
+        reveal(firsts_zero);
+        assert forall|j: int| 0 <= j < s.len() && none_of(s.take(j), (#[trigger] s[j]).k) implies s[j].pn == 0 by {
+            reveal(all_rise);
+            let k = s[j].k;
+            lemma_acts_nums(h, l.acts, k);
+            assert(from_zero(said_pns(sents(l.acts), k)));
+            lemma_nums_none(s.take(j), k);
+            lemma_nums_front(s, j, k);
+        }
     }
 }
 
@@ -381,11 +442,39 @@ proof fn lemma_moved_silent(old: SpecServer, u: Unit, new: SpecServer, w: World)
     }
 }
 
+/// What the connection has logged starts at 0 after a transmit too: if that sent something, by the state it sent from; else it is as before.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_from_zero(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, x: PacketKind)
+    requires
+        sends_chain(old, slot, now, new, chain, paths),
+        from_zero(said_pns(sent_log(old.slots[slot].q), x)),
+    ensures
+        from_zero(said_pns(sent_log(new.slots[slot].q), x)),
+{
+    let k = new.hist.len() - old.hist.len();
+    let q = chain[k];
+    if chain[k + 1] != q {
+        lemma_sent_transmit(q, now, chain[k + 1], None, Seq::empty());
+    }
+    if k > 0 {
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, k - 1));
+        assert(chain[k - 1 + 1] == q);
+        lemma_numbered_transmit(chain[k - 1], now, q, Some(paths[k - 1]), ev_data(new.hist[old.hist.len() + k - 1]));
+        let c = q.h3s.conn;
+        lemma_unfold_v_out_log(c);
+        lemma_log_nums(c.v_out_log(), x);
+        assert(pns_built(log_pns(c.out_log, x), 0, c.v_sent(x).next_pn_spec())) by {
+            reveal(numbered);
+        }
+    }
+}
+
 /// After a transmit, what the connection of its slot has logged rises.
 #[verifier::spinoff_prover]
 proof fn lemma_slot_rises(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
+        all_rise(sent_log(old.slots[slot].q)),
     ensures
         all_rise(sent_log(new.slots[slot].q)),
 {
@@ -406,7 +495,11 @@ proof fn lemma_slot_rises(old: SpecServer, slot: ConnId, now: u64, new: SpecServ
     let log = q.h3s.conn.v_out_log();
     reveal(pn_inv);
     reveal(all_rise);
-    assert forall|x: PacketKind| rising(#[trigger] said_pns(sent_log(q), x)) && said_pns(sent_log(q), x).len() <= pn_end(x) by {
+    assert forall|x: PacketKind| rising(#[trigger] said_pns(sent_log(q), x)) && from_zero(said_pns(sent_log(q), x)) && said_pns(sent_log(q), x).len() <= pn_end(
+        x,
+    ) by {
+        assert(from_zero(said_pns(sent_log(old.slots[slot].q), x)));
+        lemma_sent_from_zero(old, slot, now, new, chain, paths, x);
         lemma_log_nums(log, x);
         assert(v.v_sent(x).next_pn_spec() <= quic::conn::pn_end(x));
         assert(pns_ok(log_pns(v.v_out_log(), x), v.v_sent(x).next_pn_spec()));
@@ -438,6 +531,7 @@ proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: Worl
         u is Transmit,
         world_ok(old, w),
         unit_ok(old, u, new),
+        logs_ok(old, w),
         logs_ok(new, acts_next(old, u, new, w)),
         lives_rise(w.ls),
     ensures
@@ -446,11 +540,12 @@ proof fn lemma_transmit_rises(old: SpecServer, u: Unit, new: SpecServer, w: Worl
     crate::h3_told::lemma_moved(old, u, new, w);
     reveal(moved_next);
     let c = u->Transmit_slot;
-    lemma_slot_rises(old, c, u->Transmit_now, new);
     assert(w.who.contains_key(c)) by {
         assert(old.slots.dom().contains(c));
         assert(w.who.dom().contains(c));
     }
+    assert(all_rise(sents(w.ls[w.who[c]].acts)));
+    lemma_slot_rises(old, c, u->Transmit_now, new);
     assert(acts_next(old, u, new, w).who.contains_key(c));
 }
 
@@ -472,6 +567,7 @@ pub proof fn lemma_rise_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         lemma_led_told(h, cfg, run, units, i);
         let w2 = acts_next(old, u, new, w);
         if u is Transmit {
+            crate::begun::lemma_sends_at(h, cfg, run, units, i);
             lemma_transmit_rises(old, u, new, w);
         } else {
             lemma_unit_silent(old, u, new, w);

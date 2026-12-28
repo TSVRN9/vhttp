@@ -908,11 +908,14 @@ pub open spec fn resets_apart(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> boo
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A QUIC endpoint MUST NOT reuse a packet number within the same packet
 //# number space in one connection.
-/// B3: the packets of each kind that the connection sent have rising numbers. `packet_allowed` asks it of each packet, so a life that is
-/// `life_ok` has it (`critic::numbers`).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# Packet numbers in each space start at packet number 0.
+/// B3: the packets of each kind that the connection sent have rising numbers, the first of them 0. `packet_allowed` asks it of each
+/// packet, so a life that is `life_ok` has it (`critic::numbers`). That a number is passed over is no breach (§12.3 asks for "at least one").
 pub open spec fn numbers_rise(h: Seq<Ev>, l: Life) -> bool {
-    forall|i: int, j: int| 0 <= i < j < pkts(h, l.acts).len() && (#[trigger] pkts(h, l.acts)[i]).k == (#[trigger] pkts(h, l.acts)[j]).k ==> pkts(
+    &&& forall|i: int, j: int| 0 <= i < j < pkts(h, l.acts).len() && (#[trigger] pkts(h, l.acts)[i]).k == (#[trigger] pkts(h, l.acts)[j]).k ==> pkts(
         h, l.acts)[i].pn < pkts(h, l.acts)[j].pn
+    &&& firsts_zero(pkts(h, l.acts))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-2.2

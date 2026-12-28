@@ -103,7 +103,7 @@ pub open spec fn some_count(h: Seq<Ev>, at: int, ps: Seq<SpecOutPacket>) -> bool
 pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         some_count(h, at, ps),
-        burst(h, a, false) + ps_flight(ps) > BURST,
+        burst(h, cfg, l, a) + ps_flight(ps) > BURST,
         probes(h, a) == 0,
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
@@ -113,13 +113,57 @@ pub proof fn lemma_burst_unlimited_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Senders MUST either use pacing or limit such bursts.
 /// MM-50 (fixed), which was too strict: only a packet of the client's opened a new allowance. A loss detection timer that expired
-/// does too, whether it declares a loss or a probe: `x`.
-pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, a: Seq<Act>, x: Act)
+/// does too, whether it declares a loss or a probe: `x`, if nothing left at this clock read yet.
+pub proof fn lemma_burst_never_over_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         x is Lost || x is Pto,
+        !flew_now(a),
     ensures
-        burst(h, a.push(x), false) == 0,
+        burst(h, cfg, l, a.push(x)) == 0,
 {
+    assert(a.push(x).drop_last() =~= a);
+}
+
+/// `y` neither lets time pass nor hears the client.
+pub open spec fn no_news(y: Act) -> bool {
+    !(y is Tick) && !(y is Opened) && !(y is Tls)
+}
+
+proof fn lemma_burst_goes_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>)
+    requires
+        flew_now(a),
+        forall|i: int| 0 <= i < ys.len() ==> no_news(#[trigger] ys[i]),
+    ensures
+        flew_now(a + ys),
+        burst(h, cfg, l, a + ys) >= burst(h, cfg, l, a),
+    decreases ys.len(),
+{
+    if ys.len() == 0 {
+        assert(a + ys =~= a);
+    } else {
+        let zs = ys.drop_last();
+        assert(no_news(ys[ys.len() - 1]));
+        assert forall|i: int| 0 <= i < zs.len() implies no_news(#[trigger] zs[i]) by {
+            assert(zs[i] == ys[i]);
+        }
+        lemma_burst_goes_on(h, cfg, l, a, zs);
+        assert((a + ys).drop_last() =~= a + zs);
+    }
+}
+
+/// MM-196 (fixed): a datagram that spends the burst limit leaves, then packets are declared lost (or probe timeouts expire) one at a time, and
+/// after each the limit was whole again. Whatever `ys` declares, the next datagram is refused.
+pub proof fn lemma_burst_by_each_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        flew_now(a),
+        forall|i: int| 0 <= i < ys.len() ==> no_news(#[trigger] ys[i]),
+        some_count(h, at, ps),
+        burst(h, cfg, l, a) + ps_flight(ps) > BURST,
+        probes(h, a + ys) == 0,
+    ensures
+        !sent_allowed(h, cfg, l, a + ys, at, ps, gens),
+{
+    lemma_burst_goes_on(h, cfg, l, a, ys);
 }
 
 } // verus!

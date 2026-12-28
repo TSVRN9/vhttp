@@ -946,8 +946,10 @@ proof fn lemma_again_numbered(r: Run)
             hist(r),
             upto(r, 19),
         )[i].pn < 2,
+        !none_of(pkts(hist(r), upto(r, 19)), PacketKind::OneRtt),
 {
     lemma_tail_state(r, 19);
+    assert(packets(r, 16)[3].k is OneRtt);
     lemma_top(r, 13);
     assert(got(r, 13) == got(r, 16));
     vstd::arithmetic::power2::lemma2_to64();
@@ -1030,6 +1032,7 @@ proof fn lemma_one_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         gen_ok(h, cfg, l, a, q, g),
         sealed(a, PacketKind::OneRtt, g) < quic::api_spec::p4d::conf_limit(),
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k is OneRtt ==> pkts(h, a)[i].pn < q.pn,
+        !none_of(pkts(h, a), PacketKind::OneRtt),
         cid_for(h, a, Seq::empty(), to),
         frames_fine(h, cfg, l, a, now, to, just(q), 0),
     ensures

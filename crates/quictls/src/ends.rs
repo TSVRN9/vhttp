@@ -17,7 +17,7 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_out_log, lemma_unfold_v_phase_spec, lemma_unfold_v_send_ends, lemma_unfold_v_timed_out};
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::ld_run::clamped;
-use quic::api_spec::numbered::{lemma_end_count, lemma_numbered_kept, numbered, spent_all};
+use quic::api_spec::numbered::{lemma_end_count, lemma_numbered_kept, lemma_numbered_sent, numbered, spent_all};
 use quic::conn::log_grown;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3s_event::AppEvent;
@@ -114,6 +114,40 @@ pub proof fn lemma_over_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
     lemma_over_closed(i, m, now);
     lemma_over_polled(b, c, now, dg);
     reveal(call_over);
+}
+
+/// After a transmit too the packets of each space have the numbers from 0 on, and a connection that sent is not over for good.
+#[verifier::spinoff_prover]
+pub proof fn lemma_numbered_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+        p is Some,
+    ensures
+        numbered(new.h3s.conn),
+        !(new.h3s.conn.v_phase_spec() is Closed),
+{
+    reveal(transmit_step);
+    let i = qs_updated(old, now, p is Some);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+    lemma_over_closed(i, m, now);
+    lemma_numbered_polled(m.h3s.conn, new.h3s.conn, now, dg->Some_0);
+}
+
+proof fn lemma_numbered_polled(b: SpecConn, c: SpecConn, now: u64, d: SpecOutDatagram)
+    requires
+        numbered(b),
+        conn_step_poll_transmit(b, c, now, Some(d)),
+    ensures
+        numbered(c),
+        !(c.v_phase_spec() is Closed),
+{
+    lemma_unfold_v_out_log(b);
+    lemma_unfold_v_out_log(c);
+    lemma_numbered_sent(b, c, d);
 }
 
 /// The close an AEAD limit makes: from open to closing.
