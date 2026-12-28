@@ -100,3 +100,7 @@ Left:
 - ct-check: passes (exit 0) after re-pinning asks, steps, wire's and quic's totals and one erased-ghost label.
 - not run: seeds 1-4, `scripts/prepush.sh`, the text gates after the last shell edits.
 - `tools/rfc-quantity-allow.txt` has two stale vouches (the merge's file), so `rfc-quantity.sh` is red.
+
+Stopped at the usage limit (WIP). Next step: split `home_end::lemma_anywhere_end` (its facts before
+`lemma_stays_all` are the cost: an `assume` in place of the last call still ran out), then the three other shell
+proofs above, then `scripts/quick.sh` on the changed shell modules and `scripts/prepush.sh`.
