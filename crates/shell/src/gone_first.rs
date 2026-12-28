@@ -1042,9 +1042,9 @@ proof fn lemma_first_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     }
 }
 
-/// What `gone_took` says of the acts `a` of life `l`, whose state went at `at`, and of its last packet, act `s`.
-pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, s: int) -> bool {
-    lasted_for(h, cfg, l, a, s + 1) || asks_retire(a[s]) || kept_or_why(h, cfg, l, a, at)
+/// What `gone_took` says of the acts `a` of life `l`, whose state went, and of its last packet, act `s`.
+pub open spec fn took_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: int) -> bool {
+    lasted_for(h, cfg, l, a, s + 1) || asks_retire(a[s]) || kept_or_why(h, cfg, l, a)
 }
 
 /// The packet had us retire a connection ID.
@@ -1125,7 +1125,6 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ({
             let g = ls[j].acts.drop_last();
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, g, run[i].hist.len() as int)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= spent_count(k)
             ||| asked_ever(h, g)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -1153,7 +1152,7 @@ proof fn lemma_took_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         blank(ts[j].acts.drop_last()[v]) == blank(ls[j].acts.drop_last()[s]),
         led_of(run, units, m).0.ls[j].acts.len() <= v,
     ensures
-        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s),
 {
     lemma_took_run(h, cfg, run, units, ts, ls, j, x, i, c, m, v);
     if last_retires(run[m].slots[c].q.h3s.conn, run[m + 1].slots[c].q.h3s.conn) {
@@ -1207,7 +1206,7 @@ pub proof fn lemma_lift_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     if ls[j].acts.len() > 0 && ls[j].acts.last() is Gone {
         let g = ls[j].acts.drop_last();
         let (i, c) = lemma_lift_from(h, cfg, run, units, ts, ls, j, x);
-        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, run[i].hist.len() as int, s) by {
+        assert forall|s: int| #[trigger] took_last(g, s) implies took_or_why(h, cfg, ls[j], g, s) by {
             lemma_took_one(h, cfg, run, units, ts, ls, j, x, i, c, s);
         }
         assert(ls[j].acts.last() == (Act::Gone { at: run[i].hist.len() as int })) by {
@@ -1223,7 +1222,7 @@ proof fn lemma_took_one(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         lift_from(h, cfg, run, units, ts, ls, j, x, i, c),
         took_last(ls[j].acts.drop_last(), s),
     ensures
-        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), run[i].hist.len() as int, s),
+        took_or_why(h, cfg, ls[j], ls[j].acts.drop_last(), s),
 {
     hide(server_ok_run);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
