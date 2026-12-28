@@ -561,7 +561,7 @@ pub proof fn lemma_app_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, 
     if !(new.h3s.conn.v_phase_spec() is Closing) {
         reveal(transmit_step);
         let i = qs_updated(old, now, p is Some);
-        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
         reveal(qs_tx_kp);
         let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
         dg matches Some(x) ==> p == Some(x.path));

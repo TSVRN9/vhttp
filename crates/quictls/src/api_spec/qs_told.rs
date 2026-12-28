@@ -108,7 +108,7 @@ pub proof fn lemma_transmit_told(old: SpecQuicServer, now: u64, new: SpecQuicSer
         dgram_told(new.log, new.h3s.conn.v_out_log().last()),
 {
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, true), m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, true), m, now) && qs_tx_kp(m, now, new, Some(p), out);
     reveal(qs_tx_kp);
     reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some;

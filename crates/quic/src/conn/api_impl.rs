@@ -560,6 +560,10 @@ impl ConnApi for Connection {
 
 /// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.
 impl crate::api::p4d::ConnKpApi for Connection {
+    fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        self.table_stuck_b()
+    }
+
     fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
         proof {
             lemma_bridge_sent();

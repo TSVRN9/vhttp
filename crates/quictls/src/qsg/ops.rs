@@ -129,7 +129,7 @@ proof fn lemma_conn_ok_kp(m: SpecQuicServer, m0: SpecQuicServer)
 proof fn lemma_seal_ends(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer, v1: SpecQuicServer, now: u64,
     dg: Option<quic::datagram::SpecOutDatagram>, r: Option<PathId>, out: Seq<u8>)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qsg_conn_ok(m0),
         kp_pre(m0),
         h3_on(m0),
@@ -158,7 +158,7 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
         qs_kp_inv(v0),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         m.h3s == m0.h3s,
         qs_tx_kp(m, now, new, r, out),
         r is Some,
@@ -175,7 +175,7 @@ proof fn lemma_tx_nums(v0: SpecQuicServer, m0: SpecQuicServer, m: SpecQuicServer
 /// What AEAD_LIMIT_REACHED's close, or none, leaves of the server for `seal` (split from `transmit_run`).
 proof fn lemma_run_closed(v0: SpecQuicServer, m0: SpecQuicServer, now: u64)
     requires
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         v_fed_kept(m0.h3s.conn, v0.h3s.conn),
         v_crypto_held_ok(v0.h3s.conn),
         quic::api::conn::conn_inv(m0.h3s.conn),
@@ -205,7 +205,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         quic::api::conn::conn_inv(v0.h3s.conn),
         crate::api_spec::qs_tls::ran_ok(v0.log, v0.tls),
         crate::api_spec::qs_tls::done_told(v0.h3s.conn, crate::api_spec::qs_tls::answers(v0.log)),
-        qs_aead_close(v0, m0, now),
+        qs_poll_close(v0, m0, now),
         qs_tx_kp(with_kp(m0, qs_updated(v0, now, r is Some)), now, new, r, out),
         r is Some ==> out.len() == quic::datagram::packets_len(new.h3s.conn.v_out_log().last().packets),
         h3s_held_ok(new.h3s),
@@ -222,7 +222,7 @@ proof fn lemma_run_composes(v0: SpecQuicServer, m0: SpecQuicServer, now: u64, ne
         transmit_step(v0, now, new, r, out),
 {
     let m = with_kp(m0, qs_updated(v0, now, r is Some));
-    crate::qsg::kp::lemma_aead_close_kept(v0, m0, now);
+    crate::qsg::kp::lemma_poll_close_kept(v0, m0, now);
     lemma_close_then_update(v0, m0, now, r is Some);
     if r is Some {
         lemma_tx_nums(v0, m0, m, now, new, r, out);
@@ -664,7 +664,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             stash_wf(old(self).stash),
             opt_kp_wf(old(self).kp),
-            qs_aead_close(v0, m0, now),
+            qs_poll_close(v0, m0, now),
             qsg_conn_ok(m0),
             kp_pre(m0),
             h3_on(m0),
@@ -705,7 +705,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             h3_on(old(self).view()),
             with_kp(old(self).view(), v0) == old(self).view(),
             old(self).view().keys == v0.keys,
-            qs_aead_close(v0, old(self).view(), now),
+            qs_poll_close(v0, old(self).view(), now),
             inputs == (
                 v0.h3s.conn.v_live(PacketKind::OneRtt) && v0.h3s.conn.v_phase_spec() is Open,
                 v0.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
@@ -780,7 +780,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         // A connection that is over updates no more (docs/rca/2026-12-24-update-after-the-end.md).
         let ph = self.s.phase(Tracked(b));
         let inputs = (live && matches!(ph, Phase::Open), acked, pto);
-        self.aead_close(now, Tracked(b));
+        self.poll_close(now, Tracked(b));
         let ghost m0 = self.view();
         proof {
             self.s.lemma_wf();

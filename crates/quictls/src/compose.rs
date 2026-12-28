@@ -47,7 +47,7 @@ pub open spec fn keys_synced(new: SpecQuicServer) -> bool {
 /// unfold it (its unfolding is what made `transmit`'s query diverge).
 #[verifier::opaque]
 pub open spec fn tx_pre(old: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool) -> bool {
-    qs_aead_close(qs_updated(old, now, sends), m, now)
+    qs_poll_close(qs_updated(old, now, sends), m, now)
 }
 
 /// `m` with the key phase and secrets of `i`.
@@ -59,7 +59,7 @@ pub open spec fn with_kp(m: SpecQuicServer, i: SpecQuicServer) -> SpecQuicServer
 /// confidentiality limit's half false on both sides of it, and moves no count of failures.
 pub proof fn lemma_close_then_update(v: SpecQuicServer, m: SpecQuicServer, now: u64, sends: bool)
     requires
-        qs_aead_close(v, m, now),
+        qs_poll_close(v, m, now),
     ensures
         tx_pre(v, with_kp(m, qs_updated(v, now, sends)), now, sends),
         !sends ==> with_kp(m, qs_updated(v, now, sends)) == m,

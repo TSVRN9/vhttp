@@ -161,6 +161,8 @@ mod tx_probe;
 pub use tx_probe::*;
 mod tx_limited;
 mod tx_went;
+mod stuck;
+pub use stuck::*;
 #[cfg(verus_keep_ghost)]
 pub use tx_went::sent_marked;
 mod poll_term;

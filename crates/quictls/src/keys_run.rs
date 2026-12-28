@@ -469,7 +469,7 @@ proof fn lemma_tx_mid(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Opt
     hide(qs_initiate);
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     m
 }
@@ -502,7 +502,7 @@ pub proof fn lemma_tx_log(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     reveal(qs_tx_kp);
 }

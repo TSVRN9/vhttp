@@ -839,7 +839,7 @@ pub proof fn lemma_transmit_spent(old: SpecQuicServer, now: u64, new: SpecQuicSe
 {
     reveal(transmit_step);
     let v = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(v, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(v, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     assert(m.kp == v.kp && m.log == v.log);
     if p is Some {

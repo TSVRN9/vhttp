@@ -174,7 +174,7 @@ pub open spec fn transmit_step(
     r: Option<PathId>,
     out: Seq<u8>,
 ) -> bool {
-    &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
+    &&& exists|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, r is Some), m, now) && qs_tx_kp(m, now, new, r, out)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
     &&& h3s_held_ok(new.h3s)
     // HTTP/3 of an open connection has started and been told all that the streams had for it.
@@ -231,7 +231,7 @@ pub proof fn lemma_step_spun(old: SpecQuicServer, now: u64, new: SpecQuicServer,
         quic::conn::log_spun(new.h3s.conn.v_out_log(), new.h3s.conn.paths.spin),
 {
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, r is Some), m, now) && super::qs_kp::qs_tx_kp(m, now, new, r, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, r is Some), m, now) && super::qs_kp::qs_tx_kp(m, now, new, r, out);
     reveal(super::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some)
         && (dg matches Some(x) ==> r == Some(x.path));
@@ -247,7 +247,7 @@ pub proof fn lemma_step_unsaid(old: SpecQuicServer, now: u64, new: SpecQuicServe
         new.h3s.emitted == old.h3s.emitted,
 {
     reveal(transmit_step);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, true), m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, true), m, now) && super::qs_kp::qs_tx_kp(m, now, new, Some(path), out);
     reveal(super::qs_kp::qs_tx_kp);
     let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] quic::api_spec::h3s_compose::h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some
         && (dg matches Some(x) ==> Some(path) == Some(x.path));

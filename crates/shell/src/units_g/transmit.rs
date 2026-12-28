@@ -43,7 +43,7 @@ use quictls::api::QuicServerApi;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_updated, qs_tx_kp};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_updated, qs_tx_kp};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
@@ -180,7 +180,7 @@ proof fn lemma_tx(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<Path
     }
 }
 
-/// A datagram `transmit` returned leaves one fewer to send, the close the glue makes first (`qs_aead_close`) included.
+/// A datagram `transmit` returned leaves one fewer to send, the close the glue makes first (`qs_poll_close`) included.
 proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(a, now, z, p, out),
@@ -191,7 +191,7 @@ proof fn lemma_tx_left(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option
     reveal(transmit_step);
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, z, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(a, now, p is Some), m, now) && qs_tx_kp(m, now, z, p, out);
     assert(polls_left(m) <= polls_left(a));
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, z.h3s, now, dg) && (p is Some <==> dg is Some)
         && (dg matches Some(x) ==> p == Some(x.path));

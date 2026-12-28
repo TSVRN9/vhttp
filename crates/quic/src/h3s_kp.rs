@@ -287,6 +287,14 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         protect_datagram_kp_b(d, keys, kp, out, Tracked(b))
     }
 
+    fn table_stuck(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+        }
+        self.conn.table_stuck(Tracked(b))
+    }
+
     fn kp_inputs(&self, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<u64>, u64)) {
         proof {
             lemma_conn_cost_values();

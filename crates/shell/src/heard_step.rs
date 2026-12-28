@@ -923,7 +923,7 @@ pub proof fn lemma_transmit_rx(a: SpecQuicServer, now: u64, b: SpecQuicServer, p
 {
     reveal(transmit_step);
     let m = choose|m: SpecQuicServer| #[trigger]
-        quictls::api_spec::qs_kp::qs_aead_close(quictls::api_spec::qs_kp::qs_updated(a, now, p is Some), m, now)
+        quictls::api_spec::qs_kp::qs_poll_close(quictls::api_spec::qs_kp::qs_updated(a, now, p is Some), m, now)
             && quictls::api_spec::qs_kp::qs_tx_kp(m, now, b, p, out);
     reveal(quictls::api_spec::qs_kp::qs_tx_kp);
 }

@@ -161,7 +161,7 @@ proof fn lemma_pumped_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServe
     reveal(transmit_step);
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(qs_updated(old, now, p is Some), m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(qs_updated(old, now, p is Some), m, now) && qs_tx_kp(m, now, new, p, o);
     lemma_calm(old.h3s.conn, m.h3s.conn);
     lemma_calm(m.h3s.conn, new.h3s.conn);
 }

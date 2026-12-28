@@ -326,7 +326,7 @@ pub proof fn lemma_worn_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSer
 {
     reveal(transmit_step);
     let v = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(v, m, now) && qs_tx_kp(m, now, new, p, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(v, m, now) && qs_tx_kp(m, now, new, p, out);
     reveal(qs_tx_kp);
     reveal(worn_on);
     assert(m.kp == v.kp && m.log == v.log);

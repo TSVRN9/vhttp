@@ -1647,6 +1647,20 @@ pub(super) proof fn lemma_bridge_tx_pns_same()
     }
 }
 
+/// What `conn_table_stuck` reads of the view.
+pub(super) proof fn lemma_bridge_stuck(cn: Connection)
+    ensures
+        cn.view_spec().v_phase_spec() == cn.phase_spec(),
+        cn.view_spec().rs == Some(cn.rs.view()),
+        cn.view_spec().paths.paths == cn.paths,
+        forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q),
+{
+    lemma_bridge_phase_spec();
+    assert forall|q: PathId| #[trigger] cn.view_spec().v_has_path(q) == cn.paths.has(q) by {
+        lemma_unfold_v_has_path(cn.view_spec(), q);
+    }
+}
+
 /// `v_send_ends` is `send_ends` on the view.
 pub(super) proof fn lemma_bridge_send_ends()
     ensures

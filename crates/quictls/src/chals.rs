@@ -198,7 +198,7 @@ pub proof fn lemma_started_never(old: SpecQuicServer, new: SpecQuicServer)
         reveal(qs_tx_kp);
         reveal(h3s_step_transmit);
         let i = qs_updated(old, now, p is Some);
-        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
         crate::qsg::kp::lemma_aead_close_kept(i, m, now);
         lemma_same_trans(a, paths_of(m), b);
     }
@@ -240,7 +240,7 @@ pub proof fn lemma_chals_transmit(old: SpecQuicServer, now: u64, new: SpecQuicSe
     reveal(qs_tx_kp);
     reveal(h3s_step_transmit);
     let i = qs_updated(old, now, true);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, Some(p), out);
     crate::qsg::kp::lemma_aead_close_kept(i, m, now);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && dg is Some
         && (dg matches Some(x) ==> Some(p) == Some(x.path));

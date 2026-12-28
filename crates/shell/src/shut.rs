@@ -27,7 +27,7 @@ use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::frame::SpecFrame;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_kp::{qs_aead_close, qs_tx_kp, qs_updated};
+use quictls::api_spec::qs_kp::{qs_poll_close, qs_tx_kp, qs_updated};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 use quictls::api_spec::qs_view::SpecQuicServer;
@@ -143,7 +143,7 @@ proof fn lemma_step_opened(old: SpecQuicServer, now: u64, new: SpecQuicServer, r
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, r is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, r, out);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (r is Some <==> dg is Some) && (
     dg matches Some(x) ==> r == Some(x.path));

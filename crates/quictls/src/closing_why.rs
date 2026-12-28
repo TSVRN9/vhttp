@@ -42,7 +42,9 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::{accept_datagram_step, accept_mid, pipe_mid};
-use quic::codes::{AEAD_LIMIT_REACHED, PROTOCOL_VIOLATION};
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR, PROTOCOL_VIOLATION};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::conn_close_kept;
 use quic::datagram::{PathId, SpecOutDatagram};
@@ -210,10 +212,12 @@ pub open spec fn reset_why(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
             new.h3s.conn, true, code) && #[trigger] h3_why(m, new.h3s, code)
 }
 
-/// D1 at `transmit`: the call closes only for the AEAD's limits, after a key update that is due if it `sends` a datagram.
+/// D1 at `transmit`: the call closes only for the AEAD's limits, after a key update that is due if it `sends` a datagram, or for a
+/// full table of packets sent (`conn_table_stuck`).
 pub open spec fn transmit_why(old: SpecQuicServer, now: u64, sends: bool, new: SpecQuicServer) -> bool {
     old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(
-        new.h3s.conn, false, AEAD_LIMIT_REACHED) && aead_why(qs_updated(old, now, sends), now, AEAD_LIMIT_REACHED)
+        new.h3s.conn, false, AEAD_LIMIT_REACHED) && aead_why(qs_updated(old, now, sends), now, AEAD_LIMIT_REACHED) || closing_with(
+        new.h3s.conn, false, INTERNAL_ERROR) && conn_table_stuck(old.h3s.conn)
 }
 
 /// D1 at `end`: the server's own.
@@ -311,6 +315,21 @@ pub proof fn lemma_aead_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
         closing_with(n.h3s.conn, false, AEAD_LIMIT_REACHED),
         aead_why(o, now, AEAD_LIMIT_REACHED),
 {
+}
+
+/// The glue's closes before a poll.
+pub proof fn lemma_poll_why(o: SpecQuicServer, n: SpecQuicServer, now: u64)
+    requires
+        qs_poll_close(o, n, now),
+        o.h3s.conn.v_phase_spec() is Open,
+        n.h3s.conn.v_phase_spec() is Closing,
+    ensures
+        closing_with(n.h3s.conn, false, AEAD_LIMIT_REACHED) && aead_why(o, now, AEAD_LIMIT_REACHED) || closing_with(n.h3s.conn, false,
+            INTERNAL_ERROR) && conn_table_stuck(o.h3s.conn),
+{
+    if !(conn_table_stuck(o.h3s.conn) && !qs_close_due(o, now)) {
+        lemma_aead_why(o, n, now);
+    }
 }
 
 /// h3's pump, once its clause is known.
@@ -648,7 +667,7 @@ pub proof fn lemma_transmit_why(old: SpecQuicServer, now: u64, new: SpecQuicServ
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some
         <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
@@ -656,7 +675,7 @@ pub proof fn lemma_transmit_why(old: SpecQuicServer, now: u64, new: SpecQuicServ
     if old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing {
         // a poll ends an Open connection only silently (`v_send_ends`)
         assert(!(m.h3s.conn.v_phase_spec() is Open));
-        lemma_aead_why(i, m, now);
+        lemma_poll_why(i, m, now);
     }
 }
 

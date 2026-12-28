@@ -19,7 +19,9 @@ use crate::closing_why::*;
 use crate::glue::TlsCall;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_client_scid_spec, lemma_unfold_v_close_spec, lemma_unfold_v_out_log, lemma_unfold_v_phase_spec};
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_table_stuck;
 use quic::conn::{conn_cids_by, conn_close_kept, conn_why_kept, lemma_cids_by_trans, log_grown};
 use quic::api_spec::h3s_compose::h3s_step_transmit;
 use quic::datagram::{PathId, SpecOutDatagram};
@@ -44,12 +46,13 @@ pub open spec fn reason_known(v: SpecQuicServer, code: u64) -> bool {
     reason_by(true, v, code)
 }
 
-/// So too, where `w` is that the AEAD's limits were a reason to close (RFC 9001 §6.6): the record has their counts no more.
+/// So too, where `w` is that the glue had a reason of its own to close before the poll (`qs_aead_close`): the AEAD's limits
+/// (RFC 9001 §6.6), or a full table of packets sent with a PATH_RESPONSE owed. The record has neither's counts any more.
 pub open spec fn reason_by(w: bool, v: SpecQuicServer, code: u64) -> bool {
     ||| frame_ended(v.h3s.conn)
     ||| refused_in(v.log, code)
     ||| closed_by_tls(v)
-    ||| w && code == AEAD_LIMIT_REACHED
+    ||| w && (code == AEAD_LIMIT_REACHED || code == INTERNAL_ERROR)
 }
 
 /// `v` has ended, its close recorded, and the record gives the reason unless the close is the application's.
@@ -332,7 +335,7 @@ proof fn lemma_call_known(b: bool, w: bool, old: SpecQuicServer, new: SpecQuicSe
         new.tls == old.tls,
         closes_aead(old, new) ==> w,
         old.h3s.conn.v_phase_spec() is Open && new.h3s.conn.v_phase_spec() is Closing ==> closing_with(new.h3s.conn, false, AEAD_LIMIT_REACHED)
-            || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
+            || w && closing_with(new.h3s.conn, false, INTERNAL_ERROR) || exists|c: u64| #[trigger] closing_with(new.h3s.conn, true, c),
     ensures
         why_so(b, w, new),
         end_kept(old, new),
@@ -382,7 +385,7 @@ pub proof fn lemma_transmit_known(b: bool, w: bool, old: SpecQuicServer, now: u6
     requires
         why_so(b, w, old),
         transmit_step(old, now, new, p, o),
-        is_open(old) && tx_cause(old, qs_updated(old, now, p is Some), new) ==> w,
+        is_open(old) && (tx_cause(old, qs_updated(old, now, p is Some), new) || conn_table_stuck(old.h3s.conn)) ==> w,
     ensures
         why_so(b, w, new),
         end_kept(old, new),
@@ -658,7 +661,7 @@ pub proof fn lemma_close_reasoned(old: SpecQuicServer, now: u64, new: SpecQuicSe
     if !reasoned(old) {
         reveal(transmit_step);
         let i = qs_updated(old, now, p is Some);
-        let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+        let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
         reveal(qs_tx_kp);
         let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
         dg matches Some(x) ==> p == Some(x.path));
@@ -686,12 +689,12 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
         !quic::conn::no_close(new.h3s.conn.v_out_log().last()),
     ensures
         !(old.h3s.conn.v_phase_spec() is Open) ==> old.h3s.conn.v_phase_spec() is Closing,
-        old.h3s.conn.v_phase_spec() is Open ==> qs_close_due(qs_updated(old, now, true), now) && !(new.h3s.conn.v_phase_spec() is Open)
-            && (new.h3s.conn.v_close_spec() matches Some((app, c, _)) && c == AEAD_LIMIT_REACHED),
+        old.h3s.conn.v_phase_spec() is Open ==> !(new.h3s.conn.v_phase_spec() is Open) && (new.h3s.conn.v_close_spec() matches Some((app, c, _))
+            && (qs_close_due(qs_updated(old, now, true), now) && c == AEAD_LIMIT_REACHED || conn_table_stuck(old.h3s.conn) && c == INTERNAL_ERROR)),
 {
     reveal(transmit_step);
     let i = qs_updated(old, now, p is Some);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
     reveal(qs_tx_kp);
     let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some <==> dg is Some) && (
     dg matches Some(x) ==> p == Some(x.path));
@@ -709,7 +712,7 @@ proof fn lemma_close_from(old: SpecQuicServer, now: u64, new: SpecQuicServer, p:
 pub proof fn lemma_close_by(w: bool, old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(false, w, old),
-        is_open(old) && tx_cause(old, qs_updated(old, now, p is Some), new) ==> w,
+        is_open(old) && (tx_cause(old, qs_updated(old, now, p is Some), new) || conn_table_stuck(old.h3s.conn)) ==> w,
         transmit_step(old, now, new, p, o),
         p is Some,
         !quic::conn::no_close(new.h3s.conn.v_out_log().last()),

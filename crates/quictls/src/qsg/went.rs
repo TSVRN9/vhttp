@@ -663,7 +663,7 @@ proof fn lemma_spent_tls(old: SpecQuicServer, now: u64, new: SpecQuicServer) -> 
     hide(qs_aead_close);
     reveal(transmit_step);
     let i = qs_updated(old, now, false);
-    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, None, Seq::empty());
+    let m = choose|m: SpecQuicServer| #[trigger] qs_poll_close(i, m, now) && qs_tx_kp(m, now, new, None, Seq::empty());
     lemma_spent_kp(m, now, new);
     m
 }

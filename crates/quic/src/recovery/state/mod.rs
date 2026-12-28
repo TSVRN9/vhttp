@@ -421,6 +421,14 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
+    /// Every place of the table of packets sent is taken (row echo-held-records).
+    pub fn table_full_core(&self) -> (r: bool)
+        ensures
+            r == (self.v().records_total >= MAX_RECORDS),
+    {
+        self.records_total >= MAX_RECORDS
+    }
+
     /// `has_backlog` on no budget, for the connection's budget-free getter (CONN-IF; ruling QC6A2-R2's pattern: the
     /// pre-cutover chain's callers charge nothing).
     pub fn has_backlog_core(&self) -> (r: bool)

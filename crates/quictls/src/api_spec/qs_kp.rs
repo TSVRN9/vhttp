@@ -32,7 +32,7 @@ use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::p9c::*;
 use quic::api_spec::pipe_step::*;
-use quic::codes::AEAD_LIMIT_REACHED;
+use quic::codes::{AEAD_LIMIT_REACHED, INTERNAL_ERROR};
 use quic::conn::*;
 use quic::datagram::*;
 use quic::h3_server_api::*;
@@ -362,6 +362,21 @@ pub open spec fn qs_aead_close(old: SpecQuicServer, new: SpecQuicServer, now: u6
         &&& gen_told(old, now)
     } else {
         new == old
+    }
+}
+
+/// The glue's closes before a poll: AEAD_LIMIT_REACHED's (`qs_aead_close`), or else INTERNAL_ERROR's for a full table of packets sent with a
+/// PATH_RESPONSE owed (`conn_table_stuck`; row echo-held-records). RFC 9000 §8.2.2 lets only congestion control delay a response, and with
+/// every record in flight none is free to send it in: the connection ends.
+pub open spec fn qs_poll_close(old: SpecQuicServer, new: SpecQuicServer, now: u64) -> bool {
+    if conn_table_stuck(old.h3s.conn) && !qs_close_due(old, now) {
+        &&& conn_step_close(old.h3s.conn, new.h3s.conn, INTERNAL_ERROR, false, Seq::empty(), now)
+        &&& closed_with(old.h3s.conn, new.h3s.conn, false, INTERNAL_ERROR)
+        &&& h3s_conn_only(old.h3s, new.h3s)
+        &&& new == (SpecQuicServer { h3s: new.h3s, ..old })
+        &&& gen_told(old, now)
+    } else {
+        qs_aead_close(old, new, now)
     }
 }
 
