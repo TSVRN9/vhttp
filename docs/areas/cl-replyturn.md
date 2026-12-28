@@ -12,3 +12,11 @@ Row mm-reply-same-turn, closed. The cause: docs/rca/2026-12-28-reply-in-the-turn
 ## Premises added, each met by its callers
 `quictls::talked::lemma_whole_respond` (`h3_on(old)`, `h3s_held_ok`, `h3s_next_req`), `owed::lemma_reply_owed` (`answers_whole`, nothing written where no `Reply` was),
 `critic::get::opens::lemma_let_act` (`may_reply` for `!error_known`), and `critic::get::run::http_good`: the request is read to its end with no error (was: no connection error).
+
+## Left at 2026-12-28, after the hand-over (WIP)
+- Not run on the handed-over commit: whole `quic`, `quictls`, `shell` (a `shell` run was in progress), five seeds, `cargo test`, `ct-check`.
+- Premise `errors_answered`: narrowed to datagrams that did not end the connection, not removed. Open corners:
+  - gate-walk-errors: a fault of the server (only the last packet in error of a datagram is judged); a fix is in progress.
+  - e4-gen-tried: `tries_gen` asks more than RFC 9001 §6.4; a narrowing is in progress. It needs too the key phase's retention and `mm-rec-acts`.
+  - e4-end-wide: needs a quictls ensures, that a call which closed the connection logged each packet in error as refused unless something in front of it closed it.
+  - gate-first-num and the offsets in `Opened` (turned away out of order): not started.
