@@ -13,7 +13,8 @@ use crate::home_full::lemma_apart_first;
 use crate::hushed::*;
 use crate::home_lasting::*;
 use crate::plain::{all_plain, lemma_plain_upto};
-use crate::home_rtt::{lemma_cfg_upto, lemma_next_pathed, lemma_same_who, lemma_seen_at};
+use crate::home_rtt::{lemma_cfg_upto, lemma_next_pathed, lemma_same_who, lemma_seen_at, tps_as};
+use crate::home_tally::lemma_home_tally;
 use crate::home_unit::seen_at;
 use crate::judged_run::*;
 use crate::lives::*;
@@ -29,7 +30,9 @@ use crate::theorem::*;
 use crate::woven::*;
 use crate::wrote::{leader, lemma_led_step};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::ld_fits::polls_on;
+use quic::api_spec::ld_fits::{poll_act, polls_on};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_gone::given_up;
 use crate::recs::tied;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_aloft::n_sent;
@@ -518,22 +521,183 @@ pub proof fn lemma_linked_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 // What was sent
 // =====================================================================================================================
 
+/// Recovery has counted each 1-RTT packet the client has acknowledged.
+pub open spec fn settled(a: Seq<Act>) -> bool {
+    forall|pn: u64| #[trigger] is_acked(a, PacketKind::OneRtt, pn) ==> is_counted(a, PacketKind::OneRtt, pn)
+}
+
+/// A datagram of `ps` sent after `a` says nothing again, and unless it only closes, `a` is settled.
+pub open spec fn calm(h: Seq<Ev>, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    hushed(h, a, ps) && (!all_close(ps) ==> settled(a))
+}
+
 /// No datagram of the acts says again what recovery had taken in the acknowledgment of, when it was sent.
 #[verifier::opaque]
 pub open spec fn sent_hushed(h: Seq<Ev>, a: Seq<Act>) -> bool {
-    forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Sent ==> hushed(h, a.take(n), a[n]->Sent_ps)
+    forall|n: int| 0 <= n < a.len() && (#[trigger] a[n]) is Sent ==> calm(h, a.take(n), a[n]->Sent_ps)
+}
+
+/// Acts that acknowledge nothing keep it.
+proof fn lemma_settled_on(b: Seq<Act>, a: Seq<Act>)
+    requires
+        settled(b),
+        b.len() <= a.len(),
+        a.take(b.len() as int) =~= b,
+        forall|x: int| b.len() <= x < a.len() ==> !((#[trigger] a[x]) is Acked),
+    ensures
+        settled(a),
+{
+    let one = PacketKind::OneRtt;
+    assert forall|pn: u64| #[trigger] is_acked(a, one, pn) implies is_counted(a, one, pn) by {
+        let x = choose|x: int| 0 <= x < a.len() && ((#[trigger] a[x]) matches Act::Acked { k, pn: n, .. } && k == one && n == pn);
+        assert(a.take(b.len() as int).len() == b.len());
+        assert(b[x] == a[x]);
+        assert(is_acked(b, one, pn));
+        let y = choose|y: int| 0 <= y < b.len() && ((#[trigger] b[y]) matches Act::Counted { k, pn: n, .. } && k == one && n == pn);
+        assert(a.take(b.len() as int)[y] == a[y]);
+    }
+}
+
+/// A poll's steps acknowledge nothing.
+proof fn lemma_polls_unacked(r: LdRun, m: Map<PathId, Addr>, o: int, i: int, j: int)
+    requires
+        polls_on(r, o),
+        o <= i <= j <= r.steps.len(),
+        0 <= o,
+    ensures
+        forall|x: int| 0 <= x < run_acts(r, m, i, j).len() ==> !((#[trigger] run_acts(r, m, i, j)[x]) is Acked),
+    decreases j - i,
+{
+    if !(j <= i || j <= 0 || j > r.steps.len()) {
+        lemma_polls_unacked(r, m, o, i, j - 1);
+        reveal(polls_on);
+        assert(poll_act(r.steps[j - 1].act));
+        let ys = step_acts(r.at(j - 1), r.steps[j - 1].act, r.steps[j - 1].to, m);
+        let st = r.at(j - 1);
+        if r.steps[j - 1].act is Pump && st.v.backlog.len() > 0 {
+            let q = st.v.backlog[0];
+            crate::home_cc::lemma_persist_kind(r.steps[j - 1].to.v, q, r.steps[j - 1].act->Pump_mad, m, q.records.len() as int);
+        }
+        assert forall|x: int| 0 <= x < ys.len() implies !((#[trigger] ys[x]) is Acked) by {}
+        let xs = run_acts(r, m, i, j - 1);
+        assert forall|x: int| 0 <= x < (xs + ys).len() implies !((#[trigger] (xs + ys)[x]) is Acked) by {
+            if x < xs.len() {
+                assert((xs + ys)[x] == xs[x]);
+            } else {
+                assert((xs + ys)[x] == ys[x - xs.len()]);
+            }
+        }
+    }
+}
+
+/// What a transmit weaves from a settled history is settled.
+proof fn lemma_settled_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+    requires
+        starts_at(h, r, true, o, b, xs, m),
+        polls_on(r, o),
+        b.len() > 0,
+        settled(b),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
+        0 <= n <= xs.len(),
+    ensures
+        ({
+            let a = weave(r, m, true, o, b, xs, n);
+            &&& b.len() <= a.len()
+            &&& a.take(b.len() as int) =~= b
+            &&& forall|x: int| b.len() <= x < a.len() ==> !((#[trigger] a[x]) is Acked)
+        }),
+    decreases n,
+{
+    lemma_far(h, r, true, o, b, xs, m, n);
+    assert(0 <= o) by {
+        reveal(starts_at);
+    }
+    let a = weave(r, m, true, o, b, xs, n);
+    if n == 0 {
+        let i = stop(r, true, o, xs, 0);
+        lemma_polls_unacked(r, m, o, o, i);
+        let ys = run_acts(r, m, o, i);
+        assert(a == b + ys);
+        assert forall|x: int| b.len() <= x < a.len() implies !((#[trigger] a[x]) is Acked) by {
+            assert(a[x] == ys[x - b.len()]);
+        }
+    } else {
+        lemma_settled_weave(h, r, m, o, b, xs, n - 1);
+        lemma_far(h, r, true, o, b, xs, m, n - 1);
+        let w = weave(r, m, true, o, b, xs, n - 1);
+        let y = xs[n - 1];
+        assert(y is Sent);
+        let z = put(w, y);
+        assert(z =~= w.push(y));
+        let (i, j) = (stop(r, true, o, xs, n - 1), stop(r, true, o, xs, n));
+        lemma_polls_unacked(r, m, o, i, j);
+        let ys = run_acts(r, m, i, j);
+        assert(a == z + ys);
+        assert forall|x: int| b.len() <= x < a.len() implies !((#[trigger] a[x]) is Acked) by {
+            if x < w.len() {
+                assert(a[x] == w[x]);
+            } else if x == w.len() {
+                assert(a[x] == y);
+            } else {
+                assert(a[x] == ys[x - z.len()]);
+            }
+        }
+        assert(a.take(b.len() as int) =~= w.take(b.len() as int));
+    }
+}
+
+/// An open connection's history is settled when it transmits: nothing waits in its queue.
+#[verifier::spinoff_prover]
+proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, b: Seq<Act>, r: LdRun)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
+        led_of(run, units, i).0.who.contains_key(c),
+        run[i].slots.contains_key(c),
+        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        ld_ok(r),
+        r.grew(run[i].slots[c].q.h3s.conn.ld),
+        linked(b, r, run[i].slots[c].q.h3s.conn.ld.steps.len() as int),
+    ensures
+        settled(b),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, i).0;
+    let e = run[i].slots[c].q.h3s.conn.ld;
+    assert(tps_as(w, w.ls));
+    lemma_home_tally(h, cfg, w.ls, run, units, i, c);
+    assert(e.now_state().v.space_gen[2] == 0) by {
+        let j = w.who[c];
+        assert(!discarded(h, cfg, w.ls[j], whole_of(run, units, i)[j], PacketKind::OneRtt));
+        reveal(given_up);
+    }
+    assert(unit_turn(run[i], units[i])) by {
+        reveal(server_ok_run);
+    }
+    let o = e.steps.len() as int;
+    assert(r.at(o) == e.now_state() && o <= r.steps.len()) by {
+        reveal(LdRun::grew);
+        assert(r.steps.subrange(0, o) == e.steps);
+        if o > 0 {
+            assert(r.steps.subrange(0, o)[o - 1] == r.steps[o - 1]);
+        }
+    }
+    assert forall|pn: u64| #[trigger] is_acked(b, PacketKind::OneRtt, pn) implies is_counted(b, PacketKind::OneRtt, pn) by {
+        lemma_acked_counted(b, r, o, pn);
+    }
 }
 
 proof fn lemma_hushed_push(h: Seq<Ev>, a: Seq<Act>, y: Act)
     requires
         sent_hushed(h, a),
-        y is Sent ==> hushed(h, a, y->Sent_ps),
+        y is Sent ==> calm(h, a, y->Sent_ps),
     ensures
         sent_hushed(h, a.push(y)),
 {
     reveal(sent_hushed);
     let b = a.push(y);
-    assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies hushed(h, b.take(n), b[n]->Sent_ps) by {
+    assert forall|n: int| 0 <= n < b.len() && (#[trigger] b[n]) is Sent implies calm(h, b.take(n), b[n]->Sent_ps) by {
         if n < a.len() {
             assert(b.take(n) =~= a.take(n));
             assert(b[n] == a[n]);
@@ -571,7 +735,7 @@ proof fn lemma_hushed_recs(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
 proof fn lemma_hushed_put(h: Seq<Ev>, a: Seq<Act>, y: Act)
     requires
         sent_hushed(h, a),
-        y is Sent ==> hushed(h, a, y->Sent_ps),
+        y is Sent ==> calm(h, a, y->Sent_ps),
     ensures
         sent_hushed(h, put(a, y)),
 {
@@ -584,7 +748,7 @@ proof fn lemma_hushed_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
     requires
         sent_hushed(h, b),
         0 <= n <= xs.len(),
-        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> hushed(h, weave(r, m, tx, o, b, xs, v), xs[v]->Sent_ps),
+        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> calm(h, weave(r, m, tx, o, b, xs, v), xs[v]->Sent_ps),
     ensures
         sent_hushed(h, weave(r, m, tx, o, b, xs, n)),
     decreases n,
@@ -595,7 +759,7 @@ proof fn lemma_hushed_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
     } else {
         lemma_hushed_weave(h, r, m, tx, o, b, xs, n - 1);
         let a = weave(r, m, tx, o, b, xs, n - 1);
-        assert(xs[n - 1] is Sent ==> hushed(h, a, xs[n - 1]->Sent_ps));
+        assert(xs[n - 1] is Sent ==> calm(h, a, xs[n - 1]->Sent_ps));
         lemma_hushed_put(h, a, xs[n - 1]);
         let (i, j) = (stop(r, tx, o, xs, n - 1), stop(r, tx, o, xs, n));
         lemma_steps_rec(r, m, i, j);
@@ -606,7 +770,7 @@ proof fn lemma_hushed_weave(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool
 proof fn lemma_hushed_woven(h: Seq<Ev>, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         sent_hushed(h, b),
-        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> hushed(h, weave(r, m, tx, o, b, xs, v), xs[v]->Sent_ps),
+        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> calm(h, weave(r, m, tx, o, b, xs, v), xs[v]->Sent_ps),
     ensures
         sent_hushed(h, woven(r, m, tx, o, b, xs)),
 {
@@ -641,7 +805,7 @@ proof fn lemma_hushed_sends(h: Seq<Ev>, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         sent_hushed(h, b),
         0 <= n <= xs.len(),
-        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent && hushed(h, b + xs.take(v), xs[v]->Sent_ps),
+        forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent && calm(h, b + xs.take(v), xs[v]->Sent_ps),
     ensures
         sent_hushed(h, b + xs.take(n)),
     decreases n,
@@ -662,9 +826,9 @@ proof fn lemma_turned_says(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, ps: Seq<Sp
         0 <= i <= a.len(),
         starts(a),
         starts(turned(a, i, to)),
-        hushed(h, a, ps),
+        calm(h, a, ps),
     ensures
-        hushed(h, turned(a, i, to), ps),
+        calm(h, turned(a, i, to), ps),
 {
     let b = turned(a, i, to);
     lemma_turned_same(a, i, to);
@@ -679,6 +843,11 @@ proof fn lemma_turned_says(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr, ps: Seq<Sp
             fs[k].k,
             fs[k].pn,
         ) by {}
+    }
+    if !all_close(ps) {
+        assert forall|pn: u64| #[trigger] is_acked(b, PacketKind::OneRtt, pn) implies is_counted(b, PacketKind::OneRtt, pn) by {
+            assert(is_acked(a, PacketKind::OneRtt, pn));
+        }
     }
     reveal(hushed);
     assert forall|p: int, q: int| 0 <= p < ps.len() && 0 <= q < ps[p].frames.len() implies says_new(h, b, #[trigger] ps[p].frames[q]) by {
@@ -720,7 +889,7 @@ proof fn lemma_hushed_pathed(h: Seq<Ev>, th: Seq<Ev>, a: Seq<Act>, n: int, from:
         lemma_turned_last(a, i, to);
         assert(b.len() == a.len() + 1);
         reveal(sent_hushed);
-        assert forall|v: int| 0 <= v < b.len() && (#[trigger] b[v]) is Sent implies hushed(h, b.take(v), b[v]->Sent_ps) by {
+        assert forall|v: int| 0 <= v < b.len() && (#[trigger] b[v]) is Sent implies calm(h, b.take(v), b[v]->Sent_ps) by {
             if v < i {
                 assert(b.take(v) =~= a.take(v));
                 assert(b[v] == a[v]);
@@ -922,7 +1091,7 @@ proof fn lemma_hushed_open(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         lemma_hushed_each(h, r, o, b, xs, m);
     }
     if !sends {
-        assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent implies hushed(h, weave(r, m, u is Transmit, o, b, xs, v), xs[v]->Sent_ps) by {
+        assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent implies calm(h, weave(r, m, u is Transmit, o, b, xs, v), xs[v]->Sent_ps) by {
             assert(!(xs[v] is Sent));
         }
     }
@@ -974,6 +1143,7 @@ proof fn lemma_hushed_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             &&& linked(b, r, o)
             &&& b.len() > 0
             &&& apart_all(pkts(h, woven(r, m, true, o, b, xs)))
+            &&& settled(b)
         }),
 {
     hide(server_ok_run);
@@ -1011,6 +1181,10 @@ proof fn lemma_hushed_sent(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
     reveal(linked_slot);
     lemma_linked_on(b, e, r);
+    assert(ld_ok(r)) by {
+        reveal(starts_at);
+    }
+    lemma_settled_at(h, cfg, run, units, i, c, b, r);
     lemma_open_polled(h, cfg, run, units, i, c);
     lemma_polls_low(e, r);
     lemma_whole_flights(h, w.ls, fs, j);
@@ -1052,13 +1226,14 @@ proof fn lemma_hushed_each(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Ac
         all_low(r),
         linked(b, r, o),
         b.len() > 0,
+        settled(b),
         forall|v: int| 0 <= v < xs.len() ==> (#[trigger] xs[v]) is Sent,
         apart_all(pkts(h, woven(r, m, true, o, b, xs))),
     ensures
-        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> hushed(h, weave(r, m, true, o, b, xs, v), xs[v]->Sent_ps),
+        forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent ==> calm(h, weave(r, m, true, o, b, xs, v), xs[v]->Sent_ps),
 {
     let a = woven(r, m, true, o, b, xs);
-    assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent implies hushed(h, weave(r, m, true, o, b, xs, v), xs[v]->Sent_ps) by {
+    assert forall|v: int| 0 <= v < xs.len() && (#[trigger] xs[v]) is Sent implies calm(h, weave(r, m, true, o, b, xs, v), xs[v]->Sent_ps) by {
         let f = weave(r, m, true, o, b, xs, v);
         lemma_weave_first(r, m, true, o, b, xs, v);
         assert(apart_all(pkts(h, f))) by {
@@ -1069,6 +1244,8 @@ proof fn lemma_hushed_each(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Ac
             lemma_apart_first(pkts(h, f), pkts(h, a));
         }
         lemma_hushed_act(h, r, o, b, xs, m, v, f);
+        lemma_settled_weave(h, r, m, o, b, xs, v);
+        lemma_settled_on(b, f);
     }
 }
 
@@ -1103,7 +1280,7 @@ proof fn lemma_hushed_closed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
         assert(xs[v] == a2[m + v]);
     }
     lemma_put_all_sent(b, xs);
-    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent && hushed(h, b + xs.take(v), xs[v]->Sent_ps) by {
+    assert forall|v: int| 0 <= v < xs.len() implies (#[trigger] xs[v]) is Sent && calm(h, b + xs.take(v), xs[v]->Sent_ps) by {
         if m + v < y.n {
             lemma_hushed_before(h, cfg, run, units, i, c, y, v);
         } else {
@@ -1124,7 +1301,7 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
-        units[i] is Transmit,
+        units[i] matches Unit::Transmit { slot, .. } && slot == c,
         led_of(run, units, i).0.who.contains_key(c),
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -1140,7 +1317,7 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
             let j = w.who[c];
             let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            hushed(h, whole_of(run, units, i)[j] + xs.take(v), xs[v]->Sent_ps)
+            calm(h, whole_of(run, units, i)[j] + xs.take(v), xs[v]->Sent_ps)
         }),
 {
     hide(server_ok_run);
@@ -1166,6 +1343,22 @@ proof fn lemma_hushed_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     }
     reveal(linked_slot);
     lemma_linked_on(b, e, y.r);
+    assert(run[i].slots.contains_key(c)) by {
+        lemma_unit_at(h, cfg, run, units, i);
+        assert(world_ok(run[i], w)) by {
+            reveal(unit_at);
+        }
+        assert(run[i].slots.dom().contains(c));
+    }
+    lemma_settled_at(h, cfg, run, units, i, c, b, y.r);
+    assert(settled(b + xs.take(v))) by {
+        let f = b + xs.take(v);
+        assert(f.take(b.len() as int) =~= b);
+        assert forall|x: int| b.len() <= x < f.len() implies !((#[trigger] f[x]) is Acked) by {
+            assert(f[x] == xs[x - b.len()]);
+        }
+        lemma_settled_on(b, f);
+    }
     lemma_polls_low(e, y.r);
     assert(even(h, y.r, o, b)) by {
         reveal(even);
