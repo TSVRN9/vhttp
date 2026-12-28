@@ -50,3 +50,18 @@ phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the s
 Step 2 handed over at c2fd82b1e: shell whole on seed 0, its changed modules on seeds 1 to 4, cargo test, the cheap gates, the mutant registry.
 
 Step 3 handed over at d2acf6b6a: its changed modules and their direct users on seeds 1 to 4, shell whole on seed 0 but home_over (then fixed and checked by module), cargo test, the cheap gates (carryovers.sh complains only of the roadmap cell of phase cl-asleep2, the merge's to fill).
+
+## Step 4: more of a queued connection (handed over at aaf4f9182)
+Of an open connection whose client had not moved: HANDSHAKE_DONE while the table of packets sent holds any place, with the recovery queue empty
+(`again_duty`, was: below the probes reserve); the probes of a handshake not yet under way (`sent_duty`); its CRYPTO data, with the queue empty.
+`claude/lift2-echo-done-duty-nigzee` is merged (`home_fits::lemma_tracked_any`).
+
+Checked at aaf4f9182: the modules changed against phase-srv-int (bc339165f) and their direct users on seeds 0 to 4, cargo test, the cheap gates, the
+mutant registry.
+
+## What the next duties need (read off the code, nothing built)
+Each of what `lifted` does not name asks for a change of the server or of the statement, not for a lift alone: `NewId` (docs/areas/cl-newid.md: a
+change of public ensures of `ConnApi::on_datagram`), `Echo` and `Done` with every record in use (row echo-held-records: close with
+INTERNAL_ERROR, not built), the second challenge of `owes_wide` (a `ConnApi` invariant that a validated path too narrow has its retry), `Close`.
+Of `shut_silent::unshown`: `told_retire` and `asked_path` are ends by `no_path`, which `master::lapsed` does not have; the 1-RTT count of
+`spent_count` (2^31) is not one of `master::spent`, which has 2^31 packets past the last acknowledged.
