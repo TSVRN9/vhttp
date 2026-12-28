@@ -57,3 +57,12 @@ That the schedule and the account are of one run (`fair::woven`), that the stop'
 Checked at 9f1c6893a: `shell` whole on seed 0; the changed modules and their users on seeds 1 to 4; the gates of `scripts/ready.sh`, and the tests of shell and os.
 
 Checked at d9ee9e389 (cl-lift2-hs merged in): quick.sh on the changed modules of quic and shell, and the cheap gates. Not run: whole crates, five seeds.
+
+## WIP at the usage limit, 2026-12-28 (cl-lift2-moves)
+
+Done and merged into this branch: the four sibling branches (cl-lift2-hs up to its amplification bound and starved-datagram fix, echo/HANDSHAKE_DONE, RESET_STREAM) and `rest_credit`.
+
+Left, next step first:
+1. `shell/rest_credit`: `lemma_credit_sent` goes over rlimit on seed 0 in the merged tree (it passed on 22af33c7b plus itself). Split it.
+2. Run `quick.sh` on shell whole; after the cl-lift2-hs merge only textgate, carryovers and proof-callers were re-run by hand, and no Verus. `uses_rest.rs` was resolved by hand and is unchecked. Other cheap gates to re-run.
+3. Merge `docs/wip/lift2-stopclose.patch` and `docs/wip/lift2-settle.patch` (both against 22af33c7b; all edit `settled_duty`), then delete `docs/wip/`.
