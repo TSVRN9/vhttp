@@ -365,7 +365,19 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
         receive_step(old, d, path, now, r, new, ev),
     ensures
         drained_by(old.h3s.conn, new.h3s.conn, tail_of(d)),
+        // And it does reset: nothing of `d` opened, its first packet did not, and it ends in a token looked for.
+        ({
+            let rx = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+            &&& conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open
+            &&& rx.packets.len() == 0 && rx.error is None
+            &&& rx.reset_tail matches Some(x) && old.h3s.conn.v_reset_matches(x)
+        }) ==> quiet(new.h3s.conn) && !peer_closed(old.h3s.conn, new.h3s.conn),
 {
+    let rx0 = rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
+    if conn_inv(old.h3s.conn) && old.h3s.conn.v_phase_spec() is Open && rx0.packets.len() == 0 && rx0.error is None && (rx0.reset_tail matches Some(x)
+        && old.h3s.conn.v_reset_matches(x)) {
+        lemma_receive_resets(old, d, path, now, r, new, ev);
+    }
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
