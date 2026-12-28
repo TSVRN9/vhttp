@@ -149,4 +149,5 @@ rulings need, and nothing here says. No caller yet.
 
 Not done: the packet's steps before its frames (the other spaces' flight, `flights` and the rulings are not carried); `Pump`'s
 `Persist` and `Dropped`; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths. So `paths_told` at
-every view is not proved. The run lemma is to conclude `paths_fits_run::told_views` (branch phase-cl-recpaths3), which step 7 takes.
+every view is not proved. The run lemma is to conclude `paths_fits_run::told_views` (branch phase-cl-recpaths3), which step 7 takes. `paths_told` compares a path's window without its epoch (`paths_home::same_cwnd`: recovery starts an
+epoch at each `Reset`, the acts' window does not); the walk says nothing of the window yet, so that wording is not proved.
