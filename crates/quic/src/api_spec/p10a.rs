@@ -253,17 +253,17 @@ pub open spec fn retry_ttl_us() -> u64 {
     10_000_000
 }
 
-/// aud-s6, sc-cf-path-evict: the path a full table may evict for a new one: present, not the active path, not
-/// validated. Its amplification trace moves to the table's retired log (ghost), so `amp_ok` still holds of every trace
-/// a path ever had (RFC 9000 §8.1 per path instance; a returning address starts a fresh trace with nothing received).
+/// aud-s6, sc-cf-path-evict: a path a full table may evict for a new one: present, not the active path, and not the
+/// last one validated, the fallback of §9.3.2. Its amplification trace moves to the table's retired log (ghost), so
+/// `amp_ok` still holds of every trace a path ever had (RFC 9000 §8.1 per path instance; a returning address starts a
+/// fresh trace with nothing received).
 pub open spec fn evict_ok(ps: Paths, victim: PathId) -> bool {
     &&& ps.has(victim)
     &&& victim != ps.active_spec()
-    &&& !(ps.state_spec(victim) is Validated)
+    &&& ps.last_validated_spec() != Some(victim)
 }
 
-/// The victim: the first evictable path in the table's order (its oldest; ruling CONN-IF2-R8), if any. A table with
-/// none refuses the new path (dropped and counted).
+/// The first evictable path in the table's order (its oldest; ruling CONN-IF2-R8), if any.
 pub open spec fn first_evictable(ids: Seq<PathId>, ps: Paths) -> Option<PathId>
     decreases ids.len(),
 {
@@ -273,6 +273,28 @@ pub open spec fn first_evictable(ids: Seq<PathId>, ps: Paths) -> Option<PathId>
         Some(ids[0])
     } else {
         first_evictable(ids.drop_first(), ps)
+    }
+}
+
+/// The first evictable path not validated.
+pub open spec fn first_unproved(ids: Seq<PathId>, ps: Paths) -> Option<PathId>
+    decreases ids.len(),
+{
+    if ids.len() == 0 {
+        None
+    } else if evict_ok(ps, ids[0]) && !(ps.state_spec(ids[0]) is Validated) {
+        Some(ids[0])
+    } else {
+        first_unproved(ids.drop_first(), ps)
+    }
+}
+
+/// The victim: the oldest evictable path not validated, else the oldest evictable one. A client that moves validates
+/// each path it moves to, so a table that spared every validated path would shut it out.
+pub open spec fn victim(ps: Paths) -> Option<PathId> {
+    match first_unproved(ps.ids(), ps) {
+        Some(v) => Some(v),
+        None => first_evictable(ps.ids(), ps),
     }
 }
 
