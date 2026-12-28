@@ -16,20 +16,22 @@ die() { echo "ct-leak: $*" >&2; exit 1; }
 bin=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin
 [ -x "$bin/llvm-dis" ] || die "no $bin/llvm-dis: rustup component add llvm-tools"
 command -v valgrind > /dev/null || die "missing tool: valgrind"
+export RUSTC_BOOTSTRAP=1
+mkdir -p target
+T=$(mktemp -d "$root/target/ct-leak.XXXXXX")
+trap 'rm -rf "$T"' EXIT
 # Every crypto CT root is run by the harness: by its name, or through the one that calls it (sha256_block by sha256,
 # rsa_pss_sign_inner by rsa_pss_sha256_sign).
-for r in $(sed -n 's/^root crypto::\([a-z0-9_:]*\).*/\1/p' tools/ct-driver/manifest.txt); do
+sed -n 's/^root crypto::\([a-z0-9_:]*\).*/\1/p' tools/ct-driver/manifest.txt > "$T/roots"
+[ -s "$T/roots" ] || die "no crypto root in tools/ct-driver/manifest.txt"
+while read -r r; do
     case ${r##*::} in
         sha256_block) f=sha256 ;;
         rsa_pss_sign_inner) f=rsa_pss_sha256_sign ;;
         *) f=${r##*::} ;;
     esac
     grep -qw "$f" tools/ct-memcheck/main.rs || die "the CT root crypto::$r is not run by tools/ct-memcheck/main.rs"
-done
-export RUSTC_BOOTSTRAP=1
-mkdir -p target
-T=$(mktemp -d "$root/target/ct-leak.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+done < "$T/roots"
 
 # The fixtures first: a checker that finds nothing must not pass.
 rustc --crate-name crypto --crate-type lib --edition 2021 -Copt-level=3 -Ccodegen-units=1 -Cdebuginfo=line-tables-only \
@@ -104,8 +106,11 @@ rustc --edition 2021 -Copt-level=3 -Cdebuginfo=line-tables-only -o "$T/ct-memche
 # The control: a jump and an address on marked bytes, both of which must be reported.
 v=0
 valgrind --error-exitcode=9 "$T/ct-memcheck" leak > "$T/leak.log" 2>&1 || v=$?
-[ "$v" -eq 9 ] && grep -q 'ERROR SUMMARY: 2 errors from 2 contexts' "$T/leak.log" ||
-    { cat "$T/leak.log" >&2; die "memcheck did not report the deliberate leaks: the marks do not take"; }
+two=$(sed -n '/ERROR SUMMARY: 2 errors from 2 contexts/p' "$T/leak.log")
+if [ "$v" -ne 9 ] || [ -z "$two" ]; then
+    cat "$T/leak.log" >&2
+    die "memcheck did not report the deliberate leaks: the marks do not take"
+fi
 valgrind --error-limit=no --read-inline-info=yes --num-callers=12 --xml=yes --xml-file="$T/run.xml" "$T/ct-memcheck" \
     > "$T/run.log" 2>&1 || { cat "$T/run.log" >&2; die "valgrind failed"; }
 python3 -I tools/ct_leak.py memcheck tools/ct-leak-allow.txt "$root/crates/crypto/src" "$T/run.xml" || rc=1

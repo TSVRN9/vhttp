@@ -2,7 +2,7 @@
 set -eu
 set -o pipefail
 # cloud-setup.sh: what a fresh cloud machine lacks and the gates need: the whole history (carryovers.sh and requirements.sh look
-# up merged commits), GNU awk (ct-check.sh reads wrongly under mawk) and the pinned ShellCheck (lint-scripts.sh), which goes into
+# up merged commits), GNU awk (ct-check.sh reads wrongly under mawk), valgrind (ct-leak.sh) and the pinned ShellCheck (lint-scripts.sh), which goes into
 # ~/.local/bin from PyPI's wheel, held to the sha256 below. Does nothing where they are there; prepush.sh runs it first.
 cd "$(dirname "$0")/.."
 PATH=$HOME/.local/bin:$PATH
@@ -12,6 +12,9 @@ case $(awk --version 2>&1 < /dev/null || true) in
     *) { apt-get install -y -q gawk || { apt-get update -q && apt-get install -y -q gawk; }; } > /dev/null 2>&1 ||
         echo "cloud-setup: could not install gawk; ct-check.sh needs it" >&2 ;;
 esac
+command -v valgrind > /dev/null ||
+    { apt-get install -y -q valgrind || { apt-get update -q && apt-get install -y -q valgrind; }; } > /dev/null 2>&1 ||
+    echo "cloud-setup: could not install valgrind; ct-leak.sh needs it" >&2
 pin=$(sed -n 's/^version //p' tools/shellcheck-pin.txt)
 [ -n "$pin" ] || { echo "cloud-setup: no version line in tools/shellcheck-pin.txt" >&2; exit 1; }
 if [ "$(shellcheck --version 2> /dev/null | sed -n 's/^version: //p')" != "$pin" ]; then

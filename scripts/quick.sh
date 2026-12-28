@@ -7,7 +7,7 @@ set -o pipefail
 #   quick.sh                      every crate changed since `git merge-base HEAD main` (commits, edits, untracked files)
 #                                 and its dependents, dev-dependents too (tools/quick.py scope): Verus per crate
 #                                 (tools/rl.py --gate, the 8,000,000 cap on quic, quictls and byteq), their tests, the cheap gates,
-#                                 and, when the paths call for them, ct-check + declassify, ct-binary, interop and gate-demos.
+#                                 and, when the paths call for them, ct-check + declassify, ct-binary, ct-leak, interop and gate-demos.
 #                                 A failing gate does not stop the run: every gate whose inputs exist still runs (declassify needs
 #                                 ct-check's report, so it is NOT REACHED when ct-check fails), the end prints each gate as passed,
 #                                 FAILED or NOT REACHED (scripts/quick-lib.sh), and a failed or unreached gate makes the exit non-zero.
@@ -135,7 +135,10 @@ if has ct; then
     step ct-check ct_check
     stepd ct-check declassify "$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate"
 fi
-if has binary; then step ct-binary "$root/scripts/ct-binary.sh"; fi
+if has binary; then
+    step ct-binary "$root/scripts/ct-binary.sh"
+    step ct-leak "$root/scripts/ct-leak.sh"
+fi
 if has interop; then step interop "$root/scripts/interop.sh" "$root"; fi
 if has demos; then step gate-demos "$root/scripts/gate-demos.sh"; fi
 summary || { echo "quick: FAILED ($(($(date +%s) - t0)) s; crates [$crates], extra [$extra]): a gate failed or was not reached" >&2; exit 1; }

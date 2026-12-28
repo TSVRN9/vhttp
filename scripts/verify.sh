@@ -74,6 +74,8 @@ cd "$root"
 bin=$("$root/scripts/ct-binary.sh") || exit 1
 bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')
 [ -n "$bin" ] || { echo "verify.sh: no ok line in ct-binary's output" >&2; exit 1; }
+# Leak gate: no leak in crypto's shipped build, by its LLVM IR (cat-C14) and by memcheck on its object code (mem-binary-ct).
+"$root/scripts/ct-leak.sh" || exit 1
 # Quote gate: duvet report exits 0 on a `//#` quote that is not in the RFC text.
 "$root/scripts/check-quotes.sh" || exit 1
 # Generated-view gate (QC-9): quic's conn vocabulary, step relations, unfold and bridge lemmas are what tools/sc_conn_view.py

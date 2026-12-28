@@ -71,7 +71,8 @@ def scope(deps, paths, up=None):
         extra.append('ct')
     # ct-binary also digests the crypto fns each direct dependent calls (its U block), so a dependent's change runs it
     if hit & ({'crypto'} | {n for n, ds in deps.items() if 'crypto' in ds}) or any(p in ('scripts/ct-binary.sh', 'scripts/ct-structure.sh', 'scripts/ct-inline-lint.sh', 'tools/ct_anon.py',
-                                    'docs/crypto-binary-digests.txt') for p in paths):
+                                    'docs/crypto-binary-digests.txt', 'scripts/ct-leak.sh', 'tools/ct_leak.py', 'tools/ct-leak-allow.txt')
+                                    or p.startswith(('tools/ct-leak-fixtures/', 'tools/ct-memcheck/')) for p in paths):
         extra.append('binary')
     if 'os' in hit or 'scripts/interop.sh' in paths:
         extra.append('interop')
@@ -165,6 +166,7 @@ def selftest():
         (['scripts/rlimit-gate.sh'], [], ['demos']),
         (['tools/ct-front/src/main.rs'], [], ['ct', 'demos']),
         (['scripts/ct-structure.sh'], [], ['ct', 'binary', 'demos']),
+        (['tools/ct-memcheck/main.rs'], [], ['ct', 'binary', 'demos']),
     ]
     dev = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'tls', 'quictls', 'os'], ['ct', 'binary', 'interop']),
