@@ -43,3 +43,10 @@ For the integrator: these two and cl-acts2 meet in places that none of them saw 
    and pass on seeds 0-4. `cargo test` (quic, quictls, shell), ct-check and the gates pass, but `carryovers` (a `docs/roadmap.md` row)
    and `ratchet-walk` (shallow clone). Five `shell` proofs ran out of the limit after the merge; no statement changed. A `hide` cost
    more than it saved in two of them (`home_streams::lemma_all_sent`: 0.1M bare, over 11M with two).
+
+## mm-path-act item 4: the challenge's deadline
+
+Ruling (integrator): the server is brought to the statement. A challenge's deadline is fixed as it goes, three `chal_pto` then.
+**For the integrator**: `theorem_expired_rfc9000_8_2_4` now asks three PTOs as they were at the send (`AmpEv::Asked` records that PTO),
+not as at the expiry; `paths_asked` lost the PTO argument. Left: row mm-path-backoff, and `to == was` without the `given_up` exception
+(it needs the server's active path tied to `master::current_path` over a run).

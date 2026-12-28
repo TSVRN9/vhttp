@@ -294,3 +294,17 @@ fn a_second_validation_takes_the_last_validated_place() {
     t.wait(1_000 * MS + 2 * THREE);
     assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
 }
+
+/// A challenge is waited for by the round trips held as it went (§8.2.4; docs/rca/2026-12-28-a-deadline-that-moved.md): a client that
+/// acknowledges the packet late, without the answer, makes the path's round trip longer and moves no deadline.
+#[test]
+fn a_challenge_keeps_the_deadline_it_went_with() {
+    let mut t = open();
+    let one = t.ids[0].clone();
+    t.send(1, &one, vec![Frame::Ping], 100 * MS);
+    let (at, pn, _) = t.asked(1);
+    let late = Frame::Ack(AckFrame { largest: pn, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
+    t.send(1, &one, vec![late], at + 2_000 * MS);
+    t.wait(at + THREE);
+    assert_eq!((t.c.active_path(), t.c.phase()), (0, Phase::Open));
+}

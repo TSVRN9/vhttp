@@ -231,3 +231,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-28-reverts-to-the-path-left.md`: a client that came back to a validated path was not the newest of the validation history there, so a copied packet from a false address had the server revert to the path the client had left (RFC 9000 §9.3.2); both statements read the order the same way (C6).
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
+- `2026-12-28-a-deadline-that-moved.md`: a path validation was timed by the PTO as it was when the timer looked, so a late acknowledgement moved its end past the time at which `master::current_path` has the server back (C9).
