@@ -426,7 +426,7 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-193 a request read as malformed in an earlier turn answered like a good one, and with that answer's end the reset no longer owed | 9114 4.1.2 | `Act::Reply`: `error_known` |
 | MM-194 a new address validated by a short PATH_CHALLENGE alone: the second validation at 1200 bytes never came | 9000 8.2.1 | `Duty::Challenge`: `owes_wide`, once the client sent more from there |
 | MM-195 an Initial packet processed behind a Handshake packet of its datagram | 9001 4.9.1 | `Act::Opened`, `Act::Refused`: `keys_gone`, of the acts before the packet and not before its datagram |
-| MM-198 the second datagram of a probe timeout stayed allowed past the window after an acknowledgment | 9002 7, 6.2.4 | `past_window` in `sent_allowed`: after an `Acked` only the probe of a space that still waits (`probes`, `waiting`, `unprobed`) |
+| MM-198 the second datagram of a probe timeout stayed allowed past the window after an acknowledgment | 9002 7, 6.2.4 | `past_window` in `sent_allowed`: after an `Acked` only the probe of a space that still waits (`probes`, `probes_waiting`, `unprobed`) |
 
 Stricter than an RFC, since ours never does it, so a server that does is refused though the RFC allows it. The first three are the critic's rows in
 docs/areas/cl-mastercheck.md, the others rows of docs/carryovers.tsv:

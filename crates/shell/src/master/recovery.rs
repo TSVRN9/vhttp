@@ -693,19 +693,19 @@ pub open spec fn waits_probe(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> bool
 
 /// How many spaces wait for their probe (`waits_probe`).
 #[verifier::opaque]
-pub open spec fn waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
+pub open spec fn probes_waiting(h: Seq<Ev>, a: Seq<Act>) -> nat {
     (if waits_probe(h, a, PacketKind::Initial) { 1nat } else { 0 }) + (if waits_probe(h, a, PacketKind::Handshake) { 1nat } else { 0 }) + (
     if waits_probe(h, a, PacketKind::OneRtt) { 1nat } else { 0 })
 }
 
 /// A packet was acknowledged since the last probe timeout expired.
-pub open spec fn acked_since(a: Seq<Act>) -> bool
+pub open spec fn pto_acked(a: Seq<Act>) -> bool
     decreases a.len(),
 {
     a.len() > 0 && match a.last() {
         Act::Acked { .. } => true,
         Act::Pto { .. } => false,
-        _ => acked_since(a.drop_last()),
+        _ => pto_acked(a.drop_last()),
     }
 }
 
@@ -725,7 +725,7 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
             //# expiration due to a single lost datagram or to transmit data from
             //# multiple packet number spaces.
             Act::Pto { .. } => 2,
-            Act::Acked { .. } => if n > waiting(h, a) { waiting(h, a) } else { n },
+            Act::Acked { .. } => if n > probes_waiting(h, a) { probes_waiting(h, a) } else { n },
             // a datagram that only validates a path is none of the two, and the window holds it
             Act::Sent { ps, .. } if n > 0 && can_probe(ps) => (n - 1) as nat,
             _ => n,
@@ -742,7 +742,7 @@ pub open spec fn probes(h: Seq<Ev>, a: Seq<Act>) -> nat
 /// a packet was acknowledged since, only the probe of a space that still waits for it.
 pub open spec fn past_window(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
     &&& probes(h, a) > 0 && can_probe(ps)
-    &&& acked_since(a) ==> exists|k: PacketKind| #[trigger] unprobed(h, cfg, l, a, k) && !discarded(h, cfg, l, a, k) && probed_in(ps, k)
+    &&& pto_acked(a) ==> exists|k: PacketKind| #[trigger] unprobed(h, cfg, l, a, k) && !discarded(h, cfg, l, a, k) && probed_in(ps, k)
 }
 
 /// The bytes of the packets of `ps` in flight.

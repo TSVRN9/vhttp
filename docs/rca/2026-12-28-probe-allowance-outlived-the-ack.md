@@ -7,7 +7,7 @@
 - **The server is right.** `probes_owed` (quic recovery) is no such counter: it is one packet for each space that waits for its probe, spent by the first ack-eliciting packet of that space that does more than validate a path, dropped with the
   space's keys, and never the RFC's second datagram. An acknowledgment that comes before the probe leaves it owed. That is §6.2.4 ("When a PTO timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as
   a probe"), which has no exception for it. So nothing in the server changed.
-- **Fix.** At an `Acked` act `probes` falls to the number of spaces that still wait (`waiting`), and `sent_allowed` asks `past_window`: once a packet was acknowledged since the timeout (`acked_since`), only a datagram with a
+- **Fix.** At an `Acked` act `probes` falls to the number of spaces that still wait (`probes_waiting`), and `sent_allowed` asks `past_window`: once a packet was acknowledged since the timeout (`pto_acked`), only a datagram with a
   probe of a space that waits (`unprobed`, its keys not discarded) goes past the window or the burst limit.
 - **Class.** C6: a permission in the statement with no end but its use. For each such count, ask of every act whether the RFC's ground for it still holds after that act, and say in the clause which thing it is for.
 - **Catch.** A proof: `critic::probe_spent::lemma_probe_kept_past_ack_rejects` (the history above) and `lemma_probe_of_another_space_rejects` fail if the end goes; `lemma_owed_probe_after_ack` fails if the clause takes the probe that is

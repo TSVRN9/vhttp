@@ -53,8 +53,8 @@ pub proof fn lemma_probe_kept_past_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
         }
         assert(!waits_probe(h, d, j));
     }
-    assert(waiting(h, a) == 0) by {
-        reveal(waiting);
+    assert(probes_waiting(h, a) == 0) by {
+        reveal(probes_waiting);
     }
     assert(probes(h, c) == 1 && probes(h, d) == 1);
 }
@@ -62,7 +62,7 @@ pub proof fn lemma_probe_kept_past_ack_rejects(h: Seq<Ev>, cfg: SpecConfig, l: L
 /// The same, while another space still waits: the allowance held for its probe carries nothing but that.
 pub proof fn lemma_probe_of_another_space_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
-        acked_since(a),
+        pto_acked(a),
         forall|k: PacketKind| #[trigger] unprobed(h, cfg, l, a, k) && !discarded(h, cfg, l, a, k) ==> !probed_in(ps, k),
         over_window(h, cfg, l, a, at, ps),
     ensures
@@ -102,8 +102,8 @@ pub proof fn lemma_owed_probe_after_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, b:
     assert(waits_probe(h, a, k) && unprobed(h, cfg, l, a, k));
     assert(probes(h, b) == 2);
     assert(probes(h, c) == 2);
-    assert(waiting(h, a) >= 1) by {
-        reveal(waiting);
+    assert(probes_waiting(h, a) >= 1) by {
+        reveal(probes_waiting);
     }
     assert(probes(h, a) >= 1);
 }
