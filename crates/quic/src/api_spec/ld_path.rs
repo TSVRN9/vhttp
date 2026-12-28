@@ -140,6 +140,7 @@ proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
         RxRecEv::Challenge(i, j) => {},
         RxRecEv::Validated(q, i, j) => lemma_homed_one(o.ld, n.ld, LdAct::Reset { q: path_slot(q) }, z),
         RxRecEv::Burst(i) => lemma_homed_one(o.ld, n.ld, LdAct::Burst, z),
+        RxRecEv::Moved(i, j) => {},
     }
 }
 
@@ -175,7 +176,7 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
         evs, t, path, packets, t0, tp, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
 }

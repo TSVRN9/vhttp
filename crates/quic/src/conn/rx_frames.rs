@@ -247,6 +247,8 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // Only a NEW_CONNECTION_ID moves the connection (RFC 9000 §5.1.2).
+            f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
             old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
@@ -267,7 +269,7 @@ impl Connection {
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {
@@ -336,7 +338,7 @@ impl Connection {
             Connection::rs_left(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand@),
     {

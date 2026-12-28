@@ -237,6 +237,94 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
     }
 }
 
+/// `q`'s history gained the answer `x` to its challenge from `a` to `b`.
+pub open spec fn answered_since(a: Paths, b: Paths, q: PathId, x: [u8; 8]) -> bool {
+    exists|n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] tr(b, q)[n] == AmpEv::Answered(x)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# On confirming a peer's ownership of its new address, an endpoint MUST
+//# immediately reset the congestion controller and round-trip time
+//# estimator for the new path to initial values
+/// Each reset (`RxRecEv::Validated`) is of a path whose own history gained the answer that its PATH_RESPONSE frame carries.
+pub open spec fn resets_answered(a: Paths, b: Paths, evs: Seq<RxRecEv>, packets: Seq<SpecPlain>) -> bool {
+    forall|y: int| 0 <= y < evs.len() ==> ((#[trigger] evs[y]) matches RxRecEv::Validated(q, i, j)
+        ==> exists|x: [u8; 8]| rx_frame(packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x))
+}
+
+proof fn lemma_answered_wider(a: Paths, b: Paths, c: Paths, d: Paths, q: PathId, x: [u8; 8])
+    requires
+        answered_since(b, c, q, x),
+        tr(a, q).len() <= tr(b, q).len(),
+        tr_grew(tr(c, q), tr(d, q)),
+    ensures
+        answered_since(a, d, q, x),
+{
+    let n = choose|n: int| tr(b, q).len() <= n < tr(c, q).len() && #[trigger] tr(c, q)[n] == AmpEv::Answered(x);
+    assert(tr(d, q)[n] == tr(c, q)[n]);
+}
+
+/// An answer recorded stays so through a later step.
+pub proof fn lemma_answered_step(a: Paths, b: Paths, c: Paths, q: PathId, x: [u8; 8], w: PathWhy, now: u64, rand: Seq<u8>)
+    requires
+        answered_since(a, b, q, x),
+        paths_step(b, c, w, now, rand),
+    ensures
+        answered_since(a, c, q, x),
+{
+    reveal(paths_step);
+    assert(tr_grew(tr(b, q), tr(c, q)));
+    let n = choose|n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] tr(b, q)[n] == AmpEv::Answered(x);
+    assert(tr(c, q)[n] == tr(b, q)[n]);
+}
+
+/// The reset of `q` for the answer `x`, frame `j` of packet `i`.
+pub proof fn lemma_heard_validated(a: Paths, b: Paths, q: PathId, hs: PathId, cx: RxCx, i: nat, j: nat, x: [u8; 8])
+    requires
+        paths_step(a, b, PathWhy::Response(x), cx.now, cx.rand),
+        answered_since(a, b, q, x),
+        rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)),
+    ensures
+        paths_heard(a, b, seq![RxRecEv::Validated(q, i, j)], hs, cx, false),
+{
+    let e = seq![RxRecEv::Validated(q, i, j)];
+    lemma_heard_step(a, b, Seq::empty(), hs, cx, PathWhy::Response(x), i, j);
+    reveal(paths_heard);
+    assert(e.last() == RxRecEv::Validated(q, i, j));
+    assert(e.drop_last() =~= Seq::<RxRecEv>::empty());
+    assert(ev_chals(e, cx.packets) == ev_chals(Seq::<RxRecEv>::empty(), cx.packets));
+    assert forall|p: PathId, n: int| tr(a, p).len() <= n < tr(b, p).len() implies path_ev_ok(#[trigger] tr(b, p)[n], p, e, hs, cx) by {
+        assert(path_ev_ok(tr(b, p)[n], p, Seq::empty(), hs, cx));
+    }
+    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(p, i2, j2)
+        ==> exists|d: [u8; 8]| rx_frame(cx.packets, i2, j2) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, b, p, d)) by {
+        assert(y == 0);
+        assert(e[y] == RxRecEv::Validated(q, i, j));
+        if let RxRecEv::Validated(p, i2, j2) = e[y] {
+            assert(p == q && i2 == i && j2 == j);
+            assert(rx_frame(cx.packets, i2, j2) == Some(SpecFrame::PathResponse(x@)));
+            assert(answered_since(a, b, p, x));
+        }
+    }
+    assert(resets_answered(a, b, e, cx.packets));
+}
+
+/// A reset of a path whose own history gained nothing over the datagram is refused.
+proof fn lemma_reset_other_path_rejects(a: Paths, b: Paths, evs: Seq<RxRecEv>, y: int, q: PathId, i: nat, j: nat, hs: PathId, cx: RxCx, first: bool)
+    requires
+        0 <= y < evs.len(),
+        evs[y] == RxRecEv::Validated(q, i, j),
+        tr(b, q) == tr(a, q),
+    ensures
+        !paths_heard(a, b, evs, hs, cx, first),
+{
+    reveal(paths_heard);
+    if paths_heard(a, b, evs, hs, cx, first) {
+        assert(resets_answered(a, b, evs, cx.packets));
+        assert(evs[y] is Validated);
+    }
+}
+
 /// The paths' step over the datagram `cx`, `evs` its packets' work. Each event has its cause there; the challenges that
 /// arrived are those of the PATH_CHALLENGE frames processed, each once, in order; and the datagram's bytes count once,
 /// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it).
@@ -251,6 +339,7 @@ pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, 
     } else {
         0
     }
+    &&& resets_answered(a, b, evs, cx.packets)
 }
 
 pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq<SpecPlain>)
@@ -319,6 +408,7 @@ pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     requires
         tr_same(a, b),
         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
+        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
     ensures
         paths_heard(a, b, evs, hs, cx, first),
 {
@@ -334,6 +424,7 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
         paths_step(a, b, w, cx.now, cx.rand),
         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
         w is Packet || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
+        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
     ensures
         paths_heard(a, b, evs, hs, cx, false),
 {
@@ -364,6 +455,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
         } else {
             Seq::empty()
         },
+        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
     ensures
         paths_heard(a, b, evs, hs, cx, first),
 {
@@ -379,6 +471,38 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
     }
     assert(chals(u) == chals(t) + ev_chals(evs, cx.packets) || id != cx.path);
     assert(recv_sum(u) == recv_sum(t) + if e is Recv { e->Recv_0 } else { 0 });
+}
+
+/// A move of the connection is no frame of the paths: the events with it read as without.
+pub proof fn lemma_heard_moved(a: Paths, b: Paths, evs: Seq<RxRecEv>, g: RxRecEv, hs: PathId, cx: RxCx, first: bool)
+    requires
+        paths_heard(a, b, evs, hs, cx, first),
+        g is Moved,
+    ensures
+        paths_heard(a, b, evs.push(g), hs, cx, first),
+{
+    reveal(paths_heard);
+    let e = evs.push(g);
+    assert(e.drop_last() =~= evs);
+    assert(ev_chals(e, cx.packets) == ev_chals(evs, cx.packets));
+    assert forall|i: nat| evs.contains(RxRecEv::Burst(i)) implies #[trigger] e.contains(RxRecEv::Burst(i)) by {
+        let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
+        assert(e[y] == evs[y]);
+    }
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, e, hs, cx) by {
+        let v = tr(b, q)[n];
+        assert(path_ev_ok(v, q, evs, hs, cx));
+        if v is Validated {
+            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
+            assert(e.contains(RxRecEv::Burst(i)));
+        }
+    }
+    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
+        ==> exists|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x)) by {
+        if y < evs.len() {
+            assert(e[y] == evs[y]);
+        }
+    }
 }
 
 pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
@@ -415,6 +539,22 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
             if v is Validated {
                 let i = choose|i: nat| #[trigger] e2.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
                 assert(e.contains(RxRecEv::Burst(i)));
+            }
+        }
+    }
+    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
+        ==> exists|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, c, q, d)) by {
+        if let RxRecEv::Validated(q, i, j) = e[y] {
+            assert(tr_grew(tr(a, q), tr(b, q)));
+            assert(tr_grew(tr(b, q), tr(c, q)));
+            if y < e1.len() {
+                assert(e1[y] == e[y]);
+                let d = choose|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, b, q, d);
+                lemma_answered_wider(a, a, b, c, q, d);
+            } else {
+                assert(e2[y - e1.len()] == e[y]);
+                let d = choose|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(b, c, q, d);
+                lemma_answered_wider(a, b, c, c, q, d);
             }
         }
     }
@@ -462,6 +602,17 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
         }
     }
     assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) == recv_sum(tr(b, q)) by {}
+    assert forall|y: int| 0 <= y < evs.len() implies ((#[trigger] evs[y]) matches RxRecEv::Validated(q, i, j)
+        ==> exists|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, c, q, x)) by {
+        if let RxRecEv::Validated(q, i, j) = evs[y] {
+            let x = choose|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x);
+            if q != id {
+                assert(tr(c, q) == tr(b, q));
+            }
+            assert(tr_grew(tr(b, q), tr(c, q)));
+            lemma_answered_wider(a, a, b, c, q, x);
+        }
+    }
 }
 
 // ---- A datagram sent.
