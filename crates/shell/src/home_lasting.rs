@@ -25,6 +25,10 @@ use quic::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_aloft::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fold::detects;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_run::{acked_step, ld_step};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fate::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::ld_fence::{acked, acks_at};
@@ -350,7 +354,81 @@ pub open spec fn begun_counted(a: Seq<Act>, v: SpecRecovery) -> bool {
 /// The acts and the steps decided alike, and the controller took the same packets.
 #[verifier::opaque]
 pub open spec fn linked(a: Seq<Act>, r: LdRun, i: int) -> bool {
-    known(a, r, i) && tallied(a, r, i)
+    known(a, r, i) && tallied(a, r, i) && counts(a, r, i)
+}
+
+/// While the 1-RTT keys are kept, each 1-RTT packet taken from the queue is counted.
+pub open spec fn counts(a: Seq<Act>, r: LdRun, i: int) -> bool {
+    r.at(i).v.space_gen[2] == 0 ==> forall|x: int| 0 <= x < taken(r, i).len() && (#[trigger] taken(r, i)[x]).space == 2
+        ==> is_counted(a, PacketKind::OneRtt, taken(r, i)[x].r.pn)
+}
+
+proof fn lemma_counts_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+    requires
+        counts(a, r, i),
+    ensures
+        counts(a + ys, r, i),
+{
+    lemma_counted_cat(a, ys);
+}
+
+proof fn lemma_counts_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        counts(a, r, i),
+    ensures
+        counts(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
+    let ys = step_acts(s, act, t, m);
+    let b = a + ys;
+    lemma_at(r, i);
+    lemma_fit(r, i);
+    lemma_front_moves(r, i);
+    lemma_counted_cat(a, ys);
+    if r.at(i + 1).v.space_gen[2] == 0 {
+        assert(s.v.space_gen[2] == 0) by {
+            if !(act is Discard && act->Discard_k is OneRtt) {
+                lemma_data_gen(s, act, r.at(i + 1));
+            }
+        }
+        assert forall|x: int| 0 <= x < taken(r, i + 1).len() && (#[trigger] taken(r, i + 1)[x]).space == 2 implies is_counted(
+            b,
+            PacketKind::OneRtt,
+            taken(r, i + 1)[x].r.pn,
+        ) by {
+            assert(taken(r, i + 1) == taken(r, i) + takes(s, act));
+            if x >= taken(r, i).len() {
+                let c = s.v.backlog[0];
+                assert(taken(r, i + 1)[x] == fate_of(c, c.next as int));
+                lemma_front_gen(s.v);
+                lemma_taken_act(s, act, t, m);
+                assert(ys[0] == b[a.len() as int]);
+            } else {
+                assert(taken(r, i + 1)[x] == taken(r, i)[x]);
+            }
+        }
+    }
+}
+
+/// Only a discard of the 1-RTT keys moves their generation.
+proof fn lemma_data_gen(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        !(act is Discard && act->Discard_k is OneRtt),
+    ensures
+        b.v.space_gen[2] == a.v.space_gen[2],
+{
+}
+
+proof fn lemma_front_gen(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        v.backlog.len() > 0,
+    ensures
+        v.backlog[0].gen <= v.space_gen[v.backlog[0].space as int],
+{
 }
 
 /// What is counted stays so, and only a `Counted` counts.
@@ -560,6 +638,54 @@ proof fn lemma_linked_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     reveal(linked);
     lemma_known_step(a, r, i, m);
     lemma_tallied_step(a, r, i, m);
+    lemma_counts_step(a, r, i, m);
+}
+
+/// With nothing waiting in recovery's queue and the 1-RTT keys kept, each 1-RTT packet acknowledged is counted.
+pub proof fn lemma_acked_counted(a: Seq<Act>, r: LdRun, i: int, pn: u64)
+    requires
+        ld_ok(r),
+        0 <= i <= r.steps.len(),
+        linked(a, r, i),
+        r.at(i).v.backlog.len() == 0,
+        r.at(i).v.space_gen[2] == 0,
+        is_acked(a, PacketKind::OneRtt, pn),
+    ensures
+        is_counted(a, PacketKind::OneRtt, pn),
+{
+    reveal(linked);
+    reveal(known);
+    let k = PacketKind::OneRtt;
+    assert(acked(r, i, k).contains(pn));
+    let (v, x) = choose|v: int, x: int| 0 <= v < i && #[trigger] acks_at(r, v, k, x) && r.at(v).fl[sp(k)][x].pn == pn;
+    lemma_at(r, v);
+    let act = r.steps[v].act;
+    assert(acked_step(r.at(v), r.at(v + 1), k, act->Acked_lo, act->Acked_hi, act->Acked_i, act->Acked_j));
+    let d = detects(r.at(v), act);
+    let y = x - act->Acked_i;
+    assert(d[y].space == 2 && d[y].r.pn == pn);
+    let z = lemma_detected_in(r, i, v, y);
+    theorem_declared_in_order(r, i);
+    assert(waiting(r.at(i).v.backlog) =~= Seq::<Fate>::empty());
+    assert(detected(r, i) =~= taken(r, i));
+    assert(taken(r, i)[z] == d[y]);
+}
+
+/// What a step detects stays among the detected.
+proof fn lemma_detected_in(r: LdRun, m: int, v: int, y: int) -> (z: int)
+    requires
+        0 <= v < m,
+        0 <= y < detects(r.at(v), r.steps[v].act).len(),
+    ensures
+        0 <= z < detected(r, m).len(),
+        detected(r, m)[z] == detects(r.at(v), r.steps[v].act)[y],
+    decreases m,
+{
+    if v == m - 1 {
+        detected(r, m - 1).len() + y
+    } else {
+        lemma_detected_in(r, m - 1, v, y)
+    }
 }
 
 /// Acts that acknowledge, lose and count nothing.
@@ -573,6 +699,7 @@ pub proof fn lemma_linked_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     reveal(linked);
     lemma_known_more(a, ys, r, i);
     lemma_tallied_more(a, ys, r, i);
+    lemma_counts_more(a, ys, r, i);
 }
 
 /// So do the acts of the steps `i` to `j`.
@@ -697,6 +824,7 @@ pub proof fn lemma_linked_none(r: LdRun, i: int)
     }
     assert(taken(r, i).len() == 0);
     reveal(tallied);
+    assert(counts(Seq::<Act>::empty(), r, i));
 }
 
 // =====================================================================================================================
@@ -1867,6 +1995,9 @@ pub proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
         reveal(LdRun::grew);
     }
     lemma_tallied_on(a, e, r);
+    lemma_taken_on(e, r, o);
+    assert(r.at(o) == e.at(o));
+    assert(counts(a, r, o));
     assert forall|v: int, k: PacketKind, x: int| 0 <= v < o implies #[trigger] acks_at(r, v, k, x) == acks_at(e, v, k, x) && loses_at(r, v, k, x) == loses_at(e, v, k, x)
         && r.at(v) == e.at(v) by {
         lemma_same_step(e, r, v);
