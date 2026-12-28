@@ -254,6 +254,54 @@ pub open spec fn unheld_places(r: SpecRecovery, q: PathId) -> bool {
     &&& r.burst_sent + MAX_DATAGRAM <= BURST
 }
 
+/// No probe is owed in the handshake's spaces: one would go before any data (QC6CUT5-R4).
+pub open spec fn shakes_unowed(v: SpecConn) -> bool {
+    v.rs matches Some(r) ==> r.probes_owed[0] == 0 && r.probes_owed[1] == 0
+}
+
+/// Once the handshake is complete both spaces are given up, and with them their probes (RFC 9002 §6.2.4, §6.4).
+#[verifier::spinoff_prover]
+pub proof fn lemma_shakes_unowed(v: SpecConn)
+    requires
+        crate::conn::conn_ld_ok(v),
+        !v.live.live_i && !v.live.live_h,
+    ensures
+        shakes_unowed(v),
+{
+    reveal(crate::conn::conn_ld_ok);
+    let (r, s) = (v.ld, v.ld.now_state());
+    assert(crate::api_spec::ld_run::ld_fit(s)) by {
+        if r.steps.len() > 0 {
+            reveal(crate::api_spec::ld_run::ld_ok);
+            assert(crate::api_spec::ld_run::ld_fit(r.steps[r.steps.len() - 1].to));
+        } else {
+            crate::api_spec::ld_run::lemma_ld_init_fit(r.first);
+        }
+    }
+    assert(crate::api::recovery::rec_inv(s.v)) by {
+        reveal(crate::api_spec::ld_run::ld_fit);
+    }
+    assert(s.v.space_gen[0] > 0 && s.v.space_gen[1] > 0) by {
+        assert(v.rs->0.space_gen[0] != 0);
+    }
+    reveal(crate::api::recovery::rec_inv);
+}
+
+/// So of an open connection whose handshake is complete.
+#[verifier::spinoff_prover]
+pub proof fn lemma_done_unowed(v: SpecConn)
+    requires
+        crate::api::conn::conn_inv(v),
+        v.v_live(PacketKind::OneRtt),
+    ensures
+        shakes_unowed(v),
+{
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_live(v, PacketKind::Initial);
+    lemma_unfold_v_live(v, PacketKind::Handshake);
+    lemma_shakes_unowed(v);
+}
+
 /// On an open road a full 1-RTT datagram goes, unless loss recovery holds it back or no packet number is left.
 pub proof fn lemma_full_fits(v: SpecConn)
     requires
@@ -263,6 +311,7 @@ pub proof fn lemma_full_fits(v: SpecConn)
         v.spaces.sent_1.next_pn < PN_MAX,
         v.rs matches Some(r) && (unheld(r, path_slot(v.paths.paths.active_spec())) || v.v_done_due(PacketKind::OneRtt) && unheld_places(r, path_slot(
             v.paths.paths.active_spec()))),
+        shakes_unowed(v),
     ensures
         v.v_stream_fits(),
 {
@@ -298,10 +347,29 @@ pub open spec fn hs_unheld(r: SpecRecovery, q: PathId) -> bool {
     }
 }
 
+/// Before the handshake is complete the 1-RTT space owes no probe (RFC 9002 §6.2.1), nor does a discarded Initial space.
+#[verifier::spinoff_prover]
+proof fn lemma_early_unowed(v: SpecConn)
+    requires
+        crate::conn::conn_ld_ok(v),
+        !v.live.live_i,
+        v.rs matches Some(r) && r.space_gen[1] == 0,
+    ensures
+        v.rs->0.probes_owed[0] == 0 && v.rs->0.probes_owed[2] == 0,
+{
+    reveal(crate::conn::conn_ld_ok);
+    super::ld_out::lemma_owes_apart(v.ld, v.ld.steps.len() as int);
+    reveal(super::ld_out::owes_apart);
+    assert(v.rs->0.space_gen[0] > 0) by {
+        assert(v.rs->0.space_gen[0] != 0);
+    }
+}
+
 /// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
 /// space that could go.
 pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     requires
+        crate::conn::conn_ld_ok(v),
         road_ok(v),
         on_open_road(v),
         super::crypto_log::initial_ended(v),
@@ -341,6 +409,8 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     lemma_unfold_v_rec_room_for(v, k, false);
     lemma_unfold_v_crypto_fits(v, k);
     lemma_unfold_v_crypto_out(v);
+    assert(!v.live.live_i);
+    lemma_early_unowed(v);
     assert(v.v_crypto_fits(k));
 }
 
@@ -397,6 +467,7 @@ pub proof fn lemma_owed_gone(v: SpecConn)
         v.spaces.sent_1.next_pn < PN_MAX,
         v.rs matches Some(r) && (unheld(r, path_slot(v.paths.paths.active_spec())) || v.v_done_due(PacketKind::OneRtt) && unheld_places(r, path_slot(
             v.paths.paths.active_spec()))),
+        shakes_unowed(v),
     ensures
         v.v_owed_clear(),
 {
@@ -418,6 +489,7 @@ pub proof fn lemma_done_gone(v: SpecConn)
         v.v_streams_out(),
         v.spaces.sent_1.next_pn < PN_MAX,
         v.rs matches Some(r) && unheld_places(r, path_slot(v.paths.paths.active_spec())),
+        shakes_unowed(v),
     ensures
         !(v.v_done_state() is Pending),
 {

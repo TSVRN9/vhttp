@@ -47,5 +47,5 @@ merge would have given one commit that does not build until the end.)
 
 ## Rulings
 
-- `dq-migrate-zero-cid`: `cid_reuse_ok` is not weakened; the row stays open unless it is restated with §5.1.1's sentence.
+- `dq-migrate-zero-cid`: `cid_reuse_ok` is not weakened; the row stays open unless it is restated with §5.1.1's sentence. Restated so on 2026-12-27 (docs/rca/2026-12-27-empty-id-not-followed.md).
 - No `allowed_*err` is widened.

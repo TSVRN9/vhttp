@@ -36,15 +36,16 @@ pub open spec fn owed_cap(s: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
     if s.len() <= MAX_RESPONSES { s } else { s.take(MAX_RESPONSES as int) }
 }
 
-/// A PATH_RESPONSE of `fs` carries the data of `p`'s sent challenge (§8.2.3).
+/// A PATH_RESPONSE of `fs` carries the data of a challenge sent on `p` that it still answers for (§8.2.3, `path::takes`).
 pub open spec fn answered_in(p: SpecPath, fs: Seq<SpecFrame>) -> bool {
-    exists|j: int| 0 <= j < fs.len() && (#[trigger] fs[j] matches SpecFrame::PathResponse(y) && (p.challenge matches Some((d, _, _))
-        && d@ == y) && !p.owed)
+    exists|j: int| 0 <= j < fs.len() && (#[trigger] fs[j] matches SpecFrame::PathResponse(y) && exists|d: [u8; 8]| d@ == y
+        && #[trigger] crate::path::takes(p, d))
 }
 
-/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed.
+/// `r`'s sent challenge, if any, is `p`'s: one drawn since is owed. And `r` answers for no data that `p` did not.
 pub open spec fn chal_same(p: SpecPath, r: SpecPath) -> bool {
-    r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
+    &&& r.challenge is Some && !r.owed ==> p.challenge == r.challenge && !p.owed
+    &&& forall|d: [u8; 8]| #[trigger] crate::path::takes(r, d) ==> crate::path::takes(p, d)
 }
 
 /// A path `p` left alone by the PATH frames' rules: nothing recorded, nothing owed, no new sent challenge.
@@ -274,10 +275,28 @@ pub(super) proof fn lemma_took_response(o: crate::path::Paths, c: crate::path::P
         assert(data_views(p.responses) + Seq::<Seq<u8>>::empty() =~= data_views(p.responses));
         if c.path(q).state is Validated && !(p.state is Validated) {
             assert(o.state_spec(q) == p.state && c.state_spec(q) == c.path(q).state);
-            assert(answers(o.path(q), a));
-            assert(fs[0] is PathResponse);
+            assert(crate::path::takes(o.path(q), a));
+            assert(fs[0] == SpecFrame::PathResponse(y));
         }
     }
+}
+
+/// An answer in one stretch is one in the whole; `m`, what `p` became, answers for no more than `p`.
+proof fn lemma_answered_cat(p: SpecPath, m: SpecPath, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>, first: bool)
+    requires
+        first ==> answered_in(p, f1),
+        !first ==> answered_in(m, f2) && chal_same(p, m),
+    ensures
+        answered_in(p, f1 + f2),
+{
+    let fs = f1 + f2;
+    let (x, g, base) = if first { (p, f1, 0int) } else { (m, f2, f1.len() as int) };
+    let j = choose|j: int| 0 <= j < g.len() && (#[trigger] g[j] matches SpecFrame::PathResponse(y) && exists|d: [u8; 8]| d@ == y
+        && #[trigger] crate::path::takes(x, d));
+    let y = g[j]->PathResponse_0;
+    let d = choose|d: [u8; 8]| d@ == y && #[trigger] crate::path::takes(x, d);
+    assert(crate::path::takes(p, d));
+    assert(fs[base + j] == g[j]);
 }
 
 /// What was out before stays out only if it had no answer, stretch after stretch.
@@ -370,13 +389,9 @@ pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths,
             lemma_cap_cat(data_views(p.responses), h1, h2);
             if q != hs && r.state is Validated && !(p.state is Validated) {
                 if m.state is Validated {
-                    let j = choose|j: int| 0 <= j < f1.len() && (#[trigger] f1[j] matches SpecFrame::PathResponse(y) && (p.challenge
-                        matches Some((d, _, _)) && d@ == y) && !p.owed);
-                    assert(fs[j] == f1[j]);
+                    lemma_answered_cat(p, p, f1, f2, true);
                 } else {
-                    let j = choose|j: int| 0 <= j < f2.len() && (#[trigger] f2[j] matches SpecFrame::PathResponse(y) && (m.challenge
-                        matches Some((d, _, _)) && d@ == y) && !m.owed);
-                    assert(fs[f1.len() + j] == f2[j]);
+                    lemma_answered_cat(p, m, f1, f2, false);
                 }
             }
         }

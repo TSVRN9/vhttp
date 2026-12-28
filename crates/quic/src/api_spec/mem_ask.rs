@@ -30,7 +30,7 @@ pub closed spec fn sized() -> bool {
     &&& node_bytes::<()>() <= 32
     &&& crate::streams::entry_node() <= 640
     &&& slot_bytes::<crate::sent::RecFrame>() <= 32
-    &&& slot_bytes::<crate::recovery::state::Batch>() <= 24
+    &&& slot_bytes::<crate::recovery::state::Batch>() <= 152
     &&& node_bytes::<crate::sent::SentRecord>() <= 104
     &&& crate::route::table::nodes_sized()
     &&& slot_bytes::<crate::h3s_glue::PEntry>() <= 48
@@ -58,7 +58,7 @@ pub fn sizes_ok() -> (r: bool)
         && x_node_bytes::<()>() <= 32
         && crate::streams::x_entry_node() <= 640
         && x_slot_bytes::<crate::sent::RecFrame>() <= 32
-        && x_slot_bytes::<crate::recovery::state::Batch>() <= 24
+        && x_slot_bytes::<crate::recovery::state::Batch>() <= 152
         && x_node_bytes::<crate::sent::SentRecord>() <= 104
         && crate::route::table::x_nodes_sized()
         && x_slot_bytes::<crate::h3s_glue::PEntry>() <= 48
@@ -84,7 +84,7 @@ pub proof fn lemma_sized()
         node_bytes::<()>() <= 32,
         crate::streams::entry_node() <= 640,
         slot_bytes::<crate::sent::RecFrame>() <= 32,
-        slot_bytes::<crate::recovery::state::Batch>() <= 24,
+        slot_bytes::<crate::recovery::state::Batch>() <= 152,
         node_bytes::<crate::sent::SentRecord>() <= 104,
         crate::route::table::nodes_sized(),
         slot_bytes::<crate::h3s_glue::PEntry>() <= 48,
@@ -450,7 +450,7 @@ pub open spec fn m_route_remove() -> nat {
 
 // ---- H3ServerApi ----
 
-/// `flush`: each of at most `H3S_PENDING_CAP` = 104 pieces written, `H3S_PENDING_BYTES` = 1 MiB in all.
+/// `flush`: each of at most `H3S_PENDING_CAP` = 104 pieces written, `H3S_PENDING_BYTES`, under 1 MiB, in all.
 pub open spec fn m_h3s_flush() -> nat {
     104 * (m_c_write(0) + 4 * m_c_small()) + 4 * 0x10_0000 + 0x1000
 }
@@ -586,7 +586,7 @@ const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= 40);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<crate::sent::SentRecord>>() <= 104);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<()>>() <= 32);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::sent::RecFrame>>() <= 32);
-const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recovery::state::Batch>>() <= 24);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::recovery::state::Batch>>() <= 152);
 const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<crate::h3s_glue::PEntry>>() <= 48);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<Box<h3::head::SecRequest>>>() <= 40);
 const _: () = assert!(core::mem::size_of::<h3::head::SecRequest>() <= HELD_BOX);

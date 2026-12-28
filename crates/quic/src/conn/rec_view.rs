@@ -153,8 +153,8 @@ pub open spec fn conn_ld_timed(old: SpecConn, new: SpecConn) -> bool {
     &&& ld_by(old.ld, new.ld, LdCause::Timer { e: new.v_ld_env(), t: new.v_now_spec() })
     &&& new.v_phase_spec() is Open ==> new.ld.now_state().v.rtt.contains_key(new.v_ld_env().active)
     &&& new.v_phase_spec() is Open ==> let_out(new, new.v_ld_env())
-    // RFC 9002 §7.7: a timer that did anything gave a new burst.
-    &&& new.ld == old.ld || new.ld.now_state().v.burst_sent == 0
+    // RFC 9002 §7.7: the timer gave a new burst if it declared a loss or a PTO, and else none.
+    &&& new.ld.now_state().v.burst_sent == if crate::api_spec::ld_out::ran_out(new.ld, old.ld.steps.len() as int) { 0 } else { old.ld.now_state().v.burst_sent }
 }
 
 /// If §8.1's limit lets a probe of some space out by `e`, the active path has room by its history.

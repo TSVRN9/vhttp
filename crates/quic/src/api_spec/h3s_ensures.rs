@@ -29,7 +29,7 @@ use crate::recv_stream::SpecStreamEvent;
 use crate::recv_stream::event_views;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use h3::api_spec::h3_own::own_answer;
+use h3::api_spec::h3_own::{own_answer, rfc_own_status};
 #[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
@@ -230,10 +230,10 @@ pub proof fn lemma_h3s_fed_grew(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH
 
 /// One request stream over calls in which the application answered nothing: the bytes heard on it (`hd0` to `hd1`) only
 /// grow, and h3 wrote nothing on it, or, on a stream not written before, the whole answer those bytes ask h3 itself for
-/// (`own_answer`).
+/// (`own_answer`), and those heard before did not ask yet: h3 answers when it hears, or never.
 pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq<u8>) -> bool {
     &&& hd0.is_prefix_of(hd1)
-    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
+    &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1) && rfc_own_status(hd0) is None)
 }
 
 /// `h3s_talk_one` of every request stream; and on every stream, ours too, what was emitted stays.
@@ -347,6 +347,7 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    &&& crate::conn::conn_owed_kept(old.v_conn_spec(), new.v_conn_spec())
     // No call it makes touches the paths.
     &&& new.v_conn_spec().paths == old.v_conn_spec().paths
     // What h3 wrote on its own is the answer the stream's bytes ask for.

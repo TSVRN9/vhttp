@@ -675,7 +675,7 @@ proof fn lemma_stretch_carries(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Pa
 pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64)
     requires
         ld_ok(o),
-        ld_roomed(o, n),
+        ld_mute(o, n),
         sent_more(sents(o.steps), sents(n.steps), ps, q, t),
         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
     ensures
@@ -683,8 +683,9 @@ pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>
 {
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> room_act((#[trigger] n.steps[i]).act)) by {
-        reveal(ld_roomed);
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> mute_act((#[trigger] n.steps[i]).act)) by {
+        reveal(ld_dry);
+        reveal(ld_unloaded);
     }
     assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
         reveal(LdRun::grew);
@@ -711,7 +712,7 @@ pub(super) proof fn lemma_stretch_low(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>
 pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, t: u64, done: HsDone, done2: HsDone)
     requires
         ld_ok(o),
-        ld_roomed(o, n),
+        ld_mute(o, n),
         sent_more(sents(o.steps), sents(n.steps), ps, q, t),
         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
         told_held(o, done),
@@ -722,8 +723,9 @@ pub proof fn lemma_told_sent(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: Path
     let (f, f1) = (Claim::Is(RecFrame::HandshakeDone), RecFrame::HandshakeDone);
     let (i0, m) = (o.steps.len() as int, n.steps.len() as int);
     let (a, b) = (sents(o.steps), sents(n.steps));
-    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> room_act((#[trigger] n.steps[i]).act)) by {
-        reveal(ld_roomed);
+    assert(n.grew(o) && ok_kept(o, n) && forall|i: int| i0 <= i < m ==> mute_act((#[trigger] n.steps[i]).act)) by {
+        reveal(ld_dry);
+        reveal(ld_unloaded);
     }
     assert(n.steps.take(i0) =~= o.steps && i0 <= m) by {
         reveal(LdRun::grew);
@@ -752,7 +754,7 @@ proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, 
         told_held(n, done),
         o.steps.len() <= n.steps.len(),
         n.steps.take(o.steps.len() as int) == o.steps,
-        forall|i: int| o.steps.len() <= i < n.steps.len() ==> room_act((#[trigger] n.steps[i]).act),
+        forall|i: int| o.steps.len() <= i < n.steps.len() ==> mute_act((#[trigger] n.steps[i]).act),
         forall|x: int| sents(o.steps).len() <= x < sents(n.steps).len() ==> carries(sents(n.steps)[x], #[trigger] flying(ps)[x - sents(o.steps).len()], q, t),
         sents(n.steps).len() == sents(o.steps).len() + flying(ps).len(),
         forall|i: int| 0 <= i < ps.len() ==> frames_sendable((#[trigger] ps[i]).frames, ps[i].kind),
@@ -786,7 +788,7 @@ proof fn lemma_told_done(o: LdRun, n: LdRun, ps: Seq<SpecOutPacket>, q: PathId, 
 pub proof fn lemma_told_unsent(o: LdRun, n: LdRun, done: HsDone)
     requires
         ld_ok(o),
-        ld_roomed(o, n),
+        ld_mute(o, n),
         sents(n.steps) == sents(o.steps),
         told_held(o, done),
     ensures

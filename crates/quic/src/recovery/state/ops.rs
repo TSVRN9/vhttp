@@ -451,6 +451,20 @@ impl Recovery {
             assert forall|j: int| 1 <= j < self.len implies (#[trigger] self.at(j)).next@ == 0 by {
                 assert(self.at(j) == old(self).at(j));
             }
+            assert forall|j: int| 0 <= j < self.len implies est_ok(#[trigger] self.at(j), self.slots@, self.n as nat) by {
+                assert(self.at(j) == old(self).at(j));
+                reveal(est_ok);
+                let c = self.at(j);
+                assert(!c.est@.contains_key(q)) by {
+                    lemma_smap_total(s0, nn, f_rtt(), q);
+                    lemma_smap_total(s0, nn, f_cc(), q);
+                }
+                assert forall|m: int| 0 <= m < MAX_PATHS implies #[trigger] c.bases@[m] == if m < self.n { est_base(c.est@, self.slots@[m].id) } else { u64::MAX } by {
+                    if m < n {
+                        assert(self.slots@[m] == s0[m]);
+                    }
+                }
+            }
             assert forall|j: int| 0 <= j < self.n implies (#[trigger] self.slots@[j]).run@ == slot_fold(
                 self.slots@[j],
                 self.prefix(),

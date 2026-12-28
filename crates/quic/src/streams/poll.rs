@@ -361,6 +361,64 @@ impl Streams {
         }
     }
 
+    /// Entry `i`'s pending STOP_SENDING (split from `poll_stops` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn stop_at(&mut self, k: u64, Ghost(i): Ghost<usize>, room: &mut usize, out: &mut Vec<Frame>, Ghost(s0): Ghost<Streams>, Ghost(pre): Ghost<Seq<Frame>>, Ghost(budget): Ghost<nat>)
+        requires
+            kept(s0, *old(self)),
+            sends_same(s0, *old(self)),
+            out_ok(s0, pre, budget, old(out)@, *old(room)),
+            out_tx(*old(self), pre.len() as int, old(out)@),
+            credit_tx(s0, *old(self), pre.len() as int, old(out)@),
+            no_piece(old(out)@, pre.len() as int),
+            i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
+        ensures
+            kept(s0, *final(self)),
+            sends_same(s0, *final(self)),
+            out_ok(s0, pre, budget, final(out)@, *final(room)),
+            out_tx(*final(self), pre.len() as int, final(out)@),
+            credit_tx(s0, *final(self), pre.len() as int, final(out)@),
+            no_piece(final(out)@, pre.len() as int),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_entries_bound(*self);
+            lemma_id_bound(*self, i as int);
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+        }
+        let id = k;
+        let (ent, _) = self.entries.em_get(k, Ghost(i));
+        let ps = match &ent.recv {
+            Some(r) => r.pending_stop(),
+            None => None,
+        };
+        if let Some(code) = ps {
+            proof {
+                self.entries@[i as int].recv->0.lemma_wf();
+                lemma_rx_part_at(*self, i as int);
+                assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
+            }
+            let ghost oo = out@;
+            if emit(
+                Frame::StopSending { stream_id: id, error_code: code },
+                room,
+                out,
+                Ghost(s0),
+                Ghost(pre),
+                Ghost(budget),
+                Ghost(*self),
+            ) {
+                let ghost sm = *self;
+                self.marks = Ghost(self.marks@.sent(out@.last()@));
+                proof {
+                    lemma_ctl_marked(s0, sm, *self, pre.len() as int, oo, out@, RecFrame::StopSending { id, code }, None);
+                }
+                self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
+            }
+        }
+    }
+
     /// Every pending STOP_SENDING.
     #[verifier::spinoff_prover]
     pub(super) fn poll_stops(
@@ -414,43 +472,7 @@ impl Streams {
                 assert(self.entries@[i as int].id == k);
             }
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-            proof {
-                lemma_id_bound(*self, i as int);
-                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-            }
-            let id = k;
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let ps = match &ent.recv {
-                Some(r) => r.pending_stop(),
-                None => None,
-            };
-            if let Some(code) = ps {
-                proof {
-                    self.entries@[i as int].recv->0.lemma_wf();
-                    lemma_rx_part_at(*self, i as int);
-                    assert(rx_part_kept(s0.rx_spec(id), self.rx_spec(id)));
-                }
-                let ghost oo = out@;
-                if emit(
-                    Frame::StopSending { stream_id: id, error_code: code },
-                    room,
-                    out,
-                    Ghost(s0),
-                    Ghost(pre),
-                    Ghost(budget),
-                    Ghost(*self),
-                ) {
-                    let ghost sm = *self;
-                    self.marks = Ghost(self.marks@.sent(out@.last()@));
-                    proof {
-                        lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
-                        lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
-                        lemma_tidy_same(sm, *self);
-                        lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
-                    }
-                    self.recv_op_at(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@));
-                }
-            }
+            self.stop_at(k, Ghost(i), room, out, Ghost(s0), Ghost(pre), Ghost(budget));
             proof {
                 lemma_entries_bound(*self);
             }
@@ -531,8 +553,11 @@ impl Streams {
                 }
             } else if op == 2 {
                 r.stop_lost();
-            } else {
+            } else if r.read_any() {
                 r.credit_lost();
+            } else {
+                // More credit goes only to a stream of which bytes came.
+                proof { r.lemma_unread_unclaimed(); }
             }
             proof {
                 lemma_ctl(r0, r, inp);
@@ -1037,8 +1062,11 @@ impl Streams {
                 }
             } else if op == 2 {
                 r.stop_lost();
-            } else {
+            } else if r.read_any() {
                 r.credit_lost();
+            } else {
+                // More credit goes only to a stream of which bytes came.
+                proof { r.lemma_unread_unclaimed(); }
             }
             proof {
                 lemma_ctl(r0, r, inp);
@@ -1160,6 +1188,46 @@ proof fn lemma_round(b0: nat, u: nat, n: nat, m: nat, o: nat, cc: nat, w: nat)
         ;
         assert((n + 1) * cc == n * cc + cc) by (nonlinear_arith);
     }
+}
+
+/// `ctl_reset_b`'s and `ctl_stop_b`'s frame, marked as sent (split from them for the rlimit): `o` is `oo` and the frame, `d` its
+/// record, `x` the stream it resets.
+#[verifier::spinoff_prover]
+proof fn lemma_ctl_marked(s0: Streams, sm: Streams, s2: Streams, n: int, oo: Seq<Frame>, o: Seq<Frame>, d: RecFrame, x: Option<u64>)
+    requires
+        kept(s0, sm),
+        sends_same(s0, sm),
+        out_tx(sm, n, o),
+        credit_tx(s0, sm, n, oo),
+        0 <= n <= oo.len(),
+        o == oo.push(o.last()),
+        s2 == (Streams { marks: s2.marks, ..sm }),
+        s2.marks@ == sm.marks@.sent(o.last()@),
+        crate::rec_frames::desc_spec(o.last()@) == Some(d),
+        match x {
+            Some(id) => {
+                &&& o.last()@ matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id
+                &&& created(sm.ids, id)
+                &&& forall|k: int|
+                    0 <= k < sm.entries@.len() && (#[trigger] sm.entries@[k]).id == id ==> (sm.entries@[k].send matches Some(p) ==> is_reset(
+                        p.state(),
+                    ))
+            },
+            None => o.last()@ is StopSending,
+        },
+    ensures
+        kept(s0, s2),
+        sends_same(s0, s2),
+        out_tx(s2, n, o),
+        credit_tx(s0, s2, n, o),
+        s2.marks@.out.contains(is(d)),
+        crate::streams::marks_up(sm.marks@, s2.marks@),
+        forall|j: u64| #[trigger] s2.rx_spec(j) == sm.rx_spec(j),
+{
+    lemma_says(sm.marks@, o.last()@, d);
+    lemma_marked(s0, sm, s2, n, o, x);
+    lemma_tidy_same(sm, s2);
+    lemma_credit_tx_push(s0, sm, s2, n, oo, o.last());
 }
 
 /// The control frames the poll sends, each within `CTL_MIN` bytes.
@@ -1726,6 +1794,31 @@ fn poll_chunk_b(
     }
 }
 
+/// Three passes that sent nothing with room for it (`sa` after the second, `sf` after the third): each left the state as it
+/// found it, and found nothing owed.
+#[verifier::spinoff_prover]
+proof fn lemma_none_due(s0: Streams, sa: Streams, sf: Streams)
+    requires
+        s0.wf(),
+        sa.wf(),
+        s0.conn_recv.pending_spec() is None,
+        s0.ids.pending_max_streams_spec(true) is None,
+        s0.ids.pending_max_streams_spec(false) is None,
+        forall|x: u64| !(#[trigger] avl::has_key(s0.entries.ix_set_of(0), x)),
+        forall|x: u64| !(#[trigger] avl::has_key(s0.entries.ix_set_of(1), x)),
+        new_goes(sa) ==> forall|x: u64| !(#[trigger] avl::has_key(sa.entries.ix_set_of(2), x)),
+        sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send,
+        sf.entries@ == s0.entries@ && sf.conn_send == s0.conn_send && sf.ids == s0.ids && sf.conn_recv == s0.conn_recv,
+    ensures
+        !sf.tx_due(),
+{
+    lemma_set_empty(s0, 0);
+    lemma_set_empty(s0, 1);
+    if new_goes(s0) {
+        lemma_set_empty(sa, 2);
+    }
+}
+
 /// `poll_frames_b`'s contract, from what its three passes did (`sf`): only the cursor moves after them.
 proof fn lemma_poll_end(s0: Streams, sf: Streams, s1: Streams, budget: usize, pre: Seq<Frame>, out: Seq<Frame>)
     requires
@@ -1831,18 +1924,8 @@ impl Streams {
             lemma_poll_post(s0, *self, pre, b, out@, room);
             assert(pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() ==> !self.tx_due()) by {
                 if pre.len() < crate::sent::MAX_REC_FRAMES && budget >= POLL_MIN && out@.len() == pre.len() {
-                    // Nothing sent: each step left the state as it found it, and found nothing owed.
                     assert(sm == s0);
-                    assert(s0.conn_recv.pending_spec() is None);
-                    lemma_set_empty(s0, 0);
-                    lemma_set_empty(s0, 1);
-                    assert(sa.entries@ == s0.entries@ && sa.conn_send == s0.conn_send);
-                    if new_goes(s0) {
-                        lemma_set_empty(sa, 2);
-                    }
-                    assert(self.entries@ == s0.entries@ && self.conn_send == s0.conn_send && self.ids == s0.ids
-                        && self.conn_recv == s0.conn_recv);
-                    assert(!self.tx_due());
+                    lemma_none_due(s0, sa, *self);
                 }
             }
         }
@@ -2453,10 +2536,7 @@ impl Streams {
                 self.marks = Ghost(self.marks@.sent(out@.last()@));
                 proof {
                     Budget::ask(bud, frame_push());
-                    lemma_says(sm.marks@, out@.last()@, RecFrame::ResetStream { id, code, final_size: fs });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@, Some(id));
-                    lemma_tidy_same(sm, *self);
-                    lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
+                    lemma_ctl_marked(s0, sm, *self, pre.len() as int, oo, out@, RecFrame::ResetStream { id, code, final_size: fs }, Some(id));
                 }
                 self.commit_reset_at_b(k, Ghost(i), Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
@@ -2545,10 +2625,7 @@ impl Streams {
                 self.marks = Ghost(self.marks@.sent(out@.last()@));
                 proof {
                     Budget::ask(bud, frame_push());
-                    lemma_says(sm.marks@, out@.last()@, RecFrame::StopSending { id, code });
-                    lemma_marked(s0, sm, *self, pre.len() as int, out@, None);
-                    lemma_tidy_same(sm, *self);
-                    lemma_credit_tx_push(s0, sm, *self, pre.len() as int, oo, out@.last());
+                    lemma_ctl_marked(s0, sm, *self, pre.len() as int, oo, out@, RecFrame::StopSending { id, code }, None);
                 }
                 self.recv_op_at_b(k, Ghost(i), 0, Ghost(s0), Ghost(pre.len() as int), Ghost(out@), Tracked(bud));
             }
@@ -2601,11 +2678,10 @@ impl Streams {
                 lemma_sized();
             }
         }
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
             lemma_entries_bound(*self);
             lemma_id_bound(*self, i as int);
-            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+            assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni)) by { reveal(wf_entries); }
         }
         let id = k;
         let ent = self.entries.em_get_b(k, Ghost(i), Tracked(bud));

@@ -52,9 +52,13 @@ pub open spec fn peer_id_allowed(id: u64, max_streams: u64) -> bool {
     id / 4 < max_streams
 }
 
-// RFC 9114 opens at most control + QPACK encoder + QPACK decoder streams; h3 opens only stream 3 today.
-/// The most unidirectional streams we open.
+// RFC 9114 opens at most control + QPACK encoder + QPACK decoder streams.
+/// The unidirectional streams of ours that there is room for (`max_entries`, `EV_CAP`).
 pub const MAX_OWN_UNI: u64 = 3;
+
+/// The most unidirectional streams we open: h3 opens only the control stream, 3. A frame of the client's for another of ours names a
+/// stream not created (RFC 9000 §19.5, §19.10).
+pub const OPEN_UNI: u64 = 1;
 
 /// What a peer stream ID did: name a stream already open, or open `count` new streams of its
 /// type, the lowest being `first`.
@@ -88,7 +92,7 @@ impl StreamIds {
         &&& self.peer_bidi.window_spec() <= self.peer_bidi.limit_spec()
         &&& self.peer_uni.window_spec() <= self.peer_uni.limit_spec()
         &&& self.local_uni.max_spec() <= MAX_STREAMS_LIMIT
-        &&& self.local_uni.used_spec() <= MAX_OWN_UNI
+        &&& self.local_uni.used_spec() <= OPEN_UNI
     }
 
     /// The per-direction part of the invariant that `lemma_wf` exports.
@@ -175,7 +179,7 @@ impl StreamIds {
             self.local_uni_limit_spec() == self.local_uni_spec().max_spec(),
             self.local_uni_limit_spec() <= MAX_STREAMS_LIMIT,
             self.local_uni_spec().used_spec() <= self.local_uni_limit_spec(),
-            self.local_uni_spec().used_spec() <= MAX_OWN_UNI,
+            self.local_uni_spec().used_spec() <= OPEN_UNI,
             forall|id: u64| #[trigger]
                 self.peer_created_spec(id) == (if id % 4 == 0 {
                     id / 4 < self.peer_opened_spec(true)
@@ -481,7 +485,7 @@ impl StreamIds {
             // QS-4: the peer limits (MAX_STREAMS sent, RFC 9000 §4.6) change only in `commit_max_streams`.
             forall|b: bool| #[trigger] final(self).peer_limit_spec(b) == old(self).peer_limit_spec(b),
             ok == (id == 4 * old(self).local_uni_spec().used_spec() + 3
-                && old(self).local_uni_spec().available_spec() > 0 && id / 4 < MAX_OWN_UNI),
+                && old(self).local_uni_spec().available_spec() > 0 && id / 4 < OPEN_UNI),
             ok ==> final(self).local_uni_spec().used_spec() == old(self).local_uni_spec().used_spec()
                 + 1 && final(self).local_uni_limit_spec() == old(self).local_uni_limit_spec(),
             !ok ==> *final(self) == *old(self),
@@ -498,7 +502,7 @@ impl StreamIds {
             self.local_uni.lemma_wf();
         }
         if id % 4 == 3 && id / 4 == self.local_uni.used() && self.local_uni.available() > 0 && id
-            / 4 < MAX_OWN_UNI {
+            / 4 < OPEN_UNI {
             self.local_uni.consume(1);
             true
         } else {
