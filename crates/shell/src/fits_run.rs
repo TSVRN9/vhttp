@@ -238,7 +238,7 @@ pub proof fn lemma_open_any(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
             let j = w.who[c];
             let (e, r, m) = (run[i].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].q.h3s.conn.ld, run[i + 1].slots[c].addrs);
             let (o, b, xs) = (e.steps.len() as int, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int));
-            &&& run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+            &&& run[i].slots.contains_key(c) && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
             &&& w2.who[c] == j && 0 <= j < w.ls.len() <= w2.ls.len() && w.ls[j].acts.len() <= w2.ls[j].acts.len()
             &&& starts_at(h, r, units[i] is Transmit, o, b, xs, m)
             &&& whole_of(run, units, i + 1)[j] == roaded(run[i], run[i + 1], c, woven(r, m, units[i] is Transmit, o, b, xs), b.len() as int)

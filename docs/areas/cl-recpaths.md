@@ -31,6 +31,13 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 
 - Step 1 (`paths_burst::lemma_burst_end`): `burst_fits` of every life, in `act_ok::life_had`. `window_left` of a client that does not stay
   asks nothing of the burst limit. No server fix was needed.
+- Step 2 (`paths_kept::lemma_kept_end`): `lost_counted` of every life. Of a client that does not stay, `window_left` asks that the losses
+  are counted only of a datagram that may take of the records kept for probes (`takes_reserve`); of any other, `persists_counted`
+  (mm-persist-all, as of a client that stays) is enough.
+- Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so of
+  a connection still open after the transmit it should hold without it (not proved). A transmit that ends the connection drops that unit's
+  recovery acts (`put_all`): a `Counted` before a HANDSHAKE_DONE or path datagram of it would be missing from the life. No such history was
+  built or checked; it would be a gap in how the acts are recorded, not a server bug.
 
 ## Where the server and the statement differ with several paths (found reading; to fix before step 4)
 
