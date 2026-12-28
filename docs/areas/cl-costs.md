@@ -32,7 +32,8 @@ integration branch (1,548 commits missing), so nothing was taken from it.
 
 ## The parser fns without a step bound
 
-17 of 37 (`parse_path` got one: it no longer calls `copy_from_slice`).
+18 of 37, as before. `parse_path` got one when it stopped calling `copy_from_slice`, but ct-check then asks every bounded
+cost root for a selftest vector that completes, and it has none; reverted. It needs the reads byte by byte and that vector.
 
 | Behind | Fns | What it needs |
 |---|---|---|

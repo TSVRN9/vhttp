@@ -9,7 +9,6 @@ bounded quic::frame::parse_close deg=1 len(b)
 bounded quic::frame::parse_crypto deg=1 len(b)
 bounded quic::frame::parse_frame_type deg=1 len(b)
 bounded quic::frame::parse_one_varint deg=1 len(b)
-bounded quic::frame::parse_path deg=0
 bounded quic::frame::parse_reset_stream deg=1 len(b)
 bounded quic::frame::parse_stream deg=1 len(b)
 bounded quic::frame::parse_two_varints deg=1 len(b)
@@ -34,4 +33,5 @@ none quic::frame::parse_frame Unresolved
 none quic::frame::parse_frame_body Unresolved
 none quic::frame::parse_frame_fields Unresolved
 none quic::frame::parse_new_connection_id Unresolved
+none quic::frame::parse_path Unresolved
 none quic::payload::parse_payload Unsupported

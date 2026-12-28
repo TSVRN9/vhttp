@@ -1550,9 +1550,8 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     if b.len() < 8 {
         return (None, Ghost(0));
     }
-    // Read byte by byte: ctmir gives `copy_from_slice` no step bound.
-    let d: [u8; 8] = [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-    assert(d@ =~= b@.subrange(0, 8));
+    let mut d = [0u8; 8];
+    d.copy_from_slice(slice_subrange(b, 0, 8));
     let f = if ty == FRAME_PATH_CHALLENGE {
         Frame::PathChallenge(d)
     } else {
