@@ -309,7 +309,7 @@ pub open spec fn flight_cap() -> nat {
 /// The fit check of QSG-R2 against TLS's send bound, with `TLS_SEND_MAX` symbolic: a call that completes the handshake
 /// (`receive`, `accept`, `pump_backlog`) has, beyond its per-byte terms, the flight's writes, at most three TLS calls'
 /// fixed parts (Initial, Handshake, the 1-RTT refeed), two `B_PUMP` glue calls (settle's pump and `crypto_drop`) and at
-/// most 32 more glue calls' fixed parts, all within `c_qs_unit` (8.02e10 of 1.37e11 at `TLS_SEND_MAX` = 67,322).
+/// most 32 more glue calls' fixed parts, all within `c_qs_unit` (3.78e10 of 1.37e11 at `TLS_SEND_MAX` = 67,322).
 pub proof fn lemma_ledger_flight()
     ensures
         flight_cap() + 3 * tls::api::x_tls_on_crypto(0) + 2 * (0x6_C000 * (B_PUMP as nat + 1) + k_h3s()) + 32 * k_h3s()
