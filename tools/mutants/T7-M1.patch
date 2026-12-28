@@ -16,7 +16,7 @@ index 3f031d9ea..b1830e4c4 100644
          }
          // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
          let io = self.contig - self.base;
--        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES {
+-        if h - io > MAX_CRYPTO_BUFFER || h > MAX_CRYPTO_HELD || c - run > MAX_CRYPTO_RANGES as u64 {
 +        if offset + data.len() as u64 > self.contig + MAX_CRYPTO_BUFFER {
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close

@@ -228,14 +228,6 @@ impl Arena {
         r
     }
 
-    /// The length is a `usize`, so sums of positions within it do not overflow.
-    pub proof fn lemma_len_fits(&self)
-        ensures
-            self@.len() <= usize::MAX,
-    {
-        assert(self@.len() == self.len as nat);
-    }
-
     pub fn len(&self) -> (r: usize)
         ensures
             r == self@.len(),

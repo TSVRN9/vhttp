@@ -982,9 +982,8 @@ impl Section {
             }
             r
         } else {
-            proof {
-                self.arena.lemma_len_fits();
-            }
+            // the arena's length is a `usize`, so the record's bounds add without overflow
+            let _len = self.arena.len();
             let s = rec.at as usize + rec.nlen as usize;
             let r = self.arena.piece(s + at, s + rec.vlen as usize);
             proof {

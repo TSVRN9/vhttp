@@ -13,4 +13,4 @@ index 3f031d9ea..caacbf1b7 100644
 +            work = work + cw + cw2;
              lemma_ooo_count(a, offset, data@);
          }
-         let run: usize = if self.contig > self.base {
+         let run: u64 = if self.contig > self.base {
