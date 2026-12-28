@@ -1,0 +1,37 @@
+# tools/ct_leak.py's input. `mask FN N`: FN calls crypto::bignum::ct_mask N times. `allow KIND FN FILE: TEXT`:
+# a branch or address in crypto that takes a mask-derived value and may, keyed by the source line's text, each under
+# the reason it may. A line no finding matches is an error. `allow memcheck - FILE: TEXT` is the same for a report of the
+# memory check on the object code.
+
+mask crypto::bignum::cond_sub 1
+mask crypto::bignum::select_n 1
+mask crypto::p256::scalar_or_one 1
+mask crypto::p256::sel_pt 1
+
+# TRUSTED.md ct-declassify rows: whether d is in [1, n - 1] (and, for ECDH, the result is not O) is this fn's None outcome.
+allow br crypto::p256::p256_public_key p256.rs: if !crate::ct::declassify(ok) {
+allow br crypto::p256::ecdh_out p256.rs: let r = if crate::ct::declassify(good) == 0 {
+# TRUSTED.md ct-declassify rows: the RFC 6979 retries (k out of range, r = 0, s = 0), seen in the loop count.
+allow br crypto::ecdsa::attempt ecdsa.rs: if crate::ct::declassify(scalar_in_range(t)) {
+allow br crypto::ecdsa::attempt ecdsa.rs: if crate::ct::declassify(is_zero4(&r)) == 0
+allow br crypto::ecdsa::attempt ecdsa.rs: && crate::ct::declassify(is_zero4(&s)) == 0
+# Whether an attempt yielded a signature: each attempt's outcome was declassified in `attempt`.
+allow br crypto::ecdsa::p256_ecdsa_sign ecdsa.rs: if found {
+# The peer's public key, decoded and checked on the curve: public input. The taint is this analysis's: it is
+# context-insensitive, and fe_from_be and the field operations also run on secrets.
+allow br crypto::p256::p256_ecdh p256.rs: if bo == 0 {
+allow br crypto::p256::p256_ecdh p256.rs: if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
+allow br crypto::p256::p256_ecdh p256.rs: if on_curve_fe(x, y) {
+
+# The memory check's reports: the declassified outcomes (TRUSTED.md ct-declassify rows).
+# AES-GCM accept or reject (`tag_ne`'s bit), in `open` and in `open_sel`.
+allow memcheck - gcm.rs: if ne {
+allow memcheck - gcm_sel.rs: if ne {
+# The key's range and the ECDH outcome, the fn's own None.
+allow memcheck - p256.rs: if !crate::ct::declassify(ok) {
+allow memcheck - p256.rs: let r = if crate::ct::declassify(good) == 0 {
+# The RFC 6979 retries and whether an attempt yielded a signature.
+allow memcheck - ecdsa.rs: if crate::ct::declassify(scalar_in_range(t)) {
+allow memcheck - ecdsa.rs: if crate::ct::declassify(is_zero4(&r)) == 0
+allow memcheck - ecdsa.rs: && crate::ct::declassify(is_zero4(&s)) == 0
+allow memcheck - ecdsa.rs: if found {
