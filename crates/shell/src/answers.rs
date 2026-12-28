@@ -269,7 +269,7 @@ pub proof fn lemma_same_who(old: SpecServer, u: Unit, new: SpecServer, p: (int, 
     assert(r.0.who.dom().contains(c));
     if u is Datagram && new.slots != old.slots {
         let n = new_slot(old, new);
-        if route_spec(old.route, u->Datagram_d) is NewInitial {
+        if shell_route(old, u->Datagram_d, u->Datagram_from) is NewInitial {
             assert(new.slots.contains_key(n) && !old.slots.contains_key(n));
         }
     }
@@ -481,26 +481,144 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     ensures
         answered_ok(h, cfg, ls, at),
 {
+    hide(route_spec);
     hide(server_ok_run);
     let k = lemma_added(h, cfg, run, units, at);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
     lemma_prefix(h, cfg, run, units, k + 1);
     assert(old.hist.is_prefix_of(h));
+    lemma_answered_unit(h, cfg, run, units, ls, k, at);
+}
+
+/// `lemma_lift_answered` once the unit `k` that took the datagram up is found (apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_answered_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        1 <= at < h.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(route_spec);
+    hide(server_ok_run);
+    let (old, u, new) = (run[k], units[k], run[k + 1]);
+    let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
     if let SpecRoute::Reset(c) = route_spec(old.route, d) {
         if u is Datagram {
             assert(unit_turn(old, u));
-            lemma_tokens_tied(h, cfg, run, units, k);
-            lemma_reset_held(old, d, c);
-            assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
-            lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
-            reveal(answered_ok);
+            lemma_token_taken(h, cfg, run, units, ls, k, c, d);
+            lemma_answered_given(h, cfg, ls, at);
             return;
         }
     }
+    if route_spec(old.route, d) is Reset {
+        // no unit but a datagram's has it, save a starved one whose Initial came past a token of another address: owed nothing here
+        assert(unit_ok(old, u, new));
+        lemma_dropped_initial(old, u, new, d, from, now);
+        crate::theorem::lemma_new_initial(old, d, from);
+        lemma_initial_unanswered(d);
+        reveal(answered_ok);
+        return;
+    }
+    lemma_answered_else(h, cfg, run, units, ls, k, at);
+}
+
+/// The datagram that no token takes: its Version Negotiation packet, or its Stateless Reset.
+#[verifier::spinoff_prover]
+proof fn lemma_answered_else(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        run[k].hist.is_prefix_of(h),
+        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
+        run[k + 1].hist.len() <= h.len(),
+        at == run[k].hist.len(),
+        h[at] is Recv,
+        took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
+        !(route_spec(run[k].route, ev_data(h[at])) is Reset),
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    hide(route_spec);
+    hide(server_ok_run);
     lemma_version(h, cfg, run, units, k, at);
     lemma_reset(h, cfg, run, units, ls, k, at);
     reveal(answered_ok);
+}
+
+/// A datagram that ends in a token given is owed no answer.
+proof fn lemma_answered_given(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
+    requires
+        ends_in_given(h, cfg, ls, at),
+    ensures
+        answered_ok(h, cfg, ls, at),
+{
+    reveal(answered_ok);
+}
+
+/// A datagram that the table takes by its token ends in one that a life was given (`lemma_lift_answered`, apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_token_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, d: Seq<u8>)
+    requires
+        run_told(h, cfg, run, units, ls),
+        one_clock(h),
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        route_spec(run[k].route, d) == SpecRoute::Reset(c),
+        d == ev_data(h[run[k].hist.len() as int]),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        h[run[k].hist.len() as int] is Recv,
+    ensures
+        ends_in_given(h, cfg, ls, run[k].hist.len() as int),
+{
+    hide(server_ok_run);
+    let old = run[k];
+    lemma_tokens_tied(h, cfg, run, units, k);
+    lemma_reset_held(old, d, c);
+    assert(d.subrange(d.len() - 16, d.len() as int) =~= d.skip(d.len() - 16));
+    lemma_given(h, cfg, run, units, ls, k, c, d.skip(d.len() - 16));
+}
+
+/// A unit that took a datagram and is no datagram's, at a token route: one starved of random bytes, past the token (`shell_route`).
+#[verifier::spinoff_prover]
+proof fn lemma_dropped_initial(old: SpecServer, u: Unit, new: SpecServer, d: Seq<u8>, from: Addr, now: u64)
+    requires
+        unit_ok(old, u, new),
+        took(old, u, new, d, from, now),
+        !(u is Datagram),
+        route_spec(old.route, d) is Reset,
+    ensures
+        shell_route(old, d, from) is NewInitial,
+{
+}
+
+/// An Initial that may open a connection is owed neither Version Negotiation nor a Stateless Reset.
+proof fn lemma_initial_unanswered(d: Seq<u8>)
+    ensures
+        quic::route::opens_connection(d, quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat)) ==> rfc_version_negotiation(d) is None
+            && rfc_reset_dcid(d) is None,
+{
 }
 
 /// Version Negotiation.

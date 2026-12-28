@@ -256,7 +256,7 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
         answered(h, old, d, from, now, at),
         new.hist.len() == at + 1,
         new.hist[at] == h[at],
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         token_of(old, d, from, now) is NotOurs,
         retry_sent(old, d, from, now, rnd, new),
     ensures
@@ -290,7 +290,7 @@ proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq
         old.cfg == cfg,
         old.hist.len() > 0 && old.hist[0] is Start,
         answered(h, old, d, from, now, at),
-        route_spec(old.route, d) is NewInitial,
+        shell_route(old, d, from) is NewInitial,
         ev_data(h[at]) == refusal_of(d, token_of(old, d, from, now) is Stale),
         unissued(old, initial_of(d)->Some_0.0),
         ev_data(h[at]).len() <= d.len(),
@@ -301,6 +301,7 @@ proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq
 {
     hide(route_spec);
     reveal(close_bytes);
+    crate::theorem::lemma_new_initial(old, d, from);
     crate::theorem::lemma_initial_ids(d, old.route);
     assert(token_in(h, cfg, at - 1) == token_of(old, d, from, now));
 }
@@ -381,7 +382,7 @@ pub open spec fn sent_how(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 proof fn lemma_lift_version(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, at: int)
     requires
         answered(h, old, d, from, now, at),
-        route_spec(old.route, d) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
+        shell_route(old, d, from) matches SpecRoute::VersionNegotiation(v) && ev_data(h[at]) == v,
     ensures
         versions_told(h, at),
 {
@@ -408,7 +409,7 @@ proof fn lemma_answer_how(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u
 {
     hide(unit_turn);
     assert(new.hist[at] == h[at] && new.hist[at - 1] == h[at - 1]);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::VersionNegotiation(v) => lemma_lift_version(h, old, d, from, now, at),
         SpecRoute::NewInitial => if crate::taken::refused_by(old, d, from, now, ev_data(h[at])) {
             reveal(crate::taken::refused_by);
