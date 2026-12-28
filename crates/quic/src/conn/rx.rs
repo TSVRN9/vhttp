@@ -1265,7 +1265,7 @@ impl Connection {
             packets@.len() == 0 && o.phase_spec() is Open ==> (!(error matches Some((_, h)) && o.gate_spec(path, len, &h)) ==> m.phase_spec() is Open),
             m.now == crate::api_spec::ld_run::clamped(now, o.now),
             Connection::dgram_out(o, m),
-            Connection::rx_steps(o, m, RxCx { path, packets: crate::protect::plains_view(packets@), now: m.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ }),
+            Connection::rx_steps(o, m, RxCx { path, packets: crate::protect::plains_view(packets@), now: m.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand: rand@ }, first),
             m.crypto_came(o, crate::protect::plains_view(packets@)) ==> c.crypto_came(o, crate::protect::plains_view(packets@)),
             m.crypto_came(o, crate::protect::plains_view(packets@)),
             c.rx_rec_req(o, path) == m.rx_rec_req(o, path),
@@ -1274,7 +1274,7 @@ impl Connection {
                 && (c.phase_spec() is Open ==> c.dgram_took(o, path, crate::protect::plains_view(packets@), took))
                 && crate::rfc_conn::conn_took_logged(o.view_spec(), c.view_spec(), path, len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error), took),
         ensures
-            Self::on_datagram_ensures_b(o, c, path, len, packets, error, now, rand),
+            Self::on_datagram_ensures_b(o, c, path, len, packets, error, now, rand, first),
             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), crate::protect::plains_view(packets@)),
     {
         let pv = crate::protect::plains_view(packets@);

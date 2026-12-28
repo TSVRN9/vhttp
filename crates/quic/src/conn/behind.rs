@@ -88,7 +88,7 @@ impl Connection {
         let ps = plains_view(packets@);
         let w = paths_in(n.rx_paths(o, len as nat, rand@), first);
         lemma_rx_rec_steps_unfold(o.rs_view(), n.rs_view(), o.ld_run(), n.ld_run(), path, ps, n.now_spec(), o.peer_ack_tp_spec(), n.rx_rec_req(o, path), w);
-        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o.rs_view()->0, ld: o.ld_run() }, RecSt { v: n.rs_view()->0, ld: n.ld_run() },
+        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o.rs_view()->0, ld: o.ld_run(), active: w.a.active_spec() }, RecSt { v: n.rs_view()->0, ld: n.ld_run(), active: w.b.active_spec() },
             evs, t, path, ps, n.now_spec(), o.peer_ack_tp_spec(), n.rx_rec_req(o, path)) && rx_paths_ok(w, evs, path, ps, n.now_spec(), o.peer_ack_tp_spec());
         reveal(paths_heard);
         if o.paths.ever(q) {

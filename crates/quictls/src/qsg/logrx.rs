@@ -1395,7 +1395,7 @@ proof fn lemma_pass_renewed(a: SpecConn, b: SpecConn, path: PathId, len: usize, 
     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
     let qs = quic::conn::paths_in(w, first);
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, qs);
-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: qs.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: qs.b.active_spec() },
         evs, t, path, packets, t0, tp, req) && quic::conn::rx_paths_ok(qs, evs, path, packets, t0, tp);
     let (k, pn) = (packets[z].kind, packets[z].pn);
     assert((req.recorded)((k, pn))) by {
