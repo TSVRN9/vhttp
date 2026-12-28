@@ -680,3 +680,5 @@ it passed with one lemma for each source and the premises handed between them un
 - **A green `quick.sh` is not the seeds.** `quictls::followed::lemma_stood_early` passed whole in `quick.sh` (checks answered from the incr cache) and failed on all five seeds. The fact it needed stood behind a `closed` accessor
   (`v_peer_ids().zero_len_spec()` in `conn_step_backlog_step`, the field itself in the clause above): call the generated `conn_vocab::unfold::lemma_unfold_v_f` on both states.
 - **`dev.sh` can read far under the whole crate.** `quictls::qsg::given::lemma_pump_parts` with two more `hide`s: 27% in dev, 7.72M in the crate against 7.04M without them. `scripts/quick.sh CRATE/MOD` gives the whole crate's figure.
+## From cl-recacts3
+- **A subrange or prefix equality proved inline beside quantifiers costs half the fn**: moving "the packets of the `n`th act are this subrange of all sent" into a lemma of its own took `shell::probes::lemma_act_probing` from 96% to 51%.

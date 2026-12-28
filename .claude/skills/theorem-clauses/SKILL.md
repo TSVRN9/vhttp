@@ -317,3 +317,8 @@ and the critic lemmas that build an address from nothing then need it to share `
   acknowledged; a count the server keeps of what waits (`retire_unacked`) may hold one again after that (queued anew by Retire Prior To). Where a clause
   excuses the server because of its own count, prove an invariant over that count (`waits_held`: each that waits is carried now), not over the frames' identity,
   and word the excuse by copies on their way (`flies_with`), which is what the count bounds.
+
+## From cl-recacts3
+- **A premise that holds "until a PTO" is usually an invariant of the lives that nobody carried.** `probes owed ⇒ some space unprobed` went in `home_run::home_slot` (between units), not in `home::sync` (between datagrams of the weave),
+  and each kind of unit keeps it its own way (`probes.rs`, `home_rtt::lemma_quiet_roomed`): nothing sent, datagram by datagram, or at the PTO. A fact about where inside a poll recovery acts (eviction before the first send)
+  is proved once on the run model and lifted along the transmit chain (`probes::lemma_chain_evicts`).
