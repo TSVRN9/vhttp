@@ -1154,12 +1154,19 @@ pub open spec fn theirs_at(h: Seq<Ev>, a: Seq<Act>, n: int, j: int) -> bool {
     &&& last_close(frames_in(h, a.take(n + 1)).take(j)) is None
 }
 
+/// Acts `n` to `m` of `a` are of one turn: no clock read among them.
+pub open spec fn same_turn(a: Seq<Act>, n: int, m: int) -> bool {
+    n < m <= a.len() && forall|i: int| n <= i < m ==> !((#[trigger] a[i]) is Tick)
+}
+
 /// TLS stopped with `c` for CRYPTO bytes of the packet that brought the client's close, in front of it: it had not stopped before that packet, it
-/// was handed no byte that is not in front of the close, and some that the packets before had not brought.
+/// was handed no byte that is not in front of the close, and some that the packets before had not brought. It stopped in the turn that took
+/// that packet in: a server that hands the bytes on later is draining, and answers nothing.
 pub open spec fn tls_stop_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, j: int, c: u64) -> bool {
     let (old, front) = (frames_in(h, a.take(n)), frames_in(h, a.take(n + 1)).take(j));
     &&& theirs_at(h, a, n, j)
     &&& tls(h, cfg, l, a.take(n)).2 is None && tls(h, cfg, l, a).2 == Some(c)
+    &&& exists|m: int| #[trigger] same_turn(a, n, m) && tls(h, cfg, l, a.take(m)).2 == Some(c)
     &&& forall|lv: Level| #[trigger] tls_fed(a, lv) <= in_order_of(crypto_chunks(front, kind_at(lv))).len()
     &&& exists|lv: Level| #[trigger] tls_fed(a, lv) > in_order_of(crypto_chunks(old, kind_at(lv))).len()
 }
@@ -1170,11 +1177,13 @@ pub open spec fn tls_stopped_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<
 }
 
 /// HTTP/3 stopped with `c` for bytes of stream `id` in the packet that brought the client's close, in front of it: it read no byte and no end that is
-/// not in front of the close, and of `id` something that the packets before had not brought.
+/// not in front of the close, and of `id` something that the packets before had not brought. It read `id` so far in the turn that took that
+/// packet in.
 pub open spec fn h3_stop_at(h: Seq<Ev>, l: Life, a: Seq<Act>, n: int, j: int, id: u64, c: u64) -> bool {
     let (old, front) = (frames_in(h, a.take(n)), frames_in(h, a.take(n + 1)).take(j));
     let (m, fin) = h3_read(a, id);
     &&& theirs_at(h, a, n, j)
+    &&& exists|k: int| #[trigger] same_turn(a, n, k) && h3_read(a.take(k), id) == (m, fin)
     &&& forall|i: u64| #[trigger] h3_read(a, i).0 <= bytes_in(front, i).len() && (h3_read(a, i).1 ==> ended_at(front, i, h3_read(a, i).0))
     &&& m > bytes_in(old, id).len() || fin && !ended_at(old, id, m)
     &&& m > 0 && rfc_h3_close(h3_seen(h, l, a), id, fin, c)

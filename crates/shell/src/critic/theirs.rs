@@ -420,4 +420,27 @@ pub proof fn lemma_reason_too_late_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     lemma_error_after_theirs_rejects(h, cfg, seq![l], 0, 0, 3, 0, 0);
 }
 
+/// The breach: the server takes the client's close in, reads its clock, and only then has TLS stop. Such a server drained in
+/// silence and answered a turn later (RFC 9000 §10.2.2): that stop excuses nothing.
+pub proof fn lemma_late_tls_stop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, t: int, j: int, c: u64)
+    requires
+        0 <= n < t < a.len() && a[t] is Tick,
+        forall|m: int| n < m <= t ==> (#[trigger] tls(h, cfg, l, a.take(m))).2 != Some(c),
+    ensures
+        !tls_stop_at(h, cfg, l, a, n, j, c),
+{
+    hide(tls);
+}
+
+/// ... and of HTTP/3, which reads the stream only after the clock read.
+pub proof fn lemma_late_h3_stop_rejects(h: Seq<Ev>, l: Life, a: Seq<Act>, n: int, t: int, j: int, id: u64, c: u64)
+    requires
+        0 <= n < t < a.len() && a[t] is Tick,
+        forall|m: int| n < m <= t ==> #[trigger] h3_read(a.take(m), id) != h3_read(a, id),
+    ensures
+        !h3_stop_at(h, l, a, n, j, id, c),
+{
+    hide(rfc_h3_close);
+}
+
 } // verus!
