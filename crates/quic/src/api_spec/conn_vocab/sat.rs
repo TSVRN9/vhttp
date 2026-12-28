@@ -1516,10 +1516,11 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
         z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
         z.hs.peer_tp matches Some(q) ==> q@.initial_max_data == 0,
-        forall|k: int| 0 <= k < z.rx_log.len() ==> !((#[trigger] z.rx_log[k]).p.kind is Handshake),
+        z.rx_log.len() > 0 ==> z.rx_log[0].p.kind is OneRtt,
     ensures
         conn_inv(z),
 {
+    reveal(crate::api_spec::conn_fed::hs_validated);
     if let Some(s) = z.streams.streams {
         s.lemma_grounded();
     }
@@ -1617,7 +1618,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
     &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
-    &&& forall|k: int| 0 <= k < z.rx_log.len() ==> !((#[trigger] z.rx_log[k]).p.kind is Handshake)
+    &&& z.rx_log.len() > 0 ==> z.rx_log[0].p.kind is OneRtt
     &&& sat_unsent(z.lc.lc) && z.cids.local_cids.active_spec().len() == 1
 }
 
@@ -2117,7 +2118,6 @@ proof fn lemma_sat_open_inv_za(w: SatOpen, p: SatOpenParts)
 }
 
 /// `lemma_sat_open_inv`'s views before the send (split for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2127,6 +2127,19 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
         conn_inv(w.zd),
         conn_inv(w.zx),
 {
+    hide(sat_open_base);
+    lemma_sat_open_inv_a1(w, p);
+    lemma_sat_open_inv_a2(w, p);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a1(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zp),
+        conn_inv(w.zq),
+{
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_limits(w, p);
@@ -2134,6 +2147,21 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zp, w.tp);
     lemma_sat_open_inv1(w.zq, w.tp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_inv_a2(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zd),
+        conn_inv(w.zx),
+{
+    lemma_sat_open_ld(w, p);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    lemma_sat_open_tied(w, p);
     lemma_sat_open_inv1(w.zd, w.tp);
     lemma_sat_open_inv1(w.zx, w.tp);
 }

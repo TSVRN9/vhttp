@@ -790,6 +790,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         crate::api_spec::qs_gone::timer_told(v0),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
+        v4.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
@@ -883,6 +884,7 @@ proof fn lemma_pump_end(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         crate::api_spec::qs_link::rx_pkts(v4.v_conn_spec()) == crate::api_spec::qs_acts::got_pkts(v4.log),
         quic::api_spec::conn_fed::trs_lawful(v0.v_conn_spec()),
         quic::api_spec::conn_fed::trs_lawful(v4.v_conn_spec()),
+        v4.v_conn_spec().v_phase_spec() is Open ==> quic::api_spec::conn_fed::hs_validated(v4.v_conn_spec()),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {

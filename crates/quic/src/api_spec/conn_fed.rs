@@ -870,6 +870,7 @@ pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOu
 // ---- What a path's history keeps.
 
 /// RFC 9000 §8.1: once a Handshake packet was processed, the address of the handshake's path is validated (in `conn_inv`).
+#[verifier::opaque]
 pub open spec fn hs_validated(c: SpecConn) -> bool {
     (exists|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake) ==> crate::amp::validated_in(tr(c.paths.paths, c.hs.hs_path))
 }
@@ -883,6 +884,7 @@ pub proof fn lemma_hs_validated(c: SpecConn)
         c.v_phase_spec() is Open ==> hs_validated(c),
 {
     reveal(crate::api_spec::road::road_ok);
+    reveal(hs_validated);
     if c.v_phase_spec() is Open && exists|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake {
         let k = choose|k: int| 0 <= k < c.rx_log.len() && (#[trigger] c.rx_log[k]).p.kind is Handshake;
         super::acks::lemma_got_at(c, k);
