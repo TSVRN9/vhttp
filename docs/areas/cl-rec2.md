@@ -24,3 +24,15 @@ Proof, not done:
   (`quic::api_spec::ld_verdict::lemma_lost_sampled`, verified).
 - `home_lasting::lemma_shown` then takes the duration from the batch (`ld_persist::theorem_persistent` now names it).
 - Critics and RCA.
+
+## Where items 1-2 stand (dev.sh, seed 0; not a check)
+
+Pass: shell late, home, home_ack, home_fired, home_rtt, home_run, home_log, priced, priced_ack, doomed, fated; quic `api_spec::ld_persist`.
+Fails: `shell::home_lasting` `lemma_shown` and `lemma_lasting_declared`. `lemma_shown` now asks `priced(.., r.at(v), ..)` and
+`their_mad(tls(..a))`, which `lemma_lasting_declared` cannot yet give. The walk (`lemma_lasting_step`, `range`, `join`, `weave`, `woven`,
+`lasting_on`) needs the price at each Pump step before a unit's first packet (`v < p`): none of those steps is a frame's, so it
+follows from `home::sync` at the view by `lemma_priced_keep`, and by `home::lemma_calm_range` where a timer declared a loss.
+Also open from the whole-crate run: rlimit in `shell::credit`, `critic::decided`, `critic::used`, `quictls::qsg::QuicServerG::receive_kept`.
+
+Lesson: `lemma_quiet_slot` and the `lemma_quiets_*` went from out of budget to under 52% by taking every `hide` out
+(verus-proof-techniques, move 14).
