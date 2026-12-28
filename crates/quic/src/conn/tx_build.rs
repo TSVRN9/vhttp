@@ -2412,9 +2412,6 @@ impl Connection {
     {
         hide(Connection::wf);
         hide(Connection::built_ok);
-        hide(Connection::space_done);
-        hide(Connection::none_left);
-        hide(Connection::packet_added);
         reveal(Connection::built_pre);
         assert(writes_kept(c.streams, self.streams)) by {
             Connection::lemma_stx_writes(c, *self);
