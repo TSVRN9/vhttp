@@ -1017,8 +1017,20 @@ pub proof fn lemma_no_poll(q: SpecQuicServer, now: u64, q2: SpecQuicServer)
     lemma_transmit_rx(q, now, q2, None, Seq::empty());
     let (m, dg) = lemma_feds_transmit(q, now, q2, None, Seq::empty());
     let (x, y) = (m, q2.h3s.conn);
+    assert(trs_lawful(q.h3s.conn)) by {
+        reveal(transmit_step);
+        reveal(quictls::api_spec::qs_step::both_kept);
+    }
     lemma_fed_some(q.h3s.conn, m, None, 0);
     quic::api_spec::echoes::lemma_echoes_quiet(x, y);
+    assert(y.v_phase_spec() is Open ==> quic::api_spec::conn_fed::takes_fed(x, y)) by {
+        if y.v_phase_spec() is Open {
+            assert(x.hs.hs_path == y.hs.hs_path);
+            reveal(paths_sent);
+            reveal(trs_lawful);
+            quic::api_spec::conn_fed::lemma_takes_unsent(x, y);
+        }
+    }
     assert(conn_fed(x, y, None, 0)) by {
         reveal(close_polled);
         reveal(paths_sent);

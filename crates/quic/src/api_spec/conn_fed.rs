@@ -131,6 +131,34 @@ proof fn lemma_takes_quiet(a: SpecConn, b: SpecConn)
     reveal(takes_fed);
 }
 
+/// A send that sent nothing (RFC 9000 §8.2.1): the histories are as they were, and a path's challenges are told by its history.
+pub proof fn lemma_takes_unsent(a: SpecConn, b: SpecConn)
+    requires
+        b.hs.hs_path == a.hs.hs_path,
+        b.rx_log == a.rx_log,
+        a.paths.paths.wf(),
+        b.paths.paths.wf(),
+        super::path_heard::tr_same(a.paths.paths, b.paths.paths),
+        forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q),
+    ensures
+        takes_fed(a, b),
+{
+    reveal(super::path_heard::tr_same);
+    let (x, y) = (a.paths.paths, b.paths.paths);
+    assert forall|q: PathId| #[trigger] y.has(q) implies crate::conn::chal_same(crate::conn::known_path(x, q), y.path(q)) by {
+        x.lemma_wf();
+        y.lemma_wf();
+        assert(x.has(q));
+        assert(x.ever(q) && y.ever(q));
+        assert(tr(y, q) == tr(x, q));
+        assert(crate::path::path_ok(x.path(q)) && crate::path::path_ok(y.path(q)));
+        assert(super::path_run::val_of(x.path(q)) == super::path_run::val_of(y.path(q))) by {
+            reveal(super::path_run::path_ran);
+        }
+    }
+    lemma_takes_quiet(a, b);
+}
+
 /// Stretch after stretch: `m` is between.
 proof fn lemma_takes_trans(a: SpecConn, m: SpecConn, b: SpecConn)
     requires
@@ -845,7 +873,7 @@ pub open spec fn conn_polled(a: SpecConn, b: SpecConn, r: Option<SpecOutDatagram
         Some(d) => a.out_log.push(d),
         None => a.out_log,
     }) && super::conn_paths::conn_paths_kept(a, b) && paths_sent(a.paths.paths, b.paths.paths, r, now)
-        && forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)
+        && (forall|q: PathId| #[trigger] b.paths.paths.has(q) == a.paths.paths.has(q)) && b.hs.hs_path == a.hs.hs_path
 }
 
 pub proof fn lemma_fed_poll(a: SpecConn, b: SpecConn, now: u64, r: Option<SpecOutDatagram>)
