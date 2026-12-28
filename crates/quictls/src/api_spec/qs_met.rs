@@ -39,6 +39,8 @@ use quic::api_spec::pipe_step::{largest3, pipe_mid};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::passes_flat::{heads, lemma_listed_placed, none_left, placed_all};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::passes::PassCx;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::refusals::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::walk_order::*;
@@ -72,11 +74,17 @@ pub open spec fn walked_all(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<n
     &&& !past_limit(o, d, now) ==> none_left(cx_of(o, d, now), 0, o.kp, offs)
 }
 
+/// The first walk over `d` passed the integrity limit.
+pub open spec fn first_over(o: SpecQuicServer, d: Seq<u8>, now: u64) -> bool {
+    let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    rx_over(r.1, r.2)
+}
+
 /// Packet `i` of those that `opened_by` names lies at `offs[i]` of `d`, the packet in error at `stop`, and no other is left out (`walk_placed`).
 #[verifier::opaque]
 pub open spec fn walked(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat) -> bool {
     walk_placed(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now),
-        past_limit(o, d, now), offs, stop)
+        first_over(o, d, now), offs, stop)
 }
 
 /// The datagram `d` left out entry `i` of those listed, `p`, which opens there or is in error (`bad`), for one of `dropped_for`'s reasons. `took` marks the
@@ -112,6 +120,7 @@ pub open spec fn met(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: Pat
     !bad && got_pkts(n.log).skip(got_pkts(o.log).len() as int).contains(p) || unmet(o, n, d, path, now, off, p, bad)
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_walked(o: SpecQuicServer, d: Seq<u8>, now: u64) -> (r: (Seq<nat>, nat))
     requires
         o.keys.len() == 3,
@@ -248,28 +257,115 @@ proof fn lemma_met_here(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: 
 {
     reveal(met);
     reveal(unmet);
-    let c = o.h3s.conn;
-    let (ks, lg) = (rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(c)), largest3(c));
-    let all = listed_by(o, d, now);
     let bad = tries_at(o, d, off, k) is Err;
     if n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now) && !passed_by(d, off) {
-        assert(placed_all(cx_of(o, d, now), 0, o.kp, all, offs) && offs.contains(off)) by {
-            reveal(walked_all);
-        }
-        let i = choose|i: int| 0 <= i < offs.len() && offs[i] == off;
-        assert(took.len() == all.len());
-        let (q, b) = all[i];
+        let i = lemma_listed_at(o, d, now, off, k, offs);
+        lemma_judged_all(o, n, d, path, now, took);
         lemma_entry_at(o, d, now, off, k, p, offs, i);
-        if !b && took[i] {
-            let ps = heads(all).take(took.len() as int);
-            assert(ps[i] == p);
-            lemma_marked_has(ps, took, i);
-            lemma_among_new(got_pkts(o.log), marked(ps, took), got_pkts(n.log), p);
+        let (q, b) = listed_by(o, d, now)[i];
+        if took[i] {
+            lemma_met_took(o, n, d, path, now, took, i, p);
         } else {
-            assert(!took[i]);
-            assert(left_out(o, n, d, path, now, off, q, b, took, offs, i));
+            lemma_met_left(o, n, d, path, now, off, q, b, took, offs, i);
         }
     }
+}
+
+/// The listed entry at a packet that opens.
+#[verifier::spinoff_prover]
+proof fn lemma_listed_at(o: SpecQuicServer, d: Seq<u8>, now: u64, off: nat, k: PacketKind, offs: Seq<nat>) -> (i: int)
+    requires
+        walked_all(o, d, now, offs),
+        opens_at(d, off, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), k),
+        !past_limit(o, d, now) && !passed_by(d, off),
+    ensures
+        0 <= i < offs.len() && offs[i] == off,
+        offs.len() == listed_by(o, d, now).len(),
+        placed_all(cx_of(o, d, now), 0, o.kp, listed_by(o, d, now), offs),
+{
+    hide(listed_by);
+    hide(over_by);
+    hide(cx_of);
+    let ks = rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn));
+    reveal(walked_all);
+    lemma_cx_reads(o, d, now);
+    lemma_at_offs(cx_of(o, d, now), o.kp, offs, off, k);
+    choose|i: int| 0 <= i < offs.len() && offs[i] == off
+}
+
+proof fn lemma_cx_reads(o: SpecQuicServer, d: Seq<u8>, now: u64)
+    ensures
+        cx_of(o, d, now).d == d,
+        cx_of(o, d, now).keys == rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)),
+        cx_of(o, d, now).largest == largest3(o.h3s.conn),
+{
+}
+
+/// A packet that opens is at one of the offsets, none being left out.
+proof fn lemma_at_offs(w: PassCx, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, offs: Seq<nat>, off: nat, k: PacketKind)
+    requires
+        none_left(w, 0, kp, offs),
+        opens_at(w.d, off, w.keys, kp, w.largest, k),
+        !passed_by(w.d, off),
+    ensures
+        offs.contains(off),
+{
+}
+
+/// Within the integrity limit an open connection judged the whole list, and took nothing in error.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_all(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
+    requires
+        drops_by(o, n, d, path, now, took),
+        n.h3s.conn.v_phase_spec() is Open && !past_limit(o, d, now),
+    ensures
+        took.len() == listed_by(o, d, now).len(),
+        forall|i: int| 0 <= i < took.len() && (#[trigger] listed_by(o, d, now)[i]).1 ==> !took[i],
+{
+    hide(listed_by);
+    hide(over_by);
+    assert forall|i: int| 0 <= i < took.len() && (#[trigger] listed_by(o, d, now)[i]).1 implies !took[i] by {
+        assert(!took[i] || !listed_by(o, d, now)[i].1);
+    }
+}
+
+/// An entry that was processed is in the log.
+#[verifier::spinoff_prover]
+proof fn lemma_met_took(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>, i: int, p: SpecPlain)
+    requires
+        drops_by(o, n, d, path, now, took),
+        0 <= i < took.len() && took[i],
+        listed_by(o, d, now)[i].0 == p,
+    ensures
+        got_pkts(n.log).skip(got_pkts(o.log).len() as int).contains(p),
+{
+    hide(listed_by);
+    hide(judged_by);
+    let ps = heads(listed_by(o, d, now)).take(took.len() as int);
+    assert(ps[i] == p) by {
+        assert(took.len() <= listed_by(o, d, now).len()) by {
+            reveal(judged_by);
+        }
+    }
+    lemma_marked_has(ps, took, i);
+    lemma_among_new(got_pkts(o.log), marked(ps, took), got_pkts(n.log), p);
+}
+
+/// An entry that was not processed, by an open connection, was left out.
+#[verifier::spinoff_prover]
+proof fn lemma_met_left(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, off: nat, q: SpecPlain, b: bool, took: Seq<bool>, offs: Seq<nat>, i: int)
+    requires
+        drops_by(o, n, d, path, now, took),
+        walked_all(o, d, now, offs),
+        n.h3s.conn.v_phase_spec() is Open,
+        0 <= i < took.len() && !took[i],
+        offs[i] == off,
+        listed_by(o, d, now)[i] == (q, b),
+    ensures
+        left_out(o, n, d, path, now, off, q, b, took, offs, i),
+{
+    hide(listed_by);
+    hide(over_by);
 }
 
 /// The entry listed at `off` is the packet that the walk's keys give there.

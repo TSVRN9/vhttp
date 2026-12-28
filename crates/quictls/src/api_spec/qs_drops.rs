@@ -289,15 +289,49 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
     lemma_walk_by(o, d, now);
     lemma_walk_end(o, d, now);
-    let took = lemma_pipe_told(w, c0, m, c1, r.0, o.kp, r.1, r.2, kp1, f1);
-    let cx = cx_of(o, d, now);
-    lemma_all_same(w, cx, r.0.end, r.1, r.2);
-    assert(listed(w, r.0, r.1, r.2) == listed_by(o, d, now));
-    assert(judged_by(o, c1, d, path, now, took));
+    let took = lemma_told(o, d, path, now, rand, m, c1, kp1, f1);
     if let Some(t) = r.0.reset_tail {
         lemma_tail_quiet(c1, c2, t, now);
     }
     lemma_judged_later(o, c1, c2, d, path, now, took);
+    took
+}
+
+/// What the passes of `receive` did with the listed datagram, judged.
+#[verifier::spinoff_prover]
+proof fn lemma_told(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>,
+    f1: nat) -> (took: Seq<bool>)
+    requires
+        o.h3s.conn.v_phase_spec() is Open,
+        o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn),
+        walk_ok(d, rx_keys(o.keys, quic::api_spec::pipe_step::opens_1rtt(o.h3s.conn)), o.kp, largest3(o.h3s.conn), opened_by(o, d, now), error_by(o, d, now)),
+        ({
+            let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+            let w = cx_of(o, d, now);
+            &&& quic::api_spec::passes::first_ok(d, r.0)
+            &&& w.keys.len() == 3 && w.largest.len() == 3
+            &&& r.0.end < d.len() ==> d.len() <= quic::aead::MAX_UDP_PAYLOAD && 0 < r.0.end && packet_at(d, r.0.end) && r.1 == o.kp
+        }),
+        ({
+            let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+            let w = pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, path, now, rand);
+            exists|c2: SpecConn| #[trigger] pipe_mid(w, o.h3s.conn, r.0, r.1, r.2, m, c1, c2, kp1, f1)
+        }),
+    ensures
+        judged_by(o, c1, d, path, now, took),
+        c1.rx_log == o.h3s.conn.rx_log + marked_pkts(path, rx_time(o.h3s.conn, now), o.h3s.conn.out_log.len(), heads(listed_by(o, d, now)).take(
+            took.len() as int), took),
+{
+    hide(rfc_open_datagram_kp);
+    hide(conn_step_on_datagram);
+    let c0 = o.h3s.conn;
+    let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
+    let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
+    let c2 = choose|c2: SpecConn| #[trigger] pipe_mid(w, c0, r.0, r.1, r.2, m, c1, c2, kp1, f1);
+    let took = lemma_pipe_told(w, c0, m, c1, r.0, o.kp, r.1, r.2, kp1, f1);
+    let cx = cx_of(o, d, now);
+    lemma_all_same(w, cx, r.0.end, r.1, r.2);
+    assert(listed(w, r.0, r.1, r.2) == listed_by(o, d, now));
     took
 }
 
@@ -423,6 +457,7 @@ pub proof fn lemma_whole_by(o: SpecQuicServer, d: Seq<u8>, now: u64)
 }
 
 /// The pipeline from `o` to `m`, seen from `n`, later: the log only grew, and nothing reopened.
+#[verifier::spinoff_prover]
 pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         rx_logged(o, m, d),
@@ -435,17 +470,42 @@ pub proof fn lemma_drops_seen(o: SpecQuicServer, m: SpecQuicServer, n: SpecQuicS
     ensures
         drops_by(o, n, d, path, now, took),
 {
+    hide(judged_by);
     let c = o.h3s.conn;
     let ps = heads(listed_by(o, d, now)).take(took.len() as int);
     lemma_judged_later(o, m.h3s.conn, n.h3s.conn, d, path, now, took);
     lemma_whole_by(o, d, now);
-    lemma_pkts_ext(m.log, n.log);
-    lemma_marked(path, rx_time(c, now), c.out_log.len(), ps, took);
-    assert(got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took)) by {
-        reveal(rx_logged);
-        reveal(recs_told);
-        assert(rx_pkts(m.h3s.conn) =~= rx_pkts(c) + marked(ps, took));
-    }
+    lemma_got_prefix(o, m, n.log, d, path, rx_time(c, now), ps, took);
+}
+
+/// The log `l`, later than `m`'s, has the packets marked behind those of `o`.
+#[verifier::spinoff_prover]
+proof fn lemma_got_prefix(o: SpecQuicServer, m: SpecQuicServer, l: Seq<TlsCall>, d: Seq<u8>, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        rx_logged(o, m, d),
+        m.h3s.conn.rx_log == o.h3s.conn.rx_log + marked_pkts(path, t, o.h3s.conn.out_log.len(), ps, took),
+        log_ext(m.log, l),
+    ensures
+        (got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(l)),
+{
+    lemma_got_marked(o, m, d, path, t, ps, took);
+    lemma_pkts_ext(m.log, l);
+}
+
+/// The log of `m` has the packets marked behind those of `o`.
+#[verifier::spinoff_prover]
+proof fn lemma_got_marked(o: SpecQuicServer, m: SpecQuicServer, d: Seq<u8>, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        rx_logged(o, m, d),
+        m.h3s.conn.rx_log == o.h3s.conn.rx_log + marked_pkts(path, t, o.h3s.conn.out_log.len(), ps, took),
+    ensures
+        got_pkts(m.log) =~= got_pkts(o.log) + marked(ps, took),
+{
+    let c = o.h3s.conn;
+    lemma_marked(path, t, c.out_log.len(), ps, took);
+    assert(rx_pkts(m.h3s.conn) =~= rx_pkts(c) + marked(ps, took));
+    reveal(rx_logged);
+    reveal(recs_told);
 }
 
 /// `receive`: each packet of the datagram that opens is taken, or dropped with its reason.

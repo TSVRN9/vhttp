@@ -209,19 +209,52 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
         turn_lost(o, n, d, path, now, off, p, heads(listed_by(o, d, now)).take(took.len() as int), took, i),
         bad ==> p.frames == Seq::<quic::frame::SpecFrame>::empty(),
 {
-    hide(opened_at);
-    hide(refused_at);
-    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+    hide(listed_by);
+    hide(over_by);
     let all = listed_by(o, d, now);
     let ps = heads(all).take(took.len() as int);
     assert(placed_all(cx_of(o, d, now), 0, o.kp, all, offs)) by {
         reveal(walked_all);
     }
     assert(took.len() <= all.len());
+    assert forall|j: int| 0 <= j < took.len() && (#[trigger] all[j]).1 implies !took[j] by {
+        assert(!took[j] || !all[j].1);
+    }
+    lemma_listed_front(o, d, now, offs, took, off, p, bad, i);
+    assert((got_pkts(o.log) + marked(ps, took)).is_prefix_of(got_pkts(n.log)));
+    assert(dropped_for(o.h3s.conn, n.h3s.conn, path, d.len() as usize, rx_time(o.h3s.conn, now), ps, took, i));
+    reveal(turn_lost);
+}
+
+/// What was processed before entry `i` of the list lies in front of it.
+#[verifier::spinoff_prover]
+proof fn lemma_listed_front(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, took: Seq<bool>, off: nat, p: SpecPlain, bad: bool, i: int)
+    requires
+        opens_ready(o),
+        qs_keys_discarded(o),
+        placed_all(cx_of(o, d, now), 0, o.kp, listed_by(o, d, now), offs),
+        took.len() <= listed_by(o, d, now).len(),
+        0 <= i < took.len() && offs[i] == off && listed_by(o, d, now)[i] == (p, bad),
+        forall|j: int| 0 <= j < took.len() && (#[trigger] listed_by(o, d, now)[j]).1 ==> !took[j],
+    ensures
+        ({
+            let ps = heads(listed_by(o, d, now)).take(took.len() as int);
+            &&& ps.len() == took.len() && ps[i] == p
+            &&& forall|j: int| 0 <= j < i && #[trigger] took[j] ==> lies_before(o, d, off, ps[j])
+            &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
+        }),
+        bad ==> p.frames == Seq::<quic::frame::SpecFrame>::empty(),
+{
+    hide(listed_by);
+    hide(opened_at);
+    hide(refused_at);
+    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+    let all = listed_by(o, d, now);
+    let ps = heads(all).take(took.len() as int);
     assert forall|j: int| 0 <= j < i && #[trigger] took[j] implies lies_before(o, d, off, ps[j]) by {
         assert(!all[j].1);
         assert(ps[j] == all[j].0);
-        assert(offs[j] < off);
+        assert(offs[j] < offs[i]);
         lemma_opened_lies(o, d, offs[j], ps[j]);
     }
     assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps[j]).dcid) by {
@@ -232,7 +265,6 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
         let c = choose|c: u64| #[trigger] refused_at(d, off, ks, o.kp, lg, c, p);
         lemma_refused_bare(d, off, ks, o.kp, lg, c, p);
     }
-    reveal(turn_lost);
 }
 
 /// A header in error has no frames.

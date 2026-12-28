@@ -24,7 +24,7 @@ use quic::aead::*;
 use quic::api_spec::conn_rx::conn_rx_run;
 use quic::api_spec::conn_step::{conn_step_accept, conn_step_on_datagram, conn_step_pass};
 use quic::api_spec::passes::{lemma_first_none, lemma_passes_keep, lemma_passes_none, open_next_kp, pass_at, passes, PassCx};
-use quic::api_spec::passes_flat::{heads, lemma_listed_placed, lemma_none_within, lemma_pipe_told, listed, none_left, placed_all};
+use quic::api_spec::passes_flat::{all_over, pipe_told, heads, lemma_listed_placed, lemma_none_within, lemma_pipe_told, listed, none_left, placed_all};
 use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api::conn::conn_inv;
 use quic::api_spec::conn_view::{RxPkt, SpecConn};
@@ -358,7 +358,6 @@ proof fn lemma_first_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, all: Seq<(Sp
     hide(opened_at);
     hide(refused_at);
     hide(opens_at);
-    hide(first_shows);
     assert forall|i: int| 0 <= i < all.len() implies first_shows(d, offs[i], (#[trigger] all[i]).0, all[i].1) && all[i].0.kind is Initial
         && quic::payload::frames_received(all[i].0.frames, all[i].0.kind) by {
         lemma_first_entry(d, ks, offs[i], all[i]);
@@ -404,6 +403,7 @@ proof fn lemma_first_at(d: Seq<u8>, all: Seq<(SpecPlain, bool)>, offs: Seq<nat>,
 }
 
 /// One packet.
+#[verifier::spinoff_prover]
 proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8>, path: PathId, t: u64, f: SpecPlain, all: Seq<(SpecPlain, bool)>,
     took: Seq<bool>, offs: Seq<nat>, off: nat, p: SpecPlain, bad: bool)
     requires
@@ -435,6 +435,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         let m = marked(ps, took);
         let j = choose|j: int| 0 <= j < m.len() && m[j] == p;
         assert(got_pkts(log)[j] == p);
+        assert(!bad && got_pkts(log).contains(p));
     } else {
         assert(forall|j: int| 0 <= j < ps.len() ==> (#[trigger] ps[j]).kind is Initial && quic::payload::frames_received(ps[j].frames, ps[j].kind)) by {
             reveal(first_walk);
@@ -442,7 +443,9 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         lemma_first_left(c0, c, path, len, t, f, ps, took, i);
         if p.dcid == f.dcid && p.scid == f.scid {
             lemma_first_number(log, d, off, path, t, ps, took, i, p.pn);
+            assert(first_refused(log, d, judged_after(d, off, bad), p.pn, marked_pkts(path, t, 0, ps, took.take(i))));
         }
+        assert(first_why(log, d, off, p, bad));
     }
 }
 
@@ -476,6 +479,188 @@ spec fn first_given(c0: SpecConn, c: SpecConn, f: SpecPlain, d: Seq<u8>, path: P
     &&& forall|j: int| 0 <= j < all.len() && (#[trigger] all[j]).1 ==> !took[j]
 }
 
+/// The passes behind `m`, of some key phase at their end (there is none).
+#[verifier::opaque]
+spec fn passed(w: PassCx, m: SpecConn, off: nat, f: nat, c: SpecConn, f1: nat) -> bool {
+    exists|kp1: Option<SpecKeyPhase>| #[trigger] passes(w, m, off, None, f, c, kp1, f1)
+}
+
+/// The connection that `accept_datagram` made before its first datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_first_states(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams)
+    -> (r: (SpecConn, nat))
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+    ensures
+        accept_mid(d, path, now, rand, tp, k, r.0, c, r.1),
+{
+    hide(accept_mid);
+    reveal(accept_datagram_step);
+    let failed = choose|failed: nat| #[trigger] accept_counted(d, path, now, rand, tp, k, c, failed);
+    reveal(accept_counted);
+    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c, failed);
+    (c0, failed)
+}
+
+/// `on_datagram`'s pass over the accepting datagram from `c0`, and the passes behind it.
+#[verifier::opaque]
+spec fn passed_on(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn, c: SpecConn,
+    failed: nat) -> bool {
+    let rx = rfc_open_datagram(d, rx_keys(k, false), none3());
+    let f = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    &&& rx.packets.len() > 0 || rx.error is Some
+    &&& conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0))
+    &&& initial_od(d) == Some(f.dcid)
+    &&& conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    &&& conn_inv(m)
+    &&& passed(accept_cx(d, path, now, rand, k, k[0]->Some_0), m, rx.end, accept_failed(d, k), c, failed)
+}
+
+/// Its pass over the datagram, and the passes behind that one.
+#[verifier::spinoff_prover]
+proof fn lemma_first_pass_of(k: Seq<Option<SpecKeyPair>>, c0: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, failed: nat)
+    -> (m: SpecConn)
+    requires
+        accept_mid(d, path, now, rand, tp, k, c0, c, failed),
+        k.len() == 3,
+        k[0] is Some,
+    ensures
+        passed_on(d, path, now, rand, tp, k, c0, m, c, failed),
+{
+    hide(quic::header::rfc_long_header);
+    hide(quic::conn::conn_accept_cids);
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(rfc_open_datagram);
+    hide(conn_inv);
+    assert(seq![None::<u64>, None, None] =~= none3());
+    let rx = rfc_open_datagram(d, rx_keys(k, false), none3());
+    let (m, kp1, nn) = choose|m: SpecConn, kp1: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets,
+        rx.error, now, rand) && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, k, nn), m, rx.end, None, accept_failed(d, k), c, kp1, failed);
+    let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
+    lemma_passes_none(accept_cx(d, path, now, rand, k, nn), w, m, rx.end, accept_failed(d, k), c, kp1, failed);
+    reveal(passed);
+    reveal(passed_on);
+    m
+}
+
+/// What the listed datagram's entries are.
+#[verifier::spinoff_prover]
+proof fn lemma_first_entries(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn, c: SpecConn, failed: nat, offs: Seq<nat>)
+    requires
+        k.len() == 3 && k[1] is None && k[2] is None,
+        k[0] is Some,
+        w == accept_cx(w.d, w.path, w.now, w.rand, k, k[0]->Some_0),
+        first_keys(w.d, rx_keys(k, false)),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        placed_all(w, 0, None, listed(w, rfc_open_datagram(w.d, rx_keys(k, false), none3()), None, accept_failed(w.d, k)), offs),
+        none_left(w, 0, None, offs),
+        passed(w, m, rfc_open_datagram(w.d, rx_keys(k, false), none3()).end, accept_failed(w.d, k), c, failed),
+        ({
+            let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+            &&& rx.packets.len() > 0 || rx.error is Some
+            &&& conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand)
+        }),
+    ensures
+        ({
+            let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+            let all = listed(w, rx, None, accept_failed(w.d, k));
+            &&& all.len() > 0
+            &&& all[0].0 == if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }
+            &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+            &&& first_walk(w.d, all, offs)
+        }),
+{
+    hide(listed);
+    hide(placed_all);
+    hide(none_left);
+    hide(rfc_open_datagram);
+    hide(conn_step_on_datagram);
+    let ks = rx_keys(k, false);
+    let rx = rfc_open_datagram(w.d, ks, none3());
+    let all = listed(w, rx, None, accept_failed(w.d, k));
+    assert(ks.len() == 3 && w.keys == ks && w.largest == none3());
+    lemma_first_heads(w, rx, accept_failed(w.d, k), all);
+    lemma_first_walk(w.d, ks, all, offs, w);
+    assert(rfc_open_datagram(w.d, w.keys, w.largest) == rx) by {
+        assert(seq![None::<u64>, None, None] =~= none3());
+    }
+    lemma_first_scid(w, c0, m, c, rx.end, accept_failed(w.d, k), failed);
+}
+
+/// What the pipeline did with the listed datagram from the connection `c0`.
+#[verifier::opaque]
+spec fn piped(c0: SpecConn, c: SpecConn, f: SpecPlain, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, all: Seq<(SpecPlain, bool)>,
+    took: Seq<bool>, offs: Seq<nat>) -> bool {
+    &&& conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0))
+    &&& all.len() > 0 && f == all[0].0
+    &&& initial_od(d) == Some(f.dcid)
+    &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+    &&& first_walk(d, all, offs)
+    &&& pipe_told(c0, c, path, d.len() as usize, rx_time(c0, now), all, took)
+    &&& took.len() == all.len()
+}
+
+/// The accepted connection, and what the pipeline did with the listed datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_first_pipe(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams)
+    -> (r: (SpecConn, SpecPlain, Seq<(SpecPlain, bool)>, Seq<bool>, Seq<nat>))
+    requires
+        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+        accept_keys_ok(d, k),
+        d.len() <= MAX_UDP_PAYLOAD,
+        k.len() == 3 && k[1] is None && k[2] is None,
+        c.v_phase_spec() is Open,
+    ensures
+        piped(r.0, c, r.1, d, path, now, rand, tp, r.2, r.3, r.4),
+{
+    let (c0, failed) = lemma_first_states(k, c, d, path, now, rand, tp);
+    assert(k[0] is Some) by {
+        reveal(accept_keys_ok);
+    }
+    let m = lemma_first_pass_of(k, c0, c, d, path, now, rand, tp, failed);
+    lemma_first_of_pass(k, c0, m, c, d, path, now, rand, tp, failed)
+}
+
+/// The list of the accepting datagram, and what became of its entries.
+#[verifier::spinoff_prover]
+proof fn lemma_first_of_pass(k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
+    tp: TransportParams, failed: nat) -> (r: (SpecConn, SpecPlain, Seq<(SpecPlain, bool)>, Seq<bool>, Seq<nat>))
+    requires
+        passed_on(d, path, now, rand, tp, k, c0, m, c, failed),
+        accept_keys_ok(d, k),
+        d.len() <= MAX_UDP_PAYLOAD,
+        k.len() == 3 && k[1] is None && k[2] is None,
+        k[0] is Some,
+        c.v_phase_spec() is Open,
+    ensures
+        piped(r.0, c, r.1, d, path, now, rand, tp, r.2, r.3, r.4),
+{
+    hide(placed_all);
+    hide(none_left);
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(rfc_open_datagram);
+    hide(pipe_told);
+    hide(listed);
+    hide(conn_inv);
+    reveal(passed_on);
+    let ks = rx_keys(k, false);
+    let rx = rfc_open_datagram(d, ks, none3());
+    let f = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    lemma_first_conn(f, d.len() as usize, path, now, rand, tp, c0);
+    assert(first_keys(d, ks)) by {
+        reveal(accept_keys_ok);
+        reveal(first_keys);
+    }
+    let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
+    let (offs, took) = lemma_first_listed(w, k, c0, m, c, failed);
+    let all = listed(w, rx, None, accept_failed(d, k));
+    lemma_first_entries(w, k, c0, m, c, failed, offs);
+    reveal(piped);
+    (c0, f, all, took, offs)
+}
+
 /// The middle states of `accept_datagram`, and what a walk over the whole datagram says.
 #[verifier::spinoff_prover]
 proof fn lemma_first_given(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams)
@@ -492,39 +677,13 @@ proof fn lemma_first_given(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>,
         d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
         first_run(r.0, c, d, path, rx_time(r.0, now), heads(r.2), r.3),
 {
-    hide(conn_step_on_datagram);
     hide(conn_step_accept);
-    hide(rfc_open_datagram);
-    hide(rfc_open_datagram_kp);
-    hide(quic::header::rfc_long_header);
-    hide(quic::conn::conn_accept_cids);
-    hide(rfc_initial_keys);
-    hide(passes);
-    hide(conn_inv);
-    reveal(accept_datagram_step);
-    let failed = choose|failed: nat| #[trigger] accept_counted(d, path, now, rand, tp, k, c, failed);
-    reveal(accept_counted);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, k, c0, c, failed);
-    let ks = rx_keys(k, false);
-    let rx = rfc_open_datagram(d, ks, none3());
-    let (m, kp1, nn) = choose|m: SpecConn, kp1: Option<SpecKeyPhase>, nn: SpecKeyPair| conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets,
-        rx.error, now, rand) && conn_inv(m) && #[trigger] passes(accept_cx(d, path, now, rand, k, nn), m, rx.end, None, accept_failed(d, k), c, kp1, failed);
-    let f = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    hide(pipe_told);
+    let (c0, f, all, took, offs) = lemma_first_pipe(k, c, d, path, now, rand, tp);
+    reveal(piped);
     lemma_first_conn(f, d.len() as usize, path, now, rand, tp, c0);
-    assert(first_keys(d, ks)) by {
-        reveal(accept_keys_ok);
-        reveal(first_keys);
-    }
-    let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
-    lemma_passes_none(accept_cx(d, path, now, rand, k, nn), w, m, rx.end, accept_failed(d, k), c, kp1, failed);
-    let (offs, took) = lemma_first_listed(w, k, c0, m, c, failed);
-    let all = listed(w, rx, None, accept_failed(d, k));
-    lemma_first_scid(w, c0, m, c, rx.end, accept_failed(d, k), kp1, failed);
-    lemma_first_walk(d, ks, all, offs, w);
-    lemma_first_heads(w, rx, accept_failed(d, k), all);
+    lemma_first_run_of(c0, c, d, path, rx_time(c0, now), f, all, took);
     reveal(first_given);
-    reveal(first_run);
-    lemma_first_marked(c0, c, path, rx_time(c0, now), heads(all), took);
     (c0, f, all, took, offs)
 }
 
@@ -536,6 +695,28 @@ proof fn lemma_first_heads(w: PassCx, rx: SpecRx, f: nat, all: Seq<(SpecPlain, b
         all.len() > 0,
         all[0].0 == if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 },
 {
+}
+
+/// What the pipeline's account says of the accepting datagram.
+#[verifier::spinoff_prover]
+proof fn lemma_first_run_of(c0: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, t: u64, f: SpecPlain, all: Seq<(SpecPlain, bool)>, took: Seq<bool>)
+    requires
+        first_conn(c0, path, f),
+        pipe_told(c0, c, path, d.len() as usize, t, all, took),
+        took.len() == all.len(),
+        c.v_phase_spec() is Open,
+    ensures
+        first_run(c0, c, d, path, t, heads(all), took),
+        forall|i: int| 0 <= i < all.len() && (#[trigger] all[i]).1 ==> !took[i],
+{
+    reveal(first_conn);
+    reveal(first_run);
+    let ps = heads(all);
+    assert(ps.take(took.len() as int) =~= ps);
+    lemma_first_marked(c0, c, path, t, ps, took);
+    assert forall|i: int| 0 <= i < all.len() && (#[trigger] all[i]).1 implies !took[i] by {
+        assert(!took[i] || !all[i].1);
+    }
 }
 
 proof fn lemma_first_marked(c0: SpecConn, c: SpecConn, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>)
@@ -564,7 +745,7 @@ proof fn lemma_first_listed(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn
             &&& rx.packets.len() > 0 || rx.error is Some
             &&& conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand)
             &&& conn_inv(m)
-            &&& exists|kp1: Option<SpecKeyPhase>| passes(w, m, rx.end, None, accept_failed(w.d, k), c, kp1, failed)
+            &&& passed(w, m, rx.end, accept_failed(w.d, k), c, failed)
         }),
     ensures
         ({
@@ -573,21 +754,56 @@ proof fn lemma_first_listed(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn
             &&& placed_all(w, 0, None, all, r.0)
             &&& none_left(w, 0, None, r.0)
             &&& r.1.len() == all.len()
-            &&& c.rx_log == c0.rx_log + marked_pkts(w.path, rx_time(c0, w.now), c0.out_log.len(), heads(all), r.1)
-            &&& forall|i: int| 0 <= i < all.len() && !#[trigger] r.1[i] ==> dropped_for(c0, c, w.path, w.d.len() as usize, rx_time(c0, w.now), heads(all), r.1, i)
-            &&& forall|i: int| 0 <= i < all.len() && all[i].1 ==> !#[trigger] r.1[i]
+            &&& pipe_told(c0, c, w.path, w.d.len() as usize, rx_time(c0, w.now), all, r.1)
         }),
 {
+    hide(placed_all);
+    hide(none_left);
     hide(conn_step_on_datagram);
     hide(rfc_open_datagram);
     hide(rfc_open_datagram_kp);
     hide(passes);
+    hide(pipe_told);
+    hide(listed);
     hide(conn_inv);
-    let (d, ks, len) = (w.d, w.keys, w.d.len() as usize);
+    let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+    let f0 = accept_failed(w.d, k);
+    reveal(passed);
+    let kp1 = choose|kp1: Option<SpecKeyPhase>| #[trigger] passes(w, m, rx.end, None, f0, c, kp1, failed);
+    lemma_first_rx(w, k);
+    let offs = lemma_listed_placed(w, None, 0);
+    let took = lemma_pipe_told(w, c0, m, c, rx, None, None, f0, kp1, failed);
+    (offs, took)
+}
+
+/// The accepting datagram's first walk, as the passes and their list start from it.
+#[verifier::spinoff_prover]
+proof fn lemma_first_rx(w: PassCx, k: Seq<Option<SpecKeyPair>>)
+    requires
+        k.len() == 3,
+        k[0] is Some,
+        w == accept_cx(w.d, w.path, w.now, w.rand, k, k[0]->Some_0),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        ({
+            let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+            let r = rfc_open_datagram_kp(w.d, w.keys, None, 0, w.largest, w.nn, w.now, w.pto);
+            &&& w.keys == rx_keys(k, false) && w.largest == none3() && w.keys.len() == 3 && w.largest.len() == 3
+            &&& r.0 == rx && r.1 is None && r.2 == accept_failed(w.d, k)
+            &&& walk_ok(w.d, w.keys, None, w.largest, rx.packets, rx.error)
+            &&& quic::api_spec::passes::first_ok(w.d, rx)
+            &&& rx.end < w.d.len() ==> rx.end > 0
+            &&& !all_over(w, rx.end, None, accept_failed(w.d, k))
+            &&& !rx_over(None::<SpecKeyPhase>, accept_failed(w.d, k))
+        }),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    let (d, ks) = (w.d, w.keys);
+    assert(ks == rx_keys(k, false) && w.largest == none3());
     let rx = rfc_open_datagram(d, ks, none3());
     let nn = k[0]->Some_0;
     let f0 = accept_failed(d, k);
-    let kp1 = choose|kp1: Option<SpecKeyPhase>| passes(w, m, rx.end, None, f0, c, kp1, failed);
     lemma_open_datagram_kp_none(d, ks, 0, none3(), nn, w.now, 0);
     lemma_open_datagram_kp_none_eq(d, ks, 0, none3(), nn, w.now, 0, nn, 0, 0);
     let r = rfc_open_datagram_kp(d, ks, None, 0, none3(), nn, w.now, 0);
@@ -595,14 +811,10 @@ proof fn lemma_first_listed(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn
         reveal(accept_failed);
     }
     lemma_walk_opened(d, ks, None, 0, none3(), nn, w.now, 0);
-    let offs = lemma_listed_placed(w, None, 0);
     crate::qsg::accept::lemma_accept_failed_le(d, k);
     lemma_first_none(d, ks, none3());
     lemma_first_end(w, rx);
     lemma_none_within(w, rx.end, f0);
-    assert(!rx_over(None::<SpecKeyPhase>, f0));
-    let took = lemma_pipe_told(w, c0, m, c, rx, None, None, f0, kp1, failed);
-    (offs, took)
 }
 
 /// Where the first walk ended, if before the datagram's end, is past its start.
@@ -621,12 +833,12 @@ proof fn lemma_first_end(w: PassCx, rx: SpecRx)
 
 /// The client's connection ID is the first packet's: no pass changes it.
 #[verifier::spinoff_prover]
-proof fn lemma_first_scid(w: PassCx, c0: SpecConn, m: SpecConn, c: SpecConn, off: nat, f: nat, kp1: Option<SpecKeyPhase>, f1: nat)
+proof fn lemma_first_scid(w: PassCx, c0: SpecConn, m: SpecConn, c: SpecConn, off: nat, f: nat, f1: nat)
     requires
         w.d.len() <= MAX_UDP_PAYLOAD,
         w.keys.len() == 3,
         w.largest.len() == 3,
-        passes(w, m, off, None, f, c, kp1, f1),
+        passed(w, m, off, f, c, f1),
         ({
             let rx = rfc_open_datagram(w.d, w.keys, w.largest);
             conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand)
@@ -636,6 +848,8 @@ proof fn lemma_first_scid(w: PassCx, c0: SpecConn, m: SpecConn, c: SpecConn, off
 {
     hide(rfc_open_datagram);
     hide(passes);
+    reveal(passed);
+    let kp1 = choose|kp1: Option<SpecKeyPhase>| #[trigger] passes(w, m, off, None, f, c, kp1, f1);
     let rx = rfc_open_datagram(w.d, w.keys, w.largest);
     quic::api_spec::open_kinds::lemma_open_datagram_kinds(w.d, w.keys, w.largest);
     assert(conn_step_pass(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand, true)) by {
