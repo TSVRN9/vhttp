@@ -196,8 +196,10 @@ pub open spec fn olds_idle(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>) -> 
     b matches Some(y) ==> b == a || first_phase(y)
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
-//# An endpoint MAY keep both sets of read keys
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint SHOULD
+//# retain old keys for some time after unprotecting a packet sent using
+//# the new keys.
 /// From the key phase `a` to `b` at the time `now` nothing was opened, or what was timed the older keys by the parameters in `log` at least.
 #[verifier::opaque]
 pub open spec fn olds_least(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: u64, log: Seq<TlsCall>) -> bool {
