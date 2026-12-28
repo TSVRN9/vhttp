@@ -1,27 +1,28 @@
-From 58a436ee5fdc764d1066b3d8353a35cec4453aa9 Mon Sep 17 00:00:00 2001
+From 6bf2c013317d8e41a321fc2484e32d0134fe62be Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:28:09 +0000
 Subject: [PATCH 1/3] DRAFT master R2c: a datagram that ends in a token of its
- address need not have its packets read
+ address that ended its connection need not be read
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 Not to be merged before the owner rules. RFC 9000 §10.3: "endpoints MUST treat any packet ending in a valid
 stateless reset token as a Stateless Reset". received_ok and born_turn_heard ask all_opened and errors_seen only
-where not ends_in_token_from (ev_peer of the datagram); reset_seen is asked as before. The premises packets_opened
-and errors_answered shrink with it. Critic: lemma_unknown_tail_unread_rejects.
+where not ends_in_ended_token: a token of the datagram's address, given to a connection that the datagram reset
+or that was over already. reset_seen is asked as before. The premises packets_opened and errors_answered shrink
+with it. Critics: lemma_unknown_tail_unread_rejects, lemma_unended_token_unread_rejects.
 ---
- crates/shell/src/assembly.rs        | 26 ++++++++++++++-----------
- crates/shell/src/critic/clauses.rs  | 27 ++++++++++++++++++++++++++
+ crates/shell/src/assembly.rs        | 26 +++++++++------
+ crates/shell/src/critic/clauses.rs  | 52 +++++++++++++++++++++++++++++
  crates/shell/src/critic/drops.rs    |  1 +
  crates/shell/src/critic/ends.rs     |  1 +
- crates/shell/src/critic/premises.rs | 13 +++++++------
- crates/shell/src/master.rs          | 30 ++++++++++++++++++++++++++---
- 6 files changed, 78 insertions(+), 20 deletions(-)
+ crates/shell/src/critic/premises.rs | 13 ++++----
+ crates/shell/src/master.rs          | 32 ++++++++++++++++--
+ 6 files changed, 105 insertions(+), 20 deletions(-)
 
 diff --git a/crates/shell/src/assembly.rs b/crates/shell/src/assembly.rs
-index 217537ecf..6abc5feb2 100644
+index 95a7177e5..740f5f645 100644
 --- a/crates/shell/src/assembly.rs
 +++ b/crates/shell/src/assembly.rs
 @@ -98,8 +98,8 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
@@ -30,7 +31,7 @@ index 217537ecf..6abc5feb2 100644
  pub open spec fn packets_opened(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
 -    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
 -        h, cfg, ys[j], at, off, g, p, false) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false)
-+    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at)
++    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
 +        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, false) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false)
      &&& forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
          h, cfg, ys[j], born(ls[j]), off, g, p, false) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, false)
@@ -41,7 +42,7 @@ index 217537ecf..6abc5feb2 100644
  pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
 -    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
 -        h, cfg, ys[j], at, off, g, p, true) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true)
-+    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at)
++    &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
 +        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, true) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true)
      &&& forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
          h, cfg, ys[j], born(ls[j]), off, g, p, true) ==> packet_met(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]), off, g, p, true)
@@ -51,7 +52,7 @@ index 217537ecf..6abc5feb2 100644
  #[verifier::opaque]
  spec fn packets_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 -    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> all_opened(
-+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at) ==> all_opened(
++    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(
          h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
      &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> all_opened(
          h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
@@ -60,7 +61,7 @@ index 217537ecf..6abc5feb2 100644
  #[verifier::opaque]
  spec fn errors_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 -    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> errors_seen(
-+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at) ==> errors_seen(
++    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at) ==> errors_seen(
          h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
      &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> errors_seen(
          h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
@@ -69,7 +70,7 @@ index 217537ecf..6abc5feb2 100644
          crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
          if bad { errors_answered(h, cfg, ys, ms) } else { packets_opened(h, cfg, ys, ms) },
 -        came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at),
-+        came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at) && !ends_in_token_from(h, ms, at),
++        came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at),
      ensures
          forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
  {
@@ -78,7 +79,7 @@ index 217537ecf..6abc5feb2 100644
          lemma_all_opened(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]));
      }
 -    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies all_opened(
-+    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_token_from(h, ms, at)
++    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at)
 +        implies all_opened(
          h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) by {
          lemma_met_there(h, cfg, ys, ms, at, j, false);
@@ -88,7 +89,7 @@ index 217537ecf..6abc5feb2 100644
          lemma_errors_seen(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]));
      }
 -    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies errors_seen(
-+    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_token_from(h, ms, at)
++    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at)
 +        implies errors_seen(
          h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) by {
          lemma_met_there(h, cfg, ys, ms, at, j, true);
@@ -99,7 +100,7 @@ index 217537ecf..6abc5feb2 100644
          let a1 = a.push(Act::Tick { at: tick_of(h, at) });
 -        &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
 -        &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-+        &&& ends_in_token_from(h, ls, at) || {
++        &&& ends_in_ended_token(h, cfg, ls, at) || {
 +            &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
 +            &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
 +        }
@@ -107,10 +108,10 @@ index 217537ecf..6abc5feb2 100644
      })
  }
 diff --git a/crates/shell/src/critic/clauses.rs b/crates/shell/src/critic/clauses.rs
-index 4a46eeefa..cc0979331 100644
+index 4a46eeefa..b1ab0296b 100644
 --- a/crates/shell/src/critic/clauses.rs
 +++ b/crates/shell/src/critic/clauses.rs
-@@ -773,6 +773,33 @@ pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
+@@ -773,6 +773,58 @@ pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
      lemma_reset_ignored_rejects(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), b, at);
  }
  
@@ -138,38 +139,63 @@ index 4a46eeefa..cc0979331 100644
 +    ensures
 +        !received_ok(h, cfg, ls, at),
 +{
-+    assert(!ends_in_token_from(h, ls, at));
++    assert(!ends_in_ended_token(h, cfg, ls, at));
++}
++
++/// A token of the address alone lets nothing be left unread: the datagram ends in one that connection `k` was given, but it reset no
++/// connection that was given it, and none of those was over. A server that reads nothing of it for connection `j` is refused.
++#[verifier::spinoff_prover]
++pub proof fn lemma_unended_token_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, k: int, n: int, at: int)
++    requires
++        0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
++        !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
++        had_by(ls[k], at, n) && alive(h, ls, at).contains(k),
++        is_reset_to(h, ls[k].acts.take(n), ev_data(h[at]), ev_peer(h[at])),
++        forall|i: int, m: int| #[trigger] had_by(ls[i], at, m) && alive(h, ls, at).contains(i) && is_reset_to(
++            h,
++            ls[i].acts.take(m),
++            ev_data(h[at]),
++            ev_peer(h[at]),
++        ) ==> !over_by(h, cfg, ls[i], in_turn(h, ls[i], at), at) && forall|e: int| 0 <= e < ls[i].acts.len() ==> #[trigger] ls[i].acts[e] != (
++        Act::Reset { at }),
++        !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at)
++            || !errors_seen(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
++        forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
++    ensures
++        !received_ok(h, cfg, ls, at),
++{
++    assert(!ends_in_ended_token(h, cfg, ls, at));
 +}
 +
  /// MM-112 (fixed), which was too strict: a client ends a datagram for one of its connections, `k`, which opens a packet of it, with the
  /// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
  pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
 diff --git a/crates/shell/src/critic/drops.rs b/crates/shell/src/critic/drops.rs
-index c40968cb1..440d27468 100644
+index c40968cb1..542371cc8 100644
 --- a/crates/shell/src/critic/drops.rs
 +++ b/crates/shell/src/critic/drops.rs
 @@ -381,6 +381,7 @@ pub proof fn lemma_birth_turn_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
          ls.len() == 1,
          0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at),
          born_with(h, ls[0], at) && !gone_by(ls[0], at) && takes_from(h, ls[0].acts.take(1), ev_peer(h[at])),
-+        !ends_in_token_from(h, ls, at),
++        !ends_in_ended_token(h, cfg, ls, at),
          missed(h, cfg, ls[0], ls[0].acts.take(1), in_turn(h, ls[0], at), at, off, g, p),
      ensures
          !accounts(h, cfg, ls),
 diff --git a/crates/shell/src/critic/ends.rs b/crates/shell/src/critic/ends.rs
-index 2bc4ab5e4..27f9afbe7 100644
+index 2bc4ab5e4..40a2b79f4 100644
 --- a/crates/shell/src/critic/ends.rs
 +++ b/crates/shell/src/critic/ends.rs
 @@ -26,6 +26,7 @@ pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
          !gone_by(ls[j], at),
          addrs(h, a).len() < quic::path::MAX_PATHS && at_home(h, a, ev_peer(h[at])),
          !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
-+        !ends_in_token_from(h, ls, at),
++        !ends_in_ended_token(h, cfg, ls, at),
          forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
      ensures
          !received_ok(h, cfg, ls, at),
 diff --git a/crates/shell/src/critic/premises.rs b/crates/shell/src/critic/premises.rs
-index 23da21b59..27c02e979 100644
+index 23da21b59..dc08767d9 100644
 --- a/crates/shell/src/critic/premises.rs
 +++ b/crates/shell/src/critic/premises.rs
 @@ -112,8 +112,8 @@ proof fn lemma_there_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
@@ -178,7 +204,7 @@ index 23da21b59..27c02e979 100644
      ensures
 -        all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
 -        errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
-+        !ends_in_token_from(h, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
++        !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
 +            && errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
          reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at),
  {
@@ -187,7 +213,7 @@ index 23da21b59..27c02e979 100644
          came_well(h, ls, at),
          0 <= j < ls.len(),
          there_for(h, ls[j], at),
-+        !ends_in_token_from(h, ls, at),
++        !ends_in_ended_token(h, cfg, ls, at),
      ensures
          packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, bad),
  {
@@ -197,7 +223,7 @@ index 23da21b59..27c02e979 100644
      reveal(packets_opened);
 -    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
 -        h, cfg, ys[j], at, off, g, p, false) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false) by {
-+    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at)
++    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
 +        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, false) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false) by {
          lemma_corner_so(h, cfg, ls, at, j, off, g, p, false);
      }
@@ -208,16 +234,16 @@ index 23da21b59..27c02e979 100644
      reveal(errors_answered);
 -    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
 -        h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
-+    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_token_from(h, ls, at)
++    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at)
 +        && #[trigger] packet_corner(h, cfg, ys[j], at, off, g, p, true) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, true) by {
          lemma_corner_so(h, cfg, ls, at, j, off, g, p, true);
      }
      assert forall|j: int, off: nat, g: nat, p: SpecPlain| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(ls[j])) && #[trigger] first_corner(
 diff --git a/crates/shell/src/master.rs b/crates/shell/src/master.rs
-index 6cbf8111f..90bb81891 100644
+index 6cbf8111f..ba20edfc2 100644
 --- a/crates/shell/src/master.rs
 +++ b/crates/shell/src/master.rs
-@@ -438,6 +438,24 @@ pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+@@ -438,6 +438,26 @@ pub open spec fn ends_in_token(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
      exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && reset_ok(h, ls[j].acts.take(m), at)
  }
  
@@ -227,22 +253,24 @@ index 6cbf8111f..90bb81891 100644
 +//# last 16 bytes of the datagram with all stateless reset tokens
 +//# associated with the remote address on which the datagram was
 +//# received.
-+/// `ends_in_token`, the token one of the address `h[at]` came from: its ID had been sent to there. Such a datagram is a Stateless Reset
-+/// (§10.3), and its packets need not be read: `received_ok` and `born_turn_heard` ask neither that they are opened nor that one in error
-+/// ends a connection. The connection that gave the token still has to end (`reset_seen`).
-+pub open spec fn ends_in_token_from(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
++/// The datagram `h[at]` ends in a token of the address it came from (`ends_in_token`, the ID sent to there), and a connection that was given
++/// it has ended by that datagram: the datagram reset it, or it was over already (`over_by`). The datagram is then a Stateless Reset that was
++/// acted on (§10.3), and its packets need not be read: `received_ok` and `born_turn_heard` ask neither that they are opened nor that one in
++/// error ends a connection. A token that ends no connection excuses nothing here.
++pub open spec fn ends_in_ended_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
 +    exists|j: int, m: int| #[trigger] had_by(ls[j], at, m) && alive(h, ls, at).contains(j) && is_reset_to(
 +        h,
 +        ls[j].acts.take(m),
 +        ev_data(h[at]),
 +        ev_peer(h[at]),
-+    )
++    ) && (over_by(h, cfg, ls[j], in_turn(h, ls[j], at), at) || exists|i: int| 0 <= i < ls[j].acts.len() && #[trigger] ls[j].acts[i] == (
++    Act::Reset { at }))
 +}
 +
  /// The first `m` acts of life `l` are those it had when `h[at]` came: each is of an event before it, and no clock read of before it, nor datagram
  /// sent before it, comes later. (A packet that was kept for its keys may be processed later, though its datagram came before.)
  pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
-@@ -712,8 +730,14 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
+@@ -712,8 +732,14 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
              from,
          ) || {
              let a1 = a.push(Act::Tick { at: tick_of(h, at) });
@@ -252,19 +280,19 @@ index 6cbf8111f..90bb81891 100644
 +            //# However, endpoints MUST treat any packet ending in a
 +            //# valid stateless reset token as a Stateless Reset, as other QUIC
 +            //# versions might allow the use of a long header.
-+            &&& ends_in_token_from(h, ls, at) || {
++            &&& ends_in_ended_token(h, cfg, ls, at) || {
 +                &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
 +                &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
 +            }
              //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
              //# Endpoints MAY skip this check if any packet from a datagram is
              //# successfully processed.
-@@ -1343,7 +1367,7 @@ pub open spec fn born_turn_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at:
+@@ -1343,7 +1369,7 @@ pub open spec fn born_turn_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at:
          h,
          ls[j].acts.take(1),
          ev_peer(h[at]),
 -    ) ==> {
-+    ) ==> ends_in_token_from(h, ls, at) || {
++    ) ==> ends_in_ended_token(h, cfg, ls, at) || {
          &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
          &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
      }
@@ -272,7 +300,7 @@ index 6cbf8111f..90bb81891 100644
 2.43.0
 
 
-From 2d397d9f2e04d4bbb61bd5f93c139658771df795 Mon Sep 17 00:00:00 2001
+From 1bc53762a9493a80413de47e5b0d1e4315336714 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:38:49 +0000
 Subject: [PATCH 2/3] DRAFT master R3: a token the client used twice, or a
@@ -297,7 +325,7 @@ with it. Critic: lemma_token_given_once_ignored_rejects.
  7 files changed, 130 insertions(+), 13 deletions(-)
 
 diff --git a/crates/shell/src/assembly.rs b/crates/shell/src/assembly.rs
-index 6abc5feb2..25c5b28b9 100644
+index 740f5f645..2f75b6cc8 100644
 --- a/crates/shell/src/assembly.rs
 +++ b/crates/shell/src/assembly.rs
 @@ -118,7 +118,7 @@ pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls:
@@ -337,7 +365,7 @@ index 6abc5feb2..25c5b28b9 100644
  }
  
 diff --git a/crates/shell/src/critic/clauses.rs b/crates/shell/src/critic/clauses.rs
-index cc0979331..4e8edebdc 100644
+index b1ab0296b..dce2ed754 100644
 --- a/crates/shell/src/critic/clauses.rs
 +++ b/crates/shell/src/critic/clauses.rs
 @@ -745,7 +745,7 @@ pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
@@ -359,8 +387,8 @@ index cc0979331..4e8edebdc 100644
          !ending(h, cfg, ls[j], in_turn(h, ls[j], at)),
          in_turn(h, ls[j], at).is_prefix_of(ls[j].acts),
          !opened_by_one(ls, at),
-@@ -800,6 +801,61 @@ pub proof fn lemma_unknown_tail_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
-     assert(!ends_in_token_from(h, ls, at));
+@@ -825,6 +826,61 @@ pub proof fn lemma_unended_token_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
+     assert(!ends_in_ended_token(h, cfg, ls, at));
  }
  
 +//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
@@ -422,12 +450,12 @@ index cc0979331..4e8edebdc 100644
  /// reset token it gave another, `j`. That one had to end; ours looks no further than the connection that opened it.
  pub proof fn lemma_token_beside_a_packet_unowed(ls: Seq<Life>, k: int, i: int, at: int)
 diff --git a/crates/shell/src/critic/premises.rs b/crates/shell/src/critic/premises.rs
-index 27c02e979..752a28220 100644
+index dc08767d9..92a16d830 100644
 --- a/crates/shell/src/critic/premises.rs
 +++ b/crates/shell/src/critic/premises.rs
 @@ -114,7 +114,7 @@ proof fn lemma_there_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
      ensures
-         !ends_in_token_from(h, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+         !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
              && errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
 -        reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at),
 +        reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j),
@@ -502,11 +530,11 @@ index 24b8a728e..1490c690a 100644
  }
  
 diff --git a/crates/shell/src/master.rs b/crates/shell/src/master.rs
-index 90bb81891..ccec60b58 100644
+index ba20edfc2..09da63c83 100644
 --- a/crates/shell/src/master.rs
 +++ b/crates/shell/src/master.rs
-@@ -456,6 +456,30 @@ pub open spec fn ends_in_token_from(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool
-     )
+@@ -458,6 +458,30 @@ pub open spec fn ends_in_ended_token(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
+     Act::Reset { at }))
  }
  
 +//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -536,7 +564,7 @@ index 90bb81891..ccec60b58 100644
  /// The first `m` acts of life `l` are those it had when `h[at]` came: each is of an event before it, and no clock read of before it, nor datagram
  /// sent before it, comes later. (A packet that was kept for its keys may be processed later, though its datagram came before.)
  pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
-@@ -741,7 +765,10 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
+@@ -743,7 +767,10 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
              //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
              //# Endpoints MAY skip this check if any packet from a datagram is
              //# successfully processed.
@@ -602,7 +630,7 @@ index 9bc0977e8..d8768d990 100644
 2.43.0
 
 
-From 94c64a02d5e612c5d949826a13a2c59ad478fb3d Mon Sep 17 00:00:00 2001
+From c2049fe1924b84134bb5876e7bdffc01e9b986e7 Mon Sep 17 00:00:00 2001
 From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 16:46:39 +0000
 Subject: [PATCH 3/3] DRAFT master R4a: a reset token is judged by what the
@@ -630,7 +658,7 @@ view; used.rs shows a run that meets it) and lemma_reset_retired_owed_rejects.
  9 files changed, 104 insertions(+), 30 deletions(-)
 
 diff --git a/crates/shell/src/assembly.rs b/crates/shell/src/assembly.rs
-index 25c5b28b9..d3177063d 100644
+index 2f75b6cc8..2e5cae617 100644
 --- a/crates/shell/src/assembly.rs
 +++ b/crates/shell/src/assembly.rs
 @@ -118,7 +118,7 @@ pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls:
@@ -663,8 +691,8 @@ index 25c5b28b9..d3177063d 100644
              lemma_not_first(h, ys, ms, at, j);
              reveal(both_lives);
              lemma_reset_heard(h, cfg, ys, ms, at, j);
--            assert(reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
-+            assert(reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at));
+-            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
++            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at));
          }
      }
  }
@@ -678,7 +706,7 @@ index 25c5b28b9..d3177063d 100644
  }
  
 diff --git a/crates/shell/src/critic/clauses.rs b/crates/shell/src/critic/clauses.rs
-index 4e8edebdc..2cec1544d 100644
+index dce2ed754..5e26da6f7 100644
 --- a/crates/shell/src/critic/clauses.rs
 +++ b/crates/shell/src/critic/clauses.rs
 @@ -742,23 +742,25 @@ pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
@@ -721,7 +749,7 @@ index 4e8edebdc..2cec1544d 100644
  }
  
  //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
-@@ -807,13 +809,14 @@ pub proof fn lemma_unknown_tail_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
+@@ -832,13 +834,14 @@ pub proof fn lemma_unended_token_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
  /// A token that one connection alone was given, and once (no other frame of its client's has its number, ID or token, unless it says the
  /// same), is still its client's Stateless Reset: a server that passes over it is refused.
  #[verifier::spinoff_prover]
@@ -738,7 +766,7 @@ index 4e8edebdc..2cec1544d 100644
              let g = frames_in(h, a1);
              let d = ev_data(h[at]);
              &&& d.len() >= 21
-@@ -834,7 +837,7 @@ pub proof fn lemma_token_given_once_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig,
+@@ -859,7 +862,7 @@ pub proof fn lemma_token_given_once_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig,
      ensures
          !received_ok(h, cfg, ls, at),
  {
@@ -747,7 +775,7 @@ index 4e8edebdc..2cec1544d 100644
      let g = frames_in(h, a1);
      let bare = g.map_values(|x: Fr| x.f);
      let f = g[k].f;
-@@ -853,7 +856,36 @@ pub proof fn lemma_token_given_once_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig,
+@@ -878,7 +881,36 @@ pub proof fn lemma_token_given_once_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig,
      }
      assert(is_reset_uncontradicted(h, a1, ev_data(h[at]), ev_peer(h[at])));
      assert(!given_to_another(h, ls, at, j));
@@ -860,12 +888,12 @@ index 4035d200a..29bde9149 100644
      lemma_parted_heard(h, cfg, ls, p);
      lemma_parted_shape(h, cfg, l, p, ch, read, later, pool, from, d, w);
 diff --git a/crates/shell/src/critic/premises.rs b/crates/shell/src/critic/premises.rs
-index 752a28220..2ee050b67 100644
+index 92a16d830..21125863d 100644
 --- a/crates/shell/src/critic/premises.rs
 +++ b/crates/shell/src/critic/premises.rs
 @@ -114,7 +114,7 @@ proof fn lemma_there_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j:
      ensures
-         !ends_in_token_from(h, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
+         !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
              && errors_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at),
 -        reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j),
 +        reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j),
@@ -898,10 +926,10 @@ index 1490c690a..caa9274d9 100644
  
  // ---------------------------------------------------------------------------------------------------------------------
 diff --git a/crates/shell/src/master.rs b/crates/shell/src/master.rs
-index ccec60b58..ae542fe3d 100644
+index 09da63c83..3452d9937 100644
 --- a/crates/shell/src/master.rs
 +++ b/crates/shell/src/master.rs
-@@ -488,6 +488,15 @@ pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
+@@ -490,6 +490,15 @@ pub open spec fn had_by(l: Life, at: int, m: int) -> bool {
      &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) is Tick || l.acts[i] is Sent ==> !before(l.acts[i], at))
  }
  
@@ -917,7 +945,7 @@ index ccec60b58..ae542fe3d 100644
  /// The datagram `h[at]` ends in a reset token that a connection there takes for one of its client's (`ends_in_token`); or in one that a
  /// connection that was over (`was_over`) still had when it ended: of an ID it had sent to and not retired (`is_held_to`). RFC 9000
  /// §10.3.1 has it a Stateless Reset, which nothing answers.
-@@ -768,7 +777,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
+@@ -770,7 +779,7 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
              //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.2
              //# The same stateless reset token MUST NOT be used for multiple
              //# connection IDs.
@@ -958,15 +986,15 @@ index d8768d990..d50d15614 100644
  
  /// The amplification limit lets a datagram go to the client, and there is a connection ID to send it with.
 diff --git a/crates/shell/src/resets_left.rs b/crates/shell/src/resets_left.rs
-index 3a5125e24..30a77f047 100644
+index 4f3a6d3e4..b20df097a 100644
 --- a/crates/shell/src/resets_left.rs
 +++ b/crates/shell/src/resets_left.rs
-@@ -234,7 +234,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
+@@ -257,7 +257,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
          ticks_ok(h, ls[j]),
          !reset_corner(h, cfg, ls, at, j),
      ensures
--        forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
-+        reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
+-        opened_by_one(ms, at) || forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
++        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
  {
      assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
          reveal(same_lives);
