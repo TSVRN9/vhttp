@@ -1279,6 +1279,7 @@ mod crates/quictls/src/qsg/mod.rs pub reads ;
 mod crates/quictls/src/qsg/mod.rs pub sends ;
 mod crates/quictls/src/qsg/mod.rs pub feds ;
 mod crates/quictls/src/qsg/mod.rs pub recs ;
+mod crates/quictls/src/qsg/mod.rs pub born ;
 mod crates/quictls/src/qsg/mod.rs pub acked ;
 mod crates/quictls/src/qsg/mod.rs pub limit ;
 mod crates/quictls/src/qsg/mod.rs pub polls ;

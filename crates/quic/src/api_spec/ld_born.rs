@@ -6,13 +6,19 @@ use vstd::prelude::*;
 
 use super::ld_aloft::*;
 use super::ld_fold::waiting;
-use super::ld_path::unreset;
-use super::ld_rtt::{lemma_rtt_like, rtt_like};
+use super::ld_rtt::{lemma_rtt_like_step, rtt_like};
 use super::ld_run::*;
-use crate::api::recovery::{rec_init, rec_inv};
+use crate::api::recovery::{rec_init, rec_inv, rec_step_validated};
 use crate::datagram::PathId;
 
 verus! {
+
+proof fn lemma_init_inv(z: PathId)
+    ensures
+        rec_inv(rec_init(z)),
+{
+    reveal(rec_inv);
+}
 
 /// A step that takes a sample reads a detected packet that waits for the controller still.
 proof fn lemma_sample_waits(a: LdState, act: LdAct, b: LdState)
@@ -79,22 +85,52 @@ proof fn lemma_unsent_step(r: LdRun, v: int)
     }
 }
 
-/// With nothing sent and no path started again, the smoothed round trip and its variation are the initial ones.
+/// ... and of the first `i` steps: the smoothed round trip and its variation are the initial ones. A path started again
+/// has them too.
+proof fn lemma_unsent_at(r: LdRun, z: PathId, i: int)
+    requires
+        ld_ok(r),
+        r.first == z,
+        sents(r.steps).len() == 0,
+        0 <= i <= r.steps.len(),
+    ensures
+        rtt_like(rec_init(z), r.at(i).v, z),
+    decreases i,
+{
+    if i == 0 {
+        assert(r.at(0).v == rec_init(z));
+    } else {
+        let v = i - 1;
+        lemma_unsent_at(r, z, v);
+        lemma_unsent_step(r, v);
+        lemma_step_at(r, v);
+        super::ld_thm::lemma_at(r, v);
+        let (a, act, b) = (r.at(v), r.steps[v].act, r.at(i));
+        assert(rec_inv(a.v)) by {
+            if v > 0 {
+                reveal(ld_fit);
+            } else {
+                lemma_init_inv(z);
+            }
+        }
+        if act is Reset {
+            assert(rec_step_validated(a.v, b.v, act->Reset_q));
+        } else {
+            lemma_rtt_like_step(a, act, b, z);
+        }
+    }
+}
+
+/// With nothing sent, the smoothed round trip and its variation are the initial ones.
 pub proof fn lemma_unsent_rtt(r: LdRun, z: PathId)
     requires
         ld_ok(r),
         r.first == z,
-        unreset(r),
         sents(r.steps).len() == 0,
     ensures
         rtt_like(rec_init(z), r.now_state().v, z),
 {
-    reveal(unreset);
-    assert forall|v: int| 0 <= v < r.steps.len() implies !((#[trigger] r.steps[v]).act is Sample) && !(r.steps[v].act is Reset) by {
-        lemma_unsent_step(r, v);
-    }
-    assert(r.at(0).v == rec_init(z));
-    lemma_rtt_like(r, 0, r.steps.len() as int, z);
+    lemma_unsent_at(r, z, r.steps.len() as int);
 }
 
 } // verus!
