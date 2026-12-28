@@ -13,7 +13,7 @@ Rows mm-wake-backoff and e5-deadlines. Follows [cl-r7](cl-r7.md).
 | the same of one that ended for the last packet it took: `gone_took` in `recovery_proved` | done of a life with one address, if the packet was its datagram's first and TLS had not been called since the last datagram sent (`gone_took.rs`, `gone_first.rs`) |
 | a Handshake packet that ends the Initial space ends the backoff: `ends_initial` in `kept_cut` | gone with the backoff itself (MM-186, docs/rca/2026-12-26-closing-packet-cut.md) |
 | how long one is kept that ended for a later packet of a datagram, or with TLS called | open: row e5-deadlines (1) |
-| `waits_until` by the round trip when the challenge was sent | open: row mm-path-backoff |
+| `waits_until` by the round trip when the challenge was sent | done: a bound, and `Act::Path` says that the server went back (docs/rca/2026-12-28-wait-given-by-the-clock.md); that a run writes that act is row mm-path-timer |
 
 ## How long an ended connection is kept
 

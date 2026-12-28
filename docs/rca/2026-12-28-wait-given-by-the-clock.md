@@ -1,0 +1,18 @@
+# The statement moved the connection off a path while a lawful server still waited for the answer (row mm-path-backoff)
+
+- **Defect**: in the statement, not in the server. `master::current_path` left a path by the clock: once `waits_until` had passed, by the round trips when the challenge was sent. Ours abandons a validation from its timer, three PTOs by the longest PTO of its
+  paths as they are then (`path::expired`). The run: the client moves to an address that does not answer, and an acknowledgement of what went to the old one makes its round trip longer. Between the two times the acts had the connection back on the old
+  address, the server still on the new one, and what it sent there was refused. The same the other way round: a round trip that got shorter has the server go back before the statement did, and `Act::Path` could not say so (it came only after a packet).
+- **Who is right**: the server. RFC 9000 §8.2.4: "Endpoints SHOULD abandon path validation based on a timer", and "A value of three times the larger of the current PTO or the PTO for the new path (using kInitialRtt, as defined in [QUIC-RECOVERY]) is
+  RECOMMENDED". The current PTO is the one the endpoint has when it looks, and nothing says when it looks.
+- **Escape**: the clause stated one instant for what an endpoint decides when its timer runs, and its critics took that instant as their premise, so none asked about a server with another round trip. No life of several addresses is proved (row mm-rec-paths), so no proof met it.
+- **Class**: C12, the statement stricter than the RFC; the same clause as docs/rca/2026-12-26-come-back-and-given-up.md (there the instant moved the path, here its value).
+- **Fix**: the time is a bound. `path_failed` (may): the wait was over at some point since, by the round trips then (`may_be_over`). `path_lost` (must): it is over by the longest PTO of any address the client was on (`waits_by`, `must_be_over`).
+  `current_path` changes by acts alone: a packet, or `Act::Path`, which now also says that the server's timer went back (`went_back`, at a clock read, to the last validated address it may still hold, `reverts_to`). What goes on a path that the server
+  must have left, with another to go to (`must_leave`), is refused (`sent_allowed`). A challenge counts as out until the longest wait (`challenge_out`), and a path as too small from the earliest (`small_at`).
+- **Catch**: `critic::cut_short::lemma_waits_by_now` (the row's server is let), `lemma_stays_on_failed_rejects`, `lemma_on_after_failing_rejects` (refused past the longest wait), `lemma_goes_back_early_rejects`, `lemma_goes_back_unvalidated_rejects`.
+  For the class: a clause that states when an endpoint acts on a timer states two times, the earliest it may and the latest it must, and its critics take each as a premise.
+- **Evidence**: before the fix a lemma with the row's premises (out of time by the round trips at sending, not yet by those of now) proved `!act_ok` of the datagram on the new path (commit "witness of mm-path-backoff" on cl-conduct2-pathbackoff).
+- **Restated critics** (the statement changed under them, none lost its refusal): `out_of_time` now means the longest wait; `lemma_on_after_failing_rejects` has the connection back at the validated address after the `Act::Path`, which it shows is let, where
+  before the clock alone put it there; `lawful::lemma_stays_behind_rejects`, `lemma_goes_astray_rejects` and `lemma_path_unasked_rejects` except a clock read at which the path in use may have failed, which is the act this mend adds.
+- **Left**: the lives that a run writes have no `Act::Path` after a timer (row mm-path-timer); `waits_by` counts no `Dropped` address out, so it is wider than need be after one.

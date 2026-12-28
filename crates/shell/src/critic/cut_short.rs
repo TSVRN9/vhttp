@@ -567,6 +567,16 @@ pub proof fn lemma_lawful_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         lemma_close_stays(h, cfg, l, a, current_path(h, cfg, l, a.take(i)), ps, i, j, c);
     }
     lemma_lawful_stop(h, cfg, l, a, i);
+    lemma_lawful_wait(h, cfg, l, a);
+}
+
+proof fn lemma_lawful_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) {
+    if a.len() > 0 && a.last() is Tick {
+        let x = current_path(h, cfg, l, a.drop_last());
+        if forall|n: int| 0 <= n < a.len() && #[trigger] challenged(h, a, n, x, false) ==> time_of(h, a) < waits_by(h, cfg, l, a, ev_now(h[a[n]->Sent_at]), x) {
+            lemma_waits_by_now(h, cfg, l, a, x);
+        }
+    }
 }
 
 proof fn lemma_lawful_stop(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int) {
