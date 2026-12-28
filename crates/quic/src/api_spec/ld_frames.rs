@@ -7,7 +7,7 @@ use crate::api::recovery::AckTp;
 use super::conn_view::SpecConn;
 use crate::conn::{conn_ld_closed, conn_ld_completed, conn_rec_same, ld_drops, ld_emptied};
 use crate::conn::{rx_ev_pos, rx_frame, rx_frame_has, rx_rec_ev_ok, rx_sound, rx_sound_t, RecSt, RxCx, RxRecEv};
-use crate::datagram::SpecPlain;
+use crate::datagram::{PathId, SpecPlain};
 use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
 use vstd::prelude::*;
