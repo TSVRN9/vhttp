@@ -13,7 +13,6 @@ use super::qs_step::{accept_keys, accept_keys_ok, accepted_ok};
 use super::qs_taken::*;
 use super::qs_tls::*;
 use super::qs_view::*;
-use super::qs_where::judged_after;
 use crate::cids::initial_od;
 use crate::glue::*;
 use crate::keys::rfc_initial_keys;
@@ -61,11 +60,6 @@ pub open spec fn first_front(d: Seq<u8>, off: nat, p: SpecPlain) -> bool {
     exists|x: nat| x < off && #[trigger] first_shows(d, x, p, false)
 }
 
-/// A packet in error lies behind `off`: of those in error the last alone is judged (row gate-walk-errors).
-pub open spec fn first_behind(d: Seq<u8>, off: nat) -> bool {
-    exists|x: nat, q: SpecPlain| off < x && #[trigger] first_shows(d, x, q, true)
-}
-
 /// When `rx`, the first of the packets that the log has, all in front of `off`, were processed, and nothing was sent, the number `pn` was refused.
 #[verifier::opaque]
 pub open spec fn first_refused(log: Seq<TlsCall>, d: Seq<u8>, off: nat, pn: u64, rx: Seq<RxPkt>) -> bool {
@@ -79,7 +73,7 @@ pub open spec fn first_refused(log: Seq<TlsCall>, d: Seq<u8>, off: nat, pn: u64,
 pub open spec fn first_why(log: Seq<TlsCall>, d: Seq<u8>, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| initial_od(d) != Some(p.dcid)
     ||| p.scid != scid_of(log)
-    ||| exists|rx: Seq<RxPkt>| #[trigger] first_refused(log, d, judged_after(d, off, bad), p.pn, rx)
+    ||| exists|rx: Seq<RxPkt>| #[trigger] first_refused(log, d, off, p.pn, rx)
 }
 
 pub open spec fn first_ok(log: Seq<TlsCall>, d: Seq<u8>, off: nat, p: SpecPlain, bad: bool) -> bool {
@@ -443,7 +437,7 @@ proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8
         lemma_first_left(c0, c, path, len, t, f, ps, took, i);
         if p.dcid == f.dcid && p.scid == f.scid {
             lemma_first_number(log, d, off, path, t, ps, took, i, p.pn);
-            assert(first_refused(log, d, judged_after(d, off, bad), p.pn, marked_pkts(path, t, 0, ps, took.take(i))));
+            assert(first_refused(log, d, off, p.pn, marked_pkts(path, t, 0, ps, took.take(i))));
         }
         assert(first_why(log, d, off, p, bad));
     }

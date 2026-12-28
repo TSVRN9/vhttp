@@ -33,7 +33,6 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_acts::*;
 use quictls::api_spec::qs_first::*;
 use quictls::api_spec::qs_view::SpecQuicServer;
-use quictls::api_spec::qs_where::judged_after;
 use quictls::cids::initial_od;
 use quictls::glue::TlsCall;
 
@@ -58,8 +57,7 @@ pub open spec fn first_turn(l: Life, d: Seq<u8>, off: nat, x: int) -> bool {
 pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| p.dcid != l.odcid
     ||| p.scid != first_scid(l.acts)
-    ||| bad && first_behind(d, off)
-    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, judged_after(d, off, bad), x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
+    ||| exists|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, off, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
         h,
         l.acts.take(x),
         PacketKind::Initial,
@@ -222,8 +220,8 @@ proof fn lemma_first_reason(h: Seq<Ev>, m: Life, z: Life, q: SpecQuicServer, d: 
     ensures
         first_reason(h, z, d, m.acts.len() as int, off, p, bad),
 {
-    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) && !(bad && first_behind(d, off)) {
-        let y = judged_after(d, off, bad);
+    if initial_od(d) == Some(p.dcid) && p.scid == scid_of(q.log) {
+        let y = off;
         let rx = choose|rx: Seq<RxPkt>| #[trigger] first_refused(q.log, d, y, p.pn, rx);
         let x = lemma_first_cut(h, m, z, q, d, y, p.pn, rx);
         assert(first_turn(z, d, y, x));

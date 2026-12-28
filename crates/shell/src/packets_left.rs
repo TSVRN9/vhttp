@@ -32,7 +32,6 @@ use quic::datagram::SpecPlain;
 use quic::api_spec::p4d::kp_bit;
 use quic::frame::SpecFrame;
 use quic::payload::PacketKind;
-use quictls::api_spec::qs_where::judged_after;
 
 verus! {
 
@@ -131,8 +130,7 @@ pub open spec fn left_behind(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, g: n
 pub open spec fn corner_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, g: nat, p: SpecPlain, bad: bool, m: int, e: int) -> bool {
     let (a, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     ||| left_behind(h, cfg, l, at, g, p.kind, m)
-    ||| bad && before_error(h, cfg, l, a, d, off)
-    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
+    ||| exists|n: int| #[trigger] turned_at(h, cfg, l, a, l.acts.take(e), d, x, off, p, n) && turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p)
 }
 
 /// The corners of a packet for life `l`, by its acts without loss recovery's: `corner_at`.
@@ -905,7 +903,7 @@ proof fn lemma_turned_there(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: i
             &&& a == z.acts.take(a.len() as int) && a.len() <= in_turn(h, z, at).len() <= z.acts.len()
             &&& in_turn(h, z, at) == z.acts.take(in_turn(h, z, at).len() as int)
         }),
-        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n),
+        turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), off, p, n),
         !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
     ensures
         seen_to(h, cfg, z, at_read(h, z, at), in_turn(h, z, at), at, off, p, bad),
@@ -1086,7 +1084,7 @@ proof fn lemma_one_met(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int, o
         assert(x != current_path(h, cfg, z, a));
         assert(passed_over(h, cfg, z, a, in_turn(h, z, at), at, off, p));
     } else {
-        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n);
+        let n = choose|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n);
         lemma_turned_there(h, cfg, l, z, at, off, p, bad, m, e, n);
     }
 }
@@ -1186,17 +1184,17 @@ proof fn lemma_no_corner(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int,
             let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
             ||| !bad && act_since(l, c.len(), e as nat, at, p)
             ||| !(p.kind is OneRtt) && x != ev_peer(h[born(l)])
-            ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n)
+            ||| exists|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n)
         }),
-        forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), judged_after(ev_data(h[at]), off, bad), p, n)
+        forall|n: int| #[trigger] turned_at(h, cfg, l, l.acts.take(m), l.acts.take(e), ev_data(h[at]), ev_peer(h[at]), off, p, n)
             ==> !turned_oddly(h, cfg, l, in_turn(h, l, at), n, at, off, p),
 {
     let (c, d, x) = (l.acts.take(m), ev_data(h[at]), ev_peer(h[at]));
     assert(!corner_at(h, cfg, l, at, off, g, p, bad, m, e));
-    assert(!left_behind(h, cfg, l, at, g, p.kind, m) && !(bad && before_error(h, cfg, l, c, d, off))) by {
+    assert(!left_behind(h, cfg, l, at, g, p.kind, m)) by {
         reveal(corner_at);
     }
-    assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, judged_after(d, off, bad), p, n) implies !turned_oddly(
+    assert forall|n: int| #[trigger] turned_at(h, cfg, l, c, l.acts.take(e), d, x, off, p, n) implies !turned_oddly(
         h, cfg, l, in_turn(h, l, at), n, at, off, p) by {
         reveal(corner_at);
     }

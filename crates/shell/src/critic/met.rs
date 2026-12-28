@@ -76,14 +76,15 @@ pub open spec fn no_words(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: 
     &&& forall|x: int| !#[trigger] crate::excused::turned_at(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, x)
 }
 
-/// A packet that opens is not excused by one in error in front of it (`there`, at `x`): a server that ends its walk at that one, drops it for a duplicate, and says nothing of
+/// A packet, opening or in error, is not excused by one in error in front of it (`there`, at `x`): a server that ends its walk at that one, drops it for a duplicate, and says nothing of
 /// the packets behind it is refused (RFC 9000 §12.2). The statement had that excuse, and our server needed it: docs/rca/2026-12-26-walk-before-the-gate.md.
-pub proof fn lemma_behind_an_error_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, x: nat, y: SpecPlain, off: nat, p: SpecPlain)
+pub proof fn lemma_behind_an_error_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: nat, d: Seq<u8>, from: Addr, x: nat, y: SpecPlain, off: nat, p: SpecPlain,
+    bad: bool)
     requires
         x < off && crate::whys::there(h, cfg, l, a, d, x, y, true),
         no_words(h, cfg, l, a, e, d, from, off, p),
     ensures
-        !crate::excused::excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, false),
+        !crate::excused::excused(h, cfg, l, a, l.acts.take(e as int), d, from, off, p, bad),
 {
 }
 

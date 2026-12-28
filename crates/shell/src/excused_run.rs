@@ -349,11 +349,8 @@ pub proof fn lemma_excused_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, b
 {
     lemma_there_life(h, cfg, l, z, l.acts, d);
     assert(l.acts[0] == z.acts[0]);
-    let y = judged_after(d, off, bad);
+    let y = off;
     if crate::second_out::to_another(d, p.dcid) {
-    } else if bad && before_error(h, cfg, l, l.acts, d, off) {
-        let (x, q, b2) = choose|x: nat, q: SpecPlain, b2: bool| off < x && #[trigger] there(h, cfg, l, l.acts, d, x, q, b2) && (b2 || q.kind is OneRtt);
-        assert(there(h, cfg, z, l.acts, d, x, q, b2));
     } else if exists|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x) {
         let x = choose|x: int| #[trigger] turned_at(h, cfg, l, l.acts, b, d, from, y, p, x);
         lemma_turned_life(h, cfg, l, z, l.acts, b, d, from, y, p, x);

@@ -24,7 +24,6 @@ use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 use quictls::api_spec::qs_first::*;
 use quictls::keys::rfc_initial_keys;
-use quictls::api_spec::qs_where::judged_after;
 use quictls::cids::initial_od;
 
 verus! {
@@ -36,7 +35,7 @@ verus! {
 /// The number of the packet `p` at `off` of `h[at]` was refused at its turn, `x` acts into the life, for a full record, and by the offsets in the acts it was not
 /// its turn, which the master asks for.
 pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, x: int) -> bool {
-    &&& first_turn(l, ev_data(h[at]), judged_after(ev_data(h[at]), off, bad), x)
+    &&& first_turn(l, ev_data(h[at]), off, x)
     &&& full_record(h, l.acts.take(x), PacketKind::Initial, p.pn)
     &&& !in_order_at(in_turn(h, l, at), x, at, off)
 }
@@ -45,7 +44,6 @@ pub open spec fn full_oddly(h: Seq<Ev>, l: Life, at: int, off: nat, p: SpecPlain
 /// - it is in error, and a later one of the datagram is (row gate-walk-errors);
 /// - its number was refused out of order (`full_oddly`).
 pub open spec fn first_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, off: nat, p: SpecPlain, bad: bool, e: int) -> bool {
-    ||| bad && first_behind(ev_data(h[at]), off)
     ||| exists|x: int| 0 <= x <= e && #[trigger] full_oddly(h, l, at, off, p, bad, x)
 }
 
@@ -277,7 +275,7 @@ proof fn lemma_first_said(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, at: int
     if !bad && act_since(l, 0, e as nat, at, p) {
         (e, 0)
     } else {
-        let y = judged_after(d, off, bad);
+        let y = off;
         let x = choose|x: int| 0 <= x <= e && #[trigger] first_turn(l, d, y, x) && (was_opened(l.acts.take(x), PacketKind::Initial, p.pn) || full_record(
             h, l.acts.take(x), PacketKind::Initial, p.pn));
         assert(!full_oddly(h, l, at, off, p, bad, x));

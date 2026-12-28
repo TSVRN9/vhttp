@@ -63,19 +63,9 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
 }
 
-/// The packet at `off` is in error, or breaks the rules of key updates (RFC 9001 §6.2, §6.4), which only a 1-RTT packet can.
-pub open spec fn errs_at(v: SpecQuicServer, d: Seq<u8>, off: nat) -> bool {
-    exists|q: SpecPlain, b: bool| #[trigger] lies_at(v, d, off, q, b) && (b || q.kind is OneRtt)
-}
-
 /// `q` is `p`, or its header alone.
 pub open spec fn same_head(p: SpecPlain, q: SpecPlain) -> bool {
     q == p || q == SpecPlain { frames: Seq::empty(), ..p }
-}
-
-/// Before the packet at `off` has its turn only those in front of it had theirs, whether it opens or is in error: each is judged at its turn.
-pub open spec fn judged_after(d: Seq<u8>, off: nat, bad: bool) -> nat {
-    off
 }
 
 /// Why the packet `p` at `off` is not in the log.
@@ -84,7 +74,7 @@ pub open spec fn why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     ||| !(n.h3s.conn.v_phase_spec() is Open)
     ||| past_limit(o, d, now)
     ||| passed_by(d, off)
-    ||| exists|q: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int| #[trigger] turn_lost(o, n, d, path, now, judged_after(d, off, bad), q, ps, took, i) && same_head(p, q)
+    ||| exists|q: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int| #[trigger] turn_lost(o, n, d, path, now, off, q, ps, took, i) && same_head(p, q)
 }
 
 /// The key that the walk uses at `off`, the log gives.
@@ -134,32 +124,6 @@ pub proof fn lemma_opened_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecP
     reveal(lies_at);
     let r = lemma_walk_key(v, d, off, p.kind);
     assert(lies_under(v, d, off, p, false, r.1));
-}
-
-proof fn lemma_refused_lies(v: SpecQuicServer, d: Seq<u8>, off: nat, c: u64, h: SpecPlain)
-    requires
-        opens_ready(v),
-        qs_keys_discarded(v),
-        refused_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), c, h),
-    ensures
-        errs_at(v, d, off),
-{
-    reveal(lies_at);
-    let k = h.kind;
-    let r = lemma_walk_key(v, d, off, k);
-    match unprotected_at(d, off, k, r.1, largest_got(v.log, k)) {
-        Ok((Some(q), _)) => {
-            assert(h == SpecPlain { frames: Seq::empty(), ..q });
-            assert(lies_under(v, d, off, q, false, r.1));
-            assert(lies_at(v, d, off, q, false));
-        },
-        Ok((None, _)) => {},
-        Err((_, q)) => {
-            assert(q == h);
-            assert(lies_under(v, d, off, q, true, r.1));
-            assert(lies_at(v, d, off, q, true));
-        },
-    }
 }
 
 /// The packet in error, by its header.
@@ -293,7 +257,7 @@ pub proof fn lemma_why_unmet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, p
             && entry_of(q, b, p, bad);
         lemma_left_turn(o, n, d, path, now, off, q, b, took, offs, i);
         assert(same_head(p, q));
-        assert(turn_lost(o, n, d, path, now, judged_after(d, off, bad), q, heads(listed_by(o, d, now)).take(took.len() as int), took, i));
+        assert(turn_lost(o, n, d, path, now, off, q, heads(listed_by(o, d, now)).take(took.len() as int), took, i));
     }
 }
 
