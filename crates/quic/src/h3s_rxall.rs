@@ -662,7 +662,7 @@ pub proof fn lemma_rx_data(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Strea
 }
 
 /// `on_stream_reset` on the batch's first event.
-pub proof fn lemma_rx_reset(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_rx_reset(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, bt: Seq<SpecStreamEvent>, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
         es is Some,
         es->0.wf(),
@@ -672,7 +672,7 @@ pub proof fn lemma_rx_reset(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Stre
         c.streams.events.len() == 0,
         !h0.v_closed(),
         h3s_rx_all(c, h0, es, bt, None),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
     ensures
         h3s_rx_all(c, h1, es, bt, Some(id)),
 {

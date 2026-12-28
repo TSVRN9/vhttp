@@ -403,9 +403,9 @@ pub proof fn lemma_seen_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
 }
 
 /// `on_stream_reset` keeps `h3_seen_ok`: a critical stream's reset closes.
-pub proof fn lemma_seen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+pub proof fn lemma_seen_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code: u64, unread: bool, o1: Seq<Output>)
     requires
-        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(old, new, id, code, unread, Seq::empty(), o1),
         h3_seen_ok(old),
         h3_inv(old),
         h3_inv(new),

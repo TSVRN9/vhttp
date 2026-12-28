@@ -879,6 +879,18 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// Stream `id` is open for receiving and no byte of it was handed over (RFC 9114 §4.1: the application learns of such a
+    /// stream only from this).
+    fn stream_unread(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            r == (self.view().streams.streams matches Some(s) && s.part_unread(id)),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     /// Our sending part of stream `id` is there and was reset, by us or by the peer's STOP_SENDING (RFC 9000 §3.1, §3.5).
     fn stream_was_reset(&self, id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

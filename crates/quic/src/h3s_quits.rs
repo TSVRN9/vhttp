@@ -575,14 +575,14 @@ pub proof fn lemma_quits_reset(
     em: spec_fn(u64) -> Seq<u8>,
     hd: spec_fn(u64) -> Seq<u8>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<Output>,
 )
     requires
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::Reset { id, code }),
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3_writes_only(outs_view(o1), id),
         quits_ok(c, h0, es, rest, em, hd, None),
     ensures
@@ -604,7 +604,7 @@ pub proof fn lemma_quits_reset(
             reveal(quits_ok);
         }
         if h3_silent(h0, id) {
-            lemma_silent_reset(h0, h1, id, code, o1);
+            lemma_silent_reset(h0, h1, id, code, unread, o1);
         }
     }
     lemma_quits_call(c, h0, h1, es, rest, em, hd, id, o);

@@ -672,7 +672,7 @@ pub trait H3Api: Sized {
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
     ;
 
-    fn on_stream_reset(&mut self, stream_id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>)
+    fn on_stream_reset(&mut self, stream_id: u64, code: u64, unread: bool, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>)
         requires
             old(self).wf(),
             old(b).n() >= x_h3_call(old(self).mem_len()),
@@ -683,7 +683,7 @@ pub trait H3Api: Sized {
             r.wf(),
             r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
-            h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
+            h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, unread, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), 0),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
@@ -832,7 +832,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_refused(r.1, stream_id, data, fin, outs_view(Seq::empty())),
         h3_heads_ok(r.1, outs_view(Seq::empty())),
         h3_head_kept(r.1, r.1, stream_id),
-        h3_step_on_stream_reset(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
+        h3_step_on_stream_reset(r.1, r.1, stream_id, code, false, Seq::empty(), Seq::empty()),
         h3_step_on_stop_sending(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_send_response(r.1, r.1, stream_id, resp, fin, Seq::empty(), Seq::empty(), Err(())),
         allowed_h3_response_err(r.1, stream_id, resp, fin),

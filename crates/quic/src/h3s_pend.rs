@@ -1311,7 +1311,7 @@ proof fn lemma_feed_reset_one(
     es: Option<Streams>,
     rest: Seq<SpecStreamEvent>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<Output>,
     s: u64,
     len: nat,
@@ -1323,7 +1323,7 @@ proof fn lemma_feed_reset_one(
         rest.len() > 0,
         rest[0] == (SpecStreamEvent::Reset { id, code }),
         !h0.v_closed(),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3s_entry_ok(c, h0, es, s, len),
         h3s_batch_one(h0, s, rest),
     ensures
@@ -1336,7 +1336,7 @@ proof fn lemma_feed_reset_one(
         if s == id {
             lemma_drained_terminal(c, h0, es, rest, id);
         } else {
-            lemma_open_kept_reset(h0, h1, id, code, o1, s);
+            lemma_open_kept_reset(h0, h1, id, code, unread, o1, s);
         }
     } else {
         lemma_rx_of_skip(rest, s);
@@ -1352,7 +1352,7 @@ pub proof fn lemma_feed_reset(
     p: Seq<SpecPending>,
     rest: Seq<SpecStreamEvent>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<Output>,
 )
     requires
@@ -1364,7 +1364,7 @@ pub proof fn lemma_feed_reset(
         !h0.v_closed(),
         h3s_pend_ok(c, h0, es, p),
         h3s_batch_pend(h0, p, rest),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
     ensures
         h3s_pend_ok(c, h1, es, p),
         h3s_batch_pend(h1, p, rest.skip(1)),
@@ -1374,9 +1374,9 @@ pub proof fn lemma_feed_reset(
         && h3s_batch_one(h1, p[i].id, rest.skip(1)) by {
         assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
         assert(h3s_batch_one(h0, p[i].id, rest));
-        lemma_feed_reset_one(c, h0, h1, es, rest, id, code, o1, p[i].id, p[i].data.len());
+        lemma_feed_reset_one(c, h0, h1, es, rest, id, code, unread, o1, p[i].id, p[i].data.len());
     }
-    lemma_stream_reset_no_w(h0, h1, id, code, o1);
+    lemma_stream_reset_no_w(h0, h1, id, code, unread, o1);
     lemma_outs_no_w(c, h1, es, p, rest.skip(1), outs_view(o1));
 }
 
@@ -1631,7 +1631,7 @@ pub proof fn lemma_fin_feed_reset(
     es: Option<Streams>,
     rest: Seq<SpecStreamEvent>,
     id: u64,
-    code: u64,
+    code: u64, unread: bool,
     o1: Seq<Output>,
 )
     requires
@@ -1642,7 +1642,7 @@ pub proof fn lemma_fin_feed_reset(
         rest[0] == (SpecStreamEvent::Reset { id, code }),
         !h0.v_closed(),
         h3_inv(h1),
-        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3_step_on_stream_reset(h0, h1, id, code, unread, Seq::empty(), o1),
         h3s_fin_ok(c, h0, es),
         h3s_batch_fin(h0, rest),
     ensures

@@ -112,7 +112,7 @@ impl LegacyH3Conn {
         Self::push(out, self.0.on_stream_data(id, b, fin, Tracked::assume_new()));
     }
     pub fn on_stream_reset(&mut self, id: u64, code: u64, out: &mut Vec<Output>) {
-        Self::push(out, self.0.on_stream_reset(id, code, Tracked::assume_new()));
+        Self::push(out, self.0.on_stream_reset(id, code, false, Tracked::assume_new()));
     }
     pub fn on_stop_sending(&mut self, id: u64, code: u64, out: &mut Vec<Output>) {
         Self::push(out, self.0.on_stop_sending(id, code, Tracked::assume_new()));
