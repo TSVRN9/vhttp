@@ -14,6 +14,15 @@ between the two `Lost` acts. RFC 9002 B.8 judges the packets of one OnPacketsLos
 it at the pump that judges (`Pump_mad`), so the clause and the server agree. The two readings differ only if the value changes between a loss
 and its judgment: a pair needs an RTT sample before it, so the client's parameters were in before the loss. That is an argument, not a proof.
 
-## Open
-Step 2: docs/areas/cl-close-acts-wip/mm-persist-all.patch, whose proof must take the second arm (`home_judged::lemma_one_step` and
-`home_lots::lots` cover losses with only losses between).
+## Step 2: row mm-persist-all (WIP, not Ready; `window_left` is unchanged)
+mm-persist-all.patch is applied, with its four failures against this tree fixed: `home_lasting::lemma_calm_floors` asks for `lossless`,
+`home_timed::lemma_timed_cat` for `0 <= i`, `lemma_quiet_timed` routes by `shell_route`, and `home_judged` speaks of `seen_in_run` (pairs
+lost with only losses between). Critic `critic::rtt::lemma_one_frame_counted_between_rejects` covers the second arm.
+
+Left before `persists_counted` can leave `act_ok::window_left`:
+1. Nothing calls `home_judged::lemma_judged_taken`, `lemma_judged_more`, `home_lots::lemma_lotted_step` or `lemma_stamps_step`: no induction
+   over a life carries `lotted`, `stamps` and `judged_all` (`home_lasting`'s unit and run lemmas are the pattern).
+2. What `judged_all` excepts is to be disproved: the space given up, a number between the two named, another `max_ack_delay` (the mad
+   lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
+3. The second arm: that two losses of one look for losses come from one step of the run, so that no act of the controller lies between them.
+   `home_lots::lots` says it only of losses with only losses between. It needs that a step loses all that its frame's news makes due.
