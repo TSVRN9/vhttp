@@ -8,6 +8,7 @@ use crate::exact::*;
 use crate::home::*;
 use crate::home_ack::*;
 use crate::home_cc::*;
+use crate::home_end::lemma_transmit_acts;
 use crate::home_run::{home_slot, hushed};
 use crate::home_run::lemma_heard_home;
 use crate::decided::*;
@@ -2275,6 +2276,58 @@ pub proof fn lemma_put_all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<
     }
 }
 
+/// ... of a life whose connection is not open after the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_lasting_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        !(led(led_of(run, units, i + 1).0, j) && run[i + 1].slots[leader(led_of(run, units, i + 1).0, j)].q.h3s.conn.v_phase_spec() is Open),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> {
+                &&& stayed(h, w, j, x)
+                &&& tps_as(w, ls)
+                &&& all_lasting(h, cfg, ls[j], fs[j])
+                &&& forall|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[i].slots[c].q.h3s.conn.v_phase_spec() is Open
+                    ==> lasting_slot(h, cfg, ls[j], fs[j], run[i].slots[c].q)
+            }
+        }),
+    ensures
+        all_lasting(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let (old, u, new) = (run[i], units[i], run[i + 1]);
+    let (w, w2, fs) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, whole_of(run, units, i));
+    lemma_unit_at(h, cfg, run, units, i);
+    let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+    let xs = w2.ls[j].acts.skip(n);
+    let ended = u is Transmit && j < w.ls.len() && w.who.contains_key(u->Transmit_slot) && w.who[u->Transmit_slot] == j
+        && old.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open && !(new.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open);
+    if ended {
+        let c = u->Transmit_slot;
+        assert(lasting_slot(h, cfg, ls[j], fs[j], old.slots[c].q));
+        crate::ending_home::lemma_ended_lasting(h, cfg, ls, run, units, i, c, x);
+    } else {
+        assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
+            if crate::judged_run::ends_here(old, u, new, w2, j) {
+                lemma_transmit_acts(h, cfg, run, units, i, j);
+                assert(w2.who[leader(w2, j)] == j);
+            }
+        }
+        crate::judged_run::lemma_put_shape(old, u, new, w, w2, fs, j);
+        assert(all_lasting(h, cfg, ls[j], b)) by {
+            if j >= w.ls.len() {
+                reveal(all_lasting);
+            }
+        }
+        lemma_put_all_lasting(h, cfg, ls[j], b, xs);
+    }
+}
+
 /// At every view each persistent congestion among the acts of a life whose client stayed was shown.
 #[verifier::spinoff_prover]
 pub proof fn lemma_lasting_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
@@ -2332,17 +2385,7 @@ pub proof fn lemma_lasting_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run:
             assert(lasting_slot(h, cfg, ls[j], whole_of(run, units, k)[j], new.slots[c].q));
             reveal(lasting_slot);
         } else {
-            let (b, n) = if j < w.ls.len() { (fs[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
-            let xs = w2.ls[j].acts.skip(n);
-            assert(whole_of(run, units, k)[j] == put_all(b, xs)) by {
-                reveal(whole_next);
-            }
-            assert(all_lasting(h, cfg, ls[j], b)) by {
-                if j >= w.ls.len() {
-                    reveal(all_lasting);
-                }
-            }
-            lemma_put_all_lasting(h, cfg, ls[j], b, xs);
+            lemma_lasting_closed(h, cfg, ls, run, units, i, j, x);
         }
     }
 }
