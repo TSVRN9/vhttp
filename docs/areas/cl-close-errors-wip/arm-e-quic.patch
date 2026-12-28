@@ -1,0 +1,2126 @@
+diff --git a/crates/quic/src/api/conn.rs b/crates/quic/src/api/conn.rs
+index d90fa51f7..cac589040 100644
+--- a/crates/quic/src/api/conn.rs
++++ b/crates/quic/src/api/conn.rs
+@@ -29,7 +29,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
+ #[cfg(verus_keep_ghost)]
+ use crate::datagram::plain_wf;
+ #[cfg(verus_keep_ghost)]
+-use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
++use crate::conn::{conn_peer_inv, conn_rec_kept, has_short, v_rec_backlog};
+ use crate::lifecycle::Phase;
+ use crate::path::PathState;
+ use crate::payload::PacketKind;
+@@ -348,6 +348,9 @@ pub trait ConnApi: Sized {
+ 
+     spec fn mem_len(&self) -> nat;
+ 
++    /// The bytes the streams that a datagram may still open can ask for: once for all its passes.
++    spec fn mem_due(&self) -> nat;
++
+     /// Whether the implementation has proved the caps `m_c_*` of the bytes its calls ask for. The clauses
+     /// below hold under it, so they say nothing of an implementation where it is false.
+     spec fn capped() -> bool;
+@@ -433,7 +436,7 @@ pub trait ConnApi: Sized {
+             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
+             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
+         ensures
+-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
++            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + m_c_datagram(plains_load(plains_view(packets@))),
+             final(self).wf(),
+             conn_step_on_datagram(
+                 old(self).view(),
+@@ -447,6 +450,42 @@ pub trait ConnApi: Sized {
+             ),
+             // C8 (docs/design/rfcq-verus.md): a close has an RFC reason.
+             crate::conn::conn_close_refused(old(self).view(), final(self).view(), plains_view(packets@), crate::conn::error_code(error)),
++            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
++            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
++            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
++    ;
++
++    //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
++    //# The receiver of coalesced QUIC packets MUST
++    //# individually process each QUIC packet and separately acknowledge
++    //# them, as if they were received as the payload of different UDP
++    //# datagrams.
++    /// `on_datagram` for packets of the same datagram behind one in error that did not end the connection (`api_spec::passes`): the
++    /// datagram is not counted again, its time and random input are those of its first pass.
++    fn on_more(
++        &mut self,
++        path: PathId,
++        datagram_len: usize,
++        packets: Vec<PlainPacket>,
++        error: Option<(u64, PlainPacket)>,
++        now: u64,
++        rand: &[u8; RAND_LEN],
++        Tracked(b): Tracked<&mut Budget>,
++    )
++        requires
++            old(self).wf(),
++            mid_dgram(old(self).view(), path, now),
++            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
++            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
++            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
++            v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),
++        ensures
++            sized() && Self::capped() ==> final(b).asked() + final(self).mem_due() <= old(b).asked() + old(self).mem_due() + m_c_load() * plains_load(plains_view(packets@))
++                + crate::ask::m_cid() + crate::ask::m_new_path(),
++            final(self).wf(),
++            conn_step_pass(old(self).view(), final(self).view(), path, datagram_len, plains_view(packets@), error_view(error), now, rand@, false),
++            // What a further pass over this datagram starts from; behind a 1-RTT packet, its last, there is none.
++            has_short(plains_view(packets@)) || !(final(self).view().v_phase_spec() is Open) || mid_dgram(final(self).view(), path, now),
+             old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
+     ;
+ 
+diff --git a/crates/quic/src/api_spec/conn_paths.rs b/crates/quic/src/api_spec/conn_paths.rs
+index caecd26b9..bd7ecb87e 100644
+--- a/crates/quic/src/api_spec/conn_paths.rs
++++ b/crates/quic/src/api_spec/conn_paths.rs
+@@ -160,6 +160,17 @@ pub open spec fn conn_chals_drawn(old: SpecConn, new: SpecConn, rand: Seq<u8>) -
+     &&& chals_from(old.paths.paths, new.paths.paths, rand, 0, new.paths.chal_used as int)
+ }
+ 
++/// So in one pass over a datagram: the first takes the slices from the start, a further one those behind the last pass's
++/// (`api_spec::passes`; one `rand` for the whole datagram).
++pub open spec fn conn_chals_in(old: SpecConn, new: SpecConn, rand: Seq<u8>, first: bool) -> bool {
++    if first {
++        conn_chals_drawn(old, new, rand)
++    } else {
++        &&& new.paths.chal_used <= 4
++        &&& chals_from(old.paths.paths, new.paths.paths, rand, old.paths.chal_used as int, new.paths.chal_used as int)
++    }
++}
++
+ /// A step starts no challenge.
+ pub open spec fn conn_chals_kept(old: SpecConn, new: SpecConn) -> bool {
+     chals_same(old.paths.paths, new.paths.paths)
+diff --git a/crates/quic/src/api_spec/conn_step.rs b/crates/quic/src/api_spec/conn_step.rs
+index 9cbf031b2..21a0fd9c5 100644
+--- a/crates/quic/src/api_spec/conn_step.rs
++++ b/crates/quic/src/api_spec/conn_step.rs
+@@ -527,8 +527,10 @@ pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
+ }
+ 
+ /// `Connection::on_datagram`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
+-/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
+-pub open spec fn conn_step_on_datagram(
++/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame. One pass over a datagram (`api_spec::passes`): its packets up
++/// to the first in error, and that error. The `first` counts the datagram and starts the draws of `rand`; a further one, of the same
++/// datagram, goes on from there.
++pub open spec fn conn_step_pass(
+     old: SpecConn,
+     new: SpecConn,
+     path: PathId,
+@@ -537,13 +539,14 @@ pub open spec fn conn_step_on_datagram(
+     error: Option<(u64, SpecPlain)>,
+     now: u64,
+     rand: Seq<u8>,
++    first: bool,
+ ) -> bool {
+     &&& new.v_out_log() == old.v_out_log()
+     // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+     &&& new.v_crypto_kept_g(old, plains_crypto(packets))
+     &&& !(old.v_phase_spec() is Open) ==> new.v_crypto_kept(old)
+-    // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+-    &&& old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
++    // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
++    &&& first && old.v_has_path(path) && !(old.v_phase_spec() is Draining) && !(old.v_phase_spec() is Closed) ==> recv_counted(
+         old.v_amp_trace(path),
+         new.v_amp_trace(path),
+         datagram_len as nat,
+@@ -555,7 +558,7 @@ pub open spec fn conn_step_on_datagram(
+     &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
+     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+     &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
+-        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), new.v_rx_paths(old, datagram_len as nat, rand))
++        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path), crate::conn::paths_in(new.v_rx_paths(old, datagram_len as nat, rand), first))
+     // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
+     &&& new.v_crypto_came(old, packets)
+     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+@@ -584,7 +587,7 @@ pub open spec fn conn_step_on_datagram(
+     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+     &&& conn_paths_within(old, new, path)
+     &&& conn_paths_fresh(old, new)
+-    &&& conn_chals_drawn(old, new, rand)
++    &&& super::conn_paths::conn_chals_in(old, new, rand, first)
+     &&& conn_spin_by(old, new, rand_spin(rand))
+     &&& conn_moved_asked(old, new)
+     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
+@@ -601,6 +604,29 @@ pub open spec fn conn_step_on_datagram(
+     &&& conn_issued_by(old, new, rand_cids(rand))
+ }
+ 
++/// What `on_datagram` does: the first pass over its datagram, all of it unless a packet was in error (`conn_step_pass`).
++pub open spec fn conn_step_on_datagram(
++    old: SpecConn,
++    new: SpecConn,
++    path: PathId,
++    datagram_len: usize,
++    packets: Seq<SpecPlain>,
++    error: Option<(u64, SpecPlain)>,
++    now: u64,
++    rand: Seq<u8>,
++) -> bool {
++    conn_step_pass(old, new, path, datagram_len, packets, error, now, rand, true)
++}
++
++/// The connection is between two passes over a datagram that came on `path` at `now` (`api_spec::passes`): open, the datagram counted if it
++/// has the path, two of its four challenge draws left for a move to another path (RFC 9000 §9.3), its clock at the datagram's.
++pub open spec fn mid_dgram(v: SpecConn, path: PathId, now: u64) -> bool {
++    &&& v.v_phase_spec() is Open
++    &&& v.paths.chal_used <= 2
++    &&& now <= v.now
++    &&& v.paths.paths.has(path) ==> super::p6::resp_slack(v.out_log, v.paths.paths.path(path), path)
++}
++
+ /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
+ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bool {
+     &&& new.hs.hs_path == old.hs.hs_path
+diff --git a/crates/quic/src/api_spec/conn_vocab.rs b/crates/quic/src/api_spec/conn_vocab.rs
+index ec4322abf..491eeb42b 100644
+--- a/crates/quic/src/api_spec/conn_vocab.rs
++++ b/crates/quic/src/api_spec/conn_vocab.rs
+@@ -1194,7 +1194,7 @@ impl SpecConn {
+ 
+     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
+     pub closed spec fn v_rx_paths(&self, old: SpecConn, len: nat, rand: Seq<u8>) -> RxPaths {
+-        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand }
++        RxPaths { a: old.paths.paths, b: self.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
+     }
+ 
+     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
+diff --git a/crates/quic/src/api_spec/conn_vocab/unfold.rs b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+index 4e37001e1..96d9558b2 100644
+--- a/crates/quic/src/api_spec/conn_vocab/unfold.rs
++++ b/crates/quic/src/api_spec/conn_vocab/unfold.rs
+@@ -1446,7 +1446,7 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
+ pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
+     ensures
+         this.v_rx_paths(old, len, rand) == ({
+-            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand }
++            RxPaths { a: old.paths.paths, b: this.paths.paths, hs: old.hs.hs_path, len, rand, first: true }
+         }),
+ {
+ }
+diff --git a/crates/quic/src/api_spec/opened.rs b/crates/quic/src/api_spec/opened.rs
+index c10e9eeb6..c0d8daa2d 100644
+--- a/crates/quic/src/api_spec/opened.rs
++++ b/crates/quic/src/api_spec/opened.rs
+@@ -221,14 +221,14 @@ proof fn lemma_walk_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k
+         lemma_unprotect_at(d, off, keys, kp, f, largest, nn, now, pto);
+         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+         let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
+-        if n > 0 && off + n <= d.len() {
++        if n > 0 && off + n <= d.len() && e is None {
+             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             if off + n < d.len() {
+                 lemma_walk_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+             } else {
+                 assert(r.0.len() == 0 && r.1 is None);
+             }
+-            assert(r0.1 == last_error(e, r.1));
++            assert(r0.1 == r.1);
+             assert forall|i: int| 0 <= i < r0.0.len() implies opened_in(d, keys, kp, largest, #[trigger] r0.0[i]) && first_id(d, r0.0[i].dcid) by {
+                 if p is Some {
+                     assert(r0.0 == seq![p->Some_0] + r.0);
+@@ -304,9 +304,9 @@ pub open spec fn bad_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, kp
+     exists|c: u64, h: SpecPlain| #[trigger] refused_at(d, off, keys, kp, largest, c, h)
+ }
+ 
+-/// `e` is the error of a packet at `off` of `d` or behind it.
+-pub open spec fn error_from(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, off: nat, e: Option<(u64, SpecPlain)>) -> bool {
+-    e matches Some((c, h)) && exists|q: nat| off <= q && #[trigger] refused_at(d, q, keys, kp, largest, c, h)
++/// `e` is the error of a packet at `off` of `d` or in front of it.
++pub open spec fn error_upto(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, off: nat, e: Option<(u64, SpecPlain)>) -> bool {
++    e matches Some((c, h)) && exists|q: nat| q <= off && #[trigger] refused_at(d, q, keys, kp, largest, c, h)
+ }
+ 
+ /// The packet at `off` of `d` opens under a key held, or is in error.
+@@ -326,20 +326,19 @@ pub open spec fn opens_at(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+ //# them, as if they were received as the payload of different UDP
+ //# datagrams.
+ /// The walk leaves no packet out: each one of the datagram that opens is among `ps`, unless the walk stopped at the integrity limit (`over`, RFC
+-/// 9001 §6.6), or it is to another connection ID than the first (`passed_by`), or it is itself a connection error, and the error kept is its own or
+-/// that of one behind it.
++/// 9001 §6.6), or it is to another connection ID than the first (`passed_by`), or the error that ended the walk is its own or that of one in front
++/// of it: then a further pass opens it (`passes`).
+ #[verifier::opaque]
+ pub open spec fn walk_whole(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+     e: Option<(u64, SpecPlain)>, over: bool) -> bool {
+-    forall|off: nat, k: PacketKind| #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || passed_by(d, off) || bad_at(d, off, keys, kp, largest) && error_from(d, keys, kp, largest, off, e)
++    forall|off: nat, k: PacketKind| #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || passed_by(d, off) || error_upto(d, keys, kp, largest, off, e)
+         || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
+ }
+ 
+ /// The same, of the packets from `from` on.
+ spec fn whole_from(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, ps: Seq<SpecPlain>,
+     e: Option<(u64, SpecPlain)>, over: bool) -> bool {
+-    &&& e is Some ==> error_from(d, keys, kp, largest, from, e)
+-    &&& forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || passed_by(d, off) || bad_at(d, off, keys, kp, largest) && error_from(d, keys, kp, largest, off, e)
++    &&& forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> over || passed_by(d, off) || error_upto(d, keys, kp, largest, off, e)
+         || exists|i: int| 0 <= i < ps.len() && opened_at(d, off, keys, kp, largest, #[trigger] ps[i])
+ }
+ 
+@@ -441,14 +440,13 @@ proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+             lemma_whole_from(d, off + n, keys, kp, u.2, largest, nn, now, pto);
+         }
+         let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+-        assert(r0.1 is Some ==> error_from(d, keys, kp, largest, off, r0.1));
+-        assert(u.0 is Err && !passed_by(d, off) ==> r0.1 is Some) by {
++        assert(u.0 is Err && !passed_by(d, off) ==> r0.1 == Some(u.0->Err_0)) by {
+             if let Err((c, h)) = u.0 {
+                 lemma_passed(d, off, keys, kp, largest, c, h);
+             }
+         }
+     }
+-    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies over || passed_by(d, at) || bad_at(d, at, keys, kp, largest) && error_from(d, keys, kp, largest, at, r0.1)
++    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies over || passed_by(d, at) || error_upto(d, keys, kp, largest, at, r0.1)
+         || exists|i: int| 0 <= i < r0.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r0.0[i]) by {
+         assert(packet_at(d, at)) by {
+             reveal(opens_at);
+@@ -470,9 +468,12 @@ proof fn lemma_whole_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+                         assert(r0.0[0] == q);
+                     }
+                 }
++            } else if e is Some {
++                let (c, h) = e->0;
++                assert(refused_at(d, off, keys, kp, largest, c, h));
+             } else {
+                 lemma_next_at(d, off, at);
+-                if !over && !passed_by(d, at) && !(bad_at(d, at, keys, kp, largest) && error_from(d, keys, kp, largest, at, r.1)) {
++                if !over && !passed_by(d, at) && !error_upto(d, keys, kp, largest, at, r.1) {
+                     let i = choose|i: int| 0 <= i < r.0.len() && opened_at(d, at, keys, kp, largest, #[trigger] r.0[i]);
+                     let j = if p is Some { i + 1 } else { i };
+                     assert(r0.0[j] == r.0[i]);
+diff --git a/crates/quic/src/api_spec/p4d_pipe.rs b/crates/quic/src/api_spec/p4d_pipe.rs
+index a94722e59..2a89dc47c 100644
+--- a/crates/quic/src/api_spec/p4d_pipe.rs
++++ b/crates/quic/src/api_spec/p4d_pipe.rs
+@@ -256,8 +256,8 @@ pub open spec fn rfc_unprotect_kp(
+ //# integrity limit for the selected AEAD, the endpoint MUST immediately
+ //# close the connection with a connection error of type
+ //# AEAD_LIMIT_REACHED and not process any more packets.
+-/// `open_from` with the key phase: the packets of `d` from `off`, the last error, and the key phase and count after
+-/// the walk. Past the integrity limit the walk stops: no packet after the one that passed it is opened.
++/// `open_from` with the key phase: the packets of `d` from `off` up to the first in error, that error, the key phase and count after
++/// the walk, and where it ended. Past the integrity limit the walk stops: no packet after the one that passed it is opened.
+ pub open spec fn open_from_kp(
+     d: Seq<u8>,
+     off: nat,
+@@ -268,17 +268,19 @@ pub open spec fn open_from_kp(
+     nn: SpecKeyPair,
+     now: u64,
+     pto: u64,
+-) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat)
++) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat, nat)
+     decreases d.len() - off,
+ {
+     if off >= d.len() || rx_over(kp, f) {
+-        (Seq::empty(), None, kp, f)
++        (Seq::empty(), None, kp, f, d.len())
+     } else {
+         let b = d.skip(off as int);
+         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+         let (p, n, e) = walk_own(d, walk_step(b, u.0));
+         if n == 0 || off + n > d.len() {
+-            (Seq::empty(), e, u.1, u.2)
++            (Seq::empty(), e, u.1, u.2, d.len())
++        } else if e is Some {
++            (Seq::empty(), e, u.1, u.2, off + n)
+         } else {
+             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             (
+@@ -286,9 +288,10 @@ pub open spec fn open_from_kp(
+                     Some(q) => seq![q] + r.0,
+                     None => r.0,
+                 },
+-                last_error(e, r.1),
++                r.1,
+                 r.2,
+                 r.3,
++                r.4,
+             )
+         }
+     }
+@@ -308,7 +311,7 @@ pub open spec fn rfc_open_datagram_kp(
+     pto: u64,
+ ) -> (SpecRx, Option<SpecKeyPhase>, nat) {
+     if d.len() > MAX_UDP_PAYLOAD {
+-        (SpecRx { packets: Seq::empty(), error: None, reset_tail: None }, kp, f)
++        (SpecRx { packets: Seq::empty(), error: None, reset_tail: None, end: d.len() }, kp, f)
+     } else {
+         let r = open_from_kp(d, 0, keys, kp, f, largest, nn, now, pto);
+         (
+@@ -329,6 +332,7 @@ pub open spec fn rfc_open_datagram_kp(
+                 } else {
+                     None
+                 },
++                end: r.4,
+             },
+             r.2,
+             r.3,
+@@ -805,7 +809,7 @@ proof fn lemma_unprotect_kp_bounds(
+     }
+ }
+ 
+-/// The packets `open_from_kp` opens from `off` on carry at most the bytes from `off` on, as CRYPTO data and as load.
++/// The packets `open_from_kp` opens from `off` on carry at most the bytes it walked, as CRYPTO data and as load.
+ proof fn lemma_open_from_kp_bounds(
+     d: Seq<u8>,
+     off: nat,
+@@ -818,15 +822,10 @@ proof fn lemma_open_from_kp_bounds(
+     pto: u64,
+ )
+     ensures
+-        plains_crypto(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
+-            d.len() - off
+-        } else {
+-            0
+-        }),
+-        plains_load(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).0) <= (if off < d.len() {
+-            d.len() - off
+-        } else {
+-            0
++        ({
++            let r = open_from_kp(d, off, keys, kp, f, largest, nn, now, pto);
++            &&& off < d.len() ==> off < r.4 <= d.len() && plains_crypto(r.0) <= r.4 - off && plains_load(r.0) <= r.4 - off
++            &&& off >= d.len() ==> plains_crypto(r.0) == 0 && plains_load(r.0) == 0 && r.4 == d.len()
+         }),
+     decreases d.len() - off,
+ {
+@@ -943,6 +942,7 @@ pub(super) proof fn lemma_open_from_kp_none(
+         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).0 == open_from(d, off, keys, largest).0,
+         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).1 == open_from(d, off, keys, largest).1,
+         open_from_kp(d, off, keys, None, f, largest, nn, now, pto).2 is None,
++        open_from_kp(d, off, keys, None, f, largest, nn, now, pto).4 == open_from(d, off, keys, largest).2,
+     decreases d.len() - off,
+ {
+     if off < d.len() {
+diff --git a/crates/quic/src/api_spec/walk_gen.rs b/crates/quic/src/api_spec/walk_gen.rs
+index ce8c47747..db1dac6b9 100644
+--- a/crates/quic/src/api_spec/walk_gen.rs
++++ b/crates/quic/src/api_spec/walk_gen.rs
+@@ -244,8 +244,8 @@ proof fn lemma_walk_rx_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>
+         lemma_step_rx(d, off, keys, k, f, largest, nn, now, pto);
+         lemma_unprotect_at(d, off, keys, Some(k), f, largest, nn, now, pto);
+         let u = rfc_unprotect_kp(d.skip(off as int), keys, Some(k), f, largest, nn, now, pto);
+-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
+-        if n > 0 && off + n <= d.len() {
++        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
++        if n > 0 && off + n <= d.len() && e is None {
+             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             if off + n < d.len() {
+                 lemma_walk_rx_from(d, off + n, keys, k, u.2, largest, nn, now, pto);
+@@ -326,8 +326,8 @@ proof fn lemma_walk_ends_from(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair
+     if off < d.len() && !rx_over(kp, f) {
+         lemma_step_ends(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+         let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+-        let (p, n, _) = walk_own(d, walk_step(d.skip(off as int), u.0));
+-        if n > 0 && off + n <= d.len() {
++        let (p, n, e) = walk_own(d, walk_step(d.skip(off as int), u.0));
++        if n > 0 && off + n <= d.len() && e is None {
+             let r = open_from_kp(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             lemma_walk_ends_from(d, off + n, keys, u.1, u.2, largest, nn, now, pto);
+             if p is Some {
+diff --git a/crates/quic/src/api_spec/walk_order.rs b/crates/quic/src/api_spec/walk_order.rs
+index 0f628a17d..ab551ec9d 100644
+--- a/crates/quic/src/api_spec/walk_order.rs
++++ b/crates/quic/src/api_spec/walk_order.rs
+@@ -1,6 +1,6 @@
+ //! Where the packets that the walk over a datagram opens lie in it (RFC 9000 §12.2): each at an offset of its own, in the datagram's order, a 1-RTT
+-//! packet last; and every packet of the datagram that opens lies at one of those offsets, but those that are connection errors themselves, of which the
+-//! walk keeps the last, and those after the integrity limit was passed (RFC 9001 §6.6). `opened::walk_whole` says that none is left out; this says which one it is.
++//! packet last; and every packet of the datagram that opens lies at one of those offsets, but the first that is a connection error itself, which ends the
++//! walk, those behind it, which a further pass opens (`passes`), and those after the integrity limit was passed (RFC 9001 §6.6). `opened::walk_whole` says that none is left out; this says which one it is.
+ #![allow(unused_imports)]
+ use vstd::prelude::*;
+ 
+@@ -31,21 +31,21 @@ pub open spec fn placed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, k
+     &&& forall|i: int| 0 <= i < ps.len() - 1 ==> !((#[trigger] ps[i]).kind is OneRtt)
+ }
+ 
+-/// The packet in error `e` lies at `stop`, where none of `offs` is; without one, `stop` is no less than any offset.
++/// The packet in error `e` lies at `stop`, behind all of `offs`; without one, `stop` is the datagram's end or past it.
+ #[verifier::opaque]
+ pub open spec fn stops_at(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, e: Option<(u64, SpecPlain)>,
+     stop: nat) -> bool {
+-    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < d.len() && offs[i] != stop
++    &&& forall|i: int| 0 <= i < offs.len() ==> #[trigger] offs[i] < d.len() && offs[i] < stop
+     &&& match e {
+         Some((c, h)) => refused_at(d, stop, keys, kp, largest, c, h),
+         None => stop >= d.len(),
+     }
+ }
+ 
+-/// Each packet from `from` on that opens lies at one of `offs`, or it is to another connection ID than the first of `d`, or it is in error, no further on than the one whose error the walk kept (`bad`: at `stop`).
++/// Each packet from `from` on that opens lies at one of `offs`, or it is to another connection ID than the first of `d`, or it is the one in error at `stop` (`bad`) or behind it.
+ #[verifier::opaque]
+ pub open spec fn none_missed(d: Seq<u8>, from: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>, bad: bool, stop: nat) -> bool {
+-    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off) || passed_by(d, off) || bad && off <= stop && bad_at(d, off, keys, kp, largest)
++    forall|off: nat, k: PacketKind| from <= off && #[trigger] opens_at(d, off, keys, kp, largest, k) ==> offs.contains(off) || passed_by(d, off) || bad && stop <= off
+ }
+ 
+ /// All three, of a walk over the whole of `d` whose packets are `ps` and error `e`.
+@@ -204,6 +204,12 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+             &&& placed(d, off, keys, kp, largest, w.0, r.0)
+             &&& stops_at(d, keys, kp, largest, r.0, w.1, r.1)
+             &&& off <= r.1
++            &&& w.4 == if w.1 is Some {
++                packet_after(d, r.1)
++            } else {
++                d.len()
++            }
++            &&& w.4 < d.len() ==> packet_at(d, w.4) && w.2 == kp
+             &&& rx_over(w.2, w.3) || none_missed(d, off, keys, kp, largest, r.0, w.1 is Some, r.1)
+         }),
+     decreases d.len() - off,
+@@ -226,8 +232,17 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+     lemma_here(d, off, keys, kp, f, largest, nn, now, pto);
+     let u = rfc_unprotect_kp(d.skip(off as int), keys, kp, f, largest, nn, now, pto);
+     let (p, n, x) = walk_own(d, walk_step(d.skip(off as int), u.0));
+-    assert(x is Some ==> bad_at(d, off, keys, kp, largest));
+     let next = (off + n) as nat;
++    if x is Some {
++        lemma_placed_none(d, off, keys, kp, largest);
++        assert(stops_at(d, keys, kp, largest, Seq::empty(), w.1, off)) by {
++            reveal(stops_at);
++        }
++        assert(none_missed(d, off, keys, kp, largest, Seq::empty(), true, off)) by {
++            reveal(none_missed);
++        }
++        return (Seq::empty(), off);
++    }
+     let r = if next < d.len() {
+         lemma_placed_walk(d, next, keys, kp, u.2, largest, nn, now, pto)
+     } else {
+@@ -250,21 +265,20 @@ proof fn lemma_placed_walk(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>,
+             r.0
+         },
+     };
+-    // Where the last error is.
+-    let stop = if v.1 is None && x is Some { off } else { r.1 };
++    let stop = r.1;
+     assert(stops_at(d, keys, kp, largest, offs, w.1, stop)) by {
+         reveal(stops_at);
+         assert(forall|i: int| 0 <= i < r.0.len() ==> next <= #[trigger] r.0[i]) by {
+             reveal(placed);
+         }
+-        assert forall|i: int| 0 <= i < offs.len() implies #[trigger] offs[i] < d.len() && offs[i] != stop by {
++        assert forall|i: int| 0 <= i < offs.len() implies #[trigger] offs[i] < d.len() && offs[i] < stop by {
+             if p is Some && i > 0 {
+                 assert(offs[i] == r.0[i - 1]);
+             }
+         }
+     }
+     if !rx_over(w.2, w.3) {
+-        lemma_missed_more(d, off, next, keys, kp, largest, r.0, offs, v.1 is Some, r.1, w.1 is Some, stop);
++        lemma_missed_more(d, off, next, keys, kp, largest, r.0, offs, w.1 is Some, stop);
+     }
+     (offs, stop)
+ }
+@@ -294,7 +308,7 @@ proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<S
+         opens_at(d, at, keys, kp, largest, k),
+         packet_at(d, at),
+     ensures
+-        offs.contains(at) || passed_by(d, at) || bad && at <= stop && bad_at(d, at, keys, kp, largest),
++        offs.contains(at) || passed_by(d, at) || bad && stop <= at,
+ {
+     hide(opens_at);
+     lemma_next_at(d, off, at);
+@@ -303,20 +317,18 @@ proof fn lemma_missed_behind(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<S
+ 
+ /// Nothing lies between a packet and the next.
+ proof fn lemma_missed_more(d: Seq<u8>, off: nat, next: nat, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, offs: Seq<nat>,
+-    os: Seq<nat>, bad: bool, stop: nat, bad2: bool, stop2: nat)
++    os: Seq<nat>, bad: bool, stop: nat)
+     requires
+         none_missed(d, next, keys, kp, largest, offs, bad, stop),
+-        bad ==> bad2 && stop2 == stop,
+         packet_at(d, off),
+         next == packet_after(d, off),
+-        os == offs && ((forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || passed_by(d, off) || bad2 && off <= stop2 && bad_at(d, off, keys, kp, largest))
++        os == offs && ((forall|k: PacketKind| !#[trigger] opens_at(d, off, keys, kp, largest, k)) || passed_by(d, off))
+             || os == seq![off] + offs,
+     ensures
+-        none_missed(d, off, keys, kp, largest, os, bad2, stop2),
++        none_missed(d, off, keys, kp, largest, os, bad, stop),
+ {
+     hide(opens_at);
+-    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) || passed_by(d, at) || bad2 && at <= stop2
+-        && bad_at(d, at, keys, kp, largest) by {
++    assert forall|at: nat, k: PacketKind| off <= at && #[trigger] opens_at(d, at, keys, kp, largest, k) implies os.contains(at) || passed_by(d, at) || bad && stop <= at by {
+         if at == off {
+             if os != offs {
+                 assert(os[0] == off);
+@@ -341,7 +353,8 @@ proof fn lemma_opens_is_packet(d: Seq<u8>, at: nat, keys: Seq<Option<SpecKeyPair
+ {
+ }
+ 
+-/// The walk over a whole datagram: where its packets lie, where the one lies whose error it kept, and that it missed none but others in error.
++/// The walk over a whole datagram: where its packets lie, where the one lies whose error ended it, and that it missed none in front of that one. Behind it the
++/// next packet begins, where a further pass opens it, with the key phase as it was.
+ pub proof fn lemma_walk_placed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, largest: Seq<Option<u64>>,
+     nn: SpecKeyPair, now: u64, pto: u64) -> (r: (Seq<nat>, nat))
+     requires
+@@ -352,6 +365,8 @@ pub proof fn lemma_walk_placed(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: O
+         ({
+             let w = rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto);
+             walk_placed(d, keys, kp, largest, w.0.packets, w.0.error, rx_over(w.1, w.2), r.0, r.1)
++                && w.0.end == if w.0.error is Some { packet_after(d, r.1) } else { d.len() }
++                && (w.0.end < d.len() ==> packet_at(d, w.0.end) && w.1 == kp)
+         }),
+ {
+     if 0 < d.len() {
+diff --git a/crates/quic/src/conn/api_impl.rs b/crates/quic/src/conn/api_impl.rs
+index 713083585..db294fd6d 100644
+--- a/crates/quic/src/conn/api_impl.rs
++++ b/crates/quic/src/conn/api_impl.rs
+@@ -9,6 +9,8 @@ use super::api_lemmas::*;
+ use super::asks::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::mem_ask::*;
++#[cfg(verus_keep_ghost)]
++use crate::api_spec::conn_vocab::trans::v_crypto_room;
+ use crate::api::conn::*;
+ use crate::api::cost::*;
+ use crate::api_spec::conn_view::*;
+@@ -60,6 +62,110 @@ proof fn lemma_step_echoes(old: Connection, new: Connection, r: Option<SpecOutDa
+     }
+ }
+ 
++impl Connection {
++    /// `mid` is `mid_dgram` of the view.
++    proof fn lemma_mid_view(&self, path: PathId, now: u64)
++        ensures
++            mid_dgram(self.view_spec(), path, now) == self.mid(path, now),
++    {
++        lemma_bridge_phase_spec();
++    }
++
++    /// The streams' share of a datagram's memory cap.
++    proof fn lemma_due_cap(c: Connection)
++        requires
++            Connection::wf(&c),
++        ensures
++            sized() ==> c.open_ask() + crate::ask::m_cid() + crate::ask::m_new_path() <= m_c_datagram(0),
++    {
++        c.lemma_conn_open_debt();
++        if sized() {
++            lemma_sized();
++            assert((max_entries() + 1) * crate::streams::entry_node() <= (max_entries() + 1) * 640) by (nonlinear_arith)
++                requires
++                    crate::streams::entry_node() <= 640,
++            ;
++        }
++    }
++
++    /// `on_datagram`, the first pass over its datagram, and `on_more`, a further one.
++    #[verifier::spinoff_prover]
++    fn pass(
++        &mut self,
++        path: PathId,
++        datagram_len: usize,
++        packets: Vec<PlainPacket>,
++        error: Option<(u64, PlainPacket)>,
++        now: u64,
++        rand: &[u8; RAND_LEN],
++        first: bool,
++        Tracked(b): Tracked<&mut Budget>,
++    )
++        requires
++            ConnApi::wf(old(self)),
++            !first ==> mid_dgram(ConnApi::view(old(self)), path, now),
++            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
++            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
++            old(b).n() >= x_conn(plains_load(plains_view(packets@))),
++            v_crypto_room(ConnApi::view(old(self)), crate::crypto_count::plains_crypto(plains_view(packets@))),
++        ensures
++            sized() ==> final(b).asked() + final(self).open_ask() <= old(b).asked() + old(self).open_ask() + m_c_load() * plains_load(plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
++            ConnApi::wf(final(self)),
++            conn_step_pass(ConnApi::view(old(self)), ConnApi::view(final(self)), path, datagram_len, plains_view(packets@), error_view(error), now, rand@, first),
++            crate::conn::conn_close_refused(ConnApi::view(old(self)), ConnApi::view(final(self)), plains_view(packets@), crate::conn::error_code(error)),
++            has_short(plains_view(packets@)) || !(ConnApi::view(final(self)).v_phase_spec() is Open) || mid_dgram(ConnApi::view(final(self)), path, now),
++            old(b).n() - final(b).n() <= x_conn(plains_load(plains_view(packets@))),
++    {
++        proof { lemma_conn_cost_values(); lemma_api_costs(); self.lemma_mid_view(path, now); }
++        let ghost o = *self;
++        let ghost pk = packets;
++        let ghost er = error;
++        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
++        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
++        self.on_datagram_b(path, datagram_len, packets, error, now, rand, first, Tracked(b));
++        proof {
++            lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
++            lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
++            self.lemma_rx_ok();
++            lemma_bridge_now_spec();
++            lemma_bridge_phase_spec();
++            assert(has_short(plains_view(pk@)) || !(self.phase_spec() is Open) || self.mid(path, now));
++            self.lemma_mid_view(path, now);
++            reveal(crate::rfc_conn::conn_frames_lawful);
++            reveal(crate::rfc_conn::conn_closed_why);
++            if o.view_spec().v_phase_spec() is Open {
++                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
++                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
++                    crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
++                }
++            } else {
++                reveal(crate::rfc_conn::conn_rx_logged);
++                reveal(crate::rfc_conn::ids_logged);
++                lemma_lawful_same(o.view_spec(), self.view_spec());
++                assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
++                crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
++                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec()) by { reveal(crate::conn::conn_frames_judged); }
++                crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
++            }
++            crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
++            lemma_step_pass(o, *self, path, datagram_len, pk, er, now, rand, first, Ghost(0));
++            let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
++            let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
++            self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_dgram_took(o.view_spec(), path, ps, took))
++                && crate::rfc_conn::conn_took_logged(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
++            lemma_bridge_dgram_in();
++            lemma_told_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
++            lemma_conn_ld_ok(o);
++            lemma_conn_ld_ok(*self);
++            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
++            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
++            lemma_numbered_kept(o.view_spec(), self.view_spec());
++            assert(!(o.view_spec().v_phase_spec() is Open) ==> self.view_spec().rx_log == o.view_spec().rx_log) by { reveal(crate::rfc_conn::conn_rx_logged); }
++            lemma_hs_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
++        }
++    }
++}
++
+ impl ConnApi for Connection {
+     open spec fn capped() -> bool {
+         sized()
+@@ -81,6 +187,10 @@ impl ConnApi for Connection {
+         Connection::mem_len(self)
+     }
+ 
++    closed spec fn mem_due(&self) -> nat {
++        self.open_ask()
++    }
++
+     proof fn lemma_wf(&self) {
+         lemma_conn_inv(*self);
+         lemma_conn_cost_values();
+@@ -126,50 +236,21 @@ impl ConnApi for Connection {
+         rand: &[u8; RAND_LEN],
+         Tracked(b): Tracked<&mut Budget>,
+     ) {
+-        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+-        let ghost o = *self;
+-        let ghost pk = packets;
+-        let ghost er = error;
+-        proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
+-        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
+-        self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
+-        proof {
+-            lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
+-            lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
+-            self.lemma_rx_ok();
+-            lemma_bridge_now_spec();
+-            reveal(crate::rfc_conn::conn_frames_lawful);
+-            reveal(crate::rfc_conn::conn_closed_why);
+-            if o.view_spec().v_phase_spec() is Open {
+-                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+-                if pk@.len() > 0 && self.view_spec().v_phase_spec() is Closing {
+-                    crate::rfc_conn::lemma_closed_why(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+-                }
+-            } else {
+-                reveal(crate::rfc_conn::conn_rx_logged);
+-                reveal(crate::rfc_conn::ids_logged);
+-                lemma_lawful_same(o.view_spec(), self.view_spec());
+-                assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
+-                crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
+-                assert(self.peer_cids.received_cids() == o.peer_cids.received_cids() && self.peer_cids.largest_rpt_spec() == o.peer_cids.largest_rpt_spec()) by { reveal(crate::conn::conn_frames_judged); }
+-                crate::rfc_conn::lemma_rets_below(o.view_spec()); crate::rfc_tokens::lemma_tokens_kept(o.view_spec(), self.view_spec());
+-            }
+-            crate::rfc_conn::lemma_ends_last(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), crate::protect::error_view(er));
+-            lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
+-            let (ps, e) = (plains_view(pk@), crate::protect::error_view(er));
+-            let took = choose|took: Seq<bool>| took.len() == ps.len() && #[trigger] self.view_spec().v_dgram_in(o.view_spec(), ps, took, e) && (
+-            self.view_spec().v_phase_spec() is Open ==> self.view_spec().v_dgram_took(o.view_spec(), path, ps, took))
+-                && crate::rfc_conn::conn_took_logged(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+-            lemma_bridge_dgram_in();
+-            lemma_told_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+-            lemma_conn_ld_ok(o);
+-            lemma_conn_ld_ok(*self);
+-            lemma_held_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+-            lemma_acked_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+-            lemma_numbered_kept(o.view_spec(), self.view_spec());
+-            assert(!(o.view_spec().v_phase_spec() is Open) ==> self.view_spec().rx_log == o.view_spec().rx_log) by { reveal(crate::rfc_conn::conn_rx_logged); }
+-            lemma_hs_dgram(o.view_spec(), self.view_spec(), path, datagram_len, now, ps, e, took);
+-        }
++        proof { Connection::lemma_due_cap(*self); }
++        self.pass(path, datagram_len, packets, error, now, rand, true, Tracked(b));
++    }
++
++    fn on_more(
++        &mut self,
++        path: PathId,
++        datagram_len: usize,
++        packets: Vec<PlainPacket>,
++        error: Option<(u64, PlainPacket)>,
++        now: u64,
++        rand: &[u8; RAND_LEN],
++        Tracked(b): Tracked<&mut Budget>,
++    ) {
++        self.pass(path, datagram_len, packets, error, now, rand, false, Tracked(b));
+     }
+ 
+     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
+diff --git a/crates/quic/src/conn/bridge.rs b/crates/quic/src/conn/bridge.rs
+index e40e714fb..b98ffc3b7 100644
+--- a/crates/quic/src/conn/bridge.rs
++++ b/crates/quic/src/conn/bridge.rs
+@@ -2017,11 +2017,11 @@ pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r
+     lemma_bridge_peer_tp_known_spec();
+ }
+ 
+-/// `on_datagram_ensures`'s ensures over the views is `conn_step_on_datagram`.
++/// `on_datagram_ensures`'s ensures over the views is `conn_step_pass`.
+ #[verifier::spinoff_prover]
+-pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
++pub(super) proof fn lemma_step_pass(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], first: bool, r: Ghost<nat>)
+     requires
+-        Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r),
++        Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r, first),
+         frame_on_datagram(old.view_spec(), new.view_spec()),
+         conn_peer_step(old.view_spec(), new.view_spec()),
+         conn_hist_step(old.view_spec(), new.view_spec(), packets_frames(crate::protect::plains_view(packets@)), None),
+@@ -2033,7 +2033,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
+         conn_shut_now(old.view_spec(), new.view_spec()),
+         conn_paths_within(old.view_spec(), new.view_spec(), path),
+         conn_paths_fresh(old.view_spec(), new.view_spec()),
+-        conn_chals_drawn(old.view_spec(), new.view_spec(), rand@),
++        crate::api_spec::conn_paths::conn_chals_in(old.view_spec(), new.view_spec(), rand@, first),
+         conn_spin_by(old.view_spec(), new.view_spec(), rand_spin(rand@)),
+         conn_moved_asked(old.view_spec(), new.view_spec()),
+         crate::api_spec::crypto_log::hs_moved_by(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@)),
+@@ -2046,7 +2046,7 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
+         crate::rfc_conn::conn_closed_why(old.view_spec(), new.view_spec(), path, datagram_len, now, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
+     ensures
+-        conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
++        conn_step_pass(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@, first),
+ {
+     lemma_bridge_out_log();
+     lemma_bridge_crypto_kept_g();
+diff --git a/crates/quic/src/conn/cid_log.rs b/crates/quic/src/conn/cid_log.rs
+index 0778fd12b..95ec6b0ae 100644
+--- a/crates/quic/src/conn/cid_log.rs
++++ b/crates/quic/src/conn/cid_log.rs
+@@ -783,6 +783,15 @@ impl Connection {
+         Connection::n9_from(Connection { chal_used: 0, ..o }, c, rand)
+     }
+ 
++    /// `n9_from` over one pass of a datagram: the first starts the count afresh.
++    pub(super) open(super) spec fn n9_in(o: Connection, c: Connection, rand: Seq<u8>, first: bool) -> bool {
++        if first {
++            Connection::n9_op(o, c, rand)
++        } else {
++            Connection::n9_from(o, c, rand)
++        }
++    }
++
+     /// Nothing drawn.
+     pub(super) proof fn lemma_n9_kept_from(o: Connection, c: Connection, rand: Seq<u8>)
+         requires
+@@ -852,12 +861,12 @@ impl Connection {
+         }
+     }
+ 
+-    /// `lemma_issued_by_fields` for a call that starts its count of challenge slices afresh.
+-    pub(super) proof fn lemma_op_fields(c0: Connection, c1: Connection, rand: Seq<u8>)
++    /// `lemma_issued_by_fields` for one pass over a datagram.
++    pub(super) proof fn lemma_op_fields(c0: Connection, c1: Connection, rand: Seq<u8>, first: bool)
+         requires
+             c0.wf(),
+             c1.wf(),
+-            Connection::n9_op(c0, c1, rand),
++            Connection::n9_in(c0, c1, rand, first),
+             c1.out_log() == c0.out_log(),
+             c1.written_same(c0),
+             c1.local_tp == c0.local_tp,
+@@ -866,7 +875,7 @@ impl Connection {
+             peer_tp_stands(c0.view_spec(), c1.view_spec()),
+         ensures
+             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
+-            conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
++            crate::api_spec::conn_paths::conn_chals_in(c0.view_spec(), c1.view_spec(), rand, first),
+             conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
+     {
+         c0.lemma_cids_inv();
+@@ -874,8 +883,9 @@ impl Connection {
+         super::bridge::lemma_bridge_out_log();
+         Connection::lemma_crypto_step(c0, c1);
+         reveal(parts::wf_parts);
+-        if chals_same(c0.paths, c1.paths) && c1.chal_used == 0 {
+-            lemma_chals_kept(c0.paths, c1.paths, rand, 0);
++        let u = if first { 0 } else { c0.chal_used };
++        if chals_same(c0.paths, c1.paths) && c1.chal_used == u {
++            lemma_chals_kept(c0.paths, c1.paths, rand, u as int);
+         }
+     }
+ 
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 5873deeac..db29ab37f 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -1051,6 +1051,7 @@ impl Connection {
+             final(self).amp_grew(*old(self)),
+             final(self).wf(),
+             final(self).frames_kept(*old(self)),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(self).paths.path(path).peer_used == Some(dcid@),
+             Connection::rs_kept(*old(self), *final(self)),
+             final(self).streams == old(self).streams,
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
+index 622311608..7a058b2d9 100644
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
+@@ -2357,6 +2357,7 @@ impl Connection {
+         now: u64,
+         rand: &[u8; RAND_LEN],
+         r: Ghost<nat>,
++        first: bool,
+     ) -> bool {
+         &&& new.wf()
+         &&& new.settled()
+@@ -2375,8 +2376,8 @@ impl Connection {
+         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
+         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
+-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
++        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
++        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+             old.amp_trace(path),
+             new.amp_trace(path),
+             datagram_len as nat,
+@@ -2388,7 +2389,7 @@ impl Connection {
+         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
+         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
+-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
++            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
+         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
+         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
+         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+@@ -3077,6 +3078,7 @@ impl Connection {
+         error: Option<(u64, PlainPacket)>,
+         now: u64,
+         rand: &[u8; RAND_LEN],
++        first: bool,
+     ) -> bool {
+         &&& new.wf()
+         &&& new.settled()
+@@ -3092,8 +3094,8 @@ impl Connection {
+         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+         &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
+         &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
+-        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+-        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
++        // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
++        &&& first && old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+             old.amp_trace(path),
+             new.amp_trace(path),
+             datagram_len as nat,
+@@ -3105,7 +3107,7 @@ impl Connection {
+         &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
+         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
+-            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), new.rx_paths(old, datagram_len as nat, rand@))
++            old.peer_ack_tp_spec(), new.rx_rec_req(old, path), paths_in(new.rx_paths(old, datagram_len as nat, rand@), first))
+         // RFC 9000 §19.6: the CRYPTO frames that arrived are the packets' (conn/came.rs).
+         &&& new.crypto_came(old, crate::protect::plains_view(packets@))
+         // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index ffdc3b8bc..5f05efc5b 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -482,6 +482,7 @@ impl Connection {
+             // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
+             old(self).phase_spec() is Open,
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
+             paths_idle(old(self).paths, final(self).paths),
+             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
+@@ -537,6 +538,7 @@ impl Connection {
+             !old(self).paths.has(path),
+             old(self).complete,
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
+             paths_idle(old(self).paths, final(self).paths),
+             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
+@@ -1133,9 +1135,12 @@ impl Connection {
+         error: Option<(u64, PlainPacket)>,
+         now: u64,
+         rand: &[u8; RAND_LEN],
++        first: bool,
+         Tracked(bud): Tracked<&mut Budget>,
+     )
+         requires
++            // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
++            first || old(self).mid(path, now),
+             old(self).wf(),
+             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
+             old(self).settled(),
+@@ -1143,10 +1148,10 @@ impl Connection {
+             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
+         ensures
+-            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
++            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
+             // 0x1000 of the cap is left to the caller (`pipeline::receive_b`: the reset tokens compared).
+             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
+-            Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
++            Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand, first),
+             old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
+             // Nothing handed over: nothing freed, nothing done.
+             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
+@@ -1167,7 +1172,9 @@ impl Connection {
+             // N7 (COORD-R3): at most the datagram's path added.
+             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+             conn_paths_fresh(old(self).view_spec(), final(self).view_spec()),
+-            conn_chals_drawn(old(self).view_spec(), final(self).view_spec(), rand@),
++            crate::api_spec::conn_paths::conn_chals_in(old(self).view_spec(), final(self).view_spec(), rand@, first),
++            // What a further pass starts from; behind a 1-RTT packet, its datagram's last, there is none.
++            has_short(crate::protect::plains_view(packets@)) || !(final(self).phase_spec() is Open) || final(self).mid(path, now),
+             // §17.4: the spin bit is kept or drawn.
+             conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
+             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
+@@ -1190,7 +1197,7 @@ impl Connection {
+         let ghost o_rk = *self;
+         let r_rk = {
+             let ghost pv = crate::protect::plains_view(packets@);
+-            self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
++            self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
+             let ghost m = *self;
+             let ghost l = Connection::lemma_dgram_logged(o_rk, m, path, datagram_len, now, pv, crate::protect::error_view(error));
+             self.rx_log = Ghost(l);
+@@ -1198,11 +1205,11 @@ impl Connection {
+                 assert(*self == (Connection { rx_log: Ghost(l), ..m }));
+                 Connection::lemma_shut_logs_none(o_rk, *self, path, datagram_len, now, pv, crate::protect::error_view(error));
+                 Connection::lemma_relogged_rest(o_rk, m, *self, path, datagram_len, pv, error, rand@);
+-                Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@);
++                Connection::lemma_dgram_views(*old(self), *self, packets_frames(pv), rand@, first);
+             }
+         };
+         proof {
+-            Connection::lemma_dgram_recs(o_rk, *self, RxCx { path, packets: crate::protect::plains_view(packets@), now: self.now, tp: o_rk.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ });
++            Connection::lemma_dgram_recs(o_rk, *self, RxCx { path, packets: crate::protect::plains_view(packets@), now: self.now, tp: o_rk.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ }, first);
+         }
+         r_rk
+     }
+@@ -1234,7 +1241,8 @@ impl Connection {
+             c.rx_paths(o, len as nat, rand) == m.rx_paths(o, len as nat, rand),
+             Connection::rs_left(o, m) ==> Connection::rs_left(o, c),
+             Connection::dgram_out(o, m) ==> Connection::dgram_out(o, c),
+-            Connection::n9_op(o, m, rand) ==> Connection::n9_op(o, c, rand),
++            forall|first: bool| #[trigger] Connection::n9_in(o, m, rand, first) ==> Connection::n9_in(o, c, rand, first),
++            forall|now: u64| #[trigger] m.mid(path, now) ==> c.mid(path, now),
+             Connection::moved_asked(o, m) ==> Connection::moved_asked(o, c),
+             Connection::paths_within(o, m, path) ==> Connection::paths_within(o, c, path),
+             m.error_ends(path, len, ps, e) ==> c.error_ends(path, len, ps, e),
+@@ -1245,30 +1253,30 @@ impl Connection {
+     }
+ 
+     /// What the recovery's events of a datagram say of the burst and of the Handshake packets.
+-    proof fn lemma_dgram_recs(o: Connection, c: Connection, cx: RxCx)
++    proof fn lemma_dgram_recs(o: Connection, c: Connection, cx: RxCx, first: bool)
+         requires
+             Connection::dgram_out(o, c),
+-            Connection::rx_steps(o, c, cx),
++            Connection::rx_steps(o, c, cx, first),
+             cx.now == c.now,
+             exists|took: Seq<bool>, e: Option<(u64, SpecPlain)>| took.len() == cx.packets.len() && #[trigger] c.dgram_in(o, cx.packets, took, e),
+         ensures
+-            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), cx.path, cx.packets, c.now_spec(), cx.tp, c.rx_rec_req(o, cx.path), c.rx_paths(o, cx.len, cx.rand)),
++            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), cx.path, cx.packets, c.now_spec(), cx.tp, c.rx_rec_req(o, cx.path), paths_in(c.rx_paths(o, cx.len, cx.rand), first)),
+             rx_burst_step(o.rs_view(), c.rs_view(), c.rx_rec_req(o, cx.path)),
+             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), cx.packets),
+     {
+-        lemma_rx_burst(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), cx.path, cx.packets, cx.now, cx.tp, c.rx_rec_req(o, cx.path), c.rx_paths(o, cx.len, cx.rand));
+-        Connection::lemma_hs_moved(o, c, cx.path, cx.packets, cx.now, cx.tp, cx.len, cx.rand);
++        lemma_rx_burst(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), cx.path, cx.packets, cx.now, cx.tp, c.rx_rec_req(o, cx.path), paths_in(c.rx_paths(o, cx.len, cx.rand), first));
++        Connection::lemma_hs_moved(o, c, cx.path, cx.packets, cx.now, cx.tp, paths_in(c.rx_paths(o, cx.len, cx.rand), first));
+     }
+ 
+     /// What a datagram's frame gives over the views.
+-    proof fn lemma_dgram_views(o: Connection, c: Connection, src: ISet<SpecFrame>, rand: Seq<u8>)
++    proof fn lemma_dgram_views(o: Connection, c: Connection, src: ISet<SpecFrame>, rand: Seq<u8>, first: bool)
+         requires
+             o.wf(),
+             c.wf(),
+             Connection::streams_rx(o, c, src),
+             Connection::rs_left(o, c),
+             Connection::dgram_out(o, c),
+-            Connection::n9_op(o, c, rand),
++            Connection::n9_in(o, c, rand, first),
+             Connection::moved_asked(o, c),
+         ensures
+             conn_peer_step(o.view_spec(), c.view_spec()),
+@@ -1278,14 +1286,14 @@ impl Connection {
+             Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
+             conn_rec_kept(o.view_spec(), c.view_spec()),
+             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),
+-            conn_chals_drawn(o.view_spec(), c.view_spec(), rand),
++            crate::api_spec::conn_paths::conn_chals_in(o.view_spec(), c.view_spec(), rand, first),
+             conn_spin_by(o.view_spec(), c.view_spec(), rand_spin(rand)),
+             crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
+     {
+         Connection::lemma_conn_rx(o, c, src);
+         Connection::lemma_conn_rx_ended(o, c);
+         lemma_rs_kept_view(o, c);
+-        Connection::lemma_op_fields(o, c, rand);
++        Connection::lemma_op_fields(o, c, rand, first);
+         Connection::lemma_moved_asked_view(o, c);
+     }
+ 
+@@ -1414,9 +1422,12 @@ impl Connection {
+         error: Option<(u64, PlainPacket)>,
+         now: u64,
+         rand: &[u8; RAND_LEN],
++        first: bool,
+         Tracked(bud): Tracked<&mut Budget>,
+     )
+         requires
++            // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
++            first || old(self).mid(path, now),
+             old(self).wf(),
+             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
+             old(self).settled(),
+@@ -1424,7 +1435,7 @@ impl Connection {
+             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
+         ensures
+-            crate::api_spec::mem_ask::sized() ==> final(bud).asked() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
++            crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
+             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + 0x1000 <= old(bud).asked() + crate::api_spec::mem_ask::m_c_datagram(crate::crypto_count::plains_load(crate::protect::plains_view(packets@))),
+             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
+             final(self).took_all(*old(self), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+@@ -1447,8 +1458,8 @@ impl Connection {
+             // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+             !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+-            // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+-            old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
++            // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
++            first && old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
+                 self,
+             ).phase_spec() is Closed) ==> recv_counted(
+                 old(self).amp_trace(path),
+@@ -1477,7 +1488,7 @@ impl Connection {
+                 tp: old(self).peer_ack_tp_spec(),
+                 len: datagram_len as nat,
+                 rand: rand@,
+-            }),
++            }, first),
+             final(self).crypto_came(*old(self), crate::protect::plains_view(packets@)),
+             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && why == Seq::<u8>::empty()
+@@ -1486,7 +1497,9 @@ impl Connection {
+             // Rule 6: an error whose packet passes the gate ends the connection (RFC 9000 §11).
+             final(self).error_ends(path, datagram_len, crate::protect::plains_view(packets@), error),
+             // N9: the CIDs issued are `rand`'s.
+-            Connection::n9_op(*old(self), *final(self), rand@),
++            Connection::n9_in(*old(self), *final(self), rand@, first),
++            // What a further pass starts from; behind a 1-RTT packet, its datagram's last, there is none.
++            has_short(crate::protect::plains_view(packets@)) || !(final(self).phase_spec() is Open) || final(self).mid(path, now),
+             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
+             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+     {
+@@ -1509,7 +1522,7 @@ impl Connection {
+                 assert(c_dgfix() == 27);
+             }
+         }
+-        self.on_arrived_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
++        self.on_arrived_b(path, datagram_len, packets, error, now, rand, first, Tracked(bud));
+     }
+ 
+     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
+@@ -1532,7 +1545,7 @@ impl Connection {
+             Connection::ev_load(o, c) == 0,
+             Connection::dgram_out(o, c),
+             c.crypto_came(o, pv),
+-            Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand }),
++            Connection::rx_steps(o, c, RxCx { path, packets: pv, now: c.now, tp: o.peer_ack_tp_spec(), len: len as nat, rand }, true),
+             c.took_all(o, path, len, pv, e),
+     {
+         Connection::lemma_retired_same(o, c);
+@@ -1547,7 +1560,7 @@ impl Connection {
+         Connection::lemma_still_struct(o, c, path);
+         Connection::lemma_work_still(o, c, cx);
+         crate::api_spec::path_heard::lemma_heard_same(o.paths, c.paths, Seq::empty(), o.hs_path, cx, true);
+-        Connection::lemma_work_steps(o, c, Seq::<RxRecEv>::empty(), cx);
++        Connection::lemma_work_steps(o, c, Seq::<RxRecEv>::empty(), cx, true);
+         Connection::lemma_n_none(o, c, path, len, pv, e);
+     }
+ 
+@@ -1612,7 +1625,7 @@ impl Connection {
+             c.took_all(o, cx.path, len, cx.packets, e),
+             conn_frames_judged(o.view_spec(), c.view_spec(), cx.path, len, cx.packets, e),
+             c.crypto_came(o, cx.packets),
+-            Connection::rx_steps(o, c, cx),
++            Connection::rx_steps(o, c, cx, true),
+     {
+         Connection::lemma_count_by(o.paths, sc.paths, cx.path, cx.len);
+         Connection::lemma_arrived_took(o, sc, c, cx.path, len, cx.packets, e);
+@@ -1661,9 +1674,12 @@ impl Connection {
+         error: Option<(u64, PlainPacket)>,
+         now: u64,
+         rand: &[u8; RAND_LEN],
++        first: bool,
+         Tracked(bud): Tracked<&mut Budget>,
+     )
+         requires
++            // A further pass (`api_spec::passes`) goes on where the one before it left the connection.
++            first || old(self).mid(path, now),
+             old(self).wf(),
+             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
+             old(self).settled(),
+@@ -1685,8 +1701,8 @@ impl Connection {
+             // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+             !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+-            // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+-            old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
++            // §8.1: a datagram on a known path is counted by its first pass, and nothing after undoes the count.
++            first && old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
+                 self,
+             ).phase_spec() is Closed) ==> recv_counted(
+                 old(self).amp_trace(path),
+@@ -1715,7 +1731,7 @@ impl Connection {
+                 tp: old(self).peer_ack_tp_spec(),
+                 len: datagram_len as nat,
+                 rand: rand@,
+-            }),
++            }, first),
+             final(self).crypto_came(*old(self), crate::protect::plains_view(packets@)),
+             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, why)) && why == Seq::<u8>::empty()
+@@ -1724,12 +1740,24 @@ impl Connection {
+             // Rule 6: an error whose packet passes the gate ends the connection (RFC 9000 §11).
+             final(self).error_ends(path, datagram_len, crate::protect::plains_view(packets@), error),
+             // N9: the CIDs issued are `rand`'s.
+-            Connection::n9_op(*old(self), *final(self), rand@),
++            Connection::n9_in(*old(self), *final(self), rand@, first),
++            // What a further pass starts from; behind a 1-RTT packet, its datagram's last, there is none.
++            has_short(crate::protect::plains_view(packets@)) || !(final(self).phase_spec() is Open) || final(self).mid(path, now),
+             // T4: the frames judged in order, up to the first that ends the connection (frame_stop.rs).
+             conn_frames_judged(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
+     {
+         let ghost pv = crate::protect::plains_view(packets@);
+-        let known = match self.arrive(path, datagram_len, now) {
++        let known = match if first {
++            self.arrive(path, datagram_len, now)
++        } else {
++            // The first pass counted the datagram, and its time is the connection's.
++            proof {
++                reveal(parts::wf_parts);
++                self.lemma_grew_same(*self);
++                Connection::lemma_ended_same(*self, *self);
++            }
++            Some(self.paths.index(path).is_some())
++        } {
+             Some(k) => k,
+             None => {
+                 proof {
+@@ -1748,8 +1776,13 @@ impl Connection {
+         let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec(), len: datagram_len as nat, rand: rand@ };
+         self.on_counted_all_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
+         proof {
+-            Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
+-            Connection::lemma_arrived_rest(*old(self), sc, *self, known, cx);
++            if first {
++                Connection::lemma_arrived_all(*old(self), sc, *self, datagram_len, crate::protect::error_view(error), cx);
++                Connection::lemma_arrived_rest(*old(self), sc, *self, known, cx);
++            } else {
++                Connection::lemma_work_pass(sc, *self, cx);
++            }
++            Connection::lemma_work_stays(sc, *self, cx);
+         }
+     }
+ 
+@@ -1768,7 +1801,7 @@ impl Connection {
+         Ghost(cx): Ghost<RxCx>,
+     )
+         requires
+-            old(self).chal_used == 0,
++            old(self).chal_used <= 2,
+             cx.rand == rand@,
+             cx.len == datagram_len,
+             // QC6-LIFT (CONN-ACK): the datagram `cx`, handled at its time.
+@@ -1787,6 +1820,9 @@ impl Connection {
+             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
+         ensures
+             crate::api_spec::mem_ask::sized() ==> final(bud).asked() + final(self).open_ask() <= old(bud).asked() + old(self).open_ask() + crate::api_spec::mem_ask::m_c_load() * crate::crypto_count::plains_load(crate::protect::plains_view(packets@)) + crate::ask::m_cid() + crate::ask::m_new_path(),
++            // What the datagram's next pass starts from.
++            final(self).fit(path),
++            has_short(cx.packets) || final(self).chal_used <= 2,
+             // RFC 9000 §9.3, §9.3.3: a move leaves both paths asked.
+             Connection::moved_asked(*old(self), *final(self)),
+             // RFC 9000 §8.2.2, §8.2.3, §2.2 (conn/rx_paths.rs, streams/took.rs): the PATH and STREAM frames taken.
+@@ -1834,6 +1870,7 @@ impl Connection {
+         let ghost e0 = error;
+         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
+         let ghost m = *self;
++        proof { Connection::lemma_work_stays(s0, m, cx); }
+         proof {
+             reveal(Connection::dgram_frame);
+             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+@@ -1842,6 +1879,9 @@ impl Connection {
+             let now = self.now;
+             self.ask_moved(before, now, rand);
+             proof {
++                if self.paths.has(path) {
++                    self.lemma_slack_kept(m, path);
++                }
+                 Connection::lemma_n9_trans(s0, m, *self, rand@);
+                 Connection::lemma_proved_on(m, *self);
+                 self.lemma_grew_trans(m, s0);
+@@ -1902,6 +1942,8 @@ impl Connection {
+             Connection::paths_within(*old(self), *final(self), path),
+             final(self).wf(),
+             final(self).settled(),
++            // What the datagram's next pass starts from.
++            final(self).fit(path),
+             final(self).out_log() == old(self).out_log(),
+             final(self).amp_grew(*old(self)),
+             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+@@ -2031,6 +2073,8 @@ impl Connection {
+             Connection::paths_within(*old(self), *final(self), path),
+             final(self).wf(),
+             final(self).settled(),
++            // What the datagram's next pass starts from.
++            final(self).fit(path),
+             final(self).out_log() == old(self).out_log(),
+             final(self).amp_grew(*old(self)),
+             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+@@ -2268,6 +2312,8 @@ impl Connection {
+             Connection::paths_within(*old(self), *final(self), path),
+             final(self).wf(),
+             final(self).settled(),
++            // What the datagram's next pass starts from.
++            final(self).fit(path),
+             final(self).out_log() == old(self).out_log(),
+             final(self).amp_grew(*old(self)),
+             final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+@@ -3011,6 +3057,7 @@ impl Connection {
+             old(self).pend@ == pend_empty(),
+             old(bud).n() >= c_disc(),
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
+             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
+             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
+diff --git a/crates/quic/src/conn/rx_ev.rs b/crates/quic/src/conn/rx_ev.rs
+index 3d22b038e..96e96ef7f 100644
+--- a/crates/quic/src/conn/rx_ev.rs
++++ b/crates/quic/src/conn/rx_ev.rs
+@@ -27,6 +27,14 @@ impl Connection {
+         &&& rx_evs_in_order(cx.packets, evs)
+         &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
+         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
++        &&& Connection::stays(a, b, cx)
++    }
++
++    /// Only a datagram with a 1-RTT packet moves the connection to another path (RFC 9000 §9.3): the frames that do so, or that retire the
++    /// connection ID in use, come in no other (§12.4). A pass that ended at a packet in error has none (it would be the last of its datagram),
++    /// so a further pass has `ask_moved`'s challenge slices still.
++    pub(super) open(super) spec fn stays(a: Connection, b: Connection, cx: RxCx) -> bool {
++        has_short(cx.packets) || b.paths.active_spec() == a.paths.active_spec()
+     }
+ 
+     /// The received histories only grow (`RecvPns::received_pns`), the Initial space does not come back, nor does an ended connection.
+@@ -173,6 +181,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_work_still(a: Connection, b: Connection, cx: RxCx)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_still(a, b, cx.path),
+         ensures
+             Connection::rx_work(a, b, Seq::<RxRecEv>::empty(), cx),
+@@ -194,6 +203,7 @@ impl Connection {
+     /// One sound event that owes nothing else.
+     pub(super) proof fn lemma_work_one(a: Connection, b: Connection, e: RxRecEv, cx: RxCx)
+         requires
++            Connection::stays(a, b, cx),
+             rx_rec_ev_ok(a.rec_st(), b.rec_st(), e, cx.path, cx.packets, cx.now, cx.tp),
+             !(e is Burst) && !(e is DiscardInitial) && !(e is AddPath),
+             crate::api_spec::path_heard::paths_heard(a.paths, b.paths, seq![e], a.hs_path, cx, false),
+@@ -244,27 +254,27 @@ impl Connection {
+ 
+     /// The datagram's work, and what its paths did (`paths_heard` with the count), is `rx_rec_steps` (the relation
+     /// `on_datagram_ensures` states).
+-    pub(super) proof fn lemma_work_steps(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx)
++    pub(super) proof fn lemma_work_steps(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, first: bool)
+         requires
+             Connection::rx_work(a, b, e, cx),
+-            crate::api_spec::path_heard::paths_heard(a.paths, b.paths, e, a.hs_path, cx, true),
++            crate::api_spec::path_heard::paths_heard(a.paths, b.paths, e, a.hs_path, cx, first),
+         ensures
+             b.crypto_came(a, cx.packets),
+-            Connection::rx_steps(a, b, cx),
++            Connection::rx_steps(a, b, cx, first),
+     {
+         reveal(Connection::rx_work);
+         let (o, n) = (a.rec_st(), b.rec_st());
+         let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, e, t, cx);
+-        let w = b.rx_paths(a, cx.len, cx.rand);
++        let w = paths_in(b.rx_paths(a, cx.len, cx.rand), first);
+         assert(rx_rec_chain(o, n, e, t, cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path)));
+         assert(rx_paths_ok(w, e, cx.path, cx.packets, cx.now, cx.tp));
+         lemma_rx_rec_steps_unfold(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path), w);
+     }
+ 
+     /// `rx_rec_steps` of the datagram `cx`, from `a` to `b`.
+-    pub(super) open(super) spec fn rx_steps(a: Connection, b: Connection, cx: RxCx) -> bool {
++    pub(super) open(super) spec fn rx_steps(a: Connection, b: Connection, cx: RxCx, first: bool) -> bool {
+         rx_rec_steps(a.rs_view(), b.rs_view(), a.ld_run(), b.ld_run(), cx.path, cx.packets, cx.now, cx.tp, b.rx_rec_req(a, cx.path),
+-            b.rx_paths(a, cx.len, cx.rand))
++            paths_in(b.rx_paths(a, cx.len, cx.rand), first))
+     }
+ 
+     /// `on_datagram`'s relation from `arrive`'s count (`a` to `b`, no event) and the work after it (`b` to `c`).
+@@ -284,7 +294,7 @@ impl Connection {
+             Connection::counted(a.paths, b.paths, cx.path, cx.len),
+         ensures
+             c.crypto_came(a, cx.packets),
+-            Connection::rx_steps(a, c, cx),
++            Connection::rx_steps(a, c, cx, true),
+     {
+         let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx);
+         // The recovery's events from `a`: those from `b`, the count being none.
+@@ -337,6 +347,29 @@ impl Connection {
+         }
+     }
+ 
++    /// The work of a further pass is all of its step.
++    pub(super) proof fn lemma_work_pass(a: Connection, b: Connection, cx: RxCx)
++        requires
++            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(a, b, e, cx),
++        ensures
++            b.crypto_came(a, cx.packets),
++            Connection::rx_steps(a, b, cx, false),
++    {
++        let e = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(a, b, e, cx);
++        assert(crate::api_spec::path_heard::paths_heard(a.paths, b.paths, e, a.hs_path, cx, false)) by { reveal(Connection::rx_work); }
++        Connection::lemma_work_steps(a, b, e, cx, false);
++    }
++
++    /// With no 1-RTT packet the work leaves the active path.
++    pub(super) proof fn lemma_work_stays(a: Connection, b: Connection, cx: RxCx)
++        requires
++            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(a, b, e, cx),
++        ensures
++            Connection::stays(a, b, cx),
++    {
++        reveal(Connection::rx_work);
++    }
++
+     /// `rx_steps` from `a` through a step that owes nothing (`arrive`'s count), the paths' step given over both.
+     proof fn lemma_steps_pre(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+         requires
+@@ -352,7 +385,7 @@ impl Connection {
+             b.hs_path == a.hs_path,
+             crate::api_spec::path_heard::paths_heard(a.paths, c.paths, e, a.hs_path, cx, true),
+         ensures
+-            Connection::rx_steps(a, c, cx),
++            Connection::rx_steps(a, c, cx, true),
+     {
+         reveal(Connection::rx_work);
+         let (r1, r) = (c.rx_rec_req(b, cx.path), c.rx_rec_req(a, cx.path));
+@@ -390,6 +423,7 @@ impl Connection {
+     /// datagram's frame, and no event.
+     pub(super) proof fn lemma_frame_quiet(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, g: nat)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_quiet(a, b),
+             a.chal_used <= 2 ==> b.chal_used <= 2,
+             b.frames_kept_g(a, g),
+@@ -408,6 +442,7 @@ impl Connection {
+     /// The CRYPTO frame `j` of packet `i` (RFC 9000 §19.6): no recovery event, and at most that frame arrived.
+     pub(super) proof fn lemma_frame_crypto(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, offset: u64, data: Seq<u8>)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_quiet(a, b),
+             a.chal_used <= 2 ==> b.chal_used <= 2,
+             b.frames_kept_g(a, data.len()),
+@@ -435,6 +470,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_frame_still(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_still(a, b, cx.path),
+             !(ok && (cx.packets[i].frames[j] is Ack || cx.packets[i].frames[j] is PathChallenge)),
+             !(cx.packets[i].frames[j] is Crypto),
+@@ -468,6 +504,7 @@ impl Connection {
+     /// RFC 9002 A.7 on frame `j` of packet `i`.
+     pub(super) proof fn lemma_frame_ack(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, aa: SpecAck)
+         requires
++            Connection::stays(a, b, cx),
+             0 <= i < cx.packets.len(),
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] == SpecFrame::Ack(aa),
+@@ -497,6 +534,7 @@ impl Connection {
+     /// RFC 9000 §8.2.2 on frame `j` of packet `i`, a PATH_CHALLENGE: its data is on the datagram's path, a response owed.
+     pub(super) proof fn lemma_frame_challenge(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
+         requires
++            Connection::stays(a, b, cx),
+             0 <= i < cx.packets.len(),
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] == SpecFrame::PathChallenge(d@),
+@@ -534,6 +572,7 @@ impl Connection {
+     /// A PATH_RESPONSE that validated no path: what it moved on the paths, and no recovery event.
+     pub(super) proof fn lemma_frame_answer(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
+         requires
++            Connection::stays(a, b, cx),
+             0 <= i < cx.packets.len(),
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] == SpecFrame::PathResponse(d@),
+@@ -557,6 +596,7 @@ impl Connection {
+     /// `lemma_work_still` where validations moved: the paths' step is given.
+     pub(super) proof fn lemma_work_moved(a: Connection, b: Connection, cx: RxCx)
+         requires
++            Connection::stays(a, b, cx),
+             b.rs == a.rs,
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
+@@ -579,6 +619,7 @@ impl Connection {
+     /// RFC 9000 §9.4 on frame `j` of packet `i`, a PATH_RESPONSE that validated `q` (and only `q`).
+     pub(super) proof fn lemma_frame_validated(a: Connection, b: Connection, q: PathId, cx: RxCx, i: int, j: int, ok: bool, d: [u8; 8])
+         requires
++            Connection::stays(a, b, cx),
+             0 <= i < cx.packets.len(),
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] is PathResponse,
+@@ -803,6 +844,7 @@ impl Connection {
+         &&& forall|q: PathId| !#[trigger] (req.validated)(q)
+         &&& forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (cx.packets[i].kind, cx.packets[i].pn)
+         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
++        &&& Connection::stays(a, b, cx)
+     }
+ 
+     /// Packet `i`'s record, not one of the space's before, and its new allowance. `d` is `a` past the Initial discard that
+@@ -810,6 +852,7 @@ impl Connection {
+     #[verifier::spinoff_prover]
+     pub(super) proof fn lemma_after_record(a: Connection, d: Connection, b: Connection, cx: RxCx, i: int)
+         requires
++            Connection::stays(a, b, cx),
+             0 <= i < cx.packets.len(),
+             d == a || Connection::hs_validated(a, d) && cx.packets[i].kind is Handshake,
+             d.paths.ids() == a.paths.ids(),
+@@ -886,6 +929,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_after_still(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+         requires
++            Connection::stays(b, c, cx),
+             Connection::rx_after_work(a, b, e, cx, i),
+             Connection::rx_still(b, c, cx.path),
+             b.amp_grew(a),
+@@ -901,6 +945,7 @@ impl Connection {
+     /// The validations a packet starts, after its record.
+     pub(super) proof fn lemma_after_moved(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+         requires
++            Connection::stays(b, c, cx),
+             Connection::rx_after_work(a, b, e, cx, i),
+             c.rs == b.rs,
+             Connection::rx_owes_base(b, c, cx.path),
+@@ -934,6 +979,7 @@ impl Connection {
+     /// The validations a datagram starts, after its packets.
+     pub(super) proof fn lemma_work_asked(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+         requires
++            Connection::stays(b, c, cx),
+             Connection::rx_work(a, b, e, cx),
+             c.rs == b.rs,
+             Connection::rx_owes_base(b, c, cx.path),
+@@ -1114,6 +1160,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_add_still(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+         requires
++            Connection::stays(b, c, cx),
+             Connection::rx_add_work(a, b, e, cx),
+             Connection::rx_still(b, c, cx.path),
+             b.amp_grew(a),
+@@ -1158,6 +1205,7 @@ impl Connection {
+     /// `ensure_path` added the path (`b`), and `count_recv` counted the datagram on it (`c`).
+     pub(super) proof fn lemma_add_path(a: Connection, b: Connection, c: Connection, cx: RxCx)
+         requires
++            Connection::stays(a, c, cx),
+             !a.paths.has(cx.path),
+             b.paths.has(cx.path),
+             rec_path_in(a.rs_view()->0, b.rs_view()->0, cx.path),
+@@ -1215,6 +1263,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_one_still(a: Connection, b: Connection, cx: RxCx, i: int)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_still(a, b, cx.path),
+         ensures
+             Connection::rx_one_work(a, b, Seq::<RxRecEv>::empty(), cx, i),
+@@ -1272,6 +1321,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_one_after(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+         requires
++            Connection::stays(b, c, cx),
+             Connection::rx_one_work(a, b, e, cx, i),
+             Connection::rx_still(b, c, cx.path),
+             b.amp_grew(a),
+@@ -1332,6 +1382,7 @@ impl Connection {
+ 
+     pub(super) proof fn lemma_dupto_still(a: Connection, b: Connection, cx: RxCx)
+         requires
++            Connection::stays(a, b, cx),
+             Connection::rx_still(a, b, cx.path),
+         ensures
+             Connection::rx_dgram_upto(a, b, Seq::<RxRecEv>::empty(), cx, 0),
+diff --git a/crates/quic/src/conn/rx_rec.rs b/crates/quic/src/conn/rx_rec.rs
+index 7c129c5ad..99a01bc8e 100644
+--- a/crates/quic/src/conn/rx_rec.rs
++++ b/crates/quic/src/conn/rx_rec.rs
+@@ -420,10 +420,10 @@ pub proof fn lemma_recorded_among(
+ 
+ impl Connection {
+     /// `on_datagram` processes a Handshake packet only if the datagram has one (RFC 9001 §4.9.1).
+-    pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, len: nat, rand: Seq<u8>)
++    pub(super) proof fn lemma_hs_moved(o: Connection, c: Connection, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, w: RxPaths)
+         requires
+             Connection::dgram_out(o, c),
+-            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), c.rx_paths(o, len, rand)),
++            rx_rec_steps(o.rs_view(), c.rs_view(), o.ld_run(), c.ld_run(), path, packets, now, tp, c.rx_rec_req(o, path), w),
+             exists|took: Seq<bool>, e: Option<(u64, SpecPlain)>| took.len() == packets.len() && #[trigger] c.dgram_in(o, packets, took, e),
+         ensures
+             crate::api_spec::crypto_log::hs_moved_by(o.view_spec(), c.view_spec(), packets),
+@@ -438,7 +438,7 @@ impl Connection {
+                     assert(c.recv(PacketKind::Handshake).received_pns().contains(pn)
+                         && !o.recv(PacketKind::Handshake).received_pns().contains(pn));
+                     lemma_recorded_among(o.rec_st(), c.rec_st(), path, packets, now, tp, c.rx_rec_req(o, path),
+-                        c.rx_paths(o, len, rand), PacketKind::Handshake, pn);
++                        w, PacketKind::Handshake, pn);
+                 }
+             }
+         }
+@@ -584,7 +584,7 @@ pub proof fn lemma_rx_rec_steps_quiet(
+ impl Connection {
+     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
+     pub open(super) spec fn rx_paths(&self, old: Connection, len: nat, rand: Seq<u8>) -> RxPaths {
+-        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand }
++        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand, first: true }
+     }
+ 
+     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
+@@ -625,11 +625,28 @@ pub struct RxPaths {
+     pub hs: PathId,
+     pub len: nat,
+     pub rand: Seq<u8>,
++    /// This is the datagram's first pass, which counts its bytes (RFC 9000 §8.1); a further one (`api_spec::passes`) counts them only on a
++    /// path it adds.
++    pub first: bool,
++}
++
++/// One of `ps` is a 1-RTT packet.
++pub open spec fn has_short(ps: Seq<SpecPlain>) -> bool {
++    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt
++}
++
++/// `w` for the datagram's first pass, or for a further one.
++pub open spec fn paths_in(w: RxPaths, first: bool) -> RxPaths {
++    if first {
++        w
++    } else {
++        RxPaths { first: false, ..w }
++    }
+ }
+ 
+ /// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
+ pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
+-    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
++    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, w.first)
+ }
+ 
+ /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.
+diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+index 68086ca30..69945b873 100644
+--- a/crates/quic/src/conn/tls.rs
++++ b/crates/quic/src/conn/tls.rs
+@@ -819,7 +819,7 @@ impl Connection {
+                 Connection::lemma_conn_opened(o, *self);
+             }
+         };
+-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
++        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_retired_same(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); Connection::lemma_op_fields(o_rk, *self, rand@, true); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@)); }
+         r_rk
+     }
+ 
+diff --git a/crates/quic/src/conn/tx_commit.rs b/crates/quic/src/conn/tx_commit.rs
+index 39d894454..e1a33e919 100644
+--- a/crates/quic/src/conn/tx_commit.rs
++++ b/crates/quic/src/conn/tx_commit.rs
+@@ -1096,6 +1096,19 @@ impl Connection {
+         crate::api_spec::p6::resp_slack(self.out_log@, self.paths.path(q), q)
+     }
+ 
++    /// While the connection is open, a path it has is in slack: its bytes were counted by this datagram, and nothing sent since.
++    pub(super) open(super) spec fn fit(&self, q: PathId) -> bool {
++        self.phase_spec() is Open && self.paths.has(q) ==> self.slack(q)
++    }
++
++    /// Between two passes over a datagram that came on `q` at `now` (`conn_step::mid_dgram`).
++    pub open(super) spec fn mid(&self, q: PathId, now: u64) -> bool {
++        &&& self.phase_spec() is Open
++        &&& self.chal_used <= 2
++        &&& now <= self.now
++        &&& self.paths.has(q) ==> self.slack(q)
++    }
++
+     /// The slack stays while nothing is sent.
+     pub(super) proof fn lemma_slack_kept(&self, o: Connection, q: PathId)
+         requires
+diff --git a/crates/quic/src/h3s_glue.rs b/crates/quic/src/h3s_glue.rs
+index ce2faff4e..23d3a5a72 100644
+--- a/crates/quic/src/h3s_glue.rs
++++ b/crates/quic/src/h3s_glue.rs
+@@ -1110,7 +1110,7 @@ pub fn accept_conn<C: ConnApi>(
+     let ghost c0v = conn0.view();
+     let mut conn = conn0;
+     let ghost rxv = rx@;
+-    let Rx { packets, error, reset_tail } = rx;
++    let Rx { packets, error, reset_tail, .. } = rx;
+     proof {
+         lemma_conn_cost_values();
+         assert(plains_view(packets@) == rxv.packets);
+diff --git a/crates/quic/src/h3s_rx.rs b/crates/quic/src/h3s_rx.rs
+index 27a3f3c05..eef44027b 100644
+--- a/crates/quic/src/h3s_rx.rs
++++ b/crates/quic/src/h3s_rx.rs
+@@ -314,7 +314,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+     {
+         let ghost c0 = self.conn.view();
+         let ghost rxv = rx@;
+-        let Rx { packets, error, reset_tail } = rx;
++        let Rx { packets, error, reset_tail, .. } = rx;
+         proof {
+             assert(plains_view(packets@) == rxv.packets);
+         }
+diff --git a/crates/quic/src/pipeline.rs b/crates/quic/src/pipeline.rs
+index 57945b600..1d8de0ae0 100644
+--- a/crates/quic/src/pipeline.rs
++++ b/crates/quic/src/pipeline.rs
+@@ -223,7 +223,7 @@ pub fn accept_datagram_b(
+         Connection::lemma_held_le_backlog(c0);
+         Connection::lemma_room_held(c0, g);
+     }
+-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
++    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
+     proof {
+         Connection::lemma_crypto_kept_g_elim(c, c0, g);
+         Connection::lemma_held_le_backlog(c0);
+@@ -294,7 +294,7 @@ pub fn receive_b(
+         Connection::lemma_crypto_kept_g_refl(*c, 0);
+         Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
+     }
+-    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked(bud));
++    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, true, Tracked(bud));
+     let ghost c1 = *c;
+     proof {
+         Connection::lemma_crypto_kept_refl(c1);
+@@ -419,7 +419,7 @@ pub fn refeed_one_rtt_b(
+             Connection::lemma_crypto_kept_g_refl(*c, 0);
+             Connection::lemma_room_kept(*c, *c, 0, g, MAX_UDP_PAYLOAD as nat);
+         }
+-        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked(bud));
++        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, true, Tracked(bud));
+         proof {
+             Connection::lemma_crypto_kept_g_mono(*c, c0, g, d.len() as nat);
+         }
+diff --git a/crates/quic/src/protect.rs b/crates/quic/src/protect.rs
+index b852356f5..15408f66c 100644
+--- a/crates/quic/src/protect.rs
++++ b/crates/quic/src/protect.rs
+@@ -624,20 +624,22 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
+ // Receive side: specs
+ // =============================================================================
+ 
+-/// The packets of one received datagram, in order: those that decrypted and parsed, the first
+-/// connection error (which stops the datagram), and the last 16 bytes when the first packet
+-/// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
++/// One walk over a received datagram: the packets that decrypted and parsed, in order, up to the first in error; that error; where the
++/// walk ended (`end`: behind the packet in error, else the datagram's end); and the last 16 bytes when the first packet did not decrypt
++/// (a stateless reset candidate, RFC 9000 §10.3.1).
+ #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
+ pub struct Rx {
+     pub packets: Vec<PlainPacket>,
+     pub error: Option<(u64, PlainPacket)>,
+     pub reset_tail: Option<[u8; 16]>,
++    pub end: usize,
+ }
+ 
+ pub struct SpecRx {
+     pub packets: Seq<SpecPlain>,
+     pub error: Option<(u64, SpecPlain)>,
+     pub reset_tail: Option<Seq<u8>>,
++    pub end: nat,
+ }
+ 
+ pub open spec fn plains_view(ps: Seq<PlainPacket>) -> Seq<SpecPlain> {
+@@ -662,6 +664,7 @@ impl View for Rx {
+                 Some(t) => Some(t@),
+                 None => None,
+             },
++            end: self.end as nat,
+         }
+     }
+ }
+@@ -865,15 +868,6 @@ pub open spec fn front_len(b: Seq<u8>) -> nat {
+     }
+ }
+ 
+-/// `r`, the error of what lies behind, or `e` if nothing there is in error.
+-pub open spec fn last_error(e: Option<(u64, SpecPlain)>, r: Option<(u64, SpecPlain)>) -> Option<(u64, SpecPlain)> {
+-    if r is Some {
+-        r
+-    } else {
+-        e
+-    }
+-}
+-
+ /// What removing the protection of the packet at the front of `b` came to (`r`): the packet, if it is to be processed, the bytes it took, and the
+ /// connection error it is, if it is one.
+ pub open spec fn walk_step(b: Seq<u8>, r: Result<(Option<SpecPlain>, nat), (u64, SpecPlain)>) -> (Option<SpecPlain>, nat, Option<(u64, SpecPlain)>) {
+@@ -888,23 +882,26 @@ pub open spec fn walk_step(b: Seq<u8>, r: Result<(Option<SpecPlain>, nat), (u64,
+ //# individually process each QUIC packet and separately acknowledge
+ //# them, as if they were received as the payload of different UDP
+ //# datagrams.
+-/// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, and the last error. One in error does not end the walk: it may yet prove a
+-/// duplicate or late, which is nobody's error, and those behind it were received all the same.
++/// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, up to the first in error; that error; and where the walk ended. One in
++/// error may yet prove a duplicate or late, which is nobody's error: the connection judges it before what is behind it is opened, and then a
++/// further walk goes on from there (`api_spec::passes`).
+ pub open spec fn open_from(
+     d: Seq<u8>,
+     off: nat,
+     keys: Seq<Option<SpecKeyPair>>,
+     largest: Seq<Option<u64>>,
+-) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>)
++) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, nat)
+     decreases d.len() - off,
+ {
+     if off >= d.len() {
+-        (Seq::empty(), None)
++        (Seq::empty(), None, d.len())
+     } else {
+         let b = d.skip(off as int);
+         let (p, n, e) = walk_own(d, walk_step(b, rfc_unprotect(b, keys, largest)));
+         if n == 0 || off + n > d.len() {
+-            (Seq::empty(), e)
++            (Seq::empty(), e, d.len())
++        } else if e is Some {
++            (Seq::empty(), e, off + n)
+         } else {
+             let r = open_from(d, off + n, keys, largest);
+             (
+@@ -912,13 +909,14 @@ pub open spec fn open_from(
+                     Some(q) => seq![q] + r.0,
+                     None => r.0,
+                 },
+-                last_error(e, r.1),
++                r.1,
++                r.2,
+             )
+         }
+     }
+ }
+ 
+-/// A received datagram: its packets in order, and the last one in error. A datagram longer than
++/// A received datagram: its packets in order, up to the first in error, and that one. A datagram longer than
+ /// any UDP payload is not opened.
+ pub open spec fn rfc_open_datagram(
+     d: Seq<u8>,
+@@ -926,7 +924,7 @@ pub open spec fn rfc_open_datagram(
+     largest: Seq<Option<u64>>,
+ ) -> SpecRx {
+     if d.len() > MAX_UDP_PAYLOAD {
+-        SpecRx { packets: Seq::empty(), error: None, reset_tail: None }
++        SpecRx { packets: Seq::empty(), error: None, reset_tail: None, end: d.len() }
+     } else {
+         let r = open_from(d, 0, keys, largest);
+         SpecRx {
+@@ -938,6 +936,7 @@ pub open spec fn rfc_open_datagram(
+             } else {
+                 None
+             },
++            end: r.2,
+         }
+     }
+ }
+@@ -1953,7 +1952,7 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
+ }
+ 
+ /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
+-/// consumes, keeping the packets in order and the last error, but none to another connection ID than the first.
++/// consumes, up to the first in error, keeping the packets in order, but none to another connection ID than the first.
+ // One largest per space for the whole datagram; coalesced same-space packets decode against it.
+ #[verifier::spinoff_prover]
+ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>; 3], Tracked(bud): Tracked<&mut Budget>) -> (rw: (Rx, Ghost<nat>))
+@@ -1978,7 +1977,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+     let ghost kd = keys.deep_view();
+     let ghost lv = largest@;
+     if d.len() > MAX_UDP_PAYLOAD {
+-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
++        let r = Rx { packets: Vec::new(), error: None, reset_tail: None, end: d.len() };
+         assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
+         return (r, Ghost(0));
+     }
+@@ -1994,7 +1993,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+     let mut off: usize = 0;
+     assert(d@.skip(0) =~= d@);
+     assert(plains_view(packets@) + open_from(d@, 0, kd, lv).0 =~= open_from(d@, 0, kd, lv).0);
+-    while off < d.len()
++    while off < d.len() && error.is_none()
+         invariant
+             bud.n() == old(bud).n(),
+             sized() ==> bud.asked() <= old(bud).asked() + 112 * (d.len() / 21 + 1) + 240 * off,
+@@ -2005,10 +2004,15 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+             kd == keys.deep_view(),
+             lv == largest@,
+             d@.skip(0) == d@,
+-            open_from(d@, 0, kd, lv) == (
+-                plains_view(packets@) + open_from(d@, off as nat, kd, lv).0,
+-                last_error(error_view(error), open_from(d@, off as nat, kd, lv).1),
+-            ),
++            ({
++                let r = open_from(d@, off as nat, kd, lv);
++                open_from(d@, 0, kd, lv) == if error is Some {
++                    (plains_view(packets@), error_view(error), off as nat)
++                } else {
++                    (plains_view(packets@) + r.0, r.1, r.2)
++                }
++            }),
++            error is Some ==> off > 0,
+             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+             off == 0 ==> !first_dropped && packets@.len() == 0,
+             0 < off < d.len() ==> goes_on(d@),
+@@ -2025,7 +2029,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+         let ghost acc = plains_view(packets@);
+         let ghost before = off;
+         let ghost prev = packets@;
+-        let ghost err0 = error_view(error);
+         let (res, Ghost(wp), Ghost(wd), len) = unprotect(b, keys, largest, Tracked(bud));
+         let ghost view = unprotect_view(res);
+         proof {
+@@ -2035,7 +2038,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+         if off == 0 && matches!(res, Ok((None, _))) {
+             first_dropped = true;
+         }
+-        keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
++        error = keep_own(d, off, Ghost(b@), res, &mut packets);
+         proof {
+             lemma_open_ct_per_byte(len as nat);
+             work = work + wp + wd;
+@@ -2046,14 +2049,18 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+         off = off + len;
+         proof {
+             let r = open_from(d@, off as nat, kd, lv);
+-            assert(error_view(error) == last_error(err0, walk_own(d@, walk_step(b@, view)).2));
++            assert(error_view(error) == walk_own(d@, walk_step(b@, view)).2);
+             let r0 = open_from(d@, before as nat, kd, lv).0;
+-            assert(plains_view(packets@) + r.0 =~= acc + r0);
++            if error is Some {
++                assert(acc + r0 =~= plains_view(packets@));
++            } else {
++                assert(plains_view(packets@) + r.0 =~= acc + r0);
++            }
+         }
+     }
+     let reset_tail = reset_candidate(d, first_dropped);
+     let packets = packets.into_vec();
+-    let r = Rx { packets, error, reset_tail };
++    let r = Rx { packets, error, reset_tail, end: off };
+     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
+     (r, Ghost(work))
+ }
+@@ -2151,7 +2158,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+ #[cfg(feature = "test-support")]
+ impl core::fmt::Debug for Rx {
+     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+-        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error)
++        f.debug_struct("Rx").field("packets", &self.packets).field("error", &self.error).field("end", &self.end)
+             .field("reset_tail", &self.reset_tail.is_some().then_some("redacted")).finish()
+     }
+ }
+diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
+index c1199f914..f85283910 100644
+--- a/crates/quic/src/protect_kp.rs
++++ b/crates/quic/src/protect_kp.rs
+@@ -423,7 +423,7 @@ impl KpWalk {
+         rfc_open_datagram_kp(self.d, self.keys, self.kp, self.f, self.largest, self.nn, self.now, self.pto)
+     }
+ 
+-    spec fn from(self, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat) {
++    spec fn from(self, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> (Seq<SpecPlain>, Option<(u64, SpecPlain)>, Option<SpecKeyPhase>, nat, nat) {
+         open_from_kp(self.d, off, self.keys, kp, f, self.largest, self.nn, self.now, self.pto)
+     }
+ 
+@@ -441,12 +441,17 @@ impl KpWalk {
+         }
+     }
+ 
+-    /// The walk is at `off` with the packets `ps`, the error `e` so far, the key phase `kp` and the count `f`: what is left of it is the walk from there.
++    /// The walk is at `off` with the packets `ps`, the key phase `kp` and the count `f`: what is left of it is the walk from there, or nothing if `e` ended it.
+     #[verifier::opaque]
+     spec fn at(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool) -> bool {
+         let r = self.from(off, kp, f);
+         &&& self.d.len() <= MAX_UDP_PAYLOAD
+-        &&& self.from(0, self.kp, self.f) == (ps + r.0, last_error(e, r.1), r.2, r.3)
++        &&& self.from(0, self.kp, self.f) == if e is Some {
++            (ps, e, kp, f, off)
++        } else {
++            (ps + r.0, r.1, r.2, r.3, r.4)
++        }
++        &&& e is Some ==> off > 0
+         &&& off == 0 ==> !dropped && kp == self.kp && f == self.f
+         &&& off > 0 ==> !rx_over(self.kp, self.f) && dropped == (self.one(0, self.kp, self.f).0 matches Ok((None, _)))
+     }
+@@ -463,9 +468,9 @@ impl KpWalk {
+         assert(Seq::<SpecPlain>::empty() + r.0 =~= r.0);
+     }
+ 
+-    proof fn lemma_step(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
++    proof fn lemma_step(self, ps: Seq<SpecPlain>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
+         requires
+-            self.at(ps, e, off, kp, f, dropped),
++            self.at(ps, None, off, kp, f, dropped),
+             off < self.d.len(),
+             !rx_over(kp, f),
+         ensures
+@@ -477,7 +482,7 @@ impl KpWalk {
+                         Some(q) => ps.push(q),
+                         None => ps,
+                     },
+-                    last_error(e, x),
++                    x,
+                     off + n,
+                     u.1,
+                     u.2,
+@@ -503,9 +508,9 @@ impl KpWalk {
+     proof fn lemma_end(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
+         requires
+             self.at(ps, e, off, kp, f, dropped),
+-            off >= self.d.len() || rx_over(kp, f),
++            off >= self.d.len() || rx_over(kp, f) || e is Some,
+         ensures
+-            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped) }, kp, f),
++            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped), end: if e is Some { off } else { self.d.len() } }, kp, f),
+     {
+         hide(rfc_unprotect_kp);
+         reveal(KpWalk::at);
+@@ -572,7 +577,7 @@ pub fn open_datagram_kp_b(
+     let ghost n0 = bud.n();
+     let ghost w = KpWalk { d: d@, keys: kd, kp: kv0, f: f0, largest: lv, nn: nn@, now, pto };
+     if d.len() > MAX_UDP_PAYLOAD {
+-        let r = Rx { packets: Vec::new(), error: None, reset_tail: None };
++        let r = Rx { packets: Vec::new(), error: None, reset_tail: None, end: d.len() };
+         assert(r@.packets =~= Seq::<SpecPlain>::empty());
+         return r;
+     }
+@@ -590,7 +595,7 @@ pub fn open_datagram_kp_b(
+         w.lemma_start();
+         assert(plains_view(packets@) =~= Seq::<SpecPlain>::empty());
+     }
+-    while off < d.len() && !over(*f, kpf)
++    while off < d.len() && error.is_none() && !over(*f, kpf)
+         invariant
+             sized() ==> bud.asked() <= old(bud).asked() + 112 * (d.len() / 21 + 1) + 240 * off,
+             off <= d.len() <= MAX_UDP_PAYLOAD,
+@@ -626,7 +631,7 @@ pub fn open_datagram_kp_b(
+     {
+         proof {
+             lemma_rx_over_sat(kv0, *f as nat, kpf);
+-            w.lemma_step(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
++            w.lemma_step(plains_view(packets@), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
+         }
+         let rest = slice_subrange(d, off, d.len());
+         assert(rest@ =~= d@.skip(off as int));
+@@ -653,14 +658,15 @@ pub fn open_datagram_kp_b(
+         if off == 0 && matches!(res, Ok((None, _))) {
+             first_dropped = true;
+         }
+-        keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error);
++        error = keep_own(d, off, Ghost(rest@), res, &mut packets);
+         assert(len < rest@.len() ==> *kp == kpe);
+         assert(off + len < d.len() ==> *kp == k0);
+         off = off + len;
+     }
+     let reset_tail = reset_tail_of(d, first_dropped);
+     let packets = packets.into_vec();
+-    let r = Rx { packets, error, reset_tail };
++    let end = if error.is_some() { off } else { d.len() };
++    let r = Rx { packets, error, reset_tail, end };
+     proof {
+         lemma_rx_over_sat(kv0, *f as nat, kpf);
+         w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
+diff --git a/crates/quic/src/walk_own.rs b/crates/quic/src/walk_own.rs
+index 26b4e0b18..d3b22ee8d 100644
+--- a/crates/quic/src/walk_own.rs
++++ b/crates/quic/src/walk_own.rs
+@@ -81,10 +81,10 @@ pub(crate) fn to_first(d: &[u8], off: usize, c: &[u8]) -> (r: bool)
+     eq_bytes(x, c)
+ }
+ 
+-/// One step of the walk over `d` (`walk_own`): what the packet at `off` came to (`res`) goes to the packets, or is the last error so far, unless it is to
+-/// another connection ID than the first packet.
+-pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, packets: &mut CapVec<PlainPacket>,
+-    error: &mut Option<(u64, PlainPacket)>)
++/// One step of the walk over `d` (`walk_own`): what the packet at `off` came to (`res`) goes to the packets, or is the error that ends the walk, unless
++/// it is to another connection ID than the first packet.
++pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Result<(Option<PlainPacket>, usize), (u64, PlainPacket)>, packets: &mut CapVec<PlainPacket>)
++    -> (error: Option<(u64, PlainPacket)>)
+     requires
+         old(packets).wf(),
+         old(packets)@.len() < old(packets).cap(),
+@@ -93,7 +93,6 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
+         res matches Ok((Some(p), _)) ==> plain_wf(p@),
+         res matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+         forall|i: int| 0 <= i < old(packets)@.len() ==> plain_wf(#[trigger] old(packets)@[i]@),
+-        *old(error) matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+     ensures
+         final(packets).wf() && final(packets).cap() == old(packets).cap(),
+         ({
+@@ -102,17 +101,17 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
+                 Some(q) => plains_view(old(packets)@).push(q),
+                 None => plains_view(old(packets)@),
+             }
+-            &&& error_view(*final(error)) == last_error(error_view(*old(error)), e)
++            &&& error_view(error) == e
+         }),
+         forall|i: int| 0 <= i < final(packets)@.len() ==> plain_wf(#[trigger] final(packets)@[i]@),
+-        *final(error) matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
++        error is Some ==> final(packets)@ == old(packets)@,
++        error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+         final(packets)@ == old(packets)@ || (res matches Ok((Some(p), _)) && final(packets)@ == old(packets)@.push(p)),
+ {
+     match res {
+         Err(e) => {
+             if to_first(d, off, e.1.dcid.as_slice()) {
+-                // Judged once the packets behind it are.
+-                *error = Some(e);
++                return Some(e);
+             }
+         },
+         Ok((Some(q), _)) => {
+@@ -124,6 +123,7 @@ pub(crate) fn keep_own(d: &[u8], off: usize, Ghost(b): Ghost<Seq<u8>>, res: Resu
+         },
+         Ok((None, _)) => {},
+     }
++    None
+ }
+ 
+ } // verus!
