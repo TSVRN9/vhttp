@@ -287,6 +287,50 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     took
 }
 
+/// A pass that processed no packet and logged none satisfies `rx_placed`.
+pub proof fn lemma_placed_none(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
+    requires
+        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+        s1.h3s.conn.rx_log == o.h3s.conn.rx_log,
+        s1.log == o.log,
+    ensures
+        rx_placed(o, s1, d, path, now, rand),
+{
+    let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
+    let rx = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0;
+    let c1 = lemma_pass_mid(o, d, path, now, rand, s1);
+    lemma_tail_quiet(c0, rx, d, path, now, rand, c1, c2);
+    let took = crate::qsg::logrx::lemma_rx_took(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    quic::rfc_conn::lemma_marked_some(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), rx.packets, took);
+    assert(c1.rx_log.len() == c0.rx_log.len() + quic::rfc_conn::marked_pkts(path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), rx.packets, took).len());
+    assert(!took.contains(true));
+    lemma_none_marked(walk_offs(o, d, now), took);
+    assert(got_places(s1.log) =~= got_places(o.log) + marked_off(walk_offs(o, d, now), took));
+    assert(placed_told(c0, c1, path, d.len() as usize, now, rx.packets, rx.error, walk_offs(o, d, now), o.log, s1.log)) by {
+        reveal(placed_told);
+    }
+    reveal(rx_placed);
+}
+
+proof fn lemma_none_marked(offs: Seq<nat>, took: Seq<bool>)
+    requires
+        !took.contains(true),
+    ensures
+        marked_off(offs, took) == Seq::<nat>::empty(),
+    decreases took.len(),
+{
+    if took.len() > 0 {
+        assert(took[took.len() - 1] != true);
+        assert(!took.drop_last().contains(true)) by {
+            if took.drop_last().contains(true) {
+                let i = choose|i: int| 0 <= i < took.drop_last().len() && took.drop_last()[i] == true;
+                assert(took[i] == true);
+            }
+        }
+        lemma_none_marked(offs, took.drop_last());
+    }
+}
+
 /// The second pass and its feed, if there is one, only add to the log.
 #[verifier::spinoff_prover]
 proof fn lemma_after_log(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
@@ -539,6 +583,7 @@ pub proof fn lemma_left_out_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq
 
 /// The first 1-RTT packet that a complete connection opens, to an ID of its own in use, from an address it has room for and with no
 /// challenge too many, begins its datagram: a `receive` that drops it is refused, whatever reason is made up for it.
+#[verifier::spinoff_prover]
 pub proof fn lemma_first_dropped_rejects(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>)
     requires
         opened_by(o, d, now).len() > 0,

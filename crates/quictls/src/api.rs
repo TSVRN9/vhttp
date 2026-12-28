@@ -1246,6 +1246,7 @@ proof fn sat_qs_receive_mid(old: SpecQuicServer, s1: SpecQuicServer, new: SpecQu
         reveal(crate::api_spec::qs_link::taken_same);
     }
     crate::qsg::logrx::lemma_logged_refl(old, s1, d);
+    crate::api_spec::qs_drops::lemma_placed_none(old, d, path, now, r.conn, s1);
     quic::api_spec::ld_frames::lemma_idle_refl(c1.ld);
     quic::api_spec::conn_fed::lemma_fed_kept(c1, c1, None, 0);
     crate::qsg::kp::lemma_frames_refl(c1);
