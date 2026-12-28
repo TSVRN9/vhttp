@@ -690,12 +690,13 @@ pub proof fn lemma_old_keys_deaf_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
     reveal(must_try);
 }
 
-/// And the near case stays lawful: once a packet under the keys in use came, the statement asks nothing of those before them (how long a server
-/// tries them then is what is left of row e4-gen-tried).
+/// And the near case stays lawful: once a packet under the keys in use came, and they were in use at the turn's clock read, the statement asks
+/// nothing of those before them (how long a server tries them then is what is left of row e4-gen-tried).
 pub proof fn lemma_old_keys_after_new_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, pn: u64)
     requires
         g + 1 == gen_used(a),
         shown_before(h, cfg, l, a, at, gen_used(a)),
+        gen_used(crate::received::at_read(h, l, at)) == gen_used(a),
     ensures
         !must_try(h, cfg, l, a, at, off, g, PacketKind::OneRtt, pn),
 {

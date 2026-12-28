@@ -262,6 +262,8 @@ pub mod drained;
 pub mod key_early;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
+pub mod gen_held;
+#[cfg(verus_keep_ghost)]
 pub mod gens;
 /// Proof only.
 #[cfg(verus_keep_ghost)]

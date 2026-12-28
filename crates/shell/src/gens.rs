@@ -605,7 +605,7 @@ proof fn lemma_dgram_went(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
 
 /// One unit, on a slot it does not send for.
 #[verifier::spinoff_prover]
-proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World) -> (x: Option<Seq<u8>>)
+pub(crate) proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w: World) -> (x: Option<Seq<u8>>)
     requires
         unit_ok(old, u, new),
         old.hist.is_prefix_of(new.hist),
@@ -614,6 +614,7 @@ proof fn lemma_slot_went(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, w
         stash_told(old.hist, w.owner, w.who[c], old.slots[c]),
     ensures
         slot_went(new.hist, old.slots[c].q, new.slots[c].q, x),
+        !(u is Datagram || u is Pump) ==> x is None,
 {
     hide(updates_by);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
