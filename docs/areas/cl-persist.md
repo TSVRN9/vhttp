@@ -26,3 +26,23 @@ Left before `persists_counted` can leave `act_ok::window_left`:
    lemma: the client's parameters are in before the first sample), and a batch still waiting at a datagram sent.
 3. The second arm: that two losses of one look for losses come from one step of the run, so that no act of the controller lies between them.
    `home_lots::lots` says it only of losses with only losses between. It needs that a step loses all that its frame's news makes due.
+
+## What `judged_all` leaves open at a datagram (`home_excepted`, branch cl-persist-excepted)
+
+- Waiting batch: closed. A packet that is no probe goes only with no lost record waiting (`lemma_sent_open`), and then a pair waits only in a
+  stale batch, its space given up (`lemma_no_wait`). A probe may go while one waits; `window_left` allows that (`probes`, `can_probe`).
+- `mad_anew`: `lemma_mad_kept`, given `params_first` (each ack-eliciting packet left after the client's parameters were in). `params_first` is
+  not proved: of an Initial packet it needs that quic puts a PING only in a probe (`tx_probe::frames_b`), which no ensures says as far as the
+  shell. `lemma_params_stay` has that the parameters, once in, do not change.
+- **Space given up: a server fault, not fixed.** The controller takes one record a pump, and counts persistent congestion at the batch's last
+  one. A datagram between two pumps can discard the space (the first Handshake packet: Initial; the handshake's end: Handshake); the rest of
+  the batch is stale then and `pc_all` never runs, though the acts have judged a pair whose two records were taken. Run on `quic::conn`
+  (Initial packets sent at 110, 1150, 1155 and 1300 ms, the last acknowledged at 1410 ms, then a Handshake packet of the client's after `k`
+  calls of `backlog_step`): with the acknowledged record, both of the pair and one more lost one taken (`k` = 4) the window is the minimum
+  2400; with `k` = 3 (the last lost one not taken) 5985 bytes go. RFC 9002 B.8 judges the lot when it is declared lost.
+- **A number named between: the master clause demands more than the RFC.** `persistent_loss` bars only `is_acked`, and `Act::Acked` is only of
+  a packet that counts and is outstanding. An ACK frame that names an ACK-only packet (or one already declared lost) sent between the two acts
+  on nothing in the master, while quic flags the next record (`acked_step` with `i == j`) and counts no persistent congestion, as §7.6.2 says
+  ("none of the packets sent between ... are acknowledged"). Run the same way, pair at 110 and 1150 ms, the server's ACK-only packet at 600 ms:
+  5988 bytes go if the client's ACK names it, 2397 if not. So `persists_counted` is false of such a life; the clause needs the bar widened to a
+  number any ACK frame named (`ack_got`), which the coordinator rules on.
