@@ -5,7 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last, lemma_rest_said};
+use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last};
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
@@ -38,7 +38,7 @@ verus! {
 /// packet it took (`closed_by_packet`) nor by a close of ours (`closed_by_server`; carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| (gone_else_said(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+    ||| (crate::gone_pn::gone_else_dry(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_by_packet(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -600,7 +600,7 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        !gone_else_said(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !crate::gone_pn::gone_else_dry(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
@@ -611,10 +611,14 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_rest_last(l, m);
     let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
     let at = run[i].hist.len() as int;
-    lemma_gone_how_said(h, cfg, run, units, ts, i, c);
-    if gone_else_said(h, cfg, l, a, at) {
-        lemma_rest_said(h, cfg, l, m, a, g, at);
+    crate::gone_pn::lemma_gone_how_dry(h, cfg, run, units, ts, i, c);
+    if crate::gone_pn::gone_else_dry(h, cfg, l, a, at) {
+        crate::gone_pn::lemma_rest_dry(h, cfg, l, m, a, g, at);
         assert(false);
+    } else if spent(h, cfg, l, a) {
+        // its numbers closed it: the clause's own ground
+        crate::gone_pn::lemma_rest_is_spent(h, cfg, l, m, a, g);
+        assert(gone_ok(h, cfg, m, g));
     } else if failed_shut(h, cfg, l, a) {
         lemma_rest_failed(h, cfg, l, m, a, g);
         assert(false);
