@@ -292,6 +292,12 @@ pub open spec fn small_due(p: SpecPath, now: u64, pto_us: u64) -> bool {
     expired(p, now, pto_us) && mtu_fail(p) && !p.mtu_failed
 }
 
+/// The check that path `p` carries 1200 bytes is out or owed, and the path is not marked. No new challenge takes its place: one that
+/// has waited its time marks the path first (`start_challenge`).
+pub open spec fn check_out(p: SpecPath) -> bool {
+    p.challenge is Some && mtu_fail(p) && !p.mtu_failed
+}
+
 /// `p` marked at `now` if that check is due: the challenge stays out, for the timer or its answer.
 pub open spec fn small_marked(p: SpecPath, now: u64, pto_us: u64) -> SpecPath {
     if small_due(p, now, pto_us) {
@@ -1798,6 +1804,7 @@ impl Paths {
         requires
             old(self).wf(),
             old(self).has(id),
+            !check_out(old(self).path(id)),
         ensures
             final(self).wf(),
             kept(*old(self), *final(self), id),

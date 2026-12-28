@@ -114,6 +114,8 @@ pub enum PathWhy {
     Response([u8; 8]),
     /// The timer, this being the PTO.
     Timer(u64),
+    /// The packets moved the connection, this being the PTO: a path whose check for 1200 bytes is due is marked before it is asked again.
+    Moved(u64),
 }
 
 /// Event `e` of a step at `now`, for the reason `w`.
@@ -122,6 +124,7 @@ pub open spec fn why_ok(w: PathWhy, e: AmpEv, now: u64, rand: Seq<u8>) -> bool {
         AmpEv::Started { data, now: t } => t == now && drawn(rand, data) && !(w is Timer),
         AmpEv::Answered(x) => w == PathWhy::Response(x),
         AmpEv::Expired { now: t, pto_us } => t == now && w == PathWhy::Timer(pto_us),
+        AmpEv::Small { now: t, pto_us } => t == now && w == PathWhy::Moved(pto_us),
         _ => false,
     }
 }
@@ -235,7 +238,9 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId, 
         AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
             && cx.packets[i as int].kind is Handshake,
         AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
-        AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } | AmpEv::Small { .. } => false,
+        // §14.2: the check for 1200 bytes was due at the call's time, by the PTO its packets left.
+        AmpEv::Small { now, pto_us } => now == cx.now && cx.pto == Some(pto_us),
+        AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } => false,
     }
 }
 
@@ -335,7 +340,7 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     requires
         paths_step(a, b, w, cx.now, cx.rand),
         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
-        w is Packet || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
+        w is Packet || (w matches PathWhy::Moved(p) && cx.pto == Some(p)) || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
     ensures
         paths_heard(a, b, evs, hs, cx, false),
 {
@@ -350,6 +355,21 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
     }
     assert(chals(tr(b, cx.path)) == chals(tr(a, cx.path)));
     assert(chals(tr(a, cx.path)) + Seq::<Seq<u8>>::empty() =~= chals(tr(a, cx.path)));
+}
+
+/// What the packets did, before any path was marked (`cx.pto` is None), judged by a PTO too.
+pub proof fn lemma_heard_pto(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId, cx: RxCx, cx2: RxCx, first: bool)
+    requires
+        paths_heard(a, b, evs, hs, cx, first),
+        cx.pto is None,
+        cx2 == (RxCx { pto: cx2.pto, ..cx }),
+    ensures
+        paths_heard(a, b, evs, hs, cx2, first),
+{
+    reveal(paths_heard);
+    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, evs, hs, cx2) by {
+        assert(path_ev_ok(tr(b, q)[n], q, evs, hs, cx));
+    }
 }
 
 /// One event `e` on `id`, with the packets' work `evs`.

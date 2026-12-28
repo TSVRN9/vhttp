@@ -1442,7 +1442,7 @@ impl Connection {
 
     /// One path marked: `wf` again.
     #[verifier::spinoff_prover]
-    proof fn lemma_marked_one(&self, o: Connection, q: PathId, now: u64, pto0: u64)
+    pub(super) proof fn lemma_marked_one(&self, o: Connection, q: PathId, now: u64, pto0: u64)
         requires
             o.wf(),
             o.paths.has(q),

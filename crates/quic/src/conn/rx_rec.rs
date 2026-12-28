@@ -584,7 +584,7 @@ pub proof fn lemma_rx_rec_steps_quiet(
 impl Connection {
     /// The paths' step of a call on a datagram of `len` bytes with the random bytes `rand`, from `old` to `self`.
     pub open(super) spec fn rx_paths(&self, old: Connection, len: nat, rand: Seq<u8>) -> RxPaths {
-        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand }
+        RxPaths { a: old.paths, b: self.paths, hs: old.hs_path, len, rand, pto: self.pto_spec() }
     }
 
     /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
@@ -616,6 +616,8 @@ pub struct RxCx {
     /// The datagram's length and the call's random bytes: what the paths' step reads (`api_spec::path_heard`).
     pub len: nat,
     pub rand: Seq<u8>,
+    /// The PTO by which the call may find a path too small (RFC 9000 §14.2), once the packets are done; until then none.
+    pub pto: Option<u64>,
 }
 
 /// The path table before and after the call, the handshake's path, and what the paths' step reads of the call.
@@ -625,11 +627,13 @@ pub struct RxPaths {
     pub hs: PathId,
     pub len: nat,
     pub rand: Seq<u8>,
+    /// The PTO after the call.
+    pub pto: u64,
 }
 
 /// The paths' step over the datagram whose packets' work is `evs` (RFC 9000 §8, §9).
 pub open spec fn rx_paths_ok(w: RxPaths, evs: Seq<RxRecEv>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp) -> bool {
-    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand }, true)
+    crate::api_spec::path_heard::paths_heard(w.a, w.b, evs, w.hs, RxCx { path, packets, now, tp, len: w.len, rand: w.rand, pto: Some(w.pto) }, true)
 }
 
 /// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.

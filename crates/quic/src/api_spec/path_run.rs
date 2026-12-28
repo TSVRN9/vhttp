@@ -72,6 +72,8 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
         AmpEv::Answered(x) => !v.owed && (v.challenge matches Some(c) && c.0 == x),
         AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+        // No challenge replaces one that asks for 1200 bytes, but on a path marked too small.
+        AmpEv::Started { .. } => !(v.challenge is Some && v.state is Validated && !v.mtu_ok && !v.mtu_failed),
         // The path is validated, but not for 1200 bytes, and the challenge that asks that is due.
         AmpEv::Small { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us) && v.state is Validated && !v.mtu_ok
             && !v.mtu_failed,

@@ -8,6 +8,10 @@ use super::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use super::evict::path_slot;
 #[cfg(verus_keep_ghost)]
+use super::path_heard::{tr, tr_grew};
+#[cfg(verus_keep_ghost)]
+use crate::amp::AmpEv;
+#[cfg(verus_keep_ghost)]
 use crate::api::recovery::rec_limited;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{chals_from, chals_same};
@@ -100,10 +104,18 @@ pub proof fn lemma_path_followed_rejects(c: crate::path::Paths, path: PathId, fs
 {
 }
 
-/// The connection is on the same path, and could go to the same ones.
+/// The history `t` went on to `u`, and a mark (`AmpEv::Small`) is what came since: the check for 1200 bytes was due.
+pub open spec fn went_small(t: Seq<AmpEv>, u: Seq<AmpEv>) -> bool {
+    exists|i: int| t.len() <= i < u.len() && (#[trigger] u[i]) is Small
+}
+
+/// The connection is on the same path from `b` to `a`, and could go to the same ones, but one whose check for 1200 bytes was due and that
+/// was marked for it.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()
-    &&& forall|q: PathId| #[trigger] reaches(a, q) == reaches(b, q)
+    &&& forall|q: PathId| tr_grew(tr(b, q), #[trigger] tr(a, q))
+    &&& forall|q: PathId| #[trigger] reaches(a, q) ==> reaches(b, q)
+    &&& forall|q: PathId| #[trigger] reaches(b, q) && !reaches(a, q) ==> went_small(tr(b, q), tr(a, q))
     &&& forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(b, q)
 }
 
@@ -114,11 +126,37 @@ pub proof fn lemma_stand(b: crate::path::Paths, a: crate::path::Paths, z: crate:
     ensures
         paths_stand(a, z),
 {
-    assert forall|q: PathId| #[trigger] reaches(a, q) == reaches(z, q) by {
-        assert(reaches(b, q) == reaches(z, q));
+    assert forall|q: PathId| tr_grew(tr(z, q), #[trigger] tr(a, q)) by {
+        lemma_grew_cat(tr(z, q), tr(b, q), tr(a, q));
+    }
+    assert forall|q: PathId| #[trigger] reaches(a, q) implies reaches(z, q) by {
+        assert(reaches(b, q));
+    }
+    assert forall|q: PathId| #[trigger] reaches(z, q) && !reaches(a, q) implies went_small(tr(z, q), tr(a, q)) by {
+        let (x, y, w) = (tr(z, q), tr(b, q), tr(a, q));
+        assert(tr_grew(x, y) && tr_grew(y, w));
+        if reaches(b, q) {
+            let i = choose|i: int| y.len() <= i < w.len() && (#[trigger] w[i]) is Small;
+            assert(w[i] is Small);
+        } else {
+            let i = choose|i: int| x.len() <= i < y.len() && (#[trigger] y[i]) is Small;
+            assert(w[i] == y[i]);
+        }
     }
     assert forall|q: PathId| #[trigger] has_dcid(a, q) == has_dcid(z, q) by {
         assert(has_dcid(b, q) == has_dcid(z, q));
+    }
+}
+
+pub proof fn lemma_grew_cat(x: Seq<AmpEv>, y: Seq<AmpEv>, z: Seq<AmpEv>)
+    requires
+        tr_grew(x, y),
+        tr_grew(y, z),
+    ensures
+        tr_grew(x, z),
+{
+    assert forall|i: int| 0 <= i < x.len() implies #[trigger] z[i] == x[i] by {
+        assert(y[i] == x[i]);
     }
 }
 

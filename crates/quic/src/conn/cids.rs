@@ -2287,6 +2287,8 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).paths.has(q),
+            // RFC 9000 §14.2: a path whose check for 1200 bytes is out is marked before it is asked anew.
+            !crate::path::check_out(old(self).paths.path(q)),
         ensures
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2305,6 +2307,7 @@ impl Connection {
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             final(self).peer_used_kept(*old(self)),
             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
+            final(self).pto_spec() == old(self).pto_spec(),
             final(self).paths.path(q).state == if old(self).chal_used < 4 && old(self).paths.path(q).state is Unvalidated {
                 PathState::Validating
             } else {
@@ -2336,9 +2339,33 @@ impl Connection {
                 let i = old(self).chal_used as int;
                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
                 crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+                Connection::lemma_step_stands(s0, *self, q, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
             }
         } else {
             proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+        }
+    }
+
+    /// A path's step that leaves its connection ID and its mark: the connection stands where it did (`paths_stand`).
+    proof fn lemma_step_stands(o: Connection, c: Connection, q: PathId, w: crate::api_spec::path_heard::PathWhy, now: u64, rand: Seq<u8>)
+        requires
+            c.paths.active_spec() == o.paths.active_spec(),
+            forall|r: PathId| r != q ==> #[trigger] c.paths.path(r) == o.paths.path(r),
+            c.paths.path(q).dcid == o.paths.path(q).dcid,
+            c.paths.path(q).mtu_failed == o.paths.path(q).mtu_failed,
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, w, now, rand),
+        ensures
+            crate::api_spec::conn_paths::paths_stand(c.paths, o.paths),
+    {
+        reveal(crate::api_spec::path_heard::paths_step);
+        assert forall|r: PathId| #[trigger] crate::api_spec::conn_paths::reaches(c.paths, r) == crate::api_spec::conn_paths::reaches(o.paths, r)
+            && crate::api_spec::conn_paths::has_dcid(c.paths, r) == crate::api_spec::conn_paths::has_dcid(o.paths, r) by {
+            if r != q {
+                assert(c.paths.path(r) == o.paths.path(r));
+            }
+        }
+        assert forall|r: PathId| #[trigger] crate::api_spec::conn_paths::reaches(o.paths, r) implies crate::api_spec::conn_paths::reaches(c.paths, r) by {
+            assert(crate::api_spec::conn_paths::reaches(c.paths, r) == crate::api_spec::conn_paths::reaches(o.paths, r));
         }
     }
 
@@ -2644,6 +2671,10 @@ impl Connection {
             // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
             old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
                 ==> final(self).paths.path(before) == old(self).paths.path(before),
+            // RFC 9000 §14.2: a due check for 1200 bytes marks the path left before a new challenge takes its place, and only that one is marked.
+            final(self).paths.path(before).mtu_failed == (old(self).paths.path(before).mtu_failed || crate::path::small_due(old(self).paths.path(before), now, old(self).pto_spec())),
+            forall|q: PathId| q != before ==> (#[trigger] final(self).paths.path(q)).mtu_failed == old(self).paths.path(q).mtu_failed,
+            final(self).pto_spec() == old(self).pto_spec(),
             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -2662,7 +2693,7 @@ impl Connection {
             Connection::crx_kept(*old(self), *final(self)),
             Connection::rx_calm(*old(self), *final(self)),
             // RFC 9000 §8.2.1: validations started, each with fresh random data.
-            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@),
+            crate::api_spec::path_heard::paths_step(old(self).paths, final(self).paths, crate::api_spec::path_heard::PathWhy::Moved(old(self).pto_spec()), now, rand@),
     {
         hide(crate::api_spec::conn_paths::paths_stand);
         let ghost s0 = *self;
@@ -2685,6 +2716,13 @@ impl Connection {
             assert(s1.paths.path(before) == s0.paths.path(before));
             assert(pto == s0.pto_spec());
         }
+        self.mark_path(before, now, pto, Ghost(rand@));
+        let ghost s2 = *self;
+        proof {
+            Connection::lemma_asks_open(s1, s2, now, rand@);
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            Connection::lemma_asks_trans(s0, s1, s2, now, rand@);
+        }
         let waits = self.paths.challenge_waits(before, self.now, pto);
         self.ask_if(!waits, before, now, rand);
         proof {
@@ -2692,9 +2730,60 @@ impl Connection {
             self.paths.lemma_wf();
             assert(self.paths.has(before));
             assert(crate::path::path_ok(self.paths.path(before)));
-            Connection::lemma_asks_trans(s0, s1, *self, now, rand@);
+            Connection::lemma_asks_trans(s0, s2, *self, now, rand@);
             Connection::lemma_asks_open(s0, *self, now, rand@);
         }
+    }
+
+    /// `mark_small` on one path (RFC 9000 §14.2).
+    #[verifier::spinoff_prover]
+    fn mark_path(&mut self, q: PathId, now: u64, pto: u64, Ghost(rand): Ghost<Seq<u8>>)
+        requires
+            old(self).wf(),
+            old(self).paths.has(q),
+            pto == old(self).pto_spec(),
+        ensures
+            final(self).wf(),
+            Connection::asks(*old(self), *final(self), now, rand),
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            final(self).paths.path(q) == crate::path::small_marked(old(self).paths.path(q), now, pto),
+            forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
+    {
+        let ghost s0 = *self;
+        proof {
+            assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            self.paths.lemma_wf();
+        }
+        self.paths.mark_small(q, now, pto);
+        proof {
+            let w = crate::api_spec::path_heard::PathWhy::Moved(pto);
+            if !crate::path::small_due(s0.paths.path(q), now, pto) {
+                s0.lemma_calm_same(now, rand);
+            } else {
+                let e = AmpEv::Small { now, pto_us: pto };
+                self.lemma_marked_one(s0, q, now, pto);
+                self.lemma_path_edit_grew(s0, q, e);
+                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, e, w, now, rand);
+                assert(crate::api_spec::conn_paths::paths_stand(self.paths, s0.paths)) by {
+                    reveal(crate::api_spec::path_heard::paths_step);
+                    let (t, u) = (crate::api_spec::path_heard::tr(s0.paths, q), crate::api_spec::path_heard::tr(self.paths, q));
+                    assert(u[t.len() as int] is Small);
+                    assert(crate::api_spec::conn_paths::went_small(t, u));
+                }
+            }
+            reveal(Connection::asks);
+        }
+    }
+
+    /// One event more on path `q` is growth.
+    proof fn lemma_path_edit_grew(&self, o: Connection, q: PathId, e: AmpEv)
+        requires
+            o.paths.has(q),
+            kept(o.paths, self.paths, q),
+            self.paths.amp_trace(q) == o.paths.amp_trace(q).push(e),
+        ensures
+            self.amp_grew(o),
+    {
     }
 
     /// What asking a path leaves alone, and what it draws (`challenge_path`'s relations). Transitive.
@@ -2708,6 +2797,7 @@ impl Connection {
         &&& c.paths.ids() == o.paths.ids()
         &&& forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r)
         &&& c.rs == o.rs
+        &&& c.pto_spec() == o.pto_spec()
         &&& c.lc == o.lc
         &&& c.now == o.now
         &&& c.peer_tp == o.peer_tp
@@ -2718,7 +2808,7 @@ impl Connection {
         &&& c.peer_cids == o.peer_cids
         &&& Connection::crx_kept(o, c)
         &&& Connection::rx_calm(o, c)
-        &&& crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand)
+        &&& crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Moved(o.pto_spec()), now, rand)
     }
 
     /// `asks`, opened.
@@ -2734,6 +2824,7 @@ impl Connection {
             c.paths.ids() == o.paths.ids(),
             forall|r: PathId| #[trigger] c.paths.fresh_id(r) == o.paths.fresh_id(r),
             c.rs == o.rs,
+            c.pto_spec() == o.pto_spec(),
             c.lc == o.lc,
             c.now == o.now,
             c.peer_tp == o.peer_tp,
@@ -2744,7 +2835,7 @@ impl Connection {
             c.peer_cids == o.peer_cids,
             Connection::crx_kept(o, c),
             Connection::rx_calm(o, c),
-            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand),
+            crate::api_spec::path_heard::paths_step(o.paths, c.paths, crate::api_spec::path_heard::PathWhy::Moved(o.pto_spec()), now, rand),
     {
         reveal(Connection::asks);
     }
@@ -2762,7 +2853,8 @@ impl Connection {
         Connection::lemma_n9_trans(a, b, c, rand);
         Connection::lemma_calm_trans(a, b, c);
         c.lemma_grew_trans(b, a);
-        crate::api_spec::path_heard::lemma_step_trans(a.paths, b.paths, c.paths, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
+        let w = crate::api_spec::path_heard::PathWhy::Moved(a.pto_spec());
+        crate::api_spec::path_heard::lemma_step_trans(a.paths, b.paths, c.paths, w, w, w, now, rand);
     }
 
     /// Asks path `q` (`challenge_path`) if `go`.
@@ -2771,6 +2863,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
             old(self).chal_used <= 3,
+            go ==> !crate::path::check_out(old(self).paths.path(q)),
         ensures
             Connection::asks(*old(self), *final(self), now, rand@),
             final(self).wf(),
@@ -2779,10 +2872,17 @@ impl Connection {
             final(self).chal_used <= old(self).chal_used + 1,
             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
             !go ==> *final(self) == *old(self),
+            final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             go ==> final(self).paths.path(q).owed && !(final(self).paths.path(q).state is Unvalidated),
     {
+        let ghost s0 = *self;
         if go {
             self.challenge_path(q, now, rand);
+            proof {
+                let w = crate::api_spec::path_heard::PathWhy::Moved(s0.pto_spec());
+                crate::api_spec::path_heard::lemma_step_same(s0.paths, s0.paths, w, now, rand@);
+                crate::api_spec::path_heard::lemma_step_trans(s0.paths, s0.paths, self.paths, w, crate::api_spec::path_heard::PathWhy::Packet, w, now, rand@);
+            }
         } else {
             proof { self.lemma_calm_same(now, rand@); }
         }
@@ -2798,10 +2898,10 @@ impl Connection {
             self.amp_grew(*self),
             self.frames_kept(*self),
             Connection::rs_kept(*self, *self),
-            crate::api_spec::path_heard::paths_step(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand),
+            crate::api_spec::path_heard::paths_step(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Moved(self.pto_spec()), now, rand),
     {
         self.lemma_grew_same(*self);
-        crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand);
+        crate::api_spec::path_heard::lemma_step_same(self.paths, self.paths, crate::api_spec::path_heard::PathWhy::Moved(self.pto_spec()), now, rand);
     }
 
     /// RFC 9000 §9.3, §9.3.3 after a move from `before`: a challenge to it is owed or out, and the active path's validation

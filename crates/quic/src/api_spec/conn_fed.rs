@@ -337,7 +337,7 @@ pub proof fn lemma_fed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: usi
     assert((b.rs is Some) == (a.rs is Some)) by {
         reveal(crate::conn::conn_rec_kept);
     }
-    let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), len: len as nat, rand };
+    let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), len: len as nat, rand, pto: Some(b.v_pto_spec()) };
     lemma_fed_heard(a, b, len, error, now, took, evs, w.hs, cx);
 }
 

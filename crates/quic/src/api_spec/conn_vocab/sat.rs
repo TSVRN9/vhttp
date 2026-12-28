@@ -354,7 +354,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     requires
         // What the paths did, with no packet's work.
         crate::api_spec::path_heard::paths_heard(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path,
-            crate::conn::RxCx { path, packets, now, tp, len, rand }, true),
+            crate::conn::RxCx { path, packets, now, tp, len, rand, pto: Some(n.v_pto_spec()) }, true),
         n.rs == o.rs,
         n.ld == o.ld,
         n.spaces == o.spaces,
@@ -384,7 +384,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     assert forall|q: u64| #[trigger] n.paths.paths.ever(q) implies o.paths.paths.ever(q) by {
         assert(n.paths.paths.has(q) == o.paths.paths.has(q));
     }
-    crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand }, true, path, ISet::empty());
+    crate::api_spec::path_by::lemma_by_none(o.paths.paths, n.paths.paths, Seq::empty(), o.hs.hs_path, crate::conn::RxCx { path, packets, now, tp, len, rand, pto: Some(n.v_pto_spec()) }, true, path, ISet::empty());
     crate::rfc_conn::lemma_logged_none(o, n, path, len as usize, 0, packets, None);
     assert(Seq::new(packets.len(), |i: int| false) =~= Seq::<bool>::empty());
     let req = n.v_rx_rec_req(o, path);
@@ -466,7 +466,7 @@ proof fn lemma_sat_rx_none(z: SpecConn)
         exists|took: Seq<bool>| took.len() == 0 && #[trigger] z.v_dgram_in(z, Seq::empty(), took, None) && (z.v_phase_spec() is Open
             ==> z.v_dgram_took(z, 1, Seq::empty(), took)) && crate::rfc_conn::conn_took_logged(z, z, 1, 0, 0, Seq::empty(), None, took),
 {
-    let cx = crate::conn::RxCx { path: 1, packets: Seq::empty(), now: z.v_now_spec(), tp: z.v_peer_ack_tp_spec(), len: 0, rand: sat_rand() };
+    let cx = crate::conn::RxCx { path: 1, packets: Seq::empty(), now: z.v_now_spec(), tp: z.v_peer_ack_tp_spec(), len: 0, rand: sat_rand(), pto: Some(z.v_pto_spec()) };
     crate::api_spec::path_heard::lemma_tr_refl(z.paths.paths);
     crate::api_spec::path_heard::lemma_heard_same(z.paths.paths, z.paths.paths, Seq::empty(), z.hs.hs_path, cx, true);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec(), 0, sat_rand());
@@ -668,7 +668,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
         }
     }
     assert(crate::conn::rx_rec_chain(ra, rb, evs, t, 0, ps, now, tp, req));
-    let cx = crate::conn::RxCx { path: 0, packets: ps, now, tp, len: 1200, rand: sat_rand() };
+    let cx = crate::conn::RxCx { path: 0, packets: ps, now, tp, len: 1200, rand: sat_rand(), pto: Some(n.v_pto_spec()) };
     super::unfold::lemma_unfold_v_rx_paths(n, o, 1200, sat_rand());
     crate::api_spec::path_heard::lemma_ev_chals_none(evs, ps);
     crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(1200), evs, o.hs.hs_path, cx, true);
@@ -3075,7 +3075,7 @@ proof fn lemma_sat_open_first(w: SatOpen, p: SatOpenParts)
         super::unfold::lemma_unfold_v_has_path(o, q);
         assert(o.paths.paths.ids().contains(q));
     }
-    let cx = crate::conn::RxCx { path: 0, packets: Seq::empty(), now: n.v_now_spec(), tp: o.v_peer_ack_tp_spec(), len: 400, rand: sat_rand() };
+    let cx = crate::conn::RxCx { path: 0, packets: Seq::empty(), now: n.v_now_spec(), tp: o.v_peer_ack_tp_spec(), len: 400, rand: sat_rand(), pto: Some(n.v_pto_spec()) };
     assert(o.v_amp_trace(0).push(AmpEv::Recv(400)) =~= n.v_amp_trace(0));
     crate::api_spec::path_heard::lemma_heard_one(o.paths.paths, n.paths.paths, 0, AmpEv::Recv(400), Seq::empty(), o.hs.hs_path, cx, true);
     assert forall|q: u64| #[trigger] n.paths.paths.chals(q) == o.paths.paths.chals(q) by {

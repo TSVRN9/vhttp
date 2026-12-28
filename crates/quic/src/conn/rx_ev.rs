@@ -931,6 +931,20 @@ impl Connection {
         assert(r.discarded == r1.discarded);
     }
 
+    /// The packets' work, judged by a PTO too: they marked no path (`lemma_heard_pto`).
+    pub(super) proof fn lemma_work_pto(a: Connection, b: Connection, e: Seq<RxRecEv>, cx: RxCx, cx2: RxCx)
+        requires
+            Connection::rx_work(a, b, e, cx),
+            cx.pto is None,
+            cx2 == (RxCx { pto: cx2.pto, ..cx }),
+        ensures
+            Connection::rx_work(a, b, e, cx2),
+    {
+        reveal(Connection::rx_work);
+        crate::api_spec::path_heard::lemma_heard_pto(a.paths, b.paths, e, a.hs_path, cx, cx2, false);
+        assert forall|t: Seq<RecSt>| rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx) implies #[trigger] rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx2) by {}
+    }
+
     /// The validations a datagram starts, after its packets.
     pub(super) proof fn lemma_work_asked(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
         requires

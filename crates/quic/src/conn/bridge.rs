@@ -1583,6 +1583,7 @@ pub(super) proof fn lemma_bridge_rx_paths()
     ensures
         forall|cn: Connection, old: Connection, len: nat, rand: Seq<u8>| #![trigger cn.view_spec().v_rx_paths(old.view_spec(), len, rand)] #![trigger cn.rx_paths(old, len, rand)] cn.view_spec().v_rx_paths(old.view_spec(), len, rand) == cn.rx_paths(old, len, rand),
 {
+    lemma_bridge_pto_spec();
     assert forall|cn: Connection, old: Connection, len: nat, rand: Seq<u8>| #![trigger cn.view_spec().v_rx_paths(old.view_spec(), len, rand)] #![trigger cn.rx_paths(old, len, rand)] cn.view_spec().v_rx_paths(old.view_spec(), len, rand) == cn.rx_paths(old, len, rand) by {
         lemma_unfold_v_rx_paths(cn.view_spec(), old.view_spec(), len, rand);
     }
