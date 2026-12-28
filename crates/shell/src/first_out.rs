@@ -59,7 +59,7 @@ pub open spec fn cut_places(l: Life, x: int, e: int, off: nat) -> bool {
 }
 
 /// Why the packet `p` at `off` of `d` is no act: it is to another connection ID than the first (RFC 9000 §12.2), or from another (§7.2); it is in error
-/// (`bad`), and so is one behind it; or when its turn came, for one in error after all others of the datagram, its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
+/// (`bad`), and so is one behind it; or when its turn came its number was opened already (§12.3), or the record of numbers had no room for it (§13.2.3).
 /// At that turn the datagram's acts divide by where their packets lie (`cut_places`).
 pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat, p: SpecPlain, bad: bool) -> bool {
     ||| p.dcid != l.odcid
@@ -69,7 +69,7 @@ pub open spec fn first_reason(h: Seq<Ev>, l: Life, d: Seq<u8>, e: int, off: nat,
         l.acts.take(x),
         PacketKind::Initial,
         p.pn,
-    )) && cut_places(l, x, e, judged_after(d, off, bad))
+    )) && cut_places(l, x, e, off)
 }
 
 /// Each packet of the datagram `h[at]` that began life `l`, an Initial to the ID the life has for the client's first choice: an act, or a reason why not; or what it brought ended the

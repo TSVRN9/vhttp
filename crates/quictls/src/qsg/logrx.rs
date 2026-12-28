@@ -3467,14 +3467,53 @@ proof fn lemma_receive_placed(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     hide(pass_cx);
     hide(crate::api_spec::qs_drops::cx_of);
     hide(pipe_mid);
-    reveal(rx_placed);
+    hide(passes);
+    hide(conn_step_on_datagram);
     if v.h3s.conn.v_phase_spec() is Open && d.len() <= quic::aead::MAX_UDP_PAYLOAD {
         let n = SpecQuicServer { log: b, ..m };
-        let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
-        reveal(received_by);
-        lemma_cx_listed(v, d, path, now, rand);
-        assert(placed_mid(v, n, d, path, now, rand, mid, c1, m.kp, m.failed_lh));
+        lemma_placed_mid(v, nn, d, path, now, rand, m, mid, c1, b);
+        lemma_rx_placed_by(v, n, d, path, now, rand, mid, c1, m.kp, m.failed_lh);
+    } else {
+        reveal(rx_placed);
     }
+}
+
+proof fn lemma_rx_placed_by(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn,
+    kp1: Option<SpecKeyPhase>, f1: nat)
+    requires
+        placed_mid(o, n, d, path, now, rand, m, c1, kp1, f1),
+    ensures
+        rx_placed(o, n, d, path, now, rand),
+{
+    reveal(rx_placed);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_placed_mid(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer,
+    mid: SpecConn, c1: SpecConn, b: Seq<TlsCall>)
+    requires
+        received_by(v, nn, d, path, now, rand, m, mid, c1),
+        nn == qs_nn(v),
+        ({
+            let o = rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now);
+            let w = pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand);
+            got_places(b) == got_places(v.log) + marked_off(listed_offs(w, v.kp, v.failed_lh), pipe_marks(w, v.h3s.conn, mid, c1, o.0, o.1, o.2, m.kp,
+                m.failed_lh))
+        }),
+    ensures
+        placed_mid(v, SpecQuicServer { log: b, ..m }, d, path, now, rand, mid, c1, m.kp, m.failed_lh),
+{
+    hide(rfc_open_datagram_kp);
+    hide(listed_offs);
+    hide(pipe_marks);
+    hide(marked_off);
+    hide(pass_cx);
+    hide(crate::api_spec::qs_drops::cx_of);
+    hide(pipe_mid);
+    hide(passes);
+    hide(conn_step_on_datagram);
+    reveal(received_by);
+    lemma_cx_listed(v, d, path, now, rand);
 }
 
 proof fn lemma_cx_listed(v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
@@ -4217,6 +4256,71 @@ proof fn lemma_born_close(c0: SpecConn, c: SpecConn, b: Seq<TlsCall>, d: Seq<u8>
     reveal(born_walked);
 }
 
+/// What `born_took` asks of the passes: the connection was told the list of `d`.
+#[verifier::spinoff_prover]
+proof fn lemma_born_told(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    p: SpecPlain, f1: nat) -> (took: Seq<bool>)
+    requires
+        crate::cids::initial_od(d) is Some,
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)),
+        ({
+            let k = born_keys(d);
+            let w = born_cx(d, path, now, rand);
+            let rx = rfc_open_datagram(d, k, seq![None, None, None]);
+            let failed = accept_failed(d, k);
+            &&& rx.packets.len() > 0 && p == rx.packets[0] || rx.packets.len() == 0 && (rx.error matches Some((_, h)) && p == h)
+            &&& conn_step_on_datagram(c0, m, path, d.len() as usize, rx.packets, rx.error, now, rand)
+            &&& passes(w, m, rx.end, None, failed, c, None, f1)
+            &&& conn_inv(m)
+        }),
+    ensures
+        ({
+            let w = born_cx(d, path, now, rand);
+            let rx = rfc_open_datagram(d, born_keys(d), seq![None, None, None]);
+            let failed = accept_failed(d, born_keys(d));
+            &&& born_rx(d) == rx
+            &&& born_all(d, path, now, rand).len() > 0 && p == born_all(d, path, now, rand)[0].0
+            &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+            &&& pipe_told(c0, c, path, d.len() as usize, quic::rfc_conn::rx_time(c0, now), born_all(d, path, now, rand), took)
+            &&& c.v_phase_spec() is Open ==> took.len() == born_all(d, path, now, rand).len()
+            &&& took == pipe_marks(w, c0, m, c, rx, None, failed, None, f1)
+        }),
+{
+    hide(rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(passes);
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(pipe_told);
+    hide(pipe_marks);
+    hide(in_turns);
+    hide(crate::keys::rfc_initial_keys);
+    let k = born_keys(d);
+    let w = born_cx(d, path, now, rand);
+    assert(k.len() == 3 && k[1] is None && k[2] is None && k[0] is Some) by {
+        reveal(born_keys);
+    }
+    assert(rx_keys(k, false) =~= k);
+    assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
+    let rx = rfc_open_datagram(d, k, seq![None, None, None]);
+    let failed = accept_failed(d, k);
+    crate::api_spec::qs_first::lemma_first_rx(w, k);
+    crate::api_spec::qs_first::lemma_first_conn(p, d.len() as usize, path, now, rand, tp, c0);
+    crate::api_spec::qs_first::lemma_first_scid(w, c0, m, c, rx.end, failed, None, f1);
+    let took = lemma_pipe_told(w, c0, m, c, rx, None, None, failed, None, f1);
+    assert(born_rx(d) == rx) by {
+        reveal(born_rx);
+        assert(born_largest() =~= seq![None::<u64>, None, None]);
+    }
+    let all = born_all(d, path, now, rand);
+    assert(all == in_turns(w, rx, None, failed));
+    assert(all.len() > 0 && p == all[0].0) by {
+        reveal(in_turns);
+    }
+    took
+}
+
 /// What `born_walked` says of the accepting call, from the passes over its datagram and the places the log `b` names.
 #[verifier::spinoff_prover]
 proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
@@ -4263,19 +4367,7 @@ proof fn lemma_born_walked_by(c0: SpecConn, m: SpecConn, c: SpecConn, d: Seq<u8>
     assert(crate::api_spec::qs_first::none3() =~= seq![None::<u64>, None, None]);
     let rx = rfc_open_datagram(d, k, seq![None, None, None]);
     let failed = accept_failed(d, k);
-    crate::api_spec::qs_first::lemma_first_rx(w, k);
-    crate::api_spec::qs_first::lemma_first_conn(p, d.len() as usize, path, now, rand, tp, c0);
-    crate::api_spec::qs_first::lemma_first_scid(w, c0, m, c, rx.end, failed, None, f1);
-    let took = lemma_pipe_told(w, c0, m, c, rx, None, None, failed, None, f1);
-    assert(born_rx(d) == rx) by {
-        reveal(born_rx);
-        assert(born_largest() =~= seq![None::<u64>, None, None]);
-    }
-    let all = born_all(d, path, now, rand);
-    assert(all == in_turns(w, rx, None, failed));
-    assert(all.len() > 0 && p == all[0].0) by {
-        reveal(in_turns);
-    }
+    let took = lemma_born_told(c0, m, c, d, path, now, rand, tp, p, f1);
     lemma_born_close(c0, c, b, d, p, path, now, rand, tp, took);
 }
 
@@ -4404,6 +4496,7 @@ proof fn lemma_born_keys_shape(d: Seq<u8>)
     ensures
         born_keys(d).len() == 3 && born_keys(d)[1] is None && born_keys(d)[2] is None && born_keys(d)[0] is Some,
 {
+    hide(crate::keys::rfc_initial_keys);
     reveal(born_keys);
 }
 

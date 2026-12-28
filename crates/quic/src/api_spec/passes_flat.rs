@@ -63,14 +63,19 @@ pub open spec fn offs_from(w: PassCx, off: nat, kp: Option<SpecKeyPhase>, f: nat
 }
 
 /// The places `p` are those of the first pass over `rx`: its packets', and where it stops.
-pub open spec fn first_at(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, over: bool, p: (Seq<nat>, nat)) -> bool {
-    &&& walk_placed(w.d, w.keys, kp, w.largest, rx.packets, rx.error, over, p.0, p.1)
-    &&& rx.end == if rx.error is Some { packet_after(w.d, p.1) } else { w.d.len() }
+pub open spec fn first_at(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, rx: SpecRx, over: bool,
+    p: (Seq<nat>, nat)) -> bool {
+    &&& walk_placed(d, keys, kp, largest, rx.packets, rx.error, over, p.0, p.1)
+    &&& rx.end == if rx.error is Some { packet_after(d, p.1) } else { d.len() }
 }
 
 /// Where the first pass takes its packets `rx`, and where it stops.
+pub open spec fn places_at(d: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, largest: Seq<Option<u64>>, rx: SpecRx, over: bool) -> (Seq<nat>, nat) {
+    choose|p: (Seq<nat>, nat)| #[trigger] first_at(d, keys, kp, largest, rx, over, p)
+}
+
 pub open spec fn first_places(w: PassCx, kp: Option<SpecKeyPhase>, rx: SpecRx, over: bool) -> (Seq<nat>, nat) {
-    choose|p: (Seq<nat>, nat)| #[trigger] first_at(w, kp, rx, over, p)
+    places_at(w.d, w.keys, kp, w.largest, rx, over)
 }
 
 /// There are such places.
@@ -82,14 +87,14 @@ pub proof fn lemma_first_places(w: PassCx, kp: Option<SpecKeyPhase>, f: nat)
     ensures
         ({
             let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
-            &&& first_at(w, kp, r.0, rx_over(r.1, r.2), first_places(w, kp, r.0, rx_over(r.1, r.2)))
+            &&& first_at(w.d, w.keys, kp, w.largest, r.0, rx_over(r.1, r.2), first_places(w, kp, r.0, rx_over(r.1, r.2)))
             &&& r.0.end < w.d.len() ==> packet_at(w.d, r.0.end) && r.1 == kp
         }),
 {
     hide(rfc_open_datagram_kp);
     let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
     let q = lemma_walk_placed(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
-    assert(first_at(w, kp, r.0, rx_over(r.1, r.2), q));
+    assert(first_at(w.d, w.keys, kp, w.largest, r.0, rx_over(r.1, r.2), q));
 }
 
 /// The offsets of all that a datagram lists (`in_turns`): the first pass's, a header's in error, then those of the passes behind.
@@ -121,15 +126,11 @@ pub proof fn lemma_listed_same(w: PassCx, w2: PassCx, kp: Option<SpecKeyPhase>, 
     ensures
         listed_offs(w2, kp, f) == listed_offs(w, kp, f),
 {
+    hide(rfc_open_datagram_kp);
+    hide(offs_from);
+    hide(places_at);
     let r = rfc_open_datagram_kp(w.d, w.keys, kp, f, w.largest, w.nn, w.now, w.pto);
-    let over = rx_over(r.1, r.2);
-    assert forall|p: (Seq<nat>, nat)| first_at(w2, kp, r.0, over, p) <==> first_at(w, kp, r.0, over, p) by {}
-    assert(first_places(w2, kp, r.0, over) == first_places(w, kp, r.0, over)) by {
-        assert((|p: (Seq<nat>, nat)| first_at(w2, kp, r.0, over, p)) =~= (|p: (Seq<nat>, nat)| first_at(w, kp, r.0, over, p)));
-    }
-    if r.0.end < w.d.len() {
-        lemma_offs_same(w, w2, r.0.end, r.1, r.2);
-    }
+    lemma_offs_same(w, w2, r.0.end, r.1, r.2);
 }
 
 /// `listed_offs`, of the first pass that gave `rx`, the key phase `kp1` and the failure count `failed`.
