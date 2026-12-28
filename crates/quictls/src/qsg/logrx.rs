@@ -1234,11 +1234,7 @@ proof fn lemma_rx_same(top: nat, v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>
     hide(got_run);
     let gn = dgram_gen(v, d);
     let (cfg, tp, a, c0) = (v.tls.cfg, v.tls.tp, v.log, v.h3s.conn);
-    assert(rx_pkts(c1) == got_pkts(g)) by {
-        reveal(rx_ready);
-        reveal(taken_same);
-        lemma_run_pkts(top, cfg, tp, a, d, offs, gn, ps, took, path, quic::rfc_conn::rx_time(c0, now), c0.out_log.len(), c0.rx_log);
-    }
+    lemma_gots_kept(v, c1, d, offs, ps, took, path, g, top, now);
     lemma_gots_none(a, g, d);
     assert(link_ok(v)) by {
         reveal(rx_ready);
@@ -1247,12 +1243,7 @@ proof fn lemma_rx_same(top: nat, v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>
         lemma_step_hs(top, c0, c1, cfg, tp, a, d, offs, gn, ps, took, e);
     }
     lemma_step_early(top, v, c1, cfg, tp, d, offs, dgram_gen(v, d), path, len, ps, took, e);
-    assert(c1.v_live(PacketKind::Handshake) ==> c0.v_live(PacketKind::Handshake)) by {
-        reveal(conn_step_on_datagram);
-        let g = quic::crypto_count::plains_crypto(ps);
-        lemma_unfold_v_crypto_kept_g(c1, c0, g);
-        lemma_kept_told(c1, c0, None, g);
-    }
+    lemma_hs_stays(c0, c1, path, len, ps, e, now, rand);
     lemma_taken_step(c0, c1, a, g, path, ps, took, e);
 }
 

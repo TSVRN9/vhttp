@@ -53,6 +53,12 @@ verus! {
 /// CRYPTO byte that fits; no challenge or answer to one that fits. Its acknowledgements go by time: `wakes`. All of that is of an Open
 /// connection; one that is Closing holds no CONNECTION_CLOSE back but for the limits on it (RFC 9000 §8.1, §10.2.1).
 /// Its loss recovery stands where its history does.
+/// Every handshake space in use can number a packet more (RFC 9001 §6.6: the poll closes a connection one of whose spaces cannot).
+#[verifier::opaque]
+pub open spec fn hs_numbers_left(c: SpecConn) -> bool {
+    forall|k: PacketKind| !(k is OneRtt) && #[trigger] c.v_live(k) ==> c.v_sent(k).next_pn_spec() < quic::conn::pn_end(k)
+}
+
 #[verifier::opaque]
 pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     let c = q.v_conn_spec();
@@ -62,6 +68,7 @@ pub open spec fn owes_none(q: SpecQuicServer) -> bool {
     &&& c.v_paths_out()
     &&& c.v_close_out()
     &&& c.v_phase_spec() is Open ==> c.rs == Some(c.ld.now_state().v)
+    &&& c.v_phase_spec() is Open ==> hs_numbers_left(c)
 }
 
 /// What a turn begins from, that waited as `slept` says and then read the clock: no connection holds output it may send, every
@@ -236,6 +243,29 @@ pub open spec fn settled(r: Run) -> bool {
         }
 }
 
+/// A poll that found nothing to send and left the connection open: every handshake space in use has a number left.
+#[verifier::spinoff_prover]
+proof fn lemma_spent_numbers(a: SpecConn, b: SpecConn, now: u64)
+    requires
+        quic::api_spec::conn_step::conn_step_poll_transmit(a, b, now, None),
+        quic::api_spec::p4d_pipe::pn_inv(b),
+        b.v_phase_spec() is Open,
+    ensures
+        hs_numbers_left(b),
+{
+    reveal(quic::api_spec::conn_step::conn_step_poll_transmit);
+    reveal(hs_numbers_left);
+    reveal(quic::api_spec::p4d_pipe::pn_inv);
+    assert forall|k: PacketKind| !(k is OneRtt) && #[trigger] b.v_live(k) implies b.v_sent(k).next_pn_spec() < quic::conn::pn_end(k) by {
+        assert(a.v_phase_spec() is Open);
+        lemma_unfold_v_live(a, k);
+        lemma_unfold_v_live(b, k);
+        assert(a.v_live(k));
+        assert(b.v_sent(k).next_pn_spec() <= quic::conn::pn_end(k));
+        assert(b.v_sent(k).next_pn_spec() == a.v_sent(k).next_pn_spec());
+    }
+}
+
 /// The transmit poll that found nothing to send leaves nothing that may go.
 proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     requires
@@ -248,6 +278,11 @@ proof fn lemma_spent_none(a: SpecQuicServer, now: u64, b: SpecQuicServer)
     reveal(h3s_step_transmit);
     reveal(owes_none);
     lemma_unfold_v_phase_spec(b.v_conn_spec());
+    let m = choose|m: SpecQuicServer| #[trigger] quictls::api_spec::qs_kp::qs_aead_close(quictls::api_spec::qs_kp::qs_updated(a, now, false), m, now)
+        && qs_tx_kp(m, now, b, None, Seq::empty());
+    if b.v_conn_spec().v_phase_spec() is Open {
+        lemma_spent_numbers(m.h3s.conn, b.h3s.conn, now);
+    }
 }
 
 /// Nor does the poll of the CID updates after it.
@@ -262,6 +297,7 @@ proof fn lemma_swept_none(a: SpecQuicServer, b: SpecQuicServer)
     reveal(owes_none);
     let out = choose|out: Seq<quic::route::CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out);
     lemma_polled_quiet(a.v_conn_spec(), b.v_conn_spec(), Seq::empty(), out);
+    reveal(hs_numbers_left);
 }
 
 proof fn lemma_flushed_none(run: Seq<SpecServer>, units: Seq<Unit>, n: int, c: ConnId)
