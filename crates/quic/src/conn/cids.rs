@@ -1413,6 +1413,8 @@ impl Connection {
         if wins {
             self.keep_id(path, Tracked(bud));
         } else {
+            // It only clears an ID.
+            proof { Budget::ask(bud, 0); }
             self.yield_id(path, g);
         }
         proof { reveal(Connection::parting); }
