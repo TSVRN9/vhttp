@@ -25,7 +25,6 @@ impl Connection {
     }
 
     /// `d` went out.
-    #[verifier::spinoff_prover]
     pub(super) fn mark_went(&mut self, d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -48,7 +47,6 @@ impl Connection {
         }
     }
 
-    #[verifier::spinoff_prover]
     proof fn lemma_went_wf(m: Connection, n: Connection, d: SpecOutDatagram)
         requires
             m.wf(),
@@ -88,7 +86,6 @@ impl Connection {
     }
 
     /// While the connection is open, the last datagram went under an ID that the client gave: its path held it.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_last_given(self)
         requires
             self.wf(),
@@ -177,7 +174,6 @@ impl Connection {
     }
 
     /// The mark keeps `poll_transmit`'s postcondition for the poll that sent `d`.
-    #[verifier::spinoff_prover]
     proof fn lemma_went_ensures(o: Connection, m: Connection, n: Connection, now: u64, d: OutDatagram)
         requires
             n.wf(),
@@ -194,7 +190,6 @@ impl Connection {
     }
 
     /// The mark ends nothing.
-    #[verifier::spinoff_prover]
     proof fn lemma_went_ended(o: Connection, m: Connection, n: Connection)
         requires
             n == (Connection { peer_cids: n.peer_cids, ..m }),
@@ -211,7 +206,6 @@ impl Connection {
         Connection::lemma_retired_same(m, n);
     }
 
-    #[verifier::spinoff_prover]
     proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
         requires
             Connection::went(m, n, c),

@@ -9,7 +9,6 @@ use super::*;
 verus! {
 
 /// `v_ack_fits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ack_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_ack_fits(k) == ({
@@ -25,7 +24,6 @@ pub proof fn lemma_unfold_v_ack_fits(this: SpecConn, k: PacketKind)
 }
 
 /// `v_ack_term`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ack_term(this: SpecConn, k: PacketKind)
     ensures
         this.v_ack_term(k) == ({
@@ -53,7 +51,6 @@ pub proof fn lemma_unfold_v_ack_term(this: SpecConn, k: PacketKind)
 }
 
 /// `v_acks_later`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_acks_later(this: SpecConn, now: u64)
     ensures
         this.v_acks_later(now) == ({
@@ -63,7 +60,6 @@ pub proof fn lemma_unfold_v_acks_later(this: SpecConn, now: u64)
 }
 
 /// `v_active_dcid_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_active_dcid_spec(this: SpecConn)
     ensures
         this.v_active_dcid_spec() == ({
@@ -73,7 +69,6 @@ pub proof fn lemma_unfold_v_active_dcid_spec(this: SpecConn)
 }
 
 /// `v_amp_trace`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_amp_trace(this: SpecConn, q: PathId)
     ensures
         this.v_amp_trace(q) == ({
@@ -83,7 +78,6 @@ pub proof fn lemma_unfold_v_amp_trace(this: SpecConn, q: PathId)
 }
 
 /// `v_budget_at`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_budget_at(this: SpecConn, q: PathId)
     ensures
         this.v_budget_at(q) == ({
@@ -93,7 +87,6 @@ pub proof fn lemma_unfold_v_budget_at(this: SpecConn, q: PathId)
 }
 
 /// `v_burst_armed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
     ensures
         this.v_burst_armed(r) == ({
@@ -105,7 +98,6 @@ pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
 }
 
 /// `v_burst_live`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
     ensures
         this.v_burst_live() == ({
@@ -115,7 +107,6 @@ pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
 }
 
 /// `v_burst_timed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_burst_timed(o, now) == ({
@@ -130,7 +121,6 @@ pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
 }
 
 /// `v_challenges_recorded`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_challenges_recorded(this: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_challenges_recorded(d) == ({
@@ -148,7 +138,6 @@ pub proof fn lemma_unfold_v_challenges_recorded(this: SpecConn, d: SpecOutDatagr
 }
 
 /// `v_client_scid_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_client_scid_spec(this: SpecConn)
     ensures
         this.v_client_scid_spec() == ({
@@ -158,7 +147,6 @@ pub proof fn lemma_unfold_v_client_scid_spec(this: SpecConn)
 }
 
 /// `v_close_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_close_out(this: SpecConn)
     ensures
         this.v_close_out() == ({
@@ -171,7 +159,6 @@ pub proof fn lemma_unfold_v_close_out(this: SpecConn)
 }
 
 /// `v_close_sent`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
     ensures
         this.v_close_sent(o, n) == ({
@@ -185,7 +172,6 @@ pub proof fn lemma_unfold_v_close_sent(this: SpecConn, o: SpecConn, n: nat)
 }
 
 /// `v_close_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_close_spec(this: SpecConn)
     ensures
         this.v_close_spec() == ({
@@ -195,7 +181,6 @@ pub proof fn lemma_unfold_v_close_spec(this: SpecConn)
 }
 
 /// `v_closed_for`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_closed_for(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>, c: u64)
     ensures
         this.v_closed_for(o, ps, took, e, c) == ({
@@ -206,7 +191,6 @@ pub proof fn lemma_unfold_v_closed_for(this: SpecConn, o: SpecConn, ps: Seq<Spec
 }
 
 /// `v_closed_retired`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_closed_retired(this: SpecConn)
     ensures
         this.v_closed_retired() == ({
@@ -222,7 +206,6 @@ pub proof fn lemma_unfold_v_closed_retired(this: SpecConn)
 }
 
 /// `v_closes`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_closes(this: SpecConn)
     ensures
         this.v_closes() == ({
@@ -232,7 +215,6 @@ pub proof fn lemma_unfold_v_closes(this: SpecConn)
 }
 
 /// `v_crx_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crx_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_crx_spec(k) == ({
@@ -246,7 +228,6 @@ pub proof fn lemma_unfold_v_crx_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_backlog`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_backlog(this: SpecConn)
     ensures
         this.v_crypto_backlog() == ({
@@ -256,7 +237,6 @@ pub proof fn lemma_unfold_v_crypto_backlog(this: SpecConn)
 }
 
 /// `v_crypto_base_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_base_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_base_spec(k) == ({
@@ -270,7 +250,6 @@ pub proof fn lemma_unfold_v_crypto_base_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_came`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_came(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>)
     ensures
         this.v_crypto_came(o, ps) == ({
@@ -280,7 +259,6 @@ pub proof fn lemma_unfold_v_crypto_came(this: SpecConn, o: SpecConn, ps: Seq<Spe
 }
 
 /// `v_crypto_contiguous_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_contiguous_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_contiguous_spec(k) == ({
@@ -294,7 +272,6 @@ pub proof fn lemma_unfold_v_crypto_contiguous_spec(this: SpecConn, k: PacketKind
 }
 
 /// `v_crypto_due`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_due(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_due(k) == ({
@@ -308,7 +285,6 @@ pub proof fn lemma_unfold_v_crypto_due(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_end_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_end_spec(k) == ({
@@ -323,7 +299,6 @@ pub proof fn lemma_unfold_v_crypto_end_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_fits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_fits(k) == ({
@@ -337,7 +312,6 @@ pub proof fn lemma_unfold_v_crypto_fits(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_flushed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_flushed(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_flushed(k) == ({
@@ -351,7 +325,6 @@ pub proof fn lemma_unfold_v_crypto_flushed(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_frames`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_frames(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_frames(k) == ({
@@ -361,7 +334,6 @@ pub proof fn lemma_unfold_v_crypto_frames(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_held(k) == ({
@@ -371,7 +343,6 @@ pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_kept`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept(o) == ({
@@ -381,7 +352,6 @@ pub proof fn lemma_unfold_v_crypto_kept(this: SpecConn, o: SpecConn)
 }
 
 /// `v_crypto_kept_base`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept_base(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_base(o) == ({
@@ -391,7 +361,6 @@ pub proof fn lemma_unfold_v_crypto_kept_base(this: SpecConn, o: SpecConn)
 }
 
 /// `v_crypto_kept_bg`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
     ensures
         this.v_crypto_kept_bg(o, skip, g) == ({
@@ -404,7 +373,6 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
 }
 
 /// `v_crypto_kept_but`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: Option<PacketKind>)
     ensures
         this.v_crypto_kept_but(o, skip) == ({
@@ -414,7 +382,6 @@ pub proof fn lemma_unfold_v_crypto_kept_but(this: SpecConn, o: SpecConn, skip: O
 }
 
 /// `v_crypto_kept_g`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
     ensures
         this.v_crypto_kept_g(o, g) == ({
@@ -426,7 +393,6 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
 }
 
 /// `v_crypto_kept_sent`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_kept_sent(o) == ({
@@ -441,7 +407,6 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
 }
 
 /// `v_crypto_load`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_load(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_load(k) == ({
@@ -451,7 +416,6 @@ pub proof fn lemma_unfold_v_crypto_load(this: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_out(this: SpecConn)
     ensures
         this.v_crypto_out() == ({
@@ -461,7 +425,6 @@ pub proof fn lemma_unfold_v_crypto_out(this: SpecConn)
 }
 
 /// `v_crypto_received`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_received(this: SpecConn, k: PacketKind, p: nat)
     ensures
         this.v_crypto_received(k, p) == ({
@@ -475,7 +438,6 @@ pub proof fn lemma_unfold_v_crypto_received(this: SpecConn, k: PacketKind, p: na
 }
 
 /// `v_crypto_recv_kept`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
     ensures
         this.v_crypto_recv_kept(o, skip, g) == ({
@@ -514,7 +476,6 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
 }
 
 /// `v_crypto_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_crypto_same(o) == ({
@@ -537,7 +498,6 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_crypto_td_total`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_td_total(this: SpecConn)
     ensures
         this.v_crypto_td_total() == ({
@@ -547,7 +507,6 @@ pub proof fn lemma_unfold_v_crypto_td_total(this: SpecConn)
 }
 
 /// `v_crypto_written_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_written_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_crypto_written_spec(k) == ({
@@ -561,7 +520,6 @@ pub proof fn lemma_unfold_v_crypto_written_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_ctx_weight`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ctx_weight(this: SpecConn)
     ensures
         this.v_ctx_weight() == ({
@@ -571,7 +529,6 @@ pub proof fn lemma_unfold_v_ctx_weight(this: SpecConn)
 }
 
 /// `v_dcid_held`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
     ensures
         this.v_dcid_held(q, c) == ({
@@ -584,7 +541,6 @@ pub proof fn lemma_unfold_v_dcid_held(this: SpecConn, q: PathId, c: Seq<u8>)
 }
 
 /// `v_dcid_unshared`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dcid_unshared(this: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_dcid_unshared(d) == ({
@@ -600,7 +556,6 @@ pub proof fn lemma_unfold_v_dcid_unshared(this: SpecConn, d: SpecOutDatagram)
 }
 
 /// `v_dead_measure`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dead_measure(this: SpecConn)
     ensures
         this.v_dead_measure() == ({
@@ -613,7 +568,6 @@ pub proof fn lemma_unfold_v_dead_measure(this: SpecConn)
 }
 
 /// `v_dead_view`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dead_view(this: SpecConn)
     ensures
         this.v_dead_view() == ({
@@ -623,7 +577,6 @@ pub proof fn lemma_unfold_v_dead_view(this: SpecConn)
 }
 
 /// `v_deadline_passed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
     ensures
         this.v_deadline_passed(t) == ({
@@ -637,7 +590,6 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 }
 
 /// `v_dgram_in`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
     ensures
         this.v_dgram_in(o, ps, took, e) == ({
@@ -665,7 +617,6 @@ pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPl
 }
 
 /// `v_dgram_took`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
     ensures
         this.v_dgram_took(o, path, ps, took) == ({
@@ -684,7 +635,6 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
 }
 
 /// `v_done_state`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_done_state(this: SpecConn)
     ensures
         this.v_done_state() == ({
@@ -694,7 +644,6 @@ pub proof fn lemma_unfold_v_done_state(this: SpecConn)
 }
 
 /// `v_draws_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_draws_spec(this: SpecConn)
     ensures
         this.v_draws_spec() == ({
@@ -704,7 +653,6 @@ pub proof fn lemma_unfold_v_draws_spec(this: SpecConn)
 }
 
 /// `v_events_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
     ensures
         this.v_events_spec() == ({
@@ -714,7 +662,6 @@ pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
 }
 
 /// `v_fin_written`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_fin_written(this: SpecConn, id: u64)
     ensures
         this.v_fin_written(id) == ({
@@ -724,7 +671,6 @@ pub proof fn lemma_unfold_v_fin_written(this: SpecConn, id: u64)
 }
 
 /// `v_flight_sent`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_flight_sent(this: SpecConn)
     ensures
         this.v_flight_sent() == ({
@@ -736,7 +682,6 @@ pub proof fn lemma_unfold_v_flight_sent(this: SpecConn)
 }
 
 /// `v_flushed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_flushed(this: SpecConn, id: u64)
     ensures
         this.v_flushed(id) == ({
@@ -746,7 +691,6 @@ pub proof fn lemma_unfold_v_flushed(this: SpecConn, id: u64)
 }
 
 /// `v_frames_kept_in`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_frames_kept_in(this: SpecConn, o: SpecConn)
     ensures
         this.v_frames_kept_in(o) == ({
@@ -758,7 +702,6 @@ pub proof fn lemma_unfold_v_frames_kept_in(this: SpecConn, o: SpecConn)
 }
 
 /// `v_frames_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_frames_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_frames_same(o) == ({
@@ -770,7 +713,6 @@ pub proof fn lemma_unfold_v_frames_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_gate_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_gate_spec(this: SpecConn, path: PathId, len: usize, p: SpecPlain)
     ensures
         this.v_gate_spec(path, len, p) == ({
@@ -800,7 +742,6 @@ pub proof fn lemma_unfold_v_gate_spec(this: SpecConn, path: PathId, len: usize, 
 }
 
 /// `v_half_opened`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_half_opened(this: SpecConn, o: SpecConn)
     ensures
         this.v_half_opened(o) == ({
@@ -810,7 +751,6 @@ pub proof fn lemma_unfold_v_half_opened(this: SpecConn, o: SpecConn)
 }
 
 /// `v_has_path`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_has_path(this: SpecConn, q: PathId)
     ensures
         this.v_has_path(q) == ({
@@ -820,7 +760,6 @@ pub proof fn lemma_unfold_v_has_path(this: SpecConn, q: PathId)
 }
 
 /// `v_header_bytes_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_header_bytes_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_header_bytes_spec(k) == ({
@@ -834,7 +773,6 @@ pub proof fn lemma_unfold_v_header_bytes_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_hs_dl_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_dl_spec(this: SpecConn)
     ensures
         this.v_hs_dl_spec() == ({
@@ -844,7 +782,6 @@ pub proof fn lemma_unfold_v_hs_dl_spec(this: SpecConn)
 }
 
 /// `v_hs_keyed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_keyed(this: SpecConn)
     ensures
         this.v_hs_keyed() == ({
@@ -855,7 +792,6 @@ pub proof fn lemma_unfold_v_hs_keyed(this: SpecConn)
 }
 
 /// `v_hs_known_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_hs_known_same(o) == ({
@@ -867,7 +803,6 @@ pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_hs_term`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_hs_term(this: SpecConn)
     ensures
         this.v_hs_term() == ({
@@ -881,7 +816,6 @@ pub proof fn lemma_unfold_v_hs_term(this: SpecConn)
 }
 
 /// `v_idle_term`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_idle_term(this: SpecConn)
     ensures
         this.v_idle_term() == ({
@@ -905,7 +839,6 @@ pub proof fn lemma_unfold_v_idle_term(this: SpecConn)
 }
 
 /// `v_keeps_later`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
     ensures
         this.v_keeps_later(o) == ({
@@ -922,7 +855,6 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
 }
 
 /// `v_keyed_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_keyed_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_keyed_same(o) == ({
@@ -939,7 +871,6 @@ pub proof fn lemma_unfold_v_keyed_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_ld_alone`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ld_alone(this: SpecConn, r: Option<u64>)
     ensures
         this.v_ld_alone(r) == ({
@@ -949,7 +880,6 @@ pub proof fn lemma_unfold_v_ld_alone(this: SpecConn, r: Option<u64>)
 }
 
 /// `v_ld_env`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ld_env(this: SpecConn)
     ensures
         this.v_ld_env() == ({
@@ -968,7 +898,6 @@ pub proof fn lemma_unfold_v_ld_env(this: SpecConn)
 }
 
 /// `v_ld_timer`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ld_timer(this: SpecConn)
     ensures
         this.v_ld_timer() == ({
@@ -985,7 +914,6 @@ pub proof fn lemma_unfold_v_ld_timer(this: SpecConn)
 }
 
 /// `v_left_for_ack`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_left_for_ack(this: SpecConn)
     ensures
         this.v_left_for_ack() == ({
@@ -996,7 +924,6 @@ pub proof fn lemma_unfold_v_left_for_ack(this: SpecConn)
 }
 
 /// `v_live`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_live(this: SpecConn, k: PacketKind)
     ensures
         this.v_live(k) == ({
@@ -1010,7 +937,6 @@ pub proof fn lemma_unfold_v_live(this: SpecConn, k: PacketKind)
 }
 
 /// `v_local_ids`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_local_ids(this: SpecConn)
     ensures
         this.v_local_ids() == ({
@@ -1020,7 +946,6 @@ pub proof fn lemma_unfold_v_local_ids(this: SpecConn)
 }
 
 /// `v_mtu_failed_at`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
     ensures
         this.v_mtu_failed_at(q) == ({
@@ -1030,7 +955,6 @@ pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
 }
 
 /// `v_no_pn`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
     ensures
         this.v_no_pn(k) == ({
@@ -1041,7 +965,6 @@ pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
 }
 
 /// `v_no_pn_for`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_no_pn_for(this: SpecConn, o: SpecConn)
     ensures
         this.v_no_pn_for(o) == ({
@@ -1051,7 +974,6 @@ pub proof fn lemma_unfold_v_no_pn_for(this: SpecConn, o: SpecConn)
 }
 
 /// `v_now_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_now_spec(this: SpecConn)
     ensures
         this.v_now_spec() == ({
@@ -1061,7 +983,6 @@ pub proof fn lemma_unfold_v_now_spec(this: SpecConn)
 }
 
 /// `v_odcid_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_odcid_spec(this: SpecConn)
     ensures
         this.v_odcid_spec() == ({
@@ -1071,7 +992,6 @@ pub proof fn lemma_unfold_v_odcid_spec(this: SpecConn)
 }
 
 /// `v_one_ld_later`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
     ensures
         this.v_one_ld_later(now) == ({
@@ -1086,7 +1006,6 @@ pub proof fn lemma_unfold_v_one_ld_later(this: SpecConn, now: u64)
 }
 
 /// `v_open_weight`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_open_weight(this: SpecConn)
     ensures
         this.v_open_weight() == ({
@@ -1100,7 +1019,6 @@ pub proof fn lemma_unfold_v_open_weight(this: SpecConn)
 }
 
 /// `v_out_log`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_out_log(this: SpecConn)
     ensures
         this.v_out_log() == ({
@@ -1110,7 +1028,6 @@ pub proof fn lemma_unfold_v_out_log(this: SpecConn)
 }
 
 /// `v_owed_clear`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
     ensures
         this.v_owed_clear() == ({
@@ -1121,7 +1038,6 @@ pub proof fn lemma_unfold_v_owed_clear(this: SpecConn)
 }
 
 /// `v_packet_said`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_packet_said(this: SpecConn, o: SpecConn, p: SpecOutPacket)
     ensures
         this.v_packet_said(o, p) == ({
@@ -1131,7 +1047,6 @@ pub proof fn lemma_unfold_v_packet_said(this: SpecConn, o: SpecConn, p: SpecOutP
 }
 
 /// `v_path_fits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
     ensures
         this.v_path_fits(q) == ({
@@ -1156,7 +1071,6 @@ pub proof fn lemma_unfold_v_path_fits(this: SpecConn, q: PathId)
 }
 
 /// `v_path_owes`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_path_owes(this: SpecConn, q: PathId)
     ensures
         this.v_path_owes(q) == ({
@@ -1166,7 +1080,6 @@ pub proof fn lemma_unfold_v_path_owes(this: SpecConn, q: PathId)
 }
 
 /// `v_path_packet_len`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_path_packet_len(this: SpecConn, q: PathId, n: nat)
     ensures
         this.v_path_packet_len(q, n) == ({
@@ -1177,7 +1090,6 @@ pub proof fn lemma_unfold_v_path_packet_len(this: SpecConn, q: PathId, n: nat)
 }
 
 /// `v_paths_kept`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_paths_kept(this: SpecConn, o: SpecConn)
     ensures
         this.v_paths_kept(o) == ({
@@ -1187,7 +1099,6 @@ pub proof fn lemma_unfold_v_paths_kept(this: SpecConn, o: SpecConn)
 }
 
 /// `v_paths_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_paths_out(this: SpecConn)
     ensures
         this.v_paths_out() == ({
@@ -1197,7 +1108,6 @@ pub proof fn lemma_unfold_v_paths_out(this: SpecConn)
 }
 
 /// `v_peer_ack_tp_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_peer_ack_tp_spec(this: SpecConn)
     ensures
         this.v_peer_ack_tp_spec() == ({
@@ -1213,7 +1123,6 @@ pub proof fn lemma_unfold_v_peer_ack_tp_spec(this: SpecConn)
 }
 
 /// `v_peer_ids`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_peer_ids(this: SpecConn)
     ensures
         this.v_peer_ids() == ({
@@ -1223,7 +1132,6 @@ pub proof fn lemma_unfold_v_peer_ids(this: SpecConn)
 }
 
 /// `v_peer_mad_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_peer_mad_spec(this: SpecConn)
     ensures
         this.v_peer_mad_spec() == ({
@@ -1238,7 +1146,6 @@ pub proof fn lemma_unfold_v_peer_mad_spec(this: SpecConn)
 }
 
 /// `v_peer_tp_known_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_peer_tp_known_spec(this: SpecConn)
     ensures
         this.v_peer_tp_known_spec() == ({
@@ -1248,7 +1155,6 @@ pub proof fn lemma_unfold_v_peer_tp_known_spec(this: SpecConn)
 }
 
 /// `v_phase_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
     ensures
         this.v_phase_spec() == ({
@@ -1258,7 +1164,6 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 }
 
 /// `v_pns_keyed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pns_keyed(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_keyed(o) == ({
@@ -1268,7 +1173,6 @@ pub proof fn lemma_unfold_v_pns_keyed(this: SpecConn, o: SpecConn)
 }
 
 /// `v_pns_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_pns_same(o) == ({
@@ -1283,7 +1187,6 @@ pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_poll_left`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_poll_left(this: SpecConn)
     ensures
         this.v_poll_left() == ({
@@ -1293,7 +1196,6 @@ pub proof fn lemma_unfold_v_poll_left(this: SpecConn)
 }
 
 /// `v_polled`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_polled(this: SpecConn)
     ensures
         this.v_polled() == ({
@@ -1303,7 +1205,6 @@ pub proof fn lemma_unfold_v_polled(this: SpecConn)
 }
 
 /// `v_probe_fits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_probe_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_probe_fits(k) == ({
@@ -1318,7 +1219,6 @@ pub proof fn lemma_unfold_v_probe_fits(this: SpecConn, k: PacketKind)
 }
 
 /// `v_probe_owed_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_probe_owed_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_probe_owed_spec(k) == ({
@@ -1328,7 +1228,6 @@ pub proof fn lemma_unfold_v_probe_owed_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_probes_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
     ensures
         this.v_probes_out() == ({
@@ -1338,7 +1237,6 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 }
 
 /// `v_pto_blocked_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pto_blocked_spec(this: SpecConn, k: PacketKind)
     ensures
         this.v_pto_blocked_spec(k) == ({
@@ -1352,7 +1250,6 @@ pub proof fn lemma_unfold_v_pto_blocked_spec(this: SpecConn, k: PacketKind)
 }
 
 /// `v_pto_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
     ensures
         this.v_pto_spec() == ({
@@ -1362,7 +1259,6 @@ pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
 }
 
 /// `v_pto_timed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pto_timed(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_pto_timed(o, now) == ({
@@ -1373,7 +1269,6 @@ pub proof fn lemma_unfold_v_pto_timed(this: SpecConn, o: SpecConn, now: u64)
 }
 
 /// `v_read_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_read_same(o) == ({
@@ -1386,7 +1281,6 @@ pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_rec_armed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rec_armed(this: SpecConn, r: Option<u64>)
     ensures
         this.v_rec_armed(r) == ({
@@ -1398,7 +1292,6 @@ pub proof fn lemma_unfold_v_rec_armed(this: SpecConn, r: Option<u64>)
 }
 
 /// `v_rec_deadline`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_deadline(k) == ({
@@ -1415,7 +1308,6 @@ pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
 }
 
 /// `v_rec_due`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_due(k) == ({
@@ -1425,7 +1317,6 @@ pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
 }
 
 /// `v_rec_room_ok`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_room_ok(k) == ({
@@ -1449,7 +1340,6 @@ pub proof fn lemma_unfold_v_rec_room_ok(this: SpecConn, k: PacketKind)
 }
 
 /// `v_rec_waits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rec_waits(this: SpecConn, k: PacketKind)
     ensures
         this.v_rec_waits(k) == ({
@@ -1465,7 +1355,6 @@ pub proof fn lemma_unfold_v_rec_waits(this: SpecConn, k: PacketKind)
 }
 
 /// `v_recv`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
     ensures
         this.v_recv(k) == ({
@@ -1479,7 +1368,6 @@ pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
 }
 
 /// `v_refused_new`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain)
     ensures
         this.v_refused_new(o, ps, took, h) == ({
@@ -1493,7 +1381,6 @@ pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<Spe
 }
 
 /// `v_registered`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_registered(this: SpecConn)
     ensures
         this.v_registered() == ({
@@ -1503,7 +1390,6 @@ pub proof fn lemma_unfold_v_registered(this: SpecConn)
 }
 
 /// `v_reset_matches`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_reset_matches(this: SpecConn, tail: Seq<u8>)
     ensures
         this.v_reset_matches(tail) == ({
@@ -1513,7 +1399,6 @@ pub proof fn lemma_unfold_v_reset_matches(this: SpecConn, tail: Seq<u8>)
 }
 
 /// `v_responses_echoed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_responses_echoed(o, d) == ({
@@ -1523,7 +1408,6 @@ pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: Spe
 }
 
 /// `v_room_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
     ensures
         this.v_room_spec(k, left) == ({
@@ -1534,7 +1418,6 @@ pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
 }
 
 /// `v_rs_term`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rs_term(this: SpecConn, k: PacketKind)
     ensures
         this.v_rs_term(k) == ({
@@ -1551,7 +1434,6 @@ pub proof fn lemma_unfold_v_rs_term(this: SpecConn, k: PacketKind)
 }
 
 /// `v_rx_measure`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
     ensures
         this.v_rx_measure() == ({
@@ -1561,7 +1443,6 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 }
 
 /// `v_rx_paths`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, rand: Seq<u8>)
     ensures
         this.v_rx_paths(old, len, rand) == ({
@@ -1571,7 +1452,6 @@ pub proof fn lemma_unfold_v_rx_paths(this: SpecConn, old: SpecConn, len: nat, ra
 }
 
 /// `v_rx_rec_req`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: PathId)
     ensures
         this.v_rx_rec_req(old, path) == ({
@@ -1589,7 +1469,6 @@ pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: Path
 }
 
 /// `v_send_ends`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_send_ends(this: SpecConn, o: SpecConn, sent: bool)
     ensures
         this.v_send_ends(o, sent) == ({
@@ -1603,7 +1482,6 @@ pub proof fn lemma_unfold_v_send_ends(this: SpecConn, o: SpecConn, sent: bool)
 }
 
 /// `v_send_room_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_send_room_spec(this: SpecConn, id: u64)
     ensures
         this.v_send_room_spec(id) == ({
@@ -1616,7 +1494,6 @@ pub proof fn lemma_unfold_v_send_room_spec(this: SpecConn, id: u64)
 }
 
 /// `v_sent`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
     ensures
         this.v_sent(k) == ({
@@ -1630,7 +1507,6 @@ pub proof fn lemma_unfold_v_sent(this: SpecConn, k: PacketKind)
 }
 
 /// `v_stream_backlog`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
     ensures
         this.v_stream_backlog() == ({
@@ -1643,7 +1519,6 @@ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
 }
 
 /// `v_stream_fits`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_stream_fits(this: SpecConn)
     ensures
         this.v_stream_fits() == ({
@@ -1658,7 +1533,6 @@ pub proof fn lemma_unfold_v_stream_fits(this: SpecConn)
 }
 
 /// `v_streams_known_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_streams_known_spec(this: SpecConn)
     ensures
         this.v_streams_known_spec() == ({
@@ -1668,7 +1542,6 @@ pub proof fn lemma_unfold_v_streams_known_spec(this: SpecConn)
 }
 
 /// `v_streams_measure`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
     ensures
         this.v_streams_measure() == ({
@@ -1681,7 +1554,6 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
 }
 
 /// `v_streams_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
     ensures
         this.v_streams_out() == ({
@@ -1691,7 +1563,6 @@ pub proof fn lemma_unfold_v_streams_out(this: SpecConn)
 }
 
 /// `v_streams_view`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_streams_view(this: SpecConn)
     ensures
         this.v_streams_view() == ({
@@ -1701,7 +1572,6 @@ pub proof fn lemma_unfold_v_streams_view(this: SpecConn)
 }
 
 /// `v_td_pending`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_td_pending(this: SpecConn)
     ensures
         this.v_td_pending() == ({
@@ -1714,7 +1584,6 @@ pub proof fn lemma_unfold_v_td_pending(this: SpecConn)
 }
 
 /// `v_timed_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
     ensures
         this.v_timed_out(o, now) == ({
@@ -1739,7 +1608,6 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
 }
 
 /// `v_timers_cover`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
     ensures
         this.v_timers_cover(r) == ({
@@ -1770,7 +1638,6 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
 }
 
 /// `v_timers_later`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
     ensures
         this.v_timers_later(now) == ({
@@ -1800,7 +1667,6 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
 }
 
 /// `v_tls_left_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tls_left_spec(this: SpecConn)
     ensures
         this.v_tls_left_spec() == ({
@@ -1810,7 +1676,6 @@ pub proof fn lemma_unfold_v_tls_left_spec(this: SpecConn)
 }
 
 /// `v_tls_out`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tls_out(this: SpecConn)
     ensures
         this.v_tls_out() == ({
@@ -1820,7 +1685,6 @@ pub proof fn lemma_unfold_v_tls_out(this: SpecConn)
 }
 
 /// `v_tokens_in_sync`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
     ensures
         this.v_tokens_in_sync() == ({
@@ -1837,7 +1701,6 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
 }
 
 /// `v_tp_by`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tp_by(this: SpecConn, o: SpecConn, tp: crate::tp::SpecTp)
     ensures
         this.v_tp_by(o, tp) == ({
@@ -1848,7 +1711,6 @@ pub proof fn lemma_unfold_v_tp_by(this: SpecConn, o: SpecConn, tp: crate::tp::Sp
 }
 
 /// `v_tp_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tp_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_tp_same(o) == ({
@@ -1859,7 +1721,6 @@ pub proof fn lemma_unfold_v_tp_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_tx_keyed`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_keyed(this: SpecConn, k: PacketKind)
     ensures
         this.v_tx_keyed(k) == ({
@@ -1870,7 +1731,6 @@ pub proof fn lemma_unfold_v_tx_keyed(this: SpecConn, k: PacketKind)
 }
 
 /// `v_tx_live`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_live(this: SpecConn, k: PacketKind)
     ensures
         this.v_tx_live(k) == ({
@@ -1883,7 +1743,6 @@ pub proof fn lemma_unfold_v_tx_live(this: SpecConn, k: PacketKind)
 }
 
 /// `v_tx_open`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
     ensures
         this.v_tx_open() == ({
@@ -1893,7 +1752,6 @@ pub proof fn lemma_unfold_v_tx_open(this: SpecConn)
 }
 
 /// `v_tx_pns_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_tx_pns_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_tx_pns_same(o) == ({
@@ -1903,7 +1761,6 @@ pub proof fn lemma_unfold_v_tx_pns_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_updates_spec`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_updates_spec(this: SpecConn)
     ensures
         this.v_updates_spec() == ({
@@ -1913,7 +1770,6 @@ pub proof fn lemma_unfold_v_updates_spec(this: SpecConn)
 }
 
 /// `v_written_same`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_written_same(o) == ({
@@ -1926,7 +1782,6 @@ pub proof fn lemma_unfold_v_written_same(this: SpecConn, o: SpecConn)
 }
 
 /// `v_complete_close_ok`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_complete_close_ok(old: SpecConn, new: SpecConn, alpn: Seq<u8>)
     ensures
         v_complete_close_ok(old, new, alpn) == ({
@@ -1942,7 +1797,6 @@ pub proof fn lemma_unfold_v_complete_close_ok(old: SpecConn, new: SpecConn, alpn
 }
 
 /// `v_count_ch`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_count_ch(s: Seq<SpecFrame>)
     ensures
         v_count_ch(s) == ({
@@ -1960,7 +1814,6 @@ pub proof fn lemma_unfold_v_count_ch(s: Seq<SpecFrame>)
 }
 
 /// `v_crypto_drained`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
     ensures
         v_crypto_drained(c, k) == ({
@@ -1970,7 +1823,6 @@ pub proof fn lemma_unfold_v_crypto_drained(c: SpecConn, k: PacketKind)
 }
 
 /// `v_crypto_held_ok`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
     ensures
         v_crypto_held_ok(c) == ({
@@ -1982,7 +1834,6 @@ pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
 }
 
 /// `v_crypto_read_bytes`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat)
     ensures
         v_crypto_read_bytes(c, k, n) == ({
@@ -1995,7 +1846,6 @@ pub proof fn lemma_unfold_v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat
 }
 
 /// `v_crypto_read_len`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64)
     ensures
         v_crypto_read_len(c, k, max) == ({
@@ -2009,7 +1859,6 @@ pub proof fn lemma_unfold_v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64
 }
 
 /// `v_drained_kept`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_drained_kept(c: SpecConn, o: SpecConn)
     ensures
         v_drained_kept(c, o) == ({
@@ -2019,7 +1868,6 @@ pub proof fn lemma_unfold_v_drained_kept(c: SpecConn, o: SpecConn)
 }
 
 /// `v_n_path_frames`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
     ensures
         v_n_path_frames(a) == ({
@@ -2029,7 +1877,6 @@ pub proof fn lemma_unfold_v_n_path_frames(a: SpecPath)
 }
 
 /// `v_same_dcid`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_same_dcid(d: SpecOutDatagram)
     ensures
         v_same_dcid(d) == ({
@@ -2041,7 +1888,6 @@ pub proof fn lemma_unfold_v_same_dcid(d: SpecOutDatagram)
 }
 
 /// `v_transmit_ok`'s body.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram)
     ensures
         v_transmit_ok(o, c, d) == ({

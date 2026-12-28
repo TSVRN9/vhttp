@@ -12,7 +12,6 @@ use crate::api_spec::road::road_ok;
 verus! {
 
 impl Connection {
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_road(&self)
         requires
             self.wf(),

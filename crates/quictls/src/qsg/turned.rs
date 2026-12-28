@@ -162,7 +162,6 @@ pub proof fn lemma_turned_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, ne
 }
 
 /// The shell's own calls, and a stop's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_turned_app(old: SpecQuicServer, new: SpecQuicServer)
     requires
         app_call(old, new),

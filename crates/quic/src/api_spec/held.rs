@@ -105,7 +105,6 @@ proof fn lemma_marked_before(path: PathId, t: u64, sent: nat, ps: Seq<SpecPlain>
 }
 
 /// A datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         hs_logged(o),

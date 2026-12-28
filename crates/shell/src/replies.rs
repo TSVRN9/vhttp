@@ -142,7 +142,6 @@ proof fn lemma_nearer_trans(a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicSer
 }
 
 /// The shell's answer is to a request before `id`, for `id` still waits.
-#[verifier::spinoff_prover]
 proof fn lemma_answer_passed(a: SpecQuicServer, b: SpecQuicServer, id: u64)
     requires
         shell_answered(a, b),
@@ -165,7 +164,6 @@ proof fn lemma_answer_passed(a: SpecQuicServer, b: SpecQuicServer, id: u64)
 }
 
 /// The shell's own call on a blocked connection leaves it blocked.
-#[verifier::spinoff_prover]
 proof fn lemma_shell_blocked(a: SpecQuicServer, b: SpecQuicServer, id: u64)
     requires
         shell_moved(a, b),
@@ -447,7 +445,6 @@ pub open spec fn tries_left(q: SpecQuicServer, id: u64) -> nat {
 }
 
 /// From one view between turns to the next.
-#[verifier::spinoff_prover]
 proof fn lemma_ahead_step(a: SpecQuicServer, b: SpecQuicServer, id: u64, m: nat)
     requires
         waits(a, id) && waits(b, id),
@@ -592,7 +589,6 @@ pub proof fn lemma_held_on(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
 }
 
 /// Up to the first clock read where the response is owed, no pump is a try.
-#[verifier::spinoff_prover]
 proof fn lemma_tries_from(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int) -> (f: int)
     requires
         x <= y,
@@ -610,7 +606,6 @@ proof fn lemma_tries_from(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Conn
 }
 
 /// The last clock read before `y` where the response is owed; past it one pump at most is a try.
-#[verifier::spinoff_prover]
 proof fn lemma_last_owed(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, f: int, y: int) -> (e: int)
     requires
         f < y,
@@ -628,7 +623,6 @@ proof fn lemma_last_owed(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty,
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_tries_to(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, e: int, y: int, w: bool)
     requires
         x <= e <= y,
@@ -645,7 +639,6 @@ proof fn lemma_tries_to(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_tries_past(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int, w: bool)
     requires
         forall|k: int| x < k < y ==> !#[trigger] owed_at(t.r, h, cfg, l, d, k),

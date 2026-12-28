@@ -322,3 +322,7 @@ and the critic lemmas that build an address from nothing then need it to share `
 - **A premise that holds "until a PTO" is usually an invariant of the lives that nobody carried.** `probes owed ⇒ some space unprobed` went in `home_run::home_slot` (between units), not in `home::sync` (between datagrams of the weave),
   and each kind of unit keeps it its own way (`probes.rs`, `home_rtt::lemma_quiet_roomed`): nothing sent, datagram by datagram, or at the PTO. A fact about where inside a poll recovery acts (eviction before the first send)
   is proved once on the run model and lifted along the transmit chain (`probes::lemma_chain_evicts`).
+
+## From cl-witness4
+- **A new conjunct of `accounts` goes in as one opaque predicate** (`born_turns`), with a helper for the critics that build a history. A bare
+  `forall` over the events there ran five accepted histories over the cap.

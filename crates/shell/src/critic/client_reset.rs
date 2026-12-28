@@ -10,7 +10,6 @@ use crate::theorem::*;
 verus! {
 
 /// Nor does it of one act.
-#[verifier::spinoff_prover]
 proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         act_ok(h, cfg, l, a, Act::Reset { at }),
@@ -20,7 +19,6 @@ proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
 }
 
 /// The clause asks nothing `life_ok` does not.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

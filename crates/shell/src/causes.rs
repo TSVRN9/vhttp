@@ -126,7 +126,6 @@ proof fn lemma_frame_caused(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>,
 // =====================================================================================================================
 
 /// The datagrams of a transmit are each told by the log, which no transmit moves.
-#[verifier::spinoff_prover]
 proof fn lemma_chain_told(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Seq<PathId>, chain: Seq<SpecQuicServer>, k: int, i: int)
     requires
         0 <= i <= k,
@@ -152,7 +151,6 @@ proof fn lemma_chain_told(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_slot_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
@@ -173,7 +171,6 @@ proof fn lemma_slot_told(old: SpecServer, slot: ConnId, now: u64, new: SpecServe
 }
 
 /// The acts a life gained by a transmit.
-#[verifier::spinoff_prover]
 proof fn lemma_more_caused(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, q0: SpecQuicServer, q: SpecQuicServer, n0: int, k: int, gs: Seq<Seq<nat>>)
     requires
         causes_kept(h, l),

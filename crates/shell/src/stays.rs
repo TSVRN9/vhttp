@@ -27,7 +27,6 @@ pub open spec fn lives_home(h: Seq<Ev>, ls: Seq<Life>) -> bool {
 }
 
 /// What a transmit on slot `c` sent left from the address of its path 0.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_from(old: SpecServer, c: ConnId, now: u64, new: SpecServer, at: int)
     requires
         sent_ok(old, c, now, new),
@@ -138,7 +137,6 @@ proof fn lemma_quiet_home(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_home(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),
@@ -179,7 +177,6 @@ proof fn lemma_home_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// `stays_home`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_home(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),

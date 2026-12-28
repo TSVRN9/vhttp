@@ -209,7 +209,6 @@ pub open spec fn begun_as(w: World, ls: Seq<Life>) -> bool {
 }
 
 /// What was there at a view stays.
-#[verifier::spinoff_prover]
 pub proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -432,7 +431,6 @@ proof fn lemma_probe_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
         settled_in(h, cfg, l, a),
@@ -444,7 +442,6 @@ proof fn lemma_keys_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 }
 
 /// The keys of the handshake are gone with it, so are its CRYPTO data and its probes.
-#[verifier::spinoff_prover]
 proof fn lemma_crypto_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         settled_in(h, cfg, l, a),
@@ -497,7 +494,6 @@ proof fn lemma_control_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, u
 }
 
 /// No challenge is owed to the path the client is on, or to one it left.
-#[verifier::spinoff_prover]
 proof fn lemma_none_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr)
     requires
         settled_in(h, cfg, l, a),

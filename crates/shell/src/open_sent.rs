@@ -40,7 +40,6 @@ pub open spec fn mid_clean(a: SpecQuicServer, q: SpecQuicServer) -> bool {
 }
 
 /// One `transmit`.
-#[verifier::spinoff_prover]
 proof fn lemma_one_clean(a: SpecQuicServer, q: SpecQuicServer, now: u64, b: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         mid_clean(a, q),
@@ -88,7 +87,6 @@ proof fn lemma_chain_clean(old: SpecServer, slot: ConnId, now: u64, new: SpecSer
 }
 
 /// A transmit unit.
-#[verifier::spinoff_prover]
 pub proof fn lemma_transmit_clean(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),

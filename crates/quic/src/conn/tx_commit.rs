@@ -1142,7 +1142,6 @@ impl Connection {
     }
 
     /// `trs_lawful` of the view.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_trs_lawful(&self)
         requires
             self.wf(),
@@ -1398,7 +1397,6 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// What `commit_record_b` leaves alone: it moves only `rs`, `pend` and `idle` (split from it for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
@@ -1450,7 +1448,6 @@ impl Connection {
     }
 
     /// What `commit_record_b` hands `rs_record_b` and `lemma_commit_ends` (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_record_ready(self, p: SpecOutPacket, q: PathId, pd: bool)
         requires
             self.wf(),
@@ -1677,7 +1674,6 @@ impl Connection {
 
     /// `build_space_packet_b`'s outcome from its two steps', the frames collected (`o` to `m`) and the packet number
     /// committed (`m` to `c`) (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_space_added(o: Connection, m: Connection, c: Connection, k: PacketKind, room: nat, can_pad: bool, n: nat,
         p: SpecOutPacket, eliciting: bool)
         requires
@@ -1725,7 +1721,6 @@ impl Connection {
 
     /// Ruling P6F3-R1: a 2-byte Length on an eliciting Initial `p`, so `pad_first` can fill any gap to 1200 exactly (split
     /// from `build_space_packet_b` for the rlimit).
-    #[verifier::spinoff_prover]
     fn pad_initial(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(s0): Ghost<Connection>, Ghost(room): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>)
         requires
             s0.packet_ok(old(p)@, k, room),

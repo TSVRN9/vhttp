@@ -71,7 +71,6 @@ proof fn lemma_secrets_at(ev: Seq<SpecTlsEvent>, lv: Level) -> (i: int)
 }
 
 /// CRYPTO bytes left behind at `lv` in the acts are so in the log.
-#[verifier::spinoff_prover]
 proof fn lemma_left_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, lv: Level)
     requires
         norm(raw(h, a)) == norm(y),
@@ -130,7 +129,6 @@ proof fn lemma_left_level(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> 
 }
 
 /// What must end the life is not in a clean record.
-#[verifier::spinoff_prover]
 pub proof fn lemma_end_log(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>) -> (e: u64)
     requires
         norm(raw(h, a)) == norm(y),
@@ -208,7 +206,6 @@ pub proof fn lemma_refused_log(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, i: int)
 }
 
 /// No frame that must end the connection is in a clean record.
-#[verifier::spinoff_prover]
 proof fn lemma_no_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, q: SpecQuicServer, n: int)
     requires
         ground(h, cfg.chains, l.tp, a, ps, q),
@@ -275,7 +272,6 @@ proof fn lemma_sent_end(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l
 }
 
 /// `errors_end` of every life of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -300,7 +296,6 @@ pub proof fn lemma_lift_ends(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// A life with a connection behind each datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_life_ends(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
     requires
         life_grounded(h, cfg, o, j, l),

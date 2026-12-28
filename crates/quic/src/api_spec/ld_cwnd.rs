@@ -44,7 +44,6 @@ pub proof fn lemma_window_same(c: SpecPathCc, d: SpecPathCc, r: SpecRecord, q: S
 }
 
 /// The window after step `i` of a history on slot `z` alone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cwnd_step(r: LdRun, i: int, z: PathId)
     requires
         ld_ok(r),
@@ -91,7 +90,6 @@ proof fn lemma_cwnd_other(s: LdState, act: LdAct, t: LdState, z: PathId)
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_cwnd_pump(s: LdState, mad: u64, t: LdState, z: PathId)
     requires
         rec_step_pump(s.v, t.v, mad, s.clock),

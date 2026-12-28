@@ -315,7 +315,6 @@ pub proof fn lemma_owed(r: LdRun, i: int, x: int)
     lemma_owed_step(a, act, b, x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_owed_step(a: LdState, act: LdAct, b: LdState, x: int)
     requires
         ld_step(a, act, b),

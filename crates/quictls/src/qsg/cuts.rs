@@ -82,7 +82,6 @@ proof fn lemma_ext_take(a: Seq<TlsCall>, b: Seq<TlsCall>)
 }
 
 /// Two parts of a call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer, t: u64)
     requires
         ran(a, b, t),
@@ -113,7 +112,6 @@ pub proof fn lemma_cut_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicSe
 }
 
 /// What a call does once the connection has ended, in two parts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_spent_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
     requires
         spent(a, b),
@@ -149,7 +147,6 @@ proof fn lemma_no_rx_got(a: Seq<TlsCall>, b: Seq<TlsCall>)
 }
 
 /// A step that enters no packet, and no frame decides.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_quiet(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         no_rx(a.log, b.log),
@@ -184,7 +181,6 @@ pub proof fn lemma_cut_fed(a: SpecQuicServer, b: SpecQuicServer, t: u64)
 }
 
 /// `settle`, after AEAD_LIMIT_REACHED's check.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, t: u64, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s, c, now),
@@ -203,7 +199,6 @@ pub proof fn lemma_cut_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicS
 }
 
 /// The pipeline's pass of a datagram, which has moved the clock if it ended the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64)
     requires
         rx_logged(a, b, d),
@@ -221,7 +216,6 @@ proof fn lemma_cut_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64
 }
 
 /// A datagram on a connection that has ended: loss recovery hears nothing of it.
-#[verifier::spinoff_prover]
 proof fn lemma_heard_spent(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
@@ -246,7 +240,6 @@ proof fn lemma_heard_spent(a: SpecConn, b: SpecConn, path: PathId, len: usize, p
 }
 
 /// A refeed.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -282,7 +275,6 @@ proof fn lemma_cut_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
 }
 
 /// The datagram's first pass.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -295,7 +287,6 @@ proof fn lemma_cut_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
 }
 
 /// A refeed and the feed after it.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_again(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
     requires
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
@@ -335,7 +326,6 @@ proof fn lemma_part_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServe
 }
 
 /// `receive`'s pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_part_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -349,7 +339,6 @@ proof fn lemma_part_first(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// Its feed.
-#[verifier::spinoff_prover]
 proof fn lemma_part_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -391,7 +380,6 @@ proof fn lemma_part_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The clock is at the call's time by then, if anything was refed.
-#[verifier::spinoff_prover]
 proof fn lemma_receive_late(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -408,7 +396,6 @@ proof fn lemma_receive_late(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 }
 
 /// `receive`.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -466,7 +453,6 @@ proof fn lemma_ended_from(a: SpecQuicServer, m: SpecQuicServer, b: SpecQuicServe
 }
 
 /// A call that enters no packet: whatever it did of loss recovery, no frame decided.
-#[verifier::spinoff_prover]
 proof fn lemma_ended_calm(a: SpecQuicServer, b: SpecQuicServer, t: u64)
     requires
         b.log == a.log,
@@ -554,7 +540,6 @@ proof fn lemma_ended_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_ended_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -592,7 +577,6 @@ proof fn lemma_ended_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
     lemma_ended_calm(old, new, now);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_ended_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -607,7 +591,6 @@ proof fn lemma_ended_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
 }
 
 /// The application's calls, and the shell's own: they end an open connection by a close alone, if at all.
-#[verifier::spinoff_prover]
 proof fn lemma_ended_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         qs_end_step(old, new, t) || still_call(old, new),
@@ -623,7 +606,6 @@ proof fn lemma_ended_app(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 }
 
 /// Every call that ends a connection.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_by(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),

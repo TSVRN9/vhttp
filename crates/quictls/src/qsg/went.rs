@@ -260,7 +260,6 @@ proof fn lemma_one_fed(a: SpecQuicServer, b: SpecQuicServer, p: PathId)
     lemma_homed_shed(a.h3s.conn.ld, b.h3s.conn.ld, path_slot(p));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         has_one(a, path),
@@ -275,7 +274,6 @@ proof fn lemma_one_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path:
     lemma_homed_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_one_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         has_one(a, path),
@@ -502,7 +500,6 @@ pub proof fn lemma_went_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     reveal(h3s_step_pump);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -518,7 +515,6 @@ proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: T
 }
 
 /// What the timer goes by.
-#[verifier::spinoff_prover]
 proof fn lemma_timer_env(old: SpecQuicServer, c: SpecConn, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_timeout(old.h3s.conn, c, now, rand),

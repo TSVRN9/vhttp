@@ -112,7 +112,6 @@ proof fn lemma_late_on(h: Seq<Ev>, a: Seq<Act>, x: u64)
 }
 
 /// Nothing is heeded of a stream first read after the stop.
-#[verifier::spinoff_prover]
 proof fn lemma_late_unheeded(h: Seq<Ev>, l: Life, a: Seq<Act>, x: u64)
     requires
         late_only(h, a, x),
@@ -150,7 +149,6 @@ proof fn lemma_late_unheeded(h: Seq<Ev>, l: Life, a: Seq<Act>, x: u64)
 }
 
 /// From what was read of the stream to what was heeded of it.
-#[verifier::spinoff_prover]
 proof fn lemma_heeded_fine(h: Seq<Ev>, h1: Seq<Ev>, l: Life, a: Seq<Act>, x: u64)
     requires
         reads_well(h1, a),
@@ -180,7 +178,6 @@ proof fn lemma_heeded_fine(h: Seq<Ev>, h1: Seq<Ev>, l: Life, a: Seq<Act>, x: u64
 }
 
 /// Of the life that an open connection leads.
-#[verifier::spinoff_prover]
 proof fn lemma_open_heeds(h: Seq<Ev>, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         q.h3s.conn.v_phase_spec() is Open,
@@ -221,7 +218,6 @@ proof fn lemma_open_heeds(h: Seq<Ev>, h1: Seq<Ev>, l: Life, q: SpecQuicServer)
 }
 
 /// It stays as the life only sends.
-#[verifier::spinoff_prover]
 pub proof fn lemma_heeds_sends(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         a.is_prefix_of(b),
@@ -244,7 +240,6 @@ pub proof fn lemma_heeds_sends(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_heeds_sent(h: Seq<Ev>, l: Life, c: Seq<Act>, b: Seq<Act>)
     requires
         b.len() > 0 && c == b.drop_last() && b.last() is Sent,

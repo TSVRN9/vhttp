@@ -401,7 +401,6 @@ impl Connection {
     }
 
     /// `lemma_unrec_push`'s spaces without a packet: they hold no piece (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_unrec_push_pend(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
         requires
             o.unrec(s),
@@ -467,7 +466,6 @@ impl Connection {
     }
 
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
         requires
             o.unrec(s),
@@ -798,7 +796,6 @@ impl Connection {
     }
 
     /// Packet `i`, a lone ACK, needs no record.
-    #[verifier::spinoff_prover]
     proof fn lemma_mid_skip(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int, now: u64)
         requires
             0 <= i < s.len(),
@@ -894,7 +891,6 @@ impl Connection {
     }
 
     /// The pass is done: nothing is pending, and the datagram is counted.
-    #[verifier::spinoff_prover]
     proof fn lemma_mid_end(o: Connection, c: Connection, s: Seq<SpecOutPacket>, now: u64)
         requires
             o.unrec(s),
@@ -1009,7 +1005,6 @@ impl Connection {
     }
 
     /// A packet sent leaves the PTO as it was: it reads the paths and their RTT estimates.
-    #[verifier::spinoff_prover]
     proof fn lemma_sent_pto(o: Connection, c: Connection)
         requires
             Connection::tx_frame(o, c),
@@ -1041,7 +1036,6 @@ impl Connection {
     }
 
     /// The datagram is final: its ack-eliciting packets are recorded, each with its length (RFC 9002 A.5).
-    #[verifier::spinoff_prover]
     pub(super) fn record_built_b(&mut self, d: &OutDatagram, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

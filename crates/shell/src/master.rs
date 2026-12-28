@@ -206,15 +206,16 @@ pub open spec fn last_read(a: Seq<Act>) -> int {
     }
 }
 
-/// The datagram `h[at]` came in the turn the connection is in, which after `a` its last clock read began, or its first
-/// datagram.
+/// The datagram `h[at]` came in the turn the connection is in, which after `a` its last clock read began; or, before its first one, the turn
+/// that its first datagram came in: one turn may take several datagrams.
 pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
     match last_tick(a) {
         Some(t) => tick_of(h, at) == t,
-        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at) && (a[i] matches Act::Refused {
-            at: b,
-            ..
-        } ==> b == at),
+        None => a.len() > 0 ==> match a[0] {
+            Act::Opened { at: b, .. } => b <= at && tick_of(h, at) == tick_of(h, b),
+            Act::Refused { at: b, .. } => b <= at && tick_of(h, at) == tick_of(h, b),
+            _ => false,
+        },
     }
 }
 
@@ -1235,6 +1236,25 @@ pub open spec fn accounts_woven(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> b
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at)
 }
 
+/// A later datagram of the turn that a connection was born in: the packets of it that open are opened, and one in error ends the connection, as
+/// of any datagram (`received_ok`, which reads the connection by its turn's clock read, and in this turn there is none). What the connection had
+/// done when the datagram was taken up is read as its first act alone, so only what the Initial keys open is asked for.
+pub open spec fn born_turn_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    !unlucky_turn(h, ls, at) ==> forall|j: int| 0 <= j < ls.len() && born_with(h, #[trigger] ls[j], at) && !gone_by(ls[j], at) && takes_from(
+        h,
+        ls[j].acts.take(1),
+        ev_peer(h[at]),
+    ) ==> {
+        &&& all_opened(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+        &&& errors_seen(h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], at), at)
+    }
+}
+
+/// Life `l` was born before `h[at]`, in the turn that `h[at]` came in.
+pub open spec fn born_with(h: Seq<Ev>, l: Life, at: int) -> bool {
+    l.acts.len() > 0 && born(l) < at && tick_of(h, born(l)) == tick_of(h, at)
+}
+
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
 pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& accounts_proved(h, cfg, ls)
@@ -1242,6 +1262,13 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     &&& forall|j: int| 0 <= j < ls.len() ==> life_ok(h, cfg, #[trigger] ls[j])
     &&& forall|j: int, m: int, n: int, d: Duty| 0 <= j < ls.len() ==> #[trigger] moves(h, cfg, ls, j, m, n, d)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
+    &&& born_turns(h, cfg, ls)
+}
+
+/// `born_turn_heard`, of every datagram received.
+#[verifier::opaque]
+pub open spec fn born_turns(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> born_turn_heard(h, cfg, ls, at)
 }
 
 // =====================================================================================================================
@@ -1386,10 +1413,22 @@ pub open spec fn key_drawn(h: Seq<Ev>, cfg: SpecConfig) -> bool {
         == bytes.subrange(OPEN_LEN + 16, OPEN_LEN + 48) && cfg.reset_key == bytes.subrange(OPEN_LEN + 48, OPEN_LEN + 64))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//# UDP datagrams MUST NOT be fragmented at the IP layer.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14
+//# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
+//# prevent fragmentation on the path.
+/// Before its first clock read the server asked the kernel not to fragment its datagrams, and was not refused. That the
+/// kernel then does so is TRUSTED.md premise (iii).4.
+pub open spec fn df_asked(h: Seq<Ev>) -> bool {
+    h.len() > 1 && h[1] == (Ev::DfRequested { ok: true })
+}
+
 /// What the server guarantees of a history `h` under configuration `cfg`, with its own measurements `r`: the connections
 /// `ls` account for every datagram in and out by the RFCs' rules (A to E), within its memory (F) and time (G).
 pub open spec fn master(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, r: Res) -> bool {
     &&& params_ok(cfg)
+    &&& df_asked(h)
     &&& key_drawn(h, cfg)
     &&& accounts(h, cfg, ls)
     &&& mem_bounded(r)

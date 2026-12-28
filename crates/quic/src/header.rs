@@ -528,7 +528,6 @@ proof fn lemma_token_field(b: Seq<u8>, ty: LongType, p: int, after: Seq<u8>)
 }
 
 /// `theorem_long_header_roundtrip` on the bytes already grouped by field: head, token field, Length `l`, the rest.
-#[verifier::spinoff_prover]
 proof fn lemma_long_parse(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn_len: u8, l: u64, after: Seq<u8>)
     requires
         ty != LongType::ZeroRtt,
@@ -824,7 +823,6 @@ pub(crate) fn put_slice(s: &[u8], out: &mut Vec<u8>)
 /// Writes a long header through the packet number. `payload_len` counts the protected
 /// payload including the AEAD tag. Returns the packet-number offset from the first byte
 /// written.
-#[verifier::spinoff_prover]
 pub fn serialize_long_header(
     ty: LongType,
     dcid: &[u8],
@@ -979,7 +977,6 @@ proof fn lemma_cat4(s: Seq<u8>, a: Seq<u8>, b: Seq<u8>, c: Seq<u8>, d: Seq<u8>)
 
 /// Appends `spec_long_head`: the first byte, Version, and both CIDs with their lengths (split
 /// from `serialize_long_header` for the rlimit).
-#[verifier::spinoff_prover]
 fn put_long_head(ty: LongType, dcid: &[u8], scid: &[u8], pn_len: u8, out: &mut Vec<u8>)
     requires
         ty != LongType::ZeroRtt,

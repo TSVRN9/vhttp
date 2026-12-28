@@ -2,7 +2,7 @@
 
 `crates/shell/src/master.rs` states, in one open spec fn, what the shipped server does:
 
-    master(h, cfg, ls, r) = params_ok(cfg) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && held_for(ls, r) && cost_ok(h, r)
+    master(h, cfg, ls, r) = params_ok(cfg) && df_asked(h) && key_drawn(h, cfg) && accounts(h, cfg, ls) && mem_bounded(r) && held_for(ls, r) && cost_ok(h, r)
          && peak_ok(h, r.asked) && r.boot <= BOOT_MEM()
 
 `h` is the history (every datagram in and out, every clock read, every random draw), `cfg` the configuration, `r` the
@@ -34,7 +34,7 @@ its timer is due and these serve all it owes; and a connection no longer open ow
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there, another life was given the token too, the life was over, or the token's ID was contradicted or retired by then | E4 | cl-recv, cl-reset-corners |
 
 What is no premise, because it follows: `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
-and the wait ended no later than the connection's own timer); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
+and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep`. It refuses the wait
 of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while its table of packets sent is full (all 1024 for the first, from 992 on for the second; echo-held-records: that is a fault of the server). Read off the code and not shown by a run: the wait after a loss time outlived its packet, in the two cases that are left (mm-loss-time-kept).
@@ -59,7 +59,7 @@ that `accounts` takes (`critic::premises`); of `lives_asleep` nothing is known p
 
 ## Ensured today
 
-By `boot` and by every turn, with no premise: all of `master` but `accounts`: `params_ok`, `key_drawn`, `mem_bounded`, `cost_ok`, `peak_ok`; `accounts_proved` and `recovery_proved` (`story::accounted_by`; docs/areas/cl-lift.md); and
+By `boot` and by every turn, with no premise: all of `master` but `accounts`: `params_ok`, `df_asked`, `key_drawn`, `mem_bounded`, `cost_ok`, `peak_ok`; `accounts_proved` and `recovery_proved` (`story::accounted_by`; docs/areas/cl-lift.md); and
 `accounted` (shell/outs.rs), which is what is proved of `accounts` so far: `one_clock`, and lives that every clock read ticks until they
 are over and that own every datagram sent but the Version Negotiation packets, the Retries and the Stateless Resets, each datagram one life's. Their
 `Sent` acts are, packet by packet, what a connection of a run of the server (`server_ok_run`) logged in the step that sent the

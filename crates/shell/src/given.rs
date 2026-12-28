@@ -132,7 +132,6 @@ proof fn lemma_given_num(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Seq<u8>>, 
 }
 
 /// `tokens_ok`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         has_given(h, cfg, l),
@@ -168,7 +167,6 @@ pub proof fn lemma_tokens_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// `ids_drawn_for`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ids_drawn_for(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         has_given(h, cfg, l),
@@ -203,7 +201,6 @@ pub proof fn lemma_ids_drawn_for(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 // =====================================================================================================================
 
 /// The life `m`, which `l` became: what it sent since are IDs of `g2`, which begins with `g`.
-#[verifier::spinoff_prover]
 proof fn lemma_given_on(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, g: Seq<Seq<u8>>, g2: Seq<Seq<u8>>)
     requires
         given_by(h, cfg, l, g),
@@ -312,7 +309,6 @@ proof fn lemma_keyed_key(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, r
 }
 
 /// It sent nothing yet.
-#[verifier::spinoff_prover]
 proof fn lemma_new_silent(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, i: int)
     requires
         world_ok(old, w),
@@ -438,7 +434,6 @@ proof fn lemma_given_left(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
 }
 
 /// One unit keeps `all_given`.
-#[verifier::spinoff_prover]
 proof fn lemma_given_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         unit_led(h, cfg, old, u, new, w, w2),
@@ -513,7 +508,6 @@ proof fn lemma_added_led(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 }
 
 /// `slot_after` of every slot of view `k`.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_after(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -565,7 +559,6 @@ proof fn lemma_unit_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_given_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -586,7 +579,6 @@ pub proof fn lemma_given_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// `tokens_ok` and `ids_drawn_for`, of every life of the run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

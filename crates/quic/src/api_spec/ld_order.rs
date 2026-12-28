@@ -205,7 +205,6 @@ pub proof fn lemma_frames_unpumped(o: LdRun, n: LdRun, xs: Seq<(PacketKind, Spec
 // ---- a step that no frame made ---------------------------------------------------------------------------------------------
 
 /// The floors of the history `o`, and the order of its spaces, are those of step `v` of `r`, which went on from it by no ACK frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ripe(o: LdRun, r: LdRun, v: int)
     requires
         ld_ok(r),

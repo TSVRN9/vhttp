@@ -183,7 +183,6 @@ proof fn lemma_other_dcid(v: SpecQuicServer, d: Seq<u8>, now: u64)
 }
 
 /// The size of the datagram is asked of no 1-RTT packet (RFC 9000 §14.1).
-#[verifier::spinoff_prover]
 proof fn lemma_no_size(c: SpecConn, n: SpecConn, path: PathId, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, took: Seq<bool>, len: usize)
     requires
         dropped_all(c, n, path, 0, now, ps, e, took),
@@ -207,7 +206,6 @@ proof fn lemma_no_size(c: SpecConn, n: SpecConn, path: PathId, now: u64, ps: Seq
 }
 
 /// The second pass, from `v` to `m`.
-#[verifier::spinoff_prover]
 proof fn lemma_second_pass(v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer) -> (took: Seq<bool>)
     requires
         v.h3s.conn.v_phase_spec() is Open,
@@ -280,7 +278,6 @@ proof fn lemma_live_there(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pump_live(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_ensures_settle(o, n, Seq::empty(), ev),
@@ -299,7 +296,6 @@ proof fn lemma_pump_live(o: SpecQuicServer, n: SpecQuicServer, ev: Seq<AppEvent>
 }
 
 /// A datagram that begins with no packet has none.
-#[verifier::spinoff_prover]
 proof fn lemma_no_header(v: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
         rfc_header(d, LOCAL_CID_LEN as nat) is None,
@@ -353,7 +349,6 @@ proof fn lemma_within(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r
 }
 
 /// What the first pass and TLS's step left of the connection: the log.
-#[verifier::spinoff_prover]
 proof fn lemma_to_mid_log(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -397,7 +392,6 @@ proof fn lemma_to_mid_ends(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
     lemma_ends_kept(s1, s2);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_step_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         qs_ensures_tls_step(o, n, now, r, max),
@@ -410,7 +404,6 @@ proof fn lemma_step_kept(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: Spec
 }
 
 /// ... what its paths took.
-#[verifier::spinoff_prover]
 proof fn lemma_to_mid_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -426,7 +419,6 @@ proof fn lemma_to_mid_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     lemma_feds_then(a, b, c, Some(path), d.len());
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pass_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -530,7 +522,6 @@ pub proof fn lemma_second(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     s2
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_mid_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -573,7 +564,6 @@ proof fn lemma_walk_same(d: Seq<u8>, off: nat, keys: Seq<Option<SpecKeyPair>>, k
 }
 
 /// Before the handshake is complete the log has no 1-RTT packet.
-#[verifier::spinoff_prover]
 proof fn lemma_none_yet(v: SpecQuicServer)
     requires
         opens_ready(v),
@@ -612,7 +602,6 @@ proof fn lemma_none_yet(v: SpecQuicServer)
 }
 
 /// Nor does the pass over a datagram bring one.
-#[verifier::spinoff_prover]
 proof fn lemma_none_brought(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
     requires
         old.h3s.conn.v_phase_spec() is Open,
@@ -649,7 +638,6 @@ proof fn lemma_none_brought(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_not_app(v: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat)
     requires
         v.keys.len() == 3,
@@ -697,7 +685,6 @@ proof fn lemma_first_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// The connection when its 1-RTT keys were there.
-#[verifier::spinoff_prover]
 proof fn lemma_had(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer,
     s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -803,7 +790,6 @@ proof fn lemma_within_two(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
 }
 
 /// `sound_here`, for the reader of a datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sound_ready(v: SpecQuicServer)
     requires
         sound_here(v),

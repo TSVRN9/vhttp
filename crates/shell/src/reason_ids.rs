@@ -115,7 +115,6 @@ pub proof fn lemma_heads(z: Life, b: Seq<Act>, x: int)
 }
 
 /// An ID the client was given in `a`, and had not retired, is one of the connection's by its number, and its record holds no RETIRE_CONNECTION_ID for that.
-#[verifier::spinoff_prover]
 proof fn lemma_given_numbered(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, c: Seq<u8>) -> (s: u64)
     requires
         given_in_use(h, a, c),
@@ -146,7 +145,6 @@ proof fn lemma_given_numbered(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, c: Seq
 }
 
 /// So one that is out of use at the packet's turn is not in use after the acts by then.
-#[verifier::spinoff_prover]
 proof fn lemma_id_gone(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, c: Seq<u8>)
     requires
         took(h, a, rx_then(q, path, t, ps, taken, i)),
@@ -192,7 +190,6 @@ pub open spec fn slot_facts(h: Seq<Ev>, l: Life, q: SpecQuicServer) -> bool {
 }
 
 /// A Handshake packet among those processed is one among the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_kind_taken(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, path: PathId, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int, k: PacketKind)
     requires
         took(h, a, rx_then(q, path, t, ps, taken, i)),
@@ -232,7 +229,6 @@ proof fn lemma_marked_at(path: PathId, t: u64, s: nat, ps: Seq<SpecPlain>, u: Se
 }
 
 /// Of a packet to the first packet's ID.
-#[verifier::spinoff_prover]
 pub proof fn lemma_not_ours(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer, path: PathId, d: Seq<u8>, t: u64, ps: Seq<SpecPlain>, taken: Seq<bool>, i: int)
     requires
         slot_facts(h, l, q),

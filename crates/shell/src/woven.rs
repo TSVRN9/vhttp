@@ -516,7 +516,6 @@ pub proof fn lemma_woven_strip(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
     assert(join(a, run_acts(r, addrs, i, j)).take(b.len() as int) =~= a.take(b.len() as int));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_one_strip(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, b: Seq<Act>, xs: Seq<Act>)
     ensures
         strip(whole_one(old, u, new, c, b, xs)) == strip(b) + strip(xs),
@@ -591,7 +590,6 @@ pub open spec fn acts_grow(fs: Seq<Seq<Act>>, gs: Seq<Seq<Act>>) -> bool {
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_wholes_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, es: Seq<Seq<Act>>)
     requires
         world_ok(new, w2),
@@ -687,7 +685,6 @@ pub proof fn lemma_whole_prefix(run0: Seq<SpecServer>, units0: Seq<Unit>, run: S
 }
 
 /// The lives and the whole lives of a run are the same but for recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_whole_same(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),

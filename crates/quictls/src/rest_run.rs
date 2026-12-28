@@ -124,7 +124,6 @@ proof fn lemma_none_yet(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Se
 }
 
 /// TLS's calls enter no packet, and keep the key phase, forget it, or start it.
-#[verifier::spinoff_prover]
 proof fn lemma_rest_glue(cf: SpecConn, a: SpecQuicServer, b: SpecQuicServer)
     requires
         rest_of(cf, a.kp, a.log),
@@ -160,7 +159,6 @@ proof fn lemma_rest_glue(cf: SpecConn, a: SpecQuicServer, b: SpecQuicServer)
 }
 
 /// `lemma_rest_glue`'s last conjunct alone: the 1-RTT packets taken are in the key phase's record.
-#[verifier::spinoff_prover]
 pub proof fn lemma_in_glue(a: SpecQuicServer, b: SpecQuicServer)
     requires
         all_in(a.kp, a.log),
@@ -183,7 +181,6 @@ pub proof fn lemma_in_glue(a: SpecQuicServer, b: SpecQuicServer)
 }
 
 /// ... and after a datagram's packets.
-#[verifier::spinoff_prover]
 pub proof fn lemma_in_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         all_in(o.kp, o.log),
@@ -215,7 +212,6 @@ pub proof fn lemma_in_rx(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 }
 
 /// A datagram's packets.
-#[verifier::spinoff_prover]
 proof fn lemma_rest_rx(cf: SpecConn, o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     requires
         rest_of(cf, o.kp, o.log),
@@ -349,7 +345,6 @@ spec fn rest_tail(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, 
     &&& refed ==> rx_logged(s2, s2b, d) && ids_grown(s2b.h3s.conn, new.h3s.conn)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rest_tail(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer)
     requires
@@ -391,7 +386,6 @@ proof fn lemma_pump_logged(old: SpecQuicServer, now: u64, r: SpecRand, new: Spec
 }
 
 /// `receive`'s pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_receive_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -408,7 +402,6 @@ proof fn lemma_receive_open(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
 }
 
 /// What follows it.
-#[verifier::spinoff_prover]
 proof fn lemma_receive_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -504,7 +497,6 @@ proof fn lemma_pump_parts(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     (s2, pump_refeeds(old, s2), s2b, s3, s3c)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pump_find(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     -> (s: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer))
     requires
@@ -519,7 +511,6 @@ proof fn lemma_pump_find(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
 }
 
 /// `pump_backlog`: only the stash's refeed enters packets.
-#[verifier::spinoff_prover]
 proof fn lemma_pump_rest(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, p: (nat, nat, nat))
     requires
         pump_step(old, now, r, new, ev, p),
@@ -534,7 +525,6 @@ proof fn lemma_pump_rest(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
 }
 
 /// `accept`: the client's first datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_rest(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
@@ -557,7 +547,6 @@ pub proof fn lemma_accept_rest(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     assert(s2.log[0] == s1.log[0] && new.log[0] == s2.log[0]);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_rest(cf: SpecConn, s1: SpecQuicServer, d: Seq<u8>)
     requires
         born_logged(s1, d),
@@ -592,7 +581,6 @@ proof fn lemma_born_first(s1: SpecQuicServer, d: Seq<u8>)
     reveal(rx_ext);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_entries(cf: SpecConn, c: SpecConn, a: Seq<TlsCall>, m: Seq<TlsCall>)
     requires
         a.len() == 1,
@@ -617,7 +605,6 @@ proof fn lemma_born_entries(cf: SpecConn, c: SpecConn, a: Seq<TlsCall>, m: Seq<T
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_entry(cf: SpecConn, c: SpecConn, gn: nat, e: TlsCall)
     requires
         rest_entry(None, None, c, gn, e),

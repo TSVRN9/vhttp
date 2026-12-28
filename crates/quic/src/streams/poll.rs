@@ -1726,7 +1726,6 @@ fn poll_chunk_b(
 }
 
 /// `poll_frames_b`'s contract, from what its three passes did (`sf`): only the cursor moves after them.
-#[verifier::spinoff_prover]
 proof fn lemma_poll_end(s0: Streams, sf: Streams, s1: Streams, budget: usize, pre: Seq<Frame>, out: Seq<Frame>)
     requires
         kept(s0, sf),
@@ -2276,7 +2275,6 @@ impl Streams {
 
     /// Entry `i`'s (stream `k`'s) control frame of scan `kind`, if pending and it fits, and its commit: the entry's
     /// read and the commit's two swaps.
-    #[verifier::spinoff_prover]
     /// Entry `i`'s (stream `k`'s) three control steps (`ctl_at_b`): RESET_STREAM, STOP_SENDING, MAX_STREAM_DATA.
     pub(super) fn ctl_round_b(
         &mut self,

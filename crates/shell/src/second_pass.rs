@@ -39,7 +39,6 @@ proof fn lemma_end_within(b: Seq<u8>)
 }
 
 /// A 1-RTT packet is the last of its datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_app_last(d: Seq<u8>, o: nat, off: nat)
     requires
         d.len() <= 65535,
@@ -92,7 +91,6 @@ pub open spec fn app_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: 
 
 /// It was feared that the second pass breaks the order; it does not. A packet that the first pass dropped, when the acts were `b.take(n)`, had its turn there still (`master::in_order_at`): the second pass opens
 /// nothing in front of it, and the clause refuses no lawful drop for it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_second_pass_breaks_order_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, n: int, k: int, at: int, off: nat)
     requires
         0 <= n <= k <= b.len(),

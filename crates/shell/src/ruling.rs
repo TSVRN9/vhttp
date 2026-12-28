@@ -287,7 +287,6 @@ pub open spec fn risen(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>) -> bool {
 }
 
 /// The packets of a datagram sent come after those before it (split from `lemma_rulings_sent` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
     ensures
         pkts(h, a.push(y)) == pkts(h, a) + pkts(h, seq![y]),
@@ -335,6 +334,27 @@ pub proof fn lemma_rulings_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
     }
 }
 
+/// Of the acts before the last, and of the last (split from `lemma_risen_at` for the rlimit).
+proof fn lemma_risen_split(h: Seq<Ev>, a: Seq<Act>, zs: Seq<Act>, y: Act)
+    requires
+        risen(h, a, zs.push(y)),
+    ensures
+        risen(h, a, zs),
+        risen(h, a, seq![y]),
+{
+    hide(pkts);
+    hide(unnamed);
+    reveal(risen);
+    lemma_pkts_sent(h, zs, y);
+    let (p, q, e) = (pkts(h, zs.push(y)), pkts(h, zs), pkts(h, seq![y]));
+    assert forall|j: int| 0 <= j < q.len() && (#[trigger] q[j]).counts implies unnamed(h, a, q[j]) by {
+        assert(p[j] == q[j]);
+    }
+    assert forall|j: int| 0 <= j < e.len() && (#[trigger] e[j]).counts implies unnamed(h, a, e[j]) by {
+        assert(p[q.len() + j] == e[j]);
+    }
+}
+
 /// So one by one.
 pub proof fn lemma_risen_at(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>, n: int)
     requires
@@ -344,19 +364,10 @@ pub proof fn lemma_risen_at(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>, n: int)
         risen(h, a, seq![xs[n]]),
     decreases xs.len(),
 {
-    reveal(risen);
-    let (zs, e) = (xs.drop_last(), seq![xs[n]]);
-    if n == zs.len() {
-        assert(e.drop_last() =~= Seq::<Act>::empty() && e.last() == xs.last());
-        reveal_with_fuel(pkts, 2);
-        assert(pkts(h, e) =~= pkts(h, xs).skip(pkts(h, zs).len() as int));
-        assert forall|j: int| 0 <= j < pkts(h, e).len() && (#[trigger] pkts(h, e)[j]).counts implies unnamed(h, a, pkts(h, e)[j]) by {
-            assert(pkts(h, e)[j] == pkts(h, xs)[pkts(h, zs).len() + j]);
-        }
-    } else {
-        assert forall|j: int| 0 <= j < pkts(h, zs).len() && (#[trigger] pkts(h, zs)[j]).counts implies unnamed(h, a, pkts(h, zs)[j]) by {
-            assert(pkts(h, zs)[j] == pkts(h, xs)[j]);
-        }
+    let zs = xs.drop_last();
+    assert(xs =~= zs.push(xs.last()));
+    lemma_risen_split(h, a, zs, xs.last());
+    if n < zs.len() {
         lemma_risen_at(h, a, zs, n);
     }
 }
@@ -486,7 +497,6 @@ pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
 }
 
 /// The verdicts of steps `i` to `j`, the packet's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     requires
         y is Opened,
@@ -523,7 +533,6 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
 }
 
 /// Once the packet's steps are done, nothing of it is left: `c` are the acts then, whose undecided packets are those in flight in `s`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_over_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, s: LdState, z: PathId, x: Addr)
     requires
         y is Opened,

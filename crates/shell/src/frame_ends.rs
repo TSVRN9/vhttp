@@ -94,7 +94,6 @@ proof fn lemma_used_all(g: Seq<Fr>)
 }
 
 /// A frame of a stream.
-#[verifier::spinoff_prover]
 proof fn lemma_stream_ends(cfg: SpecConfig, us: SpecTp, g: Seq<Fr>, s: Seq<Fr>, x: Fr, no_id: bool, c: u64)
     requires
         tp_rest(us, cfg.params@),
@@ -175,7 +174,6 @@ proof fn lemma_ids_within(g: Seq<Fr>, s: Seq<Fr>)
 // ---- one frame ----
 
 /// The frame `x`, as the acts have it, and `y`, as quic has it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_frame_must(cfg: SpecConfig, p: Ends, l: Seq<RxFr>, log: Seq<SpecOutDatagram>, y: RxFr, g: Seq<Fr>, s: Seq<Fr>, x: Fr) -> (c: u64)
     requires
         frame_ends(cfg, p.cs.len() == 0, g, s, x),

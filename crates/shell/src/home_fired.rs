@@ -203,7 +203,6 @@ proof fn lemma_step_pto(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, A
 }
 
 /// A probe timeout among the acts of the steps `i` to `j` is a step's, after those of the steps before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_run_pto(r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, v: int) -> (n: int)
     requires
         0 <= i <= j <= r.steps.len(),
@@ -280,7 +279,6 @@ proof fn lemma_put_still(a: Seq<Act>, x: Act)
     assert(put(a, x).take(a.len() as int) =~= a);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_put_all_still(b: Seq<Act>, xs: Seq<Act>)
     ensures
         still_on(b, put_all(b, xs)),
@@ -296,7 +294,6 @@ pub proof fn lemma_put_all_still(b: Seq<Act>, xs: Seq<Act>)
 }
 
 /// Steps none of which is a PTO, before acts and after them.
-#[verifier::spinoff_prover]
 proof fn lemma_weave_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= o <= r.steps.len(),
@@ -357,7 +354,6 @@ pub proof fn lemma_woven_still(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: 
 }
 
 /// Steps that mark nothing all stand before the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_weave_timed(r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= o <= r.steps.len(),
@@ -934,7 +930,6 @@ proof fn lemma_timer_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: S
 // =====================================================================================================================
 
 /// The packets heard measure by the clock.
-#[verifier::spinoff_prover]
 proof fn lemma_ran_sampled(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64, t: u64)
     requires
         ld_ok(n),
@@ -1190,7 +1185,6 @@ proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// What the acts say of TLS is what the slot has.
-#[verifier::spinoff_prover]
 proof fn lemma_view_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),
@@ -1252,7 +1246,6 @@ pub proof fn lemma_viewed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_viewed_tls(h, cfg, ls, run, units, i, c, x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_viewed_home(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1283,7 +1276,6 @@ pub open spec fn view_good(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
     &&& s.hist.is_prefix_of(h)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1298,7 +1290,6 @@ pub proof fn lemma_viewed_seen(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     reveal(view_good);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_viewed_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1321,7 +1312,6 @@ proof fn lemma_viewed_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_good_tls(h, cfg, ls, run[i], led_of(run, units, i).0, whole_of(run, units, i), c, x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_good_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         view_good(h, cfg, s, w, fs),
@@ -1343,7 +1333,6 @@ proof fn lemma_good_tls(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, s: SpecServe
     lemma_view_tls(h, cfg, ls[j], s, w, fs, c, x);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_viewed_told(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1377,7 +1366,6 @@ proof fn lemma_told_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
     reveal(given_too);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_viewed_count(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1445,7 +1433,6 @@ proof fn lemma_timer_here(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_timer_of(h, cfg, ls[j], old.slots[c], new.slots[c], fs[j], old.last_now, x, e);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_timer_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, n: SpecSlot, a: Seq<Act>, t: u64, x: Addr, e: LdEnv)
     requires
         viewed(h, cfg, l, s, a, t, x),

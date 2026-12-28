@@ -258,7 +258,6 @@ pub open(super) spec fn free_ask() -> nat {
 }
 
 /// One given up (`c1`), if any, and one reported by `act`: what counts as sent still does, or is owed again.
-#[verifier::spinoff_prover]
 proof fn lemma_free_held(c0: Connection, c1: Connection, c2: Connection, act: crate::api_spec::ld_run::LdAct)
     requires
         c0.rs.wf(),
@@ -374,7 +373,6 @@ impl Connection {
     /// The oldest record of a store of two or more evicted to the backlog as lost (QC6CUT6-R2), so no store empties and
     /// every loss time stays (`rs_freed`). The table is full and the pump has no work, so by the exact count
     /// (QC6CUT6-R1) some store holds two.
-    #[verifier::spinoff_prover]
     pub(super) fn evict_rec_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -482,7 +480,6 @@ impl Connection {
     }
 
     /// A free round if `room_short`, else nothing.
-    #[verifier::spinoff_prover]
     pub(super) fn free_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

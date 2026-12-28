@@ -92,7 +92,6 @@ pub proof fn lemma_home_strip(h: Seq<Ev>, a: Seq<Act>, x: Addr)
 }
 
 /// The entries of a log reset no path if none is a PATH_RESPONSE.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_unreset(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64)
     requires
         log_ran(o, n, b, i, now),
@@ -174,7 +173,6 @@ pub proof fn lemma_slot_zero()
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_rx_slot(g: Rx, s: SpecSlot)
     requires
         g.rx_runs(),
@@ -552,7 +550,6 @@ proof fn lemma_time_said(h: Seq<Ev>, a: Seq<Act>, ss: Seq<Act>)
 }
 
 /// A slot whose acts `xs` took every step, with what HTTP/3 then read and answered.
-#[verifier::spinoff_prover]
 pub proof fn lemma_said_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: SpecSlot, o: int, b: Seq<Act>, xs: Seq<Act>, ss: Seq<Act>, t: u64, x: Addr)
     requires
         home_slot(h, cfg, l, n, woven(n.q.h3s.conn.ld, n.addrs, false, o, b, xs), t, x),
@@ -835,7 +832,6 @@ pub proof fn lemma_quiet_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot,
 // ---- the clock -----------------------------------------------------------------------------------------------------------
 
 /// The clock is read, and nothing else.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tick_slot(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, at: int, t: u64, x: Addr)
     requires
         home_slot(h, cfg, l, s, a, t, x),

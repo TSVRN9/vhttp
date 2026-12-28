@@ -502,7 +502,6 @@ proof fn lemma_paired_frame(o: LdRun, n: LdRun, x: (PacketKind, SpecFrame), now:
 }
 
 /// A packet's frames.
-#[verifier::spinoff_prover]
 pub proof fn lemma_paired_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_ok(o) && ld_ok(n),

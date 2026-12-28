@@ -301,7 +301,6 @@ pub proof fn lemma_told(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, t: u64, t
 }
 
 /// `lemma_told` past the ranges.
-#[verifier::spinoff_prover]
 proof fn lemma_tail(n: LdRun, s: LdState, b: LdState, cut: int, k: PacketKind, a: SpecAck, t: u64, tp: AckTp, q: PathId)
     requires
         ld_ok(n),

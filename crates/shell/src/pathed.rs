@@ -233,7 +233,6 @@ proof fn lemma_turned_decided(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_turned_judged(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
     requires
         0 <= i <= a.len(),
@@ -303,7 +302,6 @@ proof fn lemma_turned_frames(h: Seq<Ev>, a: Seq<Act>, i: int, to: Addr)
 }
 
 /// Every packet acknowledged was named by an ACK frame that came before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pathed_named(h: Seq<Ev>, g: Seq<Ev>, a: Seq<Act>, n: int, from: Addr, to: Addr)
     requires
         all_named(h, a),
