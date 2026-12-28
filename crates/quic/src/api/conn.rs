@@ -855,6 +855,17 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().cids.issued_g.len() > 0 && r@ == self.view().cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
         requires
             self.wf(),
