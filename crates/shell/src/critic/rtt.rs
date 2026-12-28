@@ -57,6 +57,7 @@ pub proof fn lemma_one_frame_counted_between_rejects(h: Seq<Ev>, cfg: SpecConfig
         forall|v: int| 0 <= v < a.len() && ((#[trigger] a[v]) matches Act::Acked { k, .. } && k != pkts(h, a)[i].k) ==> time_of(h, a.take(v))
             < pkts(h, a)[i].time,
         !persisted(h, a, to, i, j),
+        !named_between(h, a, i, j),
     ensures
         !crate::act_ok::persists_counted(h, cfg, l, a),
 {
