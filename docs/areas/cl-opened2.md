@@ -11,7 +11,7 @@ Branch phase-cl-opened2, on phase-srv-int with phase-cl-close-opened merged in.
   `qs_met::left_out` names the same `walk_offs`.
 - A datagram longer than `MAX_UDP_PAYLOAD` has no walk; its entries name some places where its packets open.
 
-Not yet used by the shell: `packets_left::turned_oddly`, `first_met::full_oddly` and `left_behind` stand, and so does the premise.
+The shell reads it for a packet in order (`packets_left::lemma_opened_first`): `turned_oddly` excuses an ID or keys out of use only of a packet in error. Else `first_met::full_oddly` and `left_behind` stand, and so does the premise.
 
 ## Left
 
