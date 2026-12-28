@@ -99,3 +99,14 @@ leaves out is a packet in error in front of another, or lies past the integrity 
 |---|---|---|
 | MM-138 | too strict: a connection whose client's Finished came with bytes that end it at once (RFC 9001 §4.1.3) is closed with TLS complete and its handshake not. The server counts it as a handshake in progress, `received_ok` did not, so a server with 64 of those that refuses the next client was unlawful | `unfinished`: a connection counts until its client was sent HANDSHAKE_DONE. An open one that holds it back owes it (`Duty::Done`) |
 | MM-139 | too weak: `first_view` did not say that the server was not asked to stop. A run whose first view is stopped, with no `Stop` in its history, met `run_ok` and refused every client | `!s.stop` in `first_view` |
+
+## The corner "the life was over", for a packet in error (looked at 2026-12-28, not closed)
+
+- **It has two parts, and the second is the common case.** `corner_at` has `was_over(.., m, ..)`, over when the datagram was taken up, and `was_over(.., e, ..)`, over when the server was done
+  with it. A packet in error that is processed closes the connection, so it falls in the second: `excused_run::lemma_reason` and `first_out` give no reason per packet once the connection is no
+  longer open (`qs_met::unmet` begins with `!(n is Open)`). `errors_answered` therefore still asks of the ordinary refused packet.
+- **The second part needs no statement change for that case.** A `Refused` act among the turn's acts is `must_end`, so `ending`. Missing: from quictls, of a call that found the connection open
+  and left it closing, that each packet in error not passed over is logged as refused, or what closed the connection stands in front of it. The walk is also where gate-walk-errors works.
+- **The first part, and a close that stands in front**, need `ending` from why the connection was over. `ending` sees a close of ours only once sent and knows no error a server only may close for;
+  `end_known` has also the time run out, a path that failed, no ID left and an unsent close. Whether our server leaves a close unsent at the end of a turn in which a datagram came for it is not
+  settled, so no history that breaks `errors_seen` is claimed here. Excusing `was_over` in `errors_seen` would take the wide arms of row e4-end-wide into the statement.
