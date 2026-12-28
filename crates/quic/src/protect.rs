@@ -1943,6 +1943,23 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
     Some(t)
 }
 
+/// What one packet of the walk adds, in front of the rest (split from `open_datagram_w` for the rlimit).
+proof fn lemma_step_acc(acc: Seq<SpecPlain>, got: Seq<SpecPlain>, p: Option<SpecPlain>, rest: Seq<SpecPlain>, all: Seq<SpecPlain>)
+    requires
+        got == match p {
+            Some(q) => acc.push(q),
+            None => acc,
+        },
+        all == match p {
+            Some(q) => seq![q] + rest,
+            None => rest,
+        },
+    ensures
+        got + rest == acc + all,
+{
+    assert(got + rest =~= acc + all);
+}
+
 /// `open_datagram`, with its work. Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
 /// consumes, keeping the packets in order and the last error, but none to another connection ID than the first.
 // One largest per space for the whole datagram; coalesced same-space packets decode against it.
@@ -2038,8 +2055,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
         proof {
             let r = open_from(d@, off as nat, kd, lv);
             assert(error_view(error) == last_error(err0, walk_own(d@, walk_step(b@, view)).2));
-            let r0 = open_from(d@, before as nat, kd, lv).0;
-            assert(plains_view(packets@) + r.0 =~= acc + r0);
+            lemma_step_acc(acc, plains_view(packets@), walk_own(d@, walk_step(b@, view)).0, r.0, open_from(d@, before as nat, kd, lv).0);
         }
     }
     let reset_tail = reset_candidate(d, first_dropped);
