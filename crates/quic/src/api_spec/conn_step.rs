@@ -585,7 +585,7 @@ pub open spec fn conn_step_on_datagram(
     &&& conn_paths_within(old, new, path)
     &&& conn_paths_fresh(old, new)
     &&& conn_chals_drawn(old, new, rand)
-    &&& conn_spin_by(old, new, rand_spin(rand))
+    &&& conn_spin_kept(old, new)
     &&& conn_moved_asked(old, new)
     // RFC 9001 §4.9: the handshake's spaces (api_spec/crypto_log.rs).
     &&& crate::api_spec::crypto_log::hs_moved_by(old, new, packets)
@@ -669,7 +669,7 @@ pub open spec fn conn_step_on_handshake_complete(
     // RFC 9000 §10: a silent end has its ground (conn/stream_count.rs).
     &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
-    &&& conn_spin_by(old, new, rand_spin(rand))
+    &&& conn_spin_kept(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }

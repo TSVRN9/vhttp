@@ -212,7 +212,7 @@ impl Connection {
             routed_g: Ghost(Set::empty()),
             dirty_g: Ghost(0),
             hs_done: HsDone::No,
-            spin: false,
+            spin: rand[128] & 1 == 1,
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             rx_log: Ghost(Seq::empty()),

@@ -3298,7 +3298,7 @@ proof fn lemma_sat_dgram_same(w: SatOpen, p: SatOpenParts)
         frame_on_datagram(w.zo, w.zs),
         conn_paths_within(w.zo, w.zs, 0),
         conn_chals_drawn(w.zo, w.zs, sat_rand()),
-        conn_spin_by(w.zo, w.zs, rand_spin(sat_rand())),
+        conn_spin_kept(w.zo, w.zs),
         conn_issued_by(w.zo, w.zs, rand_cids(sat_rand())),
 {
     let (zo, zs) = (w.zo, w.zs);

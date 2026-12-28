@@ -178,12 +178,18 @@ pub proof fn lemma_open_findings(
     // redteam4's open rows (`rt4-*`)
     let id = w.3.0;
     let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
-    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
-        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+    if was_replied(w.1, id) {
+        asked::lemma_rejected_after_reply_rejects(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+    }
+    if id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+        asked::lemma_rejected_stop_cancelled(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
     }
     asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
-    if too_small(h, cfg, w.0, w.1, from) {
-        asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
+    if h.len() > 0 && found_small(h, cfg, w.0, w.1, ev_peer(h[0])) && w.4.frames.len() > 0 && w.4.frames[0] == SpecFrame::Ping {
+        asked::lemma_small_path_ping_rejects(h, cfg, w.0, w.1, 0, seq![w.4], seq![0nat], 0, 0);
+    }
+    if w.4.frames.len() > 0 && w.4.frames[0] is ConnectionClose {
+        asked::lemma_small_path_spared(w.4, w.4.frames[0], [0u8; 8], 0);
     }
     asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);

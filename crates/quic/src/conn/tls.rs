@@ -807,8 +807,8 @@ impl Connection {
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
-            // §17.4: the spin bit is kept or drawn.
-            conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
+            // §17.4: the spin bit is kept.
+            conn_spin_kept(old(self).view_spec(), final(self).view_spec()),
             conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -1958,7 +1958,6 @@ impl Connection {
         proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
         proof { reveal(parts::wf_written); assert(crate::api_spec::crypto_log::log_done(self.out_log@, true)) by { reveal(crate::api_spec::crypto_log::log_done); } }
         self.hs_done = HsDone::Pending;
-        self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand, Tracked(bud));
         proof {
             reveal(Connection::moved_discard);

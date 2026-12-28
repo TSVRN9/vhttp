@@ -50,19 +50,32 @@ pub open spec fn packet_drawn(g: Seq<Seq<u8>>, p: SpecOutPacket) -> bool {
     &&& frames_drawn(g, p.frames)
 }
 
-/// The spin bit `rand` draws.
-pub open spec fn rand_spin(rand: Seq<u8>) -> bool {
-    rand[128] & 1 == 1
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
 //# An
 //# endpoint that does not support this feature MUST disable it, as
 //# defined below.
-/// The spin bit a step leaves is the one before it or the op's own draw `b`, never the peer's: what §17.4 lets an
-/// endpoint that disables the feature send. A 1-RTT packet carries it (`dcid_unshared`).
-pub open spec fn conn_spin_by(o: SpecConn, n: SpecConn, b: bool) -> bool {
-    n.paths.spin == o.paths.spin || n.paths.spin == b
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# It is RECOMMENDED that endpoints set the spin bit to a random
+//# value either chosen independently for each packet or chosen
+//# independently for each connection ID.
+/// The spin bit of a 1-RTT packet to the destination connection ID `dcid`, on a connection whose drawn bit is `bit`: one value per ID,
+/// never the peer's.
+pub open spec fn spin_for(bit: bool, dcid: Seq<u8>) -> bool {
+    bit != (dcid.len() > 0 && dcid[0] & 1 == 1)
+}
+
+/// `spin_for`, run.
+pub(super) fn spin_of(bit: bool, dcid: &[u8]) -> (r: bool)
+    ensures
+        r == spin_for(bit, dcid@),
+{
+    bit != (dcid.len() > 0 && dcid[0] & 1 == 1)
+}
+
+/// A step keeps the connection's drawn bit (drawn at `accept`), so every 1-RTT packet to one ID has one spin bit (`spin_for`).
+pub open spec fn conn_spin_kept(o: SpecConn, n: SpecConn) -> bool {
+    n.paths.spin == o.paths.spin
 }
 
 /// `i1` extends `i0` by CIDs of `ks` only.
@@ -763,7 +776,7 @@ impl Connection {
     }
 
     /// N9 inside an op: the CIDs issued and the challenges started are draws of `rand` only, none polled; the spin bit is
-    /// kept or drawn.
+    /// kept.
     pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, rand: Seq<u8>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, rand_cids(rand))
         &&& chals_same(o.paths, c.paths) && c.chal_used == o.chal_used || chals_from(o.paths, c.paths, rand, o.chal_used as int, c.chal_used as int)
@@ -773,7 +786,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
-        &&& c.spin == o.spin || c.spin == rand_spin(rand)
+        &&& c.spin == o.spin
         &&& c.local_cids.reset_key_spec() == o.local_cids.reset_key_spec()
         &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
@@ -867,7 +880,7 @@ impl Connection {
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), rand_cids(rand)),
             conn_chals_drawn(c0.view_spec(), c1.view_spec(), rand),
-            conn_spin_by(c0.view_spec(), c1.view_spec(), rand_spin(rand)),
+            conn_spin_kept(c0.view_spec(), c1.view_spec()),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();

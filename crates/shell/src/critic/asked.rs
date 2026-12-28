@@ -31,16 +31,24 @@ pub proof fn lemma_fragmenting_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
 //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
 //# that were partially or fully processed.
-/// RT4-2 (open, `rt4-rejected-echo`): the request was answered; the client's STOP_SENDING says H3_REQUEST_REJECTED and the
-/// reset copies it, which a client reads as "not processed, send it again".
-pub proof fn lemma_rejected_after_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
+/// RT4-2 (fixed): the request was answered, the client's STOP_SENDING says H3_REQUEST_REJECTED, and a reset that copies it
+/// (a client reads "not processed, send it again") is refused.
+pub proof fn lemma_rejected_after_reply_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
     requires
         was_replied(a, id),
+    ensures
+        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: fs }),
+{
+}
+
+/// The near case is accepted: the same reset with H3_REQUEST_CANCELLED.
+pub proof fn lemma_rejected_stop_cancelled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
+    requires
         id % 4 == 0 && fs == high(s, id) && !all_through(h, a, id),
         forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is ResetStream),
         times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0,
     ensures
-        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: fs }),
+        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_CANCELLED, final_size: fs }),
 {
 }
 
@@ -73,14 +81,28 @@ pub proof fn lemma_any_spin(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// RT4-4 (open, `rt4-small-path`): nothing is owed on such a path (`held::lemma_too_small_owed_rejects`), but nothing sent
-/// there is refused either: neither `sent_allowed` nor `frame_ok` names `too_small`.
-pub proof fn lemma_small_path_ping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr)
+/// RT4-4 (fixed in the statement): a PING sent to a path found to carry no 1200 bytes is refused.
+pub proof fn lemma_small_path_ping_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
     requires
-        too_small(h, cfg, l, a, to),
+        found_small(h, cfg, l, a, ev_peer(h[at])),
+        0 <= j < ps.len() && 0 <= i < ps[j].frames.len() && ps[j].frames[i] == SpecFrame::Ping,
     ensures
-        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::Ping),
+        !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
+    assert(!spares_small(ps, ev_data(h[at]).len()));
+}
+
+/// The near cases are spared: a datagram of CONNECTION_CLOSE, of any size, and a probe of 1200 bytes with a PATH_CHALLENGE.
+pub proof fn lemma_small_path_spared(p: SpecOutPacket, c: SpecFrame, d: [u8; 8], len: nat)
+    requires
+        c is ConnectionClose,
+    ensures
+        spares_small(seq![SpecOutPacket { frames: seq![c], ..p }], len),
+        spares_small(seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }], 1200),
+        !spares_small(seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }], 1199),
+{
+    let q = seq![SpecOutPacket { frames: seq![SpecFrame::PathChallenge(d@)], ..p }];
+    assert(q[0].frames[0] is PathChallenge);
 }
 
 /// RT4-5 (open, `rt4-turns-free`): `cost_ok` bounds each turn and not their number, so a server that takes turn upon turn

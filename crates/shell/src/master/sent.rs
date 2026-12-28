@@ -112,7 +112,11 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# complete response, the server SHOULD abort its response stream with
             //# the error code H3_REQUEST_INCOMPLETE.
             // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+            //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+            //# that were partially or fully processed.
+            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
+            &&& echoes_stop(g, stream_id, error_code) || read_ids(a).contains(stream_id) && (rfc_h3_abort(
                 h3_seen(h, l, a),
                 stream_id,
                 h3_read(a, stream_id).1,
@@ -181,6 +185,17 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint SHOULD copy the error
+//# code from the STOP_SENDING frame to the RESET_STREAM frame it sends,
+//# but it can use any application error code.
+/// The client stopped stream `id` and `c` answers its code: the same one, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED,
+/// which of an answered request would be a lie (RFC 9114 §4.1.1, quoted at `frame_ok`).
+pub open spec fn echoes_stop(g: Seq<Fr>, id: u64, c: u64) -> bool {
+    ||| c != h3::codes::H3_REQUEST_REJECTED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) > 0
+    ||| c == h3::codes::H3_REQUEST_CANCELLED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0
 }
 
 /// ID `cid` may go out as number `seq` after the frames `s`: a number sent before, for the same ID, or the next.
@@ -473,6 +488,35 @@ pub open spec fn closes_with(ps: Seq<SpecOutPacket>, c: u64) -> bool {
         && error_code == c)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// The path to `x` is `too_small`, by a challenge that still stands: none to it was answered since that one was sent (an answer shows that the
+/// path carries something again), none was sent while its wait ran (the later one is then the one to judge by), and the path was not
+/// forgotten since (what comes back is a new path).
+#[verifier::opaque]
+pub open spec fn found_small(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr) -> bool {
+    too_small(h, cfg, l, a, x) && exists|n: int| #[trigger] small_stands(h, cfg, l, a, n, x)
+}
+
+pub open spec fn small_stands(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Addr) -> bool {
+    &&& small_at(h, cfg, l, a, n, x)
+    &&& forall|i: int| n < i < a.len() ==> #[trigger] a[i] != (Act::Dropped { to: x })
+    &&& forall|i: int| 0 <= i < a.len() && #[trigger] challenged(h, a, i, x, true) ==> i < n && challenged(h, a.take(n), i, x, true)
+    &&& forall|i: int| n < i < a.len() && #[trigger] challenged(h, a, i, x, false) ==> waits_until(h, cfg, l, a.take(n), ev_now(h[a[n]->Sent_at]), x)
+        <= ev_now(h[a[i]->Sent_at])
+}
+
+/// A datagram of `len` bytes holding `ps` may go to a path that carries no 1200 bytes: each frame is a CONNECTION_CLOSE or padding, or the
+/// datagram is a PMTU probe, of 1200 bytes and nothing but the frames that validate a path.
+pub open spec fn spares_small(ps: Seq<SpecOutPacket>, len: nat) -> bool {
+    forall|j: int, i: int| 0 <= j < ps.len() && 0 <= i < ps[j].frames.len() ==> (#[trigger] ps[j].frames[i]) is ConnectionClose || ps[j].frames[i] is Padding
+        || len >= MIN_INITIAL_DATAGRAM && (ps[j].frames[i] is PathChallenge || ps[j].frames[i] is PathResponse)
+}
+
 /// B: the datagram `h[at]` is these packets, and may be sent.
 pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
     let to = ev_peer(h[at]);
@@ -488,6 +532,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     &&& forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], at)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_allowed(h, cfg, l, a, now, to, ps, #[trigger] gens_at(gens, j), j)
     &&& forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, cfg, l, at, #[trigger] ps[j])
+    &&& found_small(h, cfg, l, a, to) ==> spares_small(ps, d.len())
     // sizes (RFC 9000 §14.1)
     &&& d.len() <= quic::datagram::MAX_DATAGRAM && d.len() <= their_tp(tls(h, cfg, l, a).1).max_udp_payload_size
     &&& (exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is Initial && eliciting(ps[i].frames)) ==> d.len()

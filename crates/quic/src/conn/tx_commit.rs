@@ -474,7 +474,7 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(p.kind).largest_acked_spec())
         &&& self.sent(p.kind).next_pn_spec() <= p.pn
         &&& p.dcid == self.space_dcid(p.kind)
-        &&& p.kind is OneRtt ==> p.spin == self.spin
+        &&& p.kind is OneRtt ==> p.spin == spin_for(self.spin, p.dcid)
         &&& self.complete ==> p.kind is OneRtt
         &&& phase_frames(self.phase_spec() is Open, p.frames)
         &&& forall|j: int|
@@ -671,7 +671,7 @@ impl Connection {
             self.tx_open() == c.tx_open(),
             p.pn == c.sent(p.kind).next_pn_spec(),
             p.dcid == c.space_dcid(p.kind),
-            p.kind is OneRtt ==> p.spin == c.spin,
+            p.kind is OneRtt ==> p.spin == spin_for(c.spin, p.dcid),
             out_packet_wf(p, c.sent(p.kind).largest_acked_spec()),
             ack_ok(p.frames, c.recv(p.kind)),
             phase_frames(c.phase_spec() is Open, p.frames),
@@ -1047,7 +1047,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.spin by {
+            ) && d.packets[i].spin == spin_for(self.spin, d.packets[i].dcid) by {
                 assert(o.packet_built(d.packets[i]));
                 assert(self.paths.path(d.path).dcid == o.paths.path(d.path).dcid);
                 self.lemma_held(d.path, d.packets[i].dcid);
@@ -1222,14 +1222,14 @@ impl Connection {
     //# A server MUST set the Destination Connection ID it
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the connection's (`conn_spin_by`, §17.4).
+    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the ID's on this connection (`spin_for`, §17.4).
     /// An Initial or Handshake packet goes to the Source Connection ID of the client's first Initial (§7.2).
     pub open(super) spec fn dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.spin
+            ) && d.packets[i].spin == spin_for(self.spin, d.packets[i].dcid)
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == self.ids@.client_scid
     }

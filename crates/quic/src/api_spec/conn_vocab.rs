@@ -490,14 +490,14 @@ impl SpecConn {
     //# A server MUST set the Destination Connection ID it
     //# uses for sending packets based on the first received Initial packet.
     /// P14 (§9.5), per state, at this send: a 1-RTT packet of `d` goes under the DCID `d`'s path
-    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the connection's (`conn_spin_by`, §17.4).
+    /// holds, shared only as the NAT-rebinding MAY allows, and its spin bit is the ID's on this connection (`spin_for`, §17.4).
     /// An Initial or Handshake packet goes to the Source Connection ID of the client's first Initial (§7.2).
     pub closed spec fn v_dcid_unshared(&self, d: SpecOutDatagram) -> bool {
         &&& forall|i: int|
             0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt ==> self.v_dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.paths.spin
+            ) && d.packets[i].spin == crate::conn::spin_for(self.paths.spin, d.packets[i].dcid)
         &&& forall|i: int|
             0 <= i < d.packets.len() && !(#[trigger] d.packets[i].kind is OneRtt) ==> d.packets[i].dcid == self.hs.ids@.client_scid
     }
