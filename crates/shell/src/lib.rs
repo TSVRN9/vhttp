@@ -270,6 +270,8 @@ pub mod gone_stop;
 pub mod gone_tls;
 #[cfg(verus_keep_ghost)]
 pub mod gone_idle;
+#[cfg(verus_keep_ghost)]
+pub mod gone_unasked;
 /// "Numbers used up", of a state dropped: a connection that its numbers closed had acts that `master::spent` says so of.
 #[cfg(verus_keep_ghost)]
 pub mod gone_pn;
