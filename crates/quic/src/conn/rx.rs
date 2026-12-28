@@ -194,58 +194,79 @@ impl Connection {
     //# them, as if they were received as the payload of different UDP
     //# datagrams.
     /// Of a datagram's errors (`earlier`, then `error`), the first that the gate would not drop once `packets` are processed, for
-    /// `on_datagram_b` to judge; `error` if the gate would drop each.
+    /// `on_datagram_b` to judge; `error` if the gate would drop each. A header in error has no frames.
     pub fn judge_error_b(&self, path: PathId, len: usize, packets: &Vec<PlainPacket>, error: Option<(u64, PlainPacket)>,
-        mut earlier: Vec<(u64, PlainPacket)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, PlainPacket)>)
+        earlier: Vec<(u64, PlainPacket)>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, PlainPacket)>)
         requires
             self.wf(),
-            earlier.len() > 0 ==> old(bud).n() >= (earlier.len() + 1) * (packets.len() + 1) * c_gate(),
+            old(bud).n() >= earlier@.len() * c_gate(),
         ensures
             final(bud).asked() <= old(bud).asked(),
+            old(bud).n() - final(bud).n() <= earlier@.len() * c_gate(),
             r == error || exists|i: int| 0 <= i < earlier@.len() && r == Some(#[trigger] earlier@[i]),
     {
-        if earlier.len() == 0 {
-            return error;
-        }
-        // A Handshake packet that is processed takes the Initial keys (RFC 9001 §4.9.1).
-        let mut hs = false;
-        let mut j: usize = 0;
-        while j < packets.len()
-            decreases packets.len() - j,
-        {
-            if matches!(packets[j].kind, PacketKind::Handshake) && self.gate_packet(path, len, &packets[j], 0, Tracked(bud)) {
-                hs = true;
-            }
-            j += 1;
-        }
+        let ghost es = earlier@;
+        let ghost (ne, g) = (earlier@.len() as int, c_gate() as int);
+        let mut rest = earlier;
         let mut i: usize = 0;
-        while i < earlier.len()
-            decreases earlier.len() - i,
+        while i < rest.len()
+            invariant
+                self.wf(),
+                rest@ == es,
+                es == earlier@,
+                i <= es.len(),
+                ne == es.len(),
+                g == c_gate(),
+                bud.asked() <= old(bud).asked(),
+                bud.n() >= (ne - i) * g,
+                old(bud).n() - bud.n() <= i * g,
+            decreases es.len() - i,
         {
-            let h = &earlier[i].1;
-            let mut judged = !(hs && matches!(h.kind, PacketKind::Initial)) && self.gate_packet(path, len, h, 0, Tracked(bud));
+            assert((ne - i) * g == (ne - i - 1) * g + g && (i + 1) * g == i * g + g && (ne - i - 1) * g >= 0) by (nonlinear_arith)
+                requires
+                    ne - i - 1 >= 0,
+                    g >= 0,
+            ;
+            let h = &rest[i].1;
+            // A packet with its number, processed before it is judged, makes it a duplicate (§12.3), and a Handshake packet takes
+            // the Initial keys (RFC 9001 §4.9.1).
+            let mut dropped = false;
             let mut k: usize = 0;
-            while judged && k < packets.len()
+            while k < packets.len()
                 decreases packets.len() - k,
             {
                 let p = &packets[k];
-                let same = match (p.kind, h.kind) {
-                    (PacketKind::Initial, PacketKind::Initial) => true,
-                    (PacketKind::Handshake, PacketKind::Handshake) => true,
-                    (PacketKind::OneRtt, PacketKind::OneRtt) => true,
+                let gone = match (p.kind, h.kind) {
+                    (PacketKind::Handshake, PacketKind::Initial) => true,
+                    (PacketKind::Initial, PacketKind::Initial) => p.pn == h.pn,
+                    (PacketKind::Handshake, PacketKind::Handshake) => p.pn == h.pn,
+                    (PacketKind::OneRtt, PacketKind::OneRtt) => p.pn == h.pn,
                     _ => false,
                 };
-                // Its number is taken by a packet processed before it is judged (§12.3).
-                if same && p.pn == h.pn && self.gate_packet(path, len, p, 0, Tracked(bud)) {
-                    judged = false;
+                if gone {
+                    dropped = true;
                 }
                 k += 1;
             }
-            if judged {
-                return Some(earlier.swap_remove(i));
+            if !dropped && h.frames.len() == 0 {
+                proof {
+                    assert(h.frames@ =~= Seq::<Frame>::empty());
+                    reveal_with_fuel(count_ch, 1);
+                }
+                if self.gate_packet(path, len, h, 0, Tracked(bud)) {
+                    let x = rest.swap_remove(i);
+                    assert(x == es[i as int]);
+                    assert((i + 1) * g <= ne * g) by (nonlinear_arith)
+                        requires
+                            i + 1 <= ne,
+                            g >= 0,
+                    ;
+                    return Some(x);
+                }
             }
             i += 1;
         }
+        assert(i * g == ne * g);
         error
     }
 

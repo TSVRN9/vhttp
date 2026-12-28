@@ -426,8 +426,10 @@ pub trait ConnApi: Sized {
     ) -> (r: Option<(u64, PlainPacket)>)
         requires
             self.wf(),
+            old(b).n() >= earlier@.len() * crate::conn::c_gate(),
         ensures
             final(b).asked() <= old(b).asked(),
+            old(b).n() - final(b).n() <= earlier@.len() * crate::conn::c_gate(),
             r == error || exists|i: int| 0 <= i < earlier@.len() && r == Some(#[trigger] earlier@[i]),
     ;
 
