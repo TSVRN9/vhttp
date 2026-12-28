@@ -22,7 +22,13 @@ Read, not started. What `path_ok` asks of the act that a run writes, and what st
   `phase-cl-pathfix` changes `assign_dcid` and the path table and is not in `phase-cl-acts2`; do the server change on a tree that has both.
 - `to == was` (item 4) is `road == current_path` at every view. Row mm-path-backoff has a run in which the two differ (the challenge's wait by
   a round trip that grew), so item 4 waits for that row.
-- Cheapest step: `to != x` and "right after a packet", for a unit whose last opened packet moves a connection (`pathed::follows`).
+- Done: `to != x` and "right after a packet", for a unit whose last opened packet moves a connection (`pathed::follows`):
+  `roads::off_road` of every whole life, and `act_ok::path_left` is what such an act has left. `off_road` is opaque, and `lemma_off_lives` reads
+  it off `accounted_by` in a lemma of its own (a `reveal(accounted_by)` in `lemma_lives_ok`'s loop ran out of the limit).
+- Item 5, by reading alone, not run: the client moves 0 to 1, a packet from 2 has a frame that closes, the close goes to 1 (`stays_to_close`),
+  1's validation then fails and `fall_back` (in every phase but Closed, `conn/timers.rs`) goes back to 0, where the close is repeated.
+  `sent_allowed`: `to == current_path(h, cfg, l, a) || stays_to_close(h, cfg, l, a, to, ps) || ` all probing. 0 is neither (`current_path(a)`
+  is 2). RFC 9000 §9.3.2 asks for the revert, and quic's `on_timeout` ensures say it of a Closing connection too: needs a ruling.
 
 ## The merge of cl-recpaths (bf845598b) and cl-pathfix (04c587117) into this branch
 
