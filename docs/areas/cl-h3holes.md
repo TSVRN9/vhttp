@@ -9,3 +9,5 @@ section over the limit is a stream error, `rfc_too_large`), so the behaviour hol
 The client's own STOP_SENDING(H3_REQUEST_REJECTED) echoed on an answered request is row rt4-rejected-echo, not touched here.
 
 Handover at daf2c5401: seed 0 of quic/h3s_whyrun, quictls/qsg::reads, shell/{master::sent, reads, critic::clauses}; cargo test of quic, quictls, shell; the cheap gates. Not run: whole crates, seeds 1-4.
+
+In flight after the handover (WIP: see cl-h3holes-unwritten.md, cl-h3holes-echo.md and their .wip.patch files if present): rows h3holes-rejected-unwritten and rt4-rejected-echo. Hole 2 stays with phase-cl-replyturn.
