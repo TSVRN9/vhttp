@@ -119,10 +119,11 @@ pub open spec fn id_ended(l: LocalCids, s: u64) -> bool {
     s < l.issued().len() && !local_has_seq(l.active_spec(), s)
 }
 
-/// From `l` to `l2` no ID of ours went out of use.
+/// From `l` to `l2` no ID of ours went out of use, and none came back into it.
 #[verifier::opaque]
 pub open spec fn ids_stay(l: LocalCids, l2: LocalCids) -> bool {
-    forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l2, s) ==> id_ended(l, s)
+    &&& forall|s: u64| #[trigger] id_ended(l, s) ==> id_ended(l2, s)
 }
 
 pub broadcast proof fn lemma_stay_same(l: LocalCids, l2: LocalCids)

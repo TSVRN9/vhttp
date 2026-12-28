@@ -228,10 +228,12 @@ pub open spec fn levels_fresh(q: RxQ) -> bool {
 //# carry this connection ID for the duration of the connection or until
 //# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
 //# frame (Section 19.16).
-/// Each ID of ours in use no longer was retired by one of the frames `a`.
+/// Each ID of ours in use no longer was retired by one of the frames `a`, and none that they retired is in use.
 #[verifier::opaque]
 pub open spec fn ids_gone(a: Seq<SpecFrame>, l: crate::cid::LocalCids) -> bool {
-    forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> a.contains(SpecFrame::RetireConnectionId(s))
+    &&& forall|s: u64| #[trigger] crate::cid::id_ended(l, s) ==> a.contains(SpecFrame::RetireConnectionId(s))
+    // and each that one of them named is
+    &&& forall|s: u64| #[trigger] a.contains(SpecFrame::RetireConnectionId(s)) ==> crate::cid::id_ended(l, s)
 }
 
 proof fn lemma_gone_stay(a: Seq<SpecFrame>, l: crate::cid::LocalCids, l2: crate::cid::LocalCids)
@@ -257,6 +259,13 @@ proof fn lemma_gone_frame(a: Seq<SpecFrame>, l: crate::cid::LocalCids, f: SpecFr
     reveal(ids_gone);
     let b = a.push(f);
     assert(b[a.len() as int] == f);
+    assert forall|s: u64| #[trigger] b.contains(SpecFrame::RetireConnectionId(s)) implies crate::cid::id_ended(l2, s) by {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == SpecFrame::RetireConnectionId(s);
+        if i < a.len() {
+            assert(a[i] == b[i]);
+            assert(a.contains(SpecFrame::RetireConnectionId(s)));
+        }
+    }
     assert forall|s: u64| #[trigger] crate::cid::id_ended(l2, s) implies b.contains(SpecFrame::RetireConnectionId(s)) by {
         if crate::cid::id_ended(l, s) {
             let i = choose|i: int| 0 <= i < a.len() && a[i] == SpecFrame::RetireConnectionId(s);
