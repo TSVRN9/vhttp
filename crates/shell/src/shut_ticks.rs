@@ -305,6 +305,20 @@ proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// What none of the acts past `a` is, none of those the unit added is.
+proof fn lemma_idle_tail(a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.len() <= b.len(),
+        forall|v: int| a.len() <= v < b.len() ==> !is_rx(#[trigger] b[v]) && !(b[v] is Sent),
+    ensures
+        forall|v: int| 0 <= v < b.skip(a.len() as int).len() ==> !is_rx(#[trigger] b.skip(a.len() as int)[v]) && !(b.skip(a.len() as int)[v] is Sent),
+{
+    let xs = b.skip(a.len() as int);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) && !(xs[v] is Sent) by {
+        assert(xs[v] == b[a.len() + v]);
+    }
+}
+
 /// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
 #[verifier::spinoff_prover]
 proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
@@ -341,10 +355,7 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         assert(xs.len() == 0);
     } else {
         lemma_idle_other(h, cfg, run, units, ls, i, c, j);
-        assert(forall|v: int| 0 <= v < xs.len() ==> #[trigger] xs[v] == b[a.len() + v]);
-        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
-            assert(xs[v] == b[a.len() + v]);
-        }
+        lemma_idle_tail(a, b);
     }
 }
 

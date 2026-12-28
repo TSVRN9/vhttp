@@ -1147,6 +1147,7 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     ensures
         rests(h, cfg, whole(run, units, ls)[j]),
 {
+    hide(run_ok);
     let (ms, n) = (whole(run, units, ls), units.len() as int);
     lemma_stayed_end(h, cfg, run, units, ls, j, x);
     assert(led_of(run, units, n).0.ls == ls) by {
