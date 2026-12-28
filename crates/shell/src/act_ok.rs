@@ -84,16 +84,6 @@ pub open spec fn stays(h: Seq<Ev>, l: Life) -> bool {
     exists|x: Addr| #[trigger] one_address(h, l, x)
 }
 
-/// The reason that `frame_ok` asks of a RESET_STREAM of stream `id` with `c`.
-pub open spec fn reset_reasons(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, id: u64, c: u64) -> bool {
-    let g = frames_in(h, a);
-    ||| echoes_stop(g, id, c)
-    ||| read_ids(a).contains(id) && (h3::api_spec::h3_refused::rfc_h3_abort(h3_seen(h, l, a), id, h3_read(a, id).1, c) && cuts_answer(h, cfg, l, a, id, c)
-        || c == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, id))
-    ||| reset_by(g, id) && (c == h3::codes::H3_REQUEST_INCOMPLETE || c == h3::codes::H3_REQUEST_CANCELLED)
-    ||| c == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
-}
-
 /// Of frame `f` sent in a packet of kind `k` to `to`, after the acts `a` and the frames `s`: what of `frame_ok` is not proved (carryovers mm-reset-through,
 /// mm-rec-paths).
 #[verifier::opaque]
@@ -107,11 +97,9 @@ pub open spec fn frame_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
         SpecFrame::ConnectionClose { .. } => true,
         // `sent_order`, `credit_open`
         SpecFrame::MaxData(_) | SpecFrame::MaxStreamData { .. } | SpecFrame::MaxStreams { .. } | SpecFrame::DataBlocked(_) | SpecFrame::StreamDataBlocked { .. } | SpecFrame::StreamsBlocked { .. } => true,
-        SpecFrame::ResetStream { stream_id, error_code, .. } => {
-            // `cut_let`, once each acknowledgment of the stream was taken in; `aborts_let` does not yet say that a
-            // reason read in the request is one to give up the answer too
-            &&& crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
-            &&& crate::aborted::read_reason(h, l, a, stream_id, error_code) ==> reset_reasons(h, cfg, l, a, s, stream_id, error_code)
+        SpecFrame::ResetStream { stream_id, .. } => {
+            // `cut_let`, once each acknowledgment of the stream was taken in
+            crate::cut_let::counted_on(h, a, stream_id) || !all_through(h, a, stream_id)
         },
         // `aborts_let`
         SpecFrame::StopSending { .. } => true,
@@ -345,6 +333,7 @@ proof fn lemma_other_arm(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: S
     reveal(frame_fine);
     reveal(frame_had);
     reveal(read_reason);
+    reveal(answer_given_up);
     reveal(over_there);
     reveal(frame_left);
     reveal(id_counted);
