@@ -11,7 +11,10 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_close;
 use quic::frame::SpecFrame;
+use quic::api_spec::p4d::conf_limit;
+use quic::codes::PN_MAX;
 use quic::payload::PacketKind;
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -135,6 +138,108 @@ proof fn lemma_them_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
         let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Reset;
         let n = lemma_act_in(a, b, i);
         assert(b[n] is Reset);
+    }
+}
+
+/// Nothing more may be sent beside the one acts if beside the other: a space's keys sealed all they may.
+#[verifier::spinoff_prover]
+proof fn lemma_keys_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        alike(l, m, a, b),
+        !discarded(h, cfg, l, a, k),
+        sealed(a, k, 0) >= conf_limit(),
+    ensures
+        !discarded(h, cfg, m, b, k),
+        sealed(b, k, 0) >= conf_limit(),
+{
+    hide(discarded);
+    hide(sealed);
+    lemma_turn(l, m, a, b);
+    if discarded(h, cfg, m, b, k) {
+        lemma_discarded(h, cfg, m, l, b, a, k);
+    }
+    lemma_blind_sealing(h, a, k, 0);
+    lemma_blind_sealing(h, b, k, 0);
+}
+
+/// Or no packet number size is left.
+#[verifier::spinoff_prover]
+proof fn lemma_size_spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, k: PacketKind)
+    requires
+        alike(l, m, a, b),
+        !discarded(h, cfg, l, a, k),
+        sent_since_ack(h, a, k) + 1 >= pow2(31),
+    ensures
+        !discarded(h, cfg, m, b, k),
+        sent_since_ack(h, b, k) + 1 >= pow2(31),
+{
+    hide(discarded);
+    hide(pkts);
+    hide(top_named);
+    lemma_turn(l, m, a, b);
+    if discarded(h, cfg, m, b, k) {
+        lemma_discarded(h, cfg, m, l, b, a, k);
+    }
+    lemma_folds(h, cfg, l, m, a, b);
+    lemma_blind_sealing(h, a, k, 0);
+    lemma_blind_sealing(h, b, k, 0);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_spent_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        spent(h, cfg, l, a),
+    ensures
+        spent(h, cfg, m, b),
+{
+    hide(discarded);
+    hide(sealed);
+    hide(pkts);
+    hide(sent_since_ack);
+    hide(count_of);
+    if !discarded(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit() {
+        lemma_keys_spent(h, cfg, l, m, a, b, PacketKind::Initial);
+    } else if !discarded(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit() {
+        lemma_keys_spent(h, cfg, l, m, a, b, PacketKind::Handshake);
+    } else if count_of(pkts(h, a), PacketKind::OneRtt) >= PN_MAX {
+        lemma_blind_sealing(h, a, PacketKind::OneRtt, 0);
+        lemma_blind_sealing(h, b, PacketKind::OneRtt, 0);
+    } else {
+        let k = choose|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31);
+        lemma_size_spent(h, cfg, l, m, a, b, k);
+    }
+}
+
+proof fn lemma_shut_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        closed_by_us(h, a) is Some,
+    ensures
+        closed_by_us(h, b) is Some,
+{
+    lemma_strip_shut(h, a);
+    lemma_strip_shut(h, b);
+}
+
+/// What `ending` says of the one it says of the other.
+#[verifier::spinoff_prover]
+pub proof fn lemma_blind_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+        ending(h, cfg, l, a),
+    ensures
+        ending(h, cfg, m, b),
+{
+    hide(must_close);
+    if closed_by_us(h, a) is Some {
+        lemma_shut_same(h, cfg, l, m, a, b);
+    } else if closed_by_them(h, a) {
+        lemma_them_same(h, cfg, l, m, a, b);
+    } else if must_close(h, cfg, l, a) {
+        lemma_must_shut(h, cfg, l, m, a, b);
+    } else {
+        lemma_spent_same(h, cfg, l, m, a, b);
     }
 }
 

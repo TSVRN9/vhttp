@@ -79,7 +79,9 @@ The ways out, each with its reason:
 - the client gave the ID, its number or its token twice with something else beside it (`rfc_cids::contradicts`, §19.15);
 - another connection, there or gone, was given the same token before the datagram came (`given_elsewhere`; §10.3.1: "The same stateless reset token MUST NOT be used for multiple connection IDs"). `CidTable::apply` keeps the first, and when
   that connection ends the second one's token is in no table, so "gone" cannot be left out;
-- the connection was over (`was_over`), or the turn's draw was unlucky.
+- the connection was over (`was_over`), or the turn's draw was unlucky. In `resets_left::reset_corner` the first is narrowed: a life that was over and is `ending` by the end of the datagram's turn (it sent a CONNECTION_CLOSE, took the
+  client's or a reset, had something that must end it, or used up a count) meets `reset_seen` as it is (`lemma_one_heard`, `blind_timely::lemma_blind_ending`). Left of it, of lives over and not `ending`, as far as read and not proved: a
+  close that the turn did not send, or one dropped unsent by a drain, for a reason that did not have to end it (a MAY or SHOULD); and a connection over for a time, a path or retired IDs whose state is not yet gone.
 
 Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
 

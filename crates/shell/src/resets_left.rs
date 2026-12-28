@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::blind::*;
 use crate::blind_recv::*;
 use crate::blind_rest::*;
+use crate::blind_gone::lemma_starts_take;
+use crate::blind_timely::lemma_blind_ending;
 use crate::client_reset::acts_reset;
 use crate::master::*;
 use crate::reset_out::*;
@@ -16,11 +18,12 @@ use crate::theorem::*;
 verus! {
 
 /// Where nothing is proved of a Stateless Reset for life `j` in `h[at]`: the datagram's first bytes name a connection there, or another life was given
-/// the token too (the client's fault, §10.3.1), or the life was over when it came, or the token is of no ID in use that its client gave without
-/// contradiction (§19.15) and that was not retired by the time the datagram was read.
+/// the token too (the client's fault, §10.3.1), or the life was over when it came and by the end of that turn still is not `ending` (no close sent or
+/// taken, nothing that had to end it, no count used up), or the token is of no ID in use that its client gave without contradiction (§19.15) and that
+/// was not retired by the time the datagram was read.
 pub open spec fn reset_corner(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, j: int) -> bool {
     !names_nobody(h, ls, at) || given_elsewhere(h, ls, at, j) || exists|m: int| #[trigger] there_by(h, ls[j], at, m) && (was_over(h, cfg, ls[j], m, at)
-        || !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])))
+        && !ending(h, cfg, ls[j], in_turn(h, ls[j], at)) || !token_alone(h, ls[j].acts.take(m), ev_data(h[at]), ev_peer(h[at])))
 }
 
 pub proof fn lemma_clock_next(h: Seq<Ev>, at: int)
@@ -104,11 +107,43 @@ proof fn lemma_reset_ends(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, e: int)
     assert(was_reset(b));
 }
 
+/// The acts by the turn's end are the same but for loss recovery's.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_alike(h: Seq<Ev>, l: Life, m: Life, at: int)
+    requires
+        same_life(l, m),
+        life_timed(h, l),
+        life_timed(h, m),
+    ensures
+        alike(l, m, in_turn(h, l, at), in_turn(h, m, at)),
+{
+    let t = next_clock(h, at);
+    lemma_blind_until(l, m, t);
+    reveal(same_life);
+    lemma_strip_len(l.acts);
+    if until_tick(m, t) is Some {
+        let i = choose|i: int| 0 <= i < m.acts.len() && m.acts[i] == (Act::Tick { at: t });
+        let n = lemma_place(l.acts, m.acts, i);
+        assert(l.acts[n] == (Act::Tick { at: t }));
+        let e = choose|e: int| 0 <= e < l.acts.len() && l.acts[e] == (Act::Tick { at: t });
+        assert(e == n) by {
+            if e < n {
+                assert(l.acts[e] is Tick && l.acts[n] is Tick);
+            } else if n < e {
+                assert(l.acts[n] is Tick && l.acts[e] is Tick);
+            }
+        }
+        lemma_starts_take(l.acts, n);
+        lemma_starts_take(m.acts, i);
+    }
+}
+
 /// One life: outside the corners the datagram ended it, by the acts with loss recovery's too.
 #[verifier::spinoff_prover]
 proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at: int, j: int)
     requires
         same_life(ls[j], m),
+        life_timed(h, ls[j]),
         life_timed(h, m),
         acts_reset(h, m),
         0 <= at,
@@ -124,6 +159,14 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, m: Life, at
     reveal(reset_heard);
     let n = choose|n: int| #[trigger]
         there_by(h, l, at, n) && (was_over(h, cfg, l, n, at) || !token_alone(h, l.acts.take(n), ev_data(h[at]), ev_peer(h[at])) || reset_then(l, n, at));
+    assert(there_by(h, l, at, n));
+    if !reset_then(l, n, at) {
+        // it was over, and outside the corners `ending`
+        assert(was_over(h, cfg, l, n, at) && ending(h, cfg, l, in_turn(h, l, at)));
+        lemma_turn_alike(h, l, m, at);
+        lemma_blind_ending(h, cfg, l, m, in_turn(h, l, at), in_turn(h, m, at));
+        return;
+    }
     let e = choose|e: int| n <= e < l.acts.len() && #[trigger] l.acts[e] == (Act::Reset { at });
     assert(crate::reset_out::reset_then(l, n, at));
     assert(strip(l.acts) == strip(m.acts)) by {
