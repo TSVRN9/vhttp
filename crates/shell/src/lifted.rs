@@ -285,7 +285,7 @@ pub proof fn lemma_lift_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: S
 
 /// A refusing close.
 #[verifier::spinoff_prover]
-pub(crate) proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, at: int)
+proof fn lemma_lift_refusal(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, at: int)
     requires
         old.cfg == cfg,
         old.hist.len() > 0 && old.hist[0] is Start,

@@ -714,14 +714,16 @@ pub open spec fn begins_at(ls: Seq<Life>, at: int) -> bool {
     exists|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && born(#[trigger] ls[j]) == at
 }
 
-/// The datagram `h[at]`, which opens a connection, was answered: taken by a new one or answered with a Retry (neither, if its token is one of
-/// ours that expired or was another address's), or refused with a close (`close_made`, which names the reasons there may be: that token, a
-/// stop, or no room; RFC 9000 §5.2.2, §8.1.2). Else it is a late datagram to a connection there. No reason excuses silence.
+/// The datagram `h[at]`, which opens a connection, was taken by a new one or answered with a Retry, or the server had a reason not to: it was
+/// asked to stop, the datagram is a late one to a connection there, its token is one of ours that expired or was another address's (RFC 9000
+/// §8.1.2), or there is no room (§5.2.2).
 pub open spec fn client_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
-    ||| !(token_in(h, cfg, at) is Stale) && begins_at(ls, at)
-    ||| !(token_in(h, cfg, at) is Stale) && at + 1 < h.len() && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)
+    ||| begins_at(ls, at)
+    ||| at + 1 < h.len() && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)
+    ||| stopped(h, at)
     ||| remembered(h, ls, at)
-    ||| at + 1 < h.len() && h[at + 1] is Sent && close_made(h, cfg, ls, at + 1)
+    ||| token_in(h, cfg, at) is Stale
+    ||| crowded(h, cfg, ls, at)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.6

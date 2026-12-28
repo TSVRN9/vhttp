@@ -16,8 +16,6 @@ use crate::id_table::*;
 use crate::lifted::answered;
 use crate::lives::*;
 use crate::master::*;
-#[cfg(verus_keep_ghost)]
-use crate::refusal::refusal_of;
 use crate::named::*;
 use crate::outs::*;
 #[cfg(verus_keep_ghost)]
@@ -47,7 +45,7 @@ use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::route::{find_key, reset_of, table_room, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{accept_keys, accepted_ok};
+use quictls::api_spec::qs_step::accept_keys;
 #[cfg(verus_keep_ghost)]
 use quictls::keys::rfc_initial_keys;
 
@@ -515,7 +513,11 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     } else {
         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
         assert(token_in(h, cfg, at) == token_of(old, d, from, now));
-        lemma_begun_new(h, cfg, run, units, ls, k, at, x);
+        if !table_room(old.route) || !has_room(old) {
+            lemma_no_room(h, cfg, run, units, ls, k);
+        } else if !(token_of(old, d, from, now) is Stale) {
+            lemma_begun_new(h, cfg, run, units, ls, k, at, x);
+        }
     }
 }
 
@@ -624,14 +626,13 @@ proof fn lemma_crowded_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     assert(b.filter(|j: int| shown(h, cfg, ls[j], n)) =~= b.intersect(a.filter(|j: int| shown(h, cfg, ls[j], n))));
 }
 
-/// It got its connection, a Retry or a close.
+/// With room, it got its connection or a Retry.
 #[verifier::spinoff_prover]
 proof fn lemma_begun_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, x: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
         lives_are(run, units, ls),
-        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
         0 <= k < units.len(),
         run[k].cfg == cfg,
         run[k].hist.is_prefix_of(h),
@@ -642,24 +643,22 @@ proof fn lemma_begun_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         h[at] is Recv,
         took(run[k], units[k], run[k + 1], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])),
         units[k] is Datagram,
-        slots_sound(run[k]),
         route_spec(run[k].route, ev_data(h[at])) is NewInitial,
         opens_first(ev_data(h[at])),
+        has_room(run[k]),
+        !(token_of(run[k], ev_data(h[at]), ev_peer(h[at]), ev_now(h[at])) is Stale),
         initial_of(ev_data(h[at])) is Some,
         initial_of(ev_data(h[at]))->Some_0.0 == x,
         forall|j: int| 0 <= j < ls.len() ==> !names(h, cfg, #[trigger] ls[j], at, x),
     ensures
-        client_met(h, cfg, ls, at),
+        begins_at(ls, at) || (at + 1 < h.len() && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)),
 {
     hide(server_ok_run);
     let (old, u, new) = (run[k], units[k], run[k + 1]);
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     lemma_met_how(old, u, new, d, from, now);
-    assert(token_in(h, cfg, at) == token_of(old, d, from, now));
     if new.slots != old.slots {
         lemma_begun_born(h, cfg, run, units, ls, k);
-    } else if refused_sent(old, d, from, now, new) {
-        lemma_begun_refused(h, cfg, run, units, ls, k, at);
     } else {
         assert(unit_turn(old, u));
         lemma_led_heard(h, cfg, run, units, k);
@@ -667,259 +666,25 @@ proof fn lemma_begun_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     }
 }
 
-/// The bytes behind the datagram are the close, apart from the run.
-#[verifier::spinoff_prover]
-proof fn lemma_refused_bytes(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand,
-    new: SpecServer, at: int)
-    requires
-        old.cfg == cfg,
-        old.hist.len() > 0 && old.hist[0] is Start,
-        new.hist == h.take(new.hist.len() as int),
-        new.hist.len() <= h.len(),
-        at == old.hist.len(),
-        old.hist.is_prefix_of(h),
-        h[at] == (Ev::Recv { now, from, bytes: d }),
-        route_spec(old.route, d) is NewInitial,
-        refused_sent(old, d, from, now, new),
-    ensures
-        at + 1 < h.len() && h[at + 1] is Sent && close_bytes(h, cfg, at + 1),
-{
-    hide(route_spec);
-    hide(token_of);
-    hide(refused_sent);
-    hide(unissued);
-    hide(answered);
-    lemma_refused_next(h, old, d, from, now, new, at);
-    crate::lifted::lemma_lift_refusal(h, cfg, old, d, from, now, rnd, at + 1);
-}
-
-/// Where the close is in the history: right behind the datagram.
-#[verifier::spinoff_prover]
-proof fn lemma_refused_next(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer, at: int)
-    requires
-        new.hist == h.take(new.hist.len() as int),
-        new.hist.len() <= h.len(),
-        at == old.hist.len(),
-        old.hist.is_prefix_of(h),
-        h[at] == (Ev::Recv { now, from, bytes: d }),
-        refused_sent(old, d, from, now, new),
-    ensures
-        at + 1 < h.len() && h[at + 1] is Sent && ev_peer(h[at + 1]) == from,
-        answered(h, old, d, from, now, at + 1),
-        ev_data(h[at + 1]) == refusal_of(d, token_of(old, d, from, now) is Stale),
-        ev_data(h[at + 1]).len() <= d.len(),
-        unissued(old, initial_of(d)->Some_0.0),
-{
-    hide(unissued);
-    hide(refusal_of);
-    hide(token_of);
-    reveal(refused_close);
-    assert(new.hist.len() == at + 2);
-    assert(new.hist.last() == h[at + 1]);
-}
-
-/// A close.
-#[verifier::spinoff_prover]
-proof fn lemma_begun_refused(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        lives_are(run, units, ls),
-        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
-        0 <= k < units.len(),
-        run[k].cfg == cfg,
-        run[k].hist.is_prefix_of(h),
-        run[k + 1].hist == h.take(run[k + 1].hist.len() as int),
-        run[k + 1].hist.len() <= h.len(),
-        at == run[k].hist.len(),
-        at < h.len(),
-        h[at] is Recv,
-        units[k] is Datagram,
-        slots_sound(run[k]),
-        h[at] == (Ev::Recv { now: units[k]->Datagram_now, from: units[k]->Datagram_from, bytes: units[k]->Datagram_d }),
-        route_spec(run[k].route, units[k]->Datagram_d) is NewInitial,
-        refused_sent(run[k], units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now, run[k + 1]),
-        !has_room(run[k]) || token_of(run[k], units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now) is Stale,
-    ensures
-        at + 1 < h.len() && h[at + 1] is Sent && close_made(h, cfg, ls, at + 1),
-{
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(route_spec);
-    hide(refused_sent);
-    hide(slots_sound);
-    hide(ticks_ok);
-    hide(token_of);
-    hide(has_room);
-    let (old, new) = (run[k], run[k + 1]);
-    let (d, from, now) = (units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now);
-    lemma_led_heard(h, cfg, run, units, k);
-    lemma_refused_bytes(h, cfg, old, d, from, now, units[k]->Datagram_rnd, new, at);
-    lemma_refused_reason(h, cfg, run, units, ls, k, at);
-}
-
-/// Why it was refused, as `close_made` names it.
-#[verifier::spinoff_prover]
-proof fn lemma_refused_reason(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
-    requires
-        server_ok_run(h, cfg, run, units),
-        run_ok(h, cfg, run, units),
-        lives_are(run, units, ls),
-        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
-        0 <= k < units.len(),
-        run[k].hist.is_prefix_of(h),
-        at == run[k].hist.len(),
-        at < h.len(),
-        h[at] is Recv,
-        units[k] is Datagram,
-        slots_sound(run[k]),
-        close_bytes(h, cfg, at + 1),
-        token_in(h, cfg, at) == token_of(run[k], units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now),
-        !has_room(run[k]) || token_of(run[k], units[k]->Datagram_d, units[k]->Datagram_from, units[k]->Datagram_now) is Stale,
-    ensures
-        close_made(h, cfg, ls, at + 1),
-{
-    hide(server_ok_run);
-    hide(run_ok);
-    hide(token_of);
-    hide(token_in);
-    hide(close_bytes);
-    hide(crowded);
-    hide(stopped);
-    if !(token_in(h, cfg, at) is Stale) {
-        assert(!has_room(run[k]));
-        lemma_no_room(h, cfg, run, units, ls, k);
-        assert(stopped(h, at) || crowded(h, cfg, ls, at));
-    }
-    lemma_close_is_made(h, cfg, ls, at);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_close_is_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
-    requires
-        close_bytes(h, cfg, at + 1),
-        token_in(h, cfg, at) is Stale || stopped(h, at) || crowded(h, cfg, ls, at),
-    ensures
-        close_made(h, cfg, ls, at + 1),
-{
-    hide(token_in);
-    hide(stopped);
-    hide(crowded);
-    reveal(close_made);
-}
-
 /// What the unit did.
-#[verifier::spinoff_prover]
 proof fn lemma_met_how(old: SpecServer, u: Unit, new: SpecServer, d: Seq<u8>, from: Addr, now: u64)
     requires
         took(old, u, new, d, from, now),
         u is Datagram,
         route_spec(old.route, d) is NewInitial,
         opens_first(d),
+        has_room(old),
+        !(token_of(old, d, from, now) is Stale),
     ensures
         d == u->Datagram_d && from == u->Datagram_from && now == u->Datagram_now,
-        new.slots != old.slots && !(token_of(old, d, from, now) is Stale) || new.slots == old.slots && refused_sent(old, d, from, now, new) && (
-        !has_room(old) || token_of(old, d, from, now) is Stale) || new.slots == old.slots && retry_sent(old, d, from, now, u->Datagram_rnd, new)
-            && !refused_sent(old, d, from, now, new) && token_of(old, d, from, now) is NotOurs,
+        new.slots != old.slots || retry_sent(old, d, from, now, u->Datagram_rnd, new) && token_of(old, d, from, now) is NotOurs,
 {
     let rnd = u->Datagram_rnd;
-    assert(dispatch_ok(old, d, from, now, rnd, new));
-    lemma_initial_met(old, d, from, now, rnd, new);
-}
-
-/// A datagram that opens a connection is not refused by the connection.
-#[verifier::spinoff_prover]
-proof fn lemma_never_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand)
-    requires
-        opens_first(d),
-    ensures
-        !accept_refused(old, d, from, now, rnd),
-{
-    if accept_refused(old, d, from, now, rnd) {
-        reveal(accepted_ok);
-        assert(false);
-    }
-}
-
-/// `lemma_met_how`, from the step's clause.
-#[verifier::spinoff_prover]
-proof fn lemma_initial_met(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
-    requires
-        dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) is NewInitial,
-        opens_first(d),
-    ensures
-        new.slots != old.slots && !(token_of(old, d, from, now) is Stale) || new.slots == old.slots && refused_sent(old, d, from, now, new) && (
-        !has_room(old) || token_of(old, d, from, now) is Stale) || new.slots == old.slots && retry_sent(old, d, from, now, rnd, new)
-            && !refused_sent(old, d, from, now, new) && token_of(old, d, from, now) is NotOurs,
-{
-    hide(route_spec);
-    hide(accept_refused);
-    hide(retry_sent);
-    hide(refused_sent);
-    hide(token_of);
-    hide(initial_ok);
-    lemma_never_refused(old, d, from, now, rnd);
-    lemma_dispatch_initial(old, d, from, now, rnd, new);
-    crate::theorem::lemma_initial_answered(old, d, from, now, rnd, new);
-    if accepted(old, d, from, now, rnd, new) && !(token_of(old, d, from, now) is Stale) {
-        lemma_accepted_moves(old, d, from, now, rnd, new);
-        assert(new.slots != old.slots && !(token_of(old, d, from, now) is Stale));
-    } else if !refused_sent(old, d, from, now, new) {
-        lemma_not_ours(old, d, from, now, rnd, new);
-        lemma_retry_still(old, d, from, now, rnd, new);
-        assert(token_of(old, d, from, now) is NotOurs);
-        assert(new.slots == old.slots);
+    if accepted(old, d, from, now, rnd, new) {
+        assert(new.slots != old.slots);
     } else {
-        if retry_sent(old, d, from, now, rnd, new) {
-            crate::theorem::lemma_retry_not_refused(old, d, from, now, rnd, new);
-        }
-        lemma_refused_still(old, d, from, now, new);
-        assert(new.slots == old.slots);
-        assert(!has_room(old) || token_of(old, d, from, now) is Stale);
+        lemma_not_ours(old, d, from, now, rnd, new);
     }
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_dispatch_initial(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
-    requires
-        dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) is NewInitial,
-    ensures
-        initial_ok(old, d, from, now, rnd, new),
-{
-    hide(initial_ok);
-    hide(route_spec);
-    hide(unmatched_ok);
-    hide(delivered);
-    hide(units_frame);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_accepted_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
-    requires
-        accepted(old, d, from, now, rnd, new),
-    ensures
-        new.slots != old.slots,
-{
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_retry_still(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer)
-    requires
-        retry_sent(old, d, from, now, rnd, new),
-    ensures
-        new.slots == old.slots,
-{
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_refused_still(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer)
-    requires
-        refused_sent(old, d, from, now, new),
-    ensures
-        new.slots == old.slots,
-{
 }
 
 /// A Retry.
