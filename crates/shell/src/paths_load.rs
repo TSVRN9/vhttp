@@ -298,7 +298,7 @@ pub proof fn lemma_load_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r:
 }
 
 /// Acts that are not recovery's forget no path, so none do with recovery's.
-proof fn lemma_no_drop(a: Seq<Act>, b: Seq<Act>)
+pub proof fn lemma_no_drop(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
         no_drop(b),
