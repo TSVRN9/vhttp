@@ -55,6 +55,10 @@ use crate::mem_ask::{m_turn, BOOT_MEM, TURN_MEM};
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
+use crate::refusal::rfc_refusal;
+#[cfg(verus_keep_ghost)]
+use quic::refusal::refusal_code;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet};
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
@@ -857,12 +861,62 @@ pub open spec fn reset_answers(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
         == Some(ev_data(h[at]))
 }
 
-/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry to an
-/// Initial for no ID that a connection there gave its client, or a Stateless Reset.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.2
+//# If a server refuses to accept a new connection, it SHOULD send an
+//# Initial packet containing a CONNECTION_CLOSE frame with error code
+//# CONNECTION_REFUSED.
+/// The datagram `h[at]` is the close that refuses the client Initial `h[at - 1]`: back to the address it came from, the
+/// bytes `rfc_refusal` gives for its connection IDs (INVALID_TOKEN if it carries a token of ours that expired or was
+/// another address's, RFC 9000 §8.1.2, CONNECTION_REFUSED else), and no more of them than came (§8.1). And the server has
+/// a reason: that token, a stop, or no room (`crowded`). Nothing else refuses with a close.
+#[verifier::opaque]
+pub open spec fn close_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    &&& close_bytes(h, cfg, at)
+    &&& token_in(h, cfg, at - 1) is Stale || stopped(h, at - 1) || crowded(h, cfg, ls, at - 1)
+}
+
+/// `close_made` without its reason: the packet.
+#[verifier::opaque]
+pub open spec fn close_bytes(h: Seq<Ev>, cfg: SpecConfig, at: int) -> bool {
+    let d = ev_data(h[at - 1]);
+    &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == ev_peer(h[at - 1]) && ev_data(h[at]).len() <= d.len()
+    &&& d.len() >= MIN_INITIAL_DATAGRAM
+    &&& initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20 && ev_data(h[at]) == rfc_refusal(
+        dcid,
+        scid,
+        refusal_code(token_in(h, cfg, at - 1) is Stale),
+    )
+}
+
+/// A Retry packet is no refusing close: its first byte says so.
+pub proof fn lemma_retry_no_close(h: Seq<Ev>, cfg: SpecConfig, at: int, scid: Seq<u8>, c: Seq<u8>, t: Seq<u8>, dcid: Seq<u8>)
+    requires
+        ev_data(h[at]) == rfc_retry_packet(scid, c, t, dcid),
+    ensures
+        !close_bytes(h, cfg, at),
+{
+    reveal(close_bytes);
+    let x = ev_data(h[at]);
+    assert(x[0] == 0xf0u8);
+    let d = ev_data(h[at - 1]);
+    if let Some((od, sc, _)) = initial_of(d) {
+        let code = refusal_code(token_in(h, cfg, at - 1) is Stale);
+        if od.len() <= 20 && sc.len() <= 20 {
+            crate::refusal::lemma_rfc_refusal_first(od, sc, code);
+            assert(x != rfc_refusal(od, sc, code)) by {
+                assert(0xf0u8 & 0xf0u8 != 0xc0u8) by (bit_vector);
+            }
+        }
+    }
+}
+
+/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry or a
+/// refusing close to an Initial for no ID that a connection there gave its client, or a Stateless Reset.
 pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
     ||| retry_made(h, cfg, at) && forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at))
+    ||| close_made(h, cfg, ls, at) && forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at))
     ||| stateless_reset(h, cfg, ls, at)
 }
 
@@ -899,6 +953,7 @@ pub open spec fn retry_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
     ||| sent_by_life(ls, at)
     ||| versions_told(h, at)
     ||| (forall|j: int| 0 <= j < ls.len() ==> !names_first(h, cfg, #[trigger] ls[j], at - 1, dcid_retried(h, at))) && retry_apart(h, cfg, ls, at) && retry_once(h, ls, at)
+    ||| close_made(h, cfg, ls, at)
     ||| stateless_reset(h, cfg, ls, at)
 }
 
