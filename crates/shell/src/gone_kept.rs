@@ -951,6 +951,7 @@ proof fn lemma_kept_step(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: Conn
         run[i].hist.is_prefix_of(run[i + 1].hist),
         run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c),
         state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, t, n), run[i].slots[c].q.h3s.conn),
+        quictls::api_spec::qs_view::stash_on_path(run[i].slots[c].q),
     ensures
         state_told(run[i + 1].hist, run[i + 1].last_now, since_to(run, units, i + 1, c, t, n), run[i + 1].slots[c].q.h3s.conn),
 {
@@ -1001,6 +1002,7 @@ pub proof fn lemma_kept_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist && run[i].hist.len() <= run[i + 1].hist.len());
         }
         assert(run[i].slots.contains_key(c) && run[k].slots.contains_key(c));
+        crate::gone::lemma_stash(h, cfg, run, units, i, c);
         lemma_kept_step(run, units, i, c, t, n);
     }
 }

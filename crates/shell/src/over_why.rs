@@ -421,6 +421,7 @@ proof fn lemma_shown_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: S
         times_up(h, cfg, l, a) || exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, a, k, app, c),
     ensures
         end_known(h, cfg, l, b, at),
+        exists|n: int| #[trigger] end_shown(h, cfg, l, b, n),
 {
     reveal(end_known);
     assert(b.take(a.len() as int) == a);
@@ -518,6 +519,7 @@ proof fn lemma_drain_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         }),
     ensures
         end_told(h, b, run[k].hist.len() as int),
+        crate::gone_home::end_told_home(h, b, run[k].hist.len() as int),
 {
     hide(server_ok_run);
     let (s, w) = (run[m], led_of(run, units, m).0);
@@ -561,7 +563,8 @@ pub proof fn lemma_shut_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     ensures
         ({
             let w = led_of(run, units, k).0;
-            end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+            &&& end_known(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, at)
+            &&& crate::gone_home::end_told_home(h, w.ls[w.who[c]].acts, at) || exists|n: int| #[trigger] end_shown(h, cfg, ls[w.who[c]], w.ls[w.who[c]].acts, n)
         }),
 {
     hide(server_ok_run);
