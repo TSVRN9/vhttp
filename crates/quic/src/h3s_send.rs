@@ -732,7 +732,7 @@ proof fn lemma_send_budget(n: nat)
     assert(B_PUMP == 8192);
     assert(x_fstep() == 0x5_0070);
     assert(x_sweep() == 104 * 0x9_0070);
-    assert(x_flush() == 0x4800 * 8192 + 16 * 0x9_0070);
+    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x9_0070);
     let k = x_h3s_call(n);
     assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
     assert((0 + 1) * k == k) by (nonlinear_arith);

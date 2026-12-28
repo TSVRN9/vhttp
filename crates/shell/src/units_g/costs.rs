@@ -191,7 +191,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     assert(B_PUMP == 8192 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0150 && MAX_DATAGRAM == 1200);
     assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1057105) + u);
     quic::api::cost::lemma_conn_cost_values();
-    assert(x_adm(d) == 0x4800 * d + 0x4800 * 19 + 0x4800 * 256 + 2 * 0x4_0000 + 0x100);
+    assert(x_adm(d) == 0x1_6000 * d + 0x1_6000 * 19 + 0x1_6000 * 256 + 2 * 0x4_0000 + 0x100);
     assert(a * (d + 1057105) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 1057104) by (nonlinear_arith)
         requires
             a == 0x200_0000,
