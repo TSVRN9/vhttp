@@ -21,7 +21,7 @@ use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::ld_timer::rfc_pto_time_and_space;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::{est_dur, pc_declared, pc_rtt};
+use quic::api::recovery::{controller_takes, est_dur, pc_declared, pc_due, pc_rtt};
 use quic::api_spec::conn_api::{SpecPathRtt, SpecRecBatch, SpecRecord, SpecRecovery};
 #[cfg(verus_keep_ghost)]
 use quic::api::recovery::sp;
