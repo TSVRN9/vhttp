@@ -200,16 +200,6 @@ pub fn wipe_u64x4(a: &mut [u64; 4])
 
 #[inline(never)]
 #[ct::secret(a)]
-pub fn wipe_u64x5(a: &mut [u64; 5])
-    ensures
-        final(a)@ == Seq::new(5, |i: int| 0u64),
-{
-    *a = [0u64; 5];
-    assert(a@ =~= Seq::new(5, |i: int| 0u64));
-}
-
-#[inline(never)]
-#[ct::secret(a)]
 pub fn wipe_u64x64(a: &mut [u64; 64])
     ensures
         final(a)@ == Seq::new(64, |i: int| 0u64),
