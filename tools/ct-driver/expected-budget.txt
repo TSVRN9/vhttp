@@ -369,6 +369,7 @@ none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connec
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_room Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_stop_sending Unsupported
+none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_unread Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_was_reset Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::stream_write Unsupported
 none quic::conn::api_impl::<impl quic::api::conn::ConnApi for quic::conn::Connection>::teardown_pending Unsupported
@@ -412,6 +413,7 @@ none quic::conn::cids::part_acked_b Unsupported
 none quic::conn::cids::part_lost_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::discard_b Unsupported
 none quic::conn::close::<impl quic::conn::Connection>::retire_rs_one_rtt_b Unsupported
+none quic::conn::getters::<impl quic::conn::Connection>::stream_unread_b Unsupported
 none quic::conn::getters::<impl quic::conn::Connection>::stream_was_reset_b Unsupported
 none quic::conn::helpers::scan_frames_b Unresolved
 none quic::conn::helpers::tick_pdrop Unsupported
@@ -856,6 +858,7 @@ none quic::streams::recv::send_ctl_b Unsupported
 none quic::streams::release::<impl quic::streams::Streams>::release_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::flush_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::part_reset_b Unsupported
+none quic::streams::send::<impl quic::streams::Streams>::part_unread_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::reset_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::send_room_b Unsupported
 none quic::streams::send::<impl quic::streams::Streams>::write_at_b Unsupported
