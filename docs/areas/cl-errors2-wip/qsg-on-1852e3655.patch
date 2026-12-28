@@ -1,0 +1,637 @@
+diff --git a/crates/quictls/src/qsg/kp.rs b/crates/quictls/src/qsg/kp.rs
+index a66bd7288..7c69212a1 100644
+--- a/crates/quictls/src/qsg/kp.rs
++++ b/crates/quictls/src/qsg/kp.rs
+@@ -37,6 +37,16 @@ use quic::api_spec::p4d::*;
+ #[cfg(verus_keep_ghost)]
+ use quic::api_spec::p4d_order::*;
+ use quic::api_spec::p4d_pipe::*;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::passes::{lemma_pass_moved, lemma_passes_moved, open_next_kp, pass_at, pass_due, passes, PassCx};
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::pipe_step::{pass_cx, pipe_mid};
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::conn_step::{conn_step_on_datagram, conn_step_on_reset_candidate, conn_step_pass};
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::conn_view::SpecConn;
+ use quic::api_spec::h3s_view::SpecH3Server;
+ #[cfg(verus_keep_ghost)]
+ use quic::api_spec::pipe_step::largest3;
+@@ -437,6 +447,55 @@ pub proof fn lemma_next_timeout_kp(v: SpecQuicServer, a: Option<u64>, r: Option<
+     assert(c.v_rec_armed(r));
+ }
+ 
++/// With no key phase the passes read nothing of `nn`.
++#[verifier::spinoff_prover]
++proof fn lemma_pipe_nn(w: PassCx, w2: PassCx, c0: SpecConn, rx: quic::protect::SpecRx, f: nat, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        pipe_receive_rx(w, c0, rx, None, f, c, kp1, f1),
++        w2 == (PassCx { nn: w2.nn, pto: w2.pto, ..w }),
++    ensures
++        pipe_receive_rx(w2, c0, rx, None, f, c, kp1, f1),
++{
++    hide(conn_step_on_datagram);
++    hide(conn_step_on_reset_candidate);
++    hide(passes);
++    hide(conn_inv);
++    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, None, f, m, c1, c, kp1, f1);
++    quic::api_spec::passes::lemma_passes_none(w, w2, m, rx.end, f, c1, kp1, f1);
++    assert(pipe_mid(w2, c0, rx, None, f, m, c1, c, kp1, f1));
++}
++
++/// With no key phase the walk reads nothing of `nn`, and gives none.
++#[verifier::spinoff_prover]
++proof fn lemma_rx_nn(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, f: nat, nn: SpecKeyPair, nn2: SpecKeyPair, d: Seq<u8>, now: u64)
++    ensures
++        rx_of_kp(c, keys, None, f, nn, d, now) == rx_of_kp(c, keys, None, f, nn2, d, now),
++        rx_of_kp(c, keys, None, f, nn, d, now).1 is None,
++{
++    hide(rfc_open_datagram_kp);
++    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(c));
++    lemma_open_datagram_kp_none_eq(d, ks, f, largest3(c), nn, now, c.v_pto_spec(), nn2, now, c.v_pto_spec());
++    lemma_rx_moved(d, ks, None, f, largest3(c), nn, now, c.v_pto_spec());
++}
++
++/// The pipeline's step, from either pair: all its parts but the passes are the same terms.
++#[verifier::spinoff_prover]
++proof fn lemma_pipe_cx_nn(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, f: nat, nn: SpecKeyPair, nn2: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
++    rand: Seq<u8>, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        pipe_receive_rx(pass_cx(c0, keys, nn, d, path, now, rand), c0, rx_of_kp(c0, keys, None, f, nn, d, now).0, rx_of_kp(c0, keys, None, f, nn, d, now).1,
++            rx_of_kp(c0, keys, None, f, nn, d, now).2, c, kp1, f1),
++    ensures
++        pipe_receive_rx(pass_cx(c0, keys, nn2, d, path, now, rand), c0, rx_of_kp(c0, keys, None, f, nn2, d, now).0, rx_of_kp(c0, keys, None, f, nn2, d, now).1,
++            rx_of_kp(c0, keys, None, f, nn2, d, now).2, c, kp1, f1),
++{
++    hide(pipe_receive_rx);
++    hide(rx_of_kp);
++    lemma_rx_nn(c0, keys, f, nn, nn2, d, now);
++    let r = rx_of_kp(c0, keys, None, f, nn, d, now);
++    lemma_pipe_nn(pass_cx(c0, keys, nn, d, path, now, rand), pass_cx(c0, keys, nn2, d, path, now, rand), c0, r.0, r.2, c, kp1, f1);
++}
++
+ /// With no key phase the walk reads nothing of `nn`: the step holds for any pair (`qs_nn` is arbitrary then).
+ pub proof fn lemma_receive_nn(
+     o: SpecH3Server,
+@@ -457,10 +516,11 @@ pub proof fn lemma_receive_nn(
+     ensures
+         h3s_step_receive_kp(o, keys, None, f, nn2, d, path, now, rand, n, kp1, f1),
+ {
++    hide(pipe_receive_rx);
++    hide(rx_of_kp);
++    hide(pass_cx);
+     reveal(h3s_step_receive_kp);
+-    let ks = rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(o.conn));
+-    lemma_open_datagram_kp_none_eq(d, ks, f, largest3(o.conn), nn, now, o.conn.v_pto_spec(), nn2, now,
+-        o.conn.v_pto_spec());
++    lemma_pipe_cx_nn(o.conn, keys, f, nn, nn2, d, path, now, rand, n.conn, kp1, f1);
+ }
+ 
+ pub proof fn lemma_refeed_nn(
+@@ -501,7 +561,7 @@ pub open spec fn rx_keyed(s0: SpecQuicServer, s1: SpecQuicServer) -> bool {
+ }
+ 
+ #[verifier::spinoff_prover]
+-proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
++pub(super) proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+     requires
+         s0.keys.len() == 3,
+         h3s_step_receive_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+@@ -510,12 +570,46 @@ proof fn lemma_receive_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
+ {
+     hide(rx_of_kp);
+     hide(pipe_receive_rx);
++    hide(pass_cx);
+     reveal(h3s_step_receive_kp);
+-    super::pipe::lemma_pipe_step(s0.h3s.conn, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
+-    super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, super::pipe::dgram_g(d));
++    lemma_piped_kept(s0.h3s.conn, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
++    lemma_keyed_of(s0, s1, super::pipe::dgram_g(d));
++}
++
++#[verifier::spinoff_prover]
++proof fn lemma_keyed_of(s0: SpecQuicServer, s1: SpecQuicServer, g: nat)
++    requires
++        s1.h3s.conn.v_crypto_kept_g(s0.h3s.conn, g),
++        super::inv::tp_base(s1.h3s.conn, s0.h3s.conn),
++        super::inv::done_kept(s1.h3s.conn, s0.h3s.conn),
++        s0.keys[1] is None ==> hs_none_kept(s1.h3s.conn, s0.h3s.conn),
++    ensures
++        rx_keyed(s0, s1),
++{
++    super::pipe::lemma_kept_g_elim(s1.h3s.conn, s0.h3s.conn, g);
++}
++
++/// `lemma_pipe_step`, what `rx_keyed` reads of it.
++#[verifier::spinoff_prover]
++proof fn lemma_piped_kept(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64,
++    rand: Seq<u8>, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        keys.len() == 3,
++        pipe_receive_rx(pass_cx(c0, keys, nn, d, path, now, rand), c0, rx_of_kp(c0, keys, kp, f, nn, d, now).0, rx_of_kp(c0, keys, kp, f, nn, d, now).1,
++            rx_of_kp(c0, keys, kp, f, nn, d, now).2, c, kp1, f1),
++    ensures
++        c.v_crypto_kept_g(c0, super::pipe::dgram_g(d)),
++        super::inv::tp_base(c, c0),
++        super::inv::done_kept(c, c0),
++        keys[1] is None ==> hs_none_kept(c, c0),
++{
++    hide(rx_of_kp);
++    hide(pipe_receive_rx);
++    hide(pass_cx);
++    super::pipe::lemma_pipe_step(c0, keys, kp, f, nn, d, path, now, rand, c, kp1, f1);
+ }
+ 
+-proof fn lemma_refeed_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
++pub(super) proof fn lemma_refeed_conn(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+     requires
+         h3s_step_refeed_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+     ensures
+@@ -544,9 +638,7 @@ pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKe
+     ensures
+         kp_held(s1),
+ {
+-    reveal(h3s_step_receive_kp);
+-    lemma_rx_moved(d, rx_keys(s0.keys, quic::api_spec::pipe_step::opens_1rtt(s0.h3s.conn)), s0.kp, s0.failed_lh,
+-        largest3(s0.h3s.conn), nn, now, s0.h3s.conn.v_pto_spec());
++    lemma_step_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh);
+     lemma_receive_conn(s0, s1, nn, d, path, now, rand);
+     lemma_keyed_rx(s0, s1);
+     lemma_moved_ok(s0, s1, nn);
+@@ -720,6 +812,59 @@ proof fn lemma_walk_moved(
+     }
+ }
+ 
++/// The further passes go on with the walk: the key phase still moves at most one phase (RFC 9001 §6).
++#[verifier::spinoff_prover]
++proof fn lemma_passes_kp(w: PassCx, m: SpecConn, off: nat, a: Option<SpecKeyPhase>, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
++    f1: nat)
++    requires
++        passes(w, m, off, kp, f, n, kp1, f1),
++        kp_moved(a, kp, w.nn),
++    ensures
++        kp_moved(a, kp1, w.nn),
++    decreases w.d.len() - off,
++{
++    hide(rfc_unprotect_kp);
++    hide(pass_at);
++    hide(rfc_unprotect_kp);
++    if pass_due(w, m, off, kp, f) {
++        lemma_unprotect_moved(w.d.skip(off as int), w.keys, a, kp, f, w.largest, w.nn, w.now, w.pto);
++        let r = open_next_kp(w, off, kp, f);
++        if r.0.len() == 0 && r.1 is None {
++            lemma_passes_kp(w, m, r.4, a, r.2, r.3, n, kp1, f1);
++        } else {
++            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
++            lemma_passes_kp(w, b, r.4, a, r.2, r.3, n, kp1, f1);
++        }
++    }
++}
++
++/// The pipeline's step, the walk and the passes behind it, moves the key phase at most one phase and sends nothing.
++#[verifier::spinoff_prover]
++pub proof fn lemma_step_kp(o: SpecH3Server, keys: Seq<Option<SpecKeyPair>>, kp: Option<SpecKeyPhase>, f: nat, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
++    now: u64, rand: Seq<u8>, n: SpecH3Server, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        h3s_step_receive_kp(o, keys, kp, f, nn, d, path, now, rand, n, kp1, f1),
++    ensures
++        kp_moved(kp, kp1, nn),
++        n.conn.v_out_log() == o.conn.v_out_log(),
++{
++    hide(rx_of_kp);
++    reveal(h3s_step_receive_kp);
++    let r = rx_of_kp(o.conn, keys, kp, f, nn, d, now);
++    let w = pass_cx(o.conn, keys, nn, d, path, now, rand);
++    assert(kp_moved(kp, r.1, nn)) by {
++        reveal(rx_of_kp);
++        lemma_rx_moved(d, rx_keys(keys, quic::api_spec::pipe_step::opens_1rtt(o.conn)), kp, f, largest3(o.conn), nn, now, o.conn.v_pto_spec());
++    }
++    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, o.conn, r.0, r.1, r.2, m, c1, n.conn, kp1, f1);
++    lemma_passes_kp(w, m, r.0.end, kp, r.1, r.2, c1, kp1, f1);
++    lemma_pass_moved(o.conn, m, path, d.len() as usize, r.0.packets, r.0.error, now, rand, true);
++    lemma_passes_moved(o.conn, w, m, r.0.end, r.1, r.2, c1, kp1, f1);
++    lemma_unfold_v_out_log(o.conn);
++    lemma_unfold_v_out_log(c1);
++    lemma_unfold_v_out_log(n.conn);
++}
++
+ /// The datagram's walk: the key phase moves at most one phase, the failed count by at most its bytes.
+ pub proof fn lemma_rx_moved(
+     d: Seq<u8>,
+diff --git a/crates/quictls/src/qsg/limit.rs b/crates/quictls/src/qsg/limit.rs
+index 8d0f65fc8..a379a3e77 100644
+--- a/crates/quictls/src/qsg/limit.rs
++++ b/crates/quictls/src/qsg/limit.rs
+@@ -12,6 +12,14 @@ use crate::api_spec::qs_keyed::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::qs_met::past_limit;
+ #[cfg(verus_keep_ghost)]
++use crate::api_spec::qs_drops::cx_of;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::passes::{open_next_kp, pass_at, pass_due, passes, PassCx};
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::passes_flat::all_over;
++#[cfg(verus_keep_ghost)]
++use quic::api_spec::pipe_step::{pass_cx, pipe_mid};
++#[cfg(verus_keep_ghost)]
+ use quic::api_spec::p4d::*;
+ #[cfg(verus_keep_ghost)]
+ use quic::aead::SpecKeyPair;
+@@ -199,6 +207,77 @@ pub proof fn lemma_fails_refed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>,
+     reveal(worn_on);
+ }
+ 
++/// Where the failures pass the limit at or behind `off`, the passes count them past it, unless the connection ends first.
++#[verifier::spinoff_prover]
++proof fn lemma_passes_over_limit(w: PassCx, w2: PassCx, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>, f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>,
++    f1: nat)
++    requires
++        passes(w, m, off, kp, f, n, kp1, f1),
++        w2 == (PassCx { path: w2.path, rand: w2.rand, ..w }),
++        rx_over(kp, f) || all_over(w2, off, kp, f),
++    ensures
++        rx_over(kp1, f1) || !(n.v_phase_spec() is Open),
++    decreases w.d.len() - off,
++{
++    hide(rfc_unprotect_kp);
++    hide(pass_at);
++    if pass_due(w, m, off, kp, f) {
++        let r = open_next_kp(w, off, kp, f);
++        assert(open_next_kp(w2, off, kp, f) == r);
++        assert(off < r.4 <= w.d.len() && all_over(w2, r.4, r.2, r.3));
++        if r.0.len() == 0 && r.1 is None {
++            lemma_passes_over_limit(w, w2, m, r.4, r.2, r.3, n, kp1, f1);
++        } else {
++            let b = choose|b: SpecConn| #[trigger] pass_at(w, m, off, kp, f, b) && passes(w, b, r.4, r.2, r.3, n, kp1, f1);
++            lemma_passes_over_limit(w, w2, b, r.4, r.2, r.3, n, kp1, f1);
++        }
++    }
++}
++
++/// The passes of a datagram past the limit count it past, or end the connection.
++#[verifier::spinoff_prover]
++proof fn lemma_over_pipe(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        pipe_receive_rx(pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, path, now, rand), o.h3s.conn,
++            rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).0, rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).1,
++            rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now).2, c, kp1, f1),
++        past_limit(o, d, now),
++    ensures
++        rx_over(kp1, f1) || !(c.v_phase_spec() is Open),
++{
++    hide(rx_of_kp);
++    hide(all_over);
++    hide(passes);
++    hide(conn_step_on_datagram);
++    hide(conn_step_on_reset_candidate);
++    hide(conn_inv);
++    let c0 = o.h3s.conn;
++    let x = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
++    let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
++    let (m, c1) = choose|m: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, x.0, x.1, x.2, m, c1, c, kp1, f1);
++    lemma_passes_over_limit(w, cx_of(o, d, now), m, x.0.end, x.1, x.2, c1, kp1, f1);
++    assert(!(c1.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open)) by {
++        reveal(conn_step_on_reset_candidate);
++    }
++}
++
++/// The pipeline's step over a datagram past the limit counts it past, or ends the connection.
++#[verifier::spinoff_prover]
++proof fn lemma_over_step(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
++    requires
++        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
++        past_limit(o, d, now),
++    ensures
++        rx_over(s1.kp, s1.failed_lh) || !(s1.h3s.conn.v_phase_spec() is Open),
++{
++    hide(rx_of_kp);
++    hide(pipe_receive_rx);
++    hide(pass_cx);
++    hide(past_limit);
++    reveal(h3s_step_receive_kp);
++    lemma_over_pipe(o, d, path, now, rand, s1.h3s.conn, s1.kp, s1.failed_lh);
++}
++
+ /// The close when the limit is passed.
+ pub proof fn lemma_limit_ends(s1: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer, new: SpecQuicServer, now: u64)
+     requires
+@@ -243,10 +322,20 @@ pub proof fn lemma_limit_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
+     assert(kept_of(s1)) by {
+         reveal(worn_on);
+     }
+-    assert(rx_over(s1.kp, s1.failed_lh)) by {
+-        reveal(h3s_step_receive_kp);
+-    }
++    lemma_over_step(old, d, path, now, r.conn, s1);
+     lemma_fails_glue(s1, s2);
++    if !rx_over(s1.kp, s1.failed_lh) {
++        // the passes stopped as the connection ended, and it does not open again
++        if s2b != s2 {
++            super::kp::lemma_refeed_conn(s2, s2b, qs_nn(s2), d, path, now, r.refeed);
++        }
++        assert(new.h3s.conn.v_phase_spec() is Open ==> s3c.h3s.conn.v_phase_spec() is Open);
++        assert(s3c.h3s.conn.v_phase_spec() is Open ==> s3.h3s.conn.v_phase_spec() is Open);
++        assert(s3.h3s.conn.v_phase_spec() is Open ==> s2b.h3s.conn.v_phase_spec() is Open);
++        assert(s2b.h3s.conn.v_phase_spec() is Open ==> s2.h3s.conn.v_phase_spec() is Open);
++        assert(s2.h3s.conn.v_phase_spec() is Open ==> s1.h3s.conn.v_phase_spec() is Open);
++        return;
++    }
+     if s2b != s2 || s3 != s2 {
+         lemma_fails_refed(s2, s2b, d, path, now, r.refeed);
+         lemma_fails_glue(s2b, s3);
+diff --git a/crates/quictls/src/qsg/logrx.rs b/crates/quictls/src/qsg/logrx.rs
+index beec6aa04..7b65e5a33 100644
+--- a/crates/quictls/src/qsg/logrx.rs
++++ b/crates/quictls/src/qsg/logrx.rs
+@@ -91,6 +91,9 @@ use quic::pipeline::rx_keys;
+ use quic::reassembly::rfc_received;
+ use tls::flight::Level;
+ 
++#[cfg(verus_keep_ghost)]
++use quic::protect::SpecRx;
++
+ verus! {
+ 
+ /// One entry of a packet keeps what the glue knows.
+@@ -1438,6 +1441,7 @@ proof fn lemma_kinds_cat(o: LdRun, m: LdRun, n: LdRun, a: Seq<SpecPlain>, s: Seq
+         quic::api_spec::ld_frames::lemma_frames_idle(o, m, n, taken_kinds(a, s), now, tp);
+         assert(taken_kinds(a + b, s + t) == taken_kinds(a, s));
+         quic::api_spec::ld_frames::lemma_kinds_all(o, n, a + b, s + t, now, tp);
++        assert(kinds_upto(o, n, a + b, s + t, now, tp));
+     } else {
+         let k = t.len() - 1;
+         let t0 = t.drop_last();
+@@ -1450,8 +1454,12 @@ proof fn lemma_kinds_cat(o: LdRun, m: LdRun, n: LdRun, a: Seq<SpecPlain>, s: Seq
+             quic::api_spec::ld_frames::lemma_frames_cat(o, m, m2, taken_kinds(a, s), taken_kinds(b, t0), now, tp);
+             lemma_marks_cat(a, s, b, t0);
+             assert(ld_frames(o, m2, taken_kinds(a + b, s + t0), now, tp));
++            assert((s + t0).push(true) =~= s + t);
++            assert((a + b)[(s + t0).len() as int] == b[k]);
++            quic::api_spec::ld_frames::lemma_kinds_next(o, m2, n, a + b, s + t0, true, now, tp);
+         } else {
+             lemma_kinds_cat(o, m, n, a, s, b, t0, now, tp);
++            assert(kinds_upto(o, n, a + b, s + t, now, tp));
+         }
+     }
+ }
+@@ -2254,6 +2262,25 @@ proof fn lemma_acc_pass(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
+             }
+         }
+     }
++    // of a connection that the pass closed `conn_rx_run` asks nothing
++    if !(b.v_phase_spec() is Open) {
++        assert(conn_rx_run(c0, b, got_frames(y.g, v.log.len() as int))) by {
++            reveal(conn_rx_run);
++        }
++    }
++    assert(acts_ok(v.tls.cfg, v.tls.tp, y.g));
++    assert(odcid_of(y.g) == odcid_of(v.log));
++    assert(rx_ext(v.log, y.g, d));
++    assert(gens_by(v.log, y.g, top_gen(kp2)));
++    assert(taken_same(b, y.g));
++    assert(conn_rx_run(c0, b, got_frames(y.g, v.log.len() as int)));
++    assert(b.hs == c0.hs);
++    assert(b.v_out_log() == c0.v_out_log());
++    assert(conn_ran(c0.ld, b, v.log, y.g));
++    assert(conn_cut(c0, b, v.log, y.g));
++    assert(b.v_phase_spec() is Closing ==> (b.v_close_spec() matches Some((app, q, _)) && !app && reason_in(c0.v_out_log(), v.log, y.g, q) && closed_told(b, v.log, y.g, q)));
++    assert(rest_new(v.kp, kp2, b, gn, v.log, y.g));
++    assert(b.v_phase_spec() is Open ==> open_acc(v, d, kp2, t, b, y));
+     y
+ }
+ 
+@@ -2995,16 +3022,69 @@ proof fn lemma_receive_shut(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path
+     v.log
+ }
+ 
+-/// The log after `receive`'s pipeline.
++/// The parts of `pass_cx` that are its own arguments.
+ #[verifier::spinoff_prover]
+-pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
++proof fn lemma_cx_parts(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
++    ensures
++        ({
++            let w = pass_cx(c0, keys, nn, d, path, now, rand);
++            w.path == path && w.d == d && w.now == now && w.rand == rand
++        }),
++{
++}
++
++/// `pipe_mid`'s parts, for a context and a walk the caller keeps folded.
++#[verifier::spinoff_prover]
++proof fn lemma_mid_parts(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn, c2: SpecConn,
++    kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
++    ensures
++        conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand),
++        passes(w, m, rx.end, kp, f, c1, kp1, f1),
++        match rx.reset_tail {
++            Some(t) => conn_step_on_reset_candidate(c1, c2, t, w.now),
++            None => c2 == c1,
++        },
++{
++    hide(conn_step_on_datagram);
++    hide(conn_step_on_reset_candidate);
++    hide(passes);
++    hide(conn_inv);
++}
++
++/// Every pass leaves the clock at the datagram's time or later, so the reset tail's step finds it there.
++#[verifier::spinoff_prover]
++proof fn lemma_clock_passes(w: PassCx, c0: SpecConn, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, m: SpecConn, off: nat, kp: Option<SpecKeyPhase>,
++    f: nat, n: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    requires
++        conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, ps, e, w.now, w.rand),
++        passes(w, m, off, kp, f, n, kp1, f1),
++    ensures
++        w.now <= n.v_now_spec(),
++{
++    let inv = |x: SpecConn| w.now <= x.v_now_spec();
++    assert(inv(m)) by {
++        reveal(conn_step_on_datagram);
++    }
++    assert forall|a: SpecConn, z: nat, k: Option<SpecKeyPhase>, g: nat, b: SpecConn| inv(a) && #[trigger] pass_at(w, a, z, k, g, b) implies inv(b) by {
++    }
++    quic::api_spec::passes::lemma_passes_keep(w, m, off, kp, f, n, kp1, f1, inv);
++}
++
++/// `lemma_receive_log` from the middle states (`pipe_mid`).
++#[verifier::spinoff_prover]
++proof fn lemma_mid_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer, mid: SpecConn, c1: SpecConn)
+     -> (b: Seq<TlsCall>)
+     requires
+         kp_ok(v),
+         qsg_core_ok(v),
+         conn_inv(v.h3s.conn),
+         v.keys.len() == 3,
+-        h3s_step_receive_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
++        d.len() <= usize::MAX,
++        pipe_mid(pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand), v.h3s.conn, rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).0,
++            rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).1, rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).2, mid, c1,
++            m.h3s.conn, m.kp, m.failed_lh),
+         tp_logged(v.h3s.conn, v.log),
+     ensures
+         logs(v, m.kp, m.h3s.conn, b, d),
+@@ -3016,25 +3096,102 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
+     hide(qsg_core_ok);
+     hide(kp_ok);
+     hide(conn_inv);
+-    reveal(h3s_step_receive_kp);
++    hide(rx_of_kp);
++    hide(pass_cx);
++    hide(pipe_mid);
++    hide(conn_step_on_reset_candidate);
+     let (c0, c2) = (v.h3s.conn, m.h3s.conn);
+-    let ks = rx_keys(v.keys, quic::api_spec::pipe_step::opens_1rtt(c0));
+     let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
+     let rx = o.0;
+-    let w = pass_cx(c0, v.keys, nn, d, path, now, rand);
+-    let (mid, c1) = choose|mid: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, o.1, o.2, mid, c1, c2, m.kp, m.failed_lh);
++    lemma_cx_parts(c0, v.keys, nn, d, path, now, rand);
++    lemma_mid_parts(pass_cx(c0, v.keys, nn, d, path, now, rand), c0, rx, o.1, o.2, mid, c1, c2, m.kp, m.failed_lh);
+     let b = if c0.v_phase_spec() is Open {
+         lemma_receive_open(v, nn, d, path, now, rand, mid, c1, m.kp, m.failed_lh)
+     } else {
+         lemma_receive_shut(v, nn, d, path, now, rand, mid, c1, m.kp, m.failed_lh)
+     };
+     if let Some(t) = rx.reset_tail {
++        lemma_clock_passes(pass_cx(c0, v.keys, nn, d, path, now, rand), c0, rx.packets, rx.error, mid, rx.end, o.1, o.2, c1, m.kp, m.failed_lh);
+         lemma_logs_reset(v, m.kp, c1, c2, b, d, t, now);
+         lemma_rest_reset(v.kp, m.kp, c1, c2, v.log, b, t, now);
+     }
+     b
+ }
+ 
++/// The middle states of `pipe_receive_rx`, for a context the caller keeps folded.
++#[verifier::spinoff_prover]
++proof fn lemma_mid_of(w: PassCx, c0: SpecConn, rx: SpecRx, kp: Option<SpecKeyPhase>, f: nat, c2: SpecConn, kp1: Option<SpecKeyPhase>, f1: nat)
++    -> (r: (SpecConn, SpecConn))
++    requires
++        pipe_receive_rx(w, c0, rx, kp, f, c2, kp1, f1),
++    ensures
++        w.d.len() <= usize::MAX,
++        pipe_mid(w, c0, rx, kp, f, r.0, r.1, c2, kp1, f1),
++{
++    hide(pipe_mid);
++    choose|mid: SpecConn, c1: SpecConn| #[trigger] pipe_mid(w, c0, rx, kp, f, mid, c1, c2, kp1, f1)
++}
++
++/// `lemma_receive_log` from the pipeline's step itself.
++#[verifier::spinoff_prover]
++proof fn lemma_piped_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
++    -> (b: Seq<TlsCall>)
++    requires
++        kp_ok(v),
++        qsg_core_ok(v),
++        conn_inv(v.h3s.conn),
++        v.keys.len() == 3,
++        pipe_receive_rx(pass_cx(v.h3s.conn, v.keys, nn, d, path, now, rand), v.h3s.conn, rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).0,
++            rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).1, rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, nn, d, now).2, m.h3s.conn, m.kp,
++            m.failed_lh),
++        tp_logged(v.h3s.conn, v.log),
++    ensures
++        logs(v, m.kp, m.h3s.conn, b, d),
++        rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
++{
++    hide(rx_of_kp);
++    hide(pass_cx);
++    hide(pipe_mid);
++    hide(pipe_receive_rx);
++    hide(passes);
++    hide(conn_step_on_datagram);
++    hide(qsg_core_ok);
++    hide(kp_ok);
++    hide(conn_inv);
++    hide(tp_logged);
++    let c0 = v.h3s.conn;
++    let o = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now);
++    lemma_cx_parts(c0, v.keys, nn, d, path, now, rand);
++    let (mid, c1) = lemma_mid_of(pass_cx(c0, v.keys, nn, d, path, now, rand), c0, o.0, o.1, o.2, m.h3s.conn, m.kp, m.failed_lh);
++    lemma_mid_log(v, nn, d, path, now, rand, m, mid, c1)
++}
++
++/// The log after `receive`'s pipeline.
++#[verifier::spinoff_prover]
++pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
++    -> (b: Seq<TlsCall>)
++    requires
++        kp_ok(v),
++        qsg_core_ok(v),
++        conn_inv(v.h3s.conn),
++        v.keys.len() == 3,
++        h3s_step_receive_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
++        tp_logged(v.h3s.conn, v.log),
++    ensures
++        logs(v, m.kp, m.h3s.conn, b, d),
++        rest_logged(v.kp, m.kp, m.h3s.conn, v.log, b),
++{
++    hide(rx_of_kp);
++    hide(pipe_receive_rx);
++    hide(pass_cx);
++    hide(qsg_core_ok);
++    hide(kp_ok);
++    hide(conn_inv);
++    hide(tp_logged);
++    reveal(h3s_step_receive_kp);
++    lemma_piped_log(v, nn, d, path, now, rand, m)
++}
++
+ /// A refeed that did something is `on_datagram` on the packets the walk opened under the 1-RTT keys alone.
+ #[verifier::spinoff_prover]
+ proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+@@ -3492,7 +3649,6 @@ proof fn lemma_run_log(v: SpecQuicServer, c: SpecConn, d: Seq<u8>, path: PathId,
+ {
+     hide(conn_step_on_datagram);
+     hide(passes);
+-    hide(rfc_open_datagram_kp);
+     hide(quic::protect::rfc_open_datagram);
+     reveal(accept_run);
+     assert(x.c0.v_phase_spec() is Open) by {
+diff --git a/crates/quictls/src/qsg/receive.rs b/crates/quictls/src/qsg/receive.rs
+index bf4179a0f..8811997c2 100644
+--- a/crates/quictls/src/qsg/receive.rs
++++ b/crates/quictls/src/qsg/receive.rs
+@@ -243,6 +243,7 @@ spec fn rx_kept(v0: SpecQuicServer, v4: SpecQuicServer, d: Seq<u8>, path: PathId
+ proof fn lemma_rx_unopened(v0: SpecQuicServer, v3: SpecQuicServer, v3c: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
+     s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer)
+     requires
++        v0.keys.len() == 3,
+         rx_post(v0, v3, d, path, now, r, s1, s2, s2b),
+         v_fed_kept(v3c.h3s.conn, v3.h3s.conn),
+         quic::api::conn::conn_inv(v0.h3s.conn),
+@@ -361,6 +362,7 @@ pub proof fn lemma_dgram_phase(c0: SpecConn, c1: SpecConn, path: PathId, len: us
+ }
+ 
+ /// Nor does the pipeline's step.
++#[verifier::spinoff_prover]
+ pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, c1: SpecConn)
+     requires
+         quic::api_spec::pipe_step::pipe_receive_step(c0, keys, d, path, now, rand, c1),
+@@ -370,7 +372,7 @@ pub proof fn lemma_pipe_phase(c0: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: S
+         c1.v_client_scid_spec() == c0.v_client_scid_spec(),
+ {
+     hide(quic::protect::rfc_open_datagram);
+-    hide(rfc_open_datagram_kp);
++    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+     reveal(quic::api_spec::pipe_step::pipe_receive_step);
+     let (nn, kp1, f1) = choose|nn: SpecKeyPair, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat| #[trigger] quic::api_spec::p4d_pipe::pipe_receive_rx(
+         quic::api_spec::pipe_step::pass_cx(c0, keys, nn, d, path, now, rand), c0, quic::api_spec::pipe_step::rx_of(c0, keys, d), None, 0, c1, kp1, f1);
+diff --git a/crates/quictls/src/qsg/worn.rs b/crates/quictls/src/qsg/worn.rs
+index 88e220dea..8d2651df4 100644
+--- a/crates/quictls/src/qsg/worn.rs
++++ b/crates/quictls/src/qsg/worn.rs
+@@ -208,10 +208,7 @@ proof fn lemma_received_moved(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>,
+     ensures
+         super::kp::kp_moved(a.kp, b.kp, qs_nn(a)),
+ {
+-    let c = a.h3s.conn;
+-    super::kp::lemma_rx_moved(d, rx_keys(a.keys, quic::api_spec::pipe_step::opens_1rtt(c)), a.kp, a.failed_lh, largest3(c), qs_nn(a), now, c.v_pto_spec());
+-    assert(super::kp::kp_moved(a.kp, a.kp, qs_nn(a)));
+-    reveal(h3s_step_receive_kp);
++    super::kp::lemma_step_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh);
+ }
+ 
+ pub proof fn lemma_worn_received(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
