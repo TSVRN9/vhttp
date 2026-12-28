@@ -866,40 +866,6 @@ proof fn lemma_kept_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 // What callers use
 // =====================================================================================================================
 
-/// At view `k`, while no lost record waits in the queue of slot `c`'s recovery, the life's whole acts keep none from the controller.
-#[verifier::spinoff_prover]
-pub proof fn lemma_kept_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
-    requires
-        server_ok_run(h, cfg, run, units),
-        0 <= k <= units.len(),
-        tps_as(led_of(run, units, k).0, ls),
-        led_of(run, units, k).0.who.contains_key(c),
-        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        !lost_pending(run[k].slots[c].q.h3s.conn.ld.now_state().v),
-    ensures
-        ({
-            let j = led_of(run, units, k).0.who[c];
-            &&& 0 <= j < ls.len()
-            &&& none_kept(h, cfg, ls[j], whole_of(run, units, k)[j])
-        }),
-{
-    hide(server_ok_run);
-    let (w, fs) = (led_of(run, units, k).0, whole_of(run, units, k));
-    let j = w.who[c];
-    let r = run[k].slots[c].q.h3s.conn.ld;
-    lemma_home_tally(h, cfg, ls, run, units, k, c);
-    lemma_judged_upto(h, cfg, run, units, k);
-    assert(all_judged(h, fs[j]) && agrees(fs[j], r, r.steps.len() as int)) by {
-        lemma_view_in(h, cfg, run, units, k);
-        lemma_wholes_upto(h, cfg, run, units, k, k);
-        assert(0 <= j < fs.len()) by {
-            reveal(wholes);
-        }
-        reveal(judged_at);
-    }
-    lemma_none_kept(h, cfg, ls[j], fs[j], r, r.steps.len() as int);
-}
-
 /// Before every datagram with a packet in flight of a whole life of a run the controller has taken every loss.
 #[verifier::spinoff_prover]
 pub proof fn lemma_kept_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)

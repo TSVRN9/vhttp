@@ -14,7 +14,8 @@ Base: phase-cl-acts2. What is left of the premise `acts_allowed` for such a clie
 ## Lemmas: signatures
 
 Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), with the premises of `fits_run::lemma_fits_end` but
-`one_address`, and `0 <= j < ls.len()`. Each also has a form at a view (`k`, `c`), for the waits of `uses_rest`.
+`one_address`, and `0 <= j < ls.len()`. Each is to have a form at a view (`k`, `c`) for the waits of `uses_rest`, written when its caller is (step 1 has
+`burst_run::lemma_spent_upto`).
 
 | Step | Lemma | Ensures, of `whole(run, units, ls)[j]` | Takes out of | Needs `paths_told` |
 |---|---|---|---|---|
