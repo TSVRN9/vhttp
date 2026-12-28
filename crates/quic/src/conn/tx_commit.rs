@@ -518,7 +518,6 @@ impl Connection {
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
         &&& forall|i: int| 0 <= i < s.len() ==> o.packet_built(#[trigger] s[i])
         &&& forall|i: int| 0 <= i < s.len() ==> self.packet_timed(#[trigger] s[i])
-        &&& lone_early(o.complete, s)
         &&& one_rtt_last(s)
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
         &&& forall|k: PacketKind|
@@ -667,8 +666,6 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> !(#[trigger] s[i].kind is OneRtt),
             c.tx_live(p.kind),
             c.tx_keyed(p.kind),
-            // Before the handshake completes a 1-RTT packet goes alone.
-            p.kind is OneRtt ==> c.complete || s.len() == 0,
             hd_ok(p.frames, c.complete),
             self.written_same(c),
             self.tx_open() == c.tx_open(),
@@ -721,13 +718,6 @@ impl Connection {
             match k {
                 PacketKind::OneRtt => {},
                 _ => {},
-            }
-        }
-        assert(lone_early(o.complete, s2)) by {
-            assert forall|i: int| 0 <= i < s2.len() implies (#[trigger] s2[i].kind is OneRtt ==> o.complete || s2.len() == 1) by {
-                if i < s.len() {
-                    assert(s2[i] == s[i]);
-                }
             }
         }
         assert forall|i: int| 0 <= i < s2.len() - 1 implies !((#[trigger] s2[i]).kind is OneRtt) by {
@@ -808,9 +798,6 @@ impl Connection {
             }
             assert(out_packet_wf(s[m], o.sent(s[m].kind).largest_acked_spec()));
             assert(out_packet_wf(s2[m], o.sent(s[m].kind).largest_acked_spec()));
-        }
-        assert forall|m: int| 0 <= m < s2.len() implies (#[trigger] s2[m].kind is OneRtt ==> o.complete || s2.len() == 1) by {
-            assert(s2[m].kind == s[m].kind);
         }
         assert forall|m: int| 0 <= m < s2.len() - 1 implies !((#[trigger] s2[m]).kind is OneRtt) by {
             assert(s2[m].kind == s[m].kind);
@@ -992,21 +979,51 @@ impl Connection {
         c.lemma_built_dcid(o, d);
     }
 
-    /// P6: a built datagram's packets go to one Destination Connection ID. An early 1-RTT packet is alone.
+    /// P6: a built datagram's packets go to one Destination Connection ID. Before the handshake completes the path's is the
+    /// one the long headers carry (`wf_solo`).
     #[verifier::spinoff_prover]
     proof fn lemma_built_dcid(&self, o: Connection, d: SpecOutDatagram)
         requires
+            o.wf(),
             self.built_ok(o, d.packets),
         ensures
             same_dcid(d),
     {
+        if !o.complete {
+            o.lemma_early_dcid();
+        }
         assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets.len() implies #[trigger] d.packets[i].dcid
             == #[trigger] d.packets[j].dcid by {
             assert(o.packet_built(d.packets[i]));
             assert(o.packet_built(d.packets[j]));
-            assert(d.packets[i].kind is OneRtt ==> o.complete || d.packets.len() == 1);
-            assert(d.packets[j].kind is OneRtt ==> o.complete || d.packets.len() == 1);
+            if o.complete {
+                assert(one_rtt_last(d.packets));
+                assert(d.packets[i].kind is OneRtt);
+                assert(d.packets[j].kind is OneRtt);
+            }
         }
+    }
+
+    /// Before the handshake completes the two headers' Destination Connection IDs are one.
+    proof fn lemma_early_dcid(&self)
+        requires
+            self.wf(),
+            !self.complete,
+        ensures
+            self.active_dcid_spec() == self.ids@.client_scid,
+    {
+        reveal(parts::wf_solo);
+        reveal(parts::wf_dcids);
+        assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+        self.paths.lemma_wf();
+        self.peer_cids.lemma_wf();
+        assert(self.wf_solo() && self.wf_dcids());
+        assert(self.paths.has(self.paths.active_spec()));
+        let c = self.active_dcid_spec();
+        assert(used_cid(self.peer_cids.entries(), c));
+        let e = self.peer_cids.entries();
+        let i = choose|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c && e[i].3;
+        assert(self.peer_cids.received_cids().dom().contains(e[i].0));
     }
 
     /// A datagram from the data or close builders holds no PATH frame.

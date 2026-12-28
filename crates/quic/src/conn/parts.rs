@@ -249,10 +249,11 @@ pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<Sp
 }
 
 /// Before the handshake completes the only path is the handshake's: the long-header packets, all under the client's
-/// Source Connection ID, go nowhere else.
+/// Source Connection ID, go nowhere else. And the peer has given no other ID: no NEW_CONNECTION_ID is read before then.
 #[verifier::opaque]
-pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId) -> bool {
-    !complete ==> forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path
+pub(crate) open spec fn wf_solo(ids: Seq<PathId>, complete: bool, hs_path: PathId, received: super::hist::CidRec, client_scid: Seq<u8>) -> bool {
+    !complete ==> (forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] == hs_path)
+        && (forall|s: u64| #[trigger] received.dom().contains(s) ==> received[s].0 == client_scid)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5

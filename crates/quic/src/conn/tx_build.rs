@@ -1843,7 +1843,7 @@ impl Connection {
             self.lemma_tx_same(*old(self), now);
             assert(self.tx_kept(*old(self)));
         }
-        // A 1-RTT packet before the handshake completes goes alone (P6).
+        // Data: a 1-RTT packet before the handshake completes goes alone (half-rtt.md).
         if !self.is_tx_live(k) || (matches!(k, PacketKind::OneRtt) && !self.complete && d.packets.len() > 0) {
             proof {
                 Connection::lemma_stx_cut(*old(self), *self);

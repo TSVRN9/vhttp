@@ -32,3 +32,17 @@ Takes over from cl-asleep2 (`docs/areas/cl-asleep2.md`, whose last section says 
 
 Seed 0: the whole `shell` crate (before the `Challenge` step: its module and direct users); `quic` and `quictls` by changed module and direct users only. Tests of quic, quictls
 and shell; textgate, proof-callers, duvet, check-quotes. Not run: five seeds, `verify.sh`, mutants.
+
+## Ruling: the close before completion (RFC 9000 §10.2.3)
+
+With 1-RTT write keys and the handshake incomplete, the close datagram holds Initial, Handshake and 1-RTT packets (those
+there are keys for). `CLOSE_DATAGRAM_MAX` stays 292: the long-header packets then carry an empty reason phrase, the 1-RTT
+one the whole phrase. docs/rca/2026-12-28-close-without-1rtt-before-completion.md.
+
+**Open (not Ready)**: this is quic only. The glue drops the 1-RTT keys of a connection that is neither complete nor open
+(`QuicServerG::sync_keys`, `drop_app` on a TLS failure; `v_one_rtt_forgotten`, RFC 8446 §6, ensured by the quictls entry
+points), so the 1-RTT packet does not reach the wire, and `quictls` does not verify: `qsg/seal_all.rs` needs a key for
+every packet (`lemma_ap_installed` for Closing; `lemma_dgram_count`). To close it: keep the keys through Closing (forget
+them at Draining or Closed), narrow `v_one_rtt_forgotten` to say so, and decide the TLS-failure case, where RFC 8446 §6
+has the keys forgotten while `Duty::Close` asks for a 1-RTT close: either keep them for the alert's close, or have quic
+shut the send level there.

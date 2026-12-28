@@ -61,19 +61,37 @@ pub open spec fn top_live(li: bool, lh: bool, l1: bool) -> PacketKind {
 //# packet being discarded.  After the handshake is confirmed (see
 //# Section 4.1.2 of [QUIC-TLS]), an endpoint MUST send any
 //# CONNECTION_CLOSE frames in a 1-RTT packet.
-/// Rule 6's second fact, over the live levels: `d` has a packet, each packet is at a live level (only 1-RTT once
-/// 1-RTT is live: a server's handshake is confirmed when complete, RFC 9001 §4.1.2) and carries only the
-/// CONNECTION_CLOSE for `c` at its level (at least one), and one packet is at the highest live level.
-pub open spec fn close_carries_at(li: bool, lh: bool, l1: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram) -> bool {
+/// The reason phrase of the close `r` in a packet of level `k`, with `l1` 1-RTT keys to send under: empty below 1-RTT
+/// when a 1-RTT packet goes too, so that the three packets fit one datagram of closes (docs/areas/cl-asleep4.md).
+pub open spec fn close_reason(l1: bool, r: Seq<u8>, k: PacketKind) -> Seq<u8> {
+    if l1 && !(k is OneRtt) {
+        Seq::empty()
+    } else {
+        r
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+//# Prior to
+//# confirming the handshake, a peer might be unable to process 1-RTT
+//# packets, so an endpoint SHOULD send a CONNECTION_CLOSE frame in both
+//# Handshake and 1-RTT packets.
+/// Rule 6's second fact, over the live levels (`l1`: 1-RTT keys to send under; `done`: the handshake is complete, which
+/// for a server is confirmed, RFC 9001 §4.1.2): `d` has a packet, each packet is at a live level (only 1-RTT once done)
+/// and carries only the CONNECTION_CLOSE for `c` at its level (at least one), with `close_reason`'s phrase, and one
+/// packet is at the highest live level.
+pub open spec fn close_carries_at(li: bool, lh: bool, l1: bool, done: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram) -> bool {
     &&& d.packets.len() > 0
     &&& forall|i: int| 0 <= i < d.packets.len() ==> live_at(li, lh, l1, #[trigger] d.packets[i].kind)
-    &&& forall|i: int| 0 <= i < d.packets.len() && l1 ==> (#[trigger] d.packets[i]).kind is OneRtt
+    &&& forall|i: int| 0 <= i < d.packets.len() && done ==> (#[trigger] d.packets[i]).kind is OneRtt
+    &&& done ==> d.packets.len() == 1
     // One 1-RTT packet, so the closes sent are the packets the key protected (RFC 9001 §6.6).
-    &&& l1 ==> d.packets.len() == 1
+    &&& forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets.len() && (#[trigger] d.packets[i]).kind is OneRtt
+        && (#[trigger] d.packets[j]).kind is OneRtt ==> i == j
     &&& forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).frames.len() > 0
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-            == close_frame_spec(c.0, c.1, c.2, d.packets[i].kind)
+            == close_frame_spec(c.0, c.1, close_reason(l1, c.2, d.packets[i].kind), d.packets[i].kind)
     &&& exists|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind == top_live(li, lh, l1)
 }
 
@@ -83,6 +101,7 @@ pub open spec fn close_carries(v: SpecConn, d: SpecOutDatagram) -> bool {
     v.v_close_spec() matches Some(c) && close_carries_at(
         v.v_live(PacketKind::Initial),
         v.v_hs_keyed(),
+        v.v_tx_open(),
         v.v_live(PacketKind::OneRtt),
         c,
         d,
@@ -201,9 +220,9 @@ pub proof fn lemma_close_carries_at_rejects()
             };
             let ph = SpecOutPacket { kind: PacketKind::Handshake, ..p };
             let pw = SpecOutPacket { frames: seq![close_frame_spec(false, 0x01, Seq::empty(), PacketKind::OneRtt)], ..p };
-            &&& close_carries_at(true, true, true, c, SpecOutDatagram { path: 0, packets: seq![p] })
-            &&& !close_carries_at(true, true, true, c, SpecOutDatagram { path: 0, packets: seq![ph] })
-            &&& !close_carries_at(true, true, true, c, SpecOutDatagram { path: 0, packets: seq![pw] })
+            &&& close_carries_at(true, true, true, true, c, SpecOutDatagram { path: 0, packets: seq![p] })
+            &&& !close_carries_at(true, true, true, true, c, SpecOutDatagram { path: 0, packets: seq![ph] })
+            &&& !close_carries_at(true, true, true, true, c, SpecOutDatagram { path: 0, packets: seq![pw] })
         }),
 {
     let c = (false, 0x0au64, Seq::<u8>::empty());
@@ -222,10 +241,10 @@ pub proof fn lemma_close_carries_at_rejects()
     let pw = SpecOutPacket { frames: seq![close_frame_spec(false, 0x01, Seq::empty(), PacketKind::OneRtt)], ..p };
     let d = SpecOutDatagram { path: 0, packets: seq![p] };
     assert(d.packets[0] == p);
-    assert(close_carries_at(true, true, true, c, d));
+    assert(close_carries_at(true, true, true, true, c, d));
     let dh = SpecOutDatagram { path: 0, packets: seq![ph] };
     assert(dh.packets[0] == ph);
-    assert(!close_carries_at(true, true, true, c, dh));
+    assert(!close_carries_at(true, true, true, true, c, dh));
     let dw = SpecOutDatagram { path: 0, packets: seq![pw] };
     assert(dw.packets[0].frames[0] != close_frame_spec(false, 0x0a, Seq::empty(), PacketKind::OneRtt));
 }

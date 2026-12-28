@@ -19,8 +19,8 @@ byte of our Handshake CRYPTO stream has been sent at least once (some was writte
 in one piece that ends with Finished (`theorem_flight_order`), so this is "our Finished is sent" (RFC 8446 §2). The check
 runs first in `poll_transmit`, so the level opens at the first call after the one that built the last of the flight.
 
-An early 1-RTT packet goes alone in its datagram: the client's Source Connection ID addresses the long headers and the
-path's Destination Connection ID the short one, and one datagram holds one of them (P6). It is never padded.
+An early 1-RTT data packet goes alone in its datagram. A close's goes with the long-header ones: before completion the
+path's Destination Connection ID is the client's Source Connection ID (`wf_solo`), so P6 holds. It is never padded.
 
 No new field: `hs_done` (HANDSHAKE_DONE: not due, owed, sent, acknowledged) gains the state "send-only 1-RTT", between "not
 due" and "owed". `tx_live(OneRtt)` is `hs_done` past "not due". The state and its lemmas go in `conn/half_rtt.rs`.
@@ -30,7 +30,8 @@ due" and "owed". `tx_live(OneRtt)` is `hs_done` past "not due". The state and it
 Whatever the streams hold. Before completion that is h3's control stream with SETTINGS, and nothing else: no 1-RTT packet
 was opened, so there is no request to answer, no ACK, flow-control or CID frame to send. We send no QPACK stream (no
 dynamic table). HANDSHAKE_DONE and NEW_CONNECTION_ID stay at completion, PATH frames need `complete` already, and
-CONNECTION_CLOSE keeps to Initial and Handshake packets until then (RFC 9000 §10.2.3).
+CONNECTION_CLOSE goes in a 1-RTT packet too, beside the Initial and Handshake ones (RFC 9000 §10.2.3,
+docs/rca/2026-12-28-close-without-1rtt-before-completion.md).
 
 h3 itself starts earlier still: `start` only queues the preamble on stream 3, so the glue calls it once the stream table
 exists and allows our three unidirectional streams (`h3s_can_start`). A peer that allows fewer is refused at completion, as

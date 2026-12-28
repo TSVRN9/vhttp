@@ -245,6 +245,8 @@ impl Connection {
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
+            // 1-RTT frames (`wf_solo`).
+            old(self).complete,
             dcid@.len() <= MAX_CID_LEN,
         ensures
             final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
@@ -351,6 +353,8 @@ impl Connection {
         requires
             old(bud).n() >= c_frame(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             old(self).wf(),
+            // A 1-RTT frame: read only once the handshake is complete (`wf_solo`).
+            old(self).complete,
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to, cid: cid@, reset_token: reset_token@ }),
             dcid.len() <= MAX_CID_LEN,
         ensures
@@ -498,6 +502,7 @@ impl Connection {
     /// `self` is `o` with `on_new_cid` applied: only stale paths can break `wf_dcids`.
     pub(super) proof fn lemma_after_new_cid(&self, o: Connection)
         requires
+            self.complete,
             o.wf(),
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
@@ -522,6 +527,7 @@ impl Connection {
             self.wf_rest(),
             self.dcids_weak(),
     {
+        reveal(parts::wf_solo);
         reveal(parts::wf_dcids);
         self.peer_cids.lemma_wf();
         super::hist::lemma_hist_cids(o.paths, o.peer_cids.entries(), o.peer_cids.received_cids(), self.peer_cids.entries(),

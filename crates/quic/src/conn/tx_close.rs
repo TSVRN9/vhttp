@@ -43,11 +43,17 @@ impl Connection {
             self.close_built(p@, k),
     {
         proof { Budget::ask(bud, 64); }
-        let f = close_frame(app, code, reason, k);
+        let bare = [0u8; 0];
+        let r: &[u8] = if !matches!(k, PacketKind::OneRtt) && self.is_tx_live(PacketKind::OneRtt) { bare.as_slice() } else { reason };
+        proof {
+            assert(r@ =~= close_reason(self.tx_open(), reason@, k));
+        }
+        let f = close_frame(app, code, r, k);
         let ghost g = f@;
         proof {
             lemma_close_len(g);
-            assert(g == close_frame_spec(app, code, reason@, k)) by {
+            assert(g->ConnectionClose_reason.len() <= r@.len());
+            assert(g == close_frame_spec(app, code, r@, k)) by {
                 if app && !(k is OneRtt) {
                     assert(g->ConnectionClose_reason =~= Seq::<u8>::empty());
                 }
@@ -66,7 +72,8 @@ impl Connection {
         proof {
             self.lemma_header_bytes(k);
         }
-        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat), Tracked(bud))
+        let ghost room: nat = if !(k is OneRtt) && self.tx_open() { 19 } else { CLOSE_FRAME_MAX as nat };
+        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(room), Tracked(bud))
     }
 
     /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE carrying the recorded close at `k`'s level
@@ -80,8 +87,10 @@ impl Connection {
         &&& k is OneRtt || p.scid == self.issued_g@[0]
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
+        &&& k is OneRtt ==> out_packet_len(p) <= CLOSE_SHORT_MAX
+        &&& !(k is OneRtt) && self.tx_open() ==> out_packet_len(p) <= CLOSE_BARE_MAX
         &&& p.frames.len() == 1
-        &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, c.2, k)
+        &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, close_reason(self.tx_open(), c.2, k), k)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
@@ -95,6 +104,7 @@ impl Connection {
         r matches Some(d) ==> o.nums_left() && (o.phase_spec() is Closing ==> (o.close_spec() matches Some(c) && close_carries_at(
             o.live(PacketKind::Initial),
             o.hs_keyed(),
+            o.tx_open(),
             o.live(PacketKind::OneRtt),
             c,
             d@,
@@ -118,22 +128,23 @@ impl Connection {
             self.close_built(p, k),
         ensures
             p.kind == k,
-            self.close_spec() matches Some(c) && p.frames =~= seq![close_frame_spec(c.0, c.1, c.2, k)],
+            self.close_spec() matches Some(c) && p.frames =~= seq![close_frame_spec(c.0, c.1, close_reason(self.tx_open(), c.2, k), k)],
     {
     }
 
     /// Packets of one close frame each, one per space of `close_spaces`, are `close_carries_at`.
-    proof fn lemma_close_carries(li: bool, lh: bool, l1: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram, ks: Seq<PacketKind>)
+    proof fn lemma_close_carries(li: bool, lh: bool, l1: bool, done: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram, ks: Seq<PacketKind>)
         requires
             ks.len() > 0,
-            ks == (if l1 { seq![PacketKind::OneRtt] } else { spec_close_spaces(li, lh, false) }),
+            done ==> l1,
+            ks == (if done { seq![PacketKind::OneRtt] } else { spec_close_spaces(li, lh, l1) }),
             d.packets.len() == ks.len(),
             forall|i: int| 0 <= i < ks.len() ==> (#[trigger] d.packets[i]).kind == ks[i] && d.packets[i].frames
-                == seq![close_frame_spec(c.0, c.1, c.2, ks[i])],
+                == seq![close_frame_spec(c.0, c.1, close_reason(l1, c.2, ks[i]), ks[i])],
         ensures
-            close_carries_at(li, lh, l1, c, d),
+            close_carries_at(li, lh, l1, done, c, d),
     {
-        let w: int = if !l1 && li && lh { 1 } else { 0 };
+        let w: int = if done { 0 } else if l1 { ks.len() - 1 } else if li && lh { 1 } else { 0 };
         assert(d.packets[w].kind == top_live(li, lh, l1));
     }
 
@@ -143,7 +154,7 @@ impl Connection {
             d@.packets.len() == spaces.len(),
             spaces.len() > 0,
             self.complete ==> spaces == seq![PacketKind::OneRtt],
-            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), false),
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), self.tx_open()),
             forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
             self.nums_left(),
         ensures
@@ -153,16 +164,18 @@ impl Connection {
         let c = self.close_spec()->0;
         self.lemma_built_frame(d@.packets[0], spaces[0]);
         assert forall|i: int| 0 <= i < spaces.len() implies (#[trigger] d@.packets[i]).kind == spaces[i]
-            && d@.packets[i].frames == seq![close_frame_spec(c.0, c.1, c.2, spaces[i])] by {
+            && d@.packets[i].frames == seq![close_frame_spec(c.0, c.1, close_reason(self.tx_open(), c.2, spaces[i]), spaces[i])] by {
             self.lemma_built_frame(d@.packets[i], spaces[i]);
         }
-        Connection::lemma_close_carries(self.live_i, self.hs_keyed(), self.complete, c, d@, spaces);
+        Connection::lemma_close_carries(self.live_i, self.hs_keyed(), self.tx_open(), self.complete, c, d@, spaces);
     }
 
     /// `close_tx` from `m`, which freed recovery room on `o`, on `o`'s view.
     pub(super) proof fn lemma_close_tx_view(o: Connection, m: Connection, r: Option<OutDatagram>)
         requires
             Connection::freed_frame(o, m),
+            // The level opens only of an open connection.
+            !(o.phase_spec() is Open) ==> m == o,
             super::rec_room::rs_freed(o.rs, m.rs),
             Connection::close_tx(m, r),
         ensures
@@ -172,6 +185,7 @@ impl Connection {
         super::bridge::lemma_bridge_close_spec();
         super::bridge::lemma_bridge_closes();
         super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_tx_open();
         super::bridge::lemma_bridge_hs_keyed();
         super::bridge::lemma_bridge_no_pn();
         assert(m.hs_keyed() == o.hs_keyed()) by { reveal(Connection::hs_keyed); }
@@ -195,10 +209,10 @@ impl Connection {
         assert forall|k: PacketKind| #[trigger] o.no_pn(k) == c.no_pn(k) by { reveal(Connection::no_pn); }
     }
 
-    /// `spaces` are distinct live spaces with keys, at most 2 (`close_spaces`).
+    /// `spaces` are distinct live spaces with keys, at most 3 (`close_spaces`).
     pub(super) open(super) spec fn spaces_ok(&self, spaces: Seq<PacketKind>) -> bool {
-        &&& spaces.len() <= 2
-        &&& forall|i: int| 0 <= i < spaces.len() ==> self.live(#[trigger] spaces[i]) && self.tx_keyed(spaces[i])
+        &&& spaces.len() <= 3
+        &&& forall|i: int| 0 <= i < spaces.len() ==> #[trigger] self.tx_keyed(spaces[i])
         &&& forall|i: int, j: int| 0 <= i < j < spaces.len() ==> #[trigger] spaces[i] != #[trigger] spaces[j]
         // §12.2: a short header can only be the last.
         &&& forall|i: int| 0 <= i < spaces.len() - 1 ==> !(#[trigger] spaces[i] is OneRtt)
@@ -208,7 +222,7 @@ impl Connection {
         requires
             self.wf(),
             self.complete ==> spaces == seq![PacketKind::OneRtt],
-            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), false),
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), self.tx_open()),
         ensures
             self.spaces_ok(spaces),
     {
@@ -225,18 +239,12 @@ impl Connection {
             } else {
                 Seq::empty()
             };
-            assert(spaces =~= i0 + h0);
-            assert forall|i: int| 0 <= i < spaces.len() implies self.live(#[trigger] spaces[i]) && self.tx_keyed(spaces[i]) by {
-                if self.live_i && i == 0 {
-                    assert(spaces[i] == PacketKind::Initial);
-                } else {
-                    assert(spaces[i] == PacketKind::Handshake);
-                }
-            }
-            assert forall|i: int, j: int| 0 <= i < j < spaces.len() implies #[trigger] spaces[i]
-                != #[trigger] spaces[j] by {
-                assert(spaces[i] == PacketKind::Initial && spaces[j] == PacketKind::Handshake);
-            }
+            let o0 = if self.tx_open() {
+                seq![PacketKind::OneRtt]
+            } else {
+                Seq::empty()
+            };
+            assert(spaces =~= i0 + h0 + o0);
         } else {
             assert(spaces[0] == PacketKind::OneRtt);
         }
@@ -250,16 +258,15 @@ impl Connection {
             code <= VARINT_MAX,
             reason@.len() <= 64,
             self.close_spec() == Some((app, code, reason@)),
-            spaces@.len() <= 2,
+            spaces@.len() <= 3,
         ensures
-            final(bud).asked() <= old(bud).asked() + packet_list() + 2 * close_one(),
+            final(bud).asked() <= old(bud).asked() + packet_list() + 3 * close_one(),
             final(bud).n() == old(bud).n(),
             r is None ==> exists|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]),
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i])
-                &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
         proof { Budget::ask(bud, packet_list()); }
@@ -276,36 +283,27 @@ impl Connection {
                 code <= VARINT_MAX,
                 reason@.len() <= 64,
                 self.close_spec() == Some((app, code, reason@)),
-                spaces@.len() <= 2,
+                spaces@.len() <= 3,
                 j <= spaces@.len(),
                 ps@.len() == j,
                 forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
                 forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
-                packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
             decreases spaces@.len() - j,
         {
             let k = spaces[j];
             let n = match self.next_pn_len(k) {
                 Some(n) => n,
                 None => {
-                    proof { assert(j * close_one() <= 2 * close_one()) by (nonlinear_arith) requires j <= 2; }
+                    proof { assert(j * close_one() <= 3 * close_one()) by (nonlinear_arith) requires j <= 3; }
                     return None;
                 },
             };
             let p = self.close_packet(k, n, app, code, reason, Tracked(bud));
-            let ghost v = p@;
-            let ghost s = packets_view(ps@);
             ps.push(p);
-            proof {
-                let s2 = packets_view(ps@);
-                assert(s2 =~= s.push(v));
-                assert(s2.drop_last() =~= s);
-                assert(s2.last() == v);
-            }
             proof { assert((j + 1) * close_one() == j * close_one() + close_one()) by (nonlinear_arith); }
             j += 1;
         }
-        proof { assert(j * close_one() <= 2 * close_one()) by (nonlinear_arith) requires j <= 2; }
+        proof { assert(j * close_one() <= 3 * close_one()) by (nonlinear_arith) requires j <= 3; }
         Some(ps)
     }
 
@@ -372,6 +370,8 @@ impl Connection {
             let ghost c = *self;
             let ghost v = s[j as int];
             proof {
+                assert(c0.tx_keyed(spaces@[j as int]));
+                assert(self.tx_live(k)) by { reveal(Connection::tx_keyed); }
                 assert(c0.close_built(s[j as int], spaces@[j as int]));
                 assert(c0.sent(spaces@[j as int]).next_pn_spec() < pn_end(spaces@[j as int]));
                 assert(self.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec());
@@ -384,9 +384,8 @@ impl Connection {
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
-                assert(c0.live(k));
-                assert(c.live(k));
-                assert(c0.tx_keyed(k) && c.tx_keyed(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
+                assert(c0.tx_keyed(k));
+                assert(c.tx_keyed(k) && c.tx_live(k)) by { reveal(Connection::tx_keyed); reveal(Connection::hs_keyed); }
                 c0.lemma_tx_kept(o);
                 assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
                 assert(c.space_dcid(k) == c0.space_dcid(k));
@@ -465,9 +464,9 @@ impl Connection {
     proof fn lemma_close_sized(&self, d: OutDatagram, spaces: Seq<PacketKind>)
         requires
             d.packets@.len() == spaces.len(),
-            spaces.len() <= 2,
+            self.complete ==> spaces == seq![PacketKind::OneRtt],
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.hs_keyed(), self.tx_open()),
             forall|i: int| 0 <= i < d.packets@.len() ==> self.close_built(#[trigger] d.packets@[i]@, spaces[i]),
-            packets_len(packets_view(d.packets@)) <= CLOSE_PACKET_MAX * d.packets@.len(),
         ensures
             d@.packets.len() == spaces.len(),
             forall|i: int| 0 <= i < d@.packets.len() ==> out_packet_sized(#[trigger] d@.packets[i]),
@@ -482,11 +481,23 @@ impl Connection {
         assert forall|i: int| 0 <= i < s.len() implies self.close_built(#[trigger] s[i], spaces[i]) by {
             assert(s[i] == d.packets@[i]@);
         }
-        assert(out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2) by {
-            assert(CLOSE_PACKET_MAX * s.len() <= CLOSE_PACKET_MAX * 2) by (nonlinear_arith)
-                requires
-                    s.len() <= 2,
-            ;
+        assert(spaces.len() <= 3);
+        reveal_with_fuel(packets_len, 4);
+        if s.len() >= 1 {
+            assert(self.close_built(s[0], spaces[0]));
+            assert(s.drop_last() =~= s.take(s.len() - 1));
+        }
+        if s.len() >= 2 {
+            assert(self.close_built(s[1], spaces[1]));
+            assert(s.drop_last().drop_last() =~= s.take(s.len() - 2));
+        }
+        if s.len() == 3 {
+            assert(self.close_built(s[2], spaces[2]));
+            assert(packets_len(s) == out_packet_len(s[0]) + out_packet_len(s[1]) + out_packet_len(s[2]));
+        } else if s.len() == 2 {
+            assert(packets_len(s) == out_packet_len(s[0]) + out_packet_len(s[1]));
+        } else if s.len() == 1 {
+            assert(packets_len(s) == out_packet_len(s[0]));
         }
     }
 
@@ -566,15 +577,21 @@ impl Connection {
                 return None;
             },
         };
-        // Checked for every space in use, not only those the close would go in: the 1-RTT one may be open before the handshake is
-        // complete (conn/half_rtt.rs).
+        // Checked for every space in use, not only those the close would go in: the 1-RTT one is checked also before its keys are
+        // there to send under.
         if !self.pns_left() {
             self.close_unnumbered();
             return None;
         }
         proof { Budget::ask(bud, spaces_list()); }
         let keyed = self.is_hs_keyed();
-        let spaces = close_spaces(self.complete, self.live_i, keyed, self.complete);
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+        //# Prior to
+        //# confirming the handshake, a peer might be unable to process 1-RTT
+        //# packets, so an endpoint SHOULD send a CONNECTION_CLOSE frame in both
+        //# Handshake and 1-RTT packets.
+        let open = self.is_tx_live(PacketKind::OneRtt);
+        let spaces = close_spaces(self.complete, self.live_i, keyed, open);
         proof {
             self.lemma_spaces_ok(spaces@);
         }
@@ -585,7 +602,8 @@ impl Connection {
                 // can't be encoded against `largest_acked`.
                 proof {
                     let i = choose|i: int| 0 <= i < spaces@.len() && self.pn_spent(#[trigger] spaces@[i]);
-                    assert(self.live(spaces@[i]) && self.tx_live(spaces@[i]));
+                    assert(self.tx_keyed(spaces@[i]));
+                    assert(self.tx_live(spaces@[i])) by { reveal(Connection::tx_keyed); }
                 }
                 self.close_unnumbered();
                 return None;
@@ -598,7 +616,7 @@ impl Connection {
                 reveal(Connection::hs_keyed);
                 if !self.complete {
                     assert(self.live_i || self.hs_keyed());
-                    assert(spaces@.len() == (if self.live_i { 1int } else { 0 }) + (if self.hs_keyed() { 1int } else { 0 }));
+                    assert(spaces@.len() == (if self.live_i { 1int } else { 0 }) + (if self.hs_keyed() { 1int } else { 0 }) + (if self.tx_open() { 1int } else { 0 }));
                 }
             }
         }

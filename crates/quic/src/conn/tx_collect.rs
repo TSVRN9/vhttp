@@ -300,6 +300,7 @@ impl Connection {
             self.wf(),
         ensures
             self.header_bytes_spec(k) <= 40,
+            k is OneRtt ==> self.header_bytes_spec(k) <= 21,
     {
         reveal(parts::wf_dcids); reveal(parts::wf_parts);
         self.paths.lemma_wf();

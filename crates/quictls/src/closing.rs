@@ -36,7 +36,7 @@ use quic::api_spec::pipe_step::{accept_datagram_step, accept_mid, all_to_spec, h
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::p9c::{close_carries, close_carries_at, close_frame_spec, closed_with};
+use quic::api_spec::p9c::{close_carries, close_carries_at, close_frame_spec, close_reason, closed_with, live_at, top_live};
 use quic::aead::SpecKeyPair;
 use quic::codes::AEAD_LIMIT_REACHED;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -61,18 +61,23 @@ use quic::route::CidUpdate;
 
 verus! {
 
+/// `l` has a 1-RTT packet: the close was built with 1-RTT keys to send under (`close_carries`).
+pub open spec fn has_one_rtt(l: SpecOutDatagram) -> bool {
+    exists|i: int| 0 <= i < l.packets.len() && (#[trigger] l.packets[i]).kind is OneRtt
+}
+
 /// `p`'s plaintext, read back by RFC 9000 §12.4's rules, is one or more CONNECTION_CLOSE frames, each the one for the
 /// close `c` at `p`'s level (§10.2.3), and no other frame.
-pub open spec fn close_packet_rfc(p: SpecOutPacket, c: (bool, u64, Seq<u8>)) -> bool {
+pub open spec fn close_packet_rfc(p: SpecOutPacket, c: (bool, u64, Seq<u8>), l1: bool) -> bool {
     rfc_payload(spec_plaintext(p), p.kind) matches Ok(fs) && fs.len() > 0 && forall|j: int|
-        0 <= j < fs.len() ==> #[trigger] fs[j] == close_frame_spec(c.0, c.1, c.2, p.kind)
+        0 <= j < fs.len() ==> #[trigger] fs[j] == close_frame_spec(c.0, c.1, close_reason(l1, c.2, p.kind), p.kind)
 }
 
 /// What `transmit` returned (`out`, from the logged datagram `l`) for the close `c`, under the keys `i` holds.
 pub open spec fn close_dgram_ok(i: SpecQuicServer, l: SpecOutDatagram, c: (bool, u64, Seq<u8>), out: Seq<u8>) -> bool {
     &&& out == rfc_protect_datagram_kp(l, i.keys, i.kp).0
     &&& l.packets.len() > 0
-    &&& forall|k: int| 0 <= k < l.packets.len() ==> close_packet_rfc(#[trigger] l.packets[k], c)
+    &&& forall|k: int| 0 <= k < l.packets.len() ==> close_packet_rfc(#[trigger] l.packets[k], c, has_one_rtt(l))
 }
 
 /// The connection has left Open and recorded the close `x`.
@@ -113,13 +118,25 @@ pub proof fn lemma_close_dgram_rfc(o: SpecConn, n: SpecConn, l: SpecOutDatagram,
         o.v_close_spec() == Some(c),
         v_transmit_ok(o, n, l),
     ensures
-        forall|k: int| 0 <= k < l.packets.len() ==> close_packet_rfc(#[trigger] l.packets[k], c),
+        forall|k: int| 0 <= k < l.packets.len() ==> close_packet_rfc(#[trigger] l.packets[k], c, has_one_rtt(l)),
 {
-    assert forall|k: int| 0 <= k < l.packets.len() implies close_packet_rfc(#[trigger] l.packets[k], c) by {
+    let l1 = o.v_tx_open();
+    // A packet at the highest level is there, and each is at a live one.
+    assert(has_one_rtt(l) == l1) by {
+        if has_one_rtt(l) {
+            let i = choose|i: int| 0 <= i < l.packets.len() && (#[trigger] l.packets[i]).kind is OneRtt;
+            assert(live_at(o.v_live(PacketKind::Initial), o.v_hs_keyed(), l1, l.packets[i].kind));
+        }
+        if l1 {
+            let i = choose|i: int| 0 <= i < l.packets.len() && (#[trigger] l.packets[i]).kind == top_live(o.v_live(PacketKind::Initial), o.v_hs_keyed(), l1);
+            assert(l.packets[i].kind is OneRtt);
+        }
+    }
+    assert forall|k: int| 0 <= k < l.packets.len() implies close_packet_rfc(#[trigger] l.packets[k], c, has_one_rtt(l)) by {
         let p = l.packets[k];
         assert forall|j: int| 0 <= j < p.frames.len() implies #[trigger] p.frames[j] == close_frame_spec(
-            c.0, c.1, c.2, p.kind) by {
-            assert(l.packets[k].frames[j] == close_frame_spec(c.0, c.1, c.2, l.packets[k].kind));
+            c.0, c.1, close_reason(l1, c.2, p.kind), p.kind) by {
+            assert(l.packets[k].frames[j] == close_frame_spec(c.0, c.1, close_reason(l1, c.2, l.packets[k].kind), l.packets[k].kind));
         }
         lemma_non_padding_id(p.frames);
         theorem_payload_padded(p.frames, p.padding, p.kind);

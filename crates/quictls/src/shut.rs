@@ -504,7 +504,8 @@ pub proof fn lemma_polled_close(b: SpecConn, c: SpecConn, now: u64, dg: Option<S
             assert(quic::api_spec::p9c::close_carries(b, d));
             assert(d.packets[0].frames.len() > 0);
             let z = b.v_close_spec()->Some_0;
-            assert(d.packets[0].frames[0] == quic::api_spec::p9c::close_frame_spec(z.0, z.1, z.2, d.packets[0].kind));
+            let k = d.packets[0].kind;
+            assert(d.packets[0].frames[0] == quic::api_spec::p9c::close_frame_spec(z.0, z.1, quic::api_spec::p9c::close_reason(b.v_tx_open(), z.2, k), k));
         }
     }
 }

@@ -178,10 +178,10 @@ pub open spec fn m_path() -> nat {
     0x4800
 }
 
-/// A CONNECTION_CLOSE datagram: the reason of at most 64 bytes three times, the spaces, at most 2 packets of a frame, each
+/// A CONNECTION_CLOSE datagram: the reason of at most 64 bytes, the spaces, at most 3 packets of a frame, each
 /// measured, their list, and the datagram measured twice.
 pub open spec fn m_closing() -> nat {
-    0x6000
+    0x8000
 }
 
 /// h3's clauses hold under quic's `sized()`.

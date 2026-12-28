@@ -382,21 +382,20 @@ pub proof fn lemma_few_uni_rejects(v: SpecConn, p: crate::tp::TransportParams)
     assert(Seq::<SpecFrame>::empty() + frames_of(rx_of(v.rx_log)) =~= frames_of(rx_of(v.rx_log)));
 }
 
-proof fn lemma_close_frames(ps: Seq<SpecOutPacket>, c: (bool, u64, Seq<u8>))
+proof fn lemma_close_frames(ps: Seq<SpecOutPacket>)
     requires
         forall|i: int, j: int|
-            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] == close_frame_spec(c.0, c.1, c.2, ps[i].kind),
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] is ConnectionClose,
     ensures
         forall|i: int| 0 <= i < sent_frames(ps).len() ==> !(#[trigger] sent_frames(ps)[i] is Stream) && !(sent_frames(ps)[i] is ResetStream),
     decreases ps.len(),
 {
     if ps.len() > 0 {
         let q = ps.drop_last();
-        assert forall|i: int, j: int| 0 <= i < q.len() && 0 <= j < q[i].frames.len() implies #[trigger] q[i].frames[j]
-            == close_frame_spec(c.0, c.1, c.2, q[i].kind) by {
-            assert(ps[i].frames[j] == close_frame_spec(c.0, c.1, c.2, ps[i].kind));
+        assert forall|i: int, j: int| 0 <= i < q.len() && 0 <= j < q[i].frames.len() implies #[trigger] q[i].frames[j] is ConnectionClose by {
+            assert(ps[i].frames[j] is ConnectionClose);
         }
-        lemma_close_frames(q, c);
+        lemma_close_frames(q);
         let (a, b) = (sent_frames(q), ps.last().frames);
         assert forall|i: int| 0 <= i < sent_frames(ps).len() implies !(#[trigger] sent_frames(ps)[i] is Stream) && !(sent_frames(ps)[i] is ResetStream) by {
             if i < a.len() {
@@ -422,7 +421,12 @@ pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram
     reveal(credit_ok);
     let (s, a) = (log_frames(old.out_log), sent_frames(d.packets));
     assert(new.out_log.drop_last() =~= old.out_log);
-    lemma_close_frames(d.packets, old.v_close_spec()->0);
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies #[trigger] d.packets[i].frames[j] is ConnectionClose by {
+        let k = d.packets[i].kind;
+        let c = old.v_close_spec()->0;
+        assert(d.packets[i].frames[j] == close_frame_spec(c.0, c.1, crate::api_spec::p9c::close_reason(old.v_tx_open(), c.2, k), k));
+    }
+    lemma_close_frames(d.packets);
     lemma_no_data_more(s, a);
     assert(log_frames(new.out_log) == s + a);
     assert(new.out_log.take(old.out_log.len() as int) =~= old.out_log);

@@ -144,10 +144,4 @@ pub(super) open spec fn hd_ok(sf: Seq<SpecFrame>, full: bool) -> bool {
     forall|i: int| 0 <= i < sf.len() ==> (#[trigger] sf[i] is HandshakeDone ==> full)
 }
 
-/// A 1-RTT packet sent before the handshake completes goes alone: the long headers carry the client's Source Connection
-/// ID, the short one the path's (P6).
-pub(super) open spec fn lone_early(complete: bool, s: Seq<SpecOutPacket>) -> bool {
-    forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i].kind is OneRtt ==> complete || s.len() == 1)
-}
-
 } // verus!

@@ -1296,7 +1296,16 @@ pub(super) const CLOSE_FRAME_MAX: usize = 83;
 #[allow(dead_code)]
 pub(super) const CLOSE_PACKET_MAX: usize = 146;
 
-/// The longest datagram of closes: an Initial and a Handshake packet, or a 1-RTT one (`close_spaces`).
+/// A 1-RTT close's packet, at most: `CLOSE_FRAME_MAX`, a 21-byte header and 4-byte number, and `lemma_room`'s 19.
+#[allow(dead_code)]
+pub(super) const CLOSE_SHORT_MAX: usize = 127;
+
+/// A long-header close's packet with no reason phrase, at most: 19 bytes of frame, a 40-byte header, and the same.
+#[allow(dead_code)]
+pub(super) const CLOSE_BARE_MAX: usize = 82;
+
+/// The longest datagram of closes (`close_spaces`): an Initial and a Handshake packet with the reason; or, with 1-RTT
+/// keys before the handshake is complete, those without it and a 1-RTT one; or a 1-RTT one.
 pub const CLOSE_DATAGRAM_MAX: u64 = 292;
 
 /// A datagram of nothing but CONNECTION_CLOSE passes P2 and P17.
@@ -1347,6 +1356,7 @@ pub(super) proof fn lemma_close_len(f: SpecFrame)
         f matches SpecFrame::ConnectionClose { reason, .. } && reason.len() <= 64,
     ensures
         spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
+        f matches SpecFrame::ConnectionClose { reason, .. } && spec_frame_bytes(f).len() <= 19 + reason.len(),
 {
     if let SpecFrame::ConnectionClose { app, error_code, frame_type, reason } = f {
         theorem_serialize_matches_rfc(spec_frame_type(f));
