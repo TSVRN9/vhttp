@@ -1,5 +1,5 @@
 //! MUSTs a server can break that the statement never asked (docs/areas, redteam4). `*_rejects`: now asked. The others
-//! are open rows (`rt4-*` in docs/carryovers.tsv), each with a lemma that the statement still accepts the breach.
+//! are open rows in docs/carryovers.tsv, each with a lemma that the statement still accepts the breach.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -95,7 +95,7 @@ pub proof fn lemma_flat_spun(l: Life)
 //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
 //# packets, except for those in PMTU probes or those containing
 //# CONNECTION_CLOSE frames, on the affected path.
-/// RT4-4 (fixed in the statement): a PING sent to a path found to carry no 1200 bytes is refused.
+/// RT4-4 (asked; that our lives meet it is row `rt4-small-path`): a PING sent to a path found to carry no 1200 bytes is refused.
 pub proof fn lemma_small_path_ping_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int, i: int)
     requires
         found_small(h, cfg, l, a, ev_peer(h[at])),

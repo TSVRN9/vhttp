@@ -175,7 +175,7 @@ pub proof fn lemma_open_findings(
         == get::http::page_bytes() && loader::load::names::covers(cert_names(r.cfg), seq![0x61u8]) && get::built::sized(r) && get::built::wired_up(r) && get::lost::waited(r) {
         get::built::lemma_good_get_page(r);
     }
-    // redteam4's open rows (`rt4-*`)
+    // redteam4's findings
     let id = w.3.0;
     let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
     if was_replied(w.1, id) {
