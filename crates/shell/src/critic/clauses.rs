@@ -235,6 +235,7 @@ pub proof fn lemma_persist_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 pub proof fn lemma_reset_invented_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         forall|to: Addr| !#[trigger] is_reset_to(h, a, ev_data(h[at]), to),
+        !held_to(h, a, ev_data(h[at])),
     ensures
         !act_ok(h, cfg, l, a, Act::Reset { at }),
 {

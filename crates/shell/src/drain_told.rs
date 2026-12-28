@@ -1,4 +1,4 @@
-//! A connection that drains with no close of its own and without the client's CONNECTION_CLOSE was reset by the client (RFC 9000 §10.3.1): its
+//! A connection that drains without the client's CONNECTION_CLOSE was reset by the client, whether it had closed or not (RFC 9000 §10.3.1): its
 //! life has an `Act::Reset`, so it is `master::closed_by_them`. `client_reset` has the converse. By induction over the run.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -168,7 +168,7 @@ proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 pub open spec fn told_drained(s: SpecServer, w: World, c: ConnId) -> bool {
     let v = s.slots[c].q.h3s.conn;
     &&& v.v_phase_spec() is Closing ==> v.v_close_spec() is Some
-    &&& quiet(v) && !crate::gone::peer_end(v) ==> was_reset(w.ls[w.who[c]].acts)
+    &&& v.v_phase_spec() is Draining && !crate::gone::peer_end(v) ==> was_reset(w.ls[w.who[c]].acts)
 }
 
 #[verifier::opaque]
@@ -218,7 +218,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     let j = w2.who[c];
     let b = new.slots[c].q.h3s.conn;
     assert(new.slots.contains_key(c));
-    if b.v_phase_spec() is Closing || quiet(b) && !crate::gone::peer_end(b) {
+    if b.v_phase_spec() is Closing || b.v_phase_spec() is Draining && !crate::gone::peer_end(b) {
         if !old.slots.contains_key(c) {
             let (d, now, r, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
             let c0 = lemma_over_accept(d, 0, now, r, tp, new.slots[c].q, ev);
@@ -242,13 +242,12 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
             if peer_closed(a, b) {
                 assert(pkt_closes(b.rx_log[b.rx_log.len() - 1]));
             }
-            if quiet(b) && !crate::gone::peer_end(b) && a.v_phase_spec() is Open {
+            if b.v_phase_spec() is Draining && !crate::gone::peer_end(b) && !(a.v_phase_spec() is Draining) {
                 assert(u is Datagram);
                 lemma_reset_said(old, u, new, w, c);
-            } else if quiet(b) && !crate::gone::peer_end(b) {
+            } else if b.v_phase_spec() is Draining && !crate::gone::peer_end(b) {
                 assert(b.rx_log == a.rx_log);
                 assert(a.v_phase_spec() is Draining);
-                assert(quiet(a));
                 assert(!crate::gone::peer_end(a));
                 assert(j < w.ls.len());
                 let (x, y) = (w.ls[j].acts, w2.ls[j].acts);
@@ -262,7 +261,7 @@ proof fn lemma_slot_told(old: SpecServer, u: Unit, new: SpecServer, w: World, c:
     }
 }
 
-/// A datagram that left an open connection drained with no close, and none of the client's: the life says it was reset.
+/// A datagram that left a connection drained, with no close of the client's: the life says it was reset.
 #[verifier::spinoff_prover]
 proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c: ConnId)
     requires
@@ -272,8 +271,8 @@ proof fn lemma_reset_said(old: SpecServer, u: Unit, new: SpecServer, w: World, c
         world_ok(new, acts_next(old, u, new, w)),
         old.slots.contains_key(c),
         new.slots.contains_key(c),
-        old.slots[c].q.h3s.conn.v_phase_spec() is Open,
-        quiet(new.slots[c].q.h3s.conn),
+        old.slots[c].q.h3s.conn.v_phase_spec() is Open || old.slots[c].q.h3s.conn.v_phase_spec() is Closing,
+        new.slots[c].q.h3s.conn.v_phase_spec() is Draining,
         !peer_closed(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
         acts_next(old, u, new, w).who.contains_key(c),
     ensures

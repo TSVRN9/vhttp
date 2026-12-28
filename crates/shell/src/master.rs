@@ -182,7 +182,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && probe_let(h, cfg, l, a),
         Act::Persist { to } => lasts_anew(h, cfg, l, a, to),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
-        Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
+        Act::Reset { at } => this_turns(h, a, at) && reset_let(h, cfg, l, a, at),
         Act::Gone { at } => gone_in(h, a, at) && gone_ok(h, cfg, l, a),
     }
 }
@@ -435,6 +435,29 @@ pub open spec fn held_to(h: Seq<Ev>, a: Seq<Act>, d: Seq<u8>) -> bool {
 #[verifier::opaque]
 pub open spec fn was_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int) -> bool {
     crate::over::over_since(l, m) && end_known(h, cfg, l, l.acts.take(m), at)
+}
+
+/// Life `l` closed with its first `n` acts: they show a reason for a CONNECTION_CLOSE (`close_known`), and from there on it took in nothing, and
+/// sent nothing but its close.
+#[verifier::opaque]
+pub open spec fn closed_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int) -> bool {
+    crate::over::over_since(l, n) && exists|k: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, l.acts.take(n), k, app, c)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# If the last 16 bytes of the datagram are identical in value to a
+//# stateless reset token, the endpoint MUST enter the draining period
+//# and not send any further packets on this connection.
+/// `h[at]` ends the closing of a connection with the acts `a`, which had closed by then (`closed_so`): it ends in the token of an ID that was in use
+/// when the connection closed (`is_held_to`). What the last packet, the one it closed for, said of its IDs is not acted on.
+pub open spec fn reset_shut(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    &&& 0 <= at < h.len() && h[at] is Recv && held_to(h, a, ev_data(h[at]))
+    &&& exists|n: int| 0 <= n <= a.len() && #[trigger] closed_so(h, cfg, l, n)
+}
+
+/// `h[at]` is a Stateless Reset for a connection with the acts `a`, open (`reset_ok`) or closing.
+pub open spec fn reset_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
+    reset_ok(h, a, at) || reset_shut(h, cfg, l, a, at)
 }
 
 /// The turns in which a connection that has something to do may be passed over for others.
@@ -1206,7 +1229,7 @@ pub open spec fn accounts_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> 
     &&& forall|j: int| 0 <= j < ls.len() ==> tokens_ok(h, cfg, #[trigger] ls[j]) && ids_drawn_for(h, ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> goaways_ok(h, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::rested::acts_rested(h, #[trigger] ls[j])
-    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, #[trigger] ls[j])
+    &&& forall|j: int| 0 <= j < ls.len() ==> crate::client_reset::acts_reset(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> gone_known(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> crate::spent::dgrams_unspent(h, cfg, #[trigger] ls[j])
     &&& forall|j: int| 0 <= j < ls.len() ==> stays_home(h, #[trigger] ls[j])

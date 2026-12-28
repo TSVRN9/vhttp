@@ -6,6 +6,7 @@ use vstd::prelude::*;
 use crate::client_reset::*;
 use crate::master::*;
 use crate::theorem::*;
+use quic::payload::PacketKind;
 
 verus! {
 
@@ -14,7 +15,7 @@ proof fn lemma_act_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     requires
         act_ok(h, cfg, l, a, Act::Reset { at }),
     ensures
-        this_turns(h, a, at) && reset_ok(h, a, at),
+        this_turns(h, a, at) && reset_let(h, cfg, l, a, at),
 {
 }
 
@@ -23,12 +24,12 @@ pub proof fn lemma_life_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),
     ensures
-        acts_reset(h, l),
+        acts_reset(h, cfg, l),
 {
     hide(act_ok);
     reveal(acts_reset);
     assert forall|i: int| 0 <= i < l.acts.len() implies ((#[trigger] l.acts[i]) matches Act::Reset { at } ==> this_turns(h, l.acts.take(i), at)
-        && reset_ok(h, l.acts.take(i), at)) by {
+        && reset_let(h, cfg, l, l.acts.take(i), at)) by {
         assert(act_ok(h, cfg, l, l.acts.take(i), l.acts[i]));
         if let Act::Reset { at } = l.acts[i] {
             lemma_act_reset(h, cfg, l, l.acts.take(i), at);
@@ -41,11 +42,12 @@ pub proof fn lemma_no_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, 
     requires
         0 <= j < ls.len(),
         0 <= i < ls[j].acts.len(),
-        ls[j].acts[i] matches Act::Reset { at } && forall|to: Addr| !#[trigger] is_reset_to(h, ls[j].acts.take(i), ev_data(h[at]), to),
+        ls[j].acts[i] matches Act::Reset { at } && !held_to(h, ls[j].acts.take(i), ev_data(h[at])) && forall|to: Addr| !#[trigger] is_reset_to(h, ls[j].acts.take(i),
+            ev_data(h[at]), to),
     ensures
         !accounts_proved(h, cfg, ls),
 {
-    assert(!acts_reset(h, ls[j])) by {
+    assert(!acts_reset(h, cfg, ls[j])) by {
         reveal(acts_reset);
     }
 }
@@ -65,12 +67,51 @@ pub proof fn lemma_unused_id_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
         !accounts_proved(h, cfg, ls),
 {
     let a = ls[j].acts.take(i);
-    assert forall|to: Addr| !#[trigger] is_reset_to(h, a, ev_data(h[ls[j].acts[i]->Reset_at]), to) by {
+    let d = ev_data(h[ls[j].acts[i]->Reset_at]);
+    assert forall|to: Addr| !#[trigger] is_reset_to(h, a, d, to) && !#[trigger] is_held_to(h, a, d, to) by {
         assert forall|n: int, c: Seq<u8>| 0 <= n < a.len() implies !#[trigger] sent_with(h, a[n], c, to) by {
             assert(a[n] == ls[j].acts[n]);
         }
     }
     lemma_no_reset_rejects(h, cfg, ls, j, i);
+}
+
+/// The token of an ID that is retired by now, taken by a connection that goes on (`over_since`): that its last packet retired it is no excuse but for one
+/// that had closed.
+pub proof fn lemma_open_retired_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int, m: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i <= m < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Reset { at } && forall|to: Addr| !#[trigger] is_reset_to(h, ls[j].acts.take(i), ev_data(h[at]), to),
+        ls[j].acts[m] is Opened,
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert forall|n: int| 0 <= n <= i implies !#[trigger] closed_so(h, cfg, ls[j], n) by {
+        reveal(closed_so);
+        assert(crate::heard::is_rx(ls[j].acts[m]));
+    }
+    assert(!acts_reset(h, cfg, ls[j])) by {
+        reveal(acts_reset);
+    }
+}
+
+/// And by one that took nothing in since, but whose acts give no reason that it had closed for: that it is deaf is none.
+pub proof fn lemma_deaf_retired_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, i: int)
+    requires
+        0 <= j < ls.len(),
+        0 <= i < ls[j].acts.len(),
+        ls[j].acts[i] matches Act::Reset { at } && forall|to: Addr| !#[trigger] is_reset_to(h, ls[j].acts.take(i), ev_data(h[at]), to),
+        forall|n: int, k: PacketKind, app: bool, c: u64| 0 <= n <= i ==> !#[trigger] close_known(h, cfg, ls[j], ls[j].acts.take(n), k, app, c),
+    ensures
+        !accounts_proved(h, cfg, ls),
+{
+    assert forall|n: int| 0 <= n <= i implies !#[trigger] closed_so(h, cfg, ls[j], n) by {
+        reveal(closed_so);
+    }
+    assert(!acts_reset(h, cfg, ls[j])) by {
+        reveal(acts_reset);
+    }
 }
 
 /// One datagram, two connections reset.

@@ -188,7 +188,6 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
         alike(l, m, a, b),
         reset_ok(h, a, at),
     ensures
-        this_turns(h, a, at) ==> this_turns(h, b, at),
         reset_ok(h, b, at),
 {
     lemma_folds(h, cfg, l, m, a, b);
@@ -203,6 +202,17 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     let k = lemma_act_in(a, b, n);
     assert(sent_with(h, b[k], cid, to));
     assert(is_reset_to(h, b, d, to));
+}
+
+/// Nor does the turn.
+proof fn lemma_turns(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int)
+    requires
+        alike(l, m, a, b),
+        this_turns(h, a, at),
+    ensures
+        this_turns(h, b, at),
+{
+    lemma_folds(h, cfg, l, m, a, b);
     if last_tick(b) is None && this_turns(h, a, at) && b.len() > 0 {
         lemma_strip_len(a);
         lemma_strip_len(b);
@@ -210,20 +220,69 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     }
 }
 
+/// One that had closed: where, and why.
+#[verifier::spinoff_prover]
+proof fn lemma_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int, e: int, n: int) -> (k: int)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        0 <= e <= l.acts.len() && 0 <= i <= m.acts.len(),
+        alike(l, m, l.acts.take(e), m.acts.take(i)),
+        0 <= n <= e,
+        closed_so(h, cfg, l, n),
+    ensures
+        0 <= k <= i,
+        closed_so(h, cfg, m, k),
+{
+    reveal(closed_so);
+    let (a, b) = (l.acts.take(e), m.acts.take(i));
+    let k = crate::blind_rest::lemma_cut(a, b, n);
+    assert(a.take(n) =~= l.acts.take(n) && b.take(k) =~= m.acts.take(k));
+    crate::tokens_here::lemma_blind_since(l, m, n, k);
+    let (s, app, c) = choose|s: PacketKind, app: bool, c: u64| #[trigger] close_known(h, cfg, l, l.acts.take(n), s, app, c);
+    crate::blind_gone::lemma_starts_take(a, n);
+    crate::blind_gone::lemma_starts_take(b, k);
+    crate::blind_rest::lemma_known(h, cfg, l, m, a.take(n), b.take(k), s, app, c);
+    k
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, e: int, i: int, at: int)
+    requires
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        0 <= e <= l.acts.len() && 0 <= i <= m.acts.len(),
+        alike(l, m, l.acts.take(e), m.acts.take(i)),
+        this_turns(h, l.acts.take(e), at),
+        reset_let(h, cfg, l, l.acts.take(e), at),
+    ensures
+        this_turns(h, m.acts.take(i), at),
+        reset_let(h, cfg, m, m.acts.take(i), at),
+{
+    let (a, b) = (l.acts.take(e), m.acts.take(i));
+    lemma_turns(h, cfg, l, m, a, b, at);
+    if reset_ok(h, a, at) {
+        lemma_reset(h, cfg, l, m, a, b, at);
+    } else {
+        lemma_held(h, cfg, l, m, a, b, ev_data(h[at]));
+        let n = choose|n: int| 0 <= n <= a.len() && #[trigger] closed_so(h, cfg, l, n);
+        let k = lemma_closed(h, cfg, l, m, i, e, n);
+        assert(closed_so(h, cfg, m, k));
+    }
+}
+
 pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
-        same_life(l, m),
-        acts_reset(h, l),
+        same_life(l, m) && life_timed(h, l) && life_timed(h, m),
+        acts_reset(h, cfg, l),
     ensures
-        acts_reset(h, m),
+        acts_reset(h, cfg, m),
 {
     reveal(acts_reset);
     assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Reset { at } ==> this_turns(h, m.acts.take(i), at)
-        && reset_ok(h, m.acts.take(i), at)) by {
+        && reset_let(h, cfg, m, m.acts.take(i), at)) by {
         if let Act::Reset { at } = m.acts[i] {
             let n = lemma_at(l, m, i);
             assert(l.acts[n] == m.acts[i]);
-            lemma_reset(h, cfg, l, m, l.acts.take(n), m.acts.take(i), at);
+            lemma_let(h, cfg, l, m, n, i, at);
         }
     }
 }
