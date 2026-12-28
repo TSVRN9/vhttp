@@ -179,15 +179,19 @@ pub open spec fn known(a: Seq<Act>, r: LdRun, i: int) -> bool {
     &&& forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) ==> exists|u: int, y: int| 0 <= u < i && #[trigger] loses_at(r, u, k, y) && r.at(u).fl[sp(k)][y].pn == pn
 }
 
-/// Packet `y` of those in flight in `k` before step `i`, acknowledged or lost by that step, is so by the step's acts.
+/// `lemma_known_step`'s two halves for what was acknowledged.
 #[verifier::spinoff_prover]
-proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+proof fn lemma_known_acked(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
         ld_ok(r),
         0 <= i < r.steps.len(),
         known(a, r, i),
     ensures
-        known(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+        ({
+            let b = a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            &&& forall|k: PacketKind, pn: u64| #[trigger] is_acked(b, k, pn) ==> acked(r, i + 1, k).contains(pn)
+            &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] acks_at(r, u, k, y) ==> is_acked(b, k, r.at(u).fl[sp(k)][y].pn)
+        }),
 {
     reveal(known);
     let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
@@ -212,6 +216,45 @@ proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             assert(acks_at(r, i, k, x));
         }
     }
+    assert forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] acks_at(r, u, k, y) implies is_acked(b, k, r.at(u).fl[sp(k)][y].pn) by {
+        let pn = r.at(u).fl[sp(k)][y].pn;
+        if u < i {
+            assert(is_acked(a, k, pn));
+            lemma_acked_on(a, ys, k, pn);
+        } else {
+            let e = y - act->Acked_i;
+            assert(b[a.len() + e] == ys[e]);
+            assert(ys[e] == (Act::Acked { k, pn }));
+        }
+    }
+}
+
+/// `lemma_known_step`'s two halves for what was lost.
+#[verifier::spinoff_prover]
+proof fn lemma_known_lost(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        known(a, r, i),
+    ensures
+        ({
+            let b = a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+            &&& forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] loses_at(r, u, k, y) ==> is_lost(b, k, r.at(u).fl[sp(k)][y].pn) && est_of(
+        b,
+        k,
+        r.at(u).fl[sp(k)][y].pn,
+    ) == r.at(u).v.rtt[r.at(u).fl[sp(k)][y].path]
+            &&& forall|k: PacketKind, pn: u64| #[trigger] is_lost(b, k, pn) ==> exists|u: int, y: int|
+        0 <= u < i + 1 && #[trigger] loses_at(r, u, k, y) && r.at(u).fl[sp(k)][y].pn == pn
+        }),
+{
+    reveal(known);
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
+    let ys = step_acts(s, act, t, m);
+    let b = a + ys;
+    lemma_at(r, i);
+    lemma_shaped(r, i);
+    lemma_picks(s, act, r.at(i + 1));
     assert forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] loses_at(r, u, k, y) implies is_lost(b, k, r.at(u).fl[sp(k)][y].pn) && est_of(
         b,
         k,
@@ -250,17 +293,21 @@ proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
             assert(loses_at(r, i, k, e));
         }
     }
-    assert forall|u: int, k: PacketKind, y: int| 0 <= u < i + 1 && #[trigger] acks_at(r, u, k, y) implies is_acked(b, k, r.at(u).fl[sp(k)][y].pn) by {
-        let pn = r.at(u).fl[sp(k)][y].pn;
-        if u < i {
-            assert(is_acked(a, k, pn));
-            lemma_acked_on(a, ys, k, pn);
-        } else {
-            let e = y - act->Acked_i;
-            assert(b[a.len() + e] == ys[e]);
-            assert(ys[e] == (Act::Acked { k, pn }));
-        }
-    }
+}
+
+/// Packet `y` of those in flight in `k` before step `i`, acknowledged or lost by that step, is so by the step's acts.
+#[verifier::spinoff_prover]
+proof fn lemma_known_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        known(a, r, i),
+    ensures
+        known(a + step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m), r, i + 1),
+{
+    reveal(known);
+    lemma_known_acked(a, r, i, m);
+    lemma_known_lost(a, r, i, m);
 }
 
 proof fn lemma_acked_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
