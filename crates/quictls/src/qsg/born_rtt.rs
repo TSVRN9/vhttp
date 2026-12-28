@@ -282,33 +282,6 @@ pub proof fn lemma_born_rtt(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     lemma_rtt_like(h, 0, h.steps.len() as int, z);
 }
 
-/// Steps of `b` since `a` that no frame of the client's decided: the estimate stands.
-pub proof fn lemma_undisturbed_rtt(a: SpecConn, b: SpecConn)
-    requires
-        crate::qsg::unheard::undisturbed(a, b),
-        ld_ok(b.ld),
-        a.ld.now_state().v.rtt.contains_key(0),
-        a.ld.now_state().v.cc.contains_key(0),
-    ensures
-        b.ld.now_state().v.rtt[0].smoothed == a.ld.now_state().v.rtt[0].smoothed,
-        b.ld.now_state().v.rtt[0].var == a.ld.now_state().v.rtt[0].var,
-{
-    let (x, y) = (a.ld, b.ld);
-    let i = x.steps.len() as int;
-    assert(y.first == x.first && x.steps.is_prefix_of(y.steps) && forall|v: int| i <= v < y.steps.len() ==> !((#[trigger] y.steps[v]).act is Sample)
-        && !(y.steps[v].act is Reset)) by {
-        reveal(crate::qsg::unheard::undisturbed);
-        reveal(LdRun::grew);
-    }
-    assert(y.at(i) == x.now_state()) by {
-        assert(y.steps.take(i) =~= x.steps);
-        if i > 0 {
-            assert(y.steps[i - 1] == y.steps.take(i)[i - 1]);
-        }
-    }
-    lemma_rtt_like(y, i, y.steps.len() as int, 0);
-}
-
 /// A call that ended an open connection on the one path leaves its RTT estimate as it was, if no packet taken had an ACK or a
 /// PATH_RESPONSE.
 pub proof fn lemma_end_rtt(old: SpecQuicServer, new: SpecQuicServer, t: u64)
