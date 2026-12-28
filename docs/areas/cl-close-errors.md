@@ -44,3 +44,13 @@ Not done. A smaller cut of the parent's design (all errors handed over, one chos
   quic, quictls and shell have to move in one commit. There is no smaller step that verifies and fixes the server.
 - To pay for: one `c_gate` for each earlier error (`c_dgram` pays one), and the list's memory in the walk.
 - It does not close the ordering arm (`turned_oddly` with a good packet behind); judging each error at its turn would.
+
+## E0 of the coordinator's plan (2026-12-28; read, not proved): option R
+
+- `on_datagram_b` already splits: `arrive` (bytes counted, clock: once a datagram) then `on_counted_all_b` (one pass over `packets` and one `error`;
+  it takes the datagram's length and counts nothing). Its ensures need no change for a pass to be run again.
+- Every pass must open with the datagram's first keys and largest numbers (`read_against` reads against the acts before the datagram), and keep the
+  first packet's DCID. Then the passes are one walk, judged in turn.
+- To watch: `on_counted_all_b` asks `old(bud)` and memory per pass (`m_new_path`, `c_gate`); it runs `ask_moved` per pass.
+- `gate_spec` reads the length, so a pass may not be run through `on_datagram_b` with length 0, as `receive_mid_kp`'s refeed is.
+- Plan items already done: arm F (b238682cf, merged). Arms W, G, O belong to close-opened.
