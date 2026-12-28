@@ -1,0 +1,689 @@
+diff --git a/crates/quic/src/streams/emap.rs b/crates/quic/src/streams/emap.rs
+index 59d25fe8a..6bdf1dc17 100644
+--- a/crates/quic/src/streams/emap.rs
++++ b/crates/quic/src/streams/emap.rs
+@@ -156,7 +156,7 @@ fn tree_swap<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>) -
+ 
+ 
+ /// `tree_swap` on the Budget API.
+-fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
++pub(super) fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
+     requires
+         avl::wf(*old(t)),
+         0 <= i < avl::seq(*old(t)).len(),
+diff --git a/crates/quic/src/streams/gaps.rs b/crates/quic/src/streams/gaps.rs
+new file mode 100644
+index 000000000..8b1d4c8f1
+--- /dev/null
++++ b/crates/quic/src/streams/gaps.rs
+@@ -0,0 +1,658 @@
++//! The peer streams of one type that are created (RFC 9000 section 3.2) and not built: a frame that names a stream creates
++//! every lower one of its type, and these hold no entry until something names them. A run of them is one node of a
++//! `byteq::avl` tree, so creating a run, asking for a stream and taking one out each cost O(log n). Streams are named here
++//! by their sequence number, id / 4.
++// Ghost-only bindings (a popped key) are unused in a plain `cargo build`.
++#![allow(unused_variables)]
++use super::*;
++use crate::avl;
++// Used only in ghost code, which a plain `cargo build` erases.
++#[allow(unused_imports)]
++use vstd::arithmetic::power2::*;
++
++verus! {
++
++/// The streams `lo <= x < hi`, each still as made: with our receive window `win` and our send limit `max`.
++#[derive(Clone, Copy)]
++pub(super) struct Gap {
++    pub lo: u64,
++    pub hi: u64,
++    pub win: u64,
++    pub max: u64,
++}
++
++pub(super) open spec fn covers(g: Gap, x: u64) -> bool {
++    g.lo <= x < g.hi
++}
++
++/// Stream `x` is in some run of `s`, with window `w` and limit `m`.
++pub(super) open spec fn gap_at(s: Seq<(u64, Gap)>, x: u64, w: u64, m: u64) -> bool {
++    exists|i: int| 0 <= i < s.len() && covers((#[trigger] s[i]).1, x) && s[i].1.win == w && s[i].1.max == m
++}
++
++/// The runs are not empty, each at or above its key, and each below the next one's key.
++pub(super) open spec fn runs_ok(s: Seq<(u64, Gap)>) -> bool {
++    &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0 <= s[i].1.lo < s[i].1.hi
++    &&& forall|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() ==> s[i].1.hi <= s[j].0
++}
++
++/// The streams in the runs.
++pub(super) open spec fn total(s: Seq<(u64, Gap)>) -> int
++    decreases s.len(),
++{
++    if s.len() == 0 {
++        0
++    } else {
++        total(s.drop_last()) + (s.last().1.hi - s.last().1.lo)
++    }
++}
++
++pub(super) proof fn lemma_total_cat(a: Seq<(u64, Gap)>, b: Seq<(u64, Gap)>)
++    ensures
++        total(a + b) == total(a) + total(b),
++    decreases b.len(),
++{
++    if b.len() == 0 {
++        assert(a + b =~= a);
++    } else {
++        assert((a + b).drop_last() =~= a + b.drop_last());
++        lemma_total_cat(a, b.drop_last());
++    }
++}
++
++/// No more runs than streams in them.
++pub(super) proof fn lemma_total_len(s: Seq<(u64, Gap)>)
++    requires
++        runs_ok(s),
++    ensures
++        s.len() <= total(s),
++    decreases s.len(),
++{
++    if s.len() > 0 {
++        let p = s.drop_last();
++        assert forall|i: int| 0 <= i < p.len() implies (#[trigger] p[i]).0 <= p[i].1.lo < p[i].1.hi by {
++            assert(p[i] == s[i]);
++        }
++        assert forall|i: int, j: int| #![trigger p[i], p[j]] 0 <= i < j < p.len() implies p[i].1.hi <= p[j].0 by {
++            assert(p[i] == s[i] && p[j] == s[j]);
++        }
++        lemma_total_len(p);
++        assert(s.last() == s[s.len() - 1]);
++    }
++}
++
++/// What is left of the run `(k, g)` without stream `x`.
++pub(super) open spec fn cut_of(k: u64, g: Gap, x: u64) -> Seq<(u64, Gap)> {
++    let l = Gap { hi: x, ..g };
++    let r = Gap { lo: (x + 1) as u64, ..g };
++    if g.lo == x && x + 1 == g.hi {
++        Seq::empty()
++    } else if g.lo == x {
++        seq![(k, r)]
++    } else if x + 1 == g.hi {
++        seq![(k, l)]
++    } else {
++        seq![(k, l), ((x + 1) as u64, r)]
++    }
++}
++
++/// Where the `i`-th run left by a cut at the `na`-th was (`nc` runs in its place).
++spec fn was(i: int, na: int, nc: int) -> int {
++    if i < na {
++        i
++    } else if i < na + nc {
++        na
++    } else {
++        i - nc + 1
++    }
++}
++
++/// A cut's runs, one by one.
++proof fn lemma_cut_idx(a: Seq<(u64, Gap)>, k: u64, g: Gap, b: Seq<(u64, Gap)>, c: Seq<(u64, Gap)>)
++    ensures
++        (a + seq![(k, g)] + b)[a.len() as int] == (k, g),
++        forall|i: int| 0 <= i < (a + c + b).len() ==> #[trigger] (a + c + b)[i] == if a.len() <= i < a.len() + c.len() {
++            c[i - a.len()]
++        } else {
++            (a + seq![(k, g)] + b)[was(i, a.len() as int, c.len() as int)]
++        },
++{
++}
++
++/// A run left by a cut: within the run it was in, and without `x`.
++proof fn lemma_cut_in(k: u64, g: Gap, x: u64)
++    requires
++        k <= g.lo,
++        covers(g, x),
++    ensures
++        cut_of(k, g, x).len() <= 2,
++        forall|i: int| 0 <= i < cut_of(k, g, x).len() ==> {
++            let q = #[trigger] cut_of(k, g, x)[i];
++            k <= q.0 <= q.1.lo < q.1.hi <= g.hi && g.lo <= q.1.lo && !covers(q.1, x) && q.1.win == g.win && q.1.max == g.max
++        },
++        cut_of(k, g, x).len() == 2 ==> cut_of(k, g, x)[0].1.hi <= cut_of(k, g, x)[1].0,
++        forall|y: u64| covers(g, y) && y != x ==> exists|i: int|
++            0 <= i < cut_of(k, g, x).len() && #[trigger] covers(cut_of(k, g, x)[i].1, y),
++{
++    let c = cut_of(k, g, x);
++    assert forall|y: u64| covers(g, y) && y != x implies exists|i: int| 0 <= i < c.len() && #[trigger] covers(c[i].1, y) by {
++        if y < x {
++            assert(covers(c[0].1, y));
++        } else {
++            assert(covers(c[c.len() - 1].1, y));
++        }
++    }
++}
++
++/// A cut keeps the runs in order.
++proof fn lemma_cut_ok(a: Seq<(u64, Gap)>, k: u64, g: Gap, b: Seq<(u64, Gap)>, x: u64)
++    requires
++        runs_ok(a + seq![(k, g)] + b),
++        covers(g, x),
++    ensures
++        runs_ok(a + cut_of(k, g, x) + b),
++{
++    hide(cut_of);
++    let c = cut_of(k, g, x);
++    let (s0, s1) = (a + seq![(k, g)] + b, a + c + b);
++    let (na, nc) = (a.len() as int, c.len() as int);
++    lemma_cut_idx(a, k, g, b, c);
++    assert(s0[na].0 <= g.lo);
++    lemma_cut_in(k, g, x);
++    assert forall|i: int| 0 <= i < s1.len() implies (#[trigger] s1[i]).0 <= s1[i].1.lo < s1[i].1.hi by {
++        assert(s0[was(i, na, nc)].0 <= s0[was(i, na, nc)].1.lo);
++        if na <= i < na + nc {
++            assert(s1[i] == c[i - na]);
++        }
++    }
++    assert forall|i: int, j: int| #![trigger s1[i], s1[j]] 0 <= i < j < s1.len() implies s1[i].1.hi <= s1[j].0 by {
++        let (i0, j0) = (was(i, na, nc), was(j, na, nc));
++        if na <= i < na + nc {
++            assert(s1[i] == c[i - na]);
++        }
++        if na <= j < na + nc {
++            assert(s1[j] == c[j - na]);
++        }
++        if i0 < j0 {
++            assert(s0[i0].1.hi <= s0[j0].0);
++        } else {
++            assert(i == na && j == na + 1);
++        }
++    }
++}
++
++/// A cut takes out one stream and no other.
++proof fn lemma_cut_at(a: Seq<(u64, Gap)>, k: u64, g: Gap, b: Seq<(u64, Gap)>, x: u64, y: u64, w: u64, m: u64)
++    requires
++        runs_ok(a + seq![(k, g)] + b),
++        covers(g, x),
++    ensures
++        gap_at(a + cut_of(k, g, x) + b, y, w, m) == (gap_at(a + seq![(k, g)] + b, y, w, m) && y != x),
++{
++    hide(cut_of);
++    let c = cut_of(k, g, x);
++    let (s0, s1) = (a + seq![(k, g)] + b, a + c + b);
++    let (na, nc) = (a.len() as int, c.len() as int);
++    lemma_cut_idx(a, k, g, b, c);
++    assert(s0[na].0 <= g.lo);
++    lemma_cut_in(k, g, x);
++    if gap_at(s1, y, w, m) {
++        let i = choose|i: int| 0 <= i < s1.len() && covers((#[trigger] s1[i]).1, y) && s1[i].1.win == w && s1[i].1.max == m;
++        let i0 = was(i, na, nc);
++        if na <= i < na + nc {
++            assert(s1[i] == c[i - na]);
++        }
++        assert(covers(s0[i0].1, y));
++        if i0 < na {
++            assert(s0[i0].1.hi <= s0[na].0);
++        } else if i0 > na {
++            assert(s0[na].1.hi <= s0[i0].0);
++        }
++    }
++    if gap_at(s0, y, w, m) && y != x {
++        let i = choose|i: int| 0 <= i < s0.len() && covers((#[trigger] s0[i]).1, y) && s0[i].1.win == w && s0[i].1.max == m;
++        if i < na {
++            assert(s1[i] == s0[i]);
++        } else if i > na {
++            assert(s1[i + nc - 1] == s0[i]);
++        } else {
++            let n = choose|n: int| 0 <= n < c.len() && #[trigger] covers(c[n].1, y);
++            assert(s1[na + n] == c[n]);
++        }
++    }
++}
++
++/// A cut leaves one stream fewer.
++proof fn lemma_cut_total(a: Seq<(u64, Gap)>, k: u64, g: Gap, b: Seq<(u64, Gap)>, x: u64)
++    requires
++        covers(g, x),
++    ensures
++        total(a + cut_of(k, g, x) + b) == total(a + seq![(k, g)] + b) - 1,
++{
++    let c = cut_of(k, g, x);
++    lemma_total_cat(a, seq![(k, g)]);
++    lemma_total_cat(a + seq![(k, g)], b);
++    lemma_total_cat(a, c);
++    lemma_total_cat(a + c, b);
++    reveal_with_fuel(total, 3);
++    assert(seq![(k, g)].drop_last() =~= Seq::<(u64, Gap)>::empty());
++    if c.len() == 2 {
++        assert(c.drop_last() =~= seq![c[0]]);
++        assert(c.drop_last().drop_last() =~= Seq::<(u64, Gap)>::empty());
++    } else if c.len() == 1 {
++        assert(c.drop_last() =~= Seq::<(u64, Gap)>::empty());
++    }
++}
++
++/// Stream `x` taken out of its run: the runs stay in order, one stream fewer, every other stream as before.
++proof fn lemma_cut(a: Seq<(u64, Gap)>, k: u64, g: Gap, b: Seq<(u64, Gap)>, x: u64)
++    requires
++        runs_ok(a + seq![(k, g)] + b),
++        covers(g, x),
++    ensures
++        runs_ok(a + cut_of(k, g, x) + b),
++        total(a + cut_of(k, g, x) + b) == total(a + seq![(k, g)] + b) - 1,
++        forall|y: u64, w: u64, m: u64| #[trigger] gap_at(a + cut_of(k, g, x) + b, y, w, m) == (gap_at(
++            a + seq![(k, g)] + b, y, w, m) && y != x),
++{
++    lemma_cut_ok(a, k, g, b, x);
++    lemma_cut_total(a, k, g, b, x);
++    assert forall|y: u64, w: u64, m: u64| #[trigger] gap_at(a + cut_of(k, g, x) + b, y, w, m) == (gap_at(
++        a + seq![(k, g)] + b, y, w, m) && y != x) by {
++        lemma_cut_at(a, k, g, b, x, y, w, m);
++    }
++}
++
++/// The created and unbuilt streams of one type.
++pub(super) struct Gaps {
++    t: avl::Tree<Gap>,
++}
++
++/// `Gaps::cut_b`: the run found, then its node swapped and one more put in, or taken out.
++pub(super) open spec fn c_cut() -> nat {
++    emap_ht1() + c_rm()
++}
++
++impl Gaps {
++    pub(super) closed spec fn wf(&self) -> bool {
++        avl::wf(self.t) && runs_ok(avl::seq(self.t))
++    }
++
++    /// Stream `x` is created and unbuilt, with window `w` and limit `m`.
++    pub(super) closed spec fn at(&self, x: u64, w: u64, m: u64) -> bool {
++        gap_at(avl::seq(self.t), x, w, m)
++    }
++
++    /// How many streams these are.
++    pub(super) closed spec fn len(&self) -> int {
++        total(avl::seq(self.t))
++    }
++
++    /// Every stream here is below `x`.
++    pub(super) open spec fn below(&self, x: u64) -> bool {
++        forall|y: u64, w: u64, m: u64| #[trigger] self.at(y, w, m) ==> y < x
++    }
++
++    pub(super) proof fn lemma_len(&self)
++        requires
++            self.wf(),
++        ensures
++            self.len() >= 0,
++    {
++        lemma_total_len(avl::seq(self.t));
++    }
++
++    /// A stream has one window and one limit.
++    pub(super) proof fn lemma_one(&self, x: u64, w: u64, m: u64, w2: u64, m2: u64)
++        requires
++            self.wf(),
++            self.at(x, w, m),
++            self.at(x, w2, m2),
++        ensures
++            w == w2 && m == m2,
++    {
++        let s = avl::seq(self.t);
++        let i = choose|i: int| 0 <= i < s.len() && covers((#[trigger] s[i]).1, x) && s[i].1.win == w && s[i].1.max == m;
++        let j = choose|j: int| 0 <= j < s.len() && covers((#[trigger] s[j]).1, x) && s[j].1.win == w2 && s[j].1.max
++            == m2;
++        if i < j {
++            assert(s[i].1.hi <= s[j].0);
++        } else if j < i {
++            assert(s[j].1.hi <= s[i].0);
++        }
++    }
++
++    proof fn lemma_small(&self)
++        requires
++            self.wf(),
++            self.len() <= max_entries(),
++        ensures
++            avl::ht(self.t) <= map_ht(),
++            avl::seq(self.t).len() <= max_entries(),
++            avl::seq(self.t).len() + 1 < pow2(63),
++            avl::sorted(avl::seq(self.t)),
++    {
++        lemma_total_len(avl::seq(self.t));
++        lemma_map_ht(self.t);
++        avl::lemma_wf_sorted(self.t);
++        lemma2_to64();
++        lemma2_to64_rest();
++        assert(max_entries() == 111) by (compute_only);
++    }
++
++    pub(super) fn new() -> (r: Gaps)
++        ensures
++            r.wf(),
++            r.len() == 0,
++            forall|x: u64, w: u64, m: u64| !#[trigger] r.at(x, w, m),
++    {
++        let r = Gaps { t: None };
++        assert(avl::seq(r.t) =~= Seq::<(u64, Gap)>::empty());
++        r
++    }
++
++    /// The run stream `x` is in, if any, and its key: one descent.
++    fn run_b(&self, x: u64, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<(u64, Gap)>, Ghost<int>))
++        requires
++            self.wf(),
++            self.len() <= max_entries(),
++            old(bud).n() >= emap_ht1(),
++        ensures
++            final(bud).asked() <= old(bud).asked(),
++            r.0 matches Some(p) ==> 0 <= r.1@ < avl::seq(self.t).len() && avl::seq(self.t)[r.1@] == p && covers(p.1, x)
++                && self.at(x, p.1.win, p.1.max),
++            r.0 is None ==> forall|w: u64, m: u64| !#[trigger] self.at(x, w, m),
++            old(bud).n() - final(bud).n() <= emap_ht1(),
++    {
++        proof {
++            self.lemma_small();
++        }
++        let ghost s = avl::seq(self.t);
++        match avl::get_le_b(&self.t, x, Tracked(bud)) {
++            Some((key, g)) => {
++                let ghost j = choose|j: int| #[trigger] avl::last_le(s, x, j, key, *g);
++                if g.lo <= x && x < g.hi {
++                    (Some((key, *g)), Ghost(j))
++                } else {
++                    proof {
++                        assert forall|w: u64, m: u64| !#[trigger] self.at(x, w, m) by {
++                            if self.at(x, w, m) {
++                                let n = choose|n: int| 0 <= n < s.len() && covers((#[trigger] s[n]).1, x) && s[n].1.win
++                                    == w && s[n].1.max == m;
++                                if n < j {
++                                    assert(s[n].1.hi <= s[j].0);
++                                }
++                            }
++                        }
++                    }
++                    (None, Ghost(0))
++                }
++            },
++            None => {
++                proof {
++                    assert forall|w: u64, m: u64| !#[trigger] self.at(x, w, m) by {
++                        if self.at(x, w, m) {
++                            let n = choose|n: int| 0 <= n < s.len() && covers((#[trigger] s[n]).1, x) && s[n].1.win == w
++                                && s[n].1.max == m;
++                            assert(s[n].0 > x);
++                        }
++                    }
++                }
++                (None, Ghost(0))
++            },
++        }
++    }
++
++    /// The window and the limit of stream `x`, if it is here: one descent.
++    pub(super) fn find_b(&self, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64)>)
++        requires
++            self.wf(),
++            self.len() <= max_entries(),
++            old(bud).n() >= emap_ht1(),
++        ensures
++            final(bud).asked() <= old(bud).asked(),
++            r matches Some(p) ==> self.at(x, p.0, p.1),
++            r is None ==> forall|w: u64, m: u64| !#[trigger] self.at(x, w, m),
++            old(bud).n() - final(bud).n() <= emap_ht1(),
++    {
++        let (r, Ghost(i)) = self.run_b(x, Ghost(0), Tracked(bud));
++        match r {
++            Some((_, g)) => Some((g.win, g.max)),
++            None => None,
++        }
++    }
++
++    /// The streams `lo <= x < hi` created, above every one here: one node put in at the right end.
++    pub(super) fn add_b(&mut self, lo: u64, hi: u64, win: u64, max: u64, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            old(self).wf(),
++            old(self).len() <= max_entries(),
++            old(self).below(lo),
++            lo < hi,
++            old(bud).n() >= c_ins(),
++        ensures
++            final(self).wf(),
++            final(self).len() == old(self).len() + (hi - lo),
++            forall|x: u64, w: u64, m: u64| #[trigger] final(self).at(x, w, m) == (old(self).at(x, w, m) || (lo <= x < hi
++                && w == win && m == max)),
++            old(bud).n() - final(bud).n() <= c_ins(),
++            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Gap>(),
++    {
++        let ghost s0 = avl::seq(self.t);
++        let ghost t0 = self.t;
++        let g = Gap { lo, hi, win, max };
++        proof {
++            self.lemma_small();
++            lemma_map_costs();
++            assert forall|i: int| 0 <= i < s0.len() implies (#[trigger] s0[i]).1.hi <= lo && s0[i].0 < lo by {
++                let q = s0[i].1;
++                assert(covers(q, (q.hi - 1) as u64));
++                assert(self.at((q.hi - 1) as u64, q.win, q.max));
++            }
++            assert(avl::c_join() * (vstd::math::abs(avl::ht(t0) - 0) + 1) <= c_ins()) by (nonlinear_arith)
++                requires
++                    avl::ht(t0) <= map_ht(),
++                    avl::c_join() == 6,
++                    c_ins() == 473,
++                    map_ht() == 10,
++            ;
++            assert(avl::seq(None::<Box<avl::Node<Gap>>>) =~= Seq::<(u64, Gap)>::empty());
++        }
++        let t = self.t.take();
++        self.t = avl::join_b(t, lo, g, None, Tracked(bud));
++        proof {
++            let s1 = avl::seq(self.t);
++            assert(s1 =~= s0.push((lo, g)));
++            assert(s1.drop_last() =~= s0);
++            assert forall|x: u64, w: u64, m: u64| #[trigger] self.at(x, w, m) == (old(self).at(x, w, m) || (lo <= x < hi
++                && w == win && m == max)) by {
++                if old(self).at(x, w, m) {
++                    let i = choose|i: int| 0 <= i < s0.len() && covers((#[trigger] s0[i]).1, x) && s0[i].1.win == w
++                        && s0[i].1.max == m;
++                    assert(s1[i] == s0[i]);
++                }
++                if lo <= x < hi && w == win && m == max {
++                    assert(covers(s1[s0.len() as int].1, x));
++                }
++                if self.at(x, w, m) {
++                    let i = choose|i: int| 0 <= i < s1.len() && covers((#[trigger] s1[i]).1, x) && s1[i].1.win == w
++                        && s1[i].1.max == m;
++                    if i < s0.len() {
++                        assert(s0[i] == s1[i]);
++                    }
++                }
++            }
++        }
++    }
++
++    /// Takes stream `x` out, if it is here, and gives its window and its limit.
++    pub(super) fn cut_b(&mut self, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64)>)
++        requires
++            old(self).wf(),
++            old(self).len() <= max_entries(),
++            old(bud).n() >= c_cut(),
++        ensures
++            final(self).wf(),
++            r matches Some(p) ==> old(self).at(x, p.0, p.1) && final(self).len() == old(self).len() - 1,
++            r is None ==> *final(self) == *old(self) && forall|w: u64, m: u64| !#[trigger] old(self).at(x, w, m),
++            forall|y: u64, w: u64, m: u64| #[trigger] final(self).at(y, w, m) == (old(self).at(y, w, m) && y != x),
++            old(bud).n() - final(bud).n() <= c_cut(),
++            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Gap>(),
++    {
++        hide(gap_at);
++        hide(total);
++        let (q, Ghost(i)) = self.run_b(x, Ghost(0), Tracked(bud));
++        let (k, g) = match q {
++            Some(p) => p,
++            None => {
++                return None;
++            },
++        };
++        let ghost t0 = self.t;
++        let ghost s0 = avl::seq(self.t);
++        let ghost a = s0.subrange(0, i);
++        let ghost b = s0.subrange(i + 1, s0.len() as int);
++        proof {
++            self.lemma_small();
++            assert(c_cut() == emap_ht1() + 616 && c_rm() == 616 && c_ins() == 473 && emap_ht1() == 11) by (compute_only);
++            assert(s0 =~= a + seq![(k, g)] + b);
++            lemma_cut(a, k, g, b, x);
++        }
++        if g.lo == x && x + 1 == g.hi {
++            self.take_out_b(k, Ghost(i), Tracked(bud));
++            proof {
++                assert(avl::seq(self.t) =~= a + cut_of(k, g, x) + b);
++            }
++        } else if g.lo == x {
++            let mut n = Gap { lo: x + 1, ..g };
++            tree_swap_b(&mut self.t, k, &mut n, Ghost(i), Tracked(bud));
++            proof {
++                assert(avl::seq(self.t) =~= a + cut_of(k, g, x) + b);
++            }
++        } else {
++            let mut n = Gap { hi: x, ..g };
++            tree_swap_b(&mut self.t, k, &mut n, Ghost(i), Tracked(bud));
++            if x + 1 < g.hi {
++                let ghost sm = avl::seq(self.t);
++                self.put_in_b(x + 1, Gap { lo: x + 1, ..g }, Ghost(i + 1), Tracked(bud));
++                proof {
++                    assert(avl::seq(self.t) =~= a + cut_of(k, g, x) + b);
++                }
++            } else {
++                proof {
++                    assert(avl::seq(self.t) =~= a + cut_of(k, g, x) + b);
++                }
++            }
++        }
++        Some((g.win, g.max))
++    }
++
++    /// The node of key `k`, the `i`-th, out: `split`, `pop_min`, `join2`.
++    fn take_out_b(&mut self, k: u64, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            avl::wf(old(self).t),
++            avl::sorted(avl::seq(old(self).t)),
++            avl::ht(old(self).t) <= map_ht(),
++            avl::seq(old(self).t).len() + 1 < pow2(63),
++            0 <= i < avl::seq(old(self).t).len(),
++            avl::seq(old(self).t)[i].0 == k,
++            old(bud).n() >= c_rm(),
++        ensures
++            avl::wf(final(self).t),
++            avl::seq(final(self).t) == avl::seq(old(self).t).remove(i),
++            old(bud).n() - final(bud).n() <= c_rm(),
++            final(bud).asked() <= old(bud).asked(),
++    {
++        let ghost t0 = self.t;
++        let ghost s0 = avl::seq(self.t);
++        let t = self.t.take();
++        proof {
++            lemma_hc(avl::c_split6(), avl::ht(t0) as int);
++            lemma_rm_sum();
++            assert(t == t0);
++        }
++        let (a, b) = avl::split_b(t, k, Tracked(bud));
++        proof {
++            avl::lemma_split_cost(t0, a, b, avl::c_join() * (avl::ht(a) + avl::ht(b) + 4 * (avl::ht(t0) + 1)) + avl::c_split()
++                * (avl::ht(t0) + 1));
++            lemma_hc(avl::c_pop(), avl::ht(b) as int);
++            let na = avl::seq(a).len() as int;
++            if i < na {
++                assert(avl::seq(a)[i] == s0[i]);
++            }
++            assert(avl::seq(b)[i - na] == s0[i]);
++            if na < i {
++                assert(avl::seq(b)[0] == s0[na]);
++                assert(s0[na].0 < s0[i].0);
++            }
++        }
++        let (b2, k2, _g) = avl::pop_min_b(b, Tracked(bud));
++        proof {
++            assert forall|j: int| 0 <= j < avl::seq(b2).len() implies #[trigger] avl::seq(b2)[j].0 >= k by {
++                assert(avl::seq(b)[j + 1] == avl::seq(b2)[j]);
++            }
++            avl::lemma_join2_order(a, b2, k);
++            lemma_hc2(avl::c_join2(), avl::ht(a) as int, avl::ht(b2) as int);
++        }
++        self.t = avl::join2_b(a, b2, Tracked(bud));
++        proof {
++            assert(avl::seq(b).len() == avl::seq(b2).len() + 1);
++            assert(avl::seq(self.t) =~= s0.remove(i));
++        }
++    }
++
++    /// A node of key `k` in, at `i`: `split` and `join`.
++    fn put_in_b(&mut self, k: u64, g: Gap, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
++        requires
++            avl::wf(old(self).t),
++            avl::ht(old(self).t) <= map_ht(),
++            avl::seq(old(self).t).len() + 1 < pow2(63),
++            0 <= i <= avl::seq(old(self).t).len(),
++            forall|j: int| 0 <= j < i ==> (#[trigger] avl::seq(old(self).t)[j]).0 < k,
++            forall|j: int| i <= j < avl::seq(old(self).t).len() ==> (#[trigger] avl::seq(old(self).t)[j]).0 > k,
++            old(bud).n() >= c_ins(),
++        ensures
++            avl::wf(final(self).t),
++            avl::seq(final(self).t) == avl::seq(old(self).t).insert(i, (k, g)),
++            old(bud).n() - final(bud).n() <= c_ins(),
++            final(bud).asked() <= old(bud).asked() + avl::node_bytes::<Gap>(),
++    {
++        let ghost t0 = self.t;
++        let ghost s0 = avl::seq(self.t);
++        let t = self.t.take();
++        proof {
++            lemma_hc(avl::c_split6(), avl::ht(t0) as int);
++            assert(avl::c_split6() * emap_ht1() + avl::c_join() * emap_ht1() == c_ins()) by (compute_only);
++            assert(t == t0);
++        }
++        let (a, b) = avl::split_b(t, k, Tracked(bud));
++        proof {
++            avl::lemma_split_cost(t0, a, b, avl::c_join() * (avl::ht(a) + avl::ht(b) + 4 * (avl::ht(t0) + 1)) + avl::c_split()
++                * (avl::ht(t0) + 1));
++            let na = avl::seq(a).len() as int;
++            if na < i {
++                assert(avl::seq(b)[0] == s0[na]);
++            }
++            if i < na {
++                assert(avl::seq(a)[i] == s0[i]);
++            }
++            assert(na == i);
++            assert forall|j: int| 0 <= j < avl::seq(b).len() implies #[trigger] avl::seq(b)[j].0 > k by {
++                assert(s0[na + j] == avl::seq(b)[j]);
++            }
++            assert(avl::c_join() * (vstd::math::abs(avl::ht(a) - avl::ht(b)) + 1) <= avl::c_join() * emap_ht1())
++                by (nonlinear_arith)
++                requires
++                    avl::ht(a) <= map_ht(),
++                    avl::ht(b) <= map_ht(),
++                    emap_ht1() == map_ht() + 1,
++            ;
++        }
++        self.t = avl::join_b(a, k, g, b, Tracked(bud));
++        proof {
++            assert(avl::seq(self.t) =~= s0.insert(i, (k, g)));
++        }
++    }
++}
++
++} // verus!
+diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
+index ec4d28e2e..331d36c94 100644
+--- a/crates/quic/src/streams/mod.rs
++++ b/crates/quic/src/streams/mod.rs
+@@ -113,6 +113,7 @@ pub use took::*;
+ // The map's cost constants, for conn's budgets; spec items, which a plain `cargo build` erases.
+ #[allow(unused_imports)]
+ pub use emap::*;
++mod gaps;
+ mod map;
+ mod mem;
+ mod pend;

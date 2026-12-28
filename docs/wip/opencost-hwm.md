@@ -1,12 +1,25 @@
-WIP cl-opencost. No diff yet: no code was changed and nothing here was proved. This is the design from reading the
-code at b2465db8e; items marked (unproved) are arithmetic or reading only.
+WIP cl-opencost: the streams' high-water mark. The breach stands: open_to_b is unchanged.
+
+DONE
+- Step 1, in the tree: a fresh part is one value (`fresh` specs, `r == fresh(..)` ensured by each `new`; byteq ByteQueue of
+  capacity 0 is `none()`). Module-checked: byteq/queue on seeds 0-4; the `new` fns and quic/flow on seed 0.
+- Step 2, half, NOT in the tree (nothing calls it yet): docs/wip/opencost-gaps.patch adds streams/gaps.rs, `Gaps`: the created
+  and unbuilt streams of one type, by id / 4, with find_b, add_b (one node at the right end) and cut_b (one stream out), each
+  O(log n). Module-checked on seeds 0-4, dearest fn cut_b at 71%. It uses two trees (one Gaps per peer type), not the
+  one type-major tree of point 2. c_cut() = 627, so a build is about 627 + 473 + 11 = 1,111.
+LEFT: points 2 to 6 below, then the strict clause. To keep the proofs that stand, rename today's EntryMap to an inner map
+  of built entries and put the new EntryMap around it: { inner, two Gaps, n, Ghost view }, with sum(view, 9) ==
+  sum(inner@, 9) and the pending sets exact for the view because a fresh entry is idle. The non-budget twins need Gaps
+  ops with a ghost cost too: Gaps has the budget forms only.
+
+THE DESIGN (from reading the code; items marked (unproved) are arithmetic only)
 
 THE BREACH (confirmed by reading)
 streams/map.rs open_to_b loops open_one_b (a map insert, c_open1() = 475) for every id from peer_opened to the frame's.
 stream_frame_b pays it as c_sframe(f) + the fall of open_debt: amortized. The non-budget twin open_to loops the same way.
 
 DESIGN: only emap.rs learns of unbuilt entries; EntryMap@ stays the LOGICAL sequence, exactly equal over a build.
-1. Make a fresh entry's value determinate, so that building it changes no view. RecvStream::new is (Ring.slots None,
+1. (DONE) Make a fresh entry's value determinate, so that building it changes no view. RecvStream::new is (Ring.slots None,
    Reassembly, RecvCredit: plain fields). SendStream::new is but for buf: ByteQueue::new(0), a Vec, which has no
    extensional equality in vstd. Make byteq ByteQueue.buf an Option<Vec<u8>>, None exactly when c == 0 (about six fns in
    queue.rs). Then add to each `new` an ensures `r == fresh(..)` (closed spec): Ring, Reassembly, RecvCredit,
