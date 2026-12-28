@@ -34,8 +34,12 @@ Proved too, of an open connection, queued or not (`uses_rest::settled_duty`): no
 the handshake's packets is owed. The output of every clock read is flushed (`settled::clocked_ok`), and `resting::lemma_control_at` needs of a slot only that
 HTTP/3 was fed (`pumped`), not that nothing is queued.
 
-Left in the premise (row moves-lift): what else is sent, and what waits for time; and those four duties of a connection that is no longer open and shows
-none of its end.
+Proved too (cl-close-asleep, `uses_rest::rested_duty`): of an open connection that is not queued, whose client had not moved by then, every duty that
+`master::lifted` names, at every clock read; what waits for time (`Wake`) only where its timer is not due. The proofs that held at a wait alone held for no
+other reason than that they asked `clocked_ok` of a wait; they ask `settled::slot_waited` of one slot now, which a clock read gives a slot with no work left.
+
+Left in the premise (row moves-lift): the duties `lifted` does not name, and those of a connection that is queued or whose client moved; what waits for time
+of a queued one; and those four duties of a connection that is no longer open and shows none of its end.
 
 No premise any more: `done_soon` (docs/areas/cl-soon.md), `replies_due` (docs/areas/cl-replies.md), that no clock read is at 2^64 - 1.
 

@@ -1099,6 +1099,36 @@ proof fn lemma_rests_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     crate::resting::lemma_rests(h, cfg, run, units, ls, ms, j, x);
 }
 
+/// At each view of the run, a client that had not moved by then had stayed.
+#[verifier::spinoff_prover]
+pub proof fn lemma_stays_till(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|i: int| 0 <= i < ls.len() ==> ticks_ok(h, #[trigger] ls[i]),
+        0 <= j < ls.len(),
+        same_life(ls[j], whole(run, units, ls)[j]),
+        life_timed(h, ls[j]),
+        life_timed(h, whole(run, units, ls)[j]),
+    ensures
+        crate::resting::stays_till_all(h, run, units, whole(run, units, ls)[j], j),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    let ms = whole(run, units, ls);
+    assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
+        h,
+        ms[j],
+        whole_of(run, units, k)[j],
+        run[k].hist.len() as int,
+        x,
+    ) implies stayed(h, led_of(run, units, k).0, j, x) by {
+        lemma_stayed_till(h, cfg, run, units, ls, ms[j], j, k, x);
+    }
+    reveal(crate::resting::stays_till_all);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
@@ -1135,18 +1165,7 @@ proof fn lemma_anywhere_end(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     assert forall|i: int| 0 <= i < ls.len() implies ticks_ok(h, #[trigger] ls[i]) by {
         reveal(accounts_woven);
     }
-    assert(crate::resting::stays_till_all(h, run, units, ms[j], j)) by {
-        assert forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
-            h,
-            ms[j],
-            whole_of(run, units, k)[j],
-            run[k].hist.len() as int,
-            x,
-        ) implies stayed(h, led_of(run, units, k).0, j, x) by {
-            lemma_stayed_till(h, cfg, run, units, ls, ms[j], j, k, x);
-        }
-        reveal(crate::resting::stays_till_all);
-    }
+    lemma_stays_till(h, cfg, run, units, ls, j);
     crate::resting::lemma_rests_everywhere(h, cfg, run, units, ls, ms, j);
 }
 
