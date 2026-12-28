@@ -1187,6 +1187,11 @@ impl Connection {
         self.paths.budget_spec(q)
     }
 
+    /// How many bytes were sent on path `q`.
+    pub open(super) spec fn sent_at(&self, q: PathId) -> nat {
+        crate::amp::sent_sum(self.paths.amp_trace(q))
+    }
+
     /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.
@@ -1252,7 +1257,7 @@ impl Connection {
     pub(super) open(super) spec fn path_rules(&self, o: Connection, d: SpecOutDatagram) -> bool {
         &&& self.responses_echoed(o, d)
         &&& o.challenges_recorded(d)
-        &&& path_expanded(d, o.budget_at(d.path))
+        &&& path_expanded(d, o.budget_at(d.path), o.sent_at(d.path))
         &&& self.dcid_unshared(d)
     }
 

@@ -257,9 +257,10 @@ pub open spec fn carries_path_frame(d: SpecOutDatagram) -> bool {
 }
 
 /// P13 (§8.2.1, §8.2.2): such a datagram is 1200 bytes, unless the path's budget, `budget` before
-/// this send, was under that.
-pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
-    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
+/// this send, was under that and it is the first on the path: `sent` bytes went there before. A later one waits for the budget
+/// (docs/rca/2026-12-28-late-path-response.md).
+pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64, sent: nat) -> bool {
+    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200 && sent == 0
 }
 
 /// No STREAM-layer frame: `Streams::poll_frames` is their only sender.

@@ -65,6 +65,7 @@ pub mod open_kinds;
 pub mod ld_run;
 pub mod ld_told;
 pub mod held;
+pub mod hs_home;
 pub mod numbered;
 pub mod ld_held;
 pub mod ld_set;

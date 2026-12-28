@@ -153,21 +153,8 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
-/// Of the datagram `h[at]`: what of `sent_allowed` is not proved, but for its packets (`packet_left`; carryover mm-path-room).
-#[verifier::opaque]
-pub open spec fn dgram_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    let to = ev_peer(h[at]);
-    let now = ev_now(h[at]);
-    let d = ev_data(h[at]);
-    // mm-path-room
-    &&& (exists|i: int, j: int| #![trigger ps[i].frames[j]]
-        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
-        ==> d.len() >= MIN_INITIAL_DATAGRAM || !validated(h, a, to)
-    &&& window_left(h, cfg, l, a, at, ps)
-}
-
 pub open spec fn sent_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> bool {
-    &&& dgram_left(h, cfg, l, a, at, ps)
+    &&& window_left(h, cfg, l, a, at, ps)
     &&& forall|j: int| 0 <= j < ps.len() ==> packet_left(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, #[trigger] gens_at(gens, j), j)
 }
 
@@ -946,15 +933,12 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     requires
         packets_fine(h, cfg, l, a, at, ps, gens),
         dgram_had(h, cfg, l, a, at, ps, gens),
-        dgram_left(h, cfg, l, a, at, ps),
+        window_left(h, cfg, l, a, at, ps),
         window_had(h, cfg, l, a, at, ps),
     ensures
         sent_allowed(h, cfg, l, a, at, ps, gens),
 {
     lemma_plain_let(h, cfg, l, a, at, ps, gens);
-    assert(window_left(h, cfg, l, a, at, ps)) by {
-        reveal(dgram_left);
-    }
     lemma_window_let(h, cfg, l, a, at, ps);
     lemma_size_let(h, cfg, l, a, at, ps, gens);
     reveal(dgram_plain);
@@ -968,7 +952,6 @@ proof fn lemma_sent_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
 proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         dgram_had(h, cfg, l, a, at, ps, gens),
-        dgram_left(h, cfg, l, a, at, ps),
     ensures
         (exists|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && (ps[i].frames[j] is PathChallenge || ps[i].frames[j] is PathResponse))
@@ -977,7 +960,6 @@ proof fn lemma_size_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
     reveal(dgram_had);
     reveal(dgram_from);
     reveal(crate::room_told::sized);
-    reveal(dgram_left);
 }
 
 /// The client has used the address, in the master's words.

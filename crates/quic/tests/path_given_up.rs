@@ -22,11 +22,13 @@ struct Client {
     pn: u64,
     ids: Vec<Vec<u8>>,
     out: Vec<Out>,
+    lens: Vec<usize>,
 }
 
 impl Client {
     fn drain(&mut self, now: u64) {
         while let Some(d) = self.c.poll_transmit_b(now, Tracked::assume_new()) {
+            self.lens.push(datagram_len(&d));
             for p in d.packets {
                 for f in p.frames.iter() {
                     if let Frame::NewConnectionId { cid, .. } = f {
@@ -39,9 +41,14 @@ impl Client {
     }
 
     fn send(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64) {
+        self.send_len(path, dcid, frames, now, 1200);
+    }
+
+    /// In a datagram of `len` bytes.
+    fn send_len(&mut self, path: PathId, dcid: &[u8], frames: Vec<Frame>, now: u64, len: usize) {
         let p = PlainPacket { kind: PacketKind::OneRtt, dcid: dcid.to_vec(), scid: vec![], token: vec![], pn: self.pn, frames };
         self.pn += 1;
-        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
+        self.c.on_datagram_b(path, len, vec![p], None, now, &rnd(10 + 8 * self.pn as u8), Tracked::assume_new());
         assert_eq!(self.c.phase(), Phase::Open);
         self.drain(now);
     }
@@ -91,7 +98,7 @@ fn open() -> Client {
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
     c.on_peer_params(&ptp(), 10);
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
-    let mut t = Client { c, pn: 0, ids: vec![], out: vec![] };
+    let mut t = Client { c, pn: 0, ids: vec![], out: vec![], lens: vec![] };
     t.drain(20);
     let id = Frame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: vec![0xd1; 8], reset_token: [1; 16] };
     t.send(0, &L0, vec![id], 30);
@@ -200,4 +207,34 @@ fn a_lost_response_has_the_server_go_back() {
     t.c.close(0x100, true, &[], 2 * THREE);
     t.drain(2 * THREE);
     assert_eq!(t.went(THREE, 3 * THREE), [0]);
+}
+
+/// The client moves to path 1 in a small datagram, so the challenge there is small (RFC 9000 §8.2.1: §8.1 allows no more), and answers it after
+/// the server gave the validation up (§8.2.4). It holds its address for validated, and a path datagram to it may be no smaller than 1200 bytes; the
+/// server still counts what it may send there. So nothing smaller follows the first: the echo of the client's own challenge waits for the
+/// client's next bytes, and then goes in full (docs/rca/2026-12-28-late-path-response.md).
+#[test]
+fn only_the_first_path_datagram_is_small() {
+    let mut t = open();
+    let id = t.ids[0].clone();
+    t.lens.clear();
+    let from = t.out.len();
+    t.send_len(1, &id, vec![Frame::Ping], 100 * MS, 60);
+    let (_, _, x) = t.asked(1);
+    let path_frame = |f: &Frame| matches!(f, Frame::PathChallenge(_) | Frame::PathResponse(_));
+    let small = |t: &Client, from: usize| -> Vec<usize> {
+        let lens = t.lens.iter().zip(&t.out[from..]);
+        lens.filter(|(n, o)| o.1 == 1 && **n < 1200 && o.3.iter().any(path_frame)).map(|(n, _)| *n).collect()
+    };
+    assert_eq!(small(&t, from).len(), 1);
+    t.wait(100 * MS + THREE);
+    let late = 100 * MS + THREE + MS;
+    t.send_len(1, &id, vec![Frame::PathResponse(x), Frame::PathChallenge([7; 8])], late, 60);
+    assert_ne!(t.c.path_state(1), Some(PathState::Validated));
+    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
+    let echoed = |t: &Client| t.out.iter().any(|o| o.1 == 1 && o.3.contains(&Frame::PathResponse([7; 8])));
+    assert!(!echoed(&t));
+    t.send(1, &id, vec![Frame::Ping], late + MS);
+    assert!(echoed(&t));
+    assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
 }
