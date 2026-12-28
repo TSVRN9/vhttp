@@ -12,6 +12,10 @@ use crate::recovered::{chain_of, chain_rec, Rec};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::rec_at::rec_at;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_late::unfired;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::ld_fits::{lemma_polls_none, lemma_polls_then, polls_on};
+#[cfg(verus_keep_ghost)]
 use quictls::qsg::recs::{last_dgram, lemma_rec_transmit};
 #[cfg(verus_keep_ghost)]
 use quictls::qsg::sends::lemma_sent_transmit;
@@ -428,6 +432,12 @@ pub open spec fn judged_at(h: Seq<Ev>, s: SpecServer, w: World, fs: Seq<Seq<Act>
     )
 }
 
+#[verifier::opaque]
+pub open spec fn unit_chained(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
+    (u matches Unit::Transmit { slot, now }) && w.who.contains_key(u->Transmit_slot) ==> w2.ls[w.who[u->Transmit_slot]].acts
+        == w.ls[w.who[u->Transmit_slot]].acts + crate::gens::chain_acts(old, u->Transmit_slot, u->Transmit_now, new)
+}
+
 /// What the run says of one unit and the lives before and after it.
 #[verifier::opaque]
 pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World) -> bool {
@@ -446,8 +456,7 @@ pub open spec fn unit_at(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
     &&& w.owner.submap_of(w2.owner)
     &&& roads_known(old, w) && roads_known(new, w2)
     &&& crate::slot_paths::slots_on_paths(old)
-    &&& (u matches Unit::Transmit { slot, now }) && w.who.contains_key(u->Transmit_slot) ==> w2.ls[w.who[u->Transmit_slot]].acts == w.ls[w.who[u->Transmit_slot]].acts
-        + crate::gens::chain_acts(old, u->Transmit_slot, u->Transmit_now, new)
+    &&& unit_chained(old, u, new, w, w2)
 }
 
 /// A history that has grown starts where it was.
@@ -711,11 +720,14 @@ proof fn lemma_chain_end(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         chain_rec(chain, old.slots[c].addrs, m, x, i).r == chain_rec(chain, old.slots[c].addrs, 0, y, i).r,
         chain_rec(chain, old.slots[c].addrs, 0, y, i).r.grew(old.slots[c].q.h3s.conn.ld),
         chain_rec(chain, old.slots[c].addrs, m, x, i).addrs == old.slots[c].addrs,
-        chain[i].h3s.conn.v_phase_spec() is Open ==> rec_at(chain[i].h3s.conn, now) && chain[i].h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld),
+        chain[i].h3s.conn.v_phase_spec() is Open ==> rec_at(chain[i].h3s.conn, now) && chain[i].h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld)
+            && polls_on(chain[i].h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int),
+        polls_on(chain_rec(chain, old.slots[c].addrs, 0, y, i).r, old.slots[c].q.h3s.conn.ld.steps.len() as int),
     decreases i,
 {
     if i <= 0 {
         assert(chain[0] == old.slots[c].q);
+        lemma_polls_none(old.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int);
         assert(old.slots[c].q.h3s.conn.ld.grew(old.slots[c].q.h3s.conn.ld)) by {
             let o = old.slots[c].q.h3s.conn.ld;
             reveal(LdRun::grew);
@@ -729,6 +741,10 @@ proof fn lemma_chain_end(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
         lemma_rec_transmit(p, now, q, Some(paths[k]), ev_data(new.hist[old.hist.len() + k]));
         if q.h3s.conn.v_phase_spec() is Open || !quic::conn::only_close(last_dgram(q)) {
             quic::api_spec::ld_run::lemma_grew_trans(old.slots[c].q.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld);
+            let d = ev_data(new.hist[old.hist.len() + k]);
+            quictls::qsg::polls::lemma_polls_transmit(p, now, q, Some(paths[k]), d);
+            quictls::qsg::polls::lemma_anew_transmit(p, now, q, Some(paths[k]), d);
+            lemma_polls_then(old.slots[c].q.h3s.conn.ld, p.h3s.conn.ld, q.h3s.conn.ld, p.h3s.conn.v_peer_mad_spec(), false);
         }
     }
 }
@@ -746,6 +762,7 @@ proof fn lemma_end_history(old: SpecServer, c: ConnId, now: u64, new: SpecServer
     ensures
         rec_told(new.hist, a + chain_acts(old, c, now, new), end_ld(old, now, new, c), old.slots[c].addrs, n),
         end_ld(old, now, new, c).grew(old.slots[c].q.h3s.conn.ld),
+        polls_on(end_ld(old, now, new, c), old.slots[c].q.h3s.conn.ld.steps.len() as int),
         new.slots[c].addrs == old.slots[c].addrs,
 {
     let q0 = old.slots[c].q;
@@ -813,7 +830,9 @@ pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
     let r = end_ld(old, now, new, c);
     let xs = chain_acts(old, c, now, new);
     let l2 = a + xs;
-    assert(w2.ls[j].acts == l2);
+    assert(w2.ls[j].acts == l2) by {
+        reveal(unit_chained);
+    }
     assert(rec_told(new.hist, l2, r, m, n));
     lemma_closes_flights(h, l2, n);
     lemma_unit_acts(h, old, u, new, w, w2, j);
@@ -841,6 +860,79 @@ pub proof fn lemma_end_starts(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecSer
         lemma_told_last(h, old, w, c);
     }
     reveal(starts_at);
+}
+
+/// The unit is the transmit that ended the connection of life `j`.
+pub open spec fn ends_here(old: SpecServer, u: Unit, new: SpecServer, w2: World, j: int) -> bool {
+    &&& led(w2, j)
+    &&& u matches Unit::Transmit { slot, .. } && slot == leader(w2, j)
+    &&& ending_unit(old, new, leader(w2, j))
+}
+
+/// Of such a life: it was there, and after the unit it is woven by the history of the last open call, which goes on from the connection's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ends_shape(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        unit_at(h, old, u, new, w, w2),
+        0 <= j < w2.ls.len(),
+        ends_here(old, u, new, w2, j),
+    ensures
+        ({
+            let c = leader(w2, j);
+            let o = old.slots[c].q.h3s.conn.ld.steps.len() as int;
+            let r = end_ld(old, u->Transmit_now, new, c);
+            &&& j < w.ls.len() && w.who.contains_key(c) && w.who[c] == j
+            &&& old.slots.contains_key(c) && u->Transmit_slot == c
+            &&& r.grew(old.slots[c].q.h3s.conn.ld)
+            &&& polls_on(r, o)
+            &&& unfired(r, o)
+            &&& 0 <= o <= r.steps.len()
+            &&& whole_next(old, u, new, w, w2, fs)[j] == woven(r, new.slots[c].addrs, true, o, fs[j], w2.ls[j].acts.skip(w.ls[j].acts.len() as int))
+        }),
+{
+    let c = leader(w2, j);
+    assert(w2.who.contains_key(c) && w2.who[c] == j);
+    reveal(unit_at);
+    assert(old.slots.dom().contains(c));
+    assert(w.who.contains_key(c) && w.who[c] == j) by {
+        if !w.who.contains_key(c) {
+            assert(!old.slots.dom().contains(c));
+        }
+    }
+    let (q0, now) = (old.slots[c].q, u->Transmit_now);
+    let a = w.ls[j].acts;
+    assert(sent_ok(old, c, now, new));
+    assert(now == old.last_now);
+    assert(conn_rec(old.hist, a, q0.h3s.conn, old.slots[c].addrs, old.last_now));
+    crate::recs::lemma_owned_in(old, w, j);
+    let n = lemma_end_history(old, c, now, new, a);
+    let r = end_ld(old, now, new, c);
+    let o = q0.h3s.conn.ld;
+    assert(o.steps.len() <= r.steps.len()) by {
+        reveal(LdRun::grew);
+    }
+    assert(unfired(r, o.steps.len() as int)) by {
+        reveal(polls_on);
+        reveal(unfired);
+    }
+    reveal(whole_next);
+}
+
+/// Of any other life with no open connection after the unit: what it did is put to what it was.
+#[verifier::spinoff_prover]
+pub proof fn lemma_put_shape(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, j: int)
+    requires
+        0 <= j < w2.ls.len(),
+        !(led(w2, j) && new.slots[leader(w2, j)].q.h3s.conn.v_phase_spec() is Open),
+        !ends_here(old, u, new, w2, j),
+    ensures
+        whole_next(old, u, new, w, w2, fs)[j] == put_all(
+            if j < w.ls.len() { fs[j] } else { Seq::empty() },
+            w2.ls[j].acts.skip(if j < w.ls.len() { w.ls[j].acts.len() as int } else { 0 }),
+        ),
+{
+    hide(put_all);
+    reveal(whole_next);
 }
 
 proof fn lemma_life_refl(l: Life)
@@ -1205,6 +1297,9 @@ pub proof fn lemma_unit_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
         crate::causes::lemma_transmit_acts(old, u, new, place_of(run, units, i), r);
         let j = r.0.who[u->Transmit_slot];
         assert(w2.ls[j].acts == r.0.ls[j].acts + crate::gens::chain_acts(old, u->Transmit_slot, u->Transmit_now, new));
+    }
+    assert(unit_chained(old, u, new, r.0, w2)) by {
+        reveal(unit_chained);
     }
     reveal(unit_at);
 }
