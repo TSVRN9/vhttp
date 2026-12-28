@@ -49,7 +49,7 @@ pub open spec fn timed_by(v: SpecQuicServer) -> u64 {
     if v.h3s.conn.v_live(PacketKind::OneRtt) { v.h3s.conn.v_pto_spec() } else { K_GRANULARITY_US }
 }
 
-proof fn lemma_timed(v: SpecQuicServer)
+pub proof fn lemma_timed(v: SpecQuicServer)
     requires
         v.h3s.conn.v_pto_spec() >= K_GRANULARITY_US,
     ensures
@@ -79,7 +79,27 @@ proof fn lemma_olds_same(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: 
     }
 }
 
-proof fn lemma_olds_trans(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, c: Option<SpecKeyPhase>, now: u64, w: u64)
+/// Of a longer probe timeout, so of a shorter one.
+pub proof fn lemma_olds_less(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, now: u64, w: u64, v: u64)
+    requires
+        olds_held(a, b, now, w),
+        v <= w,
+    ensures
+        olds_held(a, b, now, v),
+{
+    hide(held_on);
+    reveal(olds_held);
+    if let Some(y) = b {
+        if a is Some && held_on(a->Some_0, y, now, w) {
+            lemma_held_less(a->Some_0, y, now, w, v);
+        } else {
+            let x = choose|x: SpecKeyPhase| first_phase(x) && #[trigger] held_on(x, y, now, w);
+            lemma_held_less(x, y, now, w, v);
+        }
+    }
+}
+
+pub proof fn lemma_olds_trans(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, c: Option<SpecKeyPhase>, now: u64, w: u64)
     requires
         olds_held(a, b, now, w),
         olds_held(b, c, now, w),
