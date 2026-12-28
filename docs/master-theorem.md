@@ -22,9 +22,10 @@ empty the statement stands as written, and what is not proved is listed here, ne
 `assembly::lemma_accounts`. Where a premise is false of a run, the server ensures nothing of `accounts` as a whole for that run, only the parts listed under "Ensured today".
 
 Five of them are conjuncts of `accounts` or parts of one, word for word, so they ask no more than the statement does. `lives_asleep_rest` asks more: it is
-what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty` and `uses_hs::hs_settled` of an open one, proved), and what
+what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty`, `uses_hs::hs_settled` and `queued_duty` of an open one, and `rested_duty` of an open one not queued, proved), and what
 waits for time is owed only if its timer is due; and a connection no longer open, which shows no end (`shut_owes::end_shown`), owes no `Tls`, `Read`, `Fin` or
-`Reply` duty (row moves-lift). That an open connection owes none of those four but while the backlog has it queued is proved (`uses_rest::lemma_lives_asleep`).
+`Reply` duty (row moves-lift). That an open connection owes none of those four but while the backlog has it queued is proved (`uses_rest::lemma_lives_asleep`); so is, of an open connection
+not queued whose client had not moved, every duty that `master::lifted` names, at every clock read and not only at a wait (`rested_duty`).
 
 | Premise | Conjunct of `accounts` it is for | Clauses | Rows |
 |---|---|---|---|

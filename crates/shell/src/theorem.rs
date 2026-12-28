@@ -957,11 +957,11 @@ pub open spec fn bits_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
 /// A datagram's unit (`unit_turn`) has them.
 pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
     requires
-        work_drew(h, q, rnd),
+        work_took(h, q, rnd),
     ensures
         bits_drawn(h, rnd),
 {
-    let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
+    let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] rest_kept(p, bytes) && rnd == crate::io::rand_of(p);
     let a = 3 * RAND_LEN as int;
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] range_off(j) + 8 <= a by {
         assert(j / 4 <= 2 && j % 4 <= 3);
@@ -1010,8 +1010,8 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
-        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (shell_route(old, d, from) is Existing
-            || shell_route(old, d, from) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
+        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && shell_route(old, d, from)
+            is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
         Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
             old.slots[c].q,
@@ -1160,13 +1160,14 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
+/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram of a connection there is
+/// never dropped for them: it is received with that connection's own IDs in their place, so it is given none (`rnd_taken`). A datagram finds every
 /// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
 /// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
-            && (u is Datagram ==> routes_held(old) && tokens_synced(old))
+            && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
@@ -1233,6 +1234,36 @@ pub open spec fn work_drew(h: Seq<Ev>, q: int, rnd: SpecRand) -> bool {
     exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2)
 }
 
+/// It is that pool in every byte but those of its connection IDs.
+pub open spec fn work_took(h: Seq<Ev>, q: int, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] rest_kept(p2, p) && rnd == crate::io::rand_of(p2)
+}
+
+/// The random input `rnd` of a datagram's unit or of a backlog step (`drew_at`).
+pub proof fn lemma_drew_took(h: Seq<Ev>, u: Unit, at: (int, int), rnd: SpecRand)
+    requires
+        drew_at(h, u, at),
+        u is Datagram && u->Datagram_rnd == rnd || u is Pump && u->Pump_rnd == rnd,
+    ensures
+        work_took(h, at.0, rnd),
+{
+    if u is Pump {
+        let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2);
+        assert(rest_kept(p2, p));
+    }
+}
+
+/// The random input `rnd` of datagram `d` for a connection there, in a turn whose pool gave no fresh connection IDs: the pool's, with IDs
+/// the connection has already in the place of new ones (`lent_to`).
+pub open spec fn rnd_lent(old: SpecServer, d: Seq<u8>, q: int, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(old.hist, q, false, p) && #[trigger] lent_to(old, d, p, p2) && rnd == crate::io::rand_of(p2)
+}
+
+/// Where the random input of a datagram's unit comes from.
+pub open spec fn rnd_taken(old: SpecServer, d: Seq<u8>, rnd: SpecRand) -> bool {
+    (exists|q: int| #[trigger] work_drew(old.hist, q, rnd)) || (exists|q: int| #[trigger] rnd_lent(old, d, q, rnd))
+}
+
 /// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, or, for a timer served
 /// a second time in the turn (`again`), the next.
 pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> bool {
@@ -1251,7 +1282,8 @@ pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> b
 /// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
-        Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
+        Unit::Datagram { rnd, .. } => at.1 == 1 && work_took(h, at.0, rnd),
+        Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
         Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
         Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
@@ -2642,6 +2674,30 @@ pub open spec fn in_ranges(i: int) -> bool {
 /// The two pools have a candidate connection ID, 8 random bytes, in common.
 pub open spec fn pools_clash(p: Seq<u8>, q: Seq<u8>) -> bool {
     exists|a: int, c: int| 0 <= a < n_cands() && 0 <= c < n_cands() && #[trigger] cand(p, a) == #[trigger] cand(q, c)
+}
+
+/// `p2` is pool `p` in every byte outside the CID ranges.
+pub open spec fn rest_kept(p2: Seq<u8>, p: Seq<u8>) -> bool {
+    &&& p.len() == crate::io::RAND_POOL && p2.len() == crate::io::RAND_POOL
+    &&& forall|i: int| 0 <= i < crate::io::RAND_POOL && !in_ranges(i) ==> p2[i] == p[i]
+}
+
+/// Every CID range of `p2` is one of the IDs `g`.
+pub open spec fn own_ranges(p2: Seq<u8>, g: Seq<Seq<u8>>) -> bool {
+    forall|j: int| 0 <= j < N_RANGES ==> g.contains(#[trigger] cand(p2, j))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+/// `p2` is what datagram `d` is received with when pool `p` has no fresh connection IDs to give (`starved`): every other byte of `p`, and in
+/// each CID range an ID that `d`'s connection issued before, which it never issues again. So the datagram is received and counted, and no ID is new.
+pub open spec fn lent_to(old: SpecServer, d: Seq<u8>, p: Seq<u8>, p2: Seq<u8>) -> bool {
+    &&& route_spec(old.route, d) matches SpecRoute::Existing(c) && old.slots.contains_key(c) && own_ranges(p2, quictls::drawn::draws_of(old.slots[c].q))
+    &&& starved(p, old.route, None)
+    &&& rest_kept(p2, p)
 }
 
 /// `p2` is pool `p` with some CID ranges redrawn: every other byte kept, each range the original or one of the spares.

@@ -1162,6 +1162,7 @@ pub open spec fn quic_none(b: Seq<u8>) -> bool {
 }
 
 /// Up to act `i` the life gives the reason too, if it only sent since act `n`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ended_till(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, n: int, i: int)
     requires
         ended_so(h, a, q),

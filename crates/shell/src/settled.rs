@@ -16,7 +16,7 @@ use crate::flushed::{flushed, spent_at, swept_at};
 use crate::requests::at_rest;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::units::timer_due;
+use crate::units::{slot_due, timer_due, work_due};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, slept_ok, timer_of, timers_armed};
 use crate::wire::Ask;
@@ -72,6 +72,88 @@ pub open spec fn clocked_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
     &&& timers_armed(s)
     &&& slept_ok(s, slept)
     &&& slots_sound(s)
+}
+
+/// Slot `c` as a wait would find it: its connection holds no output it may send, and has no work left. So at a wait, of every slot
+/// (`lemma_waited_slot`); and at any clock read, of a slot that no turn and no queue has work for (`lemma_clocked_slot`).
+#[verifier::opaque]
+pub open spec fn slot_flushed(s: SpecServer, c: ConnId) -> bool {
+    &&& s.slots.contains_key(c) && owes_none(s.slots[c].q) && slot_sound(s.slots[c].q) && !work_due(s.slots[c].q)
+}
+
+/// Slot `c` as any clock read finds it, with work left or not: its connection holds no output it may send.
+#[verifier::opaque]
+pub open spec fn slot_sent(s: SpecServer, c: ConnId) -> bool {
+    s.slots.contains_key(c) && owes_none(s.slots[c].q) && slot_sound(s.slots[c].q)
+}
+
+/// ... and its timer is armed, not due, and no earlier than `until`: for all that waits for time, a wait until then could begin.
+#[verifier::opaque]
+pub open spec fn slot_waited(s: SpecServer, c: ConnId, until: Option<u64>) -> bool {
+    &&& s.slots.contains_key(c) && owes_none(s.slots[c].q) && slot_sound(s.slots[c].q) && armed(s, c)
+    &&& timer_of(s, c) matches Some(t) ==> s.last_now < t && (until matches Some(u) && u <= t)
+}
+
+/// A slot of a server that waited until `until` is one that waited.
+pub proof fn lemma_waited_slot(s: SpecServer, c: ConnId, until: Option<u64>)
+    requires
+        clocked_ok(s, Some(until)),
+        s.slots.contains_key(c),
+    ensures
+        slot_flushed(s, c),
+        slot_waited(s, c, until),
+{
+    reveal(clocked_ok);
+    reveal(slots_sound);
+    reveal(slot_waited);
+    reveal(slot_flushed);
+    assert(at_rest(s));
+    assert(!timer_due(s, s.last_now));
+    if s.timers.contains_key(c) {
+        assert(!(s.timers[c] <= s.last_now));
+    }
+}
+
+/// Every slot of a clock read has sent all it could, and, if its timer is not due, could wait until it for what waits for time.
+pub proof fn lemma_sent_slot(s: SpecServer, slept: Option<Option<u64>>, c: ConnId)
+    requires
+        clocked_ok(s, slept),
+        s.slots.contains_key(c),
+    ensures
+        slot_sent(s, c),
+        !slot_due(s, c, s.last_now) ==> slot_waited(s, c, timer_of(s, c)),
+{
+    reveal(clocked_ok);
+    reveal(slots_sound);
+    reveal(slot_waited);
+    reveal(slot_sent);
+}
+
+/// One with no work left has.
+pub proof fn lemma_flushed_sent(s: SpecServer, c: ConnId)
+    requires
+        slot_flushed(s, c),
+    ensures
+        slot_sent(s, c),
+{
+    reveal(slot_flushed);
+    reveal(slot_sent);
+}
+
+/// A slot with no work left at a clock read is flushed, and, if its timer is not due, could wait until it.
+pub proof fn lemma_clocked_slot(s: SpecServer, slept: Option<Option<u64>>, c: ConnId)
+    requires
+        clocked_ok(s, slept),
+        s.slots.contains_key(c),
+        !work_due(s.slots[c].q),
+    ensures
+        slot_flushed(s, c),
+        !slot_due(s, c, s.last_now) ==> slot_waited(s, c, timer_of(s, c)),
+{
+    reveal(clocked_ok);
+    reveal(slots_sound);
+    reveal(slot_waited);
+    reveal(slot_flushed);
 }
 
 /// A server with no connection may begin a turn whenever it likes, if it set no limit to its wait.

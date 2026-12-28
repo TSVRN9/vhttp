@@ -169,13 +169,13 @@ pub open spec fn unit_started(old: SpecServer, new: SpecServer, c: Option<ConnId
 proof fn lemma_slice_drawn(h: Seq<Ev>, r: SpecRand, m: int, j: int, q: int)
     requires
         h.len() > 0 && h[0] is Start,
-        work_drew(h, q, r),
+        work_took(h, q, r),
         0 <= m < 2,
         0 <= j < 4,
     ensures
         drawn_at(h, h.len() as int, Use::Challenge, rand_chal(if m == 0 { r.conn } else { r.refeed }, j), q, RAND_POOL + chal_off(m, j)),
 {
-    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] drawn_pool(p2, p) && r == rand_of(p2);
+    let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] rest_kept(p2, p) && r == rand_of(p2);
     let o = chal_off(m, j);
     assert(RAND_LEN == 129 && N_RANGES == 12);
     assert(pool_spot(Use::Challenge, o));
@@ -198,7 +198,7 @@ proof fn lemma_slice_drawn(h: Seq<Ev>, r: SpecRand, m: int, j: int, q: int)
 proof fn lemma_started_placed(old: SpecServer, d: ConnId, a: Paths, b: Paths, r: SpecRand, at: int) -> (mid: spec_fn(PathId) -> int)
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
-        work_drew(old.hist, at, r),
+        work_took(old.hist, at, r),
         started(a, b, r),
         forall|p: PathId| #[trigger] a.chals(p) == base(old, d, p),
     ensures
@@ -297,7 +297,7 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
     spec_fn(PathId) -> int))
     requires
         old.hist.len() > 0 && old.hist[0] is Start,
-        work_drew(old.hist, at, rnd),
+        work_took(old.hist, at, rnd),
         dispatch_ok(old, d, from, now, rnd, new),
     ensures
         unit_started(old, new, r.0, r.1, at),
@@ -382,6 +382,7 @@ pub proof fn lemma_unit_started(old: SpecServer, u: Unit, new: SpecServer, at: i
                     old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(old, new, Some(c)) && new.slots[c].addrs
                     == old.slots[c].addrs;
             lemma_started_pump(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+            crate::theorem::lemma_drew_took(old.hist, u, (at, 1), rnd);
             let mid = lemma_started_placed(old, c, paths_of(old.slots[c].q), paths_of(new.slots[c].q), rnd, at);
             lemma_only(old, new, c, true, mid, at);
             (Some(c), mid)

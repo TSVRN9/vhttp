@@ -510,6 +510,11 @@ impl ConnApi for Connection {
         Connection::client_scid_len(self)
     }
 
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8]) {
+        proof { lemma_conn_inv(*self); }
+        Connection::first_cid(self)
+    }
+
     fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams) {
         Connection::local_params(self)
     }

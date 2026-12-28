@@ -27,8 +27,9 @@ Read off the code, not shown by a run. A turn takes one datagram or one step of 
 3. The next turn reads the clock with the queue not empty. By the acts, packet 0 is lost, no other packet has its bytes and a full datagram may go: `Duty::Crypto` is
    owed. `moves::keeps` counts only what was received as in hand of the backlog, so `lives_asleep_rest` (and `moves::lives_asleep`) refuse this lawful run.
 The bytes go once the queue is worked off, a turn or two for each record. A wait is not concerned: nothing is queued then.
-Mend: `keeps` has to count what is sent as in hand while the connection is in the backlog and recovery's queue is not empty, and `moves::done_soon` then needs a
-bound on the backlog steps that takes (`rec_measure` falls with each). It is no matter of the handshake alone: a stream's lost bytes are held the same way.
+Mend: the server, not the statement (`keeps` is not to be widened): a clock read must not leave a lost packet waiting in recovery's queue, for
+instance by working the queue off in the turn that fills it, within that turn's bounds, or by letting data that other loss did not touch go while a
+record waits, as RFC 9002 §7.6.2 allows. Neither is designed yet. It is no matter of the handshake alone: a stream's lost bytes are held the same way.
 
 ## Left
 - The duties of `under_way` at a clock read when the client had moved: a datagram that named the connection came from another address, though before the
@@ -38,8 +39,14 @@ bound on the backlog steps that takes (`rec_measure` falls with each). It is no 
   (`SendStream::lemma_new_held`). `able` has no such excuse, so it needs a ruling and a `kept_back` of CRYPTO frames. The proof then needs of quic,
   for the Handshake context, what `streams::told` has of a stream: each of the 4 places holds a piece that was sent as a frame (`cuts_said`), and a
   byte whose acknowledgement recovery reported is `ackd` (`tx_known`). `conn_crypt` has only the other direction (`low_heard`).
-- Crypto and Probe before the client's first Handshake packet, and an Initial ACK's wake and the Initial probe timeout: unchanged from
-  docs/areas/cl-shake.md. They need that a path counts at least `bytes_from`, and row owes-uncounted settled first.
+- Before the client's first Handshake packet: CRYPTO data of the Initial level (the CRYPTO lemmas are of the Handshake level only); the duties where
+  `master::bytes_from` leaves room though the datagrams the acts opened or refused do not (`heard_room`; row owes-pathless keeps the two apart).
+- `due_at` dates an unanswered packet by `time_of(h, a.take(i))`, which is 0 for a life's first act: for the first Initial the statement asks the
+  wait to end by time 0, so `first_ack_by` has only later ones. Needs the statement or `time_of` looked at.
+
+## Before the first Handshake packet (`early`)
+A path counts at least the bytes of the datagrams its life was given (`shell::amps_low::lemma_lows_upto`), so `lifted` has, at a wait, the probes and
+Handshake CRYPTO data (`home_first`) and the wakes for an Initial ACK and the Initial and Handshake probe timeouts (`home_first_wake`).
 
 ## Checked
 quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connection::rewrite_stale` 7,524,521 and
@@ -47,3 +54,14 @@ quic and shell whole on seed 0 (`scripts/quick.sh`; dearest `quic::conn::Connect
 of the changed modules to the end, `cargo test`, ct-check (no exec code changed), mutants.
 
 Handed over at 2b88dd4f9940e0e475cee6df7e893c0cc695abba (uses_hs merged; cheap gates textgate, carryovers, requirements, proof-callers, check-quotes pass on it).
+
+## Stopped here (usage limit)
+Done: everything above, merged and pushed. On the merged tree: `scripts/quick.sh quic` passed (before the last three docs commits, which change no code),
+and `scripts/dev.sh` passed on the merged clock-read and amplification modules before the starved-datagram fix and the wake duties were merged in.
+NOT checked: `scripts/quick.sh shell` on the final tree (stopped before it reported), quictls whole, seeds 1-4 of the merged tree, `cargo test`.
+No `Ready` for the final tree: run those first. The last checked handover is 2b88dd4f9 (gates only; see above).
+
+WIP, next step:
+1. `scripts/quick.sh shell` on the head; if `closed_h3::lemma_apps_upto` goes over 8M (a worker saw it in a batch run), see whether the base does too.
+2. `scripts/quick.sh quictls`, `cargo test --workspace`, `scripts/rlimit-seeds.sh` for quic and shell.
+3. Then the open items under Left, and rows moves-lost-queue, owes-pathless, unlucky-too-wide.

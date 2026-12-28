@@ -209,10 +209,16 @@ use quic::api_spec::crypt_kept::*;
 
 verus! {
 
-/// None of the CRYPTO data that `under_way` speaks of is owed.
+/// A byte of the Handshake level's CRYPTO data that `under_way` or `early` speaks of.
+pub open spec fn crypto_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, o: nat) -> bool {
+    let k = PacketKind::Handshake;
+    hs_open(h, cfg, l, a) && (!crypto_out(h, a, k) || crypto_sent(h, a, k, o) || crypto_unheld(h, cfg, l, a, k))
+}
+
+/// None of it is owed.
 #[verifier::opaque]
 pub open spec fn hs_crypto_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    forall|o: nat| under_way(h, cfg, l, a, Duty::Crypto(PacketKind::Handshake, o)) ==> !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o)
+    forall|o: nat| crypto_now(h, cfg, l, a, o) ==> !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o)
 }
 
 /// A record in flight with CRYPTO data: the acts have its packet out.
@@ -288,7 +294,7 @@ proof fn lemma_frame_of(now: u64, to: Addr, ps: Seq<SpecOutPacket>, i: int) -> (
 }
 
 /// A frame the acts have out is in a packet of a datagram they sent.
-proof fn lemma_frame_sent(h: Seq<Ev>, a: Seq<Act>, i: int) -> (r: (int, int))
+pub proof fn lemma_frame_sent(h: Seq<Ev>, a: Seq<Act>, i: int) -> (r: (int, int))
     requires
         0 <= i < frames_out(h, a).len(),
     ensures
@@ -404,7 +410,7 @@ proof fn lemma_written_life(s: SpecServer, l: Life, m: Life, a: Seq<Act>, q: Spe
 
 /// The whole acts are the life's, with recovery's.
 #[verifier::spinoff_prover]
-proof fn lemma_acts_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_acts_whole(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -490,14 +496,20 @@ proof fn lemma_sent_below(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 proof fn lemma_sent_carried(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
-        under_way(
+        hs_open(
             h,
             cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            Duty::Probe(PacketKind::Handshake, 0),
         ),
         crypto_sent(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
+        discarded(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            PacketKind::Initial,
+        ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
         carried_by(
             h,
@@ -568,13 +580,19 @@ proof fn lemma_low_named(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<SpecServ
 proof fn lemma_byte_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
-        under_way(
+        hs_open(
             h,
             cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            Duty::Probe(PacketKind::Handshake, 0),
         ),
+        discarded(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            PacketKind::Initial,
+        ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
         !crypto_unheld(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake),
 {
@@ -618,12 +636,12 @@ pub open spec fn byte_lets(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v:
 pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, o: nat)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
-        under_way(
+        crypto_now(
             h,
             cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            Duty::Crypto(PacketKind::Handshake, o),
+            o,
         ),
         byte_lets(
             h,
@@ -634,6 +652,14 @@ pub proof fn lemma_byte_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
             PacketKind::Handshake,
             o,
         ),
+        // Before the first Handshake packet the queue is empty (`quic::api_spec::road_early`).
+        discarded(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            PacketKind::Initial,
+        ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
         !owes_crypto(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], PacketKind::Handshake, o),
 {
@@ -724,6 +750,10 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
         crypto_rests(h, cfg, ls, run, units, k, c, x),
     ensures
         hs_unheld(run[k].slots[c].q.h3s.conn.ld.now_state().v, 0),
+        !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v) ==> quic::api_spec::road::unheld(
+            run[k].slots[c].q.h3s.conn.ld.now_state().v,
+            0,
+        ),
 {
     hide(server_ok_run);
     let (w, s) = (led_of(run, units, k).0, run[k].slots[c]);
@@ -757,13 +787,20 @@ proof fn lemma_view_unheld(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         crypto_rests(h, cfg, ls, run, units, k, c, x),
-        under_way(
+        hs_open(
             h,
             cfg,
             ls[led_of(run, units, k).0.who[c]],
             whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
-            Duty::Probe(PacketKind::Handshake, 0),
         ),
+        // Before the first Handshake packet the queue is empty (`quic::api_spec::road_early`).
+        discarded(
+            h,
+            cfg,
+            ls[led_of(run, units, k).0.who[c]],
+            whole_of(run, units, k)[led_of(run, units, k).0.who[c]],
+            PacketKind::Initial,
+        ) || !rec_has_backlog(run[k].slots[c].q.h3s.conn.ld.now_state().v),
     ensures
         !run[k].slots[c].q.h3s.conn.v_crypto_due(PacketKind::Handshake),
         run[k].slots[c].q.h3s.conn.live.live_h,
@@ -776,14 +813,21 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     let j = w.who[c];
     let (l, a, q, r) = (ls[j], whole_of(run, units, k)[j], s.q, s.q.h3s.conn.ld);
     assert(quic::api_spec::p4d::conf_limit() == AEAD_CONF_LIMIT);
-    lemma_view_early(h, cfg, ls, run, units, k, c, x);
-    lemma_slot_hs(q);
-    lemma_got_road(h, cfg, ls, run, units, k, c, x);
-    lemma_sent_count(h, cfg, run, units, k, c);
-    lemma_hs_number_left(h, w.ls[j].acts, q);
-    lemma_slot_inv(q);
-    lemma_slot_zero();
-    lemma_hs_crypto_gone(q.h3s.conn);
+    if discarded(h, cfg, l, a, PacketKind::Initial) {
+        lemma_view_early(h, cfg, ls, run, units, k, c, x);
+        lemma_slot_hs(q);
+        lemma_got_road(h, cfg, ls, run, units, k, c, x);
+        lemma_sent_count(h, cfg, run, units, k, c);
+        lemma_hs_number_left(h, w.ls[j].acts, q);
+        lemma_slot_inv(q);
+        lemma_slot_zero();
+        lemma_hs_crypto_gone(q.h3s.conn);
+    } else {
+        crate::home_first::lemma_first_view(h, cfg, ls, run, units, k, c, x);
+        lemma_slot_zero();
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::Handshake);
+        quic::api_spec::road_early::lemma_early_crypto_gone(q.h3s.conn, PacketKind::Handshake);
+    }
 }
 
 pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
@@ -797,7 +841,7 @@ pub proof fn lemma_hs_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     let j = led_of(run, units, k).0.who[c];
     let (l, a) = (ls[j], whole_of(run, units, k)[j]);
     reveal(hs_crypto_quiet);
-    assert forall|o: nat| under_way(h, cfg, l, a, Duty::Crypto(PacketKind::Handshake, o)) implies !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o) by {
+    assert forall|o: nat| crypto_now(h, cfg, l, a, o) implies !#[trigger] owes_crypto(h, cfg, l, a, PacketKind::Handshake, o) by {
         lemma_byte_quiet(h, cfg, ls, run, units, k, c, x, o);
     }
 }
@@ -847,20 +891,48 @@ pub proof fn lemma_byte_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     }
 }
 
+/// So it is of the Handshake level, whichever of the two speaks of it.
+#[verifier::spinoff_prover]
+proof fn lemma_now(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, o: nat)
+    requires
+        under_way(h, cfg, l, a, Duty::Crypto(k, o)) || early(h, cfg, l, a, Duty::Crypto(k, o)),
+        owes_crypto(h, cfg, l, a, k, o),
+    ensures
+        k is Handshake,
+        crypto_now(h, cfg, l, a, o),
+{
+    hide(hs_complete);
+    hide(tls);
+    hide(owes_crypto);
+    hide(crypto_out);
+    hide(crypto_sent);
+    hide(crypto_unheld);
+    hide(heard_room);
+    if under_way(h, cfg, l, a, Duty::Crypto(k, o)) {
+        lemma_only_hs(h, cfg, l, a, k, o);
+    }
+}
+
 /// So the duty is not owed.
+#[verifier::spinoff_prover]
 pub proof fn lemma_hs_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind, o: nat)
     requires
         may_go(h, cfg, l, a) ==> hs_crypto_quiet(h, cfg, l, a),
-        under_way(h, cfg, l, a, Duty::Crypto(k, o)),
+        under_way(h, cfg, l, a, Duty::Crypto(k, o)) || early(h, cfg, l, a, Duty::Crypto(k, o)),
     ensures
         !owes(h, cfg, l, a, until, Duty::Crypto(k, o)),
 {
     hide(owes);
     hide(may_go);
     hide(under_way);
+    hide(early);
+    hide(crypto_now);
     hide(owes_crypto);
-    reveal(hs_crypto_quiet);
-    lemma_byte_paid(h, cfg, l, a, until, k, o);
+    if owes(h, cfg, l, a, until, Duty::Crypto(k, o)) {
+        lemma_crypto_owed(h, cfg, l, a, until, k, o);
+        lemma_now(h, cfg, l, a, k, o);
+        reveal(hs_crypto_quiet);
+    }
 }
 
 } // verus!

@@ -506,6 +506,8 @@ struct MockIo {
     out: Vec<(Vec<u8>, Addr)>,
     now: u64,
     draws: u64,
+    /// Every byte drawn is this one, so no two connection IDs of a draw differ.
+    flat: Option<u8>,
     idle: u32,
     /// Every `send` fails, as a full or unreachable socket's does.
     down: bool,
@@ -521,7 +523,7 @@ struct MockIo {
 
 impl MockIo {
     fn new() -> MockIo {
-        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
+        MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, flat: None, idle: 0, down: false, waits: Vec::new(), polls: 0, stop: false, until: None }
     }
 }
 
@@ -561,6 +563,7 @@ impl Io for MockIo {
         self.draws += 1;
         for (i, x) in [&mut out.open[..], &mut out.sec, &mut more.open, &mut more.sec].into_iter().flatten().enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
+            *x = self.flat.unwrap_or(*x);
         }
     }
     fn stopped(&mut self) -> bool {
@@ -1774,4 +1777,31 @@ fn a_reset_token_of_another_address_takes_no_initial_and_no_unknown_version() {
     assert!(!r.answers(addr(50003), ds).is_empty(), "the Initial was swallowed");
     let ds = c.datagrams(Some(vec![Frame::Ping]));
     assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
+}
+
+/// RFC 9000 §8.1: "servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection." A draw with no
+/// fresh connection ID in it costs a connection no datagram (row owes-uncounted): the client's Finished and its request
+/// come in such turns, and are answered.
+#[test]
+fn a_starved_draw_drops_no_datagram_of_a_connection() {
+    let (mut r, mut c, from, mut got) = (Rig::new(), Client::new(), addr(50000), Vec::new());
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, from.clone(), ds, &mut got);
+    let mut starved = 0;
+    for round in 0..5 {
+        let asks = vec![stream(2, 0, &[0x00, 0x04, 0x00], false), stream(0, 0, &get(), true)];
+        let ds = c.datagrams(if round == 4 { Some(asks) } else { None });
+        r.io.flat = Some(0x5a);
+        for d in ds {
+            r.io.inq.push_back((d, from.clone()));
+            r.turn();
+            assert!(r.io.inq.is_empty(), "the starved turn took the datagram");
+            starved += 1;
+        }
+        r.io.flat = None;
+        step(&mut r, &mut c, from.clone(), vec![], &mut got);
+        assert!(round < 3 || !c.handshaking());
+    }
+    assert!(starved >= 2);
+    check_response(&got.iter().find(|(id, _)| *id == 0).expect("the request is answered").1);
 }

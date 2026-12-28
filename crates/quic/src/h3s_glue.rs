@@ -722,6 +722,23 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.client_scid_len(Tracked(b))
     }
 
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    pub fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().conn.cids.issued_g.len() > 0 && r@ == self.view().conn.cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            self.conn.lemma_wf();
+        }
+        self.conn.first_cid(Tracked(b))
+    }
+
     pub fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
         requires
             self.wf(),

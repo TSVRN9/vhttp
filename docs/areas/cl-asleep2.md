@@ -1,0 +1,34 @@
+# cl-asleep2: removing `lives_asleep_rest` from `assembly::unproved`
+
+The premise is **not removed**. This area continues cl-close-asleep and takes over the lift2 branches.
+
+## Step 1: the four lines of work on one tree
+`phase-cl-lift2-moves` (with cl-lift2-hs's newer head) and `phase-cl-close-asleep` had gone separate ways after 8e1536404; both are merged
+with `phase-srv-int`. What the premise now leaves out is the union of the two: of an open connection, `settled_duty` (with `rest_credit`'s
+credit), `uses_hs::hs_settled`, `queued_duty`, and of one not queued `rested_duty`.
+
+What the merge needed, none of it a change of statement:
+- `quic`: `road_early::lemma_early_crypto_gone` unfolds `v_rec_room_for`.
+- `shell`: the waits before the client's first Handshake packet (`home_first_wake`) ask `settled::slot_waited`, as the other wakes do;
+  `resting::lemma_rested_told` asks `wrote_last`, which `uses_rest::lemma_wrote_of` gives; two proofs split or put on their own prover;
+  `owed::lemma_step_known` was 11.6M and hides `server_ok_run` now (1.4M).
+
+## Not merged, and why
+- `claude/lift2-echo-done-duty-nigzee`: the record bound (`home_fits::lemma_tracked_any`); only the carryovers rows conflict.
+- `phase-cl-lift2-stream`: conflicts with the change of `reset_corner` that `phase-srv-int` already has. It is about `resets_answered`.
+- Unverified patches: `docs/wip/lift2-stopclose.patch`, `lift2-settle.patch`; `cl-close-asleep/{closed,queued}.patch` on
+  `claude/cl-close-asleep-proof-dq1pc6`; `cl-lift2-wip-{self,shut}.patch` on `phase-cl-lift2-stream`.
+
+## Left of the premise (row moves-lift)
+The duties `lifted` does not name; those of a queued connection or a moved client that rest on the work left; those of a connection that is
+no longer open; and row moves-lost-queue.
+
+## Row moves-lost-queue (read off the code, nothing built)
+Counting a queued connection with records waiting as in hand (`moves::keeps`) is not enough by itself: `master::rounds` gives `Stream` and
+`Crypto` one round, 1024 turns, and a backlog step takes one record where the queue may hold 1024, each pump 204 good turns apart. So the
+server has to take more records in one turn (within `cost_ok`), or not leave them for the backlog. That is a change of `quic`'s pump.
+
+## The history and `carryovers.sh`
+The ratchet walk reads every commit of the branch, and `phase-cl-lift2-moves` has one (0a6e1fb2d) whose `carryovers.tsv` has a row broken over
+two lines, which the walk then takes for a row that was deleted. A branch that contains that commit cannot pass; the handover commit is
+therefore on a history without it.
