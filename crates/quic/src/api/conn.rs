@@ -151,8 +151,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9000 A.3: a packet number is decoded against the highest one processed.
     &&& crate::api_spec::pipe_step::largest_ok(v)
-    // RFC 9000 §13.2: an ACK of what the Handshake or the 1-RTT space remembers fits a datagram (api_spec/ack_due.rs).
-    &&& v.spaces.recv_h.wf() && v.spaces.recv_1.wf()
+    // RFC 9000 §13.2: an ACK of what a space remembers fits a datagram (api_spec/ack_due.rs).
+    &&& v.spaces.recv_i.wf() && v.spaces.recv_h.wf() && v.spaces.recv_1.wf()
     // The CRYPTO receive streams are well formed, so `CryptoStream::lemma_read_arrived` applies: what `crypto_read` hands
     // over is what arrived (RFC 9000 §19.6).
     &&& forall|k: PacketKind| (#[trigger] v.v_crx_spec(k)).wf()
@@ -857,6 +857,17 @@ pub trait ConnApi: Sized {
         ensures
             final(b).asked() <= old(b).asked(),
             r == self.view().v_client_scid_spec().len(),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().cids.issued_g.len() > 0 && r@ == self.view().cids.issued_g[0],
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 

@@ -8,6 +8,8 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_abort;
 #[cfg(verus_keep_ghost)]
+use h3::request::{rfc_request_stream, ReqError};
+#[cfg(verus_keep_ghost)]
 use h3::conn::ctrl_preamble;
 #[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
@@ -38,6 +40,51 @@ use quic::payload::PacketKind;
 
 verus! {
 
+/// Act `i` is a datagram whose packet `k` is a 1-RTT packet.
+pub open spec fn one_rtt_at(a: Seq<Act>, i: int, k: int) -> bool {
+    0 <= i < a.len() && a[i] is Sent && 0 <= k < a[i]->Sent_ps.len() && a[i]->Sent_ps[k].kind is OneRtt
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Even when the spin bit is not disabled by
+//# the administrator, endpoints MUST disable their use of the spin bit
+//# for a random selection of at least one in every 16 network paths, or
+//# for one in every 16 connection IDs,
+/// The 1-RTT packets a life sent to one destination connection ID have one spin bit: what it says on a path is not the client's
+/// bit reflected, nor anything else that changes (the RECOMMENDED way: a random value chosen independently for each ID).
+#[verifier::opaque]
+pub open spec fn dgrams_spun(l: Life) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(l.acts, i, k) && #[trigger] one_rtt_at(l.acts, j, n) && l.acts[i]->Sent_ps[k].dcid == l.acts[j]->Sent_ps[n].dcid ==> l.acts[i]->Sent_ps[k].spin
+            == l.acts[j]->Sent_ps[n].spin
+}
+
+/// No frame of `ps` is a RESET_STREAM with H3_REQUEST_REJECTED on a stream that the acts `a` replied on.
+#[verifier::opaque]
+pub open spec fn unreplied(a: Seq<Act>, ps: Seq<SpecOutPacket>) -> bool {
+    forall|k: int, n: int|
+        0 <= k < ps.len() && 0 <= n < ps[k].frames.len() ==> ((#[trigger] ps[k].frames[n]) matches SpecFrame::ResetStream { stream_id, error_code, .. }
+            ==> error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// A stream that a life ever reset with H3_REQUEST_REJECTED is one that it never replied on, neither before the reset (which `frame_ok` asks)
+/// nor after it.
+#[verifier::opaque]
+pub open spec fn resets_unreplied(l: Life) -> bool {
+    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { ps, .. } ==> unreplied(l.acts, ps))
+}
+
+/// The same of datagrams by their packets.
+#[verifier::opaque]
+pub open spec fn spins_agree(s: Seq<Seq<SpecOutPacket>>) -> bool {
+    forall|i: int, k: int, j: int, n: int|
+        0 <= i < s.len() && 0 <= k < s[i].len() && 0 <= j < s.len() && 0 <= n < s[j].len() && (#[trigger] s[i][k]).kind is OneRtt && (#[trigger] s[j][n]).kind is OneRtt
+            && s[i][k].dcid == s[j][n].dcid ==> s[i][k].spin == s[j][n].spin
+}
+
 /// The bytes `ps` protect to (RFC 9001 §5.3, §5.4), one after another (RFC 9000 §12.2).
 pub open spec fn wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>) -> Seq<u8>
     decreases ps.len(),
@@ -56,6 +103,22 @@ pub open spec fn wire(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq
 /// `piece` is what `whole` holds from `offset`.
 pub open spec fn is_piece(piece: Seq<u8>, whole: Seq<u8>, offset: u64) -> bool {
     offset + piece.len() <= whole.len() && piece == whole.subrange(offset as int, offset + piece.len())
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+//# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+//# process MUST respond with an appropriate 4xx (Client Error) status code.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+//# that were partially or fully processed.
+/// Of the reasons `rfc_h3_abort` has to stop reading request `id` with `c`, one to give up our answer too: the request's stream error; a GOAWAY
+/// that excluded it; or, for a head HTTP/3 answers itself (431, 421, 501), H3_REQUEST_REJECTED when no response was written and the client's
+/// SETTINGS allow none. H3_NO_ERROR only stops the client's sending, behind a whole answer.
+pub open spec fn cuts_answer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, c: u64) -> bool {
+    let t = h3_seen(h, l, a);
+    ||| rfc_request_stream(t.req[id], h3_read(a, id).1).1 == Some(ReqError::Stream(c))
+    ||| c == h3::codes::H3_REQUEST_REJECTED && t.goaways.len() > 0 && id >= t.goaways.last()
+    ||| c == h3::codes::H3_REQUEST_REJECTED && !was_replied(a, id) && over_their_limit(h, cfg, l, a, id)
 }
 
 /// Frame `f` may be sent in a packet of kind `k`; `s` holds the frames sent before it, its own datagram's included.
@@ -115,12 +178,16 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             //# complete response, the server SHOULD abort its response stream with
             //# the error code H3_REQUEST_INCOMPLETE.
             // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+            //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+            //# that were partially or fully processed.
+            &&& error_code == h3::codes::H3_REQUEST_REJECTED ==> !was_replied(a, stream_id)
+            &&& echoes_stop(g, stream_id, error_code) || read_ids(a).contains(stream_id) && (rfc_h3_abort(
                 h3_seen(h, l, a),
                 stream_id,
                 h3_read(a, stream_id).1,
                 error_code,
-            ) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
+            ) && cuts_answer(h, cfg, l, a, stream_id, error_code) || error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)) || reset_by(g, stream_id) && (error_code == h3::codes::H3_REQUEST_INCOMPLETE || error_code
                 == h3::codes::H3_REQUEST_CANCELLED) || error_code == h3::codes::H3_REQUEST_CANCELLED && !was_replied(a, stream_id)
                 && over_their_limit(h, cfg, l, a, stream_id)
         },
@@ -181,6 +248,17 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             && frame_type == 0 && reason.len() == 0,
         SpecFrame::HandshakeDone => k is OneRtt && hs_complete(h, cfg, l, a),
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
+//# An endpoint SHOULD copy the error
+//# code from the STOP_SENDING frame to the RESET_STREAM frame it sends,
+//# but it can use any application error code.
+/// The client stopped stream `id` and `c` answers its code: the same one, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED,
+/// which of an answered request would be a lie (RFC 9114 §4.1.1, quoted at `frame_ok`).
+pub open spec fn echoes_stop(g: Seq<Fr>, id: u64, c: u64) -> bool {
+    ||| c != h3::codes::H3_REQUEST_REJECTED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) > 0
+    ||| c == h3::codes::H3_REQUEST_CANCELLED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0
 }
 
 /// ID `cid` may go out as number `seq` after the frames `s`: a number sent before, for the same ID, or the next.

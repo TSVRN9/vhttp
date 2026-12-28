@@ -256,7 +256,8 @@ pub proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        fed(cfg, run[k].slots[c].q),
+        quictls::rested::pumped(run[k].slots[c].q.h3s),
+        crate::dropped::slot_sound(run[k].slots[c].q),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -275,8 +276,6 @@ pub proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
         }
         lemma_slot_known(h, cfg, run, units, k, c);
         assert(q.h3s.started) by {
-            reveal(fed);
-            reveal(idle);
             reveal(crate::dropped::slot_sound);
             quictls::rested::lemma_runs(q);
         }

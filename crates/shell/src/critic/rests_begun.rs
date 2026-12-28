@@ -42,13 +42,19 @@ proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 /// A challenge the server owes; past the handshake, CRYPTO data or a probe of the handshake's packets; or such a probe before that, the
-/// client's address validated.
+/// client's address validated, or room left by what came from there.
 pub proof fn lemma_waited_unasked_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, i: int, until: Option<u64>, d: Duty)
     requires
         read_at(h, l, at, i, until),
         open_from(h, cfg, l, i),
         owing(h.take(at), cfg, l, l.acts.take(i), until, d),
-        (d matches Duty::Challenge(x) && !owes_wide(h.take(at), cfg, l, l.acts.take(i), x)) || past_handshake(h.take(at), cfg, l, l.acts.take(i), d) || under_way(h.take(at), cfg, l, l.acts.take(i), d),
+        (d matches Duty::Challenge(x) && !owes_wide(h.take(at), cfg, l, l.acts.take(i), x)) || past_handshake(h.take(at), cfg, l, l.acts.take(i), d) || under_way(h.take(at), cfg, l, l.acts.take(i), d) || early(
+            h.take(at),
+            cfg,
+            l,
+            l.acts.take(i),
+            d,
+        ),
     ensures
         !rests(h, cfg, l),
 {

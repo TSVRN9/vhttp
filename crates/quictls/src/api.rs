@@ -663,6 +663,17 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().h3s.conn.cids.issued_g.len() > 0 && r@ == self.view().h3s.conn.cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
     /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).
     fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

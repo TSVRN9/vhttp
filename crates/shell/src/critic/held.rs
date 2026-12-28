@@ -507,4 +507,42 @@ proof fn lemma_settle_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
     hide(tls);
 }
 
+/// The excuse of `ten_busy` had for nothing, by the connection's credit (the old `unfunded`): with less than a full piece of it left every
+/// stream with bytes never sent was "out of credit", so ten excused an eleventh with nothing on its way. Now: no byte is on its way, each
+/// stream has credit for its next byte and the connection some, however little. A server that sleeps on a new byte then is refused, however
+/// many streams wait to be sent.
+pub proof fn lemma_starved_excuse_each_other_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, n: nat, until: Option<u64>)
+    requires
+        new_due(h, cfg, l, a, id, n),
+        forall|j: u64| !#[trigger] airborne(h, a, j),
+        forall|j: u64, o: nat| !#[trigger] on_way(h, a, j, o),
+        forall|j: u64| may_send(tls(h, cfg, l, a).1, frames_in(h, a), j) > #[trigger] high(frames_out(h, a), j),
+        may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) > high_all(frames_out(h, a)),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    assert forall|j: u64| !#[trigger] unfunded(h, cfg, l, a, j) by {
+        lemma_credit_left(h, cfg, l, a, j);
+    }
+    lemma_unsent_answers_excuse_none_rejects(h, cfg, l, a, id, n, until);
+}
+
+/// Nothing is on its way, so no stream is behind its short pieces.
+proof fn lemma_credit_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, j: u64)
+    requires
+        forall|i: u64, o: nat| !#[trigger] on_way(h, a, i, o),
+        may_send(tls(h, cfg, l, a).1, frames_in(h, a), j) > high(frames_out(h, a), j),
+        may_send_all(tls(h, cfg, l, a).1, frames_in(h, a)) > high_all(frames_out(h, a)),
+    ensures
+        !unfunded(h, cfg, l, a, j),
+{
+    hide(tls);
+    assert forall|i: u64| !#[trigger] stuck(h, l, a, i) by {
+        if stuck(h, l, a, i) {
+            let (s, o) = choose|s: Seq<int>, o: nat| #[trigger] short_run(h, a, i, s, o);
+            assert(on_way(h, a, i, o));
+        }
+    }
+}
+
 } // verus!

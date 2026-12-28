@@ -1315,6 +1315,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.s.has_path(q, Tracked(b))
     }
 
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    pub fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().h3s.conn.cids.issued_g.len() > 0 && r@ == self.view().h3s.conn.cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.first_cid(Tracked(b))
+    }
+
     /// D13's backlog: the connection's (`H3ServerApi::has_backlog`), or, while open, unread CRYPTO bytes at a level at
     /// or above TLS's.
     pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)

@@ -352,7 +352,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
     assert(dispatch_ok(old, d, from, now, rnd, new));
     let e = Ev::Recv { now, from, bytes: d };
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(b) => {
             assert(b == c);
             assert(new.hist.last() == e);

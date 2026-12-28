@@ -141,8 +141,8 @@ pub open spec fn accepted_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u
 }
 
 /// The datagram `d`, a Stateless Reset candidate.
-pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, now: u64, new: SpecServer) -> bool {
-    forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    forall|c: ConnId| shell_route(old, d, from) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
         ==> h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q)
 }
 
@@ -150,7 +150,7 @@ pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, now: u64, new: Sp
 pub open spec fn datagram_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     &&& delivered_closes(old, d, from, now, rnd, new)
     &&& accepted_closes(old, d, from, now, rnd, new)
-    &&& candidate_closes(old, d, now, new)
+    &&& candidate_closes(old, d, from, now, new)
 }
 
 /// T4's half for RFC 9114 and RFC 9204: every other call that runs h3's pump, in whichever unit makes it.
@@ -330,7 +330,7 @@ proof fn lemma_accepted_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
 proof fn lemma_candidate_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
-        route_spec(old.route, d) == SpecRoute::Reset(c),
+        shell_route(old, d, from) == SpecRoute::Reset(c),
         old.slots.contains_key(c),
     ensures
         h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q),
@@ -369,10 +369,10 @@ proof fn lemma_candidate_all(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     requires
         dispatch_ok(old, d, from, now, rnd, new),
     ensures
-        candidate_closes(old, d, now, new),
+        candidate_closes(old, d, from, now, new),
 {
     hide(dispatch_ok);
-    assert forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+    assert forall|c: ConnId| shell_route(old, d, from) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
         implies h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q) by {
         lemma_candidate_closes(old, c, d, from, now, rnd, new);
     }

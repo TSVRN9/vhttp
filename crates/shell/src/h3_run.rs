@@ -15,6 +15,8 @@ use crate::lives::*;
 use crate::master::*;
 use crate::outs::*;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::compose::lemma_new_slot_accepted;
 use crate::wrote::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -595,7 +597,7 @@ proof fn lemma_slot_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Existing(c1) => {
                     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                         path_of(old.slots[c1], from, path, new.slots[c1]) && #[trigger] receive_step(
@@ -740,7 +742,7 @@ pub proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: Wo
             let b = tick_next(old, w).ls;
             assert forall|j: int| 0 <= j < b.len() implies unsaid(w.ls[j].acts, (#[trigger] b[j]).acts) by {}
         },
-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
+        Unit::Datagram { d, from, now, rnd } => match shell_route(old, d, from) {
             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (x, y, j) = (old.slots[c].q.log, new.slots[c].q.log, w.who[c]);
                 lemma_log_unsaid(y, x.len() as int, y.len() as int, n, r, w.ls[j].acts.len());
@@ -832,8 +834,9 @@ proof fn lemma_still_at(p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Se
 
 /// Slot `c`, there before and after a step.
 pub open spec fn conn_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId) -> bool {
-    old.slots.contains_key(c) ==> went_on(old.slots[c].q, new.slots[c].q) && held(old.slots[c].q) && (u is Transmit || u is Observe
+    &&& old.slots.contains_key(c) ==> went_on(old.slots[c].q, new.slots[c].q) && held(old.slots[c].q) && (u is Transmit || u is Observe
         ==> stood_still(old.slots[c].q, new.slots[c].q))
+    &&& !old.slots.contains_key(c) ==> quictls::talked::answers_whole(quictls::talked::silent(), new.slots[c].q.h3s)
 }
 
 /// What a step of the run says of the connections, for the lives.
@@ -936,6 +939,7 @@ pub open spec fn went_on(p: SpecQuicServer, q: SpecQuicServer) -> bool {
     &&& took_logged(p, q)
     &&& crate::reads::reads_kept(p, q)
     &&& quictls::talked::spoke_on(p.h3s, q.h3s)
+    &&& quictls::talked::answers_whole(p.h3s.emitted, q.h3s)
 }
 
 /// What a transmit or an event of the shell's own says.
@@ -1276,6 +1280,24 @@ proof fn lemma_h3_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: 
     reveal(h3_told);
 }
 
+/// A step of a connection first writes on a request stream only for a request that may have a response.
+proof fn lemma_moved_whole(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(names, a, b),
+        quic::h3_server_api::h3s_held_ok(a.h3s),
+        quictls::api_spec::qs_view::h3_on(a),
+    ensures
+        quictls::talked::answers_whole(a.h3s.emitted, b.h3s),
+{
+    hide(quic::h3_server_api::h3s_held_ok);
+    if a == b {
+        reveal(quictls::talked::answers_whole);
+    } else {
+        reveal(quictls::api::qs_reset_step);
+        quictls::talked::lemma_whole_step(a, b);
+    }
+}
+
 /// What a run's step says of slot `c`.
 #[verifier::spinoff_prover]
 proof fn lemma_conn_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
@@ -1305,11 +1327,25 @@ proof fn lemma_conn_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
             let gs = choose|gs: Seq<Seq<SpecFrame>>| #[trigger] crate::reads::reads_with(run, units, c, gs);
             assert(crate::reads::slot_keeps(run, c, k));
         }
+        assert(quictls::talked::answers_whole(old.slots[c].q.h3s.emitted, new.slots[c].q.h3s)) by {
+            crate::why_run::lemma_led_known(h, cfg, run, units, k);
+            lemma_led_told(h, cfg, run, units, k);
+            let w = led_of(run, units, k).0;
+            assert(w.who.contains_key(c)) by { reveal(world_ok) }
+            assert(crate::why_run::led_ok(w.ls[w.who[c]], old.slots[c].q)) by { reveal(crate::why_run::all_led) }
+            assert(conn_ok(run, c));
+            reveal(conn_ok);
+            assert(run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c));
+            lemma_moved_whole(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
+        }
         reveal(went_on);
         if u is Transmit || u is Observe {
             lemma_h3_still(old, u, new, c);
             reveal(stood_still);
         }
+    } else {
+        let (d, now, rnd, tp, ev) = lemma_new_slot_accepted(old, u, new, c);
+        quictls::talked::lemma_whole_accept(d, 0, now, rnd, tp, new.slots[c].q, ev);
     }
 }
 

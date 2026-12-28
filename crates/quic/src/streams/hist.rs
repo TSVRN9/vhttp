@@ -28,9 +28,14 @@ pub open spec fn ins_from(i0: Seq<(nat, Seq<u8>)>, i1: Seq<(nat, Seq<u8>)>, id: 
     forall|k: int| 0 <= k < i1.len() ==> i0.contains(#[trigger] i1[k]) || frame_in(src, id, i1[k])
 }
 
+/// A STOP_SENDING of stream `x` in `src` is what a reset with code `c` answers (`echo_code`).
+pub open spec fn stop_echoed(src: ISet<SpecFrame>, x: u64, c: u64) -> bool {
+    exists|e: u64| #[trigger] src.contains(SpecFrame::StopSending { stream_id: x, error_code: e }) && c == crate::send_stream::echo_code(e)
+}
+
 /// The record `r` of stream `x`'s reset, if the application's word did not make it, is of a STOP_SENDING in `src`.
 pub open spec fn stop_rec(r: Option<(u64, bool)>, x: u64, src: ISet<SpecFrame>) -> bool {
-    r matches Some(c) ==> !c.1 ==> src.contains(SpecFrame::StopSending { stream_id: x, error_code: c.0 })
+    r matches Some(c) ==> !c.1 ==> stop_echoed(src, x, c.0)
 }
 
 /// The bytes `w` writes on stream `x`.

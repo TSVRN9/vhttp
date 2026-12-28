@@ -1,0 +1,1085 @@
+From dc465eb7b01c4e219ac1989e48a60b229512c147 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:22:12 +0000
+Subject: [PATCH 1/5] WIP: a reset token from an address that is none of its
+ connection's is not routed to it (row reset-token-addr)
+
+Done: theorem::holds_addr and shell_route (route_spec, with Reset(c) from an address of no path of c's as Drop), used by
+dispatch_ok; UnitsG::by_token and seen_at, has_addr in the exec; lemma_unissued covers a Reset route. dev.sh
+shell/units_g::dgram is ok (38 verified). cargo check -p shell passes. The test is still ignored.
+
+Fails / not checked: the users of dispatch_ok in shell have not been re-verified (they match route_spec where dispatch_ok
+now says shell_route); the completeness lemmas (reset_out, own_reset) need 'sent to a => a is a path address'; critics.
+quic, quictls and the master statement are untouched.
+
+Left after this step: the ruled table keyed by (address, token), per-ID addresses in the connection, ev_peer in
+master::reset_ok and held_to, given_elsewhere by address.
+---
+ crates/shell/src/theorem.rs            | 26 +++++++-
+ crates/shell/src/units_g/dgram.rs      | 82 +++++++++++++++++++++++++-
+ crates/shell/src/units_g/impl_units.rs | 35 +++++++++++
+ crates/shell/src/units_g/routes.rs     |  4 +-
+ 4 files changed, 140 insertions(+), 7 deletions(-)
+
+diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
+index ec40a4f02..31f9e59c9 100644
+--- a/crates/shell/src/theorem.rs
++++ b/crates/shell/src/theorem.rs
+@@ -580,17 +580,37 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>,
+     ) == e[i].1@
+ }
+ 
+-/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
++/// A path of slot `s` has the address `from`: the client of its connection was seen there.
++#[verifier::opaque]
++pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
++    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
++}
++
++//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
++//# An endpoint identifies a received datagram as a Stateless Reset by
++//# comparing the last 16 bytes of the datagram with all stateless reset
++//# tokens associated with the remote address on which the datagram was
++//# received.
++/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
++/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
++pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
++    match route_spec(old.route, d) {
++        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
++        r => r,
++    }
++}
++
++/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
+ /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
+ /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
+ /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
+-/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
++/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1), if a path of `c`'s has the address it came from.
+ /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
+ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
+     &&& new.route == old.route
+-    &&& match route_spec(old.route, d) {
++    &&& match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
+             delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
+                 && new.slots == old.slots)
+diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
+index 401fa4440..8a2656f90 100644
+--- a/crates/shell/src/units_g/dgram.rs
++++ b/crates/shell/src/units_g/dgram.rs
+@@ -517,6 +517,7 @@ proof fn lemma_reset_end(v: SpecServer, m: SpecServer, c: ConnId, d: Seq<u8>, fr
+     requires
+         v.slots.contains_key(c),
+         route_spec(v.route, d) == quic::route::SpecRoute::Reset(c),
++        holds_addr(v.slots[c], from),
+         quictls::api::qs_reset_step(v.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, m.slots[c].q, ev),
+         quic::h3_server_api::h3s_held_ok(m.slots[c].q.h3s),
+         m.slots.dom() == v.slots.dom().insert(c),
+@@ -577,6 +578,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         proof {
+             lemma_drawn_refl(rnd@);
+             lemma_unit_covers(d@.len() as nat, v0.size);
++            quic::api::cost::lemma_conn_cost_values();
++            assert(x_rt() >= PATH_SCAN);
+             self.route.lemma_wf();
+             lemma_route_size(self.route.view());
+             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
+@@ -594,7 +597,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             Route::VersionNegotiation(v) => self.versions(v.as_slice(), Ghost(d@), from, now, Ghost(rand_of(rnd@)), io),
+             Route::Reset(c) => {
+                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
+-                    self.reset(c as usize, d, from, now, Tracked(b))
++                    self.by_token(c as usize, d, from, now, rnd, io, Tracked(b))
+                 } else {
+                     self.unrouted(Ghost(d@), from, now, Ghost(rand_of(rnd@)))
+                 }
+@@ -603,6 +606,80 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+         }
+     }
+ 
++    /// A datagram that the table gives to slot `c` by its token: a reset candidate for it at an address of its connection, and at any other
++    /// nobody's (RFC 9000 §10.3.1).
++    #[verifier::spinoff_prover]
++    fn by_token<I: Io>(&mut self, c: usize, d: &[u8], from: Addr, now: u64, rnd: &Pool, io: &mut I, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
++        requires
++            old(self).inv(),
++            c < MAX_CONNS,
++            old(self).slots@[c as int] is Some,
++            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
++            d@.len() <= MAX_RECV,
++            old(b).n() >= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs()
++                + x_finish(),
++        ensures
++            kept(*old(io), *final(io)),
++            final(io).seen().only_sent(old(io).seen()),
++            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(final(self).v@.hist),
++            final(self).inv(),
++            dispatch_ok(old(self).v@, d@, from, now, rand_of(rnd@), r.2@[0]),
++            admitted_ok(old(self).v@, r.2@[0]),
++            unit_end(old(self).v@, r, final(self).v@),
++            dgram_end(old(self).v@, now, r, final(self).v@, rnd@),
++            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
++            old(b).n() - final(b).n() <= PATH_SCAN + X_RESET + x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
++                + x_finish(),
++            calls_capped::<S, R>() ==> final(b).asked() <= old(b).asked() + m_datagram(d@.len()),
++    {
++        proof {
++            lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
++        }
++        if self.seen_at(c, &from, Tracked(b)) {
++            self.reset(c, d, from, now, Tracked(b))
++        } else {
++            self.unmatched(d, from, now, rnd, io, Tracked(b))
++        }
++    }
++
++    /// Whether a path of slot `c` has the address `from`.
++    #[verifier::spinoff_prover]
++    fn seen_at(&self, c: usize, from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
++        requires
++            self.inv(),
++            c < MAX_CONNS,
++            self.slots@[c as int] is Some,
++            old(b).n() >= PATH_SCAN,
++        ensures
++            old(b).n() - final(b).n() <= PATH_SCAN,
++            final(b).asked() <= old(b).asked(),
++            self.v@.slots.contains_key(c as u64),
++            r == holds_addr(self.v@.slots[c as u64], *from),
++    {
++        proof {
++            reveal(holds_addr);
++        }
++        match &self.slots[c] {
++            Some(g) => {
++                let r = has_addr(&g.addrs, from, Tracked(b));
++                proof {
++                    let (a, s) = (g.addrs, self.v@.slots[c as u64]);
++                    assert(addrs_ok(a, s.addrs));
++                    if r {
++                        let p = choose|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from);
++                        assert(s.addrs.contains_key(p as u64));
++                    }
++                    if holds_addr(s, *from) {
++                        let q = choose|q: PathId| #[trigger] s.addrs.contains_key(q) && s.addrs[q] == *from;
++                        assert(a@[q as int] == Some(*from));
++                    }
++                }
++                r
++            },
++            None => false,
++        }
++    }
++
+     /// A datagram that names no connection and opens none: the Stateless Reset for its connection ID, or nothing
+     /// (`unmatched_ok`, RFC 9000 §10.3). The reset's unpredictable bits are the pool's ServerHello random, which this unit
+     /// sends in no other place: none of the pool's secrets.
+@@ -618,7 +695,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+     ) -> (r: UnitOut)
+         requires
+             old(self).inv(),
+-            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Drop,
++            shell_route(old(self).v@, d@, from) == quic::route::SpecRoute::Drop,
+             d@.len() <= MAX_RECV,
+             old(b).n() >= X_RESET,
+         ensures
+@@ -1494,6 +1571,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+             c < MAX_CONNS,
+             old(self).slots@[c as int] is Some,
+             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
++            holds_addr(old(self).v@.slots[c as u64], from),
+             d@.len() <= MAX_RECV,
+             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+         ensures
+diff --git a/crates/shell/src/units_g/impl_units.rs b/crates/shell/src/units_g/impl_units.rs
+index c3d30c123..4ea1d9fc1 100644
+--- a/crates/shell/src/units_g/impl_units.rs
++++ b/crates/shell/src/units_g/impl_units.rs
+@@ -237,6 +237,41 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
+     bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
+ }
+ 
++/// Whether a path holds `from` (RFC 9000 §10.3.1: where a connection's reset tokens count).
++pub(crate) fn has_addr(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
++    requires
++        old(b).n() >= PATH_SCAN,
++    ensures
++        old(b).n() - final(b).n() <= PATH_SCAN,
++        r == exists|p: int| 0 <= p < MAX_PATHS && #[trigger] a@[p] == Some(*from),
++        final(b).asked() <= old(b).asked(),
++{
++    let mut i: usize = 0;
++    while i < MAX_PATHS
++        invariant
++            b.asked() <= old(b).asked(),
++            i <= MAX_PATHS,
++            old(b).n() >= PATH_SCAN,
++            PATH_SCAN >= MAX_PATHS * ADDR_CMP,
++            old(b).n() - b.n() == i * ADDR_CMP,
++            forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
++        decreases MAX_PATHS - i,
++    {
++        tick(Tracked(b), ADDR_CMP);
++        match &a[i] {
++            Some(x) => {
++                if addr_eq(x, from) {
++                    assert(a@[i as int] == Some(*from));
++                    return true;
++                }
++            },
++            None => {},
++        }
++        i += 1;
++    }
++    false
++}
++
+ fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
+     ensures
+         r == (*x == *y),
+diff --git a/crates/shell/src/units_g/routes.rs b/crates/shell/src/units_g/routes.rs
+index 5e1fd623f..22bf3a910 100644
+--- a/crates/shell/src/units_g/routes.rs
++++ b/crates/shell/src/units_g/routes.rs
+@@ -1006,10 +1006,10 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
+         slots_at(v),
+         slots_inv_held(v),
+     ensures
+-        route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
++        (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
+         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
+ {
+-    if route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some {
++    if (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some {
+         lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
+     }
+     if route_spec(v.route, d) is NewInitial {
+-- 
+2.43.0
+
+
+From 975f63cdb6bcbf2fa6710922d6de81e36972e3e3 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:32:35 +0000
+Subject: [PATCH 2/5] WIP: the address a token counts at comes from the life's
+ sends (amps::sent_held, lemma_sent_holds, reset_out::lemma_token_addr)
+
+Done: amp_told holds that each datagram of the acts went to a path's address; reset_out and own_reset take holds_addr as a
+premise of their unit lemmas and derive it. cargo check -p shell passes.
+Not yet verified: amps, reset_out, own_reset (a dev.sh run is under way). Left: the other users of dispatch_ok, critics, test.
+---
+ crates/shell/src/amps.rs      | 69 +++++++++++++++++++++++++++++++++++
+ crates/shell/src/own_reset.rs |  2 +
+ crates/shell/src/reset_out.rs | 35 ++++++++++++++++++
+ 3 files changed, 106 insertions(+)
+
+diff --git a/crates/shell/src/amps.rs b/crates/shell/src/amps.rs
+index a4f4c9f24..0e5415d67 100644
+--- a/crates/shell/src/amps.rs
++++ b/crates/shell/src/amps.rs
+@@ -236,6 +236,66 @@ pub open spec fn addrs_apart(m: Map<PathId, Addr>) -> bool {
+     forall|p: PathId, q: PathId| #[trigger] m.contains_key(p) && #[trigger] m.contains_key(q) && p != q ==> m[p] != m[q]
+ }
+ 
++/// Each datagram of the acts went to the address of a path.
++#[verifier::opaque]
++pub open spec fn sent_held(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>) -> bool {
++    forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent ==> !addr_free(m, ev_peer(h[a[i]->Sent_at]))
++}
++
++/// Acts that send nothing, at paths that keep their addresses.
++proof fn lemma_held_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
++    requires
++        sent_held(h, a, m),
++        a.is_prefix_of(b),
++        unsent_from(b, a.len() as int),
++        crate::recs::addrs_grew(m, m2),
++    ensures
++        sent_held(h, b, m2),
++{
++    reveal(sent_held);
++    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Sent implies !addr_free(m2, ev_peer(h[b[i]->Sent_at])) by {
++        assert(i < a.len() && b.take(a.len() as int)[i] == a[i]);
++        let to = ev_peer(h[a[i]->Sent_at]);
++        assert(!addr_free(m, to));
++        let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == to;
++        assert(m2.contains_key(q) && m2[q] == to);
++    }
++}
++
++/// One datagram more, to the address of path `p`.
++proof fn lemma_held_push(h: Seq<Ev>, a: Seq<Act>, x: Act, m: Map<PathId, Addr>, p: PathId)
++    requires
++        sent_held(h, a, m),
++        x is Sent,
++        m.contains_key(p),
++        ev_peer(h[x->Sent_at]) == m[p],
++    ensures
++        sent_held(h, a.push(x), m),
++{
++    reveal(sent_held);
++    let b = a.push(x);
++    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Sent implies !addr_free(m, ev_peer(h[b[i]->Sent_at])) by {
++        if i < a.len() {
++            assert(b[i] == a[i]);
++        } else {
++            assert(m.contains_key(p) && m[p] == ev_peer(h[b[i]->Sent_at]));
++        }
++    }
++}
++
++/// An address that the life's connection sent to is one of its paths' (RFC 9000 §10.3.1: where its reset tokens count).
++pub proof fn lemma_sent_holds(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, i: int)
++    requires
++        amp_told(h, o, j, n, a, q, m),
++        0 <= i < a.len(),
++        a[i] is Sent,
++    ensures
++        !addr_free(m, ev_peer(h[a[i]->Sent_at])),
++{
++    reveal(amp_told);
++    reveal(sent_held);
++}
++
+ /// The paths of connection `q`, whose life `j` did `a`, by their addresses `m`, the first `n` events being there.
+ #[verifier::opaque]
+ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
+@@ -244,6 +304,7 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
+     &&& rx_told(q) && bare(frames_in(h, a)) == plain_frames(rx_pkts(c))
+     &&& no_drop(a)
+     &&& addrs_apart(m)
++    &&& sent_held(h, a, m)
+     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
+     &&& stash_path(q) matches Some(p) ==> m.contains_key(p)
+     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> path_counts(h, o, j, n, a, tr(c.paths.paths, p), m[p])
+@@ -288,6 +349,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
+     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
+     let (x, y) = (c.paths.paths, c2.paths.paths);
+     lemma_out_idle(h, a, a2);
++    lemma_held_idle(h, a, a2, m, m2);
+     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
+     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
+     crate::opened_from::lemma_from_fed(h, a, a2, c, c2, path, len, m, m2);
+@@ -518,6 +580,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
+         reveal(amp_told);
+         crate::opened_from::lemma_from_sent(h, a, x, c, c2, m);
+     }
++    assert(sent_held(h, b, m)) by {
++        reveal(amp_told);
++        lemma_held_push(h, a, x, m, p);
++    }
+     reveal(amp_told);
+     reveal(paths_sent);
+     assert(c2.rs is Some) by {
+@@ -1302,6 +1368,9 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int,
+     crate::echo_from::lemma_by_none(h, c0, m);
+     crate::asked_from::lemma_asks_none(h, e, c0, m);
+     crate::opened_from::lemma_from_none(h, c0, m);
++    assert(sent_held(h, e, m)) by {
++        reveal(sent_held);
++    }
+     assert(amp_told(h, o, j, n, e, q0, m)) by {
+         reveal(amp_told);
+         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {
+diff --git a/crates/shell/src/own_reset.rs b/crates/shell/src/own_reset.rs
+index d6326b3f8..37b68fadb 100644
+--- a/crates/shell/src/own_reset.rs
++++ b/crates/shell/src/own_reset.rs
+@@ -221,6 +221,7 @@ proof fn lemma_own_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, old: SpecServer, u
+         token_alone(h, l.acts, u->Datagram_d, u->Datagram_from),
+         unread(h, cfg, l, l.acts, u->Datagram_d),
+         route_spec(old.route, u->Datagram_d) == SpecRoute::Existing(c) || route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
++        holds_addr(old.slots[c], u->Datagram_from),
+         !shut_out(old.slots[c], u->Datagram_from),
+     ensures
+         new.slots.contains_key(c),
+@@ -408,6 +409,7 @@ proof fn lemma_open_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
+             reveal(token_alone);
+         }
+         lemma_own_route(h, cfg, run, units, ls, k, c, j, at);
++        crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, d, from);
+         lemma_own_unit(h, cfg, l, s, units[k], run[k + 1], c);
+         lemma_own_led(h, cfg, run, units, ls, k, c, j);
+     }
+diff --git a/crates/shell/src/reset_out.rs b/crates/shell/src/reset_out.rs
+index c61581af3..1910d16df 100644
+--- a/crates/shell/src/reset_out.rs
++++ b/crates/shell/src/reset_out.rs
+@@ -242,6 +242,36 @@ proof fn lemma_match_held(q: SpecQuicServer, t: Seq<u8>)
+ 
+ // ---- the unit ------------------------------------------------------------------------------------------------------------
+ 
++/// A datagram that is a Stateless Reset for a life, by the address it came from, came from an address of one of its connection's paths.
++#[verifier::spinoff_prover]
++pub(crate) proof fn lemma_token_addr(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, j: int, d: Seq<u8>, to: Addr)
++    requires
++        server_ok_run(h, cfg, run, units),
++        run_ok(h, cfg, run, units),
++        0 <= k <= units.len(),
++        run[k].slots.contains_key(c),
++        led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
++        token_alone(h, led_of(run, units, k).0.ls[j].acts, d, to),
++    ensures
++        holds_addr(run[k].slots[c], to),
++{
++    hide(server_ok_run);
++    hide(run_ok);
++    let (s, w) = (run[k], led_of(run, units, k).0);
++    let a = w.ls[j].acts;
++    crate::amps::lemma_amps_upto(h, cfg, run, units, k);
++    assert(crate::amps::slot_amp(h, s, w, c)) by {
++        reveal(crate::amps::amps_told);
++    }
++    reveal(token_alone);
++    let i = choose|i: int| #[trigger] token_at(h, a, d, to, i);
++    let cid = frames_in(h, a)[i].f->NewConnectionId_cid;
++    let n = choose|n: int| 0 <= n < a.len() && #[trigger] sent_with(h, a[n], cid, to);
++    crate::amps::lemma_sent_holds(h, w.owner, j, s.hist.len() as int, a, s.slots[c].q, s.slots[c].addrs, n);
++    reveal(holds_addr);
++}
++
++
+ /// The datagram goes to the connection whose token it ends in.
+ #[verifier::spinoff_prover]
+ pub(crate) proof fn lemma_reset_route(s: SpecServer, d: Seq<u8>, c: ConnId)
+@@ -262,6 +292,7 @@ pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer,
+         unit_ok(old, u, new),
+         u is Datagram,
+         route_spec(old.route, u->Datagram_d) == SpecRoute::Reset(c),
++        holds_addr(old.slots[c], u->Datagram_from),
+         old.slots.contains_key(c),
+         slot_sound(old.slots[c].q),
+         old.slots[c].q.h3s.conn.v_phase_spec() is Open,
+@@ -509,6 +540,7 @@ proof fn lemma_reset_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
+         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+         run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
+         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
++        holds_addr(run[k].slots[c], units[k]->Datagram_from),
+         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+         0 <= j < led_of(run, units, k).0.ls.len(),
+     ensures
+@@ -539,6 +571,7 @@ proof fn lemma_reset_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
+         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+         run[k].slots[c].q.h3s.conn.v_reset_matches(units[k]->Datagram_d.skip(units[k]->Datagram_d.len() - 16)),
+         route_spec(run[k].route, units[k]->Datagram_d) == SpecRoute::Reset(c),
++        holds_addr(run[k].slots[c], units[k]->Datagram_from),
+         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+         0 <= j < led_of(run, units, k).0.ls.len(),
+     ensures
+@@ -600,6 +633,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
+         at == run[k].hist.len(),
+         at < h.len(),
+         units[k]->Datagram_d == ev_data(h[at]),
++        units[k]->Datagram_from == ev_peer(h[at]),
+         names_nobody(h, ls, at),
+         run[k].slots.contains_key(c),
+         led_of(run, units, k).0.who.contains_key(c) && led_of(run, units, k).0.who[c] == j,
+@@ -627,6 +661,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
+         lemma_unowned(h, cfg, run, units, ls, k, at);
+         lemma_reset_route(s, d, c);
+         lemma_held_match(q, d.skip(d.len() - 16));
++        lemma_token_addr(h, cfg, run, units, k, c, j, d, ev_peer(h[at]));
+         lemma_reset_led(h, cfg, run, units, ls, k, c, j);
+     }
+ }
+-- 
+2.43.0
+
+
+From 935816475561d7246d7d2f7c0e27895c77a6b1fe Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:37:04 +0000
+Subject: [PATCH 3/5] WIP: the lemmas that unfold dispatch_ok match shell_route
+
+Done: ~29 shell modules take dispatch_ok's arms by shell_route. cargo check passes. Not yet verified; premise-style lemmas
+(closes, ended, own_reset, answers, begun) still to be adjusted as dev.sh reports them.
+---
+ crates/shell/src/acked_run.rs    | 2 +-
+ crates/shell/src/aead_worn.rs    | 2 +-
+ crates/shell/src/amps.rs         | 4 ++--
+ crates/shell/src/answers.rs      | 2 +-
+ crates/shell/src/begun.rs        | 2 +-
+ crates/shell/src/challenged.rs   | 2 +-
+ crates/shell/src/client_reset.rs | 2 +-
+ crates/shell/src/closed_h3.rs    | 2 +-
+ crates/shell/src/closed_why.rs   | 4 ++--
+ crates/shell/src/compose.rs      | 4 ++--
+ crates/shell/src/drain_told.rs   | 2 +-
+ crates/shell/src/drawn.rs        | 2 +-
+ crates/shell/src/ended.rs        | 2 +-
+ crates/shell/src/gens.rs         | 2 +-
+ crates/shell/src/goaway.rs       | 2 +-
+ crates/shell/src/gone.rs         | 2 +-
+ crates/shell/src/gone_kept.rs    | 2 +-
+ crates/shell/src/h3_run.rs       | 4 ++--
+ crates/shell/src/home_rtt.rs     | 2 +-
+ crates/shell/src/home_unit.rs    | 2 +-
+ crates/shell/src/issued.rs       | 2 +-
+ crates/shell/src/outs.rs         | 2 +-
+ crates/shell/src/pathed.rs       | 2 +-
+ crates/shell/src/reads.rs        | 2 +-
+ crates/shell/src/recs.rs         | 2 +-
+ crates/shell/src/slot_paths.rs   | 2 +-
+ crates/shell/src/soon.rs         | 2 +-
+ crates/shell/src/token_table.rs  | 2 +-
+ crates/shell/src/worn.rs         | 2 +-
+ 29 files changed, 33 insertions(+), 33 deletions(-)
+
+diff --git a/crates/shell/src/acked_run.rs b/crates/shell/src/acked_run.rs
+index 9481d8da5..8128308ae 100644
+--- a/crates/shell/src/acked_run.rs
++++ b/crates/shell/src/acked_run.rs
+@@ -568,7 +568,7 @@ proof fn lemma_dgram_acked(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
+     ensures
+         acks_told(new.slots[c].q),
+ {
+-    match quic::api_spec::conn_api::route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/aead_worn.rs b/crates/shell/src/aead_worn.rs
+index 198d03770..29e781b07 100644
+--- a/crates/shell/src/aead_worn.rs
++++ b/crates/shell/src/aead_worn.rs
+@@ -632,7 +632,7 @@ proof fn lemma_dgram_called(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
+         }),
+ {
+     let (p, q) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+diff --git a/crates/shell/src/amps.rs b/crates/shell/src/amps.rs
+index 0e5415d67..ea66059a7 100644
+--- a/crates/shell/src/amps.rs
++++ b/crates/shell/src/amps.rs
+@@ -1459,7 +1459,7 @@ proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+     match u {
+         Unit::Datagram { d, from, now, rnd } => {
+             assert(dispatch_ok(old, d, from, now, rnd, new));
+-            match route_spec(old.route, d) {
++            match shell_route(old, d, from) {
+                 SpecRoute::Reset(e) if e == c => {
+                     let tail = d.subrange(d.len() - 16, d.len() as int);
+                     let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
+@@ -1591,7 +1591,7 @@ proof fn lemma_unit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
+             reveal(unit_at);
+             reveal(moved_next);
+         }
+-        match route_spec(old.route, d) {
++        match shell_route(old, d, from) {
+             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
+                 lemma_delivered_amp(h, cfg, old, u, new, w, w2, c);
+             },
+diff --git a/crates/shell/src/answers.rs b/crates/shell/src/answers.rs
+index f59c8ed80..d7b3281aa 100644
+--- a/crates/shell/src/answers.rs
++++ b/crates/shell/src/answers.rs
+@@ -487,7 +487,7 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
+     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+     lemma_prefix(h, cfg, run, units, k + 1);
+     assert(old.hist.is_prefix_of(h));
+-    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
++    if let SpecRoute::Reset(c) = shell_route(old, d, from) {
+         if u is Datagram {
+             assert(unit_turn(old, u));
+             lemma_tokens_tied(h, cfg, run, units, k);
+diff --git a/crates/shell/src/begun.rs b/crates/shell/src/begun.rs
+index 1ceff2403..675fb7025 100644
+--- a/crates/shell/src/begun.rs
++++ b/crates/shell/src/begun.rs
+@@ -508,7 +508,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+         let j = led_of(run, units, k).0.who[c];
+         assert(alive(h, ls, at).contains(j));
+         assert(remembered(h, ls, at));
+-    } else if let SpecRoute::Reset(c) = route_spec(old.route, d) {
++    } else if let SpecRoute::Reset(c) = shell_route(old, d, from) {
+         lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
+     } else {
+         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+diff --git a/crates/shell/src/challenged.rs b/crates/shell/src/challenged.rs
+index fef692832..70bfe563b 100644
+--- a/crates/shell/src/challenged.rs
++++ b/crates/shell/src/challenged.rs
+@@ -303,7 +303,7 @@ proof fn lemma_datagram_started(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
+         unit_started(old, new, r.0, r.1, at),
+ {
+     let none = |p: PathId| 0int;
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/client_reset.rs b/crates/shell/src/client_reset.rs
+index 2105f4e39..77cc280d7 100644
+--- a/crates/shell/src/client_reset.rs
++++ b/crates/shell/src/client_reset.rs
+@@ -352,7 +352,7 @@ proof fn lemma_unit_reset(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+     let (d, from, now, rnd) = (u->Datagram_d, u->Datagram_from, u->Datagram_now, u->Datagram_rnd);
+     assert(dispatch_ok(old, d, from, now, rnd, new));
+     let e = Ev::Recv { now, from, bytes: d };
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(b) => {
+             assert(b == c);
+             assert(new.hist.last() == e);
+diff --git a/crates/shell/src/closed_h3.rs b/crates/shell/src/closed_h3.rs
+index efcdbb2f9..97c6e0654 100644
+--- a/crates/shell/src/closed_h3.rs
++++ b/crates/shell/src/closed_h3.rs
+@@ -387,7 +387,7 @@ proof fn lemma_dgram_app(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
+ {
+     reveal(held);
+     let (a, b) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(r) => {
+             assert(old.slots.contains_key(r) && delivered(old, r, d, from, now, rnd, new));
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/closed_why.rs b/crates/shell/src/closed_why.rs
+index 61130d55b..0e7f6ad31 100644
+--- a/crates/shell/src/closed_why.rs
++++ b/crates/shell/src/closed_why.rs
+@@ -44,7 +44,7 @@ pub open spec fn closed_in_send(old: SpecServer, slot: ConnId, now: u64, new: Sp
+ pub open spec fn closed_by_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId) -> bool {
+     let q = new.slots[c].q;
+     if old.slots.contains_key(c) {
+-        conn_open(old.slots[c].q) && match route_spec(old.route, d) {
++        conn_open(old.slots[c].q) && match shell_route(old, d, from) {
+             SpecRoute::Existing(r) => r == c && exists|path: PathId| #[trigger]
+                 receive_why(old.slots[c].q, d, path, now, rnd, q) && path_of(old.slots[c], from, path, new.slots[c]),
+             // of the datagram nothing but its last 16 bytes was read: h3 was pumped after it
+@@ -130,7 +130,7 @@ proof fn lemma_datagram_closed(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
+         closed_by_datagram(old, d, from, now, rnd, new, c),
+ {
+     let (a, b) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(r) => {
+             assert(old.slots.contains_key(r) && delivered(old, r, d, from, now, rnd, new));
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/compose.rs b/crates/shell/src/compose.rs
+index 8db3efcbf..4853737a6 100644
+--- a/crates/shell/src/compose.rs
++++ b/crates/shell/src/compose.rs
+@@ -1152,7 +1152,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now:
+     } else {
+         assert(new.hist.take(recv.len() as int) =~= new.hist);
+     }
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => {
+             if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+@@ -1729,7 +1729,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
+     reveal(backlog_kept);
+     match u {
+         Unit::Datagram { d, from, now, rnd } => {
+-            match route_spec(old.route, d) {
++            match shell_route(old, d, from) {
+                 SpecRoute::Existing(c) => if old.slots.contains_key(c) {
+                     Some(c)
+                 } else {
+diff --git a/crates/shell/src/drain_told.rs b/crates/shell/src/drain_told.rs
+index 8570f97e9..60f31b9fe 100644
+--- a/crates/shell/src/drain_told.rs
++++ b/crates/shell/src/drain_told.rs
+@@ -97,7 +97,7 @@ proof fn lemma_unit_as(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+     match u {
+         Unit::Datagram { d, from, now, rnd } => {
+             assert(dispatch_ok(old, d, from, now, rnd, new));
+-            match route_spec(old.route, d) {
++            match shell_route(old, d, from) {
+                 SpecRoute::Existing(e) => {
+                     if e == c && delivered(old, c, d, from, now, rnd, new) {
+                         let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/drawn.rs b/crates/shell/src/drawn.rs
+index 7b8506b43..4cb45e82a 100644
+--- a/crates/shell/src/drawn.rs
++++ b/crates/shell/src/drawn.rs
+@@ -478,7 +478,7 @@ proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+     ensures
+         slots_drawn(new),
+ {
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/ended.rs b/crates/shell/src/ended.rs
+index 7b6ea82c1..f007eb733 100644
+--- a/crates/shell/src/ended.rs
++++ b/crates/shell/src/ended.rs
+@@ -171,7 +171,7 @@ proof fn lemma_end_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, r
+     ensures
+         ends_said(old, Unit::Datagram { d, from, now, rnd }, new),
+ {
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => lemma_end_existing(old, d, from, now, rnd, new, c),
+         SpecRoute::NewInitial => lemma_end_initial(old, d, from, now, rnd, new),
+         SpecRoute::Reset(c) => lemma_end_reset(old, d, from, now, rnd, new, c),
+diff --git a/crates/shell/src/gens.rs b/crates/shell/src/gens.rs
+index 28679acd8..ce1c36b83 100644
+--- a/crates/shell/src/gens.rs
++++ b/crates/shell/src/gens.rs
+@@ -576,7 +576,7 @@ proof fn lemma_dgram_went(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
+     hide(updates_by);
+     let (p, q) = (old.slots[c].q, new.slots[c].q);
+     lemma_slot_same(new.hist, p);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);
+diff --git a/crates/shell/src/goaway.rs b/crates/shell/src/goaway.rs
+index ccdce9b22..e18616622 100644
+--- a/crates/shell/src/goaway.rs
++++ b/crates/shell/src/goaway.rs
+@@ -168,7 +168,7 @@ pub proof fn lemma_unit_quiet(old: SpecServer, u: Unit, new: SpecServer, c: Conn
+             Unit::Datagram { d, from, now, rnd } => {
+                 assert(dispatch_ok(old, d, from, now, rnd, new));
+                 lemma_goaways_step(a, b);
+-                match route_spec(old.route, d) {
++                match shell_route(old, d, from) {
+                     SpecRoute::Existing(c1) => {
+                         assert(old.slots.contains_key(c1) && delivered(old, c1, d, from, now, rnd, new));
+                         assert(c1 == c);
+diff --git a/crates/shell/src/gone.rs b/crates/shell/src/gone.rs
+index 643b7c9b9..b3e5a619f 100644
+--- a/crates/shell/src/gone.rs
++++ b/crates/shell/src/gone.rs
+@@ -307,7 +307,7 @@ proof fn lemma_state_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+     let (p, q) = (old.slots[c].q, new.slots[c].q);
+     lemma_state_later(old.hist, now, x, new.hist, now, x, p.h3s.conn);
+     let n = old.hist.len() as int;
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) => {
+             assert(new.hist[n] == Ev::Recv { now, from, bytes: d });
+             if e == c && delivered(old, c, d, from, now, rnd, new) {
+diff --git a/crates/shell/src/gone_kept.rs b/crates/shell/src/gone_kept.rs
+index d946eaf1c..109a00bde 100644
+--- a/crates/shell/src/gone_kept.rs
++++ b/crates/shell/src/gone_kept.rs
+@@ -147,7 +147,7 @@ proof fn lemma_datagram_ended(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+         deaf(old.slots[c].q.log, new.slots[c].q.log),
+ {
+     let (p, q) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) => {
+             assert(e == c && delivered(old, c, d, from, now, rnd, new));
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/h3_run.rs b/crates/shell/src/h3_run.rs
+index 90888a6f1..6013f16ab 100644
+--- a/crates/shell/src/h3_run.rs
++++ b/crates/shell/src/h3_run.rs
+@@ -595,7 +595,7 @@ proof fn lemma_slot_logged(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+     match u {
+         Unit::Datagram { d, from, now, rnd } => {
+             assert(dispatch_ok(old, d, from, now, rnd, new));
+-            match route_spec(old.route, d) {
++            match shell_route(old, d, from) {
+                 SpecRoute::Existing(c1) => {
+                     let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                         path_of(old.slots[c1], from, path, new.slots[c1]) && #[trigger] receive_step(
+@@ -740,7 +740,7 @@ pub proof fn lemma_moved_unsaid(old: SpecServer, u: Unit, new: SpecServer, w: Wo
+             let b = tick_next(old, w).ls;
+             assert forall|j: int| 0 <= j < b.len() implies unsaid(w.ls[j].acts, (#[trigger] b[j]).acts) by {}
+         },
+-        Unit::Datagram { d, from, now, rnd } => match route_spec(old.route, d) {
++        Unit::Datagram { d, from, now, rnd } => match shell_route(old, d, from) {
+             SpecRoute::Existing(c) => if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
+                 let (x, y, j) = (old.slots[c].q.log, new.slots[c].q.log, w.who[c]);
+                 lemma_log_unsaid(y, x.len() as int, y.len() as int, n, r, w.ls[j].acts.len());
+diff --git a/crates/shell/src/home_rtt.rs b/crates/shell/src/home_rtt.rs
+index ec06bb380..33bd5b27f 100644
+--- a/crates/shell/src/home_rtt.rs
++++ b/crates/shell/src/home_rtt.rs
+@@ -1066,7 +1066,7 @@ pub proof fn lemma_born_is(old: SpecServer, u: Unit, new: SpecServer, w: World,
+     reveal(moved_next);
+     let (d, now, rk, tp, ev) = crate::compose::lemma_new_slot_accepted(old, u, new, c);
+     let (from, rnd) = (u->Datagram_from, u->Datagram_rnd);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::NewInitial => {
+             assert(initial_ok(old, d, from, now, rnd, new));
+             assert(accepted(old, d, from, now, rnd, new));
+diff --git a/crates/shell/src/home_unit.rs b/crates/shell/src/home_unit.rs
+index d390800a3..556749a2d 100644
+--- a/crates/shell/src/home_unit.rs
++++ b/crates/shell/src/home_unit.rs
+@@ -265,7 +265,7 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
+         quiet_on(old.slots[c], new.slots[c]),
+ {
+     lemma_quiet_refl(old.slots[c]);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Reset(e) if e == c => {
+             let tail = d.subrange(d.len() - 16, d.len() as int);
+             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+diff --git a/crates/shell/src/issued.rs b/crates/shell/src/issued.rs
+index 4da15caea..397a3ebb4 100644
+--- a/crates/shell/src/issued.rs
++++ b/crates/shell/src/issued.rs
+@@ -270,7 +270,7 @@ proof fn lemma_datagram_issued(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
+ {
+     let none = (|n: int| 0int, at);
+     lemma_work_keys(old.hist, rnd, at);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/outs.rs b/crates/shell/src/outs.rs
+index 7844a0a33..b452ccbfa 100644
+--- a/crates/shell/src/outs.rs
++++ b/crates/shell/src/outs.rs
+@@ -1029,7 +1029,7 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+     let n = old.hist.len() as int;
+     assert(old.hist =~= recv.take(n));
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
+             lemma_told_delivered(old, c, d, from, now, rnd, new, w, r)
+         },
+diff --git a/crates/shell/src/pathed.rs b/crates/shell/src/pathed.rs
+index 8179aeee1..6cb063e48 100644
+--- a/crates/shell/src/pathed.rs
++++ b/crates/shell/src/pathed.rs
+@@ -399,7 +399,7 @@ proof fn lemma_addr_new(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, q:
+     match u {
+         Unit::Datagram { d, from, now, rnd } => {
+             assert(dispatch_ok(old, d, from, now, rnd, new));
+-            match route_spec(old.route, d) {
++            match shell_route(old, d, from) {
+                 SpecRoute::Existing(e) => {
+                     if !(e == c && delivered(old, c, d, from, now, rnd, new)) {
+                         assert(new.slots[c] == old.slots[c]);
+diff --git a/crates/shell/src/reads.rs b/crates/shell/src/reads.rs
+index 455d17e55..447c62c76 100644
+--- a/crates/shell/src/reads.rs
++++ b/crates/shell/src/reads.rs
+@@ -237,7 +237,7 @@ proof fn lemma_dgram_took(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
+         conn_rx_run(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn, gs),
+ {
+     let (a, b) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c1) => {
+             assert(old.slots.contains_key(c1) && delivered(old, c1, d, from, now, rnd, new));
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/recs.rs b/crates/shell/src/recs.rs
+index 7aa71233a..88bf875c5 100644
+--- a/crates/shell/src/recs.rs
++++ b/crates/shell/src/recs.rs
+@@ -487,7 +487,7 @@ proof fn lemma_dgram_on(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd:
+     ensures
+         slot_on(old, new, c),
+ {
+-    match quic::api_spec::conn_api::route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/slot_paths.rs b/crates/shell/src/slot_paths.rs
+index 0e1d4c87b..83dbc6b09 100644
+--- a/crates/shell/src/slot_paths.rs
++++ b/crates/shell/src/slot_paths.rs
+@@ -137,7 +137,7 @@ proof fn lemma_slots_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+         reveal(slots_on_paths);
+         return;
+     }
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/soon.rs b/crates/shell/src/soon.rs
+index 4363c54cb..a632919da 100644
+--- a/crates/shell/src/soon.rs
++++ b/crates/shell/src/soon.rs
+@@ -272,7 +272,7 @@ proof fn lemma_dgram_fell(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
+         conn_turned(old.slots[c].q.h3s.conn, new.slots[c].q.h3s.conn),
+ {
+     let (a, b) = (old.slots[c].q, new.slots[c].q);
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c1) => {
+             assert(old.slots.contains_key(c1) && delivered(old, c1, d, from, now, rnd, new));
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+diff --git a/crates/shell/src/token_table.rs b/crates/shell/src/token_table.rs
+index c0bcfff29..4bfa09054 100644
+--- a/crates/shell/src/token_table.rs
++++ b/crates/shell/src/token_table.rs
+@@ -356,7 +356,7 @@ proof fn lemma_kept_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+     }
+     let r0 = arbitrary::<Seq<u8>>();
+     let g0 = arbitrary::<(nat, nat, nat)>();
+-    match route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(c) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+diff --git a/crates/shell/src/worn.rs b/crates/shell/src/worn.rs
+index 03addb337..fa1ab22b1 100644
+--- a/crates/shell/src/worn.rs
++++ b/crates/shell/src/worn.rs
+@@ -148,7 +148,7 @@ proof fn lemma_dgram_worn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
+         worn_on(old.slots[c].q, new.slots[c].q),
+ {
+     lemma_worn_refl(old.slots[c].q);
+-    match quic::api_spec::conn_api::route_spec(old.route, d) {
++    match shell_route(old, d, from) {
+         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
+             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+-- 
+2.43.0
+
+
+From 58e50e9fdf1f93671e0fa28ea4fb16d32dab3ee8 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:42:20 +0000
+Subject: [PATCH 4/5] WIP: closes, own_reset, answers, begun fit the gated
+ route
+
+Done: dev.sh ok on amps, recs, reset_out (first run); fixed closes::candidate_closes (takes from) and own_reset::lemma_heard_on;
+answers and begun back to route_spec (a token match excuses there whatever the address). Not yet rechecked after these fixes.
+---
+ crates/shell/src/answers.rs   |  2 +-
+ crates/shell/src/begun.rs     |  2 +-
+ crates/shell/src/closes.rs    | 12 ++++++------
+ crates/shell/src/own_reset.rs |  4 +++-
+ 4 files changed, 11 insertions(+), 9 deletions(-)
+
+diff --git a/crates/shell/src/answers.rs b/crates/shell/src/answers.rs
+index d7b3281aa..f59c8ed80 100644
+--- a/crates/shell/src/answers.rs
++++ b/crates/shell/src/answers.rs
+@@ -487,7 +487,7 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
+     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
+     lemma_prefix(h, cfg, run, units, k + 1);
+     assert(old.hist.is_prefix_of(h));
+-    if let SpecRoute::Reset(c) = shell_route(old, d, from) {
++    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
+         if u is Datagram {
+             assert(unit_turn(old, u));
+             lemma_tokens_tied(h, cfg, run, units, k);
+diff --git a/crates/shell/src/begun.rs b/crates/shell/src/begun.rs
+index 675fb7025..1ceff2403 100644
+--- a/crates/shell/src/begun.rs
++++ b/crates/shell/src/begun.rs
+@@ -508,7 +508,7 @@ proof fn lemma_begun_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
+         let j = led_of(run, units, k).0.who[c];
+         assert(alive(h, ls, at).contains(j));
+         assert(remembered(h, ls, at));
+-    } else if let SpecRoute::Reset(c) = shell_route(old, d, from) {
++    } else if let SpecRoute::Reset(c) = route_spec(old.route, d) {
+         lemma_begun_reset(h, cfg, run, units, ls, k, at, c);
+     } else {
+         crate::compose::lemma_run_cfg(h, cfg, run, units, k);
+diff --git a/crates/shell/src/closes.rs b/crates/shell/src/closes.rs
+index cc01a1283..e1a3b1742 100644
+--- a/crates/shell/src/closes.rs
++++ b/crates/shell/src/closes.rs
+@@ -141,8 +141,8 @@ pub open spec fn accepted_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u
+ }
+ 
+ /// The datagram `d`, a Stateless Reset candidate.
+-pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, now: u64, new: SpecServer) -> bool {
+-    forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
++pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
++    forall|c: ConnId| shell_route(old, d, from) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+         ==> h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q)
+ }
+ 
+@@ -150,7 +150,7 @@ pub open spec fn candidate_closes(old: SpecServer, d: Seq<u8>, now: u64, new: Sp
+ pub open spec fn datagram_closes(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+     &&& delivered_closes(old, d, from, now, rnd, new)
+     &&& accepted_closes(old, d, from, now, rnd, new)
+-    &&& candidate_closes(old, d, now, new)
++    &&& candidate_closes(old, d, from, now, new)
+ }
+ 
+ /// T4's half for RFC 9114 and RFC 9204: every other call that runs h3's pump, in whichever unit makes it.
+@@ -330,7 +330,7 @@ proof fn lemma_accepted_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Add
+ proof fn lemma_candidate_closes(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+     requires
+         dispatch_ok(old, d, from, now, rnd, new),
+-        route_spec(old.route, d) == SpecRoute::Reset(c),
++        shell_route(old, d, from) == SpecRoute::Reset(c),
+         old.slots.contains_key(c),
+     ensures
+         h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q),
+@@ -369,10 +369,10 @@ proof fn lemma_candidate_all(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
+     requires
+         dispatch_ok(old, d, from, now, rnd, new),
+     ensures
+-        candidate_closes(old, d, now, new),
++        candidate_closes(old, d, from, now, new),
+ {
+     hide(dispatch_ok);
+-    assert forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
++    assert forall|c: ConnId| shell_route(old, d, from) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+         implies h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q) by {
+         lemma_candidate_closes(old, c, d, from, now, rnd, new);
+     }
+diff --git a/crates/shell/src/own_reset.rs b/crates/shell/src/own_reset.rs
+index 37b68fadb..1849c3b25 100644
+--- a/crates/shell/src/own_reset.rs
++++ b/crates/shell/src/own_reset.rs
+@@ -487,7 +487,8 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
+         units[k]->Datagram_now == ev_now(h[at]),
+         at == run[k].hist.len(),
+         run[k].slots.contains_key(c),
+-        route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
++        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Existing(c)
++            || shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Reset(c),
+     ensures
+         run[k + 1].hist.len() == at + 1,
+ {
+@@ -535,6 +536,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
+                 // The table led it here, by the ID or by the token; either way the unit hears it from there.
+                 lemma_table_to(h, cfg, run, units, ls, k, c, j, at);
+                 if !given_elsewhere(h, ls, at, j) {
++                    crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, ev_data(h[at]), ev_peer(h[at]));
+                     lemma_heard_on(h, cfg, run, units, k, c, at);
+                     let e = lemma_shut_life(h, cfg, run, units, ls, k, c, j, at);
+                     assert(brought(h, ls[j], at, m, e));
+-- 
+2.43.0
+
+
+From 3c73ee8746400ec80312e68bc04bc2b9c3f7bb51 Mon Sep 17 00:00:00 2001
+From: TSVRN9 <66744142+TSVRN9@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 05:48:20 +0000
+Subject: [PATCH 5/5] WIP: a_reset_token_counts_at_its_own_address_only passes
+ and is no longer ignored (cargo test -p shell ok)
+
+---
+ crates/shell/tests/respond_g.rs | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/crates/shell/tests/respond_g.rs b/crates/shell/tests/respond_g.rs
+index 6c9cd0d12..8d6e9f97c 100644
+--- a/crates/shell/tests/respond_g.rs
++++ b/crates/shell/tests/respond_g.rs
+@@ -1702,7 +1702,6 @@ fn clients_that_vanish_free_the_table() {
+ /// that gives sixteen zero bytes as a token must not take the datagrams of another address that end so: they are answered as if it
+ /// had not (here with a Stateless Reset, §10.3), and the connection goes on.
+ #[test]
+-#[ignore = "row reset-token-addr: the server matches a reset token from any address"]
+ fn a_reset_token_counts_at_its_own_address_only() {
+     let mut r = Rig::new();
+     let (a, b) = (addr(50001), addr(50002));
+-- 
+2.43.0
+

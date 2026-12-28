@@ -228,7 +228,7 @@ pub proof fn lemma_to_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, to: Addr)
 
 /// The bytes of a path to `to`.
 pub open spec fn path_counts(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, t: Seq<AmpEv>, to: Addr) -> bool {
-    recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) <= sent_sum(t)
+    recv_sum(t) <= recv_by(h, o, j, n, to) && bytes_to(h, a, to) == sent_sum(t)
 }
 
 /// `x` came from its path's address, under the ID it names; if it is a Handshake packet, one came from there.
@@ -254,6 +254,66 @@ pub open spec fn addrs_apart(m: Map<PathId, Addr>) -> bool {
     forall|p: PathId, q: PathId| #[trigger] m.contains_key(p) && #[trigger] m.contains_key(q) && p != q ==> m[p] != m[q]
 }
 
+/// Each datagram of the acts went to the address of a path.
+#[verifier::opaque]
+pub open spec fn sent_held(h: Seq<Ev>, a: Seq<Act>, m: Map<PathId, Addr>) -> bool {
+    forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent ==> !addr_free(m, ev_peer(h[a[i]->Sent_at]))
+}
+
+/// Acts that send nothing, at paths that keep their addresses.
+proof fn lemma_held_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, m: Map<PathId, Addr>, m2: Map<PathId, Addr>)
+    requires
+        sent_held(h, a, m),
+        a.is_prefix_of(b),
+        unsent_from(b, a.len() as int),
+        crate::recs::addrs_grew(m, m2),
+    ensures
+        sent_held(h, b, m2),
+{
+    reveal(sent_held);
+    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Sent implies !addr_free(m2, ev_peer(h[b[i]->Sent_at])) by {
+        assert(i < a.len() && b.take(a.len() as int)[i] == a[i]);
+        let to = ev_peer(h[a[i]->Sent_at]);
+        assert(!addr_free(m, to));
+        let q = choose|q: PathId| #[trigger] m.contains_key(q) && m[q] == to;
+        assert(m2.contains_key(q) && m2[q] == to);
+    }
+}
+
+/// One datagram more, to the address of path `p`.
+proof fn lemma_held_push(h: Seq<Ev>, a: Seq<Act>, x: Act, m: Map<PathId, Addr>, p: PathId)
+    requires
+        sent_held(h, a, m),
+        x is Sent,
+        m.contains_key(p),
+        ev_peer(h[x->Sent_at]) == m[p],
+    ensures
+        sent_held(h, a.push(x), m),
+{
+    reveal(sent_held);
+    let b = a.push(x);
+    assert forall|i: int| 0 <= i < b.len() && (#[trigger] b[i]) is Sent implies !addr_free(m, ev_peer(h[b[i]->Sent_at])) by {
+        if i < a.len() {
+            assert(b[i] == a[i]);
+        } else {
+            assert(m.contains_key(p) && m[p] == ev_peer(h[b[i]->Sent_at]));
+        }
+    }
+}
+
+/// An address that the life's connection sent to is one of its paths' (RFC 9000 §10.3.1: where its reset tokens count).
+pub proof fn lemma_sent_holds(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, i: int)
+    requires
+        amp_told(h, o, j, n, a, q, m),
+        0 <= i < a.len(),
+        a[i] is Sent,
+    ensures
+        !addr_free(m, ev_peer(h[a[i]->Sent_at])),
+{
+    reveal(amp_told);
+    reveal(sent_held);
+}
+
 /// The paths of connection `q`, whose life `j` did `a`, by their addresses `m`, the first `n` events being there.
 #[verifier::opaque]
 pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>) -> bool {
@@ -262,6 +322,7 @@ pub open spec fn amp_told(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<A
     &&& rx_told(q) && bare(frames_in(h, a)) == plain_frames(rx_pkts(c))
     &&& no_drop(a)
     &&& addrs_apart(m)
+    &&& sent_held(h, a, m)
     &&& forall|p: PathId| #[trigger] c.paths.paths.ever(p) ==> m.contains_key(p)
     &&& stash_path(q) matches Some(p) ==> m.contains_key(p)
     &&& forall|p: PathId| #[trigger] m.contains_key(p) ==> path_counts(h, o, j, n, a, tr(c.paths.paths, p), m[p])
@@ -321,6 +382,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
     let (c, c2) = (q.h3s.conn, q2.h3s.conn);
     let (x, y) = (c.paths.paths, c2.paths.paths);
     lemma_out_idle(h, a, a2);
+    lemma_held_idle(h, a, a2, m, m2);
     crate::echo_from::lemma_by_fed(h, a, a2, c, c2, path, len, m, m2);
     crate::heard_again::lemma_again_fed(h, o, o2, j, n, n2, a, a2, c, c2, path, len);
     crate::asked_from::lemma_asks_on(h, a, a2, c, c2, path, len, m, m2);
@@ -334,7 +396,7 @@ proof fn lemma_fed_on(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n
         assert(tr_grew(tr(x, p), tr(y, p)));
         assert(recv_sum(tr(y, p)) <= recv_sum(tr(x, p)) + if path == Some(p) { len } else { 0 });
         lemma_recv_more(h, o, o2, j, n, n2, m2[p]);
-        lemma_sent_grew(tr(x, p), tr(y, p));
+        lemma_sent_kept(tr(x, p), tr(y, p));
         if !m.contains_key(p) {
             assert(!x.ever(p));
             assert(recv_sum(tr(x, p)) == 0);
@@ -404,17 +466,20 @@ pub proof fn lemma_out_idle(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     }
 }
 
-proof fn lemma_sent_grew(t: Seq<AmpEv>, u: Seq<AmpEv>)
+/// What sent nothing leaves the bytes sent as they were.
+proof fn lemma_sent_kept(t: Seq<AmpEv>, u: Seq<AmpEv>)
     requires
         tr_grew(t, u),
+        forall|i: int| t.len() <= i < u.len() ==> !of_send(#[trigger] u[i]),
     ensures
-        sent_sum(t) <= sent_sum(u),
+        sent_sum(t) == sent_sum(u),
     decreases u.len(),
 {
     if t.len() == u.len() {
         assert(t =~= u);
     } else {
-        lemma_sent_grew(t, u.drop_last());
+        assert(!of_send(u[u.len() - 1]));
+        lemma_sent_kept(t, u.drop_last());
     }
 }
 
@@ -529,7 +594,7 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
         q2.stash == q.stash,
         dg.path == p,
         dg == q2.h3s.conn.v_out_log().last(),
-        ev_data(h[at]).len() <= out_datagram_len(dg),
+        ev_data(h[at]).len() == out_datagram_len(dg),
         m.contains_key(p),
         ev_peer(h[at]) == m[p],
         n <= at,
@@ -569,6 +634,10 @@ proof fn lemma_polled_on(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     assert(crate::went::outs_went(h, b, c2, m)) by {
         reveal(amp_told);
         crate::went::lemma_went_sent(h, a, x, c, c2, dg, m);
+    }
+    assert(sent_held(h, b, m)) by {
+        reveal(amp_told);
+        lemma_held_push(h, a, x, m, p);
     }
     reveal(amp_told);
     reveal(paths_sent);
@@ -1387,6 +1456,9 @@ proof fn lemma_born_slot(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, 
     crate::asked_from::lemma_asks_none(h, e, c0, m);
     crate::opened_from::lemma_from_none(h, c0, m);
     crate::went::lemma_went_none(h, c0, m);
+    assert(sent_held(h, e, m)) by {
+        reveal(sent_held);
+    }
     assert(amp_told(h, o, j, n, e, q0, m)) by {
         reveal(amp_told);
         assert forall|p: PathId, i: int| 0 <= i < tr(c0.paths.paths, p).len() implies ev_at(h, e, c0.rx_log, p, #[trigger] tr(c0.paths.paths, p)[i], m) by {
@@ -1478,7 +1550,7 @@ pub proof fn lemma_unit_still(old: SpecServer, u: Unit, new: SpecServer, c: Conn
     match u {
         Unit::Datagram { d, from, now, rnd } => {
             assert(dispatch_ok(old, d, from, now, rnd, new));
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Reset(e) if e == c => {
                     let tail = d.subrange(d.len() - 16, d.len() as int);
                     let ev = choose|ev: Seq<AppEvent>| #[trigger] quictls::api::qs_reset_step(a, tail, now, b, ev);
@@ -1610,7 +1682,7 @@ proof fn lemma_unit_amp(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
             reveal(unit_at);
             reveal(moved_next);
         }
-        match route_spec(old.route, d) {
+        match shell_route(old, d, from) {
             SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
                 lemma_delivered_amp(h, cfg, old, u, new, w, w2, c);
             },

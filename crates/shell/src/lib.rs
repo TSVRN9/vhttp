@@ -68,6 +68,8 @@ pub mod ids_count;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod sent_order;
+#[cfg(verus_keep_ghost)]
+pub mod amps_low;
 pub mod attributed;
 pub mod backlog;
 pub mod blind;
@@ -212,6 +214,10 @@ pub mod home_new;
 #[cfg(verus_keep_ghost)]
 pub mod home_early;
 #[cfg(verus_keep_ghost)]
+pub mod home_first;
+#[cfg(verus_keep_ghost)]
+pub mod home_first_wake;
+#[cfg(verus_keep_ghost)]
 pub mod home_crypto;
 #[cfg(verus_keep_ghost)]
 pub mod home_over;
@@ -304,6 +310,8 @@ pub mod assembly;
 #[cfg(verus_keep_ghost)]
 pub mod shut_owes;
 #[cfg(verus_keep_ghost)]
+pub mod rest_credit;
+#[cfg(verus_keep_ghost)]
 pub mod uses_rest;
 #[cfg(verus_keep_ghost)]
 pub mod uses_hs;
@@ -379,6 +387,7 @@ pub mod sealed;
 pub mod spent;
 mod rfc9110;
 pub mod reads;
+pub mod refusal;
 pub mod requests;
 pub mod given;
 pub mod parted;
@@ -533,6 +542,9 @@ pub mod pathed_probe;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod roads;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod unreplied;
 pub mod woven;
 pub mod worn;
 pub mod wrote;

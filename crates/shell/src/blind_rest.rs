@@ -871,11 +871,16 @@ pub proof fn lemma_blind_proved(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: 
         lemma_rest_goaways(h, l, m);
         lemma_rest_rested(h, cfg, l, m);
     }
-    assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) by {
+    assert forall|j: int| 0 <= j < ms.len() implies crate::client_reset::acts_reset(h, #[trigger] ms[j]) && crate::spent::dgrams_unspent(h, cfg, ms[j]) && dgrams_spun(ms[j]) by {
         let (l, m) = (ls[j], ms[j]);
-        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l));
+        assert(crate::client_reset::acts_reset(h, l) && crate::spent::dgrams_unspent(h, cfg, l) && dgrams_spun(l));
         crate::blind_early::lemma_rest_reset(h, cfg, l, m);
         crate::blind_early::lemma_rest_unspent(h, cfg, l, m);
+        crate::blind_early::lemma_rest_spun(l, m);
+    }
+    assert forall|j: int| 0 <= j < ms.len() implies resets_unreplied(#[trigger] ms[j]) by {
+        assert(resets_unreplied(ls[j]));
+        crate::blind_early::lemma_rest_unreplied(ls[j], ms[j]);
     }
     assert forall|j: int| 0 <= j < ms.len() implies stays_home(h, #[trigger] ms[j]) by {
         assert(stays_home(h, ls[j]));

@@ -94,6 +94,9 @@ pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l
             assert(h[i - 1] is Recv);
             assert(client_before(h, i));
         }
+        if close_made(h, cfg, ls, i) {
+            lemma_close_after_client(h, cfg, ls, i);
+        }
         assert(!stateless_reset(h, cfg, ls, i)) by {
             if stateless_reset(h, cfg, ls, i) {
                 lemma_reset_answers(h, cfg, i);
@@ -103,6 +106,19 @@ pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l
             0 <= j < ls.len() && 0 <= n < ls[j].acts.len() && takes(ls[j].acts[n], i);
         lemma_life_begins(h, cfg, ls[j], n, i);
     }
+}
+
+/// A refusing close answers a datagram long enough to open a connection.
+proof fn lemma_close_after_client(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, i: int)
+    requires
+        close_made(h, cfg, ls, i),
+        0 <= i < h.len(),
+    ensures
+        client_before(h, i),
+{
+    reveal(close_made);
+    reveal(close_bytes);
+    assert(h[i - 1] is Recv && ev_data(h[i - 1]).len() >= MIN_INITIAL_DATAGRAM);
 }
 
 proof fn lemma_reset_answers(h: Seq<Ev>, cfg: SpecConfig, i: int)

@@ -7,6 +7,7 @@
 use vstd::prelude::*;
 
 use crate::amps::*;
+use crate::amps::rest_kept;
 use crate::came::lemma_no_ticks;
 use crate::credit::*;
 use crate::exact::*;

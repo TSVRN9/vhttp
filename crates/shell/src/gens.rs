@@ -576,7 +576,7 @@ proof fn lemma_dgram_went(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
     hide(updates_by);
     let (p, q) = (old.slots[c].q, new.slots[c].q);
     lemma_slot_same(new.hist, p);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(e) if e == c && delivered(old, c, d, from, now, rnd, new) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(p, d, path, now, rnd, q, ev);

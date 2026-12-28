@@ -356,7 +356,7 @@ proof fn lemma_kept_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     }
     let r0 = arbitrary::<Seq<u8>>();
     let g0 = arbitrary::<(nat, nat, nat)>();
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);

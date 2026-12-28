@@ -190,6 +190,11 @@ impl ConnApi for Connection {
             lemma_step_echoes(o, *self, if r is Some { Some((r->0)@) } else { None });
             if r is Some { crate::api_spec::ids_held::lemma_ids_live(o.view_spec(), self.view_spec(), (r->0)@); }
             Connection::lemma_conn_rx_ended(o, *self);
+            assert(crate::conn::log_spun(self.view_spec().v_out_log(), self.view_spec().paths.spin)) by {
+                lemma_bridge_out_log();
+                reveal(super::parts::wf_went);
+                assert(self.wf_went());
+            }
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
@@ -505,6 +510,11 @@ impl ConnApi for Connection {
     fn client_scid_len(&self, Tracked(b): Tracked<&mut Budget>) -> (r: usize) {
         proof { lemma_bridge_client_scid_spec(); }
         Connection::client_scid_len(self)
+    }
+
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8]) {
+        proof { lemma_conn_inv(*self); }
+        Connection::first_cid(self)
     }
 
     fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams) {

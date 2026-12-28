@@ -290,7 +290,7 @@ proof fn lemma_dgram_quiet(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rn
         quiet_on(old.slots[c], new.slots[c]),
 {
     lemma_quiet_refl(old.slots[c]);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Reset(e) if e == c => {
             let tail = d.subrange(d.len() - 16, d.len() as int);
             let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);

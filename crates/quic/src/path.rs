@@ -1514,6 +1514,24 @@ impl Paths {
         }
     }
 
+    /// Path `id`'s budget, before its address is validated, is what its history leaves (§8.1).
+    pub proof fn lemma_budget_is(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+            !validated_in(self.path(id).amp_trace),
+        ensures
+            ({
+                let (p, t) = (self.path(id), self.path(id).amp_trace);
+                p.budget == 3 * recv_sum(t) - sent_sum(t) || p.budget == u64::MAX - sent_sum(t)
+            }),
+    {
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+        crate::amp::AmpBudget::lemma_budget_is(&self.paths@[i].amp);
+    }
+
     /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
     pub proof fn lemma_free(&self, id: PathId)
         requires

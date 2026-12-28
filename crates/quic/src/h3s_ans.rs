@@ -528,7 +528,7 @@ pub proof fn lemma_ans_skip(
 }
 
 /// The batch's first event is `x`'s, or `x`'s events are all in the rest.
-proof fn lemma_first_of(rest: Seq<SpecStreamEvent>, x: u64)
+pub proof fn lemma_first_of(rest: Seq<SpecStreamEvent>, x: u64)
     requires
         rest.len() > 0,
     ensures

@@ -48,6 +48,10 @@ use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::refusal::refusal_of;
+#[cfg(verus_keep_ghost)]
+use quic::refusal::refusal_code;
 use quic::conn::RAND_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::stateless::{RESET_KEY_LEN, rfc_reset_answer, rfc_reset_dcid};
@@ -462,27 +466,42 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
 //# If the client IP address has changed, the
 //# server MUST adhere to the anti-amplification limit; see Section 8.
+/// Client Initial `d` answered with a close and no connection: no state kept, one datagram sent to `from`, the
+/// CONNECTION_CLOSE of `refusal_of` (INVALID_TOKEN for a token of ours that is no longer good, else CONNECTION_REFUSED),
+/// no longer than `d`.
+pub open spec fn refused_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+    &&& new.hist.last() is Sent && refused_close(old, d, from, now, new.hist.last())
+}
+
+/// `e` is the close that `refused_sent` sends.
+#[verifier::opaque]
+pub open spec fn refused_close(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, e: Ev) -> bool {
+    &&& unissued(old, initial_of(d)->Some_0.0)
+    &&& e matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == refusal_of(
+        d,
+        token_of(old, d, from, now) is Stale,
+    ) && bytes.len() <= d.len()
+}
+
 /// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
-/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
-/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
-/// A stopping server answers it with nothing.
+/// connection is made: refused with a close (`refused_sent`: the table full, or a token of ours that has expired or was
+/// sent to another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` with a close,
+/// or by the connection with nothing). A stopping server refuses every one with a close.
 pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
         Ev::Recv { now, from, bytes: d },
     );
     if old.stop {
-        quiet
+        refused_sent(old, d, from, now, new)
     } else {
         match initial_adm(old, d, from, now) {
-            Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+            Admission::Refuse => refused_sent(old, d, from, now, new) && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
             Admission::Retry => retry_sent(old, d, from, now, rnd, new),
-            Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
-                old,
-                d,
-                from,
-                now,
-                rnd,
-            ))),
+            Admission::New => accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) && allowed_refuse_err(old)
+                || quiet && accept_refused(old, d, from, now, rnd),
         }
     }
 }
@@ -580,17 +599,38 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>, 
     ) == e[i].1@
 }
 
-/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
+/// A path of slot `s` has the address `from`: the client of its connection was seen there.
+#[verifier::opaque]
+pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
+/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
+    match route_spec(old.route, d) {
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
+        r => r,
+    }
+}
+
+/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
+/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, a close, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
-/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
+/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1), if a path of `c`'s has the address it came from.
 /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
 pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
     &&& new.route == old.route
-    &&& match route_spec(old.route, d) {
+    &&& match shell_route(old, d, from) {
         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
             delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
                 && new.slots == old.slots)
@@ -622,6 +662,147 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         },
         SpecRoute::Drop => unmatched_ok(old, d, from, now, rnd, new),
     }
+}
+
+/// A refusal is `initial_ok`'s: the server stops, its admission refuses, or `allowed_refuse_err`.
+#[verifier::spinoff_prover]
+proof fn lemma_refused_initial(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        initial_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_adm);
+    hide(token_of);
+    hide(accept_refused);
+    hide(accepted);
+    hide(retry_sent);
+    hide(allowed_refuse_err);
+    reveal(refused_close);
+}
+
+/// A datagram routed as a new connection is an Initial, with IDs of at most 20 bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_ids(d: Seq<u8>, t: SpecTable)
+    requires
+        route_spec(t, d) == quic::route::SpecRoute::NewInitial,
+    ensures
+        initial_of(d) matches Some((dcid, scid, _)) && dcid.len() <= 20 && scid.len() <= 20,
+        d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
+{
+    let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
+    assert(d.len() > 0 && d[0] & 0x80u8 != 0);
+    assert(h == quic::header::rfc_long_header(d));
+    quic::protect::lemma_header_bounds(d);
+    crate::units_g::routes::lemma_od_fresh(d, t);
+}
+
+/// A Retry is no refusing close: their first bytes differ.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_not_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        route_spec(old.route, d) == quic::route::SpecRoute::NewInitial,
+        retry_sent(old, d, from, now, rnd, new),
+    ensures
+        !refused_sent(old, d, from, now, new),
+{
+    hide(route_spec);
+    reveal(refused_close);
+    lemma_initial_ids(d, old.route);
+    let (dcid, scid, _) = initial_of(d)->Some_0;
+    let e = (retry_stamp(now) + retry_ttl_us()) as u64;
+    let x = rfc_retry_packet(scid, retry_scid(rnd), retry_token(old.cfg.retry_key, e, from.b@, dcid), dcid);
+    assert(x[0] == 0xf0u8);
+    crate::refusal::lemma_rfc_refusal_first(dcid, scid, refusal_code(token_of(old, d, from, now) is Stale));
+    assert(0xf0u8 & 0xf0u8 != 0xc0u8) by (bit_vector);
+}
+
+/// A new connection's Retry goes to a datagram without a token of ours: every other answer of `initial_ok`'s is a close,
+/// which a Retry is not, or nothing, or a connection.
+#[verifier::spinoff_prover]
+pub proof fn lemma_retry_token(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+        retry_sent(old, d, from, now, rnd, new),
+        !refused_sent(old, d, from, now, new),
+    ensures
+        token_of(old, d, from, now) is NotOurs,
+{
+    hide(accept_refused);
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(new.hist.len() == recv.len() + 1);
+}
+
+/// What became of a client's Initial (`initial_ok`): nothing, a connection, a close, or a Retry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_cases(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+    ensures
+        new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }) && new.slots == old.slots && units_frame(old, new, None)
+            || accepted(old, d, from, now, rnd, new) || refused_sent(old, d, from, now, new) || retry_sent(old, d, from, now, rnd, new),
+        new.last_now == old.last_now,
+{
+    hide(accept_refused);
+    hide(initial_adm);
+    hide(token_of);
+    hide(allowed_refuse_err);
+    reveal(refused_close);
+}
+
+/// No slot made: `admitted_ok`.
+proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
+    requires
+        s1.slots == v0.slots,
+        v0.slots.dom().len() <= MAX_CONNS,
+    ensures
+        admitted_ok(v0, s1),
+{
+}
+
+/// A new connection's `initial_ok` with the table kept is `dispatch_ok`.
+#[verifier::spinoff_prover]
+proof fn lemma_new_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        initial_ok(v0, d, from, now, rnd, s1),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+{
+    hide(initial_ok);
+    hide(route_spec);
+    hide(delivered);
+    hide(unmatched_ok);
+}
+
+/// The close's step is `dispatch_ok` and `admitted_ok`: the datagram, the close, and no slot made.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refused_dispatch(v0: SpecServer, s1: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand)
+    requires
+        route_spec(v0.route, d) == quic::route::SpecRoute::NewInitial,
+        s1.route == v0.route,
+        v0.slots.dom().len() <= MAX_CONNS,
+        refused_sent(v0, d, from, now, s1),
+        v0.stop || initial_adm(v0, d, from, now) is Refuse && (allowed_refuse_err(v0) || token_of(v0, d, from, now) is Stale)
+            || initial_adm(v0, d, from, now) is New && allowed_refuse_err(v0),
+    ensures
+        dispatch_ok(v0, d, from, now, rnd, s1),
+        admitted_ok(v0, s1),
+{
+    hide(initial_ok);
+    hide(initial_adm);
+    hide(token_of);
+    hide(route_spec);
+    hide(allowed_refuse_err);
+    hide(dispatch_ok);
+    hide(admitted_ok);
+    reveal(refused_close);
+    lemma_refused_initial(v0, s1, d, from, now, rnd);
+    lemma_new_dispatch(v0, s1, d, from, now, rnd);
+    lemma_refused_admitted(v0, s1);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.2
@@ -757,11 +938,11 @@ pub open spec fn bits_drawn(h: Seq<Ev>, rnd: SpecRand) -> bool {
 /// A datagram's unit (`unit_turn`) has them.
 pub proof fn lemma_reset_drawn(h: Seq<Ev>, q: int, rnd: SpecRand)
     requires
-        work_drew(h, q, rnd),
+        work_took(h, q, rnd),
     ensures
         bits_drawn(h, rnd),
 {
-    let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] drawn_pool(p, bytes) && rnd == crate::io::rand_of(p);
+    let (bytes, p) = choose|bytes: Seq<u8>, p: Seq<u8>| half_at(h, q, false, bytes) && #[trigger] rest_kept(p, bytes) && rnd == crate::io::rand_of(p);
     let a = 3 * RAND_LEN as int;
     assert forall|j: int| 0 <= j < N_RANGES implies #[trigger] range_off(j) + 8 <= a by {
         assert(j / 4 <= 2 && j % 4 <= 3);
@@ -810,8 +991,8 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         Unit::Observe { e } => observe_ok(old, e, new) && (e matches Ev::Clock { slept, .. } ==> crate::settled::clocked_ok(old, slept)),
         Unit::Slot { c } => slot_step(old, c, new),
         Unit::Deferred { pool } => starved(pool, old.route, None) && new == old,
-        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && (route_spec(old.route, d) is Existing
-            || route_spec(old.route, d) is NewInitial) && starved(pool, old.route, draw_od(old.route, d)) && new == (
+        Unit::Dropped { d, from, now, pool } => d.len() <= MAX_RECV && route_spec(old.route, d)
+            is NewInitial && starved(pool, old.route, draw_od(old.route, d)) && new == (
         SpecServer { hist: old.hist.push(Ev::Recv { now, from, bytes: d }), ..old }),
         Unit::Part { c, end, now } => old.stop && old.slots.contains_key(c) && new.slots.contains_key(c) && part_step(
             old.slots[c].q,
@@ -960,13 +1141,14 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 }
 
 /// Unit `u` runs at the turn's clock (the last one read), on a part of the random pool the turn drew after it: its
-/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram finds every
+/// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`). A datagram of a connection there is
+/// never dropped for them: it is received with that connection's own IDs in their place, so it is given none (`rnd_taken`). A datagram finds every
 /// connection with its own invariants kept, and the table leads to each by all its IDs (`routes_held`): what the table and the keys say of one is then
 /// true of the packets its log took, and a client's Stateless Reset finds its token there (`tokens_synced`). A timer finds the invariants too, and its deadlines are then those of the handshake's transport parameters.
 pub open spec fn unit_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, .. } | Unit::Timer { now, .. } => now == old.last_now && clock_read(old.hist) && crate::dropped::slots_sound(old)
-            && (u is Datagram ==> routes_held(old) && tokens_synced(old))
+            && (u matches Unit::Datagram { d, rnd, .. } ==> routes_held(old) && tokens_synced(old) && rnd_taken(old, d, rnd))
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
         Unit::Pump { now, .. } => now == old.last_now && clock_read(old.hist)
             && exists|at: (int, int)| #[trigger] drew_at(old.hist, u, at),
@@ -1033,6 +1215,36 @@ pub open spec fn work_drew(h: Seq<Ev>, q: int, rnd: SpecRand) -> bool {
     exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2)
 }
 
+/// It is that pool in every byte but those of its connection IDs.
+pub open spec fn work_took(h: Seq<Ev>, q: int, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(h, q, false, p) && #[trigger] rest_kept(p2, p) && rnd == crate::io::rand_of(p2)
+}
+
+/// The random input `rnd` of a datagram's unit or of a backlog step (`drew_at`).
+pub proof fn lemma_drew_took(h: Seq<Ev>, u: Unit, at: (int, int), rnd: SpecRand)
+    requires
+        drew_at(h, u, at),
+        u is Datagram && u->Datagram_rnd == rnd || u is Pump && u->Pump_rnd == rnd,
+    ensures
+        work_took(h, at.0, rnd),
+{
+    if u is Pump {
+        let (p, p2) = choose|p: Seq<u8>, p2: Seq<u8>| half_at(h, at.0, false, p) && #[trigger] drawn_pool(p2, p) && rnd == crate::io::rand_of(p2);
+        assert(rest_kept(p2, p));
+    }
+}
+
+/// The random input `rnd` of datagram `d` for a connection there, in a turn whose pool gave no fresh connection IDs: the pool's, with IDs
+/// the connection has already in the place of new ones (`lent_to`).
+pub open spec fn rnd_lent(old: SpecServer, d: Seq<u8>, q: int, rnd: SpecRand) -> bool {
+    exists|p: Seq<u8>, p2: Seq<u8>| half_at(old.hist, q, false, p) && #[trigger] lent_to(old, d, p, p2) && rnd == crate::io::rand_of(p2)
+}
+
+/// Where the random input of a datagram's unit comes from.
+pub open spec fn rnd_taken(old: SpecServer, d: Seq<u8>, rnd: SpecRand) -> bool {
+    (exists|q: int| #[trigger] work_drew(old.hist, q, rnd)) || (exists|q: int| #[trigger] rnd_lent(old, d, q, rnd))
+}
+
 /// The random input `conn` of a timer's step is of the first pool of `h[q]`: its first `RAND_LEN` bytes, or, for a timer served
 /// a second time in the turn (`again`), the next.
 pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> bool {
@@ -1051,7 +1263,8 @@ pub open spec fn timer_drew(h: Seq<Ev>, q: int, again: bool, conn: Seq<u8>) -> b
 /// for its part of the draw (`starved`) took it too: no other unit had it, so what was found known there was known before.
 pub open spec fn drew_at(h: Seq<Ev>, u: Unit, at: (int, int)) -> bool {
     match u {
-        Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
+        Unit::Datagram { rnd, .. } => at.1 == 1 && work_took(h, at.0, rnd),
+        Unit::Pump { rnd, .. } => at.1 == 1 && work_drew(h, at.0, rnd),
         Unit::Timer { rnd, .. } => (at.1 == 0 || at.1 == 2) && timer_drew(h, at.0, at.1 == 2, rnd.conn),
         Unit::Dropped { pool, .. } => at.1 == 1 && half_at(h, at.0, false, pool),
         _ => false,
@@ -2442,6 +2655,30 @@ pub open spec fn in_ranges(i: int) -> bool {
 /// The two pools have a candidate connection ID, 8 random bytes, in common.
 pub open spec fn pools_clash(p: Seq<u8>, q: Seq<u8>) -> bool {
     exists|a: int, c: int| 0 <= a < n_cands() && 0 <= c < n_cands() && #[trigger] cand(p, a) == #[trigger] cand(q, c)
+}
+
+/// `p2` is pool `p` in every byte outside the CID ranges.
+pub open spec fn rest_kept(p2: Seq<u8>, p: Seq<u8>) -> bool {
+    &&& p.len() == crate::io::RAND_POOL && p2.len() == crate::io::RAND_POOL
+    &&& forall|i: int| 0 <= i < crate::io::RAND_POOL && !in_ranges(i) ==> p2[i] == p[i]
+}
+
+/// Every CID range of `p2` is one of the IDs `g`.
+pub open spec fn own_ranges(p2: Seq<u8>, g: Seq<Seq<u8>>) -> bool {
+    forall|j: int| 0 <= j < N_RANGES ==> g.contains(#[trigger] cand(p2, j))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# For the purposes of
+//# avoiding amplification prior to address validation, servers MUST
+//# count all of the payload bytes received in datagrams that are
+//# uniquely attributed to a single connection.
+/// `p2` is what datagram `d` is received with when pool `p` has no fresh connection IDs to give (`starved`): every other byte of `p`, and in
+/// each CID range an ID that `d`'s connection issued before, which it never issues again. So the datagram is received and counted, and no ID is new.
+pub open spec fn lent_to(old: SpecServer, d: Seq<u8>, p: Seq<u8>, p2: Seq<u8>) -> bool {
+    &&& route_spec(old.route, d) matches SpecRoute::Existing(c) && old.slots.contains_key(c) && own_ranges(p2, quictls::drawn::draws_of(old.slots[c].q))
+    &&& starved(p, old.route, None)
+    &&& rest_kept(p2, p)
 }
 
 /// `p2` is pool `p` with some CID ranges redrawn: every other byte kept, each range the original or one of the spares.

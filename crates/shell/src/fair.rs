@@ -968,6 +968,7 @@ pub proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
 }
 
 /// The next turn's slot, one on.
+#[verifier::spinoff_prover]
 pub proof fn lemma_slot_push(ts: Seq<Turn>, t: Turn)
     ensures
         slot_at(ts) < MAX_CONNS,

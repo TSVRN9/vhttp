@@ -327,6 +327,29 @@ pub proof fn lemma_waited(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     assert(unit_ok(run[k], units[k], run[k + 1]));
 }
 
+/// A slot that is flushed has no work left, and so is idle.
+pub proof fn lemma_flushed_idle(s: SpecServer, w: World, c: ConnId)
+    requires
+        crate::settled::slot_flushed(s, c),
+        all_pumped(s),
+        all_led(s, w),
+        w.who.contains_key(c),
+    ensures
+        idle(s.slots[c].q),
+{
+    hide(pumped);
+    reveal(crate::settled::slot_flushed);
+    let q = s.slots[c].q;
+    assert(!q.v_has_backlog_spec()) by { reveal(work_due) }
+    assert(pumped(q.h3s)) by { reveal(all_pumped) }
+    assert(slot_sound(q)) by { reveal(crate::settled::slot_flushed) }
+    assert(crate::why_run::led_ok(w.ls[w.who[c]], q)) by {
+        reveal(all_led);
+        reveal(crate::settled::slot_flushed);
+    }
+    reveal(idle);
+}
+
 proof fn lemma_idle(s: SpecServer, w: World, c: ConnId)
     requires
         at_rest(s),

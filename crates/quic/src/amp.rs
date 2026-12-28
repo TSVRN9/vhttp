@@ -246,6 +246,17 @@ impl AmpBudget {
     {
     }
 
+    /// Before validation the budget is what three times the bytes received leave of those sent, in the counters' range.
+    pub proof fn lemma_budget_is(&self)
+        requires
+            self.wf(),
+            !validated_in(self.trace()),
+        ensures
+            self.budget_spec() == 3 * recv_sum(self.trace()) - sent_sum(self.trace()) || self.budget_spec() == u64::MAX - sent_sum(self.trace()),
+    {
+        assert(self.trace@.take(self.trace@.len() as int) =~= self.trace@);
+    }
+
     /// Once the address is validated the budget holds nothing back.
     pub proof fn lemma_budget_free(&self)
         requires

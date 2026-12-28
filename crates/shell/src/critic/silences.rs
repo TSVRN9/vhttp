@@ -15,12 +15,12 @@ use quic::payload::PacketKind;
 
 verus! {
 
-/// A connection before its deadlines, whose address has room for a datagram, has not lapsed, whatever close it may make.
+/// A connection before its deadlines, whose address has room for a datagram or which worked on, has not lapsed, whatever close it may make.
 proof fn lemma_not_lapsed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         hs_complete(h, cfg, l, a) || time_of(h, a) < hs_deadline(time_of(h, a.take(1))),
-        may_answer(h, cfg, l, a),
+        may_answer(h, cfg, l, a) || works_on(l.acts, a.len() as int),
     ensures
         !lapsed(h, cfg, l, a),
 {
@@ -35,6 +35,23 @@ pub proof fn lemma_quiet_before_idle_end_rejects(h: Seq<Ev>, cfg: SpecConfig, l:
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
         idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
         may_answer(h, cfg, l, a),
+    ensures
+        !asleep_ok(h, cfg, l, a, until),
+{
+    lemma_not_lapsed(h, cfg, l, a);
+    crate::critic::debt::lemma_control_debt(h, cfg, l, a, until);
+    crate::critic::debt::lemma_debt(h, cfg, l, a, until, Duty::Control);
+}
+
+/// A reason to close that the server did not use is none to be silent: its address has no room for a datagram at this wait, and it opened a
+/// packet or sent more than a close afterwards. Once "may close and cannot send" alone excused it.
+pub proof fn lemma_goes_on_after_may_close_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
+    requires
+        hs_complete(h, cfg, l, a),
+        !answered(h, cfg, l, a, 3),
+        !ending(h, cfg, l, a) && !no_path(h, cfg, l, a),
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
+        works_on(l.acts, a.len() as int),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

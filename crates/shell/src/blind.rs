@@ -626,6 +626,22 @@ pub proof fn lemma_blind_reset(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
     }
 }
 
+/// A refusing close's reason holds beside the others.
+#[verifier::spinoff_prover]
+proof fn lemma_blind_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
+    requires
+        same_lives(ls, ms),
+        forall|j: int| 0 <= j < ls.len() ==> life_timed(h, #[trigger] ls[j]),
+        forall|j: int| 0 <= j < ms.len() ==> life_timed(h, #[trigger] ms[j]),
+        close_made(h, cfg, ls, at),
+    ensures
+        close_made(h, cfg, ms, at),
+{
+    reveal(close_made);
+    crate::blind_recv::lemma_twins(h, ls, ms);
+    crate::blind_recv::lemma_twin_crowded(h, cfg, ls, ms, at - 1);
+}
+
 proof fn lemma_blind_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, at: int)
     requires
         same_lives(ls, ms),
@@ -638,6 +654,14 @@ proof fn lemma_blind_sent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Li
     lemma_blind_by_life(ls, ms, at);
     reveal(same_lives);
     if retry_made(h, cfg, at) && forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at)) {
+        assert forall|j: int| 0 <= j < ms.len() implies !names_given(h, #[trigger] ms[j], at - 1, dcid_retried(h, at)) by {
+            assert(same_life(ls[j], ms[j]));
+            if names_given(h, ms[j], at - 1, dcid_retried(h, at)) {
+                lemma_blind_names(h, ls[j], ms[j], at - 1, dcid_retried(h, at));
+            }
+        }
+    } else if close_made(h, cfg, ls, at) && forall|j: int| 0 <= j < ls.len() ==> !names_given(h, #[trigger] ls[j], at - 1, dcid_retried(h, at)) {
+        lemma_blind_closed(h, cfg, ls, ms, at);
         assert forall|j: int| 0 <= j < ms.len() implies !names_given(h, #[trigger] ms[j], at - 1, dcid_retried(h, at)) by {
             assert(same_life(ls[j], ms[j]));
             if names_given(h, ms[j], at - 1, dcid_retried(h, at)) {
@@ -757,6 +781,8 @@ proof fn lemma_blind_first(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<L
     lemma_blind_by_life(ls, ms, at);
     reveal(same_lives);
     if sent_by_life(ls, at) || versions_told(h, at) {
+    } else if close_made(h, cfg, ls, at) {
+        lemma_blind_closed(h, cfg, ls, ms, at);
     } else if stateless_reset(h, cfg, ls, at) {
         lemma_blind_reset(h, cfg, ls, ms, at);
     } else {
@@ -1091,9 +1117,13 @@ pub proof fn lemma_blind_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: 
         was_replied(a, id) == was_replied(b, id),
         holds_owed(h, cfg, l, a, id) == holds_owed(h, cfg, m, b, id),
         answered(h, cfg, l, a, id) == answered(h, cfg, m, b, id),
+        unspoilt(h, a, id) == unspoilt(h, b, id),
 {
+    reveal(unspoilt);
     lemma_blind_reads(a, id, Level::Initial);
     lemma_blind_reads(b, id, Level::Initial);
+    assert(read_bytes(h, a, id) == read_bytes(h, b, id) && h3_read(a, id) == h3_read(b, id));
+    reveal(stream_error);
     if was_replied(a, id) {
         lemma_blind_replied(a, b, id);
     }

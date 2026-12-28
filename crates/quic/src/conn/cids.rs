@@ -640,9 +640,6 @@ impl Connection {
         }
     }
 
-    // The spin bit is one value per connection (quinn's practice), redrawn only when the active path's DCID changes
-    // (`rewrite_walk`), never for a new path's CID: §17.4's RECOMMENDED random value per CID, with no flip on the
-    // active path from another path's assignment.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
@@ -1773,8 +1770,8 @@ impl Connection {
             // RFC 9000 §10: it closes only with no path left to send on, the active path's connection ID being retired.
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
             old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
-            // §17.4: a new active CID draws the spin bit afresh; the rest is kept.
-            final(self).spin == old(self).spin || final(self).spin == rand_spin(rand@),
+            // §17.4: the drawn bit is kept; a new CID changes the bit sent with it alone (`spin_for`).
+            final(self).spin == old(self).spin,
             Connection::n9_kept(Connection { spin: final(self).spin, ..*old(self) }, *final(self)),
             Connection::n9_from(*old(self), *final(self), rand@),
             final(self).amp_grew(*old(self)),
@@ -1786,19 +1783,15 @@ impl Connection {
             Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        let moved = self.rewrite_ids(Tracked(bud));
-        // E4: a new CID on the active path redraws the spin bit.
-        if moved {
-            self.spin = rand[128] & 1 == 1;
-        }
+        self.rewrite_ids(Tracked(bud));
         proof {
             self.lemma_all_fresh(self.paths.ids());
         }
     }
 
-    /// `rewrite_stale` but for the spin bit (split from it for the rlimit): whether the active path got a CID.
+    /// `rewrite_stale`'s two steps (split from it for the rlimit): the active path first, then the others.
     #[verifier::spinoff_prover]
-    fn rewrite_ids(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
+    fn rewrite_ids(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(bud).n() >= c_rw_stale(),
             old(self).wf_rest(),
@@ -1809,8 +1802,8 @@ impl Connection {
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).close_spec() == old(self).close_spec() && final(self).closes() == old(self).closes(),
             final(self).lc == old(self).lc || final(self).phase_spec() is Closed && final(self).stranded(),
-            moved ==> !old(self).not_stale(old(self).paths.active_spec()),
-            !moved ==> final(self).lc == old(self).lc,
+            old(self).not_stale(old(self).paths.active_spec()) ==> final(self).lc == old(self).lc,
+            final(self).spin == old(self).spin,
             Connection::n9_kept(*old(self), *final(self)),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -1836,7 +1829,6 @@ impl Connection {
         let ghost s1 = *self;
         self.rewrite_walk(a, Tracked(bud));
         proof { Connection::lemma_rx_quiet_then(*old(self), s1, *self); }
-        moved
     }
 
     /// `rewrite_stale`'s walk over the paths (split from it for the rlimit): `a`, the active one, has a fresh CID.
