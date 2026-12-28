@@ -214,6 +214,20 @@ pub proof fn lemma_tail_quiet(c1: SpecConn, c2: SpecConn, t: Seq<u8>, now: u64)
 {
 }
 
+/// What follows the passes in the pipeline, the reset tail, processes no packet.
+proof fn lemma_mid_quiet(w: quic::api_spec::passes::PassCx, c0: SpecConn, rx: quic::protect::SpecRx, kp: Option<quic::api_spec::p4d::SpecKeyPhase>, f: nat, m: SpecConn, c1: SpecConn,
+    c2: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>, f1: nat)
+    requires
+        pipe_mid(w, c0, rx, kp, f, m, c1, c2, kp1, f1),
+    ensures
+        c2.rx_log == c1.rx_log,
+        c2.v_phase_spec() is Open ==> c1.v_phase_spec() is Open,
+{
+    if let Some(t) = rx.reset_tail {
+        lemma_tail_quiet(c1, c2, t, w.now);
+    }
+}
+
 /// Where the first walk over `d` ended, a packet begins, behind the start.
 pub proof fn lemma_walk_end(o: SpecQuicServer, d: Seq<u8>, now: u64)
     requires
@@ -241,6 +255,18 @@ pub proof fn lemma_walk_end(o: SpecQuicServer, d: Seq<u8>, now: u64)
     }
 }
 
+/// What `rx_logged` says of the server the datagram came to.
+proof fn lemma_logged_facts(o: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>)
+    requires
+        o.h3s.conn.v_phase_spec() is Open,
+        rx_logged(o, s1, d),
+    ensures
+        o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn),
+{
+    reveal(rx_logged);
+    reveal(recs_told);
+}
+
 /// The pipeline: the datagram, then a reset tail, which processes no packet.
 #[verifier::spinoff_prover]
 pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
@@ -254,22 +280,33 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
             took.len() as int), took),
         o.keys.len() == 3,
 {
+    lemma_logged_facts(o, s1, d);
+    lemma_pass_body(o, d, path, now, rand, s1)
+}
+
+/// The same, of what `rx_logged` says of the server.
+#[verifier::spinoff_prover]
+proof fn lemma_pass_body(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer) -> (took: Seq<bool>)
+    requires
+        o.h3s.conn.v_phase_spec() is Open,
+        o.keys.len() == 3 && rec_tied(o.h3s.conn) && recs_plain(o.h3s.conn),
+        h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
+    ensures
+        judged_by(o, s1.h3s.conn, d, path, now, took),
+        s1.h3s.conn.rx_log == o.h3s.conn.rx_log + marked_pkts(path, rx_time(o.h3s.conn, now), o.h3s.conn.out_log.len(), heads(listed_by(o, d, now)).take(
+            took.len() as int), took),
+        o.keys.len() == 3,
+{
     hide(rfc_open_datagram_kp);
     hide(conn_step_on_datagram);
     let (c0, c2) = (o.h3s.conn, s1.h3s.conn);
     let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
     let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
-    assert(o.keys.len() == 3 && rec_tied(c0) && recs_plain(c0)) by {
-        reveal(rx_logged);
-        reveal(recs_told);
-    }
     let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
     lemma_walk_by(o, d, now);
     lemma_walk_end(o, d, now);
     let took = lemma_told(o, d, path, now, rand, m, c1, kp1, f1);
-    if let Some(t) = r.0.reset_tail {
-        lemma_tail_quiet(c1, c2, t, now);
-    }
+    lemma_mid_quiet(w, c0, r.0, r.1, r.2, m, c1, c2, kp1, f1);
     lemma_judged_later(o, c1, c2, d, path, now, took);
     took
 }

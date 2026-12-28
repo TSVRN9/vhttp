@@ -630,29 +630,94 @@ proof fn lemma_first_of_pass(k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecC
     ensures
         piped(r.0, c, r.1, d, path, now, rand, tp, r.2, r.3, r.4),
 {
-    hide(placed_all);
-    hide(none_left);
-    hide(conn_step_on_datagram);
     hide(conn_step_accept);
     hide(rfc_open_datagram);
-    hide(pipe_told);
     hide(in_turns);
-    hide(conn_inv);
+    hide(quic::api_spec::conn_step::conn_step_pass);
+    hide(none3);
     reveal(passed_on);
     let ks = rx_keys(k, false);
     let rx = rfc_open_datagram(d, ks, none3());
     let f = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
     lemma_first_conn(f, d.len() as usize, path, now, rand, tp, c0);
-    assert(first_keys(d, ks)) by {
-        reveal(accept_keys_ok);
-        reveal(first_keys);
-    }
+    lemma_first_keys_of(d, k);
     let w = accept_cx(d, path, now, rand, k, k[0]->Some_0);
-    let (offs, took) = lemma_first_listed(w, k, c0, m, c, failed);
+    let (offs, took) = lemma_first_list_facts(w, k, c0, m, c, failed);
     let all = in_turns(w, rx, None, accept_failed(d, k));
-    lemma_first_entries(w, k, c0, m, c, failed, offs);
-    reveal(piped);
+    lemma_piped(c0, c, f, d, path, now, rand, tp, all, took, offs);
     (c0, f, all, took, offs)
+}
+
+proof fn lemma_first_keys_of(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
+    requires
+        accept_keys_ok(d, k),
+        k.len() == 3 && k[1] is None && k[2] is None,
+        k[0] is Some,
+    ensures
+        first_keys(d, rx_keys(k, false)),
+{
+    reveal(accept_keys_ok);
+    reveal(first_keys);
+}
+
+/// `piped` from its parts.
+proof fn lemma_piped(c0: SpecConn, c: SpecConn, f: SpecPlain, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
+    all: Seq<(SpecPlain, bool)>, took: Seq<bool>, offs: Seq<nat>)
+    requires
+        conn_step_accept(f, d.len() as usize, path, now, rand, tp, Some(c0)),
+        all.len() > 0 && f == all[0].0,
+        initial_od(d) == Some(f.dcid),
+        c.v_client_scid_spec() == c0.v_client_scid_spec(),
+        first_walk(d, all, offs),
+        pipe_told(c0, c, path, d.len() as usize, rx_time(c0, now), all, took),
+        took.len() == all.len(),
+    ensures
+        piped(c0, c, f, d, path, now, rand, tp, all, took, offs),
+{
+    hide(conn_step_accept);
+    hide(pipe_told);
+    hide(first_walk);
+    reveal(piped);
+}
+
+/// The list itself: the walk's places, and what the pipeline did with its entries.
+#[verifier::spinoff_prover]
+proof fn lemma_first_list_facts(w: PassCx, k: Seq<Option<SpecKeyPair>>, c0: SpecConn, m: SpecConn, c: SpecConn, failed: nat) -> (r: (Seq<nat>, Seq<bool>))
+    requires
+        k.len() == 3 && k[1] is None && k[2] is None,
+        k[0] is Some,
+        w == accept_cx(w.d, w.path, w.now, w.rand, k, k[0]->Some_0),
+        first_keys(w.d, rx_keys(k, false)),
+        w.d.len() <= MAX_UDP_PAYLOAD,
+        rec_tied(c0) && recs_plain(c0) && c0.v_phase_spec() is Open,
+        c.v_phase_spec() is Open,
+        ({
+            let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+            &&& rx.packets.len() > 0 || rx.error is Some
+            &&& conn_step_on_datagram(c0, m, w.path, w.d.len() as usize, rx.packets, rx.error, w.now, w.rand)
+            &&& conn_inv(m)
+            &&& passed(w, m, rx.end, accept_failed(w.d, k), c, failed)
+        }),
+    ensures
+        ({
+            let rx = rfc_open_datagram(w.d, rx_keys(k, false), none3());
+            let all = in_turns(w, rx, None, accept_failed(w.d, k));
+            &&& all.len() > 0
+            &&& all[0].0 == if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }
+            &&& c.v_client_scid_spec() == c0.v_client_scid_spec()
+            &&& first_walk(w.d, all, r.0)
+            &&& r.1.len() == all.len()
+            &&& pipe_told(c0, c, w.path, w.d.len() as usize, rx_time(c0, w.now), all, r.1)
+        }),
+{
+    hide(conn_step_on_datagram);
+    hide(rfc_open_datagram);
+    hide(pipe_told);
+    hide(in_turns);
+    hide(conn_inv);
+    let (offs, took) = lemma_first_listed(w, k, c0, m, c, failed);
+    lemma_first_entries(w, k, c0, m, c, failed, offs);
+    (offs, took)
 }
 
 /// The middle states of `accept_datagram`, and what a walk over the whole datagram says.
