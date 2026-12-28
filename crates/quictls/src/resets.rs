@@ -416,6 +416,33 @@ proof fn lemma_untaken_kept(a: SpecConn, c: SpecConn, path: PathId, len: usize, 
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_reset_matches(c, t);
 }
 
+/// The first pass of such a datagram: an open connection stays open, has taken no token and looks for the ones it did, or has logged a packet.
+#[verifier::spinoff_prover]
+proof fn lemma_untaken_mid(a: SpecConn, m: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>)
+    requires
+        conn_step_on_datagram(a, m, path, len, rx.packets, rx.error, now, rand),
+        rx.error is None,
+        rx.reset_tail is Some,
+        a.v_phase_spec() is Open,
+    ensures
+        drained_by(a, m, None),
+        rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() ==> {
+            &&& m.v_phase_spec() is Open
+            &&& m.v_reset_matches(rx.reset_tail->Some_0) == a.v_reset_matches(rx.reset_tail->Some_0)
+            &&& m.rx_log == a.rx_log
+            &&& m.v_close_spec() is None
+        },
+{
+    lemma_pass_why(a, m, path, len, rx.packets, rx.error, now, rand, true);
+    lemma_drained_packets(a, m, path, len, rx, now, rand, true);
+    if rx.packets.len() == 0 {
+        assert(rx.packets =~= Seq::empty());
+    }
+    if rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() {
+        lemma_untaken_kept(a, m, path, len, rx.packets, now, rand, rx.reset_tail->Some_0);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
@@ -453,17 +480,9 @@ pub proof fn lemma_untaken_resets(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     lemma_no_error_ends(d, 0, w.keys, old.kp, old.failed_lh, w.largest, w.nn, w.now, w.pto);
     assert(rx.end == d.len());
     lemma_passes_ended(w, m, rx.end, x.1, x.2, c1, s1.kp, s1.failed_lh);
-    let t = rx.reset_tail->Some_0;
     crate::cids::lemma_mid_cids(w, a, rx, x.1, x.2, m, c1, b, s1.kp, s1.failed_lh);
-    lemma_pass_why(a, m, path, d.len() as usize, rx.packets, rx.error, now, rand, true);
-    lemma_drained_packets(a, m, path, d.len() as usize, rx, now, rand, true);
-    lemma_drained_tail(c1, b, t, now);
-    if rx.packets.len() == 0 {
-        assert(rx.packets =~= Seq::empty());
-    }
-    if rx.packets.len() == 0 || m.rx_log.len() == a.rx_log.len() {
-        lemma_untaken_kept(a, m, path, d.len() as usize, rx.packets, now, rand, t);
-    }
+    lemma_untaken_mid(a, m, path, d.len() as usize, rx, now, rand);
+    lemma_drained_tail(c1, b, rx.reset_tail->Some_0, now);
 }
 
 /// The rest of `receive`, behind the pipeline's pass (`s1`): TLS, the refeed, AEAD_LIMIT_REACHED and `settle` take no token and end nothing for
