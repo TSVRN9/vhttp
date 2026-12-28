@@ -1786,4 +1786,4 @@ ask crates/tls/src/sign.rs CapVec
 ask crates/tls/src/sign.rs CapVec
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
-mod crates/wire/src/varint.rs derived_specs {
+ask crates/wire/src/varint.rs extend_from_slice

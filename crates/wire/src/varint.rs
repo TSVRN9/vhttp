@@ -789,28 +789,32 @@ impl<const MINIMAL: bool> QuicVarInt<MINIMAL> {
             final(obuf)@ == old(obuf)@ + self.spec_serialize(*v),
     {
         let v = *v;
-        let ghost old_obuf = obuf@;
-        if v <= 63 {
-            obuf.push(v as u8);
+        let (bytes, n): ([u8; 8], usize) = if v <= 63 {
+            ([v as u8, 0, 0, 0, 0, 0, 0, 0], 1)
         } else if v <= 16383 {
-            obuf.push((0x40 | (v >> 8)) as u8);
-            obuf.push(v as u8);
+            ([(0x40 | (v >> 8)) as u8, v as u8, 0, 0, 0, 0, 0, 0], 2)
         } else if v <= 0x3FFF_FFFF {
-            obuf.push((0x80 | (v >> 24)) as u8);
-            obuf.push((v >> 16) as u8);
-            obuf.push((v >> 8) as u8);
-            obuf.push(v as u8);
+            ([(0x80 | (v >> 24)) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8, 0, 0, 0, 0], 4)
         } else {
-            obuf.push((0xC0 | (v >> 56)) as u8);
-            obuf.push((v >> 48) as u8);
-            obuf.push((v >> 40) as u8);
-            obuf.push((v >> 32) as u8);
-            obuf.push((v >> 24) as u8);
-            obuf.push((v >> 16) as u8);
-            obuf.push((v >> 8) as u8);
-            obuf.push(v as u8);
-        }
-        assert(obuf@ =~= old_obuf + self.spec_serialize(v));
+            (
+                [
+                    (0xC0 | (v >> 56)) as u8,
+                    (v >> 48) as u8,
+                    (v >> 40) as u8,
+                    (v >> 32) as u8,
+                    (v >> 24) as u8,
+                    (v >> 16) as u8,
+                    (v >> 8) as u8,
+                    v as u8,
+                ],
+                8,
+            )
+        };
+        let enc = vstd::slice::slice_subrange(bytes.as_slice(), 0, n);
+        assert(enc@ =~= self.spec_serialize(v));
+        let ghost old_obuf = obuf@;
+        obuf.extend_from_slice(enc);
+        assert(obuf@ =~= old_obuf + enc@);
     }
 
     /// Checks that `v` has an encoding, and gives its length.
