@@ -97,7 +97,8 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     ensures
         ({
             let n = run[k].hist.len() as int;
-            until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
+            &&& until_tick(ms[j], n) is Some && ending(h.take(n), cfg, ms[j], until_tick(ms[j], n)->0)
+            &&& peer_end(run[k].slots[c].q.h3s.conn) ==> closed_by_them(h.take(n), until_tick(ms[j], n)->0)
         }),
 {
     hide(server_ok_run);
@@ -114,16 +115,16 @@ pub proof fn lemma_shut_ending(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     let q = run[k].slots[c].q;
     lemma_logs_as(h, run[k], w.ls[j], q);
     let g = h.take(n);
-    if closed_sent(q.h3s.conn) {
-        lemma_closed_told(h, a, q.h3s.conn);
-        lemma_strip_shut(h, a);
-        lemma_strip_shut(h, b);
-        lemma_close_at(h, g, b);
-    } else if peer_end(q.h3s.conn) {
+    if peer_end(q.h3s.conn) {
         lemma_peer_told(h, a, q.h3s.conn);
         crate::blind::lemma_came_in(h, b);
         crate::blind::lemma_came_in(g, b);
         lemma_last_close_same(frames_in(g, b), frames_in(h, b));
+    } else if closed_sent(q.h3s.conn) {
+        lemma_closed_told(h, a, q.h3s.conn);
+        lemma_strip_shut(h, a);
+        lemma_strip_shut(h, b);
+        lemma_close_at(h, g, b);
     } else {
         lemma_told_upto(h, cfg, run, units, k);
         assert(w.who.contains_key(c) && w.who[c] == j);
