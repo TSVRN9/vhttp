@@ -1166,6 +1166,7 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         forall|i: int| 0 <= i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Tick),
         tokens_fine(h, cfg, l),
         !l.out.contains_key(3),
+        forall|i: int| 0 <= i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Refused),
         born(l) == 3,
         acts_fine(h, cfg, l),
         forall|at: int| #[trigger] until_tick(l, at) is None,
@@ -1173,6 +1174,8 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     ensures
         life_fine(h, cfg, l),
 {
+    hide(act_ok);
+    reveal(refused_live);
     reveal(life_fine);
     reveal(acts_fine);
     reveal(act_fine);
@@ -1195,6 +1198,12 @@ proof fn lemma_accounts_made(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
 {
 }
 
+/// Each datagram received was answered, and began what it had to. (Opaque: instantiated in the caller it took the budget.)
+#[verifier::opaque]
+spec fn all_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
+    forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at)
+}
+
 /// The clauses proved of the server's own lives, of this one.
 proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
@@ -1212,7 +1221,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
         one_clock(h),
         h.len() > 0 && h[0] == (Ev::Start { cfg }),
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> at == 4,
-        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> answered_ok(h, cfg, ls, at) && begun_ok(h, cfg, ls, at),
+        all_heard(h, cfg, ls),
         woken_by(h, cfg, l),
     ensures
         accounts_proved(h, cfg, ls),
@@ -1220,6 +1229,7 @@ proof fn lemma_alert_proved(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
 {
     hide(life_ok);
     reveal(life_fine);
+    reveal(all_heard);
     crate::critic::get::whole::lemma_proved_is(h, cfg, l, ls);
 }
 
@@ -1253,6 +1263,9 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     reveal(life_fine);
     lemma_alone(h, cfg, ls);
     crate::critic::begun::lemma_received_begun(h, cfg, ls, 3);
+    assert(all_heard(h, cfg, ls)) by {
+        reveal(all_heard);
+    }
     lemma_alert_proved(h, cfg, l, ls);
     assert(sent_by_life(ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
