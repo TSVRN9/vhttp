@@ -54,3 +54,24 @@ docs/rca/2026-12-28-abandoned-challenge-answer.md. Both fixed in the server; the
   a client that stays at an address and answers no challenge. Sent back to the coordinator.
 - What the gap is: `validated` and `confirms` only turn once, so an answer ignored on a path already validated changes neither (it may
   still change `carried_full`). The gap is of paths never validated.
+
+## Step 4 (`paths_rtt`): not proved; what a reading found it takes (branch phase-cl-recpaths-rtt)
+
+No module and no lemma yet. From reading the code, not checked by Verus:
+
+- The one-address proof cannot be lifted by a wrapper: `home_slot` rests on `lone`, `one_addr`, `unreset`, `homed` and `homebody`, and
+  `home_log`/`home_ack` follow one estimator. Each needs a form over the slot's table: `sync`'s `rtt` clause for every `q`, and
+  `waits`/`nears`/`rulings` by the path each is read by.
+- `quic::api_spec::ld_rtt::lemma_rtt_step` asks `cc.dom() == set![z]`; step 4 needs it for any slot of a table with several
+  (`lemma_rtt_like_step` has several, but keeps only `smoothed` and `var`).
+- No server act is `Act::Dropped` (only `critic` and `act_ok` name it), so `since_drop`, `before_drop` and `rtt`'s reset by it are idle
+  in a server life: an invariant may carry "no `Dropped` in the life" (as `homebody` does) and need no case for them.
+- `path_unmet` is a part by itself: it follows from "each `Sent` went, and each `Persist` is, to an address of the table", which needs
+  no round-trip reasoning and no overflow premise.
+- The sample: the server gives it to the path of the record of the Largest Acknowledged, and none if that path was reset since
+  (`rs_ack_sample`'s epoch), as `rtt_acked` with `y.to` and `too_old` has it. A Handshake packet validates a path without a reset in
+  both (`validated`; `Reset` comes of a PATH_RESPONSE).
+- Open, no witness built: an ACK frame after a NEW_CONNECTION_ID that moved the active path, in one packet. The server's time threshold
+  is that of the path active as the frame is processed (`rx_rec_ev_ok`, `ld_on(.., o.active)`); `master::fate` reads
+  `current_path` of the acts before the packet. Where the two paths' estimates differ, a `Lost` could differ, and by it whether a later
+  frame's sample is taken. Whether the frame can move the active path at all, when it brings the new ID itself, is not checked.
