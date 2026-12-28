@@ -15,6 +15,7 @@ use crate::home_ack::*;
 use crate::decided::{agrees, all_judged, sent_by};
 use crate::judged_run::*;
 use crate::master::*;
+use crate::priced::*;
 use crate::recs::{flights, flown, recorded, tied, Flown};
 use crate::strip::is_rec;
 use crate::theorem::*;
@@ -719,6 +720,7 @@ proof fn lemma_idle_sync(g: Rx, k: int, d: LdRun, e: LdRun, a: Seq<Act>, ys: Seq
         lemma_waits_add(g.h, g.cfg, g.l, a, ys, g.r.at(i));
         lemma_rulings_add(g.h, g.cfg, g.l, g.x, a, ys);
         lemma_nears_add(g.h, g.cfg, g.l, a, ys, g.r.at(i), g.x);
+        lemma_priced_more(g.h, g.cfg, g.l, a, ys, g.r.at(i), g.z(), g.x);
     }
     lemma_slot_addr(g);
     lemma_timely_none(g.h, g.cfg, g.l, a + ys, g.r, i, j);
@@ -801,6 +803,36 @@ proof fn lemma_laid_next(g: Rx, k: int, d: LdRun, e: LdRun)
     assert(run_acts(g.r, g.addrs, s0, s1) =~= run_acts(g.r, g.addrs, i, j));
 }
 
+/// No step before the first entry declares a packet lost.
+proof fn lemma_first_lossless(g: Rx, e: LdRun)
+    requires
+        g.rx_runs(),
+        g.begun(),
+        ld_idle(g.m, e),
+        g.r.grew(e),
+        g.m.steps.len() <= e.steps.len() <= g.r.steps.len(),
+        forall|v: int| 0 <= v < e.steps.len() ==> (#[trigger] e.steps[v]) == g.r.steps[v],
+    ensures
+        forall|v: int| g.o <= v < e.steps.len() ==> !((#[trigger] g.r.steps[v]).act is Lost),
+{
+    let (o, j, s, m) = (g.o, e.steps.len() as int, g.r.steps, g.m);
+    assert forall|v: int| m.steps.len() <= v < j implies no_frames((#[trigger] s[v]).act) by {
+        reveal(ld_idle);
+        assert(no_frames(e.steps[v].act));
+    }
+    assert(0 <= o <= m.steps.len() && g.r.grew(m) && lossless(m, o)) by {
+        reveal(Rx::rx_runs);
+    }
+    assert forall|v: int| o <= v < j implies !((#[trigger] s[v]).act is Lost) by {
+        if v < m.steps.len() {
+            reveal(lossless);
+            reveal(LdRun::grew);
+            assert(g.r.steps.subrange(0, m.steps.len() as int)[v] == g.r.steps[v]);
+            assert(s[v] == m.steps[v]);
+        }
+    }
+}
+
 /// The steps before the first entry lose nothing.
 #[verifier::spinoff_prover]
 proof fn lemma_first_timely(g: Rx, e: LdRun)
@@ -825,12 +857,7 @@ proof fn lemma_first_timely(g: Rx, e: LdRun)
     lemma_grew_refl(m);
     lemma_steps_kept(m, m, g.r);
     let t = time_of(g.h, g.b);
-    assert forall|v: int| o <= v < j implies ((#[trigger] s[v]).act matches LdAct::Lost { now, .. } ==> now <= t) by {
-        if v < m.steps.len() {
-            reveal(lossless);
-            assert(s[v] == m.steps[v]);
-        }
-    }
+    lemma_first_lossless(g, e);
     reveal(Rx::begun);
     lemma_timely(g.h, g.cfg, g.l, g.b, g.r, o, j, flights(g.h, g.b), g.addrs, t);
 }
@@ -880,6 +907,7 @@ proof fn lemma_level_first(g: Rx, e: LdRun)
         reveal(Rx::begun);
     }
     lemma_first_timely(g, e);
+    lemma_first_lossless(g, e);
     assert forall|v: int| o <= v < j && (#[trigger] g.r.steps[v]).act is Evicted implies crate::late::room(g.h, g.cfg, g.l, g.b) by {
         reveal(Rx::rx_runs);
         if v < g.m.steps.len() {
