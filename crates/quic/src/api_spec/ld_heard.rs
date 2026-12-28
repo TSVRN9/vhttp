@@ -310,7 +310,7 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
 {
     let act = n.ld.steps.last().act;
     match e {
-        RxRecEv::Ack(i, j) => {
+        RxRecEv::Ack(i, j, _) => {
             reveal(ld_ack);
             reveal(ld_by);
             let a = rx_frame(packets, i, j)->0->Ack_0;

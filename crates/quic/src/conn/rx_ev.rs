@@ -511,6 +511,9 @@ impl Connection {
         reveal(Connection::rx_frame_work);
         crate::api_spec::path_by::lemma_by_same(a.paths, b.paths, a.hs_path, iset![cx.packets[i]]);
         let e = RxRecEv::Ack(i as nat, j as nat, a.paths.active_spec());
+        assert(seq![e].contains(e)) by {
+            assert(seq![e][0] == e);
+        }
         assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::Ack(aa)));
         crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, seq![e], a.hs_path, cx, false);
         Connection::lemma_work_one(a, b, e, cx);

@@ -536,7 +536,9 @@ pub proof fn lemma_frame_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
     let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, evs, t, cx);
     assert(rx_frame(cx.packets, i as nat, j as nat) == Some(f));
     if evs.len() == 0 {
-        assert(!evs.contains(RxRecEv::Ack(i as nat, j as nat)));
+        if f is Ack {
+            let q = choose|q: PathId| #[trigger] evs.contains(RxRecEv::Ack(i as nat, j as nat, q));
+        }
         assert(t.len() == 1 && n == o);
     } else {
         let e = evs[0];
@@ -544,7 +546,8 @@ pub proof fn lemma_frame_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
         assert(rx_ev_pos(cx.packets, e) == (i, j));
         assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
         if f is Ack {
-            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Ack(i as nat, j as nat);
+            let q = choose|q: PathId| #[trigger] evs.contains(RxRecEv::Ack(i as nat, j as nat, q));
+            let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Ack(i as nat, j as nat, q);
             assert(y == 0);
         }
     }

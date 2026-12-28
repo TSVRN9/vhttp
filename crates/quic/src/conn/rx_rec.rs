@@ -748,6 +748,8 @@ pub proof fn lemma_order_cat(packets: Seq<SpecPlain>, e1: Seq<RxRecEv>, e2: Seq<
 pub proof fn lemma_contains_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
     ensures
         forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) <==> e1.contains(v) || e2.contains(v),
+        forall|f: SpecFrame, i: nat, j: nat| rx_frame_has(e1, f, i, j) || rx_frame_has(e2, f, i, j)
+            ==> #[trigger] rx_frame_has(e1 + e2, f, i, j),
 {
     assert forall|v: RxRecEv| #[trigger] (e1 + e2).contains(v) implies e1.contains(v) || e2.contains(v) by {
         let i = choose|i: int| 0 <= i < (e1 + e2).len() && (e1 + e2)[i] == v;
@@ -764,6 +766,17 @@ pub proof fn lemma_contains_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>)
         } else {
             let i = choose|i: int| 0 <= i < e2.len() && e2[i] == v;
             assert((e1 + e2)[e1.len() + i] == v);
+        }
+    }
+    assert forall|f: SpecFrame, i: nat, j: nat| rx_frame_has(e1, f, i, j) || rx_frame_has(e2, f, i, j)
+        implies #[trigger] rx_frame_has(e1 + e2, f, i, j) by {
+        if f is Ack {
+            let q = if rx_frame_has(e1, f, i, j) {
+                choose|q: PathId| #[trigger] e1.contains(RxRecEv::Ack(i, j, q))
+            } else {
+                choose|q: PathId| #[trigger] e2.contains(RxRecEv::Ack(i, j, q))
+            };
+            assert((e1 + e2).contains(RxRecEv::Ack(i, j, q)));
         }
     }
 }

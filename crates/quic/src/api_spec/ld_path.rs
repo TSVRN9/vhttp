@@ -131,7 +131,7 @@ proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
             }
         },
         RxRecEv::DiscardInitial(i) => lemma_homed_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }, z),
-        RxRecEv::Ack(i, j) => {
+        RxRecEv::Ack(i, j, _) => {
             let a = crate::conn::rx_frame(packets, i, j)->0->Ack_0;
             let k = packets[i as int].kind;
             super::ld_named::lemma_ack_acts(o.ld, n.ld, k, a, clamped(now, o.ld.now_state().clock), tp.mad);

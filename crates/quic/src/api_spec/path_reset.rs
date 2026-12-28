@@ -207,7 +207,7 @@ proof fn lemma_ev_epoch(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
         n.v.cc.contains_key(s),
         n.v.cc[s].epoch == o.v.cc[s].epoch,
 {
-    if let RxRecEv::Ack(i, j) = e {
+    if let RxRecEv::Ack(i, j, _) = e {
         let a = rx_frame(packets, i, j)->0->Ack_0;
         let k = packets[i as int].kind;
         let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] crate::conn::rec_acked_batches(o.v, m1, k, a, cnt) && if cnt == 0 {
