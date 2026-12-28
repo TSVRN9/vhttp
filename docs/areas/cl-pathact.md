@@ -39,3 +39,7 @@ For the integrator: these two and cl-acts2 meet in places that none of them saw 
    stays with a path that sends with it (`conn/hist.rs`), which `lemma_home_paths` needs. `home_ids` itself is not narrowed.
 4. Test `only_the_first_path_datagram_is_small`: the late answer validates the path now (cl-recpaths M1), so it asks the wait of the
    time before the answer. Whether the wait itself can go is open (row late-answer-waits, with mm-past-full).
+5. Checked at c181ef7e9: `quic`, `quictls` and `shell` ran whole on seed 0; the modules that failed there or changed after were fixed
+   and pass on seeds 0-4. `cargo test` (quic, quictls, shell), ct-check and the gates pass, but `carryovers` (a `docs/roadmap.md` row)
+   and `ratchet-walk` (shallow clone). Five `shell` proofs ran out of the limit after the merge; no statement changed. A `hide` cost
+   more than it saved in two of them (`home_streams::lemma_all_sent`: 0.1M bare, over 11M with two).
