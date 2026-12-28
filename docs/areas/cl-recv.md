@@ -83,16 +83,17 @@ The ways out, each with its reason:
   that connection ends the second one's token is in no table, so "gone" cannot be left out;
 - the connection was over (`was_over`), or the turn's draw was unlucky.
 
-Not said yet: a datagram whose first bytes name the connection itself (`receive` compares the tail when the first packet did not open), and one whose first bytes name another connection there, which compares its own tokens only (row cl-reset-corners).
+Where the first bytes name the connection itself (cl-resets3): `own_reset::all_own_resets_heard`, also a conjunct of `accounted_by`. Of a datagram
+with a short header, no longer than a UDP payload, that names no other connection there and that no 1-RTT key of the life opens, the number read
+against the largest opened (`own_unread`), each life that was there, was not over and has the token has a `Reset { at }` act (`own_heard`; where
+the server shuts the datagram out, the life takes none from that address and the act list has it as brought, which `reset_seen` already excuses by
+`takes_from`). quictls: `lemma_short_dropped` (the walk opens nothing and keeps the last 16 bytes) and `resets::lemma_receive_resets`. The
+table may lead the datagram there by the ID (`receive`) or, the ID retired, by the token (`reset`); both are proved. `reset_corner` asks
+`!(names_nobody || own_unread)` now.
 
-Where the two stand (read by cl-resets, not proved):
-- **Names itself.** The server does compare: `protect::open_datagram_w` gives `reset_tail` when the first packet does not open (`Ok((None, _))`, 21 bytes or more), and quictls's pipeline
-  passes it to `on_reset_candidate`. Proved in quictls, the whole of `receive`: nothing else drains (`resets::lemma_receive_drained`), and where nothing of the datagram opened a tail looked for
-  leaves an open connection draining with no close (`resets::lemma_receive_resets`, which `lemma_receive_drained` ensures too; for it `conn_step_on_datagram` now says that a connection that stays open has no close). Missing, in the
-  shell: the route (`Existing`, not `Reset`), that the server opens nothing where no key of the life opens (its keys are `keys_of`'s; the statement of it is over every largest number, since
-  the number reconstructed feeds the nonce), the `Reset` act (`reset_now`), and `reset_corner` narrowed from `!names_nobody`. An honest client's reset has a short header, so one packet: that
-  case alone is a narrow first step. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`). A first packet that decrypts and is then turned away needs a
-  narrow excuse in the statement: §10.3.1 makes the comparison a MUST only where the first packet cannot be associated or decrypted.
+Not said:
+- **Names itself, another shape.** A long header, or a first packet that a key opens and that is then turned away. The second needs a narrow excuse in the statement: §10.3.1 makes the comparison
+  a MUST only where the first packet cannot be associated or decrypted. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`).
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another

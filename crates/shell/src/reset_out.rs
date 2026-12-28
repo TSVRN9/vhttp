@@ -185,7 +185,7 @@ proof fn lemma_acts_told(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, d: Seq<u8>,
 
 /// An open connection whose life the datagram is a reset for has registered the token.
 #[verifier::spinoff_prover]
-proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr)
+pub(crate) proof fn lemma_token_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, d: Seq<u8>, to: Addr)
     requires
         view_known(h, cfg, l, s),
         slot_sound(s.q),
@@ -244,7 +244,7 @@ proof fn lemma_match_held(q: SpecQuicServer, t: Seq<u8>)
 
 /// The datagram goes to the connection whose token it ends in.
 #[verifier::spinoff_prover]
-proof fn lemma_reset_route(s: SpecServer, d: Seq<u8>, c: ConnId)
+pub(crate) proof fn lemma_reset_route(s: SpecServer, d: Seq<u8>, c: ConnId)
     requires
         d.len() >= 21,
         dcid_of(d) matches Some(x) ==> find_key(s.route.cids, x) is None,
@@ -257,7 +257,7 @@ proof fn lemma_reset_route(s: SpecServer, d: Seq<u8>, c: ConnId)
 
 /// And drains it, with no close from either side.
 #[verifier::spinoff_prover]
-proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, now: u64)
+pub(crate) proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, now: u64)
     requires
         unit_ok(old, u, new),
         u is Datagram,
@@ -286,7 +286,7 @@ proof fn lemma_reset_unit(old: SpecServer, u: Unit, new: SpecServer, c: ConnId, 
 
 /// So the life has the act.
 #[verifier::spinoff_prover]
-proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId, j: int)
+pub(crate) proof fn lemma_reset_act(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, c: ConnId, j: int)
     requires
         world_ok(old, r.0),
         world_ok(new, led_next(old, u, new, p, r).0),
@@ -400,7 +400,7 @@ proof fn lemma_slot_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 
 /// The slot that leads life `j` when unit `k` takes the datagram up, and its acts then.
 #[verifier::spinoff_prover]
-proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int) -> (c: ConnId)
+pub(crate) proof fn lemma_there_then(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int, at: int) -> (c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -474,7 +474,7 @@ proof fn lemma_twice_there(h: Seq<Ev>, s: SpecServer, w: World, ls: Seq<Life>, c
 
 /// The table leads the token there, or the client of another life gave it too.
 #[verifier::spinoff_prover]
-proof fn lemma_led_or_twice(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
+pub(crate) proof fn lemma_led_or_twice(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, j: int, at: int)
     requires
         server_ok_run(h, cfg, run, units),
         run_ok(h, cfg, run, units),
@@ -550,7 +550,7 @@ proof fn lemma_reset_led(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_then_on(led_of(run, units, k + 1).0.ls[j], ls[j], led_of(run, units, k).0.ls[j].acts.len() as int, run[k].hist.len() as int);
 }
 
-proof fn lemma_then_on(l: Life, z: Life, m: int, at: int)
+pub(crate) proof fn lemma_then_on(l: Life, z: Life, m: int, at: int)
     requires
         life_grows(l, z),
         0 <= m,
@@ -632,7 +632,7 @@ proof fn lemma_open_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_held_match(q: SpecQuicServer, t: Seq<u8>)
+pub(crate) proof fn lemma_held_match(q: SpecQuicServer, t: Seq<u8>)
     requires
         q.v_conn_spec().v_tokens_in_sync(),
         held_token(q, t),
