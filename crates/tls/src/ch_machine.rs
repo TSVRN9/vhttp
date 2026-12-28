@@ -3487,9 +3487,15 @@ pub proof fn theorem_ch_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8
 
 /// P3's unit theorem: the machine's answer at the body's end is `rfc_client_hello`'s.
 pub proof fn theorem_ch(cfg: CfgTable, body: Seq<u8>)
-    ensures ch_result(ch_run(cfg, ch_init(None), body)) == rfc_client_hello(body),
+    ensures
+        ch_result(ch_run(cfg, ch_init(None), body)) == rfc_client_hello(body),
+        // and every refusal is one a rule of the RFC asks for
+        rfc_client_hello(body) matches Err(e) ==> ch_err_rule(body, e),
 {
     theorem_ch_any(cfg, None, body);
+    if let Err(e) = rfc_client_hello(body) {
+        lemma_ch_err_rule(body, e);
+    }
 }
 
 // =============================================================================

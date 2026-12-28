@@ -266,33 +266,6 @@ spec fn seen_bit(seen: Seq<u64>, u: int) -> bool {
     (seen[u / 64] >> ((u % 64) as u64)) & 1 == 1
 }
 
-proof fn lemma_bit_zero(c: u64)
-    by (bit_vector)
-    ensures
-        (0u64 >> c) & 1 == 0,
-{
-}
-
-proof fn lemma_bit_set_same(w: u64, b: u64)
-    by (bit_vector)
-    requires
-        b < 64,
-    ensures
-        ((w | (1u64 << b)) >> b) & 1 == 1,
-{
-}
-
-proof fn lemma_bit_set_other(w: u64, b: u64, c: u64)
-    by (bit_vector)
-    requires
-        b < 64,
-        c < 64,
-        b != c,
-    ensures
-        ((w | (1u64 << b)) >> c) & 1 == (w >> c) & 1,
-{
-}
-
 pub fn check_ch_exts(s: &Vec<Ext>) -> (r: Result<(), u64>)
     ensures
         r == rfc_ch_ext_check(s.deep_view()),
@@ -316,7 +289,7 @@ pub fn check_ch_exts(s: &Vec<Ext>) -> (r: Result<(), u64>)
         w += 1;
     }
     assert forall|u: int| 0 <= u < 0x1_0000 implies !#[trigger] seen_bit(seen@, u) by {
-        lemma_bit_zero((u % 64) as u64);
+        crate::ch_machine::lemma_bit_zero((u % 64) as u64);
     }
     let mut i: usize = 0;
     while i < n
@@ -357,11 +330,11 @@ pub fn check_ch_exts(s: &Vec<Ext>) -> (r: Result<(), u64>)
             assert forall|u: int| 0 <= u < 0x1_0000 implies (#[trigger] seen_bit(seen@, u)
                 <==> exists|k: int| 0 <= k < i + 1 && #[trigger] d[k].ty == u) by {
                 if u == ty as int {
-                    lemma_bit_set_same(word, b);
+                    crate::ch_machine::lemma_bit_or(word, b, b);
                     assert(d[i as int].ty == u);
                 } else {
                     if u / 64 == wi as int {
-                        lemma_bit_set_other(word, b, (u % 64) as u64);
+                        crate::ch_machine::lemma_bit_or(word, b, (u % 64) as u64);
                     } else {
                         assert(seen@[u / 64] == old_seen[u / 64]);
                     }

@@ -266,7 +266,12 @@ pub proof fn theorem_finished(body: Seq<u8>)
     ensures
         fin_result(fin_run(fin_init(), body)) == rfc_finished(body),
         fin_run(fin_init(), body).tok.len() <= 32,
+        // only a verify_data that is not `Hash.length` bytes is refused, with decode_error
+        rfc_finished(body) matches Err(e) ==> e == ALERT_DECODE_ERROR && body.len() != 32,
 {
+    if body.len() != 32 {
+        lemma_finished_err_rule(body, ALERT_DECODE_ERROR);
+    }
     lemma_fin_inv(body);
     if body.len() == 32 {
         assert(body.take(32) =~= body);

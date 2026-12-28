@@ -16,8 +16,3 @@ h3::lemma_wlen_send_body
 quic::lemma_ans_body
 quictls::lemma_body_kept
 quictls::lemma_send_body_composes
-tls::ext::lemma_bit_zero
-tls::lemma_bit_set_other
-tls::lemma_bit_set_same
-tls::lemma_ch_err_rule
-tls::lemma_finished_err_rule
