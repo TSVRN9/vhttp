@@ -1206,6 +1206,7 @@ pub proof fn lemma_unit_preserves_datagram(
         routes_held(v),
         tokens_synced(v),
         exists|at: (int, int)| #[trigger] drew_at(v.hist, Unit::Datagram { d, from, now, rnd }, at),
+        rnd_taken(v, d, rnd),
         draws_once(run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),

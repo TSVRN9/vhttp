@@ -17,7 +17,7 @@
   server that counts nothing sleeps lawfully by its own budget and owes by the statement's (`bytes_from`). Commit e910700ab has the first step, proved and then taken out
   for having no caller (`conn_fed::lemma_counted_pipe`, `qsg::feds::lemma_receive_counts`: a `receive` on a held path of a connection neither draining nor closed counts
   the whole datagram). Still to do: `accept`'s datagram, then an induction over the units that relates the path's `recv_sum` to `bytes_from`. Row owes-uncounted (a
-  starved turn drops a datagram uncounted) has to be settled first.
+  starved turn dropped a datagram uncounted) is closed (docs/rca/2026-12-28-starved-draw-drops-a-datagram.md); row owes-pathless is what is left of it.
 - Read, not proved: the Initial probe timeout may also need a "no loss time in any space" guard (RFC 9002 A.8 gives loss times precedence); look before writing the clause.
 
 ## Checked at 577532396

@@ -381,6 +381,39 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         routed_kept(old, new),
         conn_tail_ended(old.h3s.conn, new.h3s.conn),
 {
+    lemma_receive_ran(old, d, path, now, r, new, ev);
+    lemma_rand_cids_in(r);
+    lemma_issues_of(old, new, qs_rand_cids(r), rand_ranges(r));
+}
+
+/// Every connection ID that `r` could give `q` is one `q` issued before: a call on `r` issues none.
+pub open spec fn rand_own(q: SpecQuicServer, r: SpecRand) -> bool {
+    forall|k: Seq<u8>| #[trigger] qs_rand_cids(r).contains(k) ==> q.h3s.conn.cids.issued_g.contains(k)
+}
+
+/// `receive` on draws that are the connection's own IDs: the datagram is taken as any other, and no ID is issued.
+pub proof fn lemma_receive_own(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        rand_own(old, r),
+    ensures
+        drew(old, new, Seq::empty()),
+        issues_from(qlog(old), qlog(new), Seq::empty()),
+{
+    lemma_receive_ran(old, d, path, now, r, new, ev);
+    quic::conn::lemma_cids_ran_own(old.h3s.conn, new.h3s.conn, qs_rand_cids(r));
+    lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_receive_ran(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        conn_cids_ran(old.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+        new.tls.tp == old.tls.tp,
+        conn_tail_ended(old.h3s.conn, new.h3s.conn),
+{
     hide(receive_mid_kp);
     let ks = qs_rand_cids(r);
     let (s1, s2, s2b, s3, s3c) = lemma_receive_ids(old, d, path, now, r, new, ev);
@@ -389,8 +422,6 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
         s1.failed_lh);
     lemma_cids_ran_rand(old.h3s.conn, s1.h3s.conn, r.conn, r);
     lemma_cids_ran_trans(old.h3s.conn, s1.h3s.conn, new.h3s.conn, ks);
-    lemma_rand_cids_in(r);
-    lemma_issues_of(old, new, ks, rand_ranges(r));
 }
 
 /// `on_timeout`: the connection's timers (`rand`), then h3's pump.
