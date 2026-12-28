@@ -7,6 +7,8 @@
 use vstd::prelude::*;
 use super::*;
 use crate::api_spec::conn_view::SpecConn;
+use crate::datagram::SpecOutDatagram;
+use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::cid::tokens_of_key;
 #[cfg(verus_keep_ghost)]
@@ -71,6 +73,40 @@ pub(super) fn spin_of(bit: bool, dcid: &[u8]) -> (r: bool)
         r == spin_for(bit, dcid@),
 {
     bit != (dcid.len() > 0 && dcid[0] & 1 == 1)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
+//# Endpoints MUST disable their use of the spin bit for a random
+//# selection of at least one in every 16 network paths, or for one in
+//# every 16 connection IDs.
+/// Every 1-RTT packet of `log` has the spin bit its destination ID has on a connection whose drawn bit is `bit`.
+#[verifier::opaque]
+pub open spec fn log_spun(log: Seq<SpecOutDatagram>, bit: bool) -> bool {
+    forall|i: int, j: int|
+        0 <= i < log.len() && 0 <= j < log[i].packets.len() && (#[trigger] log[i].packets[j]).kind is OneRtt ==> log[i].packets[j].spin == spin_for(
+            bit,
+            log[i].packets[j].dcid,
+        )
+}
+
+/// A datagram built with the bit, logged.
+pub proof fn lemma_spun_push(log: Seq<SpecOutDatagram>, bit: bool, d: SpecOutDatagram)
+    requires
+        log_spun(log, bit),
+        forall|j: int| 0 <= j < d.packets.len() && (#[trigger] d.packets[j]).kind is OneRtt ==> d.packets[j].spin == spin_for(bit, d.packets[j].dcid),
+    ensures
+        log_spun(log.push(d), bit),
+{
+    reveal(log_spun);
+    assert forall|i: int, j: int| 0 <= i < log.push(d).len() && 0 <= j < log.push(d)[i].packets.len() && (#[trigger] log.push(d)[i].packets[j]).kind is OneRtt implies log.push(d)[i].packets[j].spin == spin_for(bit, log.push(d)[i].packets[j].dcid) by {
+        if i < log.len() {
+            assert(log.push(d)[i] == log[i]);
+            assert(log[i].packets[j].kind is OneRtt);
+        } else {
+            assert(log.push(d)[i] == d);
+            assert(d.packets[j].kind is OneRtt);
+        }
+    }
 }
 
 /// A step keeps the connection's drawn bit (drawn at `accept`), so every 1-RTT packet to one ID has one spin bit (`spin_for`).

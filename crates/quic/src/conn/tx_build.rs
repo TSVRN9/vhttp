@@ -991,6 +991,7 @@ impl Connection {
                 &&& w.kind is OneRtt
                 &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
                 &&& w.pn < PN_MAX
+                &&& w.spin == spin_for(old(self).spin, w.dcid)
                 &&& 0 < w.frames.len() <= MAX_REC_FRAMES
                 &&& out_packet_sized(w)
                 &&& forall|j: int|
@@ -1055,6 +1056,7 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, c, c1);
             assert(c1.pend@ == pend_empty());
             Connection::lemma_tx_levels(s0, c1);
+            assert(c1.spin == s0.spin) by { reveal(Connection::tx_frame); }
         }
         self.commit_datagram(q, d, Tracked(bud));
         proof {

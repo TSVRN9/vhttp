@@ -1433,7 +1433,7 @@ impl Connection {
     }
 
     closed spec fn wf_went(&self) -> bool {
-        parts::wf_went(self.peer_cids.entries(), self.out_log@)
+        parts::wf_went(self.peer_cids.entries(), self.out_log@, self.spin)
     }
 
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.

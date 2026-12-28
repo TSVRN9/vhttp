@@ -266,6 +266,9 @@ impl Connection {
             super::sizes::built_sizes(old(self).rs, d@.packets),
             // §9.5: under a CID its path was given.
             super::hist::dgram_held(old(self).paths, d@),
+            // §17.4: the spin bit of its destination ID.
+            forall|j: int|
+                0 <= j < d@.packets.len() && (#[trigger] d@.packets[j]).kind is OneRtt ==> d@.packets[j].spin == spin_for(old(self).spin, d@.packets[j].dcid),
             // RFC 9001 §4.9.
             dgram_crypto(d@, old(self).tls_out@),
             // RFC 9001 §4.1.2.
@@ -303,7 +306,7 @@ impl Connection {
             self.lemma_committed(s0, q, d@);
             reveal(parts::wf_written);
             lemma_log_push(s0.out_log@, s0.tls_out@, d@);
-            super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@);
+            super::hist::lemma_went_push(s0.peer_cids.entries(), s0.out_log@, d@, s0.spin);
             crate::api_spec::crypto_log::lemma_done_push(s0.out_log@, s0.complete, d@);
             crate::api_spec::crypto_log::lemma_below_push(s0.out_log@, s0.ctx_h.sent_end_spec() as nat, d@, self.ctx_h.sent_end_spec() as nat);
             // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.

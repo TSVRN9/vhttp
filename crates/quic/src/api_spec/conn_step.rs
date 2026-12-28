@@ -1030,6 +1030,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
         old,
         out_datagram_len(d),
     ))
+    // RFC 9000 §17.4: every 1-RTT packet ever sent, this datagram's too, has the spin bit of its destination ID.
+    &&& crate::conn::log_spun(new.out_log, new.paths.spin)
     // P6.
     &&& r matches Some(d) ==> v_same_dcid(d)
     // P17.

@@ -2251,6 +2251,7 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>)
     requires
+        new.wf(),
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
@@ -2275,6 +2276,10 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
+    assert(crate::conn::log_spun(new.view_spec().out_log, new.view_spec().paths.spin)) by {
+        reveal(super::parts::wf_went);
+        assert(new.wf_went());
+    }
     lemma_bridge_out_log();
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();

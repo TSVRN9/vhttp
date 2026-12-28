@@ -98,7 +98,7 @@ pub mod used;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{all_through, clocks, frames_in, high, times_in, too_small, was_replied, Act, Life, Res};
+use crate::master::{all_through, clocks, ev_peer, found_small, frames_in, high, times_in, was_replied, Act, Life, Res};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -189,7 +189,7 @@ pub proof fn lemma_open_findings(
         asked::lemma_small_path_ping_rejects(h, cfg, w.0, w.1, 0, seq![w.4], seq![0nat], 0, 0);
     }
     if w.4.frames.len() > 0 && w.4.frames[0] is ConnectionClose {
-        asked::lemma_small_path_spared(w.4, w.4.frames[0], [0u8; 8], 0);
+        asked::lemma_small_path_spared(w.4, w.4.frames[0], arbitrary(), 0);
     }
     asked::lemma_idle_turns(h, Res { conns: Seq::empty(), mem: 0, steps: Seq::new(clocks(h).len(), |i: int| 0nat), asked: Seq::empty(), boot: 0 });
     debt::lemma_forgeries_finding(h, cfg, w.0, w.1, Some(now), y.6);
