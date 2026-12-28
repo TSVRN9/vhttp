@@ -332,11 +332,21 @@ pub proof fn lemma_ack_no_room_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
         ) || fails_at(h, cfg, l, a, t),
 {
     lemma_ack_no_room(h, cfg, l, a);
-    if !lost_at(h, cfg, l, a, t) && idle_at(h, cfg, l, a, true) != Some(t) && !fails_at(h, cfg, l, a, t) {
-        let k = choose|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && !mute(h, cfg, l, a) && (validated(h, a, current_path(h, cfg, l, a))
-            || may_answer(h, cfg, l, a));
-        assert(pto_at(h, cfg, l, a, k) == Some(t));
-    }
+    lemma_due_but_acks(h, cfg, l, a, t);
+}
+
+/// What may be due where no acknowledgement has room, on an address not validated.
+#[verifier::spinoff_prover]
+proof fn lemma_due_but_acks(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        !ending(h, cfg, l, a),
+        !validated(h, a, current_path(h, cfg, l, a)),
+        forall|k: PacketKind| !#[trigger] ack_room(h, cfg, l, a, k),
+        due_at(h, cfg, l, a, t),
+    ensures
+        lost_at(h, cfg, l, a, t) || idle_at(h, cfg, l, a, true) == Some(t) || fails_at(h, cfg, l, a, t) || exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t)
+            && may_answer(h, cfg, l, a),
+{
 }
 
 /// No space's acknowledgement has room.
