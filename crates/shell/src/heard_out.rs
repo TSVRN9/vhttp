@@ -134,20 +134,21 @@ proof fn lemma_shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq
 
 /// A packet that showed a generation, by the log, showed it by the acts.
 #[verifier::spinoff_prover]
-pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> (r: (nat, Option<u64>))
+pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> (r: (nat, int))
     requires
         told_by(h, cfg.chains, l, log),
         log.len() > 0,
         began(log, d, g),
     ensures
-        shows_gen(h, cfg, l, l.acts, d, g, r.0, r.1),
+        0 <= r.1 <= l.acts.len(),
+        shows_gen(h, cfg, l, l.acts, d, g, r.0, largest_opened(l.acts.take(r.1), PacketKind::OneRtt)),
 {
     reveal(began);
     let (off, seen, key) = choose|off: nat, seen: nat, key: SpecKeyPair| #[trigger] began_at(log, d, g, off, seen, key);
-    let lg = largest_got(log.take(seen as int), PacketKind::OneRtt);
     lemma_key_acts(h, cfg, l, log, g, key);
     lemma_shows(h, cfg, l, l.acts, log, d, g, off, seen, key);
-    (off, lg)
+    let s = crate::heard_fold::lemma_largest_held(h, cfg, l, log, seen as int, PacketKind::OneRtt);
+    (off, s)
 }
 
 /// The key phase of an open connection: the last generation used, or the next, begun by the client.
@@ -176,7 +177,7 @@ proof fn lemma_phase_there(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig,
         let i = choose|i: int| 0 <= i < s.hist.len() && (#[trigger] s.hist[i]) is Recv && began(q.log, ev_data(s.hist[i]), x.gen);
         assert(h[i] == s.hist[i]);
         let r = lemma_shown(h, cfg, l, q.log, ev_data(h[i]), x.gen);
-        assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, r.1));
+        assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, largest_opened(l.acts.take(r.1), PacketKind::OneRtt)));
     }
 }
 
@@ -284,7 +285,9 @@ proof fn lemma_shown_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<
         shown_before(h, cfg, z, a, at, g),
 {
     hide(keys_of);
-    let (i, off, lg) = choose|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, lg);
+    let (i, off, s) = choose|i: int, off: nat, s: int| 0 <= i < at && h[i] is Recv && 0 <= s <= a.len() && #[trigger] shows_gen(
+        h, cfg, l, a, ev_data(h[i]), g, off, largest_opened(a.take(s), PacketKind::OneRtt));
+    let lg = largest_opened(a.take(s), PacketKind::OneRtt);
     crate::sealed::lemma_keys_life(h, cfg, l, z, a);
     let k = PacketKind::OneRtt;
     let x = quic::conn::space_idx(k);

@@ -483,7 +483,7 @@ proof fn lemma_mid_shown(h0: Seq<Ev>, h: Seq<Ev>, cfg: SpecConfig, l1: Life, a: 
     }
     lemma_began_ext(a, b, ev_data(h[i]), g);
     let r = lemma_shown(h, cfg, l1, b, ev_data(h[i]), g);
-    assert(shows_gen(h, cfg, l1, l1.acts, ev_data(h[i]), g, r.0, r.1));
+    assert(shows_gen(h, cfg, l1, l1.acts, ev_data(h[i]), g, r.0, crate::master::opened::largest_opened(l1.acts.take(r.1), PacketKind::OneRtt)));
 }
 
 /// The key phase it has is the last generation used, or the next, begun by the client before.

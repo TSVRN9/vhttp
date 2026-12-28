@@ -950,9 +950,11 @@ pub open spec fn shows_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d:
     quic::api_spec::opened::packet_at(d, off) && keys_of(h, cfg, l, a, PacketKind::OneRtt, g) is Some && (unprotected(h, cfg, l, a, d, off, PacketKind::OneRtt, g, lg) matches Ok((p, _)) ==> p is Some)
 }
 
-/// The client showed the generation `g` before `h[at]`: a packet under it came (RFC 9001 §6.2), whether or not it was taken.
+/// The client showed the generation `g` before `h[at]`: a packet under it came (RFC 9001 §6.2), whether or not it was taken, and it opens as the server
+/// reads it, its number against the largest it had opened after some of the acts `a` it had done by then, or none.
 pub open spec fn shown_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, g: nat) -> bool {
-    exists|i: int, off: nat, lg: Option<u64>| 0 <= i < at && h[i] is Recv && #[trigger] shows_gen(h, cfg, l, a, ev_data(h[i]), g, off, lg)
+    exists|i: int, off: nat, s: int| 0 <= i < at && h[i] is Recv && 0 <= s <= a.len() && #[trigger] shows_gen(
+        h, cfg, l, a, ev_data(h[i]), g, off, largest_opened(a.take(s), PacketKind::OneRtt))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
