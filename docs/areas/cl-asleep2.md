@@ -42,3 +42,12 @@ Handed over at 794dfb118 (was eaf6956e9 on phase-cl-asleep2, before its attribut
 Not run: ct-check (the exec code changed is what the merged branches bring), interop, mutant runs.
 
 phase-srv-int up to 4b294e2dd merged in and handed over at 86ea8ba47, with the same checks and h3 whole on seed 0.
+
+## The packet counts of `unshown` (cl-asleep4-spent)
+The arm is now `count_of >= spent_count(k)` of a connection that is not `spent`, so of no spent one does the premise ask. `spent`'s 1-RTT arm
+was too wide (`docs/rca/2026-12-28-unacked-numbers-excuse.md`). **Open:** that a connection which quic ended for want of a number is `spent`
+is not proved. `quic` ends one at `v_tx_live(k) && v_no_pn(k)`, which is what `spent` says, but `spent_all` keeps only the count of the log.
+To close it: (1) `quictls::ends` and `shell::gone` keep `v_no_pn(k)` of a space that was live, not `spent_all`; (2) for 1-RTT, quic's largest
+acknowledged number is named by an ACK frame of the life (`top_named`); (3) for Initial and Handshake, keys live in quic are not `discarded`
+by the acts, and `sealed` (datagrams) counts as many as the packets numbered. `master::gone::end_told` has the same arm and the same gap: it
+accepts the drop of a connection with 2^31 1-RTT packets sent, acknowledged or not.
