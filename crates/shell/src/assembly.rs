@@ -93,7 +93,7 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
 #[verifier::opaque]
 pub open spec fn resets_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && reset_corner(h, cfg, ys, at, j)
-        ==> reset_seen(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+        ==> reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
 }
 
 /// What `received_ok` asks of the datagram `h[at]` where no connection takes it: a Version Negotiation packet, a Stateless Reset, or a new
@@ -155,13 +155,13 @@ proof fn lemma_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
 #[verifier::opaque]
 spec fn resets_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> reset_seen(
-        h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+        h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
 }
 
 /// `all_opened`, of every datagram: by each life that was there, and by the one that it began.
 #[verifier::opaque]
 spec fn packets_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> all_opened(
+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at) ==> all_opened(
         h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
     &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> all_opened(
         h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
@@ -170,7 +170,7 @@ spec fn packets_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
 /// `errors_seen`, of the same.
 #[verifier::opaque]
 spec fn errors_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
-    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) ==> errors_seen(
+    &&& forall|at: int, j: int| came_well(h, ls, at) && 0 <= j < ls.len() && #[trigger] there_for(h, ls[j], at) && !ends_in_ended_token(h, cfg, ls, at) ==> errors_seen(
         h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at)
     &&& forall|j: int| 0 <= j < ls.len() && ls[j].acts.len() > 0 && came_well(h, ls, born(#[trigger] ls[j])) ==> errors_seen(
         h, cfg, ls[j], ls[j].acts.take(1), in_turn(h, ls[j], born(ls[j])), born(ls[j]))
@@ -218,14 +218,14 @@ proof fn lemma_resets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
 {
     reveal(resets_all);
     assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies reset_seen(
-        h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) || opened_by_one(ms, at) by {
+        h, cfg, ms[j], in_turn(h, ms[j], at), at) || opened_by_one(ms, at) || given_to_another(h, ms, at, j) by {
         if reset_corner(h, cfg, ys, at, j) {
             reveal(resets_answered);
         } else {
             lemma_not_first(h, ys, ms, at, j);
             reveal(both_lives);
             lemma_reset_heard(h, cfg, ys, ms, at, j);
-            assert(reset_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at));
+            assert(opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at));
         }
     }
 }
@@ -236,7 +236,7 @@ proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
     requires
         both_lives(h, ys, ms),
         crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at),
+        came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
 {
@@ -287,7 +287,8 @@ proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<L
         lemma_met_first(h, cfg, ys, ms, j, false);
         lemma_all_opened(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]));
     }
-    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies all_opened(
+    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at)
+        implies all_opened(
         h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) by {
         lemma_met_there(h, cfg, ys, ms, at, j, false);
         lemma_all_opened(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at);
@@ -309,7 +310,8 @@ proof fn lemma_errors_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Li
         lemma_met_first(h, cfg, ys, ms, j, true);
         lemma_errors_seen(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]));
     }
-    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) implies errors_seen(
+    assert forall|at: int, j: int| came_well(h, ms, at) && 0 <= j < ms.len() && #[trigger] there_for(h, ms[j], at) && !ends_in_ended_token(h, cfg, ms, at)
+        implies errors_seen(
         h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at) by {
         lemma_met_there(h, cfg, ys, ms, at, j, true);
         lemma_errors_seen(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at);
@@ -325,9 +327,11 @@ spec fn there_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
         ev_peer(h[at]),
     ) || {
         let a1 = a.push(Act::Tick { at: tick_of(h, at) });
-        &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-        &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
-        &&& reset_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at) || opened_by_one(ls, at)
+        &&& ends_in_ended_token(h, cfg, ls, at) || {
+            &&& all_opened(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+            &&& errors_seen(h, cfg, ls[j], a1, in_turn(h, ls[j], at), at)
+        }
+        &&& reset_seen(h, cfg, ls[j], in_turn(h, ls[j], at), at) || opened_by_one(ls, at) || given_to_another(h, ls, at, j)
     })
 }
 

@@ -412,7 +412,7 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<A
 
 #[verifier::opaque]
 pub open spec fn seen_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    all_opened(h, cfg, l, a, b, at) && errors_seen(h, cfg, l, a, b, at) && reset_seen(h, cfg, l, a, b, at)
+    all_opened(h, cfg, l, a, b, at) && errors_seen(h, cfg, l, a, b, at) && reset_seen(h, cfg, l, b, at)
 }
 
 /// The connection's own clause of `received_ok`.
@@ -422,7 +422,7 @@ pub open spec fn takes_it(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int) -> bool
         let a1 = a.push(Act::Tick { at: tick_of(h, at) });
         &&& all_opened(h, cfg, l, a1, in_turn(h, l, at), at)
         &&& errors_seen(h, cfg, l, a1, in_turn(h, l, at), at)
-        &&& reset_seen(h, cfg, l, a1, in_turn(h, l, at), at)
+        &&& reset_seen(h, cfg, l, in_turn(h, l, at), at)
     }
 }
 

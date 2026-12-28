@@ -542,7 +542,7 @@ pub proof fn lemma_frame_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
         let e = evs[0];
         assert(t[1] == n);
         assert(rx_ev_pos(cx.packets, e) == (i, j));
-        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         if f is Ack {
             let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Ack(i as nat, j as nat);
             assert(y == 0);
@@ -570,7 +570,7 @@ pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
         let e = evs[0];
         assert(t[1] == n);
         assert(rx_ev_pos(cx.packets, e) == (i, j));
-        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         assert(e is Ack || e is Challenge || e is Validated || e is Moved);
     }
 }
@@ -601,7 +601,7 @@ proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
     } else {
         lemma_idle_upto(o, n, evs, t, cx, x - 1);
         let e = evs[x - 1];
-        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp));
+        assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp, cx.at));
         if !(e is Moved) {
             lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
             lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);

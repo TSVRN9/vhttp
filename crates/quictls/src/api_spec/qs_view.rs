@@ -370,6 +370,12 @@ pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
     &&& c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
 }
 
+/// The client's parameters that the connection `c` goes by, if it has any, are those of the ClientHello on TLS's record `t`: the part of
+/// `tp_told` that each step which calls TLS says of the state it leaves, ended or not (RFC 9000 §7.4).
+pub open spec fn peer_told(c: SpecConn, t: SpecTls) -> bool {
+    c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
+}
+
 /// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset
 /// the bytes TLS's record holds as sent at the packet's own level: the peer reads the flight `rfc8446_server` speaks of,
 /// and nothing else (RFC 9001 §4, §4.9); and a NEW_CONNECTION_ID frame its CID's reset token (RFC 9000 §10.3).

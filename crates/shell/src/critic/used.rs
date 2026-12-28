@@ -669,11 +669,13 @@ proof fn lemma_token_turn(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>
 proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, z: Seq<u8>, c: Seq<u8>)
     requires
         z.len() >= 21,
+        // not the handshake's ID again under another number (§19.15)
+        c != seq![1u8],
     ensures
         ({
             let h = token_run(cfg, pool, from, d, w, z);
             let t = z.skip(z.len() - 16);
-            addrs(h, token_acts(c, t)).contains(from) && is_reset_to(h, token_life(c, t).acts, z, from)
+            addrs(h, token_acts(c, t)).contains(from) && is_reset_uncontradicted(h, token_life(c, t).acts, z, from)
         }),
 {
     let h = token_run(cfg, pool, from, d, w, z);
@@ -690,7 +692,21 @@ proof fn lemma_token_resets(cfg: SpecConfig, pool: Seq<u8>, from: Addr, d: Seq<u
     assert(frames_in(h, b)[0].f == gives_token(c, t).frames[0]);
     assert(times_in(frames_out(h, b), SpecFrame::RetireConnectionId(1)) == 0);
     assert(!we_retired(h, b, 1));
-    assert(is_reset_to(h, b, z, from)) by {
+    assert(is_reset_uncontradicted(h, b, z, from)) by {
+        let g = frames_in(h, b).map_values(|y: Fr| y.f);
+        assert(first_scid(b) == seq![1u8]);
+        assert(!quic::rfc_cids::contradicts(first_scid(b), g, 1, c, t)) by {
+            assert forall|s0: u64, c0: Seq<u8>, t0: Option<Seq<u8>>| #[trigger] quic::rfc_cids::gave(first_scid(b), g, s0, c0, t0) implies if s0 == 1 {
+                c0 == c && t0 == Some(t)
+            } else {
+                c0 != c && t0 != Some(t)
+            } by {
+                if !(s0 == 0 && c0 == first_scid(b) && t0 is None) {
+                    let i = choose|i: int| 0 <= i < g.len() && t0 is Some && quic::rfc_cids::gives(#[trigger] g[i], s0, c0, t0->0);
+                    assert(i == 0 && g[0] == frames_in(h, b)[0].f);
+                }
+            }
+        }
         let x = frames_in(h, b)[0].f;
         assert(x == SpecFrame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: c, reset_token: t });
         assert(x->NewConnectionId_seq == 1 && x->NewConnectionId_cid == c && x->reset_token == z.skip(z.len() - 16));
@@ -732,6 +748,7 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     requires
         cfg.params@.active_connection_id_limit >= 2,
         z.len() >= 21,
+        c != seq![1u8],
         !unlucky(token_run(cfg, pool, from, d, w, z), seq![token_life(c, z.skip(z.len() - 16))], 6),
         // no reason for its end lies in its acts or in the history before the reset: asked for here, not shown of this run
         !crate::master::over_by(token_run(cfg, pool, from, d, w, z), cfg, token_life(c, z.skip(z.len() - 16)), token_life(c, z.skip(z.len() - 16)).acts, 7),
@@ -752,7 +769,11 @@ pub proof fn lemma_token_passed_over_rejects(cfg: SpecConfig, pool: Seq<u8>, fro
     lemma_token_resets(cfg, pool, from, d, w, z, c);
     lemma_token_going(h, cfg, c, t);
     lemma_token_alone(c, t);
-    lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 7);
+    assert(!given_to_another(h, ls, 7, 0));
+    assert(had_all_by(l, 7, 3) && l.acts.take(3) =~= l.acts) by {
+        assert(l.acts[0] == token_acts(c, t)[0] && l.acts[1] == token_acts(c, t)[1] && l.acts[2] == (Act::Tick { at: 5 }));
+    }
+    lemma_reset_ignored_by_all_rejects(h, cfg, ls, 0, token_acts(c, t), 3, 7);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
