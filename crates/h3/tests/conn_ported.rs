@@ -542,7 +542,7 @@ fn too_large_head_gets_431() {
 #[test]
 fn invalid_pseudo_values_reset() {
     let rq = |m: &str, p: &str| headers(&[fl(":method", m), fl(":scheme", "https"), fl(":authority", "a"), fl(":path", p)]);
-    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x")] {
+    for (m, p) in [("GET", "foo"), ("GET", "*"), ("HEAD", "*"), ("G T", "/"), ("options", "*"), ("OPTIONX", "*"), ("OPTIONS", "*x"), ("PURGE", "/x y")] {
         for step in [1, 7, 4096] {
             let mut c = ready(&[]);
             let mut out = Vec::new();
@@ -553,7 +553,7 @@ fn invalid_pseudo_values_reset() {
             assert!(is_reset(&out[0], 0, H3_MESSAGE_ERROR) && is_stop(&out[1], 0, H3_MESSAGE_ERROR));
         }
     }
-    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x y"), ("DELETE", "/")] {
+    for (m, p) in [("OPTIONS", "*"), ("OPTIONS", "/"), ("PURGE", "/x"), ("DELETE", "/")] {
         let mut c = ready(&[]);
         let mut out = Vec::new();
         data(&mut c, 0, &rq(m, p), true, &mut out);

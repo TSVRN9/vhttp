@@ -873,10 +873,56 @@ pub open spec fn host_given(x: Seq<u8>) -> bool {
 //# does not include a path component includes the value * (ASCII
 //# 0x2a) for the :path pseudo-header field; see Section 7.1 of
 //# [HTTP].
-/// A `:path` value for method `meth`: it starts with `/` (RFC 3986 §3.3: "path-absolute" does; what follows is not
-/// checked), or it is `*` and the method OPTIONS.
+/// A byte a `:path` value may hold: a VCHAR but `"`, `#`, `<` and `>`. RFC 3986 §3.3 `pchar`, `/` and §3.4 `?` allow
+/// none of the excluded bytes (nor SP, HTAB or obs-text). Some VCHARs they do not allow either are still taken (open
+/// row clhunt-path-bytes).
+pub open spec fn path_char(c: u8) -> bool {
+    0x21 <= c <= 0x7e && c != 34 && c != 35 && c != 60 && c != 62  // rfc-quantity: c: a character of the :path value, matched against pchar, "/" and "?" (RFC 3986 §3.3, §3.4)
+}
+
+pub open spec fn path_chars(s: Seq<u8>) -> bool
+    decreases s.len(),
+{
+    s.len() == 0 || path_char(s.last()) && path_chars(s.drop_last())  // rfc-quantity: s: the :path pseudo-header field's value (RFC 9114 §4.3.1)
+}
+
+pub fn path_char_x(c: u8) -> (r: bool)
+    ensures
+        r == path_char(c),
+{
+    0x21 <= c && c <= 0x7e && c != 34 && c != 35 && c != 60 && c != 62
+}
+
+/// `path_chars` by index.
+pub proof fn lemma_path_chars(s: Seq<u8>)
+    ensures
+        path_chars(s) == (forall|i: int| 0 <= i < s.len() ==> path_char(#[trigger] s[i])),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let p = s.drop_last();
+        lemma_path_chars(p);
+        assert forall|i: int| 0 <= i < p.len() implies #[trigger] p[i] == s[i] by {}
+        if path_chars(s) {
+            assert forall|i: int| 0 <= i < s.len() implies path_char(#[trigger] s[i]) by {
+                if i < p.len() {
+                    assert(p[i] == s[i]);
+                }
+            }
+        }
+        if forall|i: int| 0 <= i < s.len() ==> path_char(#[trigger] s[i]) {
+            assert(path_char(s[s.len() - 1]));
+            assert forall|i: int| 0 <= i < p.len() implies path_char(#[trigger] p[i]) by {
+                assert(s[i] == p[i]);
+            }
+        }
+    }
+}
+
+/// A `:path` value for method `meth`: it starts with `/` (RFC 3986 §3.3: "path-absolute" does) and holds only
+/// `path_char`s, or it is `*` and the method OPTIONS.
 pub open spec fn rfc_path_ok(meth: Seq<u8>, path: Seq<u8>) -> bool {
-    ||| path.len() > 0 && path[0] == 47u8  // rfc-quantity: path: the :path pseudo-header field's value (RFC 9114 §4.3.1)
+    ||| path.len() > 0 && path[0] == 47u8 && path_chars(path)  // rfc-quantity: path: the :path pseudo-header field's value (RFC 9114 §4.3.1)
     ||| {
         &&& path.len() == 1 && path[0] == 42u8  // rfc-quantity: path: the :path pseudo-header field's value (RFC 9114 §4.3.1)
         &&& meth == lit_options()  // rfc-quantity: meth: the :method pseudo-header field's value (RFC 9114 §4.3.1)
@@ -2584,10 +2630,10 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
 //# 0x3f) followed by the "query" production; see Sections 3.3 and 3.4
 //# of [URI].
 /// The error `request_x` may return, `validate_request`'s requirements restated: H3_MESSAGE_ERROR when `:method` is no
-/// token, `:scheme` no scheme, `:path` neither starts with `/` nor is an OPTIONS request's `*`, or the authority is not
+/// token, `:scheme` no scheme, `:path` neither a `/` path of `path_char`s nor an OPTIONS request's `*`, or the authority is not
 /// acceptable (RFC 9114 §4.3.1, cited at `rfc_validate_request`, `rfc_path_ok` and `authority_ok`). Each is an invalid
-/// value whatever the scheme (§4.1.2, "invalid values for pseudo-header fields"): `:path` is "path-absolute" (RFC 3986
-/// §3.3: it starts with `/`), a method is a `token` (RFC 9110 §9.1), a scheme is RFC 3986 §3.1's (`rfc_scheme`) and an
+/// value whatever the scheme (§4.1.2, "invalid values for pseudo-header fields"): `:path` is "path-absolute" and maybe
+/// a query (RFC 3986 §3.3, §3.4: it starts with `/` and holds no byte outside `path_char`), a method is a `token` (RFC 9110 §9.1), a scheme is RFC 3986 §3.1's (`rfc_scheme`) and an
 /// authority §3.2's (`rfc_authority`).
 spec fn request_allowed_err(
     meth: Seq<u8>,
@@ -2633,7 +2679,10 @@ proof fn lemma_request_allowed_err_rejects()
         !request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![97u8, 58u8]), None, H3_MESSAGE_ERROR),
         request_allowed_err(seq![71u8, 69u8, 84u8], lit_https(), seq![47u8], Some(seq![58u8, 49u8]), None, H3_MESSAGE_ERROR),
         !request_allowed_err(lit_options(), lit_https(), seq![42u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
-        !request_allowed_err(seq![71u8], lit_https(), seq![47u8, 32u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        // A space or a fragment in the path is refused; a path whose bytes are all `path_char`s (here `|`) is not.
+        request_allowed_err(seq![71u8], lit_https(), seq![47u8, 32u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        request_allowed_err(seq![71u8], lit_https(), seq![47u8, 35u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
+        !request_allowed_err(seq![71u8], lit_https(), seq![47u8, 124u8], Some(seq![97u8]), None, H3_MESSAGE_ERROR),
         // RFC 9114 §4.1.2: a method that is no token, or a path that is neither `/..` nor an OPTIONS request's `*`, is
         // refused whatever the rest is.
         forall|m: Seq<u8>, s: Seq<u8>, p: Seq<u8>, a: Option<Seq<u8>>, h: Option<Seq<u8>>|
@@ -2665,6 +2714,12 @@ proof fn lemma_request_allowed_err_rejects()
     lemma_token(seq![71u8, 69u8, 84u8]);
     lemma_token(seq![71u8]);
     lemma_token(lit_options());
+    lemma_path_chars(seq![47u8]);
+    lemma_path_chars(seq![47u8, 124u8]);
+    assert(seq![47u8, 32u8][1] == 32u8);
+    assert(seq![47u8, 35u8][1] == 35u8);
+    lemma_path_chars(seq![47u8, 32u8]);
+    lemma_path_chars(seq![47u8, 35u8]);
 }
 
 /// `rfc_token` with its cost: one unit per byte checked, and one.
@@ -2710,10 +2765,38 @@ fn token_x(v: &[u8]) -> (r: (bool, Ghost<nat>))
 fn path_ok_x(meth: &[u8], path: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
         r.0 == rfc_path_ok(meth@, path@),
-        r.1@ <= 20,
+        r.1@ <= path@.len() + 20,
 {
+    proof {
+        lemma_path_chars(path@);
+    }
     if path.len() > 0 && path[0] == 47 {
-        return (true, Ghost(1));
+        let ghost mut work: nat = 1;
+        let mut i = 0;
+        while i < path.len()
+            invariant
+                i <= path.len(),
+                work == i + 1,
+                path@.len() > 0 && path@[0] == 47,
+                path_chars(path@) == (forall|k: int| 0 <= k < path@.len() ==> path_char(#[trigger] path@[k])),
+                forall|k: int| 0 <= k < i ==> path_char(#[trigger] path@[k]),
+            decreases path.len() - i,
+        {
+            proof {
+                // this iteration's unit, charged before any exit in it (sc-budget-unticked)
+                work = work + 1;
+            }
+            if !path_char_x(path[i]) {
+                proof {
+                    assert(!path_char(path@[i as int]));
+                    // this iteration's unit is in what the exit returns (sc-budget-unticked)
+                    crate::frame::lemma_paid((i + 1) as nat, 1, work);
+                }
+                return (false, Ghost(work));
+            }
+            i += 1;
+        }
+        return (true, Ghost(work));
     }
     if path.len() == 1 && path[0] == 42 {
         let (o, Ghost(wo)) = eq_bytes_w(meth, &x_options());
@@ -4157,15 +4240,42 @@ fn token_x_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
 /// `path_ok_x` on the Budget API.
 fn path_ok_x_b(meth: &[u8], path: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
-        old(bud).n() >= 20,
+        old(bud).n() >= path@.len() + 20,
     ensures
         owed(*final(bud), ask_z()) <= owed(*old(bud), ask_z()),
         final(bud).asked() <= old(bud).asked(),
         r == rfc_path_ok(meth@, path@),
-        old(bud).n() - final(bud).n() <= 20,
+        old(bud).n() - final(bud).n() <= path@.len() + 20,
 {
+    proof {
+        lemma_path_chars(path@);
+    }
     tick(Tracked(bud), 1);
     if path.len() > 0 && path[0] == 47 {
+        let ghost b0 = bud.n();
+        let mut i = 0;
+        while i < path.len()
+            invariant
+                owed(*bud, ask_z()) <= owed(*old(bud), ask_z()),
+                bud.asked() <= old(bud).asked(),
+                i <= path.len(),
+                b0 >= path@.len() + 19,
+                b0 - bud.n() == i,
+                old(bud).n() - b0 == 1,
+                path@.len() > 0 && path@[0] == 47,
+                path_chars(path@) == (forall|k: int| 0 <= k < path@.len() ==> path_char(#[trigger] path@[k])),
+                forall|k: int| 0 <= k < i ==> path_char(#[trigger] path@[k]),
+            decreases path.len() - i,
+        {
+            tick(Tracked(bud), 1);
+            if !path_char_x(path[i]) {
+                proof {
+                    assert(!path_char(path@[i as int]));
+                }
+                return false;
+            }
+            i += 1;
+        }
         return true;
     }
     if path.len() == 1 && path[0] == 42 {
