@@ -979,6 +979,12 @@ impl Tr<'_> {
             let Some(w) = ts.iter().copied().find(|&w| is(w)) else { continue };
             if let Node::Const(c) = a.ns[w] { firm.push((t, c)); } else { same.insert(t, w); }
         }
+        // or it is made of such a choice: the place of an element of a ring, `p + (x - (x < n ? 0 : n)) * 56`, where MIR has gone one way
+        fn inside(a: &Arena, t: usize, d: u8) -> bool { choice(a, t) || d > 0 && match a.ns[t] { Node::Bin(Op::Add | Op::Sub | Op::Mul, x, y) => inside(a, x, d - 1) || inside(a, y, d - 1), _ => false } }
+        for &(t, _) in tops.iter().filter(|x| !choice(a, x.0) && inside(a, x.0, 5)) {
+            let s = x86::tv_mx::simp(&mut a2, fs, t, 16);
+            if let Some(w) = ts.iter().copied().find(|&w| w != t && !inside(a, w, 5) && matches!(a.ns[w], Node::Bin(..)) && (x86::tv_mx::simp(&mut a2, fs, w, 16) == s || trial::same(&mut a2, fs, s, w, x86::ef_same::NEST))) { same.insert(t, w); }
+        }
         // and a sum of these with a constant, which MIR has already where the machine adds later
         let mut plus = BTreeMap::new();
         for &w in ts {
@@ -1707,8 +1713,8 @@ fn words_of(h: &x86::ef_walk::Hit, ts: &[usize]) -> Option<(x86::ef_walk::Hit, V
 /// The words that only memory has now, and of which one of `ts` is a sum with multiples of what the others tell: the machine counts `p + (h + i) * 56` in one register, has `h` and `i` beside it and reads `p` again.
 fn ring_base(h: &x86::ef_walk::Hit, ts: &[usize]) -> Vec<usize> {
     let a = &h.a;
-    let var_of = |t: usize| match a.ns[t] { Node::Var(_) => Some(t), Node::Bin(Op::Add, v, c) if matches!((a.ns[v], a.ns[c]), (Node::Var(_), Node::Const(_))) => Some(v), _ => None };
-    let had: Vec<usize> = ts.iter().filter_map(|&t| var_of(t)).collect();
+    // (`h + i` in a register tells of both, with `i` beside it)
+    let had: Vec<usize> = ts.iter().flat_map(|&t| { let v = join::flat(a, t).0; if v.len() <= 2 && v.iter().all(|&p| matches!(a.ns[p], Node::Var(_))) { v } else { vec![] } }).collect();
     let told = |b: usize| h.facts.iter().any(|f| f.v == 0 && match a.ns[f.t] {
         Node::Bin(Op::Xor, x, y) => matches!(a.ns[x], Node::Load(8, _)) && y == b,
         Node::Bin(Op::Mul, l, x) => matches!(a.ns[l], Node::Live(..)) && matches!(a.ns[x], Node::Bin(Op::Xor, y, z) if z == b && matches!(a.ns[y], Node::Load(8, _))),

@@ -466,9 +466,47 @@ fn called(a: &Arena, fs: &Vec<Fact>, t: &mut Mt)
     }
 }
 
+/// `t` is a sum with a selection `n ^ (n & -b)` in it, as far as `d` terms down.
+fn selects(a: &Arena, t: usize, d: u8) -> bool
+    decreases d,
+{
+    if d == 0 || t >= a.ns.len() { return false; }
+    match a.ns[t] {
+        Node::Bin(Op::Xor, _, y) => y < a.ns.len() && matches!(a.ns[y], Node::Bin(Op::And, _, _)),
+        Node::Bin(Op::Add | Op::Sub | Op::Mul, x, y) => selects(a, x, d - 1) || selects(a, y, d - 1),
+        _ => false,
+    }
+}
+
+/// A variable that is a place chosen by a condition gets it as the facts have it chosen: what they say of that place they say of the one that MIR has, which has gone one of the ways.
+fn chosen(a: &mut Arena, fs: &Vec<Fact>, t: &mut Mt)
+    requires old(a).wf(), mt_ok(old(a).ns@, *old(t)), facts_in(old(a).ns@, fs@),
+    ensures went_on(*old(a), *final(a), *final(t)),
+{
+    let ghost a0 = *a;
+    proof { lemma_ext(a0, a0); }
+    let mut k: usize = 0;
+    while k < t.ids.len()
+        invariant a.wf(), ext(a0, *a), mt_ok(a.ns@, *t), facts_in(a.ns@, fs@),
+        decreases t.ids.len() - k,
+    {
+        let x = t.ids[k];
+        proof { assert(t.ids@[k as int] < a.ns@.len()); }
+        if selects(a, x, 6) {
+            let ghost a1 = *a;
+            let y = crate::tv_mx::simp(a, fs, x, 16);
+            let ghost a2 = *a;
+            let y = crate::tv_named::named(a, fs, y);
+            proof { lemma_ext_trans(a1, a2, *a); lemma_ext_trans(a0, a1, *a); lemma_mt_ext(a1, *a, *t); }
+            t.ids.set(k, y);
+        }
+        k += 1;
+    }
+}
+
 /// The variables and private objects of the cut `c` at the node. The variables below `V_CUT` are the entry's, which the check knows.
 pub fn at_cut(c: &Stop, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: (Vec<usize>, Vec<usize>))
-    requires old(a).wf(),
+    requires old(a).wf(), facts_in(old(a).ns@, fs@),
     ensures final(a).wf(), ext(*old(a), *final(a)), ids_in(final(a).ns@, r.0@),
 {
     let ghost a0 = *a;
@@ -485,6 +523,9 @@ pub fn at_cut(c: &Stop, a: &mut Arena, fs: &Vec<Fact>, m: &MS, st: &SSt) -> (r: 
     mems(&c.a, &c.cans, a, fs, m, &mut t);
     proof { lemma_ext_trans(a0, a4, *a); }
     called(a, fs, &mut t);
+    let ghost a5 = *a;
+    chosen(a, fs, &mut t);
+    proof { lemma_ext_trans(a0, a5, *a); }
     (t.ids, t.ps)
 }
 
