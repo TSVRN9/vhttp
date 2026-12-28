@@ -272,6 +272,39 @@ proof fn lemma_idle_other(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
+/// ... none of them loss recovery's: the lives of the run are without it.
+#[verifier::spinoff_prover]
+proof fn lemma_idle_plain(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        led_of(run, units, i).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who.contains_key(c),
+        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+    ensures
+        ({
+            let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
+            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+            forall|v: int| 0 <= v < xs.len() ==> !is_rec(#[trigger] xs[v])
+        }),
+{
+    hide(server_ok_run);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+    lemma_unit_at(h, cfg, run, units, i);
+    reveal(unit_at);
+    let j = w.who[c];
+    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+    assert(life_grows(w.ls[j], w2.ls[j]));
+    let xs = b.skip(a.len() as int);
+    lemma_plain_upto(h, cfg, run, units, i + 1);
+    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
+        reveal(all_plain);
+        assert(plain_acts(w2.ls[j].acts));
+        reveal(plain_acts);
+        assert(xs[v] == b[a.len() + v]);
+    }
+}
+
 /// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
 #[verifier::spinoff_prover]
 proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
@@ -301,13 +334,7 @@ proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
     assert(life_grows(w.ls[j], w2.ls[j]));
     let xs = b.skip(a.len() as int);
-    lemma_plain_upto(h, cfg, run, units, i + 1);
-    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
-        reveal(all_plain);
-        assert(plain_acts(w2.ls[j].acts));
-        reveal(plain_acts);
-        assert(xs[v] == b[a.len() + v]);
-    }
+    lemma_idle_plain(h, cfg, run, units, i, c);
     assert(old.slots.dom().contains(c));
     if u is Transmit {
         lemma_idle_transmit(h, cfg, run, units, i, c);

@@ -114,9 +114,20 @@ proof fn lemma_by_lasted_for(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, 
         gone_ok(h, cfg, m, a),
 {
     hide(ending);
-    hide(end_at);
-    hide(ended_for);
     lemma_end_first(h, cfg, m, a, s + 1);
+    lemma_over(h, cfg, m, a, time_of(h, a.take(s + 1)) + ended_for(h, cfg, m, a.take(s + 1), false));
+
+}
+
+/// The end is over: the clause's first ground.
+#[verifier::spinoff_prover]
+proof fn lemma_over(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, t: int)
+    requires
+        end_at(h, cfg, m, a, false) == Some(t),
+        t <= time_of(h, a),
+    ensures
+        gone_ok(h, cfg, m, a),
+{
 }
 
 /// Acts that take nothing in and send nothing but a close leave the closing period as it was.
@@ -162,16 +173,14 @@ proof fn lemma_by_lasted_at(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, s
         gone_ok(h, cfg, m, a),
 {
     hide(ending);
-    hide(end_at);
-    hide(kept_for);
-    hide(kept_upto);
-    hide(time_of);
     let b = a.take(s + 1);
     assert(b.last() == a[s]);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
         lemma_upto_low(h, cfg, m, b, b.last()->Opened_p.frames.len());
     }
     lemma_end_first(h, cfg, m, a, s + 1);
+    lemma_over(h, cfg, m, a, time_of(h, b) + ended_for(h, cfg, m, b, false));
+
 }
 
 /// The acts before `Gone` of such a life: at one address, the first a packet, and the clock only went on.
@@ -485,10 +494,6 @@ proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: in
         gone_ok(h, cfg, m, a),
 {
     hide(ending);
-    hide(end_at);
-    hide(kept_for);
-    hide(kept_upto);
-    hide(time_of);
     let b = a.take(e);
     assert(ended_for(h, cfg, m, b, false) <= kept_for(h, cfg, m, b, false)) by {
         if b.last() is Opened {
@@ -496,6 +501,8 @@ proof fn lemma_ended_by(h: Seq<Ev>, cfg: SpecConfig, m: Life, a: Seq<Act>, e: in
         }
     }
     lemma_end_first(h, cfg, m, a, e);
+    lemma_over(h, cfg, m, a, time_of(h, b) + ended_for(h, cfg, m, b, false));
+
 }
 
 /// Of the whole life of a connection to `x` that we closed.
