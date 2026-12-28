@@ -223,16 +223,15 @@ pub open spec fn lasted_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n:
 }
 
 /// The state of a connection to one address that ended by itself, or for a packet it refused, goes only after three times its PTO; or its time
-/// was up (`waited_at`), the client had sent the reset token (it has no state, and the server need keep none), no packet number was left
-/// for a word, or the path may have failed: we asked whether the client is there, and once the connection is over nobody reads the answer
-/// (`asked_ever`; the same as `asked_path` here, as `one_address` has no packet with a PATH_RESPONSE). Of a connection that ended for a packet it took, `gone_took` speaks.
+/// was up (`waited_at`), no packet number was left for a word, or the path may have failed: we asked whether the client is there, and once the connection is over nobody reads the answer
+/// (`asked_ever`; the same as `asked_path` here, as `one_address` has no packet with a PATH_RESPONSE). That the client reset it is none: a reset
+/// begins a draining period (§10.3.1), or leaves the end of the one there is (§10.2.2). Of a connection that ended for a packet it took, `gone_took` speaks.
 pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
+    l.acts.len() > 0 ==> (l.acts.last() is Gone ==> {
         let a = l.acts.drop_last();
         (exists|s: int| #[trigger] spoke_last(a, s)) ==> {
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-            ||| token_came(h, a, at)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
         }
@@ -269,14 +268,13 @@ pub open spec fn asks_retire(x: Act) -> bool {
 /// connection IDs we had. What a connection does that ended for a later packet of a datagram, for what TLS made of one, or for the first
 /// datagram of all, is not said here.
 pub open spec fn gone_took(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
-    l.acts.len() > 0 ==> (l.acts.last() matches Act::Gone { at } ==> {
+    l.acts.len() > 0 ==> (l.acts.last() is Gone ==> {
         let a = l.acts.drop_last();
         forall|s: int| #[trigger] took_last(a, s) ==> {
             ||| lasted_for(h, cfg, l, a, s + 1)
             ||| asks_retire(a[s])
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-            ||| token_came(h, a, at)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
         }

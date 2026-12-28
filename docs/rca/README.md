@@ -44,6 +44,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `2026-12-25-close-from-a-spent-connection.md`: a close went out though the 1-RTT numbers, not yet written in, were used up; every datagram now comes from a connection of which each space in use can number a packet more (C12).
 - `2026-12-25-token-before-use.md`: a client's reset token counted before anything was sent to its connection ID; the mark is now tied to the send log, and the server's own lives have the `Reset` act that `reset_ok` is about (C6).
+- `2026-12-28-reset-moved-the-end.md`: a stateless reset had a closing connection's end counted anew; the step of every call now keeps the end once there is one (C6).
 - `2026-12-27-legacy-version-superseded.md`: a rule of RFC 8446 that RFC 9846 had tightened; the successor's new sentences are read one by one (C20).
 - `2026-12-27-self-issued-is-not-self-signed.md`: the exemption for self-signed certificates was given to self-issued ones (C20).
 - `2026-12-27-answers-from-a-new-address.md`: a connection followed a datagram to a second address of the server's; the exception's "we never" is now a clause of the master statement (C20).
@@ -188,6 +189,7 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-25-closing-from-an-old-clock.md`: HTTP/3's close inside the pump or after a reset candidate counted its closing period from the connection's last event, so it could be over as it began; every call now ensures a period that ends after the call's own time (C6).
 - `2026-12-25-validated-path-had-a-limit.md`: the amplification limit went on counting after the address was validated, so 2^64 bytes would have ended what may go there; now nothing is counted from the validation on (C6).
 - `2026-12-27-path-size-refused.md`: a small datagram with a path frame was refused unless the most a server may count from the address had no room for 1200 bytes; a duty that a limit excuses goes by the least it must count (C12).
+- `2026-12-28-late-path-response.md`: a path not validated got every path frame at once, however small, also after the client had answered too late for quic; only the first may be small now (C9).
 - `2026-12-26-first-close-refused.md`: a datagram that elicits nothing could go only from a connection already ending, so the close for a reason that ends nothing by itself was refused (C12).
 - `2026-12-26-close-answers-any-name.md`: a close said again was allowed only for a datagram to an ID the client had been told, though the server may answer whatever it attributes to the connection (C12).
 - `2026-12-27-empty-id-not-followed.md`: a client with the zero-length connection ID that moved got no path to be sent on: §9.5 was read of the empty ID too, and the clause for a move excused a missing ID whatever the reason; both now quote §5.1.1 (C12).
@@ -225,5 +227,8 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-27-excuse-had-for-nothing.md`: ten unsent streams excused an eleventh while less than a piece of credit was left, and a permission to close that was not used silenced every duty (C12).
 - `2026-12-27-moved-client-without-a-cid.md`: a client with a zero-length CID that moved got no DCID for the new path, so the server never followed it; the clauses excused a path with no DCID whatever the reason (C6).
 - `2026-12-28-reuse-asked-of-the-active-path-alone.md`: a client back with an ID of ours that it had used at another address got no DCID, though that address's could be shared; `assign_dcid` now asks every path (`none_to_share`) (C6).
+- `2026-12-28-validated-path-robbed.md`: a split of a shared client ID took it from the validated path for an unvalidated one, and the connection closed when that failed; the statements excused any path without an ID (C6).
+- `2026-12-28-reverts-to-the-path-left.md`: a client that came back to a validated path was not the newest of the validation history there, so a copied packet from a false address had the server revert to the path the client had left (RFC 9000 §9.3.2); both statements read the order the same way (C6).
 - `2026-12-28-reply-in-the-turn.md`: a server that had read a request's stream error could answer it as a good one in the same turn, and then owed no RESET_STREAM (C12).
 - `2026-12-28-owed-answer-reset.md`: the statement let a RESET_STREAM stand for the 431, 421 or 501 owed, or cut it with H3_REQUEST_REJECTED; `frame_ok` and `resets_reasoned` narrowed (C12).
+- `2026-12-28-a-deadline-that-moved.md`: a path validation was timed by the PTO as it was when the timer looked, so a late acknowledgement moved its end past the time at which `master::current_path` has the server back (C9).

@@ -6,7 +6,7 @@ use super::*;
 // Spec-only names: erased in a plain build.
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_paths::{path_followed, paths_stand, reaches};
+use crate::api_spec::conn_paths::{ids_stand, path_followed, paths_stand, reaches};
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::v_count_ch;
@@ -28,6 +28,8 @@ use crate::streams::{frame_stream_id, rfc_stream_frame_check, rx_trace_after, st
 use crate::streams::Streams;
 
 verus! {
+
+broadcast use crate::api_spec::conn_paths::lemma_homes_refl;
 
 /// What a received frame is judged by: per space the packet numbers not yet sent, per level the CRYPTO frames received,
 /// the streams (what each received, the limits sent), and both sides' connection IDs.
@@ -746,7 +748,7 @@ pub open spec fn gate_moves(v: SpecConn, path: PathId, p: SpecPlain, v2: SpecCon
     } else {
         0
     }) + v_count_ch(p.frames)
-    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames, v2.cids.peer_cids.zero_len_spec())
+    &&& p.kind is OneRtt && v2.v_recv(p.kind).largest_spec() == Some(p.pn) ==> path_followed(v2.paths.paths, path, p.frames, v2.cids.peer_cids, v2.hs.hs_path)
 }
 
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
@@ -911,13 +913,16 @@ pub proof fn lemma_gate_first(c: SpecConn, path: PathId, len: usize, p: SpecPlai
     lemma_unfold_v_gate_spec(c, path, len, p);
 }
 
-/// The packets a run marks fit the client's first, and the run keeps the client's IDs.
+/// The packets a run marks fit the client's first, a Handshake packet among them came on the handshake's path, and the run keeps the
+/// client's IDs and that path.
 pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
     requires
         marks_run(v, path, len, first, ps, took, v2),
     ensures
         v2.hs.ids == v.hs.ids,
+        v2.hs.hs_path == v.hs.hs_path,
         forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> first_fits(v, len, ps[i]),
+        forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake ==> path == v.hs.hs_path,
     decreases ps.len(),
 {
     reveal(marks_run);
@@ -926,12 +931,19 @@ pub proof fn lemma_marks_first_fit(v: SpecConn, path: PathId, len: usize, first:
         let m = choose|m: SpecConn| marks_run(v, path, len, first, qs, t, m) && #[trigger] packet_runs(m, path, len, first, p, v2)
             && took.last() == packet_taken(m, path, len, first, p);
         lemma_marks_first_fit(v, path, len, first, qs, t, m);
-        assert(v2.hs.ids == m.hs.ids) by {
+        assert(v2.hs.ids == m.hs.ids && v2.hs.hs_path == m.hs.hs_path) by {
             reveal(packet_runs);
             reveal(gate_moves);
         }
         if packet_taken(m, path, len, first, p) {
             lemma_gate_first(m, path, len, p);
+            lemma_unfold_v_gate_spec(m, path, len, p);
+        }
+        assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind is Handshake implies path == v.hs.hs_path by {
+            if i < t.len() {
+                assert(t[i]);
+                assert(qs[i] == ps[i]);
+            }
         }
         assert forall|i: int| 0 <= i < took.len() && #[trigger] took[i] implies first_fits(v, len, ps[i]) by {
             if i < t.len() {
@@ -1010,7 +1022,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
         ps.last().kind is OneRtt,
         new.v_recv(PacketKind::OneRtt).largest_spec() == Some(ps.last().pn),
     ensures
-        path_followed(new.paths.paths, path, ps.last().frames, new.cids.peer_cids.zero_len_spec()),
+        path_followed(new.paths.paths, path, ps.last().frames, new.cids.peer_cids, new.hs.hs_path),
 {
     reveal(conn_marked);
     let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0) && #[trigger] marks_from(v0, path, len, ps, n, v, new, err, took);
@@ -1025,7 +1037,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
     reveal(packet_runs);
     reveal(gate_moves);
     assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
-    assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+    crate::api_spec::conn_paths::lemma_followed_stand(new.paths.paths, v.paths.paths, path, ps.last().frames, new.cids.peer_cids, v.cids.peer_cids, v.hs.hs_path);
 }
 
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
@@ -1169,7 +1181,7 @@ pub open spec fn err_taken(v: SpecConn, path: PathId, len: usize, first: Seq<u8>
 /// No packet was processed from `b` to `a`, nor did the connection's clock move, nor the connection to another path.
 pub open spec fn rx_same(a: SpecConn, b: SpecConn) -> bool {
     &&& a.v_pns_keyed(b) && a.v_now_spec() == b.v_now_spec() && paths_stand(a.paths.paths, b.paths.paths)
-    &&& a.cids.peer_cids.zero_len_spec() == b.cids.peer_cids.zero_len_spec()
+    &&& ids_stand(a.cids.peer_cids, b.cids.peer_cids) && a.hs.hs_path == b.hs.hs_path
 }
 
 pub proof fn lemma_pns_chain(a: SpecConn, b: SpecConn, c: SpecConn)
@@ -1865,6 +1877,7 @@ impl Connection {
             c.pns_keyed(m),
             c.now == m.now,
             paths_stand(c.paths, m.paths),
+            c.peer_cids == m.peer_cids && c.hs_path == m.hs_path,
             c.paths.ids() == m.paths.ids(),
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_frames_judged(o.view_spec(), m.view_spec(), path, len, ps, err),
@@ -1886,6 +1899,9 @@ impl Connection {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
                 && #[trigger] packets_from(v0, path, len, ps, n, v, m.view_spec(), err);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
+            if paths_stand(m.paths, v.paths.paths) {
+                crate::api_spec::conn_paths::lemma_stand(m.paths, c.paths, v.paths.paths);
+            }
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
         }
     }
@@ -1898,6 +1914,7 @@ impl Connection {
             c.pns_keyed(m),
             c.now == m.now,
             paths_stand(c.paths, m.paths),
+            c.peer_cids == m.peer_cids && c.hs_path == m.hs_path,
             c.issued_g@ == m.issued_g@,
             gate_kept(m.view_spec(), c.view_spec(), path, len),
             conn_marked(o.view_spec(), m.view_spec(), path, len, ps, err, took),
@@ -1918,6 +1935,9 @@ impl Connection {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
                 && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took) && err_new(o.view_spec(), m.view_spec(), len, ps, n, err, took);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
+            if paths_stand(m.paths, v.paths.paths) {
+                crate::api_spec::conn_paths::lemma_stand(m.paths, c.paths, v.paths.paths);
+            }
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
             assert(marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took));
             assert(err_new(o.view_spec(), c.view_spec(), len, ps, n, err, took)) by {
