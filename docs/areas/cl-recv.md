@@ -44,7 +44,7 @@ close, and there is a reason for it) still had when it ended (`held_to`; rows e4
 | Corner | Why it is not proved | To close |
 |---|---|---|
 | the life was over by then (`was_over`) | the master asks for `ending`, which has no time and no failed path in the reasons `end_known` gives | row e4-end-wide |
-| a generation that `must_try` leaves out | the old keys' time | row e4-gen-tried |
+| a generation that `must_try` leaves out: keys a packet of the next outdated, or the one before the last once the client answered our update | the old keys' time | row e4-gen-tried |
 | a packet in error in front of another | the last alone is judged: a fault of the server, shown by a run | row gate-walk-errors |
 | turned away out of order (`turned_oddly`) | the acts' offsets are witnesses: a packet that is in the datagram twice may be logged at its second place, and `came_to` does not say that what came later lies behind | row gate-log-offsets: exact offsets in `Opened`, out of quictls' log |
 
