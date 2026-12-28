@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/units_g/dgram.rs b/crates/shell/src/units_g/dgram.rs
-index 7ca14a1a9..e1b8e0ed6 100644
+index 951119cfe..790c59e04 100644
 --- a/crates/shell/src/units_g/dgram.rs
 +++ b/crates/shell/src/units_g/dgram.rs
-@@ -214,7 +214,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+@@ -216,7 +216,7 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
          assert(addr@ == from.b@);
          u.adm.lemma_wf();  // the key is its 32 bytes
      }

@@ -489,8 +489,8 @@ pub proof fn lemma_draw_unit(
         y == 0 ==> quiet_on(h, new.hist),
         0 <= z <= y,
         match u {
-            Unit::Datagram { rnd, .. } | Unit::Pump { rnd, .. } => y == 1 && z == 1 && p2 == p && drawn_pool(m2, m)
-                && rnd == crate::io::rand_of(m2),
+            Unit::Datagram { rnd, .. } => y == 1 && z == 1 && p2 == p && rest_kept(m2, m) && rnd == crate::io::rand_of(m2),
+            Unit::Pump { rnd, .. } => y == 1 && z == 1 && p2 == p && drawn_pool(m2, m) && rnd == crate::io::rand_of(m2),
             Unit::Dropped { pool, .. } => y == 1 && z == 1 && p2 == p && pool == m,
             Unit::Timer { rnd, .. } => if y == 0 {
                 drawn_pool(p2, p) && rnd.conn == p2.subrange(0, quic::conn::RAND_LEN as int)
@@ -502,6 +502,7 @@ pub proof fn lemma_draw_unit(
     ensures
         clock_read(h),
         exists|at: (int, int)| #[trigger] drew_at(h, u, at),
+        y == 1 ==> work_pool(h, m),
         draws_once(run.push(new), units.push(u)),
         at_draw(new.hist, run.push(new), units.push(u), y + 1, p2, m),
 {
@@ -518,7 +519,8 @@ pub proof fn lemma_draw_unit(
     assert(drew_at(h, u, at)) by {
         if y == 1 {
             assert(half_at(h, q, false, m));
-            assert(!(u is Dropped) ==> drawn_pool(m2, m));
+            assert(u is Datagram ==> rest_kept(m2, m));
+            assert(u is Pump ==> drawn_pool(m2, m));
         }
     }
     lemma_taken_unit(run, units, 3 * q + z, u, at, new);

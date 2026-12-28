@@ -676,6 +676,7 @@ mod crates/quic/src/api_spec/mod.rs pub ld_fate ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;
 mod crates/quic/src/api_spec/mod.rs pub road ;
+mod crates/quic/src/api_spec/mod.rs pub road_early ;
 mod crates/quic/src/api_spec/mod.rs pub ack_due ;
 mod crates/quic/src/api_spec/mod.rs pub path_by ;
 mod crates/quic/src/api_spec/mod.rs pub path_heard ;
@@ -1405,6 +1406,7 @@ ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs push
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub amps ;
+mod crates/shell/src/lib.rs pub amps_low ;
 mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub blind ;
@@ -1485,6 +1487,8 @@ mod crates/shell/src/lib.rs pub home_idle ;
 mod crates/shell/src/lib.rs pub home_wake ;
 mod crates/shell/src/lib.rs pub home_new ;
 mod crates/shell/src/lib.rs pub home_early ;
+mod crates/shell/src/lib.rs pub home_first ;
+mod crates/shell/src/lib.rs pub home_first_wake ;
 mod crates/shell/src/lib.rs pub home_crypto ;
 mod crates/shell/src/lib.rs pub home_over ;
 mod crates/shell/src/lib.rs pub home_replies ;
@@ -1538,6 +1542,7 @@ mod crates/shell/src/lib.rs pub turn_lives ;
 mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub assembly ;
 mod crates/shell/src/lib.rs pub shut_owes ;
+mod crates/shell/src/lib.rs pub rest_credit ;
 mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub uses_hs ;
 mod crates/shell/src/lib.rs pub drain_told ;

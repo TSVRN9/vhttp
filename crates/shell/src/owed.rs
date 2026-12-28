@@ -484,6 +484,7 @@ pub proof fn lemma_step_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
         step_known(run[i], units[i], run[i + 1], led_of(run, units, i).0, led_of(run, units, i + 1).0),
         grows(led_of(run, units, i).0.ls, led_of(run, units, i + 1).0.ls),
 {
+    hide(server_ok_run);
     lemma_led_step(h, cfg, run, units, i);
     lemma_step_facts(h, cfg, run, units, i);
     lemma_h3_upto(h, cfg, run, units, i);

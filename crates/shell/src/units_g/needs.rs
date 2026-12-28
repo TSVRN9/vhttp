@@ -152,6 +152,8 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
     )
         ensures
             receive_step(old, d, path, now, r, new, ev) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
+            // on draws that are all its own IDs a connection issues none
+            receive_step(old, d, path, now, r, new, ev) && quictls::cids::rand_own(old, r) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
             timeout_step(old, now, rand, new, ev) ==> issues_from(qlog(old), qlog(new), part_ranges(rand)),
             pump_step(old, now, r, new, ev, prog) ==> issues_from(qlog(old), qlog(new), rand_ranges(r)),
             quictls::api::qs_reset_step(old, d, now, new, ev) ==> issues_from(qlog(old), qlog(new), Seq::empty()),
