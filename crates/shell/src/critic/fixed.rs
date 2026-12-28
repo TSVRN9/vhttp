@@ -101,6 +101,7 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 /// MM-6: a packet that opens to a connection error is passed over.
 pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
+        !over_then(h, cfg, l, b, at),
         refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p),
         tries_gen(h, cfg, l, a, p.kind, g, p.pn),
         !was_opened(b, p.kind, p.pn),

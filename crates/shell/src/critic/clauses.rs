@@ -696,6 +696,7 @@ pub proof fn lemma_owned_twice_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
 /// The client's Stateless Reset, in a datagram no packet of which opened, is passed over (RFC 9000 §10.3.1).
 pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int)
     requires
+        !over_by(h, cfg, l, b, at),
         is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) && !ending(h, cfg, l, b),
         forall|i: int| 0 <= i < b.len() ==> !((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at),
     ensures
@@ -706,6 +707,7 @@ pub proof fn lemma_reset_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a
 /// So the statement refuses the whole account: no connection opened a packet of that datagram.
 pub proof fn lemma_reset_ignored_by_all_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, a: Seq<Act>, at: int)
     requires
+        !over_by(h, cfg, ls[j], in_turn(h, ls[j], at), at),
         0 <= j < ls.len() && until_tick(ls[j], tick_of(h, at)) == Some(a),
         !gone_by(ls[j], at) && takes_from(h, a, ev_peer(h[at])),
         is_reset_to(h, a.push(Act::Tick { at: tick_of(h, at) }), ev_data(h[at]), ev_peer(h[at])),

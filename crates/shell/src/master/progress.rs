@@ -1114,7 +1114,7 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
             k,
             g,
             read_against(l, a, at, k),
-        ) matches Ok((Some(q), _)) && q == p) ==> was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b) || passed_over(
+        ) matches Ok((Some(q), _)) && q == p) ==> over_then(h, cfg, l, b, at) || was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b) || passed_over(
             h,
             cfg,
             l,
@@ -1147,16 +1147,16 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         p.kind,
         g,
         p.pn,
-    ) ==> was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+    ) ==> over_then(h, cfg, l, b, at) || was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened.
+/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`).
 pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> ending(h, cfg, l, b) || exists|i: int|
+    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> over_by(h, cfg, l, b, at) || ending(h, cfg, l, b) || exists|i: int|
         0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 

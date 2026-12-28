@@ -184,6 +184,7 @@ pub proof fn lemma_old_keys_kept_longer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: 
 /// come, and it passes over the packet `p` that opens under the old ones. A client that hears of the update late sends such packets.
 pub proof fn lemma_old_keys_dropped_unanswered_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, l, b, at),
         gen_sent(a) == gen_got(a) + 1,
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_got(a), a.len(), p) && addressed(h, cfg, l, at, p),
@@ -212,6 +213,7 @@ pub proof fn lemma_hasty_update_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
 /// And the update a client may send is owed: its number is above one of the packets opened under the keys in use.
 pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, i: int)
     requires
+        !over_then(h, cfg, l, b, at),
         0 <= i < a.len() && (a[i] matches Act::Opened { gen, p: q, .. } && q.kind is OneRtt && gen == gen_used(a) && q.pn < p.pn),
         p.kind is OneRtt,
         taken_ok(h, cfg, l, a, at, off, gen_used(a) + 1, a.len(), p) && addressed(h, cfg, l, at, p),
@@ -230,6 +232,7 @@ pub proof fn lemma_update_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
 /// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
 pub proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, l, b, at),
         tries_gen(h, cfg, l, a, p.kind, gen, p.pn),
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p) && addressed(h, cfg, l, at, p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, read_against(l, a, at, p.kind)) matches Ok((Some(q), _)) && q == p,
@@ -304,6 +307,7 @@ pub proof fn lemma_missed_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 /// No later datagram may be treated so.
 pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, l, b, at),
         missed(h, cfg, l, a, b, at, off, g, p),
     ensures
         !all_opened(h, cfg, l, a, b, at),
@@ -349,6 +353,7 @@ proof fn lemma_short_number_read_two_ways_rejects()
 /// passed over for good.
 pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, ls[0], in_turn(h, ls[0], at), at),
         ls.len() == 1 && ls[0].acts.len() > 0,
         born(ls[0]) == at,
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
@@ -363,6 +368,7 @@ pub proof fn lemma_first_datagram_rest_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: 
 /// was no fault of any server.
 pub proof fn lemma_birth_turn_datagram_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, off: nat, g: nat, p: SpecPlain)
     requires
+        !over_then(h, cfg, ls[0], in_turn(h, ls[0], at), at),
         ls.len() == 1,
         0 <= at < h.len() && h[at] is Recv && !unlucky_turn(h, ls, at),
         born_with(h, ls[0], at) && !gone_by(ls[0], at) && takes_from(h, ls[0].acts.take(1), ev_peer(h[at])),

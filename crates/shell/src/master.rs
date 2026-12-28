@@ -463,6 +463,20 @@ pub open spec fn was_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: int, at: int)
     crate::over::over_since(l, m) && end_known(h, cfg, l, l.acts.take(m), at)
 }
 
+/// Life `l` was over when `h[at]` came, after acts it had by then, all of them among `b`.
+#[verifier::opaque]
+pub open spec fn over_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int) -> bool {
+    exists|m: int| #[trigger] had_by(l, at, m) && m <= b.len() && was_over(h, cfg, l, m, at)
+}
+
+/// Life `l` was over when `h[at]` came, or became so within its turn: then nothing of the datagram, or no more of it, need be taken in. An endpoint
+/// discards the state of a connection that timed out (RFC 9000 §10.1: "silently closed and its state is discarded"), and one that is closing or draining
+/// need read nothing more of what comes (§10.2). `was_over` asks that nothing was taken in from there on and that there is a reason why.
+#[verifier::opaque]
+pub open spec fn over_then(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int) -> bool {
+    over_by(h, cfg, l, b, at) || over_by(h, cfg, l, b, at + 1)
+}
+
 /// The turns in which a connection that has something to do may be passed over for others.
 pub open spec fn stall_turns() -> nat {
     1024

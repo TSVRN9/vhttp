@@ -51,7 +51,7 @@ pub open spec fn asked_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
 
 /// What the two clauses say of it.
 pub open spec fn seen_to(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, bad: bool) -> bool {
-    was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
+    over_then(h, cfg, l, b, at) || was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p)
 }
 
 /// A packet asked for is seen to.
@@ -69,7 +69,7 @@ pub proof fn lemma_all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert forall|off: nat, k: PacketKind, g: nat, p: SpecPlain|
         #![trigger unprotected(h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)), taken_ok(h, cfg, l, a, at, off, g, a.len(), p)]
         taken_ok(h, cfg, l, a, at, off, g, a.len(), p) && addressed(h, cfg, l, at, p) && p.kind == k && tries_gen(h, cfg, l, a, k, g, p.pn) && (unprotected(
-            h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)) matches Ok((Some(q), _)) && q == p) implies was_opened(b, k, p.pn) || forgotten(
+            h, cfg, l, a, ev_data(h[at]), off, k, g, read_against(l, a, at, k)) matches Ok((Some(q), _)) && q == p) implies over_then(h, cfg, l, b, at) || was_opened(b, k, p.pn) || forgotten(
         a, k, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, false));
     }
@@ -94,7 +94,7 @@ pub proof fn lemma_errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         errors_seen(h, cfg, l, a, b, at),
 {
     assert forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_read(h, cfg, l, a, at, off, g, p, c) && addressed(h, cfg, l, at, p) && tries_gen(
-        h, cfg, l, a, p.kind, g, p.pn) implies was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
+        h, cfg, l, a, p.kind, g, p.pn) implies over_then(h, cfg, l, b, at) || was_opened(b, p.kind, p.pn) || forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b) || passed_over(h, cfg, l, a, b, at, off, p) by {
         lemma_refused_asked(h, cfg, l, a, at, off, g, p, c);
         assert(packet_met(h, cfg, l, a, b, at, off, g, p, true));
     }
