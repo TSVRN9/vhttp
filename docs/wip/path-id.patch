@@ -1,0 +1,499 @@
+diff --git a/crates/quic/src/api_spec/conn_paths.rs b/crates/quic/src/api_spec/conn_paths.rs
+index caecd26b9..0ef572ad5 100644
+--- a/crates/quic/src/api_spec/conn_paths.rs
++++ b/crates/quic/src/api_spec/conn_paths.rs
+@@ -61,6 +61,32 @@ pub open spec fn reaches(c: crate::path::Paths, q: PathId) -> bool {
+     c.path(q).dcid is Some && !c.path(q).mtu_failed
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
++//# Due to network changes outside
++//# the control of its peer, an endpoint might receive packets from a new
++//# source address with the same Destination Connection ID field value,
++//# in which case it MAY continue to use the current connection ID with
++//# the new remote address while still sending from the same local
++//# address.
++/// No path's DCID is `q`'s to share: on no other path that has one did the peer last use the CID of ours that it last used on `q`.
++pub open spec fn none_to_share(c: crate::path::Paths, q: PathId) -> bool {
++    forall|r: PathId| #[trigger] c.has(r) && r != q && c.path(q).peer_used is Some && c.path(r).peer_used == c.path(q).peer_used
++        ==> c.path(r).dcid is None
++}
++
++/// `none_to_share` in use: a path on which the peer used the same CID, and which has a DCID, refutes it.
++pub proof fn lemma_none_to_share_rejects(c: crate::path::Paths, q: PathId, r: PathId)
++    requires
++        c.has(r),
++        r != q,
++        c.path(q).peer_used is Some,
++        c.path(r).peer_used == c.path(q).peer_used,
++        c.path(r).dcid is Some,
++    ensures
++        !none_to_share(c, q),
++{
++}
++
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-9.1
+ //# PATH_CHALLENGE, PATH_RESPONSE, NEW_CONNECTION_ID, and PADDING frames
+ //# are "probing frames", and all other frames are "non-probing frames".
+diff --git a/crates/quic/src/cid.rs b/crates/quic/src/cid.rs
+index 11ff778a8..d8817cb30 100644
+--- a/crates/quic/src/cid.rs
++++ b/crates/quic/src/cid.rs
+@@ -3818,6 +3818,7 @@ impl PeerCids {
+             (r is None) == (forall|i: int|
+                 0 <= i < old(self).entries().len() ==> (#[trigger] old(self).entries()[i]).3),
+             r is None ==> *final(self) == *old(self),
++            r is None ==> final(bud).asked() <= old(bud).asked(),
+             r matches Some(c) ==> exists|i: int|
+                 0 <= i < old(self).entries().len() && !(#[trigger] old(self).entries()[i]).3
+                     && c@ == old(self).entries()[i].1@ && final(self).entries() == old(self).entries().update(
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 5873deeac..cd72dca47 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -2,6 +2,8 @@
+ 
+ use super::*;
+ #[cfg(verus_keep_ghost)]
++use crate::api_spec::conn_paths::none_to_share;
++#[cfg(verus_keep_ghost)]
+ use crate::api::recovery::sp;
+ #[cfg(verus_keep_ghost)]
+ use crate::rec_frames::frame_of_desc;
+@@ -41,9 +43,14 @@ pub open spec fn c_rw_stale() -> nat {
+     crate::cid::c_pc_walk() + c_rw_active() + c_path_walk() * (1 + c_rw_path())
+ }
+ 
+-/// `assign_owed`: every path, an unused CID each at most.
++/// `assign_dcid`: an unused CID, or else another path's to share.
++pub open spec fn c_assign() -> nat {
++    crate::cid::c_pc_walk() + c_path_walk()
++}
++
++/// `assign_owed`: every path, a DCID each at most.
+ pub open spec fn c_owed() -> nat {
+-    c_path_walk() * (1 + crate::cid::c_pc_walk())
++    c_path_walk() * (1 + c_assign())
+ }
+ 
+ /// `issue_cids`: four attempts, each with its routing update.
+@@ -603,6 +610,7 @@ impl Connection {
+             final(self).lc == old(self).lc,
+             final(self).clocks_kept(*old(self)),
+             !r ==> final(self).paths == old(self).paths && final(self).peer_cids == old(self).peer_cids,
++            !r ==> final(bud).asked() <= old(bud).asked(),
+             !r ==> forall|i: int|
+                 0 <= i < old(self).peer_cids.entries().len() ==> (
+                 #[trigger] old(self).peer_cids.entries()[i]).3,
+@@ -639,17 +647,18 @@ impl Connection {
+     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+     //# more than one destination address.
+     /// Gives `q`, if it has none, the active path's DCID if that is empty (the client chose no CID: there is nothing else to
+-    /// send to, and nothing to link, §9.5) or if the peer used one CID on both (§9.5 MAY, NAT rebinding), else an unused CID.
+-    /// With neither it stays None: nothing is sent to `q`.
++    /// send to, and nothing to link, §9.5) or if the peer used one CID on both (§9.5 MAY, NAT rebinding), else an unused CID,
++    /// else the DCID of any other path on which the peer used the CID it used on `q` (the same MAY).
++    /// With none of these it stays None: nothing is sent to `q`.
+     #[verifier::spinoff_prover]
+     pub(super) fn assign_dcid(&mut self, q: PathId, _rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+         requires
+-            old(bud).n() >= crate::cid::c_pc_walk(),
++            old(bud).n() >= c_assign(),
+             old(self).wf(),
+             old(self).paths.has(q),
+         ensures
+             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
++            old(bud).n() - final(bud).n() <= c_assign(),
+             final(self).lc == old(self).lc,
+             Connection::n9_kept(*old(self), *final(self)),
+             final(self).amp_grew(*old(self)),
+@@ -666,6 +675,8 @@ impl Connection {
+             peer_ids_held(old(self).peer_cids, final(self).peer_cids),
+             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
+             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(q).dcid is Some,
++            // RFC 9000 §9.5: `q` stays without only if no path has a DCID that the peer's reuse lets `q` share.
++            final(self).paths.path(q).dcid is None ==> none_to_share(final(self).paths, q),
+     {
+         proof { reveal(parts::wf_parts); }
+         if self.paths.dcid(q).is_some() {
+@@ -692,7 +703,7 @@ impl Connection {
+         }
+         if empty || self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+             proof { Budget::ask(bud, m_cid()); }
+-            let d = self.active_dcid(a);
++            let d = self.held_dcid(a);
+             proof {
+                 if empty {
+                     reveal(parts::wf_dcids);
+@@ -706,8 +717,22 @@ impl Connection {
+             proof {
+                 assert(s0.not_stale(a));
+             }
+-        } else {
+-            self.fresh_dcid(q, Tracked(bud));
++        } else if !self.fresh_dcid(q, Tracked(bud)) {
++            match self.rebound_holder(q, Tracked(bud)) {
++                Some(r) => {
++                    proof { Budget::ask(bud, m_cid()); }
++                    let d = self.held_dcid(r);
++                    proof {
++                        self.lemma_may_share(q, r, d@);
++                    }
++                    proof { Budget::ask(bud, m_cid()); }
++                    self.hold_dcid(q, Some(d.as_slice()));
++                    proof {
++                        assert(s0.not_stale(r));
++                    }
++                },
++                None => {},
++            }
+         }
+         proof {
+             assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
+@@ -761,10 +786,10 @@ impl Connection {
+                 Connection::crx_kept(*old(self), *self),
+                 n <= c_path_walk(),
+                 old(bud).n() >= c_owed(),
+-                old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
++                old(bud).n() - bud.n() <= i * (1 + c_assign()),
+             decreases n - i,
+         {
+-            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
++            proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_assign()); }
+             tick(Tracked(bud), 1);
+             proof { reveal(parts::wf_parts); }
+             let q = self.path_at(i);
+@@ -775,16 +800,70 @@ impl Connection {
+             }
+             i += 1;
+         }
+-        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
++        proof { lemma_walk_end(i as nat, c_path_walk(), 1 + c_assign()); }
+     }
+ 
+-    /// A copy of the DCID of the active path `a`, to hand to another path: no unused CID, and
++    /// A path other than `q` that has a DCID and on which the peer last used the CID of ours that it used on `q`.
++    pub(super) fn rebound_holder(&self, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
++        requires
++            old(bud).n() >= c_path_walk(),
++            self.paths.wf(),
++            self.paths.has(q),
++        ensures
++            final(bud).asked() <= old(bud).asked(),
++            old(bud).n() - final(bud).n() <= c_path_walk(),
++            r matches Some(p) ==> p != q && self.paths.has(p) && self.paths.path(p).dcid is Some && self.paths.path(q).peer_used is Some
++                && self.paths.path(p).peer_used == self.paths.path(q).peer_used,
++            r is None ==> none_to_share(self.paths, q),
++    {
++        proof { self.paths.lemma_wf(); }
++        if self.paths.peer_used(q).is_none() {
++            return None;
++        }
++        let n = self.paths.len();
++        let mut i: usize = 0;
++        while i < n
++            invariant
++                bud.asked() <= old(bud).asked(),
++                self.paths.wf(),
++                self.paths.has(q),
++                self.paths.path(q).peer_used is Some,
++                n == self.paths.ids().len(),
++                i <= n,
++                forall|k: int|
++                    #![trigger self.paths.ids()[k]]
++                    0 <= k < i && self.paths.ids()[k] != q && self.paths.path(self.paths.ids()[k]).peer_used
++                        == self.paths.path(q).peer_used ==> self.paths.path(self.paths.ids()[k]).dcid is None,
++                n <= c_path_walk(),
++                old(bud).n() >= c_path_walk(),
++                old(bud).n() - bud.n() == i,
++            decreases n - i,
++        {
++            tick(Tracked(bud), 1);
++            let p = self.path_at(i);
++            if p != q && self.paths.dcid(p).is_some() && opt_eq(self.paths.peer_used(p), self.paths.peer_used(q)) {
++                return Some(p);
++            }
++            i += 1;
++        }
++        proof {
++            assert forall|p: PathId| #[trigger] self.paths.has(p) && p != q && self.paths.path(p).peer_used == self.paths.path(q).peer_used
++                implies self.paths.path(p).dcid is None by {
++                let k = choose|k: int| 0 <= k < self.paths.ids().len() && self.paths.ids()[k] == p;
++                assert(self.paths.ids()[k] == p);
++            }
++        }
++        None
++    }
++
++    /// A copy of the DCID of path `a`, to hand to another path: no unused CID, and
+     /// §9.5's pair rule makes every holder agree with `a`.
+-    pub(super) fn active_dcid(&self, a: PathId) -> (d: Vec<u8>)
++    pub(super) fn held_dcid(&self, a: PathId) -> (d: Vec<u8>)
+         requires
+             self.wf_rest(),
+             self.dcids_weak(),
+-            a == self.paths.active_spec(),
++            self.paths.has(a),
++            self.paths.path(a).dcid is Some,
+         ensures
+             self.paths.path(a).dcid == Some(d@),
+             d@.len() <= MAX_CID_LEN,
+@@ -1649,7 +1728,7 @@ impl Connection {
+             }
+         } else if self.paths.peer_used(q).is_some() && opt_eq(self.paths.peer_used(q), self.paths.peer_used(a)) {
+             proof { Budget::ask(bud, m_cid()); }
+-            let d = self.active_dcid(a);
++            let d = self.held_dcid(a);
+             proof { self.lemma_may_share(q, a, d@); }
+             proof { Budget::ask(bud, m_cid()); }
+             self.hold_dcid(q, Some(d.as_slice()));
+@@ -2361,12 +2440,12 @@ impl Connection {
+         Tracked(bud): Tracked<&mut Budget>,
+     )
+         requires
+-            old(bud).n() >= crate::cid::c_pc_walk(),
++            old(bud).n() >= c_assign(),
+             old(self).wf(),
+             old(self).paths.has(path),
+         ensures
+             final(bud).asked() <= old(bud).asked() + 2 * m_cid(),
+-            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
++            old(bud).n() - final(bud).n() <= c_assign(),
+             // C8: no close here (docs/design/rfcq-verus.md).
+             final(self).lc == old(self).lc,
+             Connection::n9_from(*old(self), *final(self), rand@),
+@@ -2396,6 +2475,11 @@ impl Connection {
+                 ==> final(self).paths.path(path).owed,
+             // RFC 9000 §9: a client with a zero-length CID can be answered at any address.
+             old(self).peer_cids.zero_len_spec() ==> final(self).paths.path(path).dcid is Some,
++            // RFC 9000 §9.5: nor does an address stay without a DCID that the peer's reuse lets it share.
++            path != old(self).paths.active_spec() && final(self).paths.path(path).dcid is None ==> none_to_share(
++                final(self).paths,
++                path,
++            ),
+     {
+         if path == self.paths.active() {
+             // `on_path_response` starts the second validation unless this datagram's draws for it were spent
+@@ -2444,6 +2528,8 @@ impl Connection {
+                     == final(self).paths.path(path).peer_used,
+             final(self).paths.path(path).dcid == old(self).paths.path(path).dcid,
+             final(self).peer_used_kept(*old(self)),
++            // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
++            forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+             final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(self).paths.path(path).mtu_failed == old(self).paths.path(path).mtu_failed,
+             Connection::rs_kept(*old(self), *final(self)),
+@@ -2536,6 +2622,8 @@ impl Connection {
+                     == final(self).paths.path(path).peer_used,
+             final(self).paths.path(path).dcid == old(self).paths.path(path).dcid,
+             final(self).peer_used_kept(*old(self)),
++            // What a path could not share before, it cannot after (no DCID and no `peer_used` changes).
++            forall|q: PathId| #[trigger] none_to_share(old(self).paths, q) ==> none_to_share(final(self).paths, q),
+             final(self).paths.active_spec() == if old(self).paths.path(path).dcid is Some && !old(
+                 self,
+             ).paths.path(path).mtu_failed {
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index ffdc3b8bc..65581da31 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -3308,7 +3308,7 @@ impl Connection {
+             final(self).paths.path(path).peer_used == Some(dcid@),
+             final(self).paths.ids() == old(self).paths.ids(),
+             final(self).crypto_kept_g(*old(self), 0),
+-            old(bud).n() - final(bud).n() + crate::cid::c_pc_walk() <= c_record(k),
++            old(bud).n() - final(bud).n() + super::cids::c_assign() <= c_record(k),
+             Connection::rs_left(*old(self), *final(self)),
+             final(self).burst_live(),
+             Connection::streams_cut(*old(self), *final(self)),
+diff --git a/crates/quic/src/conn/rx_cost.rs b/crates/quic/src/conn/rx_cost.rs
+index 7e9f08af9..e406b1c92 100644
+--- a/crates/quic/src/conn/rx_cost.rs
++++ b/crates/quic/src/conn/rx_cost.rs
+@@ -50,7 +50,7 @@ pub open spec fn c_gate() -> nat {
+ /// burst allowance (RFC 9002 §7.7), the pairs its DCID breaks (`note_peer_used`), an unused CID for its path
+ /// (`after_one_rtt`), and for a Handshake packet at most the Initial space's discard.
+ pub open spec fn c_record(k: PacketKind) -> nat {
+-    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + if k is Handshake {
++    c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + super::cids::c_assign() + if k is Handshake {
+         c_disc()
+     } else {
+         0
+@@ -179,7 +179,7 @@ proof fn lemma_plains_unit(ps: Seq<SpecPlain>)
+         lemma_plains_unit(ps.drop_last());
+         lemma_frames_unit(p.frames);
+         crate::api::cost::lemma_rec_cost_values();
+-        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + crate::cid::c_pc_walk() + c_disc() <= c_unit()) by (compute);
++        assert(1 + c_gate() + c_rp_add() + crate::api::cost::x_rec(0) + c_path_walk() + super::cids::c_assign() + c_disc() <= c_unit()) by (compute);
+         assert(c_unit() * (plains_load(ps.drop_last()) + (1 + frames_load(p.frames))) == c_unit() * plains_load(
+             ps.drop_last(),
+         ) + c_unit() + c_unit() * frames_load(p.frames)) by (nonlinear_arith);
+diff --git a/crates/quic/tests/shared_id.rs b/crates/quic/tests/shared_id.rs
+new file mode 100644
+index 000000000..45a8d8cdd
+--- /dev/null
++++ b/crates/quic/tests/shared_id.rs
+@@ -0,0 +1,89 @@
++//! RFC 9000 §9.5: a client that moves with a connection ID of ours that it used before may be answered with the ID that went there, on
++//! whichever of its addresses that was (docs/rca/2026-12-28-reuse-asked-of-the-active-path-alone.md).
++mod common;
++
++use common::*;
++use quic::conn::*;
++use quic::datagram::*;
++use quic::frame::Frame;
++use quic::lifecycle::Phase;
++use quic::payload::PacketKind;
++use vstd::prelude::Tracked;
++
++const D1: [u8; 8] = [0xd1; 8];
++
++struct Client {
++    c: Connection,
++    pn: u64,
++    /// The server's connection IDs, as its NEW_CONNECTION_ID frames give them.
++    ids: Vec<Vec<u8>>,
++}
++
++impl Client {
++    fn drain(&mut self, now: u64) {
++        while let Some(d) = self.c.poll_transmit_b(now, Tracked::assume_new()) {
++            for p in d.packets.iter() {
++                for f in p.frames.iter() {
++                    if let Frame::NewConnectionId { cid, .. } = f {
++                        self.ids.push(cid.to_vec());
++                    }
++                }
++            }
++        }
++    }
++
++    fn send(&mut self, path: PathId, dcid: Vec<u8>, frames: Vec<Frame>, now: u64) {
++        let p = PlainPacket { kind: PacketKind::OneRtt, dcid, scid: vec![], token: vec![], pn: self.pn, frames };
++        self.pn += 1;
++        self.c.on_datagram_b(path, 1200, vec![p], None, now, &rnd(10 + self.pn as u8), Tracked::assume_new());
++        self.drain(now);
++    }
++}
++
++fn open() -> Client {
++    let first = || PlainPacket {
++        kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
++        frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
++    };
++    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
++    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
++    let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
++    c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
++    c.on_peer_params(&ptp(), 10);
++    c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
++    let mut t = Client { c, pn: 0, ids: vec![] };
++    t.drain(20);
++    t
++}
++
++/// The client gives one spare ID. It goes to path 1 and back to path 0, which keeps ours `L0`; then it comes from path 2 with the ID of
++/// ours that it used on path 1. No unused ID is left, and the active path's may not go there.
++#[test]
++fn the_id_of_the_other_path_goes_to_the_new_address() {
++    let mut t = open();
++    t.send(0, L0.to_vec(), vec![Frame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: D1.to_vec(), reset_token: [1; 16] }], 1_000);
++    let other = t.ids[0].clone();
++    assert_ne!(other, L0.to_vec());
++    t.send(1, other.clone(), vec![Frame::Ping], 2_000);
++    assert_eq!(t.c.path_dcid(1), Some(D1.to_vec()));
++    t.send(0, L0.to_vec(), vec![Frame::Ping], 3_000);
++    assert_eq!(t.c.active_path(), 0);
++    assert_eq!(t.c.path_dcid(0), Some(C1.to_vec()));
++    t.send(2, other, vec![Frame::Ping], 4_000);
++    assert_eq!(t.c.phase(), Phase::Open);
++    assert_eq!(t.c.path_dcid(2), Some(D1.to_vec()));
++    assert_eq!(t.c.active_path(), 2);
++}
++
++/// An ID of ours that the client used on no address that has one of its IDs joins nothing: the new address gets none.
++#[test]
++fn an_id_of_ours_used_nowhere_else_shares_nothing() {
++    let mut t = open();
++    t.send(0, L0.to_vec(), vec![Frame::NewConnectionId { seq: 1, retire_prior_to: 0, cid: D1.to_vec(), reset_token: [1; 16] }], 1_000);
++    let (one, two) = (t.ids[0].clone(), t.ids[1].clone());
++    t.send(1, one, vec![Frame::Ping], 2_000);
++    t.send(0, L0.to_vec(), vec![Frame::Ping], 3_000);
++    t.send(2, two, vec![Frame::Ping], 4_000);
++    assert_eq!(t.c.path_dcid(2), None);
++    assert_eq!(t.c.active_path(), 0);
++}
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index dc4be0808..30348d6f3 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -383,7 +383,7 @@ close-unkeyed	12	closed	fn:tx_sealed	docs/areas/cl-owes.md	Asked by cl-tlsens2 (
+ mm-loss-frames	12	closed	fn:lemma_old_ack_waited_rejects	docs/areas/cl-stmt.md	RFC 9002 §6.1.2, A.7 (finding of cl-recacts, for a ruling in cl-witness): `master::loss_wait` takes the largest number that ANY ACK frame of a packet with news names; the code, A.7 frame by frame, sets the loss time by the numbers named up to the last frame that was news. History that shows it: 5 (ack-eliciting) and 6 (ack-eliciting) in flight, 7 an ACK-only packet; the client opens one packet with ACK{5} and then ACK{7}. The code has no loss time (nothing in flight is below 5), so its PTO may expire; the model says `lost_at` for 6, so `act_ok` refuses the lawful `Act::Pto`. Until ruled, home_wait.rs and home_pto.rs speak of lives whose packets hold one ACK frame each (`singles`). Done (cl-stmt, MM-143): `loss_wait` reads `waited`, frame by frame; `pto_due` and home_wait.rs are of any packet, and `singles` is gone.
+ mm-dropped-act	12	closed	doc:docs/areas/cl-acts-paths.md	docs/areas/cl-recacts.md	RFC 9002 §5, §6 (finding of cl-recacts): no run writes `Act::Dropped` (exact.rs, woven.rs), though the path table evicts a path. If the client comes back to an address whose path was evicted, the code starts its round trip and window again (`rtt_init`), and the model keeps the old ones. Missing: the eviction in the acts, by quic's `LdAct::Path` on a slot that had a path. Not so (cl-acts-paths): no connection or shell calls the eviction (`Paths::evict_for_new`), so no run drops a path and there is nothing to write; the act comes with the wiring (row sc-cf-path-evict).
+ mm-active-path	12	closed	fn:lemma_moves_without_id_rejects	docs/areas/cl-stmt.md	RFC 9000 §9.3, RFC 9002 A.8 (finding of cl-recacts, for a ruling in cl-witness): `master::current_path` is the path of the highest-numbered non-probing packet opened, and quic's active path is not always that: `migrate_to` stays where it is when no connection ID is left for the new path or the path failed its MTU check. `pto_at`, `loss_wait` and `lost_ok` read the round trip of `current_path`; the timer reads the active path's. A client that migrates with no spare ID shows it. Done (cl-stmt, MM-144): `Act::Path` says where the connection is when it cannot go where the packet just opened came from; `path_ok` asks for the ground, no connection ID left (RFC 9000 §9.5) or a path too small (§14.2). That a run writes it is row mm-path-act.
+-mm-path-act	12	open	-	docs/areas/cl-recacts.md	RFC 9000 §9.3, §9.5, §14.2 (cl-stmt, cl-recacts): `path_ok` of the `Act::Path` that a run writes. Written: the whole lives have the act right after the last packet a unit opened, wherever the connection is not where the packets alone would have it (`pathed::pathed`, woven.rs). Proved after every unit (`roads::roads_told`, in `story::accounted_by`; `critic::roads`): if a 1-RTT packet the unit opened moves a connection (`pathed::follows`), the connection is at the address it came from, or no path the slot has there can be sent on (`conn_paths::reaches`: no connection ID, or its MTU check failed) and the act stands after the packet. Not proved, and so no `path_ok`: (1) that a path without an ID means `no_id_for` in the acts: that no unused ID of the client's is left, with the ID table tied to the NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames of the acts; and `assign_dcid` shares an ID with the active path alone, `cid_for` allows any address the client reached with the same ID of ours; (3) that a failed MTU check gives `too_small`; (4) `to == was`: the active path's address is `current_path` before the packet, also after a path was given up (`last_valid` passes over the paths that are `path_failed`, quic over one that is not validated or is too small); (5) a close repeated on the path that a connection closed on (`stays_to_close`) after the validation of that path failed goes where `fall_back` says, and the clause knows the address before the packet alone, and where the packet retired the ID of the active path (`other_home`) `unusable` of that one; a connection that is not open after the unit gets no act. Gone since (cl-acts-paths): (2), a client with an empty Source CID gets the empty DCID on each path it is heard on (row dq-migrate-zero-cid) and no `no_id_for` holds of it; (6), the act is written wherever it is due (`roads::led_there` has no excuse for a slot without the address: `receive_step` and `pump_step` say the path table keeps its invariant, and the slot holds its paths' addresses). The numbers of the others stay.
++mm-path-act	12	open	-	docs/areas/cl-recacts.md	RFC 9000 §9.3, §9.5, §14.2 (cl-stmt, cl-recacts): `path_ok` of the `Act::Path` that a run writes. Written: the whole lives have the act right after the last packet a unit opened, wherever the connection is not where the packets alone would have it (`pathed::pathed`, woven.rs). Proved after every unit (`roads::roads_told`, in `story::accounted_by`; `critic::roads`): if a 1-RTT packet the unit opened moves a connection (`pathed::follows`), the connection is at the address it came from, or no path the slot has there can be sent on (`conn_paths::reaches`: no connection ID, or its MTU check failed) and the act stands after the packet. Not proved, and so no `path_ok`: (1) that a path without an ID means `no_id_for` in the acts: that no unused ID of the client's is left, with the ID table tied to the NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames of the acts; (`assign_dcid` shares from any path whose last ID of ours is this one's, `conn_paths::none_to_share`, docs/rca/2026-12-28-reuse-asked-of-the-active-path-alone.md), and the server has less to share than `cid_for` allows: (i) it keeps the last ID of ours per path, so a path that used another since is not found; (ii) an ID that `repair_pairs` took from a path is not given back to it unless a holder's last ID of ours matches; (iii) an ID that no path holds now is never used again, though it went to the address or to one joined to it. Each is a run that `path_ok` refuses ((i) run on quic: the server gives the new address no DCID; (ii), (iii) traced), so `path_ok` cannot be proved of every run today; RFC 9000 9.5 words the reuse as a MAY of the 'current' ID: close by a history per path of our IDs seen and the peer's sent to, with `pair_ok` of joined paths, not of equal `peer_used`; (3) that a failed MTU check gives `too_small`; (4) `to == was`: the active path's address is `current_path` before the packet, also after a path was given up (`last_valid` passes over the paths that are `path_failed`, quic over one that is not validated or is too small); (5) a close repeated on the path that a connection closed on (`stays_to_close`) after the validation of that path failed goes where `fall_back` says, and the clause knows the address before the packet alone, and where the packet retired the ID of the active path (`other_home`) `unusable` of that one; a connection that is not open after the unit gets no act. Gone since (cl-acts-paths): (2), a client with an empty Source CID gets the empty DCID on each path it is heard on (row dq-migrate-zero-cid) and no `no_id_for` holds of it; (6), the act is written wherever it is due (`roads::led_there` has no excuse for a slot without the address: `receive_step` and `pump_step` say the path table keeps its invariant, and the slot holds its paths' addresses). The numbers of the others stay.
+ mm-rec-paths	12	open	-	docs/areas/cl-recacts.md	RFC 9002 §5, §6 (cl-recacts): `lemma_home_rtt`, `home_pto::lemma_pto_is`, `lemma_home_load`, `lemma_home_cc` and `lemma_home_settled` (what the acts say of the round trip, the probe timeout, the bytes in flight, the window and the last packet's verdicts is what recovery has) are proved of a life whose datagrams all came from one address and brought no PATH_RESPONSE (`stayed`). The PTO backoff and the discarded spaces (`lemma_home_tally`) are proved of every open connection. Missing: several paths, which need mm-dropped-act, mm-active-path and dq-ack-path.
+ mm-loss-sat	12	closed	fn:lemma_loss_time_unread_rejects	docs/areas/cl-recacts.md	RFC 9002 §6.1.2 (cl-recacts): a loss time or a probe time that saturates at u64::MAX is no time in the code (`rfc_loss_time`), and is a sum in the model. They part only when the clock is within a loss delay of 2^64 microseconds. Missing: a bound of the clock among the facts of a run, or the cap in the model. Done (cl-recacts2): the cap is in the model: `master::lost_at` names no time of u64::MAX or more. A probe time that large needs none: no clock reaches it, so it is never due. That `pto_due` judges no time past 2^62 us is another matter, row mm-pto-late.
+ mm-pto-late	12	open	-	docs/areas/cl-recacts2.md	RFC 9002 §6.2.1 (cl-recacts2): `master::pto_due` allows any `Pto` of a space in use once the clock is past 2^62 microseconds (a 1-RTT one only once the handshake is complete). Missing: the bounds of `home_fired` and quic's `ld_fired::theorem_fired` for any clock below u64::MAX (they ask `now < long_time()` for the arithmetic of the samples and of the backoff), and then the arm goes.
+diff --git a/docs/rca/2026-12-28-reuse-asked-of-the-active-path-alone.md b/docs/rca/2026-12-28-reuse-asked-of-the-active-path-alone.md
+new file mode 100644
+index 000000000..3236d3510
+--- /dev/null
++++ b/docs/rca/2026-12-28-reuse-asked-of-the-active-path-alone.md
+@@ -0,0 +1,21 @@
++# A client that moved with an ID it had used before was not followed (C6)
++
++**Defect.** RFC 9000 §9.3, §9.5: the server follows the client to a new address if it has a connection ID to send there with, and may reuse one where the client used one
++ID of ours from both addresses. `assign_dcid` asked that of the active path alone: else an unused ID, else none. A client that used our ID `b` at address y, then moved to w
++with our ID `a` (the server's last spare going to w or already at y), and then came from a new address x with `b`, got no DCID at x. y's was there to share. Nothing was
++sent to x, the connection stayed at w, which the client had left, until the client gave another ID or timed out. Reproduced by `crates/quic/tests/shared_id.rs`
++(`the_id_of_the_other_path_goes_to_the_new_address`), which fails on the commit before the fix.
++
++**Fix.** `assign_dcid`: after the active path's ID and an unused one, the DCID of any path on which the client last used the ID of ours that it used on this one
++(`Connection::rebound_holder`). §9.5's pair rule (`pair_ok`) and the chain of `cid_reuse_ok` hold as they are.
++
++**How the theorem missed it.** `path_followed` excuses a server that "could not go there" (`!reaches`: the path has no DCID, or is too small): the server's own state, not
++what the peer did (compare 2026-12-27-moved-client-without-a-cid.md, the same excuse for another reason). `master::path_ok` does ask for the ground (`no_id_for`, over
++`cid_for`), and refuses this run, but no run was proved to meet it (row mm-path-act), so it caught nothing.
++
++**Class.** C6: an excuse wider than its reason.
++
++**Catch.** `assign_dcid` and `after_one_rtt` ensure `conn_paths::none_to_share` of a path left without a DCID: no other path that has one saw the same ID of ours from
++the client. `lemma_none_to_share_rejects` refutes it of the table above.
++
++**Left.** The class is not closed. The server keeps the last ID of ours seen on each path; `cid_for` reads all of them ever. Row mm-path-act says which runs that leaves.
+diff --git a/docs/rca/README.md b/docs/rca/README.md
+index 76cf1b483..b11d3f622 100644
+--- a/docs/rca/README.md
++++ b/docs/rca/README.md
+@@ -211,3 +211,4 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
+ - `2026-12-26-idle-timeout-that-never-comes.md`: the idle timeout grows with the backoff of the probes sent meanwhile, so a client that vanishes with a packet unacknowledged kept its slot for ever, and 102 of them shut the server; mended: three PTOs without backoff (C10).
+ - `2026-12-27-response-behind-the-probe-reserve.md`: a PATH_RESPONSE waited while only the records kept for probes were left, though the window had room; mended, but for the very last record.
+ - `2026-12-27-moved-client-without-a-cid.md`: a client with a zero-length CID that moved got no DCID for the new path, so the server never followed it; the clauses excused a path with no DCID whatever the reason (C6).
++- `2026-12-28-reuse-asked-of-the-active-path-alone.md`: a client back with an ID of ours that it had used at another address got no DCID, though that address's could be shared; `assign_dcid` now asks every path (`none_to_share`) (C6).
+diff --git a/tools/ct-driver/expected-asks.txt b/tools/ct-driver/expected-asks.txt
+index 7289d134c..fdefe43b0 100644
+--- a/tools/ct-driver/expected-asks.txt
++++ b/tools/ct-driver/expected-asks.txt
+@@ -125,7 +125,7 @@ ask 2 quic::cid::PeerCids::matches_reset -> std::vec::Vec::with_capacity
+ ask 3 quic::cid::sat_peer_cids -> vstd::slice::slice_to_vec
+ ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::push
+ ask 2 quic::conn::accept::<impl quic::conn::Connection>::accept_body -> std::vec::Vec::with_capacity
+-ask 1 quic::conn::cids::<impl quic::conn::Connection>::active_dcid -> vstd::slice::slice_to_vec
++ask 1 quic::conn::cids::<impl quic::conn::Connection>::held_dcid -> vstd::slice::slice_to_vec
+ ask 1 quic::conn::cids::<impl quic::conn::Connection>::validated_paths -> std::vec::Vec::push
+ ask 1 quic::conn::getters::<impl quic::conn::Connection>::path_dcid -> vstd::slice::slice_to_vec
+ ask 1 quic::conn::helpers::push_adds -> std::vec::Vec::push
+diff --git a/tools/ct-driver/expected-budget.txt b/tools/ct-driver/expected-budget.txt
+index 52bde4951..b6900b0f3 100644
+--- a/tools/ct-driver/expected-budget.txt
++++ b/tools/ct-driver/expected-budget.txt
+@@ -401,6 +401,7 @@ none quic::conn::cids::<impl quic::conn::Connection>::on_acked_stream_rec_b Unsu
+ none quic::conn::cids::<impl quic::conn::Connection>::on_lost_frame_rec_b Unsupported
+ none quic::conn::cids::<impl quic::conn::Connection>::on_path_response_rec_b Unsupported
+ none quic::conn::cids::<impl quic::conn::Connection>::other_home Unsupported
++none quic::conn::cids::<impl quic::conn::Connection>::rebound_holder Unsupported
+ none quic::conn::cids::<impl quic::conn::Connection>::repair_pairs Unsupported
+ none quic::conn::cids::<impl quic::conn::Connection>::rewrite_active Unsupported
+ none quic::conn::cids::<impl quic::conn::Connection>::rewrite_all Unsupported

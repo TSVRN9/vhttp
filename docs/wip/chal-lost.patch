@@ -1,0 +1,1068 @@
+diff --git a/crates/quic/src/amp.rs b/crates/quic/src/amp.rs
+index 7b5a3f93e..17de8f840 100644
+--- a/crates/quic/src/amp.rs
++++ b/crates/quic/src/amp.rs
+@@ -21,7 +21,8 @@ pub enum AmpEv {
+     /// A PATH_RESPONSE with this data went out on the path.
+     Echoed([u8; 8]),
+     /// A validation of the path started with this data, drawn at `now`.
+-    Started { data: [u8; 8], now: u64 },
++    /// `again`: a further challenge of the validation under way, whose earlier ones may still be answered (§8.2.3).
++    Started { data: [u8; 8], now: u64, again: bool },
+     /// Its PATH_CHALLENGE went out at `now`, `padded` in a datagram of at least 1200 bytes.
+     Asked { data: [u8; 8], padded: bool, now: u64 },
+     /// It was given up at `now`, `pto_us` being the PTO then (§8.2.4).
+diff --git a/crates/quic/src/api_spec/conn_fed.rs b/crates/quic/src/api_spec/conn_fed.rs
+index 4a70adb0f..d24602da5 100644
+--- a/crates/quic/src/api_spec/conn_fed.rs
++++ b/crates/quic/src/api_spec/conn_fed.rs
+@@ -12,7 +12,7 @@ use super::conn_paths::conn_paths_within;
+ #[cfg(verus_keep_ghost)]
+ use super::path_by::path_held;
+ use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
+-use super::path_run::{lemma_asked, run_may, val_may, val_run};
++use super::path_run::{lemma_asked, lemma_asked_older, run_may, val_may, val_run};
+ use super::pipe_step::pipe_mid;
+ use super::p4d_pipe::pipe_receive_rx;
+ use crate::amp::{amp_ok, recv_sum, sent_sum, validated_in, AmpEv};
+@@ -471,7 +471,15 @@ pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
+     super::path_run::lemma_run_prefix(t, n + 1);
+     let (u, v) = (t.take(n), t.take(n + 1));
+     assert(v.drop_last() =~= u && v.last() == t[n]);
+-    let i = lemma_asked(u);
++    let v0 = val_run(u);
++    let x = t[n]->Answered_0;
++    assert(val_may(v0, t[n]));
++    let i = if !v0.owed && (v0.challenge matches Some(c) && c.0 == x) {
++        lemma_asked(u)
++    } else {
++        let k = choose|k: int| 0 <= k < v0.older.len() && #[trigger] v0.older[k].0 == x;
++        lemma_asked_older(u, k).0
++    };
+     assert(u[i] == t[i]);
+     i
+ }
+diff --git a/crates/quic/src/api_spec/echoes.rs b/crates/quic/src/api_spec/echoes.rs
+index 60f93b9e5..6fa1db21c 100644
+--- a/crates/quic/src/api_spec/echoes.rs
++++ b/crates/quic/src/api_spec/echoes.rs
+@@ -11,7 +11,7 @@ use super::conn_paths::conn_paths_kept;
+ use super::conn_view::{RxPkt, SpecConn};
+ use super::conn_vocab::v_count_ch;
+ use super::path_heard::{frame_out, path_frames, paths_sent, paths_step, tr, tr_grew, tr_same, why_ok, PathWhy};
+-use super::path_run::{path_ran, run_may, val_may, val_run, val_step};
++use super::path_run::{path_ran, run_may, val_may, val_run, val_step, PathVal};
+ use crate::amp::AmpEv;
+ use crate::conn::{conn_counted, conn_marked, gate_moves, marks_from, marks_run, out_unanswered, challenges_in, data_views, known_path, owed_cap,
+     owed_ch, packet_runs, packet_taken, path_took, paths_took, taken_frames};
+@@ -241,7 +241,8 @@ pub proof fn lemma_echoes_still(a: SpecConn, b: SpecConn, r: Option<SpecOutDatag
+     requires
+         forall|q: PathId| #[trigger] a.paths.paths.has(q) ==> b.paths.paths.has(q),
+         forall|q: PathId| #[trigger] b.paths.paths.has(q) ==> a.paths.paths.has(q) && b.paths.paths.path(q).responses == a.paths.paths.path(q).responses
+-            && b.paths.paths.path(q).challenge == a.paths.paths.path(q).challenge && b.paths.paths.path(q).owed == a.paths.paths.path(q).owed,
++            && b.paths.paths.path(q).challenge == a.paths.paths.path(q).challenge && b.paths.paths.path(q).owed == a.paths.paths.path(q).owed
++            && b.paths.paths.path(q).older == a.paths.paths.path(q).older,
+         r matches Some(d) ==> path_frames(d).len() == 0,
+     ensures
+         echoes_out(a, b, r),
+@@ -656,21 +657,26 @@ proof fn lemma_path_owes(a: SpecConn, b: SpecConn, q: PathId)
+     lemma_run_owes(tr(a.paths.paths, q), tr(b.paths.paths, q));
+ }
+ 
++/// `crate::path::answers`, of a path's value.
++spec fn val_answers(v: PathVal, d: [u8; 8]) -> bool {
++    (!v.owed && (v.challenge matches Some(c) && c.0 == d)) || crate::path::older_has(v.older, d)
++}
++
+ /// A challenge that waits after the events `u` waited after `t`, or went out since; none was drawn since.
+ proof fn lemma_run_out(t: Seq<AmpEv>, u: Seq<AmpEv>, d: [u8; 8]) -> (i: int)
+     requires
+         tr_grew(t, u),
+-        !val_run(u).owed && (val_run(u).challenge matches Some(c) && c.0 == d),
++        val_answers(val_run(u), d),
+         forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Started),
+     ensures
+-        i < 0 ==> !val_run(t).owed && (val_run(t).challenge matches Some(c) && c.0 == d),
++        i < 0 ==> val_answers(val_run(t), d),
+         i >= 0 ==> t.len() <= i < u.len() && (u[i] matches AmpEv::Asked { data, .. } && data == d),
+     decreases u.len(),
+ {
+     if t.len() == u.len() {
+         assert(t =~= u);
+         -1
+-    } else if u.last() is Asked {
++    } else if u.last() matches AmpEv::Asked { data, .. } && data == d {
+         u.len() - 1
+     } else {
+         assert(!(u[u.len() - 1] is Started));
+diff --git a/crates/quic/src/api_spec/path_heard.rs b/crates/quic/src/api_spec/path_heard.rs
+index afee3e6c1..f80df9b64 100644
+--- a/crates/quic/src/api_spec/path_heard.rs
++++ b/crates/quic/src/api_spec/path_heard.rs
+@@ -117,7 +117,7 @@ pub enum PathWhy {
+ /// Event `e` of a step at `now`, for the reason `w`.
+ pub open spec fn why_ok(w: PathWhy, e: AmpEv, now: u64, rand: Seq<u8>) -> bool {
+     match e {
+-        AmpEv::Started { data, now: t } => t == now && drawn(rand, data) && !(w is Timer),
++        AmpEv::Started { data, now: t, .. } => t == now && drawn(rand, data) && !(w is Timer),
+         AmpEv::Answered(x) => w == PathWhy::Response(x),
+         AmpEv::Expired { now: t, pto_us } => t == now && w == PathWhy::Timer(pto_us),
+         _ => false,
+@@ -232,7 +232,7 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId,
+         //# it can consider the peer address to have been validated.
+         AmpEv::Validated => q == hs && exists|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len()
+             && cx.packets[i as int].kind is Handshake,
+-        AmpEv::Started { data, now } => now == cx.now && drawn(cx.rand, data),
++        AmpEv::Started { data, now, .. } => now == cx.now && drawn(cx.rand, data),
+         AmpEv::Sent(_) | AmpEv::Echoed(_) | AmpEv::Asked { .. } | AmpEv::Expired { .. } => false,
+     }
+ }
+diff --git a/crates/quic/src/api_spec/path_run.rs b/crates/quic/src/api_spec/path_run.rs
+index 8be0c4c18..3f08a7cbb 100644
+--- a/crates/quic/src/api_spec/path_run.rs
++++ b/crates/quic/src/api_spec/path_run.rs
+@@ -10,6 +10,8 @@ use crate::amp::AmpEv;
+ use crate::lifecycle::{spec_sat3, spec_sat_add};
+ #[cfg(verus_keep_ghost)]
+ use crate::path::MAX_RESPONSES;
++#[cfg(verus_keep_ghost)]
++use crate::path::{older_has, padded_answer, MAX_OLDER};
+ use crate::path::{PathState, SpecPath};
+ 
+ verus! {
+@@ -24,6 +26,7 @@ pub struct PathVal {
+     pub responses: Seq<[u8; 8]>,
+     pub rcvd: Seq<[u8; 8]>,
+     pub taken: Seq<[u8; 8]>,
++    pub older: Seq<([u8; 8], bool)>,
+ }
+ 
+ pub open spec fn val_of(p: SpecPath) -> PathVal {
+@@ -36,6 +39,7 @@ pub open spec fn val_of(p: SpecPath) -> PathVal {
+         responses: p.responses,
+         rcvd: p.challenges_rcvd,
+         taken: p.responses_taken,
++        older: p.older,
+     }
+ }
+ 
+@@ -50,6 +54,7 @@ pub open spec fn val0() -> PathVal {
+         responses: Seq::empty(),
+         rcvd: Seq::empty(),
+         taken: Seq::empty(),
++        older: Seq::empty(),
+     }
+ }
+ 
+@@ -70,7 +75,9 @@ pub open spec fn val_may(v: PathVal, e: AmpEv) -> bool {
+         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+         //# Path validation succeeds when a PATH_RESPONSE frame is received that
+         //# contains the data that was sent in a previous PATH_CHALLENGE frame.
+-        AmpEv::Answered(x) => !v.owed && (v.challenge matches Some(c) && c.0 == x),
++        AmpEv::Answered(x) => (!v.owed && (v.challenge matches Some(c) && c.0 == x)) || (v.challenge is Some && older_has(v.older, x)),
++        // A further challenge of a validation: the one before it went out, and there is room to keep its data.
++        AmpEv::Started { again, .. } => again ==> !v.owed && v.challenge is Some && v.older.len() < MAX_OLDER,
+         AmpEv::Expired { now, pto_us } => !v.owed && v.challenge is Some && now >= val_expiry(v, pto_us),
+         _ => true,
+     }
+@@ -88,23 +95,27 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
+             ..v
+         },
+         AmpEv::Echoed(x) => PathVal { responses: v.responses.drop_first(), taken: v.taken.push(x), ..v },
+-        AmpEv::Started { data, now } => PathVal {
++        AmpEv::Started { data, now, again } => PathVal {
+             challenge: Some((data, now, false)),
++            older: if again { v.older.push(((v.challenge->0).0, (v.challenge->0).2)) } else { Seq::empty() },
+             owed: true,
+             state: if v.state is Unvalidated { PathState::Validating } else { v.state },
+             ..v
+         },
+         AmpEv::Asked { data, padded, now } => PathVal { challenge: Some((data, now, padded)), owed: false, ..v },
+-        AmpEv::Answered(_) => PathVal {
++        AmpEv::Answered(x) => PathVal {
+             state: PathState::Validated,
+             challenge: None,
+-            mtu_ok: v.mtu_ok || (v.challenge->0).2,
++            owed: false,
++            older: Seq::empty(),
++            mtu_ok: v.mtu_ok || padded_answer(v.challenge, v.owed, v.older, x),
+             mtu_failed: false,
+             ..v
+         },
+         AmpEv::Expired { .. } => PathVal {
+             state: if v.state is Validated { PathState::Validated } else { PathState::Unvalidated },
+             challenge: None,
++            older: Seq::empty(),
+             mtu_failed: v.mtu_failed || (v.state is Validated && !v.mtu_ok),
+             ..v
+         },
+@@ -214,11 +225,11 @@ pub proof fn lemma_run_prefix(t: Seq<AmpEv>, n: int)
+ 
+ // ---- What the history says of the RFC's rules.
+ 
+-/// The challenge outstanding after `t` was sent at `i` of `t`, if it is no longer owed, and not answered or given up since.
++/// The challenge `c` was sent at `i` of `t`, and since then none was answered, none given up, and no new validation started.
+ pub open spec fn asked_at(t: Seq<AmpEv>, i: int, c: ([u8; 8], u64, bool)) -> bool {
+     &&& 0 <= i < t.len()
+     &&& t[i] == (AmpEv::Asked { data: c.0, padded: c.2, now: c.1 })
+-    &&& forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started)
++    &&& forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] matches AmpEv::Started { again: false, .. })
+ }
+ 
+ pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
+@@ -236,7 +247,7 @@ pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
+         _ => {
+             let i = lemma_asked(d);
+             assert(d[i] == t[i]);
+-            assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] is Started) by {
++            assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] matches AmpEv::Started { again: false, .. }) by {
+                 if j < d.len() {
+                     assert(d[j] == t[j]);
+                 }
+@@ -246,6 +257,39 @@ pub proof fn lemma_asked(t: Seq<AmpEv>) -> (i: int)
+     }
+ }
+ 
++/// Each earlier challenge whose answer is still taken was sent since the validation started.
++pub proof fn lemma_asked_older(t: Seq<AmpEv>, k: int) -> (r: (int, u64))
++    requires
++        run_may(t),
++        0 <= k < val_run(t).older.len(),
++    ensures
++        asked_at(t, r.0, (val_run(t).older[k].0, r.1, val_run(t).older[k].1)),
++    decreases t.len(),
++{
++    let d = t.drop_last();
++    let v = val_run(d);
++    if t.last() matches AmpEv::Started { again: true, .. } && k == v.older.len() {
++        let i = lemma_asked(d);
++        assert(d[i] == t[i]);
++        assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] matches AmpEv::Started { again: false, .. }) by {
++            if j < d.len() {
++                assert(d[j] == t[j]);
++            }
++        }
++        (i, (v.challenge->0).1)
++    } else {
++        assert(k < v.older.len() && val_run(t).older[k] == v.older[k]);
++        let (i, now) = lemma_asked_older(d, k);
++        assert(d[i] == t[i]);
++        assert forall|j: int| i < j < t.len() implies !(#[trigger] t[j] is Answered) && !(t[j] is Expired) && !(t[j] matches AmpEv::Started { again: false, .. }) by {
++            if j < d.len() {
++                assert(d[j] == t[j]);
++            }
++        }
++        (i, now)
++    }
++}
++
+ /// How the address was validated by event `n`: the handshake did, or the peer answered a challenge we had sent there.
+ pub open spec fn validated_by(t: Seq<AmpEv>, n: int) -> bool {
+     ||| t[n] is Validated
+@@ -256,8 +300,8 @@ pub open spec fn validated_by(t: Seq<AmpEv>, n: int) -> bool {
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.3
+ //# Path validation succeeds when a PATH_RESPONSE frame is received that
+ //# contains the data that was sent in a previous PATH_CHALLENGE frame.
+-/// A path is validated only by the handshake, or by a PATH_RESPONSE with the data of the PATH_CHALLENGE last sent on it,
+-/// neither answered nor given up before.
++/// A path is validated only by the handshake, or by a PATH_RESPONSE with the data of a PATH_CHALLENGE sent on it since its
++/// validation started (`asked_at`: none answered or given up since).
+ pub proof fn theorem_validated_rfc9000_8_2_3(p: SpecPath) -> (n: int)
+     requires
+         path_ran(p),
+@@ -285,8 +329,15 @@ proof fn lemma_validated(t: Seq<AmpEv>) -> (n: int)
+     match t.last() {
+         AmpEv::Validated => n,
+         AmpEv::Answered(x) => {
+-            let i = lemma_asked(d);
+-            assert(asked_at(t.take(n), i, val_run(d).challenge->0));
++            let v = val_run(d);
++            if !v.owed && (v.challenge matches Some(c) && c.0 == x) {
++                let i = lemma_asked(d);
++                assert(asked_at(t.take(n), i, v.challenge->0));
++            } else {
++                let k = choose|k: int| 0 <= k < v.older.len() && #[trigger] v.older[k].0 == x;
++                let (i, now) = lemma_asked_older(d, k);
++                assert(asked_at(t.take(n), i, (x, now, v.older[k].1)));
++            }
+             n
+         },
+         _ => {
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 5873deeac..549d45dc2 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -2005,7 +2005,7 @@ impl Connection {
+                 assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+             }
+             if self.chal_used < 2 && self.paths.needs_mtu_probe(q) {
+-                self.challenge_path(q, now, rand);
++                self.challenge_path(q, false, now, rand);
+                 proof { Connection::lemma_n9_trans(s0, s1, *self, rand@); }
+             } else {
+                 proof { crate::api_spec::path_heard::lemma_step_same(s1.paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+@@ -2288,12 +2288,15 @@ impl Connection {
+         Some(c)
+     }
+ 
+-    /// Starts a challenge on `q` from the next slice of `rand`, if one is left.
++    /// Starts a challenge on `q` from the next slice of `rand`, if one is left; with `again`, a further one of the validation
++    /// under way there, whose earlier data is kept (`Paths::challenge_again`).
+     #[verifier::spinoff_prover]
+-    pub(super) fn challenge_path(&mut self, q: PathId, now: u64, rand: &[u8; RAND_LEN])
++    pub(super) fn challenge_path(&mut self, q: PathId, again: bool, now: u64, rand: &[u8; RAND_LEN])
+         requires
+             old(self).wf(),
+             old(self).paths.has(q),
++            again ==> old(self).paths.path(q).challenge is Some && !old(self).paths.path(q).owed
++                && old(self).paths.path(q).older.len() < crate::path::MAX_OLDER,
+         ensures
+             Connection::n9_from(*old(self), *final(self), rand@),
+             final(self).amp_grew(*old(self)),
+@@ -2319,6 +2322,8 @@ impl Connection {
+             },
+             old(self).chal_used < 4 ==> final(self).paths.path(q).owed,
+             final(self).chal_used <= old(self).chal_used + 1,
++            // §8.2.3: the earlier data of the validation is still taken.
++            again ==> forall|d: [u8; 8]| #[trigger] crate::path::answers(old(self).paths.path(q), d) ==> crate::path::answers(final(self).paths.path(q), d),
+             Connection::rs_kept(*old(self), *final(self)),
+             final(self).streams == old(self).streams,
+             final(self).events == old(self).events,
+@@ -2330,19 +2335,24 @@ impl Connection {
+             Connection::crx_kept(*old(self), *final(self)),
+     {
+         proof { reveal(parts::wf_parts); }
++        proof {
++            // A path with a challenge is not Unvalidated (`path_ok`).
++            self.paths.lemma_wf();
++            assert(crate::path::path_ok(self.paths.path(q)));
++        }
+         let ghost o = *self;
+         if let Some(c) = self.next_challenge(rand) {
+             let ghost s0 = *self;
+-            self.paths.start_challenge(q, c, now, Ghost(o.chal_used as int));
++            self.paths.challenge(q, c, again, now, Ghost(o.chal_used as int));
+             proof {
+                 lemma_chals_push(o.paths, self.paths, rand@, o.chal_used as int, q);
+-                let e = AmpEv::Started { data: c, now };
++                let e = AmpEv::Started { data: c, now, again };
+                 assert(s0.paths.amp_trace(q).push(e).drop_last() =~= s0.paths.amp_trace(q));
+                 self.lemma_path_edit(s0, q);
+                 self.lemma_dcids_same(s0, q);
+                 let i = old(self).chal_used as int;
+                 assert(c@ == rand@.subrange(96 + 8 * i, 104 + 8 * i));
+-                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
++                crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Started { data: c, now, again }, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
+             }
+         } else {
+             proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+@@ -2403,7 +2413,7 @@ impl Connection {
+             // that failed one, at most one a 3·PTO (`reprobe_failed` does the same off the active path).
+             proof { reveal(parts::wf_parts); reveal(parts::wf_dcids); }
+             if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
+-                self.challenge_path(path, now, rand);
++                self.challenge_path(path, false, now, rand);
+             } else {
+                 proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+             }
+@@ -2462,7 +2472,7 @@ impl Connection {
+         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+         // Two of the turn's four challenge slices stay for `ask_moved`.
+         if self.chal_used < 2 && self.paths.needs_mtu_probe(path) {
+-            self.challenge_path(path, now, rand);
++            self.challenge_path(path, false, now, rand);
+         } else {
+             proof { crate::api_spec::path_heard::lemma_step_same(old(self).paths, self.paths, crate::api_spec::path_heard::PathWhy::Packet, now, rand@); }
+         }
+@@ -2637,8 +2647,10 @@ impl Connection {
+     //
+     /// The datagram moved the connection from `before` to the path now active: both are challenged, once the packets are
+     /// done, so that no order of them leaves either out (docs/rca/2026-12-23-left-path-unasked.md). The new path unless a
+-    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent and
+-    /// its time is not over: its answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md).
++    /// validation of it is underway or done; the old one unless a challenge to it is drawn and not sent yet, or was sent less
++    /// than a PTO ago. One sent a PTO ago or more, unanswered and its time not over, is followed by a further one with fresh
++    /// data (`Paths::again_due`), and the earlier answer is still taken (docs/rca/2026-12-26-earlier-challenge-forgotten.md,
++    /// docs/rca/2026-12-28-lost-challenge-not-asked-again.md).
+     pub(super) fn ask_moved(&mut self, before: PathId, now: u64, rand: &[u8; RAND_LEN])
+         requires
+             old(self).wf(),
+@@ -2648,9 +2660,13 @@ impl Connection {
+             now == old(self).now,
+         ensures
+             final(self).asked(before),
+-            // §8.2.3: the challenge out to the path left is not replaced while its time runs, so its answer is still taken.
++            // No further challenge to the path left while the last one is owed, or went less than a PTO ago (§8.2.1).
+             old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
++                && !crate::path::resend_due(old(self).paths.path(before), now, old(self).pto_spec())
+                 ==> final(self).paths.path(before) == old(self).paths.path(before),
++            // §8.2.3: while the validation's time runs, every answer taken before is still taken.
++            old(self).paths.path(before).challenge is Some && !crate::path::expired(old(self).paths.path(before), now, old(self).pto_spec())
++                ==> forall|d: [u8; 8]| #[trigger] crate::path::answers(old(self).paths.path(before), d) ==> crate::path::answers(final(self).paths.path(before), d),
+             crate::api_spec::conn_paths::paths_stand(final(self).paths, old(self).paths),
+             Connection::n9_from(*old(self), *final(self), rand@),
+             final(self).amp_grew(*old(self)),
+@@ -2680,7 +2696,7 @@ impl Connection {
+         let path = self.paths.active();
+         // §9, §9.3: not if validation is already underway (preflight M9).
+         let fresh = matches!(self.paths.state(path), PathState::Unvalidated);
+-        self.ask_if(fresh, path, now, rand);
++        self.ask_if(fresh, path, false, now, rand);
+         let ghost s1 = *self;
+         proof {
+             assert(s1.paths.has(before));
+@@ -2693,7 +2709,8 @@ impl Connection {
+             assert(pto == s0.pto_spec());
+         }
+         let waits = self.paths.challenge_waits(before, self.now, pto);
+-        self.ask_if(!waits, before, now, rand);
++        let due = self.paths.again_due(before, self.now, pto);
++        self.ask_if(!waits || due, before, due, now, rand);
+         proof {
+             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+             self.paths.lemma_wf();
+@@ -2773,10 +2790,12 @@ impl Connection {
+     }
+ 
+     /// Asks path `q` (`challenge_path`) if `go`.
+-    fn ask_if(&mut self, go: bool, q: PathId, now: u64, rand: &[u8; RAND_LEN])
++    fn ask_if(&mut self, go: bool, q: PathId, again: bool, now: u64, rand: &[u8; RAND_LEN])
+         requires
+             old(self).wf(),
+             old(self).paths.has(q),
++            again ==> go && old(self).paths.path(q).challenge is Some && !old(self).paths.path(q).owed
++                && old(self).paths.path(q).older.len() < crate::path::MAX_OLDER,
+             old(self).chal_used <= 3,
+         ensures
+             Connection::asks(*old(self), *final(self), now, rand@),
+@@ -2787,9 +2806,10 @@ impl Connection {
+             forall|r: PathId| r != q ==> #[trigger] final(self).paths.path(r) == old(self).paths.path(r),
+             !go ==> *final(self) == *old(self),
+             go ==> final(self).paths.path(q).owed && !(final(self).paths.path(q).state is Unvalidated),
++            again ==> forall|d: [u8; 8]| #[trigger] crate::path::answers(old(self).paths.path(q), d) ==> crate::path::answers(final(self).paths.path(q), d),
+     {
+         if go {
+-            self.challenge_path(q, now, rand);
++            self.challenge_path(q, again, now, rand);
+         } else {
+             proof { self.lemma_calm_same(now, rand@); }
+         }
+diff --git a/crates/quic/src/path.rs b/crates/quic/src/path.rs
+index 4d5ecb14a..424d2bb05 100644
+--- a/crates/quic/src/path.rs
++++ b/crates/quic/src/path.rs
+@@ -36,6 +36,10 @@ pub const MAX_PATHS: usize = 16;
+ /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
+ pub const MAX_RESPONSES: usize = 4;
+ 
++/// Earlier challenges of one validation whose answer is still taken, beside the newest. No further one is sent while the path
++/// keeps this many, so none is ever dropped, and one validation sends at most `MAX_OLDER + 1`.
++pub const MAX_OLDER: usize = 3;
++
+ #[derive(Clone, Copy)]
+ #[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+ pub enum PathState {
+@@ -54,6 +58,9 @@ pub struct Path {
+     challenge: Option<([u8; 8], u64, bool)>,
+     /// Started but not yet sent.
+     challenge_owed: bool,
++    /// The data of the earlier challenges of this validation, sent and unanswered, and whether each datagram reached 1200
++    /// bytes; filled from the front.
++    older: [Option<([u8; 8], bool)>; 3],
+     /// A challenge in a datagram of at least 1200 bytes was answered.
+     mtu_ok: bool,
+     /// A challenge expired on a Validated path whose MTU is not confirmed. That is any such
+@@ -83,6 +90,7 @@ impl Path {
+             state: _,
+             challenge: _,
+             challenge_owed: _,
++            older: _,
+             mtu_ok: _,
+             mtu_failed: _,
+             responses,
+@@ -103,6 +111,88 @@ impl Path {
+         + 1
+     }
+ 
++    /// Whether `data` answers one of the path's challenges (`answers`), and then whether that one's datagram was 1200 bytes.
++    fn answered_by(&self, data: [u8; 8]) -> (r: Option<bool>)
++        requires
++            older_front(self.older@),
++        ensures
++            r is Some <==> answers(self@, data),
++            r matches Some(p) ==> p == padded_answer(self@.challenge, self@.owed, self@.older, data),
++    {
++        let newest = !self.challenge_owed && match self.challenge {
++            Some((d, _, _)) => d == data,
++            None => false,
++        };
++        let newest_padded = newest && match self.challenge {
++            Some((_, _, p)) => p,
++            None => false,
++        };
++        let o = self.older;
++        let (h0, p0) = match o[0] {
++            Some((d, p)) => (d == data, d == data && p),
++            None => (false, false),
++        };
++        let (h1, p1) = match o[1] {
++            Some((d, p)) => (d == data, d == data && p),
++            None => (false, false),
++        };
++        let (h2, p2) = match o[2] {
++            Some((d, p)) => (d == data, d == data && p),
++            None => (false, false),
++        };
++        proof {
++            // `==` on arrays compares the entries.
++            assert(h0 ==> o@[0]->Some_0.0 =~= data);
++            assert(h1 ==> o@[1]->Some_0.0 =~= data);
++            assert(h2 ==> o@[2]->Some_0.0 =~= data);
++            assert(newest ==> self.challenge->Some_0.0 =~= data);
++            assert(o@[0] is Some && !h0 ==> o@[0]->Some_0.0 != data);
++            assert(o@[1] is Some && !h1 ==> o@[1]->Some_0.0 != data);
++            assert(o@[2] is Some && !h2 ==> o@[2]->Some_0.0 != data);
++            Path::lemma_answers(*self, data);
++        }
++        if newest || h0 || h1 || h2 {
++            Some(newest_padded || p0 || p1 || p2)
++        } else {
++            None
++        }
++    }
++
++    /// `on_response`'s three looks at `older` are `answers` and `padded_answer`.
++    proof fn lemma_answers(p: Path, x: [u8; 8])
++        requires
++            older_front(p.older@),
++        ensures
++            older_has(p@.older, x) <==> (p.older@[0] matches Some((d, _)) && d == x) || (p.older@[1] matches Some((d, _)) && d == x)
++                || (p.older@[2] matches Some((d, _)) && d == x),
++            p@.older.contains((x, true)) <==> p.older@[0] == Some((x, true)) || p.older@[1] == Some((x, true))
++                || p.older@[2] == Some((x, true)),
++    {
++        let a = p.older@;
++        let s = p@.older;
++        assert(s =~= older_seq(a));
++        assert forall|j: int| 0 <= j < 3 && (#[trigger] a[j]) is Some implies j < s.len() && s[j] == a[j]->0 by {}
++        assert forall|k: int| 0 <= k < s.len() implies a[k] == Some(#[trigger] s[k]) by {}
++        if a[0] matches Some((d, _)) && d == x {
++            assert(s[0].0 == x);
++        }
++        if a[1] matches Some((d, _)) && d == x {
++            assert(s[1].0 == x);
++        }
++        if a[2] matches Some((d, _)) && d == x {
++            assert(s[2].0 == x);
++        }
++        if a[0] == Some((x, true)) {
++            assert(s[0] == (x, true));
++        }
++        if a[1] == Some((x, true)) {
++            assert(s[1] == (x, true));
++        }
++        if a[2] == Some((x, true)) {
++            assert(s[2] == (x, true));
++        }
++    }
++
+     proof fn lemma_drop_work(&self)
+         ensures
+             self.drop_work() == self.responses.cap_spec() + 3,
+@@ -119,6 +209,7 @@ pub struct SpecPath {
+     pub budget: u64,
+     pub challenge: Option<([u8; 8], u64, bool)>,
+     pub owed: bool,
++    pub older: Seq<([u8; 8], bool)>,
+     pub mtu_ok: bool,
+     pub mtu_failed: bool,
+     pub responses: Seq<[u8; 8]>,
+@@ -137,6 +228,33 @@ pub struct SpecPath {
+     pub chals: Seq<(int, Seq<u8>)>,
+ }
+ 
++pub open spec fn opt_one(o: Option<([u8; 8], bool)>) -> Seq<([u8; 8], bool)> {
++    match o {
++        Some(x) => seq![x],
++        None => Seq::empty(),
++    }
++}
++
++/// The entries of `Path::older`.
++pub open spec fn older_seq(a: Seq<Option<([u8; 8], bool)>>) -> Seq<([u8; 8], bool)> {
++    opt_one(a[0]) + opt_one(a[1]) + opt_one(a[2])
++}
++
++/// `older` is filled from the front.
++pub open spec fn older_front(a: Seq<Option<([u8; 8], bool)>>) -> bool {
++    (a[1] is Some ==> a[0] is Some) && (a[2] is Some ==> a[1] is Some)
++}
++
++/// `x` is the data of an earlier challenge still taken.
++pub open spec fn older_has(s: Seq<([u8; 8], bool)>, x: [u8; 8]) -> bool {
++    exists|k: int| 0 <= k < s.len() && #[trigger] s[k].0 == x
++}
++
++/// The challenge that `x` answers went in a datagram of at least 1200 bytes.
++pub open spec fn padded_answer(c: Option<([u8; 8], u64, bool)>, owed: bool, older: Seq<([u8; 8], bool)>, x: [u8; 8]) -> bool {
++    (!owed && (c matches Some((d, _, p)) && d == x && p)) || older.contains((x, true))
++}
++
+ pub open spec fn opt_view(o: Option<Vec<u8>>) -> Option<Seq<u8>> {
+     match o {
+         Some(v) => Some(v@),
+@@ -162,6 +280,7 @@ impl View for Path {
+             budget: self.amp.budget_spec(),
+             challenge: self.challenge,
+             owed: self.challenge_owed,
++            older: older_seq(self.older@),
+             mtu_ok: self.mtu_ok,
+             mtu_failed: self.mtu_failed,
+             responses: self.responses@,
+@@ -237,6 +356,7 @@ pub open spec fn fresh_path(id: PathId) -> SpecPath {
+         budget: 0,
+         challenge: None,
+         owed: false,
++        older: Seq::empty(),
+         mtu_ok: false,
+         mtu_failed: false,
+         responses: Seq::empty(),
+@@ -276,6 +396,44 @@ pub open spec fn expired(p: SpecPath, now: u64, pto_us: u64) -> bool {
+     timed(p) && now >= expiry(p, pto_us)
+ }
+ 
++/// A further challenge is due (`Paths::again_due`).
++pub open spec fn resend_due(p: SpecPath, now: u64, pto_us: u64) -> bool {
++    timed(p) && !expired(p, now, pto_us) && p.older.len() < MAX_OLDER && now >= spec_sat_add(p.challenge.unwrap().1, pto_us)
++}
++
++/// `p` once a challenge with `data`, slice `slice` of the random input, is drawn for it at `now`: the first of a validation,
++/// or with `again` a further one.
++pub open spec fn challenge_started(p: SpecPath, data: [u8; 8], again: bool, now: u64, slice: int) -> SpecPath {
++    SpecPath {
++        challenge: Some((data, now, false)),
++        owed: true,
++        older: if again { p.older.push((p.challenge.unwrap().0, p.challenge.unwrap().2)) } else { Seq::empty() },
++        state: if p.state is Unvalidated { PathState::Validating } else { p.state },
++        chals: p.chals.push((slice, data@)),
++        amp_trace: p.amp_trace.push(AmpEv::Started { data, now, again }),
++        ..p
++    }
++}
++
++/// A further challenge (`Paths::challenge_again`) takes every answer taken before.
++proof fn lemma_answers_kept(o: SpecPath, c: SpecPath)
++    requires
++        o.challenge is Some,
++        !o.owed,
++        c.older == o.older.push((o.challenge.unwrap().0, o.challenge.unwrap().2)),
++    ensures
++        forall|d: [u8; 8]| #[trigger] answers(o, d) ==> answers(c, d),
++{
++    assert forall|d: [u8; 8]| #[trigger] answers(o, d) implies answers(c, d) by {
++        if older_has(o.older, d) {
++            let k = choose|k: int| 0 <= k < o.older.len() && #[trigger] o.older[k].0 == d;
++            assert(c.older[k].0 == d);
++        } else {
++            assert(c.older[o.older.len() as int].0 == d);
++        }
++    }
++}
++
+ /// A path we may send ordinary data on: validated, and no MTU probe failed.
+ pub open spec fn usable(p: SpecPath) -> bool {
+     p.state is Validated && !p.mtu_failed
+@@ -286,9 +444,9 @@ pub open spec fn mtu_fail(p: SpecPath) -> bool {
+     p.state is Validated && !p.mtu_ok
+ }
+ 
+-/// `data` answers the path's sent challenge.
++/// `data` answers a challenge of the path's validation: the newest, once sent, or an earlier one still kept.
+ pub open spec fn answers(p: SpecPath, data: [u8; 8]) -> bool {
+-    p.challenge matches Some((d, _, _)) && d == data && !p.owed
++    (p.challenge matches Some((d, _, _)) && d == data && !p.owed) || older_has(p.older, data)
+ }
+ 
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-19.17
+@@ -336,6 +494,8 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
+     &&& is_subseq(p.responses_taken + p.responses, p.challenges_rcvd)
+     &&& (p.state is Validated) == validated_in(p.amp_trace)
+     &&& p.owed ==> p.challenge is Some
++    &&& p.older.len() <= MAX_OLDER
++    &&& p.challenge is None ==> p.older.len() == 0
+     &&& p.challenge matches Some((d, _, _)) ==> p.chals.len() > 0 && p.chals.last().1 == d@
+     &&& p.state is Unvalidated ==> p.challenge is None
+     &&& p.state is Validating ==> p.challenge is Some
+@@ -344,7 +504,7 @@ pub open spec fn path_ok(p: SpecPath) -> bool {
+ }
+ 
+ spec fn path_wf(p: Path) -> bool {
+-    p.amp.wf() && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
++    p.amp.wf() && older_front(p.older@) && path_ok(p@) && p.responses.wf() && p.responses.cap_spec() == MAX_RESPONSES
+ }
+ 
+ spec fn tcount(s: Seq<Path>) -> nat
+@@ -474,7 +634,7 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
+ }
+ 
+ /// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
+-pub const PATH_BYTES: usize = 152;
++pub const PATH_BYTES: usize = 184;
+ 
+ /// T7: a path's bytes past its slot: its PATH_RESPONSE ring (MAX_RESPONSES slots of 16 bytes, allocated at once) and its two CIDs.
+ pub open spec fn path_heap(p: SpecPath) -> nat {
+@@ -1061,6 +1221,7 @@ impl Paths {
+             state: PathState::Unvalidated,
+             challenge: None,
+             challenge_owed: false,
++            older: [None, None, None],
+             mtu_ok: false,
+             mtu_failed: false,
+             responses: SmallQ::new(MAX_RESPONSES),
+@@ -1078,6 +1239,7 @@ impl Paths {
+             assert(p@.amp_trace.len() == 0);
+             assert(!validated_in(p@.amp_trace));
+             assert(p@ =~= fresh_path(id));
++            assert(older_seq(p.older@) =~= Seq::empty());
+             lemma_ran_new(p@);
+         }
+         p
+@@ -1765,13 +1927,14 @@ impl Paths {
+                     (data, now, false),
+                 ),
+                 owed: true,
++                older: Seq::empty(),
+                 state: if old(self).path(id).state is Unvalidated {
+                     PathState::Validating
+                 } else {
+                     old(self).path(id).state
+                 },
+                 chals: old(self).path(id).chals.push((slice, data@)),
+-                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Started { data, now }),
++                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Started { data, now, again: false }),
+                 ..old(self).path(id)
+             }),
+     {
+@@ -1783,12 +1946,76 @@ impl Paths {
+         self.paths.at_mut(i).chals = Ghost(a.path(id).chals.push((slice, data@)));
+         self.paths.at_mut(i).challenge = Some((data, now, false));
+         self.paths.at_mut(i).challenge_owed = true;
++        self.paths.at_mut(i).older = [None, None, None];
+         if let PathState::Unvalidated = self.paths.index(i).state {
+             self.paths.at_mut(i).state = PathState::Validating;
+         }
+-        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now }));
++        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now, again: false }));
++        proof {
++            assert(older_seq(self.paths@[i as int].older@) =~= Seq::empty());
++            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now, again: false });
++            Paths::lemma_set(a, *self, i as int);
++            assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
++                assert(self.ids() =~= a.ids());
++            }
++            assert forall|q: PathId| #[trigger] self.fresh_id(q) == a.fresh_id(q) by {
++                assert(self.next_id(path_slot(q)) == a.next_id(path_slot(q)));
++                assert(slot_free(*self, path_slot(q)) == slot_free(a, path_slot(q)));
++            }
++        }
++    }
++
++    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
++    //# An endpoint MAY send multiple PATH_CHALLENGE frames to guard against
++    //# packet loss.
++    /// A further challenge of the validation under way on path `id`, with fresh `data`: the one before it keeps its data, so
++    /// that its answer is still taken (§8.2.3).
++    #[verifier::spinoff_prover]
++    pub fn challenge_again(&mut self, id: PathId, data: [u8; 8], now: u64, Ghost(slice): Ghost<int>)
++        requires
++            old(self).wf(),
++            old(self).has(id),
++            old(self).path(id).challenge is Some,
++            !old(self).path(id).owed,
++            old(self).path(id).older.len() < MAX_OLDER,
++        ensures
++            final(self).wf(),
++            kept(*old(self), *final(self), id),
++            final(self).last_validated_spec() == old(self).last_validated_spec(),
++            final(self).hist_spec() == old(self).hist_spec(),
++            forall|q: PathId| #[trigger] final(self).fresh_id(q) == old(self).fresh_id(q),
++            final(self).path(id) == (SpecPath {
++                challenge: Some((data, now, false)),
++                owed: true,
++                older: old(self).path(id).older.push((old(self).path(id).challenge.unwrap().0, old(self).path(id).challenge.unwrap().2)),
++                chals: old(self).path(id).chals.push((slice, data@)),
++                amp_trace: old(self).path(id).amp_trace.push(AmpEv::Started { data, now, again: true }),
++                ..old(self).path(id)
++            }),
++    {
++        let i = self.find(id);
++        let ghost a = *self;
++        proof {
++            assert(path_wf(self.paths@[i as int]));
++        }
++        let (d, padded) = match self.paths.index(i).challenge {
++            Some((d, _, p)) => (d, p),
++            None => return,
++        };
++        let o = self.paths.index(i).older;
++        let next = match (o[0], o[1]) {
++            (None, _) => [Some((d, padded)), None, None],
++            (Some(x), None) => [Some(x), Some((d, padded)), None],
++            (Some(x), Some(y)) => [Some(x), Some(y), Some((d, padded))],
++        };
++        self.paths.at_mut(i).chals = Ghost(a.path(id).chals.push((slice, data@)));
++        self.paths.at_mut(i).challenge = Some((data, now, false));
++        self.paths.at_mut(i).challenge_owed = true;
++        self.paths.at_mut(i).older = next;
++        self.paths.at_mut(i).amp.note(Ghost(AmpEv::Started { data, now, again: true }));
+         proof {
+-            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now });
++            assert(older_seq(next@) =~= older_seq(o@).push((d, padded)));
++            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Started { data, now, again: true });
+             Paths::lemma_set(a, *self, i as int);
+             assert forall|q: PathId| #![trigger self.has(q)] #![trigger a.has(q)] self.has(q) == a.has(q) by {
+                 assert(self.ids() =~= a.ids());
+@@ -1800,6 +2027,58 @@ impl Paths {
+         }
+     }
+ 
++    /// `start_challenge`, or with `again` `challenge_again`.
++    pub fn challenge(&mut self, id: PathId, data: [u8; 8], again: bool, now: u64, Ghost(slice): Ghost<int>)
++        requires
++            old(self).wf(),
++            old(self).has(id),
++            again ==> old(self).path(id).challenge is Some && !old(self).path(id).owed && old(self).path(id).older.len() < MAX_OLDER,
++        ensures
++            final(self).wf(),
++            kept(*old(self), *final(self), id),
++            final(self).last_validated_spec() == old(self).last_validated_spec(),
++            final(self).hist_spec() == old(self).hist_spec(),
++            forall|q: PathId| #[trigger] final(self).fresh_id(q) == old(self).fresh_id(q),
++            final(self).path(id) == challenge_started(old(self).path(id), data, again, now, slice),
++            again ==> forall|d: [u8; 8]| #[trigger] answers(old(self).path(id), d) ==> answers(final(self).path(id), d),
++    {
++        if again {
++            self.challenge_again(id, data, now, Ghost(slice));
++            proof {
++                lemma_answers_kept(old(self).path(id), self.path(id));
++            }
++        } else {
++            proof {
++                self.lemma_wf();
++                assert(path_ok(self.path(id)));
++            }
++            self.start_challenge(id, data, now, Ghost(slice));
++        }
++    }
++
++    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
++    //# An endpoint SHOULD NOT probe a new path with packets containing a
++    //# PATH_CHALLENGE frame more frequently than it would send an Initial
++    //# packet.
++    /// Path `id`'s challenge went out one PTO ago or more, its time is not over, and the path can keep one more's data.
++    pub fn again_due(&self, id: PathId, now: u64, pto_us: u64) -> (r: bool)
++        requires
++            self.wf(),
++            self.has(id),
++        ensures
++            r == resend_due(self.path(id), now, pto_us),
++    {
++        let i = self.find(id);
++        proof {
++            assert(path_wf(self.paths@[i as int]));
++        }
++        match self.paths.index(i).challenge {
++            Some((_, t, _)) => !self.paths.index(i).challenge_owed && self.paths.index(i).older[2].is_none() && now < sat_add(t, sat3(pto_us))
++                && now >= sat_add(t, pto_us),
++            None => false,
++        }
++    }
++
+     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+     //# An endpoint MUST expand datagrams that contain a PATH_CHALLENGE frame
+     //# to at least the smallest allowed maximum datagram size of 1200 bytes,
+@@ -1883,7 +2162,9 @@ impl Paths {
+                     amp_trace: old(self).path(q).amp_trace.push(AmpEv::Answered(data)),
+                     budget: final(self).path(q).budget,
+                     challenge: None,
+-                    mtu_ok: old(self).path(q).mtu_ok || old(self).path(q).challenge.unwrap().2,
++                    owed: false,
++                    older: Seq::empty(),
++                    mtu_ok: old(self).path(q).mtu_ok || padded_answer(old(self).path(q).challenge, old(self).path(q).owed, old(self).path(q).older, data),
+                     mtu_failed: false,
+                     ..old(self).path(q)
+                 })
+@@ -1902,32 +2183,31 @@ impl Paths {
+                 forall|k: int| 0 <= k < i ==> !answers(#[trigger] self.paths@[k]@, data),
+             decreases self.paths@.len() - i,
+         {
+-            if !self.paths.index(i).challenge_owed {
+-                if let Some((d, _, padded)) = self.paths.index(i).challenge {
+-                    if d == data {
+-                        let id = self.paths.index(i).id;
+-                        let ghost a = *self;
+-                        proof {
+-                            assert(path_wf(self.paths@[i as int]));
+-                            a.lemma_index(i as int);
+-                            assert(d =~= data);
+-                            assert(answers(a.paths@[i as int]@, data));
+-                        }
+-                        self.note_validated(id);
+-                        self.paths.at_mut(i).amp.answered(Ghost(data));
+-                        self.paths.at_mut(i).state = PathState::Validated;
+-                        self.paths.at_mut(i).challenge = None;
+-                        self.paths.at_mut(i).mtu_ok = self.paths.index(i).mtu_ok || padded;
+-                        self.paths.at_mut(i).mtu_failed = false;
+-                        proof {
+-                            let t = a.paths@[i as int].amp.trace();
+-                            assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
+-                            lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Answered(data));
+-                            Paths::lemma_set(a, *self, i as int);
+-                        }
+-                        return Some(id);
+-                    }
++            proof {
++                assert(path_wf(self.paths@[i as int]));
++            }
++            if let Some(padded) = self.paths.index(i).answered_by(data) {
++                let id = self.paths.index(i).id;
++                let ghost a = *self;
++                proof {
++                    a.lemma_index(i as int);
++                }
++                self.note_validated(id);
++                self.paths.at_mut(i).amp.answered(Ghost(data));
++                self.paths.at_mut(i).state = PathState::Validated;
++                self.paths.at_mut(i).challenge = None;
++                self.paths.at_mut(i).challenge_owed = false;
++                self.paths.at_mut(i).older = [None, None, None];
++                self.paths.at_mut(i).mtu_ok = self.paths.index(i).mtu_ok || padded;
++                self.paths.at_mut(i).mtu_failed = false;
++                proof {
++                    let t = a.paths@[i as int].amp.trace();
++                    assert(t.push(AmpEv::Answered(data)).drop_last() =~= t);
++                    assert(older_seq(self.paths@[i as int].older@) =~= Seq::empty());
++                    lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Answered(data));
++                    Paths::lemma_set(a, *self, i as int);
+                 }
++                return Some(id);
+             }
+             i += 1;
+         }
+@@ -1977,6 +2257,7 @@ impl Paths {
+             b.paths@[i].id == a.paths@[i].id,
+             b.paths@[i]@ == (SpecPath {
+                 challenge: None,
++                older: Seq::empty(),
+                 state: if a.paths@[i]@.state is Validated {
+                     PathState::Validated
+                 } else {
+@@ -2012,6 +2293,7 @@ impl Paths {
+             },
+             b.path(a.paths@[i].id) == (SpecPath {
+                 challenge: None,
++                older: Seq::empty(),
+                 state: if a.path(a.paths@[i].id).state is Validated {
+                     PathState::Validated
+                 } else {
+@@ -2062,6 +2344,7 @@ impl Paths {
+             },
+             final(self).path(q) == (SpecPath {
+                 challenge: None,
++                older: Seq::empty(),
+                 state: if old(self).path(q).state is Validated {
+                     PathState::Validated
+                 } else {
+@@ -2080,6 +2363,7 @@ impl Paths {
+             Paths::lemma_lowest_expired(a, i as int, now, pto_us);
+         }
+         self.paths.at_mut(i).challenge = None;
++        self.paths.at_mut(i).older = [None, None, None];
+         match self.paths.index(i).state {
+             PathState::Validated => {
+                 if !self.paths.index(i).mtu_ok {
+@@ -2093,6 +2377,7 @@ impl Paths {
+         }
+         self.paths.at_mut(i).amp.note(Ghost(AmpEv::Expired { now, pto_us }));
+         proof {
++            assert(older_seq(self.paths@[i as int].older@) =~= Seq::empty());
+             lemma_ran_step(a.paths@[i as int]@, self.paths@[i as int]@, AmpEv::Expired { now, pto_us });
+             Paths::lemma_abandoned(a, *self, i as int, AmpEv::Expired { now, pto_us });
+         }
+@@ -2160,6 +2445,7 @@ impl Paths {
+                 }
+                 &&& final(self).path(q) == (SpecPath {
+                     challenge: None,
++                    older: Seq::empty(),
+                     state: if old(self).path(q).state is Validated {
+                         PathState::Validated
+                     } else {
+diff --git a/crates/quic/tests/path_given_up.rs b/crates/quic/tests/path_given_up.rs
+index 18431df81..46359469b 100644
+--- a/crates/quic/tests/path_given_up.rs
++++ b/crates/quic/tests/path_given_up.rs
+@@ -148,6 +148,26 @@ fn an_answer_is_taken_however_often_the_client_turned() {
+     assert_eq!(t.c.path_state(1), Some(PathState::Validated));
+ }
+ 
++/// The challenge to path 1 has no answer a probe timeout on, when the client leaves path 1: it may be lost (RFC 9000 §13.3), and §9.3.3 has the path
++/// left challenged. A further one goes, with fresh data, and the answer to either validates the path (§8.2.3;
++/// docs/rca/2026-12-28-lost-challenge-not-asked-again.md).
++#[test]
++fn the_path_left_after_a_loss_is_challenged_again() {
++    for first_answered in [true, false] {
++        let mut t = open();
++        let id = t.ids[0].clone();
++        t.send(1, &id, vec![Frame::Ping], 100 * MS);
++        let old = t.asked(1);
++        t.send(0, &L0, vec![Frame::Ping], 1_300 * MS);
++        let new = t.asked(1);
++        assert_eq!(new.0, 1_300 * MS);
++        assert_ne!(new.2, old.2);
++        let x = if first_answered { old.2 } else { new.2 };
++        t.send(0, &L0, vec![Frame::PathResponse(x)], 1_310 * MS);
++        assert_eq!(t.c.path_state(1), Some(PathState::Validated));
++    }
++}
++
+ /// A challenge whose time is over is not waited for: a new one is owed (§8.2.4), whether its timer has run or not.
+ #[test]
+ fn a_new_challenge_is_owed_once_the_time_is_over() {
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 86e83f63c..667e4905a 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -470,4 +470,4 @@ rt4-spin-free	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §17.4 "MUST disable
+ rt4-small-path	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §14.2 "MUST immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the affected path": `too_small` only excuses (`owing`, `may_fly`, `ack_room`, `path_ok`); neither `sent_allowed` nor `frame_ok` names it, so data sent there is accepted (`critic::asked::lemma_small_path_ping`). Ours returns no datagram once the path failed (`paths.mtu_failed` in `quic::conn` transmit). Close: `sent_allowed` asks that where `too_small(.., to)` the datagram is a close or a probe; needs quic's `mtu_failed` flag tied to `too_small` of the life.
+ rt4-turns-free	12	open	-	docs/areas/cl-redteam4.md	No RFC sentence, a cost the statement does not bound: `cost_ok` bounds the steps and bytes of each turn and nothing bounds the number of turns, so a server that turns without sleeping and does nothing is within it (`critic::asked::lemma_idle_turns`). Close: a clause on consecutive turns, such as that a turn which took no datagram and sent none is followed by a sleep (`Clock { slept }`) unless a deadline is due.
+ owes-uncounted	12	open	-	docs/areas/cl-shake.md	A datagram of a turn whose pool is starved is dropped uncounted: units_g::dgram existing goes to unserved when draw fails, before quic's receive, so quic's path counts no byte of it, while master::bytes_from counts every Ev::Recv from the address that names the connection. RFC 9000 section 8.1: servers MUST count all of the payload bytes received in datagrams that are uniquely attributed to a single connection. After such a drop the server's budget is below the statement's, so a duty of asleep_ok that rests on roomy or may_fly before the address is validated (Crypto and Probe before the client's first Handshake packet, an Initial ACK's wake, the Initial probe timeout) is false of that run. Reachable only when more than DRAW_K of the draws collide (progress::unlucky). To close: the server counts the datagram on its path without processing it (a count-only call of quic), or bytes_from leaves out the datagrams of an unlucky turn, with a critic that refuses a server leaving out any other; the first matches the MUST. Found by reading the code, not by a proof or a test.
+-mm-chal-lost	12	open	-	docs/rca/2026-12-28-lost-challenge-not-asked-again.md	RFC 9000 §9.3.3, §13.3, §8.2.1: a PATH_CHALLENGE declared lost is not sent again while the validation's time runs (`Paths::challenge_waits` looks at the timer alone), so a path left then is asked nothing and `master::owes_left` is true of the run. Close: a challenge with fresh data on a PTO interval until three PTOs, and on a leave after a loss; a path keeps the data of each still unanswered (§8.2.3 takes any).
++mm-chal-lost	12	open	-	docs/rca/2026-12-28-lost-challenge-not-asked-again.md	RFC 9000 §13.3, §8.2.1, §8.2.4: a PATH_CHALLENGE is sent again only when a move leaves the path a PTO or more after the last (`Paths::again_due`). Not on a timer, not when recovery declares it lost (the path table never learns), and a further one restarts the three PTOs (no timer while it is owed). Close: the RCA's three points.
+diff --git a/docs/rca/2026-12-28-lost-challenge-not-asked-again.md b/docs/rca/2026-12-28-lost-challenge-not-asked-again.md
+index 56c53da1e..5b71ab9c9 100644
+--- a/docs/rca/2026-12-28-lost-challenge-not-asked-again.md
++++ b/docs/rca/2026-12-28-lost-challenge-not-asked-again.md
+@@ -1,6 +1,6 @@
+ # A PATH_CHALLENGE declared lost is not asked again (cl-acts-paths, review by the coordinator, 2026-12-28)
+ 
+-- **Defect**: in the server, open (row mm-chal-lost). `Paths::challenge_waits` looks at the timer alone, so `Connection::ask_moved` asks nothing of a path left while the
++- **Defect**: in the server, partly mended (below); the rest open (row mm-chal-lost). `Paths::challenge_waits` looks at the timer alone, so `Connection::ask_moved` asks nothing of a path left while the
+   challenge sent there was declared lost and its time runs. RFC 9000 §9.3.3: "endpoints MUST validate the previously active path using a PATH_CHALLENGE frame"; §13.3:
+   "A liveness or path validation check using PATH_CHALLENGE frames is sent periodically until a matching PATH_RESPONSE frame is received or until there is no remaining need for liveness or path validation checking."
+   Nor is a lost challenge sent again on a path that no move leaves.
+@@ -9,3 +9,15 @@
+ - **Escape**: the excuse was written to what the server does (its timer), not to the RFC's sentences on a lost frame. `challenge_out`, next to it, had the clause.
+ - **Class**: a new excuse narrower than the clause beside it was not compared with that clause.
+ - **Sweep**: `challenge_out` and `owes_challenge` ask of loss already.
++- **Mended so far** (the leave a PTO on): a path keeps the data of each challenge of the validation under way (`Path::older`, at most `MAX_OLDER` = 3 beside the
++  newest), and `on_response` takes any of them (§8.2.3). `Connection::ask_moved` sends a further one, with fresh data, to the path left when the last went a PTO ago or
++  more, its time is not over and there is room (`Paths::again_due`). Catch: `ask_moved` ensures every answer taken before is still taken. `asked_at` (path_run.rs) now
++  reaches back over the further challenges of one validation, so `theorem_validated_rfc9000_8_2_3` speaks of any of them, not of the last alone. Test:
++  `the_path_left_after_a_loss_is_challenged_again` (crates/quic/tests/path_given_up.rs).
++- **Still open**:
++  1. No timer sends a challenge again: a path that no move leaves is asked once, and so is one whose move came before a PTO.
++  2. A loss declared by recovery does not reach the path table: a PATH_CHALLENGE's record holds no frame for it. A loss declared less than a PTO after the send, or
++     after the client has left, brings no further challenge. Both need: the record to name the challenge, the lost backlog to mark the path, and fresh data drawn at
++     the next call that has random input (`on_datagram`, `on_timeout`), with a deadline for it in `next_timeout`.
++  3. A further challenge restarts the three PTOs at its own send (`take_challenge` sets the time), so a validation lasts up to `MAX_OLDER` sends longer than §8.2.4's
++     recommendation; while it is owed and §8.1 holds it back, no timer runs for the validation.

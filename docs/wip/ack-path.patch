@@ -1,0 +1,1274 @@
+diff --git a/crates/quic/src/api_spec/conn_on.rs b/crates/quic/src/api_spec/conn_on.rs
+index 696a2ea6b..f2c49a348 100644
+--- a/crates/quic/src/api_spec/conn_on.rs
++++ b/crates/quic/src/api_spec/conn_on.rs
+@@ -139,7 +139,7 @@ pub proof fn lemma_on_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize,
+     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
+-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
++    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
+         evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
+     assert(rx_paths_ok(w, evs, path, packets, t0, tp));
+ }
+diff --git a/crates/quic/src/api_spec/conn_vocab/sat.rs b/crates/quic/src/api_spec/conn_vocab/sat.rs
+index 990512edf..462466879 100644
+--- a/crates/quic/src/api_spec/conn_vocab/sat.rs
++++ b/crates/quic/src/api_spec/conn_vocab/sat.rs
+@@ -370,6 +370,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
+         crate::conn::path_idle(o.paths.paths.path(0), n.paths.paths.path(0)),
+         n.paths.paths.state_spec(0) == o.paths.paths.state_spec(0),
+         n.paths.paths.retired_spec() == o.paths.paths.retired_spec(),
++        n.paths.paths.active_spec() == o.paths.paths.active_spec(),
+         n.crypto == o.crypto,
+         n.rx_log == o.rx_log,
+         n.lc.idle == o.lc.idle,
+@@ -537,6 +538,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
+         o.spaces.recv_1.received_pns() == Set::<u64>::empty(),
+         n.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0),
+         o.streams.streams matches Some(s0) && n.streams.streams matches Some(s1) && rx_took(s0, s1, seq![sat_frame()]),
++        n.paths.paths.active_spec() == o.paths.paths.active_spec(),
+         n.paths.paths.ids() == seq![0u64],
+         o.paths.paths.ids() == seq![0u64],
+         o.paths.paths.path(0).responses.len() <= crate::path::MAX_RESPONSES,
+@@ -645,7 +647,8 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp
+     let req = n.v_rx_rec_req(o, 0);
+     let e = crate::conn::RxRecEv::Burst(0);
+     let evs = seq![e];
+-    let (ra, rb) = (RecSt { v: sat_d2(), ld: sat_ld2() }, RecSt { v: sat_d2(), ld: sat_ldb() });
++    let act = n.v_rx_paths(o, 1200, sat_rand()).a.active_spec();
++    let (ra, rb) = (RecSt { v: sat_d2(), ld: sat_ld2(), active: act }, RecSt { v: sat_d2(), ld: sat_ldb(), active: act });
+     let t = seq![ra, rb];
+     assert forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (PacketKind::OneRtt, 0u64) by {
+         assert(n.v_recv(x.0).received_pns().contains(x.1) == n.v_recv(x.0).received_pns().contains(x.1));
+diff --git a/crates/quic/src/api_spec/ld_frames.rs b/crates/quic/src/api_spec/ld_frames.rs
+index 175d45f29..b113becf0 100644
+--- a/crates/quic/src/api_spec/ld_frames.rs
++++ b/crates/quic/src/api_spec/ld_frames.rs
+@@ -571,7 +571,7 @@ pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
+         assert(t[1] == n);
+         assert(rx_ev_pos(cx.packets, e) == (i, j));
+         assert(rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp));
+-        assert(e is Ack || e is Challenge || e is Validated);
++        assert(e is Ack || e is Challenge || e is Validated || e is Moved);
+     }
+ }
+ 
+@@ -579,7 +579,7 @@ pub proof fn lemma_frame_cut(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx, i:
+ pub proof fn lemma_idle_did(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx)
+     requires
+         rx_sound(o, n, evs, cx),
+-        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
++        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial || evs[x] is Moved,
+     ensures
+         ld_idle(o.ld, n.ld),
+ {
+@@ -591,7 +591,7 @@ proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
+     requires
+         rx_sound_t(o, n, evs, t, cx),
+         0 <= x <= evs.len(),
+-        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial,
++        forall|x: int| 0 <= x < evs.len() ==> (#[trigger] evs[x]) is Burst || evs[x] is DiscardInitial || evs[x] is Moved,
+     ensures
+         ld_idle(o.ld, t[x].ld),
+     decreases x,
+@@ -602,8 +602,10 @@ proof fn lemma_idle_upto(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, c
+         lemma_idle_upto(o, n, evs, t, cx, x - 1);
+         let e = evs[x - 1];
+         assert(rx_rec_ev_ok(t[x - 1], t[x - 1 + 1], e, cx.path, cx.packets, cx.now, cx.tp));
+-        lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
+-        lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);
++        if !(e is Moved) {
++            lemma_idle_one(t[x - 1].ld, t[x].ld, if e is Burst { LdAct::Burst } else { LdAct::Discard { k: PacketKind::Initial } });
++            lemma_idle_cat(o.ld, t[x - 1].ld, t[x].ld);
++        }
+     }
+ }
+ 
+diff --git a/crates/quic/src/api_spec/ld_from.rs b/crates/quic/src/api_spec/ld_from.rs
+index 0b9ed0187..b34abc13f 100644
+--- a/crates/quic/src/api_spec/ld_from.rs
++++ b/crates/quic/src/api_spec/ld_from.rs
+@@ -125,8 +125,8 @@ proof fn lemma_from_ev(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx, i: int, src: IS
+                 assert(frame_did(p, n.ld.steps[y].act));
+             }
+         },
+-        // No recovery event: a PATH_CHALLENGE.
+-        RxRecEv::Challenge(_, _) => lemma_from_refl(o.ld, src),
++        // No recovery event: a PATH_CHALLENGE, or a move of the connection.
++        RxRecEv::Challenge(_, _) | RxRecEv::Moved(_, _) => lemma_from_refl(o.ld, src),
+         _ => lemma_from_one(o.ld, n.ld, n.ld.steps.last().act, src),
+     }
+ }
+diff --git a/crates/quic/src/api_spec/ld_heard.rs b/crates/quic/src/api_spec/ld_heard.rs
+index 30f60aae9..534832678 100644
+--- a/crates/quic/src/api_spec/ld_heard.rs
++++ b/crates/quic/src/api_spec/ld_heard.rs
+@@ -174,6 +174,48 @@ pub open spec fn ld_acked(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u6
+     ld_ack(o, n, k, a, t, tp.mad) && ld_ran(o, n, k, a, t, tp)
+ }
+ 
++/// `act`, if it reads a path's time threshold, reads `q`'s.
++pub open spec fn act_on(act: LdAct, q: PathId) -> bool {
++    match act {
++        LdAct::Lost { q: q2, .. } => q2 == q,
++        LdAct::LossTime { q: q2, .. } => q2 == q,
++        _ => true,
++    }
++}
++
++/// Every loss pass and loss time from `o` to `n` is by path `q`'s time threshold.
++pub open spec fn ld_on(o: LdRun, n: LdRun, q: PathId) -> bool {
++    forall|x: int| o.steps.len() <= x < n.steps.len() ==> act_on((#[trigger] n.steps[x]).act, q)
++}
++
++/// A frame processed with `q` active: its first step, then only what it causes.
++pub proof fn lemma_ld_on(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, mad: u64)
++    requires
++        did_one(o, m, LdAct::Named { k, largest: a.largest }),
++        ld_by(m, n, LdCause::Ack { k, a, now, q, mad }),
++    ensures
++        ld_on(o, n, q),
++{
++    reveal(ld_by);
++    reveal(LdRun::grew);
++    assert forall|x: int| o.steps.len() <= x < n.steps.len() implies act_on((#[trigger] n.steps[x]).act, q) by {
++        assert(n.steps.subrange(0, m.steps.len() as int)[x] == m.steps[x] || x >= m.steps.len());
++        if x >= m.steps.len() {
++            assert(caused(LdCause::Ack { k, a, now, q, mad }, n.steps[x].act));
++        }
++    }
++}
++
++/// An ACK whose processing ran a loss pass or set a loss time by a path other than the active one is refused.
++proof fn lemma_ack_other_path_rejects(o: RecSt, n: RecSt, i: nat, j: nat, x: int, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
++    requires
++        o.ld.steps.len() <= x < n.ld.steps.len(),
++        !act_on(n.ld.steps[x].act, super::evict::path_slot(o.active)),
++    ensures
++        !rx_rec_ev_ok(o, n, RxRecEv::Ack(i, j), path, packets, now, tp),
++{
++}
++
+ /// The end of a frame's steps, from its last calls: `s` had the sample or not, then `m` the reset, then the pass.
+ pub proof fn lemma_ended(s: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp, of: (u64, PathId, u32))
+     requires
+@@ -336,6 +378,10 @@ proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
+         RxRecEv::Challenge(_, _) => {
+             lemma_grew_refl(o.ld);
+         },
++        // Nor a move.
++        RxRecEv::Moved(_, _) => {
++            lemma_grew_refl(o.ld);
++        },
+         _ => {
+             assert(did_one(o.ld, n.ld, act));
+             lemma_heard_one(o.ld, n.ld, act, packets);
+@@ -384,7 +430,7 @@ pub proof fn theorem_heard_rfc9002_2(
+         all_heard(ol, nl, packets),
+ {
+     lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req, w);
+-    let (a, b) = (RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl });
++    let (a, b) = (RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() });
+     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req)
+         && rx_paths_ok(w, evs, path, packets, now, tp);
+     lemma_heard_chain(a, b, evs, t, path, packets, now, tp, req, evs.len() as int);
+diff --git a/crates/quic/src/api_spec/ld_marks.rs b/crates/quic/src/api_spec/ld_marks.rs
+index 9b416a8f3..12176861c 100644
+--- a/crates/quic/src/api_spec/ld_marks.rs
++++ b/crates/quic/src/api_spec/ld_marks.rs
+@@ -272,6 +272,7 @@ proof fn lemma_ev_grew(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Se
+             reveal(renewed);
+             assert(n.ld.steps[o.ld.steps.len() as int].act is Burst);
+         },
++        RxRecEv::Moved(i, j) => lemma_grew_refl(o.ld),
+     }
+ }
+ 
+@@ -333,7 +334,7 @@ pub proof fn lemma_renewed_datagram(a: SpecConn, b: SpecConn, path: PathId, len:
+     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
+-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
++    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
+         evs, t, path, packets, t0, tp, req) && rx_paths_ok(w, evs, path, packets, t0, tp);
+     let (k, pn) = (packets[z].kind, packets[z].pn);
+     assert((req.recorded)((k, pn))) by {
+diff --git a/crates/quic/src/api_spec/ld_path.rs b/crates/quic/src/api_spec/ld_path.rs
+index dfb8bdfec..5cbab1113 100644
+--- a/crates/quic/src/api_spec/ld_path.rs
++++ b/crates/quic/src/api_spec/ld_path.rs
+@@ -140,6 +140,7 @@ proof fn lemma_homed_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: S
+         RxRecEv::Challenge(i, j) => {},
+         RxRecEv::Validated(q, i, j) => lemma_homed_one(o.ld, n.ld, LdAct::Reset { q: path_slot(q) }, z),
+         RxRecEv::Burst(i) => lemma_homed_one(o.ld, n.ld, LdAct::Burst, z),
++        RxRecEv::Moved(i, j) => {},
+     }
+ }
+ 
+@@ -175,7 +176,7 @@ pub proof fn lemma_homed_datagram(a: SpecConn, b: SpecConn, path: PathId, len: u
+     let (w, req) = (b.v_rx_paths(a, len as nat, rand), b.v_rx_rec_req(a, path));
+     let (t0, tp) = (b.v_now_spec(), a.v_peer_ack_tp_spec());
+     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, w);
+-    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld }, RecSt { v: b.rs->0, ld: b.ld },
++    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: w.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: w.b.active_spec() },
+         evs, t, path, packets, t0, tp, req) && crate::conn::rx_paths_ok(w, evs, path, packets, t0, tp);
+     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
+ }
+diff --git a/crates/quic/src/api_spec/path_heard.rs b/crates/quic/src/api_spec/path_heard.rs
+index afee3e6c1..0634a4e8a 100644
+--- a/crates/quic/src/api_spec/path_heard.rs
++++ b/crates/quic/src/api_spec/path_heard.rs
+@@ -237,6 +237,94 @@ pub open spec fn path_ev_ok(e: AmpEv, q: PathId, evs: Seq<RxRecEv>, hs: PathId,
+     }
+ }
+ 
++/// `q`'s history gained the answer `x` to its challenge from `a` to `b`.
++pub open spec fn answered_since(a: Paths, b: Paths, q: PathId, x: [u8; 8]) -> bool {
++    exists|n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] tr(b, q)[n] == AmpEv::Answered(x)
++}
++
++//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
++//# On confirming a peer's ownership of its new address, an endpoint MUST
++//# immediately reset the congestion controller and round-trip time
++//# estimator for the new path to initial values
++/// Each reset (`RxRecEv::Validated`) is of a path whose own history gained the answer that its PATH_RESPONSE frame carries.
++pub open spec fn resets_answered(a: Paths, b: Paths, evs: Seq<RxRecEv>, packets: Seq<SpecPlain>) -> bool {
++    forall|y: int| 0 <= y < evs.len() ==> ((#[trigger] evs[y]) matches RxRecEv::Validated(q, i, j)
++        ==> exists|x: [u8; 8]| rx_frame(packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x))
++}
++
++proof fn lemma_answered_wider(a: Paths, b: Paths, c: Paths, d: Paths, q: PathId, x: [u8; 8])
++    requires
++        answered_since(b, c, q, x),
++        tr(a, q).len() <= tr(b, q).len(),
++        tr_grew(tr(c, q), tr(d, q)),
++    ensures
++        answered_since(a, d, q, x),
++{
++    let n = choose|n: int| tr(b, q).len() <= n < tr(c, q).len() && #[trigger] tr(c, q)[n] == AmpEv::Answered(x);
++    assert(tr(d, q)[n] == tr(c, q)[n]);
++}
++
++/// An answer recorded stays so through a later step.
++pub proof fn lemma_answered_step(a: Paths, b: Paths, c: Paths, q: PathId, x: [u8; 8], w: PathWhy, now: u64, rand: Seq<u8>)
++    requires
++        answered_since(a, b, q, x),
++        paths_step(b, c, w, now, rand),
++    ensures
++        answered_since(a, c, q, x),
++{
++    reveal(paths_step);
++    assert(tr_grew(tr(b, q), tr(c, q)));
++    let n = choose|n: int| tr(a, q).len() <= n < tr(b, q).len() && #[trigger] tr(b, q)[n] == AmpEv::Answered(x);
++    assert(tr(c, q)[n] == tr(b, q)[n]);
++}
++
++/// The reset of `q` for the answer `x`, frame `j` of packet `i`.
++pub proof fn lemma_heard_validated(a: Paths, b: Paths, q: PathId, hs: PathId, cx: RxCx, i: nat, j: nat, x: [u8; 8])
++    requires
++        paths_step(a, b, PathWhy::Response(x), cx.now, cx.rand),
++        answered_since(a, b, q, x),
++        rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)),
++    ensures
++        paths_heard(a, b, seq![RxRecEv::Validated(q, i, j)], hs, cx, false),
++{
++    let e = seq![RxRecEv::Validated(q, i, j)];
++    lemma_heard_step(a, b, Seq::empty(), hs, cx, PathWhy::Response(x), i, j);
++    reveal(paths_heard);
++    assert(e.last() == RxRecEv::Validated(q, i, j));
++    assert(e.drop_last() =~= Seq::<RxRecEv>::empty());
++    assert(ev_chals(e, cx.packets) == ev_chals(Seq::<RxRecEv>::empty(), cx.packets));
++    assert forall|p: PathId, n: int| tr(a, p).len() <= n < tr(b, p).len() implies path_ev_ok(#[trigger] tr(b, p)[n], p, e, hs, cx) by {
++        assert(path_ev_ok(tr(b, p)[n], p, Seq::empty(), hs, cx));
++    }
++    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(p, i2, j2)
++        ==> exists|d: [u8; 8]| rx_frame(cx.packets, i2, j2) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, b, p, d)) by {
++        assert(y == 0);
++        assert(e[y] == RxRecEv::Validated(q, i, j));
++        if let RxRecEv::Validated(p, i2, j2) = e[y] {
++            assert(p == q && i2 == i && j2 == j);
++            assert(rx_frame(cx.packets, i2, j2) == Some(SpecFrame::PathResponse(x@)));
++            assert(answered_since(a, b, p, x));
++        }
++    }
++    assert(resets_answered(a, b, e, cx.packets));
++}
++
++/// A reset of a path whose own history gained nothing over the datagram is refused.
++proof fn lemma_reset_other_path_rejects(a: Paths, b: Paths, evs: Seq<RxRecEv>, y: int, q: PathId, i: nat, j: nat, hs: PathId, cx: RxCx, first: bool)
++    requires
++        0 <= y < evs.len(),
++        evs[y] == RxRecEv::Validated(q, i, j),
++        tr(b, q) == tr(a, q),
++    ensures
++        !paths_heard(a, b, evs, hs, cx, first),
++{
++    reveal(paths_heard);
++    if paths_heard(a, b, evs, hs, cx, first) {
++        assert(resets_answered(a, b, evs, cx.packets));
++        assert(evs[y] is Validated);
++    }
++}
++
+ /// The paths' step over the datagram `cx`, `evs` its packets' work. Each event has its cause there; the challenges that
+ /// arrived are those of the PATH_CHALLENGE frames processed, each once, in order; and the datagram's bytes count once,
+ /// for its own path (`first`: its count is part of the step; else only a path new to the connection counts it).
+@@ -251,6 +339,7 @@ pub open spec fn paths_heard(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
+     } else {
+         0
+     }
++    &&& resets_answered(a, b, evs, cx.packets)
+ }
+ 
+ pub proof fn lemma_ev_chals_cat(e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, packets: Seq<SpecPlain>)
+@@ -319,6 +408,7 @@ pub proof fn lemma_heard_same(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
+     requires
+         tr_same(a, b),
+         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
++        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
+     ensures
+         paths_heard(a, b, evs, hs, cx, first),
+ {
+@@ -334,6 +424,7 @@ pub proof fn lemma_heard_step(a: Paths, b: Paths, evs: Seq<RxRecEv>, hs: PathId,
+         paths_step(a, b, w, cx.now, cx.rand),
+         forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Challenge),
+         w is Packet || (w matches PathWhy::Response(x) && rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@))),
++        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
+     ensures
+         paths_heard(a, b, evs, hs, cx, false),
+ {
+@@ -364,6 +455,7 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
+         } else {
+             Seq::empty()
+         },
++        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Validated),
+     ensures
+         paths_heard(a, b, evs, hs, cx, first),
+ {
+@@ -381,6 +473,38 @@ pub proof fn lemma_heard_one(a: Paths, b: Paths, id: PathId, e: AmpEv, evs: Seq<
+     assert(recv_sum(u) == recv_sum(t) + if e is Recv { e->Recv_0 } else { 0 });
+ }
+ 
++/// A move of the connection is no frame of the paths: the events with it read as without.
++pub proof fn lemma_heard_moved(a: Paths, b: Paths, evs: Seq<RxRecEv>, g: RxRecEv, hs: PathId, cx: RxCx, first: bool)
++    requires
++        paths_heard(a, b, evs, hs, cx, first),
++        g is Moved,
++    ensures
++        paths_heard(a, b, evs.push(g), hs, cx, first),
++{
++    reveal(paths_heard);
++    let e = evs.push(g);
++    assert(e.drop_last() =~= evs);
++    assert(ev_chals(e, cx.packets) == ev_chals(evs, cx.packets));
++    assert forall|i: nat| evs.contains(RxRecEv::Burst(i)) implies #[trigger] e.contains(RxRecEv::Burst(i)) by {
++        let y = choose|y: int| 0 <= y < evs.len() && evs[y] == RxRecEv::Burst(i);
++        assert(e[y] == evs[y]);
++    }
++    assert forall|q: PathId, n: int| tr(a, q).len() <= n < tr(b, q).len() implies path_ev_ok(#[trigger] tr(b, q)[n], q, e, hs, cx) by {
++        let v = tr(b, q)[n];
++        assert(path_ev_ok(v, q, evs, hs, cx));
++        if v is Validated {
++            let i = choose|i: nat| #[trigger] evs.contains(RxRecEv::Burst(i)) && i < cx.packets.len() && cx.packets[i as int].kind is Handshake;
++            assert(e.contains(RxRecEv::Burst(i)));
++        }
++    }
++    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
++        ==> exists|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x)) by {
++        if y < evs.len() {
++            assert(e[y] == evs[y]);
++        }
++    }
++}
++
+ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, first: bool)
+     requires
+         paths_heard(a, b, e1, hs, cx, first),
+@@ -418,6 +542,22 @@ pub proof fn lemma_heard_cat(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2:
+             }
+         }
+     }
++    assert forall|y: int| 0 <= y < e.len() implies ((#[trigger] e[y]) matches RxRecEv::Validated(q, i, j)
++        ==> exists|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, c, q, d)) by {
++        if let RxRecEv::Validated(q, i, j) = e[y] {
++            assert(tr_grew(tr(a, q), tr(b, q)));
++            assert(tr_grew(tr(b, q), tr(c, q)));
++            if y < e1.len() {
++                assert(e1[y] == e[y]);
++                let d = choose|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(a, b, q, d);
++                lemma_answered_wider(a, a, b, c, q, d);
++            } else {
++                assert(e2[y - e1.len()] == e[y]);
++                let d = choose|d: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(d@)) && #[trigger] answered_since(b, c, q, d);
++                lemma_answered_wider(a, b, c, c, q, d);
++            }
++        }
++    }
+     let (x, y, z) = (chals(tr(a, cx.path)), ev_chals(e1, cx.packets), ev_chals(e2, cx.packets));
+     assert(x + y + z =~= x + (y + z));
+     assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) <= recv_sum(tr(a, q)) + if q == cx.path && (first || !a.ever(q)) {
+@@ -462,6 +602,17 @@ pub proof fn lemma_heard_then(a: Paths, b: Paths, c: Paths, id: PathId, e: AmpEv
+         }
+     }
+     assert forall|q: PathId| recv_sum(#[trigger] tr(c, q)) == recv_sum(tr(b, q)) by {}
++    assert forall|y: int| 0 <= y < evs.len() implies ((#[trigger] evs[y]) matches RxRecEv::Validated(q, i, j)
++        ==> exists|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, c, q, x)) by {
++        if let RxRecEv::Validated(q, i, j) = evs[y] {
++            let x = choose|x: [u8; 8]| rx_frame(cx.packets, i, j) == Some(SpecFrame::PathResponse(x@)) && #[trigger] answered_since(a, b, q, x);
++            if q != id {
++                assert(tr(c, q) == tr(b, q));
++            }
++            assert(tr_grew(tr(b, q), tr(c, q)));
++            lemma_answered_wider(a, a, b, c, q, x);
++        }
++    }
+ }
+ 
+ // ---- A datagram sent.
+diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
+index 5873deeac..71c5c4675 100644
+--- a/crates/quic/src/conn/cids.rs
++++ b/crates/quic/src/conn/cids.rs
+@@ -1467,7 +1467,7 @@ impl Connection {
+             Connection::rs_kept(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+             // QC6-LIFT (CONN-ACK).
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
+     {
+         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+@@ -1550,7 +1550,7 @@ impl Connection {
+             Connection::rs_kept(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+             // QC6-LIFT (CONN-ACK).
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
+     {
+         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+@@ -1804,9 +1804,11 @@ impl Connection {
+             Connection::rs_kept(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+             // QC6-LIFT (CONN-ACK).
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
+     {
++        hide(Connection::rx_quiet);
++        hide(Connection::rx_quiet_any);
+         proof {
+             assert(self.paths.wf() && self.peer_cids.wf()) by { reveal(parts::wf_parts); }
+             self.paths.lemma_wf();
+@@ -1819,7 +1821,7 @@ impl Connection {
+         let ghost s1 = *self;
+         self.rewrite_all(a, Tracked(bud));
+         proof {
+-            Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
++            Connection::lemma_rx_quiet_then(*old(self), s1, *self);
+         }
+         let ghost c0 = *self;
+         // E4: a new CID on the active path redraws the spin bit.
+@@ -1888,7 +1890,7 @@ impl Connection {
+             m.amp_grew(o),
+             m.frames_kept(o),
+             Connection::streams_cut(o, m),
+-            Connection::rx_quiet(o, m),
++            Connection::rx_quiet_any(o, m),
+             Connection::crx_kept(o, m),
+         ensures
+             c.phase_spec() is Closing ==> c.lc == o.lc,
+@@ -1901,7 +1903,7 @@ impl Connection {
+             c.frames_kept(o),
+             Connection::rs_kept(o, c),
+             Connection::streams_cut(o, c),
+-            Connection::rx_quiet(o, c),
++            Connection::rx_quiet_any(o, c),
+             Connection::crx_kept(o, c),
+     {
+         assert forall|k: int| 0 <= k < ids.len() implies c.not_stale(#[trigger] ids[k]) by {
+@@ -1973,6 +1975,10 @@ impl Connection {
+         requires
+             old(self).wf(),
+         ensures
++            // §9.4: a path is validated only by an answer that its own history records.
++            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
++                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             paths_idle(old(self).paths, final(self).paths),
+             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+             response_data(old(self).paths, final(self).paths, data),
+@@ -2018,6 +2024,11 @@ impl Connection {
+                         assert(s1.paths.state_spec(q) is Validated);
+                     }
+                 }
++                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) implies crate::api_spec::path_heard::answered_since(s0.paths, self.paths, p, data) by {
++                    assert(res == Some(p));
++                    assert(Connection::newly_validated(s0, s1, p));
++                    crate::api_spec::path_heard::lemma_answered_step(s0.paths, s1.paths, self.paths, p, data, crate::api_spec::path_heard::PathWhy::Packet, now, rand@);
++                }
+                 assert forall|p: PathId| #[trigger] self.paths.has(p) implies crate::conn::path_idle(crate::conn::known_path(s0.paths, p), self.paths.path(p)) by {
+                     assert(s1.paths.has(p) && s0.paths.has(p));
+                     assert(crate::conn::path_idle(crate::conn::known_path(s0.paths, p), s1.paths.path(p)));
+@@ -2034,6 +2045,10 @@ impl Connection {
+         requires
+             old(self).wf(),
+         ensures
++            // §9.4: a path is validated only by an answer that its own history records.
++            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
++                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             paths_idle(old(self).paths, final(self).paths),
+             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+             response_data(old(self).paths, final(self).paths, data),
+@@ -2064,6 +2079,10 @@ impl Connection {
+         if let Some(q) = self.paths.on_response(data) {
+             proof {
+                 self.lemma_path_event(s0, q, AmpEv::Answered(data));
++                let t = crate::api_spec::path_heard::tr(s0.paths, q);
++                assert(crate::api_spec::path_heard::tr(self.paths, q) =~= t.push(AmpEv::Answered(data)));
++                assert(crate::api_spec::path_heard::tr(self.paths, q)[t.len() as int] == AmpEv::Answered(data));
++                assert(crate::api_spec::path_heard::answered_since(s0.paths, self.paths, q, data));
+                 assert forall|now: u64, rand: Seq<u8>| #[trigger] crate::api_spec::path_heard::paths_step(s0.paths, self.paths, crate::api_spec::path_heard::PathWhy::Response(data), now, rand) by {
+                     crate::api_spec::path_heard::lemma_step_one(s0.paths, self.paths, q, AmpEv::Answered(data), crate::api_spec::path_heard::PathWhy::Response(data), now, rand);
+                 }
+@@ -2130,6 +2149,10 @@ impl Connection {
+             old(self).phase_spec() is Open,
+             old(bud).n() >= crate::api::cost::x_rec(0),
+         ensures
++            // §9.4: a path is validated only by an answer that its own history records.
++            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
++                ==> crate::api_spec::path_heard::answered_since(old(self).paths, final(self).paths, q, data),
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(bud).asked() <= old(bud).asked(),
+             paths_idle(old(self).paths, final(self).paths),
+             // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+@@ -2604,7 +2627,7 @@ impl Connection {
+             final(self).amp_grew(*old(self)),
+             final(self).frames_kept(*old(self)),
+             Connection::rs_kept(*old(self), *final(self)),
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             Connection::crx_kept(*old(self), *final(self)),
+     {
+         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+diff --git a/crates/quic/src/conn/rec_ack.rs b/crates/quic/src/conn/rec_ack.rs
+index eda243a03..af3d15a35 100644
+--- a/crates/quic/src/conn/rec_ack.rs
++++ b/crates/quic/src/conn/rec_ack.rs
+@@ -140,6 +140,8 @@ pub fn rs_on_ack(
+         res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
+         // And those it obliges.
+         res is Ok ==> crate::api_spec::ld_heard::ld_ran(old(r).ld(), final(r).ld(), k, a@, now, tp),
++        // RFC 9002 §6.1.2: the loss pass and the loss time are by the active path's time threshold.
++        res is Ok ==> crate::api_spec::ld_heard::ld_on(old(r).ld(), final(r).ld(), active),
+         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
+ {
+     hide(lt_ok);
+@@ -224,7 +226,7 @@ proof fn lemma_on_ack_still(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: Packet
+         rs_ranged(o, r1, r, k, a, LdCause::Ack { k, a, now, q: active, mad: tp.mad }, 0),
+         forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == r1.store(k2).ents().len(),
+     ensures
+-        rs_acked(o, r, k, a, now, tp),
++        rs_acked(o, r, k, a, now, active, tp),
+ {
+     let c = LdCause::Ack { k, a, now, q: active, mad: tp.mad };
+     lemma_batches_rtt(r1.view(), r.view(), k, a, 0);
+@@ -267,7 +269,7 @@ proof fn lemma_on_ack_moved(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSp
+                 && o.store(k).ents()[i].1.path == q && o.store(k).ents()[i].1.epoch == e,
+         sample is None ==> forall|i: int| 0 <= i < o.store(k).ents().len() ==> #[trigger] o.store(k).ents()[i].0 != a.largest,
+     ensures
+-        rs_acked(o, r, k, a, now, tp),
++        rs_acked(o, r, k, a, now, active, tp),
+ {
+     lemma_batches_rtt(r1.view(), r2.view(), k, a, cnt);
+     lemma_after_lt(o, r1, r2, r, k);
+@@ -313,7 +315,8 @@ pub open spec fn rs_ranged(o: RecSpaces, r1: RecSpaces, r: RecSpaces, k: PacketK
+ }
+ 
+ /// What `rs_on_ack` says of an ACK frame `a` of space `k` taken at `now`, beside what it keeps.
+-pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, tp: AckTp) -> bool {
++pub open spec fn rs_acked(o: RecSpaces, r: RecSpaces, k: PacketKind, a: SpecAck, now: u64, q: PathId, tp: AckTp) -> bool {
++    &&& crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q)
+     &&& forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec()
+     &&& lt_ok(o) ==> lt_ok(r)
+     &&& rec_ack_step(o.view(), r.view(), k, a, now, tp)
+@@ -466,6 +469,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
+         ack_exact(o, r, k, a),
+     ensures
+         crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, mad),
++        crate::api_spec::ld_heard::ld_on(o.ld(), r.ld(), q),
+ {
+     reveal(ack_exact);
+     let c = LdCause::Ack { k, a, now, q, mad };
+@@ -477,6 +481,7 @@ proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpace
+         assert(!ack_contains(a, s[x].0));
+     }
+     crate::api_spec::ld_heard::lemma_ld_ack(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
++    crate::api_spec::ld_heard::lemma_ld_on(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
+ }
+ 
+ /// `rs_on_ack`'s `rtt_ack_framed` clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
+@@ -1596,6 +1601,7 @@ impl Connection {
+             // else moves.
+             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
+             r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec()),
++            r is Ok ==> crate::api_spec::ld_heard::ld_on(old(self).ld_run(), final(self).ld_run(), crate::api_spec::evict::path_slot(old(self).paths.active_spec())),
+             r is Err ==> final(self).rs == old(self).rs,
+             // T4: the verdict, and what moved (frame_stop.rs).
+             old(self).phase_spec() is Open ==> forall|d: Seq<u8>| #[trigger] Connection::frame_judged(*old(self), *final(self), k, d, SpecFrame::Ack(a@), r),
+diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
+index ffdc3b8bc..43d54aa1c 100644
+--- a/crates/quic/src/conn/rx.rs
++++ b/crates/quic/src/conn/rx.rs
+@@ -51,6 +51,12 @@ impl Connection {
+     /// QC6-LIFT (CONN-ACK): what an rx op that is no recovery event leaves alone: `rs`, the peer's parameters (its
+     /// max_ack_delay), the clock, the handshake path and every path's validation (no known path newly Validated).
+     pub(super) open(super) spec fn rx_quiet(o: Connection, c: Connection) -> bool {
++        &&& Connection::rx_quiet_any(o, c)
++        &&& c.paths.active_spec() == o.paths.active_spec()
++    }
++
++    /// `rx_quiet` where the connection may move to another path (a retired connection ID).
++    pub(super) open(super) spec fn rx_quiet_any(o: Connection, c: Connection) -> bool {
+         &&& Connection::rx_calm(o, c)
+         &&& crate::api_spec::path_heard::tr_same(o.paths, c.paths)
+     }
+@@ -119,6 +125,32 @@ impl Connection {
+         crate::api_spec::path_heard::lemma_tr_trans(a.paths, b.paths, c.paths);
+     }
+ 
++    pub(super) proof fn lemma_rx_quiet_any_trans(a: Connection, b: Connection, c: Connection)
++        requires
++            Connection::rx_quiet_any(a, b),
++            Connection::rx_quiet_any(b, c),
++            b.amp_grew(a),
++        ensures
++            Connection::rx_quiet_any(a, c),
++    {
++        Connection::lemma_calm_trans(a, b, c);
++        crate::api_spec::path_heard::lemma_tr_trans(a.paths, b.paths, c.paths);
++    }
++
++    /// A move, then steps that stay (split for `rewrite_stale`'s rlimit).
++    pub(super) proof fn lemma_rx_quiet_then(a: Connection, b: Connection, c: Connection)
++        requires
++            a == b || Connection::rx_quiet_any(a, b),
++            Connection::rx_quiet(b, c),
++            b.amp_grew(a),
++        ensures
++            Connection::rx_quiet_any(a, c),
++    {
++        if a != b {
++            Connection::lemma_rx_quiet_any_trans(a, b, c);
++        }
++    }
++
+     pub(super) proof fn lemma_calm_trans(a: Connection, b: Connection, c: Connection)
+         requires
+             Connection::rx_calm(a, b),
+@@ -338,6 +370,7 @@ impl Connection {
+             old(self).complete,
+             cx.path == path,
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
+             forall|k: PacketKind| #[trigger] final(self).recv(k) == old(self).recv(k),
+             paths_idle(old(self).paths, final(self).paths),
+@@ -482,6 +515,7 @@ impl Connection {
+             // The PTO that a closing period was given stays (RFC 9000 §10.2): a path is added only to an open connection.
+             old(self).phase_spec() is Open,
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
+             paths_idle(old(self).paths, final(self).paths),
+             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
+@@ -537,6 +571,7 @@ impl Connection {
+             !old(self).paths.has(path),
+             old(self).complete,
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             forall|q: PathId| #[trigger] final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated ==> known_path(old(self).paths, q).state is Validated,
+             paths_idle(old(self).paths, final(self).paths),
+             // T4: a path added changes nothing a frame is judged by (frame_stop.rs).
+@@ -1590,6 +1625,7 @@ impl Connection {
+     /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of what they took, or recovery's events.
+     proof fn lemma_arrived_all(o: Connection, sc: Connection, c: Connection, len: usize, e: Option<(u64, SpecPlain)>, cx: RxCx)
+         requires
++            sc.paths.active_spec() == o.paths.active_spec(),
+             o.wf(),
+             cx.len == len,
+             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
+@@ -3011,6 +3047,7 @@ impl Connection {
+             old(self).pend@ == pend_empty(),
+             old(bud).n() >= c_disc(),
+         ensures
++            final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(bud).asked() <= old(bud).asked() + crate::conn::m_pns(),
+             paths_took(old(self).paths, final(self).paths, old(self).hs_path, old(self).hs_path, Seq::empty()),
+             forall|p: PathId| #[trigger] paths_took(old(self).paths, final(self).paths, old(self).hs_path, p, Seq::empty()),
+@@ -3316,7 +3353,7 @@ impl Connection {
+             Connection::dgram_frame(*old(self), *final(self)),
+             final(self).now == old(self).now,
+             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
+-            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
++            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i) && Connection::rx_unmoved(e),
+             // N9: the CIDs issued are `rand`'s.
+             Connection::n9_from(*old(self), *final(self), rand),
+             Connection::recv_others(*old(self), *final(self), k),
+@@ -3396,7 +3433,7 @@ impl Connection {
+             s1.lemma_grew_same(s00);
+             s1.lemma_grew_trans(s00, *old(self));
+         }
+-        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i);
++        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i) && Connection::rx_unmoved(e);
+         self.note_peer_used(path, dcid, Tracked(bud));
+         let ghost s2 = *self;
+         proof {
+@@ -3442,6 +3479,8 @@ impl Connection {
+         Ghost(i): Ghost<int>,
+     )
+         requires
++            // RFC 9000 §9.3: only a packet that is not probing may move the connection.
++            non_probing ==> !crate::api_spec::conn_paths::frames_probe(cx.packets[i].frames),
+             cx.rand == rand@,
+             now == old(self).now,
+             cx.now == now,
+@@ -3506,7 +3545,7 @@ impl Connection {
+         }
+         self.packet_recorded_b(k, path, pn, dcid, eliciting, now, Ghost(rand@), Tracked(bud), Ghost(cx), Ghost(i));
+         let ghost s2 = *self;
+-        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i);
++        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i) && Connection::rx_unmoved(e);
+         match k {
+             PacketKind::OneRtt => {
+                 self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));
+@@ -3980,7 +4019,7 @@ impl Connection {
+             },
+             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
+                 let r = self.on_cid_frame(dcid, f, rand, Tracked(bud));
+-                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
++                proof { Connection::lemma_frame_cid(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
+                 proof { super::rx_frames::lemma_verdict_cid(lim, old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, r); }
+                 r
+             },
+diff --git a/crates/quic/src/conn/rx_ev.rs b/crates/quic/src/conn/rx_ev.rs
+index 3d22b038e..e3173ea5e 100644
+--- a/crates/quic/src/conn/rx_ev.rs
++++ b/crates/quic/src/conn/rx_ev.rs
+@@ -56,6 +56,7 @@ impl Connection {
+     #[verifier::opaque]
+     pub(super) open(super) spec fn rx_still(a: Connection, b: Connection, path: PathId) -> bool {
+         &&& b.rs == a.rs
++        &&& b.paths.active_spec() == a.paths.active_spec()
+         &&& crate::api_spec::path_heard::tr_same(a.paths, b.paths)
+         &&& Connection::rx_owes_base(a, b, path)
+         &&& Connection::rx_no_validated(a, b)
+@@ -67,6 +68,7 @@ impl Connection {
+         requires
+             Connection::rx_hush(a, b),
+             crate::api_spec::path_heard::tr_same(a.paths, b.paths),
++            b.paths.active_spec() == a.paths.active_spec(),
+             b.frames_kept_g(a, g),
+             g == 0,
+         ensures
+@@ -141,6 +143,7 @@ impl Connection {
+     pub(super) proof fn lemma_still_struct(a: Connection, b: Connection, path: PathId)
+         requires
+             b.rs == a.rs,
++            b.paths.active_spec() == a.paths.active_spec(),
+             b.recv_i == a.recv_i,
+             b.recv_h == a.recv_h,
+             b.recv_1 == a.recv_1,
+@@ -199,6 +202,7 @@ impl Connection {
+             crate::api_spec::path_heard::paths_heard(a.paths, b.paths, seq![e], a.hs_path, cx, false),
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
++            b.paths.active_spec() == a.paths.active_spec(),
+         ensures
+             Connection::rx_work(a, b, seq![e], cx),
+     {
+@@ -282,6 +286,7 @@ impl Connection {
+             b.amp_grew(a),
+             b.hs_path == a.hs_path,
+             Connection::counted(a.paths, b.paths, cx.path, cx.len),
++            b.paths.active_spec() == a.paths.active_spec(),
+         ensures
+             c.crypto_came(a, cx.packets),
+             Connection::rx_steps(a, c, cx),
+@@ -341,6 +346,7 @@ impl Connection {
+     proof fn lemma_steps_pre(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx)
+         requires
+             b.rs == a.rs,
++            b.paths.active_spec() == a.paths.active_spec(),
+             b.recv_i == a.recv_i,
+             b.recv_h == a.recv_h,
+             b.recv_1 == a.recv_1,
+@@ -405,6 +411,57 @@ impl Connection {
+         Connection::lemma_frame_still(a, b, cx, i, j, ok);
+     }
+ 
++    /// A connection ID frame `j` of packet `i`: no recovery event, and a move only where a NEW_CONNECTION_ID retired the
++    /// active path's connection ID.
++    pub(super) proof fn lemma_frame_cid(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, g: nat)
++        requires
++            Connection::rx_quiet_any(a, b),
++            a.chal_used <= 2 ==> b.chal_used <= 2,
++            b.frames_kept_g(a, g),
++            g == 0,
++            0 <= i < cx.packets.len(),
++            0 <= j < cx.packets[i].frames.len(),
++            cx.packets[i].frames[j] is NewConnectionId || cx.packets[i].frames[j] is RetireConnectionId,
++            cx.packets[i].frames[j] is RetireConnectionId ==> b.paths.active_spec() == a.paths.active_spec(),
++        ensures
++            Connection::dgram_frame(a, b),
++            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(a, b, e, cx, i, j, ok),
++    {
++        if b.paths.active_spec() == a.paths.active_spec() {
++            Connection::lemma_frame_quiet(a, b, cx, i, j, ok, g);
++        } else {
++            Connection::lemma_fixed_frame(a, b);
++            let m = Connection { paths: a.paths, ..b };
++            let e = RxRecEv::Moved(i as nat, j as nat);
++            reveal(Connection::rx_frame_work);
++            reveal(Connection::rx_work);
++            crate::api_spec::path_by::lemma_by_same(a.paths, b.paths, a.hs_path, iset![cx.packets[i]]);
++            Connection::lemma_calm_parts(a, b, cx.path, g);
++            reveal(Connection::rx_owes_base);
++            reveal(Connection::rx_no_validated);
++            Connection::lemma_came_same(a, b, cx.packets);
++            assert(rx_frame(cx.packets, i as nat, j as nat) == Some(cx.packets[i].frames[j]));
++            assert(rx_rec_ev_ok(a.rec_st(), b.rec_st(), e, cx.path, cx.packets, cx.now, cx.tp));
++            lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
++            assert(seq![e][0] == e);
++            crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, seq![e], a.hs_path, cx, false);
++            let req = b.rx_rec_req(a, cx.path);
++            assert forall|k: PacketKind, pn: u64| !#[trigger] (req.recorded)((k, pn)) by {
++                assert(b.recv(k).received_pns() == a.recv(k).received_pns());
++            }
++            assert forall|q: PathId| !#[trigger] (req.validated)(q) by {
++                if (req.validated)(q) {
++                    assert(a.paths.has(q));
++                    assert(b.paths.has(q));
++                }
++            }
++            assert(rx_evs_in_order(cx.packets, seq![e]));
++            lemma_crypto_of_one(cx.packets[i].frames[j]);
++            Connection::lemma_got_same(a, b, cx.packets[i].kind, seq![cx.packets[i].frames[j]]);
++            assert(Connection::rx_frame_work(a, b, seq![e], cx, i, j, ok));
++        }
++    }
++
+     /// The CRYPTO frame `j` of packet `i` (RFC 9000 §19.6): no recovery event, and at most that frame arrived.
+     pub(super) proof fn lemma_frame_crypto(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, offset: u64, data: Seq<u8>)
+         requires
+@@ -473,6 +530,8 @@ impl Connection {
+             cx.packets[i].frames[j] == SpecFrame::Ack(aa),
+             crate::conn::rx_rec::rec_ack_step(a.rs_view()->0, b.rs_view()->0, cx.packets[i].kind, aa, cx.now, cx.tp),
+             crate::api_spec::ld_heard::ld_acked(a.ld_run(), b.ld_run(), cx.packets[i].kind, aa, cx.now, cx.tp),
++            crate::api_spec::ld_heard::ld_on(a.ld_run(), b.ld_run(), crate::api_spec::evict::path_slot(a.paths.active_spec())),
++            b.paths.active_spec() == a.paths.active_spec(),
+             crate::api_spec::ld_heard::space_kept(a.ld_run(), cx.packets[i].kind),
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
+@@ -501,6 +560,7 @@ impl Connection {
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] == SpecFrame::PathChallenge(d@),
+             b.rs == a.rs,
++            b.paths.active_spec() == a.paths.active_spec(),
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
+             Connection::challenged(a.paths, b.paths, cx.path, d),
+@@ -538,6 +598,7 @@ impl Connection {
+             0 <= j < cx.packets[i].frames.len(),
+             cx.packets[i].frames[j] == SpecFrame::PathResponse(d@),
+             b.rs == a.rs,
++            b.paths.active_spec() == a.paths.active_spec(),
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
+             crate::api_spec::path_heard::paths_step(a.paths, b.paths, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand),
+@@ -558,6 +619,7 @@ impl Connection {
+     pub(super) proof fn lemma_work_moved(a: Connection, b: Connection, cx: RxCx)
+         requires
+             b.rs == a.rs,
++            b.paths.active_spec() == a.paths.active_spec(),
+             Connection::rx_owes_base(a, b, cx.path),
+             Connection::rx_no_validated(a, b),
+             crate::api_spec::path_heard::paths_heard(a.paths, b.paths, Seq::empty(), a.hs_path, cx, false),
+@@ -587,7 +649,9 @@ impl Connection {
+             rec_step_validated(a.rs_view()->0, b.rs_view()->0, path_slot(q)),
+             crate::api_spec::ld_heard::did_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
+             Connection::rx_owes_base(a, b, cx.path),
++            b.paths.active_spec() == a.paths.active_spec(),
+             forall|q2: PathId| #[trigger] Connection::newly_validated(a, b, q2) ==> q2 == q,
++            crate::api_spec::path_heard::answered_since(a.paths, b.paths, q, d),
+         ensures
+             Connection::rx_frame_work(a, b, seq![RxRecEv::Validated(q, i as nat, j as nat)], cx, i, j, ok),
+     {
+@@ -601,7 +665,7 @@ impl Connection {
+         Connection::lemma_got_same(a, b, cx.packets[i].kind, seq![cx.packets[i].frames[j]]);
+         let e = RxRecEv::Validated(q, i as nat, j as nat);
+         assert(rx_frame(cx.packets, i as nat, j as nat) == Some(SpecFrame::PathResponse(d@)));
+-        crate::api_spec::path_heard::lemma_heard_step(a.paths, b.paths, seq![e], a.hs_path, cx, crate::api_spec::path_heard::PathWhy::Response(d), i as nat, j as nat);
++        crate::api_spec::path_heard::lemma_heard_validated(a.paths, b.paths, q, a.hs_path, cx, i as nat, j as nat, d);
+         crate::api_spec::path_by::lemma_by_step(a.paths, b.paths, a.hs_path, crate::api_spec::path_heard::PathWhy::Response(d), cx.now, cx.rand, cx.packets[i], iset![cx.packets[i]]);
+         assert(seq![e][0] == e);
+         lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
+@@ -796,6 +860,7 @@ impl Connection {
+         &&& b.frames_same(a)
+         &&& rx_evs_in_order(cx.packets, evs)
+         &&& forall|x: int| 0 <= x < evs.len() ==> #[trigger] evs[x] == RxRecEv::Burst(i as nat) || evs[x] == RxRecEv::DiscardInitial(i as nat)
++            || evs[x] == RxRecEv::Moved(i as nat, (rx_frames_len(cx.packets, i as nat) + 2) as nat)
+         &&& evs.contains(RxRecEv::Burst(i as nat))
+         &&& !req.new_path
+         &&& a.paths.has(cx.path) ==> b.paths.has(cx.path)
+@@ -805,6 +870,11 @@ impl Connection {
+         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
+     }
+ 
++    /// No move among the events: a record's.
++    pub(super) open(super) spec fn rx_unmoved(evs: Seq<RxRecEv>) -> bool {
++        forall|x: int| 0 <= x < evs.len() ==> !(#[trigger] evs[x] is Moved)
++    }
++
+     /// Packet `i`'s record, not one of the space's before, and its new allowance. `d` is `a` past the Initial discard that
+     /// goes with the first Handshake packet (`validate_hs_path_b`, RFC 9001 §4.9.1).
+     #[verifier::spinoff_prover]
+@@ -813,6 +883,7 @@ impl Connection {
+             0 <= i < cx.packets.len(),
+             d == a || Connection::hs_validated(a, d) && cx.packets[i].kind is Handshake,
+             d.paths.ids() == a.paths.ids(),
++            d.paths.active_spec() == a.paths.active_spec(),
+             forall|q: PathId| q != a.hs_path ==> #[trigger] d.paths.state_spec(q) == a.paths.state_spec(q),
+             rec_step_burst_reset(d.rs_view()->0, b.rs_view()->0),
+             crate::api_spec::ld_heard::did_one(d.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Burst),
+@@ -827,7 +898,7 @@ impl Connection {
+             b.live(PacketKind::Initial) == d.live(PacketKind::Initial),
+             b.phase_spec() is Open ==> a.phase_spec() is Open,
+         ensures
+-            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, b, e, cx, i),
++            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, b, e, cx, i) && Connection::rx_unmoved(e),
+     {
+         reveal(Connection::rx_after_work);
+         let e = RxRecEv::Burst(i as nat);
+@@ -868,6 +939,7 @@ impl Connection {
+             crate::api_spec::path_heard::lemma_heard_then(a.paths, a.paths, d.paths, a.hs_path, AmpEv::Validated, es, a.hs_path, cx, false);
+         }
+         assert(Connection::rx_after_work(a, b, es, cx, i));
++        assert(Connection::rx_unmoved(es));
+     }
+ 
+     /// The first Handshake packet from the peer (RFC 9000 §8.1, RFC 9001 §4.9.1): the handshake's path is validated and the
+@@ -875,6 +947,7 @@ impl Connection {
+     pub(super) open(super) spec fn hs_validated(a: Connection, d: Connection) -> bool {
+         let k = PacketKind::Initial;
+         &&& !d.live(k)
++        &&& d.paths.active_spec() == a.paths.active_spec()
+         &&& a.live(k) ==> rec_step_discard(a.rs_view()->0, d.rs_view()->0, k, a.rs.store(k).ents().len())
+             && crate::api_spec::ld_heard::did_one(a.ld_run(), d.ld_run(), crate::api_spec::ld_run::LdAct::Discard { k })
+         &&& !a.live(k) ==> d.rs == a.rs
+@@ -895,14 +968,75 @@ impl Connection {
+         reveal(Connection::rx_still);
+         crate::api_spec::path_heard::lemma_heard_same(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false);
+         crate::api_spec::path_by::lemma_by_same(b.paths, c.paths, a.hs_path, ISet::empty());
+-        Connection::lemma_after_moved(a, b, c, e, cx, i);
++        Connection::lemma_after_quiet(a, b, c, e, cx, i);
+     }
+ 
+-    /// The validations a packet starts, after its record.
++    /// The validations a packet starts after its record, and the move to its path, if it makes one.
+     pub(super) proof fn lemma_after_moved(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
++        requires
++            0 <= i < cx.packets.len(),
++            Connection::rx_after_work(a, b, e, cx, i),
++            Connection::rx_unmoved(e),
++            c.rs == b.rs,
++            Connection::rx_owes_base(b, c, cx.path),
++            Connection::rx_no_validated(b, c),
++            crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
++            crate::api_spec::path_by::paths_by(b.paths, c.paths, a.hs_path, ISet::empty()),
++            b.amp_grew(a),
++            c.paths.active_spec() != b.paths.active_spec() ==> c.paths.active_spec() == cx.path && rx_moves(cx.packets[i]),
++        ensures
++            exists|e2: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, c, e2, cx, i),
++    {
++        if c.paths.active_spec() == b.paths.active_spec() {
++            Connection::lemma_after_quiet(a, b, c, e, cx, i);
++        } else {
++            let m = Connection { paths: b.paths, ..c };
++            let g = RxRecEv::Moved(i as nat, (rx_frames_len(cx.packets, i as nat) + 2) as nat);
++            let e2 = e.push(g);
++            reveal(Connection::rx_owes_base);
++            reveal(Connection::rx_no_validated);
++            reveal(Connection::rx_after_work);
++            let (r1, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(a, cx.path));
++            assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) by {
++                assert(c.recv(x.0).received_pns() == b.recv(x.0).received_pns());
++            }
++            assert forall|q: PathId| !#[trigger] (r.validated)(q) by {
++                if (r.validated)(q) {
++                    assert(b.paths.has(q));
++                    assert((r1.validated)(q));
++                }
++            }
++            assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp));
++            lemma_sound_one(b.rec_st(), c.rec_st(), g, cx);
++            lemma_sound_cat(a.rec_st(), b.rec_st(), c.rec_st(), e, seq![g], cx);
++            assert(e + seq![g] =~= e2);
++            assert forall|x: int, y: int| 0 <= x < y < e2.len() implies pos_lt(rx_ev_pos(cx.packets, #[trigger] e2[x]), rx_ev_pos(cx.packets, #[trigger] e2[y])) by {
++                if y < e.len() {
++                    assert(e2[x] == e[x] && e2[y] == e[y]);
++                } else {
++                    assert(e2[x] == e[x] && e2[y] == g);
++                }
++            }
++            assert forall|x: int| 0 <= x < e2.len() implies #[trigger] e2[x] == RxRecEv::Burst(i as nat) || e2[x] == RxRecEv::DiscardInitial(i as nat) || e2[x] == g by {
++                if x < e.len() {
++                    assert(e2[x] == e[x]);
++                }
++            }
++            lemma_contains_cat(e, seq![g]);
++            crate::api_spec::path_heard::lemma_heard_cat(a.paths, b.paths, c.paths, e, Seq::empty(), a.hs_path, cx, false);
++            assert(e + Seq::<RxRecEv>::empty() =~= e);
++            crate::api_spec::path_heard::lemma_heard_moved(a.paths, c.paths, e, g, a.hs_path, cx, false);
++            crate::api_spec::path_by::lemma_by_cat(a.paths, b.paths, c.paths, a.hs_path, iset![cx.packets[i]], ISet::empty(), iset![cx.packets[i]]);
++            assert(Connection::rx_after_work(a, c, e2, cx, i));
++        }
++    }
++
++    /// The validations a packet starts, after its record, the connection staying where it is.
++    pub(super) proof fn lemma_after_quiet(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
+         requires
+             Connection::rx_after_work(a, b, e, cx, i),
+             c.rs == b.rs,
++            c.paths.active_spec() == b.paths.active_spec(),
+             Connection::rx_owes_base(b, c, cx.path),
+             Connection::rx_no_validated(b, c),
+             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
+@@ -936,6 +1070,7 @@ impl Connection {
+         requires
+             Connection::rx_work(a, b, e, cx),
+             c.rs == b.rs,
++            c.paths.active_spec() == b.paths.active_spec(),
+             Connection::rx_owes_base(b, c, cx.path),
+             Connection::rx_no_validated(b, c),
+             crate::api_spec::path_heard::paths_heard(b.paths, c.paths, Seq::empty(), a.hs_path, cx, false),
+@@ -1163,6 +1298,8 @@ impl Connection {
+             rec_path_in(a.rs_view()->0, b.rs_view()->0, cx.path),
+             crate::api_spec::ld_heard::did_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(cx.path) }),
+             b == (Connection { paths: b.paths, rs: b.rs, ..a }),
++            b.paths.active_spec() == a.paths.active_spec(),
++            c.paths.active_spec() == b.paths.active_spec(),
+             forall|q: PathId| q != cx.path ==> #[trigger] b.paths.path(q) == a.paths.path(q),
+             c == (Connection { paths: c.paths, ..b }),
+             c.paths.ids() == b.paths.ids(),
+diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+index 562a2eaf4..06a819902 100644
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -247,6 +247,8 @@ impl Connection {
+             f@ is NewConnectionId || f@ is RetireConnectionId,
+             dcid@.len() <= MAX_CID_LEN,
+         ensures
++            // Only a NEW_CONNECTION_ID moves the connection (RFC 9000 §5.1.2).
++            f@ is RetireConnectionId ==> final(self).paths.active_spec() == old(self).paths.active_spec(),
+             final(bud).asked() <= old(bud).asked() + 5 * crate::ask::m_cid() + 1280,
+             old(bud).n() - final(bud).n() <= c_frame(f@),
+             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+@@ -267,7 +269,7 @@ impl Connection {
+             Connection::rs_left(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+             // QC6-LIFT (CONN-ACK).
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             // N9: the CIDs issued are `rand`'s.
+             Connection::n9_from(*old(self), *final(self), rand@),
+     {
+@@ -336,7 +338,7 @@ impl Connection {
+             Connection::rs_left(*old(self), *final(self)),
+             Connection::streams_cut(*old(self), *final(self)),
+             // QC6-LIFT (CONN-ACK).
+-            Connection::rx_quiet(*old(self), *final(self)),
++            Connection::rx_quiet_any(*old(self), *final(self)),
+             // N9: the CIDs issued are `rand`'s.
+             Connection::n9_from(*old(self), *final(self), rand@),
+     {
+diff --git a/crates/quic/src/conn/rx_rec.rs b/crates/quic/src/conn/rx_rec.rs
+index 7c129c5ad..7bb757022 100644
+--- a/crates/quic/src/conn/rx_rec.rs
++++ b/crates/quic/src/conn/rx_rec.rs
+@@ -36,7 +36,7 @@ use crate::api::recovery::{
+ use crate::api::recovery::AckTp;
+ use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+-use crate::api_spec::ld_heard::{did_one, ld_acked, space_kept};
++use crate::api_spec::ld_heard::{did_one, ld_acked, ld_on, space_kept};
+ use crate::api_spec::ld_run::{LdAct, LdRun};
+ use crate::datagram::SpecPlain;
+ use crate::frame::SpecFrame;
+@@ -60,6 +60,9 @@ pub enum RxRecEv {
+     Validated(PathId, nat, nat),
+     /// A new burst allowance, once packet `i`, which authenticated, is recorded (RFC 9002 §7.7).
+     Burst(nat),
++    /// The connection moves to another path, at position `j` of packet `i` (`rx_moved_ok`). It leaves the recovery
++    /// alone; no other event moves the active path.
++    Moved(nat, nat),
+ }
+ 
+ /// The events the call owes, read from the connection's view before (`old`) and after (`new`) the call.
+@@ -101,6 +104,7 @@ pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
+         RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i) + 1),
+         RxRecEv::Ack(i, j) | RxRecEv::Challenge(i, j) => (i as int, j as int),
+         RxRecEv::Validated(_, i, j) => (i as int, j as int),
++        RxRecEv::Moved(i, j) => (i as int, j as int),
+     }
+ }
+ 
+@@ -233,10 +237,30 @@ pub open spec fn rec_acked_batches(o: SpecRecovery, m: SpecRecovery, k: PacketKi
+     }
+ }
+ 
+-/// The recovery and its history.
++//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
++//# An endpoint only changes the address to which it sends packets in
++//# response to the highest-numbered non-probing packet.
++/// A packet that may move the connection to the path it came on: 1-RTT and not probing (§9.1, `frames_probe`).
++pub open spec fn rx_moves(p: SpecPlain) -> bool {
++    p.kind is OneRtt && !crate::api_spec::conn_paths::frames_probe(p.frames)
++}
++
++/// The recovery, its history, and the path the connection sends on.
+ pub struct RecSt {
+     pub v: SpecRecovery,
+     pub ld: LdRun,
++    pub active: PathId,
++}
++
++/// `Moved(i, j)` takes `o` to `n` on the datagram (`path`, `packets`): at frame `j` of packet `i`, a NEW_CONNECTION_ID
++/// that retired the active path's connection ID (RFC 9000 §5.1.2), or past the packet's record (§9.3), to the path the
++/// datagram came on.
++pub open spec fn rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>) -> bool {
++    &&& n.v == o.v
++    &&& n.ld == o.ld
++    &&& i < packets.len()
++    &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
++        || (j == rx_frames_len(packets, i) + 2 && n.active == path && rx_moves(packets[i as int]))
+ }
+ 
+ /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
+@@ -250,7 +274,8 @@ pub open spec fn rx_rec_ev_ok(
+     now: u64,
+     tp: AckTp,
+ ) -> bool {
+-    match e {
++    &&& !(e is Moved) ==> n.active == o.active
++    &&& match e {
+         RxRecEv::AddPath(q) => {
+             let s = crate::api_spec::evict::path_slot(q);
+             &&& q == path && crate::api_spec::evict::rec_path_in(o.v, n.v, q)
+@@ -262,7 +287,9 @@ pub open spec fn rx_rec_ev_ok(
+             && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
+         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
+             Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
+-                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind),
++                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp) && space_kept(o.ld, packets[i as int].kind)
++                // RFC 9002 §6.1.2: the time threshold is that of the path active as the frame is processed.
++                && ld_on(o.ld, n.ld, crate::api_spec::evict::path_slot(o.active)),
+             _ => false,
+         },
+         RxRecEv::Challenge(i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathChallenge(_)) && n == o,
+@@ -270,6 +297,7 @@ pub open spec fn rx_rec_ev_ok(
+             && rec_step_validated(o.v, n.v, crate::api_spec::evict::path_slot(q))
+             && did_one(o.ld, n.ld, LdAct::Reset { q: crate::api_spec::evict::path_slot(q) }),
+         RxRecEv::Burst(i) => i < packets.len() && rec_step_burst_reset(o.v, n.v) && did_one(o.ld, n.ld, LdAct::Burst),
++        RxRecEv::Moved(i, j) => rx_moved_ok(o, n, i, j, path, packets),
+     }
+ }
+ 
+@@ -363,7 +391,7 @@ pub open spec fn rx_rec_steps(
+ ) -> bool {
+     match (o, n) {
+         (None, None) => true,
+-        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
++        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() }, evs, t, path, packets, now, tp, req)
+             && rx_paths_ok(w, evs, path, packets, now, tp),
+         _ => false,
+     }
+@@ -385,7 +413,7 @@ pub proof fn lemma_rx_rec_steps_unfold(
+     ensures
+         rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req, w) == match (o, n) {
+             (None, None) => true,
+-            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req)
++            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol, active: w.a.active_spec() }, RecSt { v: n, ld: nl, active: w.b.active_spec() }, evs, t, path, packets, now, tp, req)
+             && rx_paths_ok(w, evs, path, packets, now, tp),
+             _ => false,
+         },
+@@ -408,6 +436,8 @@ pub proof fn lemma_recorded_among(
+ )
+     requires
+         rx_rec_steps(Some(o.v), Some(n.v), o.ld, n.ld, path, packets, now, tp, req, w),
++        o.active == w.a.active_spec(),
++        n.active == w.b.active_spec(),
+         (req.recorded)((k, pn)),
+     ensures
+         exists|i: int| 0 <= i < packets.len() && (#[trigger] packets[i]).kind == k,
+@@ -516,7 +546,7 @@ pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol
+ {
+     lemma_rx_rec_steps_unfold(o, n, ol, nl, path, packets, now, tp, req, w);
+     if o is Some && n is Some {
+-        let (v, u) = (RecSt { v: o->0, ld: ol }, RecSt { v: n->0, ld: nl });
++        let (v, u) = (RecSt { v: o->0, ld: ol, active: w.a.active_spec() }, RecSt { v: n->0, ld: nl, active: w.b.active_spec() });
+         let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(v, u, evs, t, path, packets, now, tp, req)
+             && rx_paths_ok(w, evs, path, packets, now, tp);
+         let l = evs.len() as int;
+@@ -566,12 +596,13 @@ pub proof fn lemma_rx_rec_steps_quiet(
+         forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
+         forall|q: PathId| !#[trigger] (req.validated)(q),
+         rx_paths_ok(w, Seq::empty(), path, packets, now, tp),
++        w.b.active_spec() == w.a.active_spec(),
+     ensures
+         rx_rec_steps(o, o, l, l, path, packets, now, tp, req, w),
+ {
+     lemma_rx_rec_steps_unfold(o, o, l, l, path, packets, now, tp, req, w);
+     if let Some(v) = o {
+-        let r = RecSt { v, ld: l };
++        let r = RecSt { v, ld: l, active: w.a.active_spec() };
+         let evs = Seq::<RxRecEv>::empty();
+         let t = seq![r];
+         assert(t.last() == r);
+diff --git a/crates/quic/src/conn/timers.rs b/crates/quic/src/conn/timers.rs
+index 20c6d4401..66881d935 100644
+--- a/crates/quic/src/conn/timers.rs
++++ b/crates/quic/src/conn/timers.rs
+@@ -205,7 +205,7 @@ impl Connection {
+ 
+     /// Both.
+     pub open(super) spec fn rec_st(&self) -> RecSt {
+-        RecSt { v: self.rs.view(), ld: self.rs.ld() }
++        RecSt { v: self.rs.view(), ld: self.rs.ld(), active: self.paths.active_spec() }
+     }
+ 
+     /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index dc4be0808..b5077d010 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -270,7 +270,7 @@ dq-evict-as-lost	11	open	-	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetqui
+ dq-pto-step	11	closed	doc:docs/areas/cl-ptoloss2.md	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9002 §6.2, §6.2.1, §6.2.4, §7.5: `on_pto_fired_b` is exact, but `rs_timeout_r` and `conn_step_on_timeout` ensure only later timers and a pto_count that does not fall. A timeout that owes no probe, marks everything lost or keeps pto_count would verify. Missing: the step (three loss passes, then rec_step_pto_fired exactly when a timer is due) lifted to conn_step_on_timeout. Since cl-ptoloss (2026-12-22) conn_step_on_timeout states pto_ran: the backoff and the probes owed move exactly when a PTO expired, by one step. The loss passes too (cl-ptoloss2, 2026-12-22): the view keeps every step loss recovery took (SpecConn::ld), conn_inv has each allowed by the RFC, and conn_step_on_timeout has conn_ld_timed: the timer declares lost only what §6.1 does at its time, and a PTO marks nothing.
+ dq-cc-step	11	closed	fn:theorem_window_run_rfc9002_7	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9002 §7, §7.3.1, §7.3.2, §7.5, §7.6.2: `pump_b` ensures rec_step_pump and `pump_rec_pop` drops it; `flight_counted`/`path_counted` are not in `poll_transmit`'s relation. A pump that never reduces cwnd, or an ungated data datagram, would verify at ConnApi. Missing: both in conn_step_backlog_step and conn_step_poll_transmit. Closed (cl-ptoloss2, 2026-12-22): conn_step_backlog_step has conn_ld_pumped (the oldest packet waiting is declared, by the peer's max_ack_delay), conn_step_poll_transmit has conn_ld_sent and conn_sent_counted (each packet in flight is a gated step or an owed probe), and theorem_window_run_rfc9002_7 folds the window over the whole history.
+ dq-loss-ties	11	closed	fn:lemma_ran	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9002 §5.1-5.3, §6.1, §6.1.2: `rec_ack_chain` allows any set of lost records, any loss time, no sample at all and any sample time t >= now; the ties (lost_cut, loss_time_of, t == max(now, clock)) are comments. Missing: those equalities in rs_on_ack and per lost record at conn_step_on_datagram. Closed (cl-ptoloss2, 2026-12-22): conn_step_on_datagram's events carry the history (rx_rec_ev_ok, ld_acked): each lost packet meets §6.1 at t == max(now, clock) (ld_step), the loss time is rfc_loss_at, and once the frame acknowledges a packet in flight the sample when due, the backoff's reset, the loss pass and the loss time are all taken (ld_ran).
+-dq-ack-path	11	open	-	review of cl-ptoloss2, 2026-12-22	RFC 9002 §5.3, §6.1.2, RFC 9000 §9.4: conn_step_on_datagram's ACK event takes its RTT sample and its time threshold on some path q; nothing in the relation says q is the path active when the frame was processed, nor that the congestion and RTT state a datagram resets (LdAct::ResetPath, ::AddPath) belongs to the path a PATH_RESPONSE validated or a migration took. The code does both. Missing: the active path carried through rx_rec_ev_ok, and the reset tied to the path's own trace (Validated, Started).
++dq-ack-path	11	closed	fn:quic::api_spec::ld_heard::lemma_ld_on	review of cl-ptoloss2, 2026-12-22	RFC 9002 §5.3, §6.1.2, RFC 9000 §9.4: conn_step_on_datagram's ACK event takes its RTT sample and its time threshold on some path q; nothing in the relation says q is the path active when the frame was processed, nor that the congestion and RTT state a datagram resets (LdAct::ResetPath, ::AddPath) belongs to the path a PATH_RESPONSE validated or a migration took. The code does both. Missing: the active path carried through rx_rec_ev_ok, and the reset tied to the path's own trace (Validated, Started). Closed (wt-ack-path): the code did both, no bug. rx_rec_ev_ok's ACK event: every loss pass and loss time of the frame is by the active path's slot (ld_on of RecSt::active), which runs from the table before the call to the table after it and only an event Moved changes (lemma_ack_other_path_rejects). paths_heard: each reset event Validated(q, ..) has q's own history gaining the answer its PATH_RESPONSE carries (resets_answered, lemma_reset_other_path_rejects). AddPath was already the datagram's path, new to the table; a migration resets no path already held.
+ dq-hs-discard-rec	11	closed	fn:conn_ld_completed	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9002 §6.2.2 "the PTO and loss detection timers MUST be reset" when Handshake keys are discarded: `discard_b` does it and conn_step_on_handshake_complete does not say so (a kept pto_count would verify). Missing: rec_step_discard of Initial, then Handshake, in that step. Closed (cl-ptoloss2, 2026-12-22): conn_step_on_handshake_complete has conn_ld_completed (rec_step_discard of Initial, then Handshake, each if its keys were still held), and conn_ld_ok ties each space's state to its keys at every step.
+ dq-kp-dropped-trigger	4d	closed	fn:acks_from	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9001 §6.2: the key phase rotates and unacked_update is set when the packet opens, before the connection's gate; if the gate drops that packet its number is never acknowledged, so a conforming peer's next update closes with KEY_UPDATE_ERROR. Missing: unacked_update cleared by an acknowledgment of any packet of the phase, or set only for a recorded packet. Closed (cl-tls8446, 2026-12-22): kp_tx_step clears it once a packet sent acknowledges any packet of the phase (acks_from, RFC 9001 §6.1's condition for the peer), and seal_1rtt ensures that §6.2's own acknowledgment does too (docs/rca/2026-12-22-key-update-trigger-dropped.md).
+ dq-amp-validated	11	closed	fn:theorem_conn_life	audit cl-duvetquic 2026-12-22 (docs/areas/cl-duvetquic.md)	RFC 9000 §8.1 (three times) and §8.2: `amp_ok` holds until a Validated event, and nothing at ConnApi says when that event may happen for hs_path or a new path, nor that a PATH_RESPONSE held the right data; `amp_ok` over out_log is only in the closed wf. Missing: in conn_step_on_datagram, a newly validated path had a recorded Handshake packet (hs_path) or a matching PATH_RESPONSE; wf_amp in conn_inv. Closed (cl-duvetjoin 2026-12-24): each path's history holds it: at most three times what came until the address was validated, by a Handshake packet or by the data of the challenge last sent there (`path_life` of `theorem_conn_life`, api_spec/run_thm.rs; `theorem_validated_rfc9000_8_2_3`); what a step adds to a history has its cause in the datagram (`path_ev_ok`).
+@@ -384,7 +384,7 @@ mm-loss-frames	12	closed	fn:lemma_old_ack_waited_rejects	docs/areas/cl-stmt.md	R
+ mm-dropped-act	12	closed	doc:docs/areas/cl-acts-paths.md	docs/areas/cl-recacts.md	RFC 9002 §5, §6 (finding of cl-recacts): no run writes `Act::Dropped` (exact.rs, woven.rs), though the path table evicts a path. If the client comes back to an address whose path was evicted, the code starts its round trip and window again (`rtt_init`), and the model keeps the old ones. Missing: the eviction in the acts, by quic's `LdAct::Path` on a slot that had a path. Not so (cl-acts-paths): no connection or shell calls the eviction (`Paths::evict_for_new`), so no run drops a path and there is nothing to write; the act comes with the wiring (row sc-cf-path-evict).
+ mm-active-path	12	closed	fn:lemma_moves_without_id_rejects	docs/areas/cl-stmt.md	RFC 9000 §9.3, RFC 9002 A.8 (finding of cl-recacts, for a ruling in cl-witness): `master::current_path` is the path of the highest-numbered non-probing packet opened, and quic's active path is not always that: `migrate_to` stays where it is when no connection ID is left for the new path or the path failed its MTU check. `pto_at`, `loss_wait` and `lost_ok` read the round trip of `current_path`; the timer reads the active path's. A client that migrates with no spare ID shows it. Done (cl-stmt, MM-144): `Act::Path` says where the connection is when it cannot go where the packet just opened came from; `path_ok` asks for the ground, no connection ID left (RFC 9000 §9.5) or a path too small (§14.2). That a run writes it is row mm-path-act.
+ mm-path-act	12	open	-	docs/areas/cl-recacts.md	RFC 9000 §9.3, §9.5, §14.2 (cl-stmt, cl-recacts): `path_ok` of the `Act::Path` that a run writes. Written: the whole lives have the act right after the last packet a unit opened, wherever the connection is not where the packets alone would have it (`pathed::pathed`, woven.rs). Proved after every unit (`roads::roads_told`, in `story::accounted_by`; `critic::roads`): if a 1-RTT packet the unit opened moves a connection (`pathed::follows`), the connection is at the address it came from, or no path the slot has there can be sent on (`conn_paths::reaches`: no connection ID, or its MTU check failed) and the act stands after the packet. Not proved, and so no `path_ok`: (1) that a path without an ID means `no_id_for` in the acts: that no unused ID of the client's is left, with the ID table tied to the NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames of the acts; and `assign_dcid` shares an ID with the active path alone, `cid_for` allows any address the client reached with the same ID of ours; (3) that a failed MTU check gives `too_small`; (4) `to == was`: the active path's address is `current_path` before the packet, also after a path was given up (`last_valid` passes over the paths that are `path_failed`, quic over one that is not validated or is too small); (5) a close repeated on the path that a connection closed on (`stays_to_close`) after the validation of that path failed goes where `fall_back` says, and the clause knows the address before the packet alone, and where the packet retired the ID of the active path (`other_home`) `unusable` of that one; a connection that is not open after the unit gets no act. Gone since (cl-acts-paths): (2), a client with an empty Source CID gets the empty DCID on each path it is heard on (row dq-migrate-zero-cid) and no `no_id_for` holds of it; (6), the act is written wherever it is due (`roads::led_there` has no excuse for a slot without the address: `receive_step` and `pump_step` say the path table keeps its invariant, and the slot holds its paths' addresses). The numbers of the others stay.
+-mm-rec-paths	12	open	-	docs/areas/cl-recacts.md	RFC 9002 §5, §6 (cl-recacts): `lemma_home_rtt`, `home_pto::lemma_pto_is`, `lemma_home_load`, `lemma_home_cc` and `lemma_home_settled` (what the acts say of the round trip, the probe timeout, the bytes in flight, the window and the last packet's verdicts is what recovery has) are proved of a life whose datagrams all came from one address and brought no PATH_RESPONSE (`stayed`). The PTO backoff and the discarded spaces (`lemma_home_tally`) are proved of every open connection. Missing: several paths, which need mm-dropped-act, mm-active-path and dq-ack-path.
++mm-rec-paths	12	open	-	docs/areas/cl-recacts.md	RFC 9002 §5, §6 (cl-recacts): `lemma_home_rtt`, `home_pto::lemma_pto_is`, `lemma_home_load`, `lemma_home_cc` and `lemma_home_settled` (what the acts say of the round trip, the probe timeout, the bytes in flight, the window and the last packet's verdicts is what recovery has) are proved of a life whose datagrams all came from one address and brought no PATH_RESPONSE (`stayed`). The PTO backoff and the discarded spaces (`lemma_home_tally`) are proved of every open connection. Missing: several paths, which need mm-dropped-act and mm-active-path.
+ mm-loss-sat	12	closed	fn:lemma_loss_time_unread_rejects	docs/areas/cl-recacts.md	RFC 9002 §6.1.2 (cl-recacts): a loss time or a probe time that saturates at u64::MAX is no time in the code (`rfc_loss_time`), and is a sum in the model. They part only when the clock is within a loss delay of 2^64 microseconds. Missing: a bound of the clock among the facts of a run, or the cap in the model. Done (cl-recacts2): the cap is in the model: `master::lost_at` names no time of u64::MAX or more. A probe time that large needs none: no clock reaches it, so it is never due. That `pto_due` judges no time past 2^62 us is another matter, row mm-pto-late.
+ mm-pto-late	12	open	-	docs/areas/cl-recacts2.md	RFC 9002 §6.2.1 (cl-recacts2): `master::pto_due` allows any `Pto` of a space in use once the clock is past 2^62 microseconds (a 1-RTT one only once the handshake is complete). Missing: the bounds of `home_fired` and quic's `ld_fired::theorem_fired` for any clock below u64::MAX (they ask `now < long_time()` for the arithmetic of the samples and of the backoff), and then the arm goes.
+ mm-pto-room	12	closed	fn:lemma_pto_told_ids_rejects	docs/areas/cl-stmt.md	RFC 9002 §6.2.2.1 (finding of cl-recacts, for a ruling in cl-witness): `act_ok` asks `!shut_in` of a `Pto`, and `shut_in` counts as come only the datagrams whose ID the client may use (`bytes_from`, `names`). The limit itself counts every datagram attributed to the connection (RFC 9000 §8.1; `bytes_for`, `came_for`), and so does the code. History: the client's address is not validated and three times what `bytes_from` counts is sent; a datagram then comes from that address with an ID that was drawn for the connection and that no NEW_CONNECTION_ID frame or handshake packet told the client yet (a guess); the code may send three times its length, and the probe timeout expires when it is due, but `shut_in` still holds. Proved (`master::probes_let`, crates/shell/src/home_room.rs): no probe timeout expires while `bytes_for` lets nothing go. Missing: `bytes_for` in the clause of `Pto`. Done (cl-stmt, MM-141): the `Pto` arm asks `probe_let`; `shut_in` is gone.
