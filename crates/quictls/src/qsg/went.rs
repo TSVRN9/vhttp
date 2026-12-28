@@ -304,7 +304,7 @@ proof fn lemma_homed_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, pa
     let ps = quic::conn::paths_in(w, first);
     lemma_rx_rec_steps_unfold(a.rs, b.rs, a.ld, b.ld, path, packets, t0, tp, req, ps);
     let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: a.rs->0, ld: a.ld, active: ps.a.active_spec() }, RecSt { v: b.rs->0, ld: b.ld, active: ps.b.active_spec() },
-        evs, t, path, packets, t0, tp, req) && quic::conn::rx_paths_ok(ps, evs, path, packets, t0, tp);
+        evs, t, path, packets, t0, tp, ps.a.active_spec(), req) && quic::conn::rx_paths_ok(ps, evs, path, packets, t0, tp);
     lemma_homed_evs(t, evs, evs.len() as int, path, packets, t0, tp);
 }
 
