@@ -190,6 +190,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
 /// No frame of the acts `a` had to end the connection, and none is the client's CONNECTION_CLOSE.
 pub open spec fn quiet_before(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
     &&& last_close(frames_in(h, a)) is None
+    &&& closed_by_us(h, a) is None
     &&& unended(h, cfg, a)
 }
 

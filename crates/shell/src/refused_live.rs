@@ -53,6 +53,82 @@ proof fn lemma_frames_start(h: Seq<Ev>, a: Seq<Act>, i: int)
     }
 }
 
+/// `quiet_before` but for the server's own close: what the frames of the packets taken say.
+pub open spec fn unfed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>) -> bool {
+    last_close(frames_in(h, a)) is None && unended(h, cfg, a)
+}
+
+/// A frame of packets sent is one of one of them.
+proof fn lemma_frame_in(ps: Seq<quic::datagram::SpecOutPacket>, k: int) -> (x: (int, int))
+    requires
+        0 <= k < frames_of(0, arbitrary(), ps).len(),
+    ensures
+        0 <= x.0 < ps.len() && 0 <= x.1 < ps[x.0].frames.len() && frames_of(0, arbitrary(), ps)[k].f == ps[x.0].frames[x.1],
+    decreases ps.len(),
+{
+    let front = frames_of(0, arbitrary(), ps.drop_last());
+    if k < front.len() {
+        let x = lemma_frame_in(ps.drop_last(), k);
+        assert(ps.drop_last()[x.0] == ps[x.0]);
+        x
+    } else {
+        (ps.len() - 1, k - front.len())
+    }
+}
+
+/// No datagram sent has a close, so the server has said none.
+proof fn lemma_unsaid(h: Seq<Ev>, a: Seq<Act>, v: quic::api_spec::conn_view::SpecConn)
+    requires
+        crate::shut::shut_by(sents(a), v),
+        v.v_phase_spec() is Open,
+    ensures
+        closed_by_us(h, a) is None,
+    decreases a.len(),
+{
+    reveal(crate::shut::shut_by);
+    if a.len() > 0 {
+        let b = a.drop_last();
+        assert(sents(b).is_prefix_of(sents(a)));
+        assert(crate::shut::shut_by(sents(b), v)) by {
+            assert forall|k: int| 0 <= k < sents(b).len() implies crate::shut::recorded(#[trigger] sents(b)[k], v) by {
+                assert(sents(b)[k] == sents(a)[k]);
+            }
+        }
+        lemma_unsaid(h, b, v);
+        if let Act::Sent { ps, .. } = a.last() {
+            assert(sents(a).last() == ps);
+            assert(crate::shut::recorded(sents(a)[sents(a).len() - 1], v));
+            let fs = frames_of(0, arbitrary(), ps);
+            assert forall|k: int| 0 <= k < fs.len() implies !((#[trigger] fs[k]).f is ConnectionClose) by {
+                let x = lemma_frame_in(ps, k);
+            }
+            crate::first_ended::lemma_unclosed(fs);
+        }
+    }
+}
+
+/// Acts that send nothing say no more.
+proof fn lemma_unsaid_more(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
+    requires
+        a.is_prefix_of(b),
+        forall|k: int| a.len() <= k < b.len() ==> !(#[trigger] b[k] is Sent),
+    ensures
+        closed_by_us(h, b) == closed_by_us(h, a),
+    decreases b.len(),
+{
+    if b.len() > a.len() {
+        let d = b.drop_last();
+        assert(!(b[b.len() - 1] is Sent));
+        assert(a.is_prefix_of(d));
+        assert forall|k: int| a.len() <= k < d.len() implies !(#[trigger] d[k] is Sent) by {
+            assert(d[k] == b[k]);
+        }
+        lemma_unsaid_more(h, a, d);
+    } else {
+        assert(a =~= b);
+    }
+}
+
 /// A record that judged every packet it took clean, of the life that took them: so of every start of its acts.
 #[verifier::spinoff_prover]
 proof fn lemma_clean_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, i: int)
@@ -70,7 +146,7 @@ proof fn lemma_clean_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
         first_scid(l.acts) == quictls::api_spec::qs_acts::scid_of(q.log),
         q.h3s.conn.v_client_scid_spec() == quictls::api_spec::qs_acts::scid_of(q.log),
     ensures
-        quiet_before(h, cfg, l.acts.take(i)),
+        unfed(h, cfg, l.acts.take(i)),
 {
     hide(act_ends);
     hide(last_close);
@@ -152,7 +228,7 @@ proof fn lemma_slot_quiet(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, 
         w.ls[w.who[c]].acts[i] is Refused,
         tp_known(h, cfg, w.ls[w.who[c]].tp),
     ensures
-        quiet_before(h, cfg, w.ls[w.who[c]].acts.take(i)),
+        unfed(h, cfg, w.ls[w.who[c]].acts.take(i)),
 {
     let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
     assert(led_ok(l, q)) by { reveal(all_led) }
@@ -197,6 +273,7 @@ pub proof fn lemma_quiet_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     if k > 0 {
         let i = k - 1;
         lemma_quiet_upto(h, cfg, run, units, i);
+        crate::shut::lemma_shut_upto(h, cfg, run, units, i);
         lemma_adds(h, cfg, run, units, i);
         lemma_led_heard(h, cfg, run, units, k);
         lemma_led_known(h, cfg, run, units, k);
@@ -212,6 +289,7 @@ proof fn lemma_quiet_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     requires
         unit_adds(old, u, new, w, w2),
         all_quiet(h, cfg, w.ls),
+        crate::shut::lives_shut(old, w),
         world_ok(new, w2),
         logs_ok(new, w2),
         heard_ok(new, w2),
@@ -237,6 +315,28 @@ proof fn lemma_quiet_unit(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         } else {
             let c = choose|c: ConnId| #[trigger] w2.who.contains_key(c) && w2.who[c] == j;
             lemma_slot_quiet(h, cfg, new, w2, c, i);
+            // the connection took it, so it was open, and no transmit added it
+            assert(takes_in(m.acts[i]));
+            assert(!(u is Transmit));
+            assert forall|k: int| a.len() <= k < i implies !(#[trigger] m.acts.take(i)[k] is Sent) by {
+                assert(m.acts.take(i)[k] == w2.ls[j].acts[k]);
+            }
+            assert(a =~= m.acts.take(a.len() as int));
+            assert(closed_by_us(h, a) is None) by {
+                if old.slots.contains_key(c) {
+                    assert(!gone_quiet(old, c));
+                    assert(w.who.contains_key(c) && w.who[c] == j && j < w.ls.len());
+                    assert(a == w.ls[j].acts);
+                    let v = old.slots[c].q.v_conn_spec();
+                    assert(crate::shut::shut_by(sents(a), v)) by {
+                        reveal(crate::shut::lives_shut);
+                    }
+                    lemma_unsaid(h, a, v);
+                } else {
+                    assert(a =~= Seq::<Act>::empty());
+                }
+            }
+            lemma_unsaid_more(h, a, m.acts.take(i));
         }
     }
     reveal(all_quiet);

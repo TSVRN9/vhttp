@@ -255,6 +255,18 @@ proof fn lemma_unclosed_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
     lemma_folds(h, cfg, l, m, a, b);
 }
 
+/// The server had closed by `b` as by `a`.
+#[verifier::spinoff_prover]
+proof fn lemma_unsent_same(h: Seq<Ev>, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        alike(l, m, a, b),
+    ensures
+        closed_by_us(h, a) == closed_by_us(h, b),
+{
+    lemma_strip_shut(h, a);
+    lemma_strip_shut(h, b);
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_quiet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
@@ -267,6 +279,7 @@ proof fn lemma_quiet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<
     hide(last_close);
     hide(frames_in);
     lemma_unclosed_same(h, cfg, l, m, a, b);
+    lemma_unsent_same(h, l, m, a, b);
     lemma_unended_same(h, cfg, l, m, a, b);
 }
 

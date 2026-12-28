@@ -64,7 +64,7 @@ What these do not say:
 | ~~`taken_rest`: the packet went to an ID of ours~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
 | ~~`taken_rest`: an Initial's datagram has 1200 bytes, and its Source Connection ID is the first's~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
 | ~~`taken_rest`: generations rise with the packet numbers (RFC 9001 §6.4)~~ | Done (cl-parts): `rested.rs`, `acts_rested` |
-| `act_ok` beside them: not `ending` | Before a `Refused` act (cl-recv2): `master::refused_live`, in `accounts_proved` (`refused_live.rs`; `blind_timely::lemma_rest_refused`; `critic::refused`). quic says where a packet in error closed the connection that no frame processed had to (`conn_closed_why`), and quictls keeps it with the log's refusal (`qs_link::refused_said`, `judged_clean`). Left: the server's own close and a reset before it, the other arms of `must_close` over its own datagram, `spent`, and a ruling on `left_behind` (the row) |
+| `act_ok` beside them: not `ending` | Before a `Refused` act (cl-recv2): `master::refused_live`, in `accounts_proved` (`refused_live.rs`; `blind_timely::lemma_rest_refused`; `critic::refused`). quic says where a packet in error closed the connection that no frame processed had to (`conn_closed_why`), and quictls keeps it with the log's refusal (`qs_link::refused_said`, `judged_clean`). Left: a reset before it, the other arms of `must_close` over its own datagram, `spent`, and a ruling on `left_behind` (the row) |
 | ~~The first act's packet names `l.odcid` itself~~ | Done (cl-processed): `begins` (shell/came.rs) |
 | ~~3. `tls_ok` at 1-RTT~~ | Done (cl-fed): `arrived_ok` has the 1-RTT stream, and `next_ok` no exception |
 | ~~3. C4: the rest of `tp_ok`~~ | Done (cl-fed): `conn_accept_tp`, `params_told` |
