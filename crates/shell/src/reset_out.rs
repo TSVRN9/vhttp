@@ -235,7 +235,7 @@ proof fn lemma_match_held(q: SpecQuicServer, t: Seq<u8>)
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_tokens_in_sync(v);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v);
     let e = v.cids.peer_cids.entries();
-    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 && quic::cid::tok_is(e[k].2, t);
+    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 != 0 && quic::cid::tok_is(e[k].2, t);
     let x = e[k].2->0;
     assert(x@ == t);
     assert(v.cids.tokens_registered.contains(x));
