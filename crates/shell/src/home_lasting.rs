@@ -1821,6 +1821,83 @@ proof fn lemma_heard_plain(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
     }
 }
 
+/// The lost batches that a unit's steps take are priced as its acts price them: a slot that heard lost nothing before `p`, and one that did not
+/// priced each loss.
+#[verifier::spinoff_prover]
+proof fn lemma_woven_pumps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, a: Seq<Act>, xs: Seq<Act>, p: int,
+    heard: bool, x: Addr)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        0 <= o < p <= r.steps.len(),
+        unpumped_from(r, p),
+        priced(h, cfg, l, a, r.at(o), 0, x),
+        heard ==> forall|v: int| o <= v < p ==> !((#[trigger] r.steps[v]).act is Lost),
+        !heard ==> p == r.steps.len() && lost_priced(h, cfg, l, woven(r, m, tx, o, a, xs), r, o, r.steps.len() as int, 0, x),
+    ensures
+        priced_pumps(h, cfg, l, woven(r, m, tx, o, a, xs), r, o, r.steps.len() as int, x),
+{
+    let g = woven(r, m, tx, o, a, xs);
+    let i = stop(r, tx, o, xs, xs.len() as int);
+    let b = weave(r, m, tx, o, a, xs, xs.len() as int);
+    crate::woven::lemma_weave_strip(r, m, tx, o, a, xs, xs.len() as int);
+    assert(g == join(b, run_acts(r, m, i, r.steps.len() as int)));
+    assert(a.is_prefix_of(g)) by {
+        assert(g.take(a.len() as int) =~= b.take(a.len() as int));
+    }
+    if heard {
+        lemma_lost_none(h, cfg, l, g, r, o, p, 0, x);
+    }
+    lemma_pumps(h, cfg, l, a, g, r, o, p, x);
+}
+
+/// Each loss that a unit's steps, from `o` on, declared by a timeout is priced as the acts it leaves price it.
+#[verifier::opaque]
+pub open spec fn unit_priced(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, a: Seq<Act>, xs: Seq<Act>, x: Addr) -> bool {
+    lost_priced(h, cfg, l, woven(r, m, tx, o, a, xs), r, o, r.steps.len() as int, 0, x)
+}
+
+/// A unit's steps go by what the walk asks: what the slot's history `e` had, its steps `r` went on from up to `p`, where the packets begin.
+#[verifier::spinoff_prover]
+proof fn lemma_lasting_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, e: LdRun, r: LdRun, m: Map<PathId, Addr>, tx: bool, a: Seq<Act>, xs: Seq<Act>, p: int,
+    heard: bool, x: Addr, mad: u64)
+    requires
+        ld_ok(r),
+        homed(r, 0),
+        r.grew(e),
+        e.steps.len() <= p <= r.steps.len(),
+        unpumped_from(r, p),
+        ripe_in(r, e.steps.len() as int, r.steps.len() as int, e.now_state().v.rtt[0], mad),
+        linked(a, e, e.steps.len() as int),
+        taken_new(a, e.now_state().v),
+        all_lasting(h, cfg, l, a),
+        level(h, cfg, l, a, x, e.now_state().v.rtt[0], mad),
+        priced(h, cfg, l, a, e.now_state(), 0, x),
+        all_said(xs) || p <= stop(r, tx, e.steps.len() as int, xs, 0),
+        heard ==> forall|v: int| e.steps.len() <= v < p ==> !((#[trigger] r.steps[v]).act is Lost),
+        !heard ==> p == r.steps.len() && unit_priced(h, cfg, l, r, m, tx, e.steps.len() as int, a, xs, x),
+    ensures
+        lasting_from(h, cfg, l, r, tx, e.steps.len() as int, a, xs, x, p, e.now_state().v.rtt[0], mad, woven(r, m, tx, e.steps.len() as int, a, xs)),
+{
+    let o = e.steps.len() as int;
+    lemma_linked_on(a, e, r);
+    lemma_taken_on(a, e, r);
+    if p > o {
+        assert(priced(h, cfg, l, a, r.at(o), 0, x)) by {
+            reveal(LdRun::grew);
+            assert(r.steps.subrange(0, o) == e.steps);
+            assert(r.at(o) == e.now_state()) by {
+                assert(r.steps.take(o) =~= e.steps);
+            }
+        }
+        if !heard {
+            reveal(unit_priced);
+        }
+        lemma_woven_pumps(h, cfg, l, r, m, tx, o, a, xs, p, heard, x);
+    }
+    reveal(lasting_from);
+}
+
 /// What a unit's acts, woven, go by, of a slot that was there.
 #[verifier::spinoff_prover]
 proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, l: Life, a: Seq<Act>, t: u64, c: ConnId, x: Addr) -> (p: int)
@@ -1837,9 +1914,8 @@ proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         lasting_slot(h, cfg, l, a, old.slots[c].q),
         log_good(old.slots[c].q),
         log_good(new.slots[c].q),
-        !hears(old, u, new, c) ==> lost_priced(h, cfg, l, woven(new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
-            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int)), new.slots[c].q.h3s.conn.ld, old.slots[c].q.h3s.conn.ld.steps.len() as int,
-            new.slots[c].q.h3s.conn.ld.steps.len() as int, 0, x),
+        !hears(old, u, new, c) ==> unit_priced(h, cfg, l, new.slots[c].q.h3s.conn.ld, new.slots[c].addrs, u is Transmit, old.slots[c].q.h3s.conn.ld.steps.len() as int, a,
+            w2.ls[w.who[c]].acts.skip(w.ls[w.who[c]].acts.len() as int), x),
     ensures
         ({
             let (e, r) = (old.slots[c].q.h3s.conn.ld, new.slots[c].q.h3s.conn.ld);
@@ -1890,36 +1966,11 @@ proof fn lemma_lasting_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
         }
         r.steps.len() as int
     };
-    lemma_linked_on(a, e, r);
-    lemma_taken_on(a, e, r);
-    let g = woven(r, n.addrs, u is Transmit, o, a, xs);
-    if p > o {
-        assert(priced(h, cfg, l, a, r.at(o), 0, x)) by {
-            reveal(LdRun::grew);
-            assert(r.steps.subrange(0, o) == e.steps);
-            assert(r.at(o) == e.now_state()) by {
-                assert(r.steps.take(o) =~= e.steps);
-            }
-            reveal(home_slot);
-            reveal(sync);
-        }
-        let i = stop(r, u is Transmit, o, xs, xs.len() as int);
-        let b = weave(r, n.addrs, u is Transmit, o, a, xs, xs.len() as int);
-        crate::woven::lemma_weave_strip(r, n.addrs, u is Transmit, o, a, xs, xs.len() as int);
-        assert(g == join(b, run_acts(r, n.addrs, i, r.steps.len() as int)));
-        assert(a.is_prefix_of(g)) by {
-            assert(g.take(a.len() as int) =~= b.take(a.len() as int));
-        }
-        assert(lost_priced(h, cfg, l, g, r, o, p, 0, x)) by {
-            if hears(old, u, new, c) {
-                lemma_lost_none(h, cfg, l, g, r, o, p, 0, x);
-            } else {
-                reveal(lost_priced);
-            }
-        }
-        lemma_pumps(h, cfg, l, a, g, r, o, p, x);
+    assert(priced(h, cfg, l, a, e.now_state(), 0, x)) by {
+        reveal(home_slot);
+        reveal(sync);
     }
-    reveal(lasting_from);
+    lemma_lasting_made(h, cfg, l, e, r, n.addrs, u is Transmit, a, xs, p, hears(old, u, new, c), x, mad);
     p
 }
 
@@ -1992,6 +2043,9 @@ proof fn lemma_unit_lasting(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
     }
     if !hears(old, u, new, c) {
         lemma_unit_lost(h, cfg, ls, run, units, i, c, x);
+        assert(unit_priced(h, cfg, ls[j], r, n.addrs, u is Transmit, o, a, xs, x)) by {
+            reveal(unit_priced);
+        }
     }
     let p = lemma_lasting_on(h, cfg, old, u, new, w, w2, ls[j], a, old.last_now, c, x);
     lemma_lasting_woven(h, cfg, ls[j], r, u is Transmit, o, a, xs, n.addrs, x, p, e.now_state().v.rtt[0], ack_tp_in(s.q.log).mad);
