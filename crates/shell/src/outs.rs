@@ -1029,7 +1029,7 @@ proof fn lemma_told_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     let n = old.hist.len() as int;
     assert(old.hist =~= recv.take(n));
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) => {
             lemma_told_delivered(old, c, d, from, now, rnd, new, w, r)
         },

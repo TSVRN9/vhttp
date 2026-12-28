@@ -580,17 +580,38 @@ pub open spec fn issued_tail(q: SpecQuicServer, d: Seq<u8>, a: Option<Seq<u8>>, 
     ) == e[i].1@
 }
 
-/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
+/// A path of slot `s` has the address `from`: the client of its connection was seen there.
+#[verifier::opaque]
+pub open spec fn holds_addr(s: SpecSlot, from: Addr) -> bool {
+    exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == from
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# The endpoint
+//# identifies a received datagram as a Stateless Reset by comparing the
+//# last 16 bytes of the datagram with all stateless reset tokens
+//# associated with the remote address on which the datagram was
+//# received.
+/// Where the shell takes datagram `d` from `from`: as the table says (`route_spec`), but a reset token counts only at an address of its
+/// connection. From any other address the datagram names no connection (row reset-token-addr: finer than a connection's addresses, ID by ID, is open).
+pub open spec fn shell_route(old: SpecServer, d: Seq<u8>, from: Addr) -> SpecRoute {
+    match route_spec(old.route, d) {
+        SpecRoute::Reset(c) if old.slots.contains_key(c) && !holds_addr(old.slots[c], from) => SpecRoute::Drop,
+        r => r,
+    }
+}
+
+/// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch (`shell_route`).
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
 /// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
-/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
+/// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1), if a path of `c`'s has the address it came from.
 /// - Drop: a Stateless Reset, or nothing (`unmatched_ok`).
 pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     // (a): the main step leaves the table; only the shell's CID polls and removals move it (`slot_step`)
     &&& new.route == old.route
-    &&& match route_spec(old.route, d) {
+    &&& match shell_route(old, d, from) {
         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
             delivered(old, c, d, from, now, rnd, new) || (shut_out(old.slots[c], from) && units_frame(old, new, None)
                 && new.slots == old.slots)

@@ -1152,7 +1152,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
     } else {
         assert(new.hist.take(recv.len() as int) =~= new.hist);
     }
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) => {
             if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
@@ -1729,7 +1729,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
     reveal(backlog_kept);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            match route_spec(old.route, d) {
+            match shell_route(old, d, from) {
                 SpecRoute::Existing(c) => if old.slots.contains_key(c) {
                     Some(c)
                 } else {
