@@ -74,7 +74,7 @@ pub open spec fn queued_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Du
 }
 
 /// ... and the part that rests on recovery's queue being empty too (`resting::again_duty`): what was sent once, and that every packet decided
-/// is counted. While that queue holds a record they may be owed (docs/areas/cl-moves.md).
+/// is counted. While that queue holds a record, row moves-lost-queue.
 pub open spec fn again_owed(v: SpecServer, c: ConnId, h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, d: Duty) -> bool {
     &&& !quic::api::recovery::rec_has_backlog(v.slots[c].q.h3s.conn.ld.now_state().v)
     &&& until_tick(l, n) matches Some(a) && crate::resting::again_duty(h.take(n), cfg, l, a, d) && exists|x: Addr| #[trigger] stayed_till(h, l, a, n, x)
