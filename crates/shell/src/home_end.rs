@@ -58,7 +58,7 @@ pub open spec fn quit_act(y: Act) -> bool {
 }
 
 /// Acts whose every verdict is out, as an open connection's are.
-proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+pub proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         all_settled(h, cfg, l, a),
         all_verdicts(h, cfg, l, a),
@@ -122,7 +122,7 @@ pub proof fn lemma_put_all_at(b: Seq<Act>, xs: Seq<Act>)
 
 /// Acts of a connection that has ended.
 #[verifier::spinoff_prover]
-proof fn lemma_right_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_right_quits(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
     requires
         all_right(h, cfg, l, b),
         forall|i: int| 0 <= i < xs.len() ==> quit_act(#[trigger] xs[i]),
@@ -498,6 +498,7 @@ proof fn lemma_right_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         !(run[i + 1].slots[c].q.h3s.conn.v_phase_spec() is Open),
         stayed(h, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
         all_right(h, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]]),
+        !(run[i].slots[c].q.h3s.conn.v_phase_spec() is Open),
     ensures
         ({
             let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
@@ -525,16 +526,7 @@ proof fn lemma_right_transmit(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
         reveal(closes_from);
         assert(xs[v] == a2[m + v]);
     }
-    if y.n <= m {
-        lemma_right_quits(h, cfg, l, b, xs);
-    } else {
-        let n = y.n - m;
-        lemma_home_settled(h, cfg, ls, run, units, i, c, x);
-        lemma_due_upto(h, cfg, ls, run, units, i, w.who[c], x);
-        lemma_lasting_upto(h, cfg, ls, run, units, i, w.who[c], x);
-        lemma_ends_risen(h, cfg, ls, run, units, i, c, x, y);
-        lemma_right_mixed(h, cfg, l, x, b, xs, n);
-    }
+    lemma_right_quits(h, cfg, l, b, xs);
 }
 
 /// `n` datagrams sent by a connection that had everything done, and then closes.
@@ -701,6 +693,71 @@ pub proof fn lemma_ends_flights(s: SpecServer, w: World, h: Seq<Ev>, j: int, n: 
 // The run
 // =====================================================================================================================
 
+/// ... of a life whose connection is not open after the unit.
+#[verifier::spinoff_prover]
+proof fn lemma_right_closed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, i: int, j: int, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= i < units.len(),
+        tps_as(led_of(run, units, i + 1).0, ls),
+        0 <= j < led_of(run, units, i + 1).0.ls.len(),
+        stayed(h, led_of(run, units, i + 1).0, j, x),
+        !(led(led_of(run, units, i + 1).0, j) && run[i + 1].slots[leader(led_of(run, units, i + 1).0, j)].q.h3s.conn.v_phase_spec() is Open),
+        ({
+            let (w, fs) = (led_of(run, units, i).0, whole_of(run, units, i));
+            j < w.ls.len() ==> stayed(h, w, j, x) && tps_as(w, ls) && all_right(h, cfg, ls[j], fs[j])
+        }),
+    ensures
+        all_right(h, cfg, ls[j], whole_of(run, units, i + 1)[j]),
+{
+    hide(server_ok_run);
+    let k = i + 1;
+    let (old, u, new) = (run[i], units[i], run[k]);
+    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, k).0);
+    lemma_unit_at(h, cfg, run, units, i);
+    assert(world_ok(old, w) && grows(w.ls, w2.ls)) by {
+        reveal(unit_at);
+    }
+    lemma_unit_grew(h, old, u, new, w, w2, j);
+    let (b, n) = if j < w.ls.len() { (whole_of(run, units, i)[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
+    let xs = w2.ls[j].acts.skip(n);
+    let ended = u is Transmit && j < w.ls.len() && w.who.contains_key(u->Transmit_slot) && w.who[u->Transmit_slot] == j
+        && old.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open && !(new.slots[u->Transmit_slot].q.h3s.conn.v_phase_spec() is Open);
+    if ended {
+        crate::ending_home::lemma_ended_right(h, cfg, ls, run, units, i, u->Transmit_slot, x);
+    } else {
+        assert(!crate::judged_run::ends_here(old, u, new, w2, j)) by {
+            if crate::judged_run::ends_here(old, u, new, w2, j) {
+                lemma_transmit_acts(h, cfg, run, units, i, j);
+                assert(w2.who[leader(w2, j)] == j);
+            }
+        }
+        crate::judged_run::lemma_put_shape(old, u, new, w, w2, whole_of(run, units, i), j);
+        if j >= w.ls.len() {
+            reveal(all_right);
+        }
+        lemma_plain_upto(h, cfg, run, units, k);
+        if u is Transmit {
+            lemma_transmit_acts(h, cfg, run, units, i, j);
+            let c = u->Transmit_slot;
+            if w.who[c] == j {
+                lemma_leads(old, u, new, w, w2, h, c);
+                lemma_right_transmit(h, cfg, ls, run, units, i, c, x);
+            } else {
+                assert(xs =~= Seq::<Act>::empty());
+            }
+        } else {
+            assert forall|v: int| 0 <= v < xs.len() implies quit_act(#[trigger] xs[v]) by {
+                assert(xs[v] == w2.ls[j].acts[n + v]);
+                reveal(all_plain);
+                reveal(plain_acts);
+                assert(plain_acts(w2.ls[j].acts));
+            }
+            lemma_right_quits(h, cfg, ls[j], b, xs);
+        }
+    }
+}
+
 /// The clause at every view, of the lives as they came to be.
 #[verifier::spinoff_prover]
 proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, j: int, x: Addr)
@@ -730,11 +787,6 @@ proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
             reveal(unit_at);
         }
         lemma_unit_grew(h, old, u, new, w, w2, j);
-        let (b, n) = if j < w.ls.len() { (whole_of(run, units, i)[j], w.ls[j].acts.len() as int) } else { (Seq::empty(), 0) };
-        let xs = w2.ls[j].acts.skip(n);
-        assert(whole_of(run, units, k)[j] == put_all(b, xs)) by {
-            reveal(whole_next);
-        }
         if j < w.ls.len() {
             assert(acts_as(w2, acts_next(old, u, new, w))) by {
                 reveal(led_next);
@@ -744,28 +796,8 @@ proof fn lemma_right_upto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
                 assert(life_grows(w.ls[i], w2.ls[i]));
             }
             lemma_right_upto(h, cfg, ls, run, units, i, j, x);
-        } else {
-            reveal(all_right);
         }
-        lemma_plain_upto(h, cfg, run, units, k);
-        if u is Transmit {
-            lemma_transmit_acts(h, cfg, run, units, i, j);
-            let c = u->Transmit_slot;
-            if w.who[c] == j {
-                lemma_leads(old, u, new, w, w2, h, c);
-                lemma_right_transmit(h, cfg, ls, run, units, i, c, x);
-            } else {
-                assert(xs =~= Seq::<Act>::empty());
-            }
-        } else {
-            assert forall|v: int| 0 <= v < xs.len() implies quit_act(#[trigger] xs[v]) by {
-                assert(xs[v] == w2.ls[j].acts[n + v]);
-                reveal(all_plain);
-                reveal(plain_acts);
-                assert(plain_acts(w2.ls[j].acts));
-            }
-            lemma_right_quits(h, cfg, ls[j], b, xs);
-        }
+        lemma_right_closed(h, cfg, ls, run, units, i, j, x);
     }
 }
 
