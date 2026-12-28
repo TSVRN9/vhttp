@@ -15,6 +15,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::mem_ask::*;
 use crate::api_spec::conn_step::*;
+use crate::api_spec::conn_record_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -1047,6 +1048,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
     &&& conn_step_close(z, z, 0, false, Seq::empty(), 0)
     &&& conn_step_backlog_step(z, z)
+    &&& conn_step_counted(z, z)
     &&& conn_step_discard_closed(z, z)
     &&& conn_droppable(zc)
 }
@@ -1304,6 +1306,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
     &&& conn_step_backlog_step(w.ze, w.zb)
+    // no record left: the step changes nothing
+    &&& conn_step_counted(SpecConn { rs: None, ..w.zu }, SpecConn { rs: None, ..w.zu })
     &&& conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0))
     &&& conn_step_stream_reset(w.zw, w.zt, 0, 0)
     &&& conn_step_stream_stop_sending(w.zt, w.zu, 0, 0)

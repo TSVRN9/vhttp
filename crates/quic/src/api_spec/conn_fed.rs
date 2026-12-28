@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use super::chals_by::{chals_fed, lemma_chals_heard, lemma_chals_still, lemma_chals_trans};
 use super::conn_on::of_send;
 use super::conn_step::*;
+use super::conn_record_step::*;
 use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
 use super::conn_paths::conn_paths_within;

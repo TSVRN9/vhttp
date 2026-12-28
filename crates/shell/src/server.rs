@@ -3048,7 +3048,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
                 lemma_none_drew_trans(run@, units@, rd, ud, r4, u4);
                 lemma_kept_draw(v3.hist, run@, units@, v4.hist, r4, u4);
                 lemma_told_trans(v3, vd, v4);
-                u.lemma_ring_unique();
+                u.lemma_wf();
                 lemma_sent_polled(vd, slot, now, v4);
                 lemma_ring_once(v3.backlog, vd.backlog, v4.backlog, slot);
                 reveal(sent_quiet);
