@@ -293,6 +293,29 @@ proof fn lemma_packet_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int
     }
 }
 
+/// The keys of a packet refused were there in the whole life, too.
+#[verifier::spinoff_prover]
+proof fn lemma_keys_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, i: int)
+    requires
+        same_life(l, m),
+        acts_heard(h, cfg, l),
+        0 <= i < m.acts.len(),
+        m.acts[i] is Refused,
+    ensures
+        !keys_gone(h, cfg, m, m.acts.take(i), m.acts[i]->Refused_p.kind),
+{
+    let n = lemma_at(l, m, i);
+    let k = m.acts[i]->Refused_p.kind;
+    assert(l.acts[n] is Refused && l.acts[n]->Refused_p.kind == k);
+    assert(!keys_gone(h, cfg, l, l.acts.take(n), k)) by {
+        reveal(acts_heard);
+    }
+    reveal(keys_gone);
+    if discarded(h, cfg, m, m.acts.take(i), k) {
+        crate::live_rx::lemma_blind_gone(h, cfg, l, m, l.acts.take(n), m.acts.take(i), k);
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_whole_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
@@ -305,12 +328,16 @@ proof fn lemma_whole_acts_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 {
     assert forall|i: int| 0 <= i < m.acts.len() implies match #[trigger] m.acts[i] {
         Act::Opened { at, off, gen, seen, p } => opened_heard(h, cfg, m, m.acts.take(i), at, off, gen, seen, p),
-        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, m, m.acts.take(i), at, off, gen, seen, p, code),
+        Act::Refused { at, off, gen, seen, p, code } => refused_heard(h, cfg, m, m.acts.take(i), at, off, gen, seen, p, code) && !keys_gone(
+            h, cfg, m, m.acts.take(i), p.kind),
         Act::Tls { level, data, rand } => crate::fed::tls_heard(h, cfg, m, m.acts.take(i), level, data, rand),
         _ => true,
     } by {
         if m.acts[i] is Opened || m.acts[i] is Refused {
             lemma_packet_same(h, cfg, l, m, i);
+            if m.acts[i] is Refused {
+                lemma_keys_same(h, cfg, l, m, i);
+            }
         } else if m.acts[i] is Tls {
             lemma_tls_same(h, cfg, l, m, i);
         }

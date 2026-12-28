@@ -499,6 +499,47 @@ pub proof fn lemma_taker_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     crate::wrote::leader(w1, j)
 }
 
+/// One act, after one more unit.
+#[verifier::spinoff_prover]
+proof fn lemma_up_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, z: int, j: int, i: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        0 <= z < units.len(),
+        lives_up(h, cfg, led_of(run, units, z).0.ls),
+        0 <= j < led_of(run, units, z + 1).0.ls.len(),
+        0 <= i < led_of(run, units, z + 1).0.ls[j].acts.len(),
+    ensures
+        up_at(h, cfg, led_of(run, units, z + 1).0.ls[j], i),
+{
+    hide(server_ok_run);
+    let k = z + 1;
+    lemma_step_has(h, cfg, run, units, z);
+    crate::home_pto::lemma_view_in(h, cfg, run, units, k);
+    crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, k);
+    let (w, w2) = (led_of(run, units, z).0, led_of(run, units, k).0);
+    assert(grows(w.ls, w2.ls)) by {
+        reveal(unit_adds);
+    }
+    let m = w2.ls[j];
+    if m.acts[i] is Refused {
+        if i < acts_before(w, j).len() {
+            let l = w.ls[j];
+            assert(life_grows(l, m));
+            assert(l.acts =~= m.acts.take(l.acts.len() as int));
+            assert(l.acts[i] == m.acts[i]);
+            assert(l.acts.take(i) =~= m.acts.take(i));
+            assert(up_at(h, cfg, l, i)) by {
+                reveal(lives_up);
+            }
+            lemma_up_grows(h, cfg, l, m, m.acts.take(i), m.acts[i]);
+        } else {
+            let c = lemma_taker_at(h, cfg, run, units, z, j, i);
+            lemma_up_new(h, cfg, run[z], units[z], run[k], w, w2, c, i);
+        }
+    }
+}
+
 /// At every view of a run.
 #[verifier::spinoff_prover]
 proof fn lemma_up_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
@@ -514,31 +555,9 @@ proof fn lemma_up_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     if k > 0 {
         let z = k - 1;
         lemma_up_upto(h, cfg, run, units, z);
-        lemma_step_has(h, cfg, run, units, z);
-        crate::home_pto::lemma_view_in(h, cfg, run, units, k);
-        crate::home_rtt::lemma_cfg_upto(h, cfg, run, units, k);
-        let (w, w2) = (led_of(run, units, z).0, led_of(run, units, k).0);
-        assert(grows(w.ls, w2.ls)) by {
-            reveal(unit_adds);
-        }
-        assert forall|j: int, i: int| 0 <= j < w2.ls.len() && 0 <= i < w2.ls[j].acts.len() implies #[trigger] up_at(h, cfg, w2.ls[j], i) by {
-            let m = w2.ls[j];
-            if m.acts[i] is Refused {
-                if i < acts_before(w, j).len() {
-                    let l = w.ls[j];
-                    assert(life_grows(l, m));
-                    assert(l.acts =~= m.acts.take(l.acts.len() as int));
-                    assert(l.acts[i] == m.acts[i]);
-                    assert(l.acts.take(i) =~= m.acts.take(i));
-                    assert(up_at(h, cfg, l, i)) by {
-                        reveal(lives_up);
-                    }
-                    lemma_up_grows(h, cfg, l, m, m.acts.take(i), m.acts[i]);
-                } else {
-                    let c = lemma_taker_at(h, cfg, run, units, z, j, i);
-                    lemma_up_new(h, cfg, run[z], units[z], run[k], w, w2, c, i);
-                }
-            }
+        let ls = led_of(run, units, k).0.ls;
+        assert forall|j: int, i: int| 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() implies #[trigger] up_at(h, cfg, ls[j], i) by {
+            lemma_up_next(h, cfg, run, units, z, j, i);
         }
         reveal(lives_up);
     } else {
