@@ -1360,6 +1360,7 @@ proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         lemma_rx_ready(v);
         let b = lemma_rx_log(v, ks, d, ps, e, c1, path, len, now, rand, kp2);
         lemma_led(v, ks, d, kp2);
+        lemma_fell_none(v.h3s.conn, c1, path, len, ps, e, now, rand, v.log, b);
         reveal(logs);
         lemma_led_ext(v, kp2, b, d);
         b
@@ -1386,6 +1387,39 @@ pub open spec fn logs(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecConn, 
     &&& conn_cut(v.h3s.conn, c, v.log, b)
     &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
         && reason_in(v.h3s.conn.v_out_log(), v.log, b, x) && closed_told(c, v.log, b, x))
+    &&& fell_told(v.h3s.conn, c, v.log, b)
+}
+
+/// Packets alone make an open connection drain with no close.
+#[verifier::spinoff_prover]
+proof fn lemma_fell_none(c0: SpecConn, c1: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>,
+    a: Seq<TlsCall>, b: Seq<TlsCall>)
+    requires
+        conn_step_on_datagram(c0, c1, path, len, ps, e, now, rand),
+    ensures
+        fell_told(c0, c1, a, b),
+{
+    if c0.v_phase_spec() is Open && c1.v_phase_spec() is Draining {
+        quic::rfc_conn::lemma_drained_closed(c0, c1, path, len, now, ps, e);
+    }
+    reveal(fell_told);
+}
+
+/// A token at the end then leaves the close as it is.
+#[verifier::spinoff_prover]
+proof fn lemma_fell_reset(o: SpecConn, c1: SpecConn, c2: SpecConn, a: Seq<TlsCall>, b: Seq<TlsCall>, t: Seq<u8>, now: u64)
+    requires
+        fell_told(o, c1, a, b),
+        o.v_phase_spec() is Open && c1.v_phase_spec() is Closing ==> (c1.v_close_spec() matches Some((app, x, _)) && !app && closed_told(c1, a, b, x)),
+        conn_step_on_reset_candidate(c1, c2, t, now),
+    ensures
+        fell_told(o, c2, a, b),
+{
+    reveal(fell_told);
+    reveal(closed_told);
+    if quic::rfc_conn::frame_ended(c1) && !(c1.v_phase_spec() is Open) {
+        quic::rfc_conn::lemma_frame_ended_kept(c1, c2);
+    }
 }
 
 /// `kp_led` in the log that the datagram's packets left.
@@ -1426,6 +1460,9 @@ proof fn lemma_logs_none(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c: SpecCon
         logs(v, kp, c, v.log, d),
 {
     lemma_gens_refl(v.log, top_gen(kp));
+    assert(fell_told(v.h3s.conn, c, v.log, v.log)) by {
+        reveal(fell_told);
+    }
     reveal(logs);
     reveal(taken_same);
     lemma_said_kept(c, v.h3s.conn, v.log);
@@ -1490,6 +1527,7 @@ proof fn lemma_logs_reset(v: SpecQuicServer, kp: Option<SpecKeyPhase>, c1: SpecC
         reveal(log_ext);
     }
     lemma_conn_cut_reset(v.h3s.conn, c1, c2, v.log, b, t, now);
+    lemma_fell_reset(v.h3s.conn, c1, c2, v.log, b, t, now);
     lemma_rx_run_op(c1, c2, None, None, None);
     let fs = got_frames(b, v.log.len() as int);
     lemma_rx_run_trans(v.h3s.conn, c1, c2, fs, Seq::empty());
@@ -2075,6 +2113,7 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open,
         o.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::ld_frames::ld_idle(o.h3s.conn.ld, n.h3s.conn.ld),
         !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
+        o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Draining ==> n.h3s.conn.v_close_spec() is None,
         conn_rx_run(o.h3s.conn, n.h3s.conn, Seq::empty()),
         n.h3s.conn.v_client_scid_spec() == o.h3s.conn.v_client_scid_spec(),
         o.h3s.conn.v_phase_spec() is Open ==> quic::api_spec::refusals::rec_tied(o.h3s.conn) && quic::api_spec::refusals::recs_plain(o.h3s.conn),
@@ -2095,6 +2134,9 @@ pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
     }
     lemma_ext_refl(o.log);
     lemma_gens_refl(o.log, top_gen(n.kp));
+    assert(fell_told(o.h3s.conn, n.h3s.conn, o.log, n.log)) by {
+        reveal(fell_told);
+    }
     reveal(pkts_told);
     reveal(rx_ext);
     reveal(rx_logged);
