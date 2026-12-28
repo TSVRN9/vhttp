@@ -152,7 +152,6 @@ proof fn lemma_none_pumped(o: LdRun, n: LdRun, mad: u64, closed: bool)
 }
 
 /// Every call but `on_datagram`: none of them takes an ACK frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
     requires
         named_told(o),
@@ -190,7 +189,6 @@ pub proof fn lemma_told_kept(o: SpecConn, n: SpecConn)
 }
 
 /// `on_datagram`: what it named is of the packets it processed, and those are in the log now.
-#[verifier::spinoff_prover]
 pub proof fn lemma_told_dgram(o: SpecConn, n: SpecConn, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, err: Option<(u64, SpecPlain)>, took: Seq<bool>)
     requires
         named_told(o),
@@ -275,7 +273,6 @@ pub proof fn lemma_shape(r: LdRun, n: int)
 //# packet that was sent protected with keys from the current key phase.
 /// The largest 1-RTT number acknowledged, by which an open connection may update its keys: an ACK frame of a 1-RTT packet processed names
 /// it, and a 1-RTT packet was sent under it.
-#[verifier::spinoff_prover]
 pub proof fn theorem_acked_told_rfc9001_6_1(v: SpecConn, n: u64)
     requires
         named_told(v),

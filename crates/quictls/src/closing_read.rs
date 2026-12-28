@@ -140,7 +140,6 @@ proof fn lemma_same_lc(a: SpecConn, b: SpecConn)
 }
 
 /// `settle`, from `s`, whose log has the packets that its streams took.
-#[verifier::spinoff_prover]
 proof fn lemma_settle_closed(p: Option<SpecQuicServer>, o: SpecH3Server, s: SpecQuicServer, q: SpecQuicServer, ev: Seq<AppEvent>, gs: Seq<SpecFrame>)
     requires
         qs_ensures_settle(s, q, Seq::empty(), ev),
@@ -203,7 +202,6 @@ proof fn lemma_rx_plain(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
 }
 
 /// The refeed, from `s2` to `s3c`.
-#[verifier::spinoff_prover]
 proof fn lemma_refed_plain(s2: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s2b: SpecQuicServer, s3: SpecQuicServer,
     s3c: SpecQuicServer)
     requires
@@ -247,7 +245,6 @@ proof fn lemma_receive_plain(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 }
 
 /// `settle`, from a state `took_logged` made of `old`, whose HTTP/3 it left alone.
-#[verifier::spinoff_prover]
 proof fn lemma_settle_took(old: SpecQuicServer, s: SpecQuicServer, st: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         old.h3s.conn.v_phase_spec() is Open,
@@ -315,7 +312,6 @@ pub proof fn lemma_backlog_closed(old: SpecQuicServer, now: u64, r: SpecRand, ne
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_feed_plain(o: SpecQuicServer, n: SpecQuicServer, now: u64, r: SpecRand, was: bool, max: nat)
     requires
         no_app(o.h3s.conn),
@@ -347,7 +343,6 @@ proof fn lemma_pump_plain(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
 }
 
 /// h3's pump alone, from `m`: `old`'s glue with its connection's own step made, which took no frame.
-#[verifier::spinoff_prover]
 proof fn lemma_alone_closed(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         old.h3s.conn.v_phase_spec() is Open,
@@ -374,7 +369,6 @@ proof fn lemma_alone_closed(old: SpecQuicServer, m: SpecH3Server, new: SpecQuicS
 }
 
 /// `on_timeout`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timeout_closed(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -399,7 +393,6 @@ pub proof fn lemma_timeout_closed(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
 }
 
 /// `on_reset_candidate`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reset_closed(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -521,7 +514,6 @@ proof fn lemma_backlog_mute(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 }
 
 /// A connection that has ended logs nothing more, whatever is called on it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_mute(old: SpecQuicServer, new: SpecQuicServer)
     requires
         one_call(old, new),
@@ -555,7 +547,6 @@ pub proof fn lemma_ended_mute(old: SpecQuicServer, new: SpecQuicServer)
 
 /// A `transmit` after which the connection is closing, or that sent a CONNECTION_CLOSE, closed nothing with an application error: the
 /// connection was closing with it before.
-#[verifier::spinoff_prover]
 pub proof fn lemma_app_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         transmit_step(old, now, new, p, o),

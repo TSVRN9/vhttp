@@ -108,7 +108,6 @@ pub proof fn lemma_unit_deaf(old: SpecServer, u: Unit, new: SpecServer, w: World
 }
 
 /// Nor do reads and answers, and the ghosts beside the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_led_deaf(old: SpecServer, u: Unit, new: SpecServer, at: (int, int), r: Led)
     ensures
         all_deaf(moved_next(old, u, new, r.0).ls, led_next(old, u, new, at, r).0.ls),
@@ -233,7 +232,6 @@ pub proof fn lemma_calm_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// Every view's history begins with the start.
-#[verifier::spinoff_prover]
 pub proof fn lemma_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -270,7 +268,6 @@ proof fn lemma_calm_work(old: SpecServer, u: Unit, new: SpecServer, w2: World, p
 }
 
 /// A unit that takes none: no life hears anything.
-#[verifier::spinoff_prover]
 proof fn lemma_calm_quiet(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, hi: int, top: int)
     requires
         unit_ok(old, u, new),
@@ -301,7 +298,6 @@ spec fn calm_ready(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: 
 }
 
 /// The draws of unit `k` and the start of its history.
-#[verifier::spinoff_prover]
 proof fn lemma_calm_drawn(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run_ok(h, cfg, run, units),
@@ -332,7 +328,6 @@ proof fn lemma_calm_ready(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     reveal(calm_ready);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_calm_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led, hi: int, top: int)
     requires
         calm_ready(old, u, new, p, r, hi, top),
@@ -348,7 +343,6 @@ proof fn lemma_calm_step(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_calm_next(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),

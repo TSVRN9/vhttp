@@ -230,7 +230,6 @@ proof fn lemma_slot_worn(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_worn(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
@@ -330,7 +329,6 @@ pub open spec fn spared_at(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 }
 
 /// Acts that send nothing move no tally.
-#[verifier::spinoff_prover]
 proof fn lemma_unsent_wired(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         unsent(a, b),
@@ -358,7 +356,6 @@ proof fn lemma_unsent_wired(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// One act more that sends nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_kept_push(h: Seq<Ev>, b: Seq<Act>)
     requires
         b.len() > 0 && !(b[b.len() - 1] is Sent),
@@ -475,7 +472,6 @@ proof fn lemma_loud_spared(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),

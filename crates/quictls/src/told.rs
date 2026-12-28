@@ -270,7 +270,6 @@ pub proof fn lemma_told_pumped(v0: SpecQuicServer, v1: SpecQuicServer, v2: SpecQ
 }
 
 /// `pump_backlog`: only an Open connection can be Open after it.
-#[verifier::spinoff_prover]
 proof fn lemma_told_backlog(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
     prog: (nat, nat, nat))
     requires

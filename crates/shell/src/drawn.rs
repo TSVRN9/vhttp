@@ -154,7 +154,6 @@ pub proof fn lemma_half(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>)
 }
 
 /// Range `j` of a pool a turn drew, redrawn or not, is an ID drawn.
-#[verifier::spinoff_prover]
 pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: Seq<u8>, j: int)
     requires
         h.len() > 0 && h[0] is Start,
@@ -187,7 +186,6 @@ pub proof fn lemma_range_drawn(h: Seq<Ev>, q: int, first: bool, p: Seq<u8>, p2: 
 }
 
 /// What the work's random input lets a connection issue was drawn.
-#[verifier::spinoff_prover]
 pub proof fn lemma_rnd_ids(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
@@ -249,7 +247,6 @@ pub proof fn lemma_timer_cid(p2: Seq<u8>, again: bool, j: int)
 }
 
 /// What a timer's random input lets a connection issue was drawn.
-#[verifier::spinoff_prover]
 proof fn lemma_timer_ids(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
@@ -443,7 +440,6 @@ pub proof fn lemma_keyed_ids(rnd: SpecRand, k: Seq<u8>)
 }
 
 /// A slot made.
-#[verifier::spinoff_prover]
 proof fn lemma_born_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, at: (int, int))
     requires
         slots_drawn(old),
@@ -508,7 +504,6 @@ proof fn lemma_datagram_drawn(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
 }
 
 /// A transmit unit: what each of its datagrams gives was drawn before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_drawn(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         slots_drawn(old),

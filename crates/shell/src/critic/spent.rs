@@ -13,7 +13,6 @@ use quic::payload::PacketKind;
 
 verus! {
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_silent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         act_ok(h, cfg, l, a, x),
@@ -26,7 +25,6 @@ proof fn lemma_act_silent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: 
 }
 
 /// The clause asks nothing `life_ok` does not.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

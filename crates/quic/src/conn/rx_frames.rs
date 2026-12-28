@@ -207,7 +207,6 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
     //# If an endpoint does not expand its buffer, it MUST close
     //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-    #[verifier::spinoff_prover]
     pub(super) fn close_crypto_err(&mut self, c: u64, now: u64, pto: u64)
         requires
             old(self).wf(),
@@ -290,7 +289,6 @@ impl Connection {
     }
 
     /// A NEW_CONNECTION_ID that breaks no rule, and closes at most for want of an ID to send with.
-    #[verifier::spinoff_prover]
     proof fn lemma_judged_new_cid(o: Connection, c: Connection, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>)
         requires
             frame_wf(SpecFrame::NewConnectionId { seq, retire_prior_to: rpt, cid, reset_token: token }),

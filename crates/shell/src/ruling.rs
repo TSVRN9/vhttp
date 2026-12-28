@@ -287,7 +287,6 @@ pub open spec fn risen(h: Seq<Ev>, a: Seq<Act>, xs: Seq<Act>) -> bool {
 }
 
 /// The packets of a datagram sent come after those before it (split from `lemma_rulings_sent` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_pkts_sent(h: Seq<Ev>, a: Seq<Act>, y: Act)
     ensures
         pkts(h, a.push(y)) == pkts(h, a) + pkts(h, seq![y]),
@@ -486,7 +485,6 @@ pub open spec fn picks_in(s: LdState, act: LdAct) -> bool {
 }
 
 /// The verdicts of steps `i` to `j`, the packet's.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int)
     requires
         y is Opened,
@@ -523,7 +521,6 @@ pub proof fn lemma_ruled_run(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: 
 }
 
 /// Once the packet's steps are done, nothing of it is left: `c` are the acts then, whose undecided packets are those in flight in `s`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_over_packet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Act, ys: Seq<Act>, s: LdState, z: PathId, x: Addr)
     requires
         y is Opened,

@@ -378,7 +378,6 @@ pub proof fn lemma_pumped_is(old: SpecServer, u: Unit, new: SpecServer)
 }
 
 /// From the client's one address, a datagram is on the one path.
-#[verifier::spinoff_prover]
 pub proof fn lemma_dgram_heard(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         delivered(old, c, d, from, now, rnd, new),
@@ -421,7 +420,6 @@ pub open spec fn seen_at(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, f
 }
 
 /// What the acts before a unit say: `a` the whole ones of the life of slot `c`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_before_unit(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         seen_at(h, cfg, s, w, fs),

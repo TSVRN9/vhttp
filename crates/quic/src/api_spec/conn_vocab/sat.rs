@@ -350,7 +350,6 @@ proof fn lemma_sat_quiet(z: SpecConn)
 /// A datagram that records no packet, adds no path, discards no space and validates no path but the handshake's, and
 /// keeps `rs`: `on_datagram`'s recovery clause holds with no event (`lemma_rx_rec_steps_quiet`). Of
 /// at most one packet, on the one path 0, it took no frame, of CRYPTO or of PATH.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp, len: nat, rand: Seq<u8>)
     requires
         // What the paths did, with no packet's work.
@@ -1588,7 +1587,6 @@ spec fn sat_half_b(z: SpecConn) -> bool {
 }
 
 /// `lemma_sat_open_inv1` from the two halves (split: 12M on seed 3 with all of it in one query).
-#[verifier::spinoff_prover]
 proof fn lemma_sat_halves(z: SpecConn, tp: TransportParams)
     requires
         sat_half_a(z, tp),
@@ -1610,7 +1608,6 @@ spec fn sat_ev_queues(p: SatOpenParts) -> bool {
     &&& ev_match(p.s3, qb) && ev_match(p.s4, qb) && ev_match(p.s5, qb) && ev_match(p.s6, qb)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sat_ev_queues(tp: TransportParams, p: SatOpenParts)
     requires
         sat_open_streams_of(tp, p),
@@ -1902,7 +1899,6 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_tied_ends(w, p);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2105,7 +2101,6 @@ proof fn lemma_sat_open_inv_sent(w: SatOpen, p: SatOpenParts)
 }
 
 /// `lemma_sat_open_tied` of the view after the handshake alone (for the rlimit of its user).
-#[verifier::spinoff_prover]
 proof fn lemma_sat_zo_tied(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2116,7 +2111,6 @@ proof fn lemma_sat_zo_tied(w: SatOpen, p: SatOpenParts)
 }
 
 /// `lemma_sat_open_limits` of the first streams.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_zo_limits(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2730,7 +2724,6 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
 }
 
 /// `on_handshake_complete`'s Ok path, and its close for an ALPN that is not h3.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_done(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -2843,7 +2836,6 @@ proof fn lemma_sat_open_send(w: SatOpen, p: SatOpenParts)
 }
 
 /// What `sat_ping` itself is, sent from `o` to `n` (split from `lemma_sat_send_step` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
     requires
         n.v_done_state() == o.v_done_state(),
@@ -2883,7 +2875,6 @@ proof fn lemma_sat_send_ping(o: SpecConn, n: SpecConn)
 }
 
 /// `sat_ping` gives no connection ID, and has room for no frame polled.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_ping_plain(polled: Seq<SpecFrame>)
     requires
         polled.len() == 0,
@@ -3574,7 +3565,6 @@ proof fn lemma_sat_released_parts(w: SatOpen, p: SatOpenParts)
 }
 
 /// Two connections with the same deadlines are as late.
-#[verifier::spinoff_prover]
 proof fn lemma_timers_same(a: SpecConn, b: SpecConn, t: u64)
     requires
         a.lc == b.lc,
@@ -3610,7 +3600,6 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
 }
 
 /// The release leaves the timers as late as they were.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_released_timers(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3653,7 +3642,6 @@ proof fn lemma_sat_released_rest(w: SatOpen, p: SatOpenParts)
 }
 
 /// `conn_step_stream_release` from its parts.
-#[verifier::spinoff_prover]
 proof fn lemma_release_is(a: SpecConn, b: SpecConn)
     requires
         b.v_out_log() == a.v_out_log(),
@@ -3671,7 +3659,6 @@ proof fn lemma_release_is(a: SpecConn, b: SpecConn)
 }
 
 /// `lemma_sat_open_app_a`'s first step.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_released(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3755,7 +3742,6 @@ proof fn lemma_sat_open_write0(w: SatOpen, p: SatOpenParts)
     lemma_sat_write_streams(w, p);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sat_write_rec(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3786,7 +3772,6 @@ proof fn lemma_sat_write_streams(w: SatOpen, p: SatOpenParts)
     lemma_hist_empty_write(p.s3, p.s4, write_of(0, Seq::empty(), Ok(0)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sat_reset_rec(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -3897,7 +3882,6 @@ proof fn lemma_sat_open_alert(w: SatOpen, p: SatOpenParts)
 }
 
 /// The trace's steps, each from its own lemma.
-#[verifier::spinoff_prover]
 proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),

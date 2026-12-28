@@ -220,7 +220,6 @@ proof fn lemma_ran_pass(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, t: u64
 }
 
 /// `settle`, after AEAD_LIMIT_REACHED's check: no step at all on a connection still open.
-#[verifier::spinoff_prover]
 proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, t: u64, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
     requires
         qs_aead_close(s, c, now),
@@ -237,7 +236,6 @@ proof fn lemma_ran_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServe
 }
 
 /// A refeed.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -265,7 +263,6 @@ pub(super) proof fn lemma_ran_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Se
 }
 
 /// `receive`'s refeed and the feed after it.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_ran_again(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
     requires
         h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh),
@@ -324,7 +321,6 @@ proof fn lemma_ran_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
 }
 
 /// The datagram's first pass.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -351,7 +347,6 @@ pub(super) proof fn lemma_ran_first(a: SpecQuicServer, b: SpecQuicServer, d: Seq
 }
 
 /// A call that finds the connection no longer open leaves it so.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_ran_ended(s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, max: nat)
     requires
         !(s2.h3s.conn.v_phase_spec() is Open),
@@ -430,7 +425,6 @@ pub proof fn lemma_ran_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: Spe
 }
 
 /// `accept`: from no step, on some path, at the datagram's time.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ran_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (o: LdRun)
     requires
@@ -471,7 +465,6 @@ pub(super) proof fn lemma_accept_parts(d: Seq<u8>, path: PathId, now: u64, r: Sp
 }
 
 /// The clock starts at the datagram's time.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -488,7 +481,6 @@ pub(super) proof fn lemma_accept_clock(d: Seq<u8>, path: PathId, now: u64, rand:
 }
 
 /// From the first datagram's packets on.
-#[verifier::spinoff_prover]
 proof fn lemma_ran_born(s: SpecQuicServer, q: SpecQuicServer, d: Seq<u8>, now: u64) -> (o: LdRun)
     requires
         born_logged(s, d),

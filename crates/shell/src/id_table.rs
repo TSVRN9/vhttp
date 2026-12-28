@@ -241,7 +241,6 @@ proof fn lemma_made(old: SpecServer, u: Unit, new: SpecServer, w: World, c: Conn
 }
 
 /// A unit that is not the shell's own call on a slot.
-#[verifier::spinoff_prover]
 proof fn lemma_ids_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         ids_tied(old, w),

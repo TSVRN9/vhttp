@@ -1365,7 +1365,6 @@ proof fn lemma_ooo_count(a: CryptoStream, off: u64, d: Seq<u8>)
 }
 
 /// `lemma_ooo_count`'s store after `put`: the received bytes at or past `base`, around the unchanged contiguous end.
-#[verifier::spinoff_prover]
 proof fn lemma_put_dom(a: CryptoStream, off: u64, d: Seq<u8>)
     requires
         a.wf(),

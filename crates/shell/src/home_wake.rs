@@ -109,7 +109,6 @@ proof fn lemma_span_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pac
 }
 
 /// What a view says of the loss times, in the acts' words.
-#[verifier::spinoff_prover]
 proof fn lemma_near_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -126,7 +125,6 @@ proof fn lemma_near_wait(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 }
 
 /// A packet of `k` that counts and is outstanding is in flight, and the loss time, if one is set, is no later than it allows.
-#[verifier::spinoff_prover]
 proof fn lemma_near_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int) -> (w: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -153,7 +151,6 @@ proof fn lemma_near_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 }
 
 /// A packet is lost at `t`: recovery's loss time of its space, in use, is set and no later.
-#[verifier::spinoff_prover]
 proof fn lemma_lost_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, t: int) -> (k: PacketKind)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -182,7 +179,6 @@ proof fn lemma_lost_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdR
 }
 
 /// A loss time set for `k` is no later than a packet in flight that is as old as the threshold allows.
-#[verifier::spinoff_prover]
 proof fn lemma_aged_near(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -196,7 +192,6 @@ proof fn lemma_aged_near(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
 }
 
 /// None is set in a space that no ACK frame named a packet of.
-#[verifier::spinoff_prover]
 proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq<Act>, now: u64, x: Addr, k: PacketKind)
     requires
         crate::home_run::home_slot(h, cfg, l, s, a, now, x),
@@ -214,7 +209,6 @@ proof fn lemma_unnamed(h: Seq<Ev>, cfg: SpecConfig, l: Life, s: SpecSlot, a: Seq
 }
 
 /// The probe timeout of `k` expires at `t`: a loss time of the space is no later, or none is set and `t` is recovery's own.
-#[verifier::spinoff_prover]
 proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, t: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -241,7 +235,6 @@ proof fn lemma_probe_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: Ld
 // =====================================================================================================================
 
 /// The wait ended by each space's part of the loss detection timer.
-#[verifier::spinoff_prover]
 proof fn lemma_part_by(s: SpecServer, c: ConnId, until: Option<u64>, k: PacketKind)
     requires
         crate::settled::clocked_ok(s, Some(until)),
@@ -791,7 +784,6 @@ proof fn lemma_hs_ack_part(s: SpecServer, c: ConnId, until: Option<u64>, j: int)
 }
 
 /// By the history as it was at the wait of unit `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_woken_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),

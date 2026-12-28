@@ -48,7 +48,6 @@ pub open spec fn gone_told(q: SpecQuicServer) -> bool {
 }
 
 /// The invariants say it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_gone(q: SpecQuicServer)
     requires
         conn_inv(q.h3s.conn),
@@ -126,7 +125,6 @@ pub proof fn lemma_live_told(q: SpecQuicServer)
 }
 
 /// The invariants say it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_timer_told(q: SpecQuicServer)
     requires
         q.h3s.conn.v_phase_spec() is Open ==> conn_inv(q.h3s.conn),

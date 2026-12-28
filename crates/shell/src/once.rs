@@ -20,7 +20,6 @@ use crate::wrote::*;
 verus! {
 
 /// No datagram came between a turn's draw and the one its work takes.
-#[verifier::spinoff_prover]
 proof fn lemma_only_one(h: Seq<Ev>, q: int, x: int, y: int)
     requires
         1 <= x < y < h.len(),
@@ -88,7 +87,6 @@ proof fn lemma_none_born(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
 }
 
 /// The datagram that unit `k` answered without a connection began none.
-#[verifier::spinoff_prover]
 proof fn lemma_begins_none(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, j: int)
     requires
         server_ok_run(h, cfg, run, units),

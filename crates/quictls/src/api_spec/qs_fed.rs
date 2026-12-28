@@ -30,7 +30,6 @@ pub open spec fn level_left(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
 }
 
 /// Before the server's flight TLS gives no secrets.
-#[verifier::spinoff_prover]
 proof fn lemma_no_secrets(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>)
     ensures
         spec_rank(tls_fold(cfg, tp, log).0.phase) >= 2 ==> forall|i: int|
@@ -68,7 +67,6 @@ pub proof fn lemma_level_on(log: Seq<TlsCall>, t: SpecTls, l: Level)
 }
 
 /// Nor does the drain of the ClientHello's reader end past the server's flight.
-#[verifier::spinoff_prover]
 proof fn lemma_drain_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, rand: Seq<u8>, acc: Seq<SpecTlsEvent>)
     requires
         !(s.phase is Complete),
@@ -93,7 +91,6 @@ proof fn lemma_drain_hello(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs
 }
 
 /// Bytes at Initial do not complete the handshake.
-#[verifier::spinoff_prover]
 pub proof fn lemma_initial_goes_on(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, data: Seq<u8>, rand: Seq<u8>)
     requires
         !(s.phase is Complete),
@@ -133,7 +130,6 @@ proof fn lemma_crypto_got(a: Seq<TlsCall>, k: PacketKind)
 }
 
 /// The client's Finished comes at the Handshake level (RFC 9001 §4.1.3), so a handshake that is complete took a Handshake packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_done_got(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, n: int)
     requires
         acts_ok(cfg, tp, log),
@@ -185,7 +181,6 @@ pub proof fn lemma_done_got(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
 }
 
 /// A 1-RTT packet is taken only once the handshake is complete (RFC 9001 §5.7), and it stays so.
-#[verifier::spinoff_prover]
 pub proof fn lemma_app_done(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, pn: u64)
     requires
         acts_ok(cfg, tp, log),
@@ -201,7 +196,6 @@ pub proof fn lemma_app_done(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCa
     super::qs_late::lemma_done_stays(cfg, tp, log, i);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_app_at(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>, pn: u64) -> (i: int)
     requires
         acts_ok(cfg, tp, log),

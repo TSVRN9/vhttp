@@ -51,7 +51,6 @@ pub proof fn lemma_ticked_on(a: Seq<Act>, n: int)
 }
 
 /// Over a step of the connection, in which its life did more.
-#[verifier::spinoff_prover]
 proof fn lemma_first_step(h: Seq<Ev>, h1: Seq<Ev>, l: Life, m: Life, p: SpecQuicServer, q: SpecQuicServer)
     requires
         taken_first(l.acts, p),
@@ -107,7 +106,6 @@ proof fn lemma_stopped_ticked(s: SpecServer, w: World, j: int)
     crate::came::lemma_tick_last(w.ls[j].acts);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_first_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId)
     requires
         all_first(old, w),

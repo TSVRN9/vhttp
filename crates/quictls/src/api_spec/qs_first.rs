@@ -153,7 +153,6 @@ proof fn lemma_no_ch(ps: Seq<SpecPlain>, took: Seq<bool>)
 }
 
 /// The reasons that are left for a packet of the first datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_first_left(c0: SpecConn, c: SpecConn, path: PathId, len: usize, t: u64, f: SpecPlain, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
     requires
         first_conn(c0, path, f),
@@ -245,7 +244,6 @@ spec fn in_front(d: Seq<u8>, off: nat, ps: Seq<SpecPlain>, i: int) -> bool {
 }
 
 /// A number refused after the packets before packet `i`.
-#[verifier::spinoff_prover]
 proof fn lemma_first_number(log: Seq<TlsCall>, d: Seq<u8>, off: nat, path: PathId, t: u64, ps: Seq<SpecPlain>, took: Seq<bool>, i: int, pn: u64)
     requires
         0 <= i <= took.len() <= ps.len(),
@@ -335,7 +333,6 @@ proof fn lemma_first_walk(d: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, ps: Seq<Spec
 }
 
 /// Where the walk stands to the packet at `off`.
-#[verifier::spinoff_prover]
 proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, offs: Seq<nat>, stop: nat, off: nat, p: SpecPlain, bad: bool)
     -> (i: int)
     requires
@@ -370,7 +367,6 @@ proof fn lemma_first_at(d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlai
 }
 
 /// One packet.
-#[verifier::spinoff_prover]
 proof fn lemma_first_one(c0: SpecConn, c: SpecConn, log: Seq<TlsCall>, d: Seq<u8>, path: PathId, t: u64, f: SpecPlain, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
     took: Seq<bool>, offs: Seq<nat>, stop: nat, off: nat, p: SpecPlain, bad: bool)
     requires
@@ -438,7 +434,6 @@ proof fn lemma_marked_push(path: PathId, t: u64, ps: Seq<SpecPlain>, h: SpecPlai
 
 // ---- the accepting call ----------------------------------------------------------------------------------------------------
 
-#[verifier::spinoff_prover]
 proof fn lemma_first_conn(f: SpecPlain, len: usize, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, c0: SpecConn)
     requires
         conn_step_accept(f, len, path, now, rand, tp, Some(c0)),
@@ -455,7 +450,6 @@ proof fn lemma_first_conn(f: SpecPlain, len: usize, path: PathId, now: u64, rand
 }
 
 /// `on_datagram` on what the walk opened (`qs_drops.rs`, of a connection just accepted).
-#[verifier::spinoff_prover]
 proof fn lemma_first_run(c0: SpecConn, c: SpecConn, f: SpecPlain, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, ps: Seq<SpecPlain>,
     e: Option<(u64, SpecPlain)>) -> (took: Seq<bool>)
     requires
@@ -547,7 +541,6 @@ proof fn lemma_scid_on(c0: SpecConn, c: SpecConn, path: PathId, len: usize, ps: 
 }
 
 /// The log `log` goes on from the accepting call's.
-#[verifier::spinoff_prover]
 proof fn lemma_first_all(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, log: Seq<TlsCall>)
     requires
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
@@ -603,7 +596,6 @@ spec fn first_mid(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: Transpo
     &&& qs_kp_glue(s2, q)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_first_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     -> (z: (Seq<Option<SpecKeyPair>>, SpecConn, SpecQuicServer, SpecQuicServer))
     requires
@@ -619,7 +611,6 @@ proof fn lemma_first_mid(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tr
     (k, c, s1, s2)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_first_log(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, q: SpecQuicServer, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer,
     s2: SpecQuicServer)
     requires
@@ -643,7 +634,6 @@ proof fn lemma_first_log(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: 
 }
 
 /// `accept`: every packet of the datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_first_told(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),

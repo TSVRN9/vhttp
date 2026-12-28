@@ -76,7 +76,6 @@ proof fn lemma_flew_before(r: LdRun, i: int, w: int, k: PacketKind, pn: u64)
 }
 
 /// An ACK's step took a packet: a frame of `y` was news.
-#[verifier::spinoff_prover]
 proof fn lemma_taken_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr, v: int, w: int)
     requires
         y is Opened,
@@ -122,7 +121,6 @@ proof fn lemma_taken_news(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: 
 }
 
 /// The history `e` that the acts `q` stand for goes on to `z`, and nothing was sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stands_on(h: Seq<Ev>, q: Seq<Act>, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr)
     requires
         stands(h, q, e, e.steps.len() as int, m, 0, x),
@@ -181,7 +179,6 @@ pub open spec fn left_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: A
 }
 
 /// Where its last ACK frame's steps end, at `v`, `fated::mid` holds.
-#[verifier::spinoff_prover]
 proof fn lemma_left_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr, v: int)
     requires
         y is Opened,
@@ -215,7 +212,6 @@ proof fn lemma_left_mid(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
     reveal(left_by);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_ack(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, e: LdRun, z: LdRun, m: Map<PathId, Addr>, x: Addr, now: u64, tp: AckTp)
     requires
         took(z, e, z, y, now, tp),
@@ -255,7 +251,6 @@ proof fn lemma_idle_rtt(r: LdRun, v: int, j: int)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, e: LdRun, z: LdRun, x: Addr, now: u64, tp: AckTp)
     requires
         took(z, e, z, y, now, tp),
@@ -294,7 +289,6 @@ pub proof fn lemma_left_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>,
 }
 
 /// The first frames of a packet send nothing and reset no path.
-#[verifier::spinoff_prover]
 proof fn lemma_frames_mute(e: LdRun, z: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_frames(e, z, xs, now, tp),
@@ -409,7 +403,6 @@ pub proof fn lemma_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Ac
 }
 
 /// `kept_cut` of a client at `x`, by the estimate that the frames left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: Seq<Act>, y: Act, n: int, e: LdRun, z: LdRun, x: Addr)
     requires
         y is Opened,

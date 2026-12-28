@@ -27,7 +27,6 @@ use quictls::drawn::{draws_of, first_held};
 verus! {
 
 /// A life that opened no Handshake packet: its connection still has the client's first ID.
-#[verifier::spinoff_prover]
 proof fn lemma_life_first(s: SpecServer, w: World, c: ConnId)
     requires
         heard_ok(s, w),
@@ -49,7 +48,6 @@ proof fn lemma_life_first(s: SpecServer, w: World, c: ConnId)
 }
 
 /// An ID in use of a life there is one its connection has.
-#[verifier::spinoff_prover]
 proof fn lemma_use_held(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, x: Seq<u8>)
     requires
         heard_ok(s, w),

@@ -174,7 +174,6 @@ proof fn lemma_secrets_at(ev: Seq<SpecTlsEvent>, lv: Level)
 
 // ---- one call ----------------------------------------------------------------------------------------------------------
 
-#[verifier::spinoff_prover]
 proof fn lemma_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, lv: Level)
     requires
         norm(raw(h, a)) == norm(y),
@@ -191,7 +190,6 @@ proof fn lemma_not_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Se
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_next_bytes(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, lv: Level, data: Seq<u8>, r: int)
     requires
         norm(raw(h, a)) == norm(y),
@@ -214,7 +212,6 @@ proof fn lemma_next_bytes(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>, lv: Level, d
 }
 
 /// The call an entry of the log is, after the acts `a` that are the entries `y` before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tls_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, e: TlsCall, r: int)
     requires
         norm(raw(h, a)) == norm(y),

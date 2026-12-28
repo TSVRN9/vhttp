@@ -31,7 +31,6 @@ pub proof fn lemma_life_spoken(h: Seq<Ev>, cfg: SpecConfig, l: Life)
 }
 
 /// And `crypto_given`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_given(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

@@ -133,7 +133,6 @@ pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
 
 /// The whole acts of the life at view `m`, where its connection was not open: the first of `g`, all but the last of its acts, and the rest are
 /// no open connection's.
-#[verifier::spinoff_prover]
 proof fn lemma_shut_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, j: int, b: Seq<Act>, g: Seq<Act>, f: Seq<Act>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -175,7 +174,6 @@ proof fn lemma_shut_acts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The parts of `lasted_at`.
-#[verifier::spinoff_prover]
 proof fn lemma_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, f: Seq<Act>, now: u64)
     requires
         f.len() <= g.len(),
@@ -191,7 +189,6 @@ proof fn lemma_lasted(h: Seq<Ev>, cfg: SpecConfig, l: Life, g: Seq<Act>, f: Seq<
 }
 
 /// The tie of the whole acts `e`.
-#[verifier::spinoff_prover]
 proof fn lemma_whole_tied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, m: int, i: int, c: ConnId, j: int, a: Seq<Act>, e: Seq<Act>, k: int)
     requires
         run_told(h, cfg, run, units, ts),

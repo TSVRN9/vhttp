@@ -264,7 +264,6 @@ proof fn lemma_named_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64
 }
 
 /// The frames `xs`, one after the other.
-#[verifier::spinoff_prover]
 pub proof fn lemma_named_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp, ks: Seq<(PacketKind, SpecAck)>)
     requires
         acked_by(o, ks),

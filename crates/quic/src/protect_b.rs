@@ -51,7 +51,6 @@ pub open spec fn c_protect_pkt() -> nat {
 }
 
 /// `header_prefix_c` for a 1-RTT packet (split for the rlimit).
-#[verifier::spinoff_prover]
 fn short_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         out_packet_sized(p@),
@@ -148,7 +147,6 @@ fn long_prefix_c(p: &OutPacket, pt_len: usize, Ghost(kp): Ghost<bool>, h: &mut C
 
 /// The header through the byte before its Packet Number field into `h`, empty and of room `HDR_CAP` (twin of
 /// `header_prefix`): the head serialized for a 1-byte packet number, so its length bits are 0.
-#[verifier::spinoff_prover]
 fn header_prefix_c(p: &OutPacket, pt_len: usize, kp: bool, h: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
     requires
         out_packet_sized(p@),
@@ -330,7 +328,6 @@ proof fn lemma_packets_len_prefix(s: Seq<SpecOutPacket>, i: int)
 }
 
 /// `protect_datagram` into a buffer reserved up front, on the budget: at most `c_protect_byte()` per byte of the datagram.
-#[verifier::spinoff_prover]
 pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec<u8>, Tracked(bud): Tracked<
     &mut Budget,
 >)

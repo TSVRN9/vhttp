@@ -36,7 +36,6 @@ pub open spec fn homes(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 }
 
 /// The addresses of a slot that the unit found only grow.
-#[verifier::spinoff_prover]
 pub proof fn lemma_addrs_on(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
@@ -182,7 +181,6 @@ proof fn lemma_few(s: Seq<PathId>, path: PathId)
 }
 
 /// A slot whose paths are its connection's has room for a path it does not hold.
-#[verifier::spinoff_prover]
 pub proof fn lemma_room_for(q: quictls::api_spec::qs_view::SpecQuicServer, addrs: Map<PathId, Addr>, path: PathId)
     requires
         addrs.dom() == conn_paths(q.v_conn_spec()),

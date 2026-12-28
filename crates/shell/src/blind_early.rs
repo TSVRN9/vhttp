@@ -25,7 +25,6 @@ use quic::payload::PacketKind;
 verus! {
 
 /// A packet that came under some keys did so in both.
-#[verifier::spinoff_prover]
 proof fn lemma_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, at: int, g: nat, pn: u64)
     requires
         alike(l, m, a, b),
@@ -45,7 +44,6 @@ proof fn lemma_came(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, 
 }
 
 /// An acknowledgment sent under a generation's keys was sent in both, after the same packets.
-#[verifier::spinoff_prover]
 proof fn lemma_acked_before(a: Seq<Act>, b: Seq<Act>, n: nat, at: int)
     requires
         strip(a) == strip(b),
@@ -97,7 +95,6 @@ pub proof fn lemma_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// An ACK under old keys for a packet under newer ones came in both.
-#[verifier::spinoff_prover]
 pub proof fn lemma_old_ack(a: Seq<Act>, b: Seq<Act>)
     requires
         strip(a) == strip(b),
@@ -130,7 +127,6 @@ proof fn lemma_strip_opened(a: Seq<Act>)
 }
 
 /// The counts of RFC 9001 §6.6 read none of recovery's acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_worn(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -214,7 +210,6 @@ pub proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),
@@ -234,7 +229,6 @@ pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
 }
 
 /// What is left to send with.
-#[verifier::spinoff_prover]
 proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires
         alike(l, m, a, b),
@@ -255,7 +249,6 @@ proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act
     crate::blind::lemma_blind_sealing(h, b, PacketKind::Handshake, 0);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_rest_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     requires
         same_life(l, m),

@@ -284,7 +284,6 @@ proof fn lemma_nth_acks(s: Seq<LdStep>, i: int, c: nat)
 }
 
 /// The acts of step `i`, once the frame it is of was received.
-#[verifier::spinoff_prover]
 proof fn lemma_step_named(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, ks: Seq<(PacketKind, SpecAck)>, y: int)
     requires
         ld_ok(r),
@@ -384,7 +383,6 @@ proof fn lemma_got_on(h: Seq<Ev>, a: Seq<Act>, c: Seq<Act>, k: PacketKind, pn: u
 }
 
 /// Steps `i` to `j`.
-#[verifier::spinoff_prover]
 proof fn lemma_named_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, addrs: Map<PathId, Addr>, i: int, j: int, ks: Seq<(PacketKind, SpecAck)>)
     requires
         ld_ok(r),
@@ -533,7 +531,6 @@ proof fn lemma_named_weave(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: b
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_named_woven(h: Seq<Ev>, r: LdRun, addrs: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>)
     requires
         begins_at(h, r, tx, o, b, xs),
@@ -694,7 +691,6 @@ proof fn lemma_chain_acked(old: SpecServer, c: ConnId, now: u64, new: SpecServer
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_born_acked(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     requires
         unit_ok(old, u, new),
@@ -836,7 +832,6 @@ proof fn lemma_open_begins(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer
 }
 
 /// What the recovery had taken before the unit.
-#[verifier::spinoff_prover]
 proof fn lemma_begun_before(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -905,7 +900,6 @@ proof fn lemma_life_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer,
 }
 
 /// The lives at view `k` heard what their connections did.
-#[verifier::spinoff_prover]
 proof fn lemma_view_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1017,7 +1011,6 @@ pub proof fn lemma_named_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unit_named(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>)
     requires
         unit_at(h, old, u, new, w, w2),

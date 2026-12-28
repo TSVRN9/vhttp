@@ -37,7 +37,6 @@ pub open spec fn uncut(log: Seq<TlsCall>, r: spec_fn(u64) -> (nat, bool)) -> boo
 }
 
 /// Before HTTP/3 started no such frame came at all.
-#[verifier::spinoff_prover]
 proof fn lemma_early_uncut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, r: spec_fn(u64) -> (nat, bool))
     requires
         slot_told(h, cfg, l, q),
@@ -62,7 +61,6 @@ proof fn lemma_early_uncut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServ
 }
 
 /// An open connection's log.
-#[verifier::spinoff_prover]
 pub proof fn lemma_open_uncut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, r: spec_fn(u64) -> (nat, bool))
     requires
         slot_told(h, cfg, l, q),
@@ -90,7 +88,6 @@ pub proof fn lemma_open_uncut(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicS
 }
 
 /// A stream whole by the acts' frames was so in the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_whole_bare(g: Seq<Fr>, x: u64)
     requires
         had_all(rfc_recv(x, 0, Seq::empty()), bare(g), x),
@@ -107,7 +104,6 @@ proof fn lemma_whole_bare(g: Seq<Fr>, x: u64)
 }
 
 /// And the other way.
-#[verifier::spinoff_prover]
 pub proof fn lemma_whole_had(g: Seq<Fr>, x: u64)
     requires
         whole_in(g, x),
@@ -124,7 +120,6 @@ pub proof fn lemma_whole_had(g: Seq<Fr>, x: u64)
 }
 
 /// A stream cut short by the acts' frames was cut off in the connection.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_bare(g: Seq<Fr>, x: u64)
     requires
         reset_early(g, x),
@@ -144,7 +139,6 @@ proof fn lemma_cut_bare(g: Seq<Fr>, x: u64)
 }
 
 /// Then no critical stream's closing must end the life.
-#[verifier::spinoff_prover]
 pub proof fn lemma_uncut_judged(h: Seq<Ev>, a: Seq<Act>, log: Seq<TlsCall>, r: spec_fn(u64) -> (nat, bool))
     requires
         uncut(log, r),

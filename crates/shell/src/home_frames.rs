@@ -173,7 +173,6 @@ proof fn lemma_amps_in(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 }
 
 /// The frames received, over the acts `b` the ledger wrote.
-#[verifier::spinoff_prover]
 proof fn lemma_view_in_frames(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
@@ -193,7 +192,6 @@ proof fn lemma_view_in_frames(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// The frames sent, likewise.
-#[verifier::spinoff_prover]
 proof fn lemma_view_out_frames(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

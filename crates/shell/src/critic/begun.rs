@@ -95,7 +95,6 @@ pub proof fn lemma_crowded_by_strangers_rejects(h: Seq<Ev>, cfg: SpecConfig, ls:
     lemma_unbegun(h, cfg, ls, at);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_strangers_only(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         forall|j: int| #[trigger] alive(h, ls, at).contains(j) ==> !shown(h, cfg, ls[j], at),
@@ -109,7 +108,6 @@ proof fn lemma_strangers_only(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: in
 }
 
 /// None of `client_met`'s arms.
-#[verifier::spinoff_prover]
 proof fn lemma_not_met(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) && !unlucky_turn(h, ls, at),

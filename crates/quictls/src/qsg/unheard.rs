@@ -106,7 +106,6 @@ pub proof fn lemma_undisturbed_count(a: SpecConn, b: SpecConn)
 // =====================================================================================================================
 
 /// A datagram of which no packet was processed.
-#[verifier::spinoff_prover]
 proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, now: u64, rand: Seq<u8>)
     requires
         conn_step_on_datagram(a, b, path, len, ps, e, now, rand),
@@ -124,7 +123,6 @@ proof fn lemma_stood_pass(a: SpecConn, b: SpecConn, path: PathId, len: usize, ps
 }
 
 /// The datagram's pass, if the log is as long after it.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>)
     requires
         rx_logged(a, b, d),
@@ -145,7 +143,6 @@ pub(super) proof fn lemma_logged_len(a: SpecQuicServer, b: SpecQuicServer, d: Se
 }
 
 /// `receive`'s pipeline.
-#[verifier::spinoff_prover]
 proof fn lemma_stood_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -161,7 +158,6 @@ proof fn lemma_stood_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path
 }
 
 /// A refeed.
-#[verifier::spinoff_prover]
 proof fn lemma_stood_refeed(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_refeed_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -189,7 +185,6 @@ proof fn lemma_stood_told(a: SpecQuicServer, b: SpecQuicServer)
 }
 
 /// AEAD_LIMIT_REACHED's check, then `settle`.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_stood_settle(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, now: u64, ev: Seq<AppEvent>)
     requires
         qs_aead_close(s, c, now),
@@ -270,7 +265,6 @@ proof fn lemma_quiet_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServ
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_pipe(a: SpecQuicServer, b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
     requires
         h3s_step_receive_kp(a.h3s, a.keys, a.kp, a.failed_lh, qs_nn(a), d, path, now, rand, b.h3s, b.kp, b.failed_lh),
@@ -313,7 +307,6 @@ proof fn lemma_quiet_end(s: SpecQuicServer, c: SpecQuicServer, m: SpecQuicServer
 }
 
 /// The two first parts of `receive`: 1-RTT newly live after them, the log has grown, and what is refed is of no account.
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_refed(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicServer)
     requires
         quiet(old, s2),
@@ -329,7 +322,6 @@ proof fn lemma_quiet_refed(old: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuic
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -342,7 +334,6 @@ proof fn lemma_quiet_head(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u6
     lemma_quiet_trans(old, s1, s2);
 }
 
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -359,7 +350,6 @@ pub(super) proof fn lemma_quiet_again(old: SpecQuicServer, d: Seq<u8>, path: Pat
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_quiet_tail(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer,
     s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer)
     requires
@@ -396,7 +386,6 @@ proof fn lemma_stood_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
 }
 
 /// TLS's step only adds to the log.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: SpecRand)
     requires
         exists|now: u64, max: nat| #[trigger] qs_ensures_tls_step(s1, s2, now, r, max),
@@ -406,7 +395,6 @@ pub(super) proof fn lemma_told_ext(s1: SpecQuicServer, s2: SpecQuicServer, r: Sp
     reveal(crate::api_spec::qs_heard::log_by);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_refed_ext(s2b: SpecQuicServer, s3: SpecQuicServer, now: u64, r: SpecRand, max: nat)
     requires
         exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
@@ -473,7 +461,6 @@ proof fn lemma_stood_pump(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     lemma_stood_told(v1, v2);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stood_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -503,7 +490,6 @@ proof fn lemma_stood_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer
     reveal(h3s_step_transmit);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -517,7 +503,6 @@ proof fn lemma_stood_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: Sp
 }
 
 /// Every such call.
-#[verifier::spinoff_prover]
 proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
@@ -549,7 +534,6 @@ proof fn lemma_stood_call(old: SpecQuicServer, new: SpecQuicServer, t: u64)
 }
 
 /// The recovery of the connection it ended is where its history led.
-#[verifier::spinoff_prover]
 pub(super) proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
@@ -570,7 +554,6 @@ pub(super) proof fn lemma_call_led(old: SpecQuicServer, new: SpecQuicServer, t: 
 }
 
 /// ... so what the probe timeout is made of is as it was before it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unheard(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         call_at(old, new, t),
@@ -653,7 +636,6 @@ pub(super) proof fn lemma_deaf_ran(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, 
 }
 
 /// Steps no frame decides.
-#[verifier::spinoff_prover]
 proof fn lemma_unheard_steps(o: SpecConn, n: SpecConn, m: LdRun)
     requires
         stood(o, n),
@@ -678,7 +660,6 @@ proof fn lemma_unheard_steps(o: SpecConn, n: SpecConn, m: LdRun)
 }
 
 /// The calls that hear nothing log nothing.
-#[verifier::spinoff_prover]
 pub proof fn lemma_log_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         timeout_step(old, now, rand, new, ev),
@@ -688,7 +669,6 @@ pub proof fn lemma_log_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new
     reveal(timeout_step);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_log_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_reset_step(old, tail, now, new, ev),
@@ -698,7 +678,6 @@ pub proof fn lemma_log_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: 
     reveal(qs_reset_step);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_log_still(old: SpecQuicServer, new: SpecQuicServer, t: u64)
     requires
         qs_end_step(old, new, t) || still_call(old, new),

@@ -135,7 +135,6 @@ pub open spec fn keys_at(h: Seq<Ev>, ks: Seq<Seq<u8>>, base: int, at: (int, int)
 }
 
 /// The work's.
-#[verifier::spinoff_prover]
 proof fn lemma_work_keys(h: Seq<Ev>, rnd: SpecRand, at: (int, int))
     requires
         h.len() > 0 && h[0] is Start,
@@ -182,7 +181,6 @@ proof fn lemma_timer_keys(h: Seq<Ev>, conn: Seq<u8>, at: (int, int))
 }
 
 /// A connection that issued draws of `ks`, its IDs all different.
-#[verifier::spinoff_prover]
 proof fn lemma_issued_more(old: SpecServer, d: ConnId, q: SpecQuicServer, ks: Seq<Seq<u8>>, base: int, at: (int, int)) -> (off: (
     spec_fn(int) -> int,
     (int, int),

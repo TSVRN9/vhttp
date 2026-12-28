@@ -172,7 +172,6 @@ pub proof fn lemma_retry_is_made(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: S
 }
 
 /// An Initial is owed no Version Negotiation and no Stateless Reset.
-#[verifier::spinoff_prover]
 proof fn lemma_initial_unanswered(h: Seq<Ev>, cfg: SpecConfig)
     requires
         initial_of(ev_data(h[3])) is Some && ev_data(h[3]).len() > 0,

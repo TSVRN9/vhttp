@@ -89,7 +89,6 @@ proof fn lemma_goaway_clocked(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
 }
 
 /// What a life does after a unit before which the clock was read since the stop, it does after a clock read after the stop.
-#[verifier::spinoff_prover]
 proof fn lemma_tick_late(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life, n: int)
     requires
         h1.is_prefix_of(h),
@@ -185,7 +184,6 @@ pub open spec fn taken_early(h: Seq<Ev>, l: Life, q: SpecQuicServer) -> bool {
 }
 
 /// Of an open connection with no GOAWAY.
-#[verifier::spinoff_prover]
 proof fn lemma_open_taken(h: Seq<Ev>, l: Life, q: SpecQuicServer)
     requires
         held(q),
@@ -212,7 +210,6 @@ proof fn lemma_open_taken(h: Seq<Ev>, l: Life, q: SpecQuicServer)
 }
 
 /// Over a step of the connection, in which its life did more.
-#[verifier::spinoff_prover]
 proof fn lemma_taken_step(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life, p: SpecQuicServer, q: SpecQuicServer)
     requires
         taken_early(h, l, p),
@@ -252,7 +249,6 @@ proof fn lemma_taken_step(h: Seq<Ev>, h1: Seq<Ev>, h2: Seq<Ev>, l: Life, m: Life
 }
 
 /// Of a connection just made.
-#[verifier::spinoff_prover]
 proof fn lemma_taken_new(h: Seq<Ev>, m: Life, q: SpecQuicServer)
     requires
         held(q),
@@ -278,7 +274,6 @@ pub open spec fn all_early(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
     forall|c: ConnId| #[trigger] w.who.contains_key(c) ==> taken_early(h, w.ls[w.who[c]], s.slots[c].q)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_early_slot(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, g: World, c: ConnId)
     requires
         all_early(h, old, w),

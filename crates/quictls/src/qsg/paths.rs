@@ -217,7 +217,6 @@ pub proof fn lemma_paths_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
 }
 
 /// `receive`'s pipeline pass (`h3s_step_receive_kp`): at most its path more.
-#[verifier::spinoff_prover]
 proof fn lemma_paths_receive_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>,
     s1: SpecQuicServer)
     requires
@@ -331,7 +330,6 @@ proof fn lemma_paths_receive_tls(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
 }
 
 /// And its refeed.
-#[verifier::spinoff_prover]
 proof fn lemma_paths_receive_fed(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     new: SpecQuicServer, ev: Seq<AppEvent>, s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer,
     s3: SpecQuicServer, s3c: SpecQuicServer)

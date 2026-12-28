@@ -59,7 +59,6 @@ spec fn once_at(h: SpecH3, f: Seq<SpecStreamEvent>, y: u64) -> bool {
 }
 
 /// One call of the pump's.
-#[verifier::spinoff_prover]
 proof fn lemma_once_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o: Seq<Output>, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, y: u64)
     requires
         h3_call(h0, h1, e, o),
@@ -147,7 +146,6 @@ proof fn lemma_once_calls(hs: Seq<SpecH3>, evs: Seq<SpecStreamEvent>, os: Seq<Se
 }
 
 /// Before the pump: stream `y`, gone, as h3 has it and as the connection fed it.
-#[verifier::spinoff_prover]
 proof fn lemma_once_from(o: SpecH3Server, y: u64)
     requires
         o.conn.v_phase_spec() is Open,
@@ -189,7 +187,6 @@ proof fn lemma_once_from(o: SpecH3Server, y: u64)
 }
 
 /// The pump: what it feeds h3 brings back no request gone.
-#[verifier::spinoff_prover]
 pub proof fn lemma_once_pump(o: SpecH3Server, n: SpecH3Server)
     requires
         h3_head_ok(o.h3),
@@ -367,7 +364,6 @@ pub open spec fn h3s_passed(o: SpecH3Server, n: SpecH3Server, id: u64, y: u64) -
 }
 
 /// Over calls that keep `id` held they only become fewer, and `y`, once gone, is none of them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ahead_fell(o: SpecH3Server, n: SpecH3Server, id: u64)
     requires
         conn_peer_inv(o.conn),

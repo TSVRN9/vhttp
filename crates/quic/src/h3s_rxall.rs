@@ -586,7 +586,6 @@ proof fn lemma_rx_feed(c: SpecConn, h0: SpecH3, h1: SpecH3, s: Streams, bt: Seq<
 }
 
 /// What `on_stream_data` judged of request stream `id`, fed the events `f0` before and `f1` with it.
-#[verifier::spinoff_prover]
 proof fn lemma_judged_data(h0: SpecH3, h1: SpecH3, f0: Seq<SpecStreamEvent>, f1: Seq<SpecStreamEvent>, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
         !h0.v_closed() && !h1.v_closed(),
@@ -820,7 +819,6 @@ proof fn lemma_part_of_prefix(m: Map<nat, u8>, n: nat, a: Seq<u8>, b: Seq<u8>)
 
 /// `x`'s bytes h3 read are the first `h3s_read(v, x).0` of those its receiving part holds, in order; a FIN read is at the
 /// stream's final size. A request stream h3 reads, or whose request it handed over, holds no other bytes.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_prefix(v: SpecH3Server, x: u64)
     requires
         h3s_rx_ok(v),

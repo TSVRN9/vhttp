@@ -61,7 +61,6 @@ pub open spec fn only_hello(l: Life) -> bool {
 }
 
 /// None of them told us to retire an ID.
-#[verifier::spinoff_prover]
 proof fn lemma_hello_unpiled(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         only_hello(l),
@@ -175,7 +174,6 @@ proof fn lemma_not_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: i
 }
 
 /// Frame `x` of packet `m` that act `n` of a `closes_first` life sent.
-#[verifier::spinoff_prover]
 proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, m: int, x: int)
     requires
         closes_first(h, cfg, l),
@@ -191,7 +189,6 @@ proof fn lemma_first_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int, m: int, x:
 }
 
 /// A transport close with `c`, after whatever came later, is then refused.
-#[verifier::spinoff_prover]
 pub proof fn lemma_let_by_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, n: int, m: int, x: int, k: int, i0: int, c: u64)
     requires
         0 <= j < ls.len(),

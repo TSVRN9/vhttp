@@ -425,7 +425,6 @@ proof fn lemma_none_behind(r: Run, n: nat)
 }
 
 /// No rule of QUIC or TLS is broken where none of the ways of `broken` is there (split from `lemma_quic_calm` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_unbroken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u64)
     requires
         forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Refused),

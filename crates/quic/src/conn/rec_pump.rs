@@ -221,7 +221,6 @@ impl Connection {
     }
 
     /// `report_acked_b` for a lost record: `on_lost_frame_rec_b` per descriptor.
-    #[verifier::spinoff_prover]
     pub(super) fn report_lost_b(&mut self, k: PacketKind, p: &SentRecord, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -451,7 +450,6 @@ proof fn lemma_pump_room(b: nat, n_live: nat, len: nat, ne: nat, mf: nat, cg: na
 impl Connection {
     /// `pump_rec_b`'s second half (split from it for the rlimit): the handlers of the record the pop reported, each
     /// descriptor's piece leaving `pend`.
-    #[verifier::spinoff_prover]
     pub(super) fn pump_rec_report(&mut self, lost: bool, k: PacketKind, p: &SentRecord, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

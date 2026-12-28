@@ -272,7 +272,6 @@ pub proof fn lemma_beside_elic(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>
 }
 
 /// The one that waits first: the acts find it, as heavy as its record.
-#[verifier::spinoff_prover]
 proof fn lemma_front_pkt(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr) -> (y: Pkt)
     requires
         beside(h, a, r, fs, m, x),
@@ -306,7 +305,6 @@ proof fn lemma_front_pkt(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flow
 }
 
 /// Its act.
-#[verifier::spinoff_prover]
 proof fn lemma_counted_push(h: Seq<Ev>, a: Seq<Act>, x: Addr, c: SpecPathCc, y: Pkt, r: SpecRecord, lost: bool, grow: bool, t: u64)
     requires
         same_window(cc(h, a, x), c),
@@ -444,7 +442,6 @@ proof fn lemma_window_still(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, fs: Seq<F
 }
 
 /// What the controller takes is one act, and one more if the batch showed persistent congestion.
-#[verifier::spinoff_prover]
 pub proof fn lemma_take_acts(s: LdState, act: LdAct, t: LdState, addrs: Map<PathId, Addr>)
     requires
         pumps(s, act).len() > 0 && live(s.v, pumps(s, act)[0]),
@@ -494,7 +491,6 @@ proof fn lemma_take_window(h: Seq<Ev>, a: Seq<Act>, c: Act, x: Addr, e: SpecPath
 }
 
 /// What waits first when the controller takes a packet under live keys, and the window after.
-#[verifier::spinoff_prover]
 pub proof fn lemma_take_front(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -648,7 +644,6 @@ proof fn lemma_pkts_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
 }
 
 /// Steps `i` to `j`.
-#[verifier::spinoff_prover]
 proof fn lemma_window_range(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
     requires
         beside(h, a, r, fs, m, x),
@@ -920,7 +915,6 @@ proof fn lemma_clocked_at(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, x
 }
 
 /// ... and those after the last act.
-#[verifier::spinoff_prover]
 proof fn lemma_clocked_end(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         starts_at(h, r, tx, o, b, xs, m),
@@ -1012,7 +1006,6 @@ pub proof fn lemma_stayed_first(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, c: Seq<Ac
 }
 
 /// Recovery's acts of the steps `i` to `j` join the acts `a`.
-#[verifier::spinoff_prover]
 proof fn lemma_window_join(h: Seq<Ev>, a: Seq<Act>, r: LdRun, i: int, j: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr)
     requires
         ld_ok(r),
@@ -1095,7 +1088,6 @@ proof fn lemma_window_weave(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>,
 }
 
 /// After a unit, too, the acts have their connection's window.
-#[verifier::spinoff_prover]
 pub proof fn lemma_windowed_woven(h: Seq<Ev>, r: LdRun, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, x: Addr)
     requires
         starts_at(h, r, tx, o, b, xs, m),
@@ -1148,7 +1140,6 @@ pub proof fn lemma_windowed_new(h: Seq<Ev>, r: LdRun, x: Addr)
 // =====================================================================================================================
 
 /// At view `k`, of the life that slot `c` leads, its client at `x`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_view_stayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -1180,7 +1171,6 @@ pub proof fn lemma_view_stayed(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 }
 
 /// A unit keeps it for a slot that was there.
-#[verifier::spinoff_prover]
 proof fn lemma_window_on(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, fs: Seq<Seq<Act>>, c: ConnId, x: Addr)
     requires
         unit_at(h, old, u, new, w, w2),

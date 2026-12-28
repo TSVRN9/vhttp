@@ -166,7 +166,6 @@ proof fn lemma_no_return(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 // =====================================================================================================================
 
 /// TLS answered that the handshake is complete, by the acts of a slot that has its 1-RTT keys.
-#[verifier::spinoff_prover]
 proof fn lemma_tls_over(h: Seq<Ev>, cfg: SpecConfig, s: Seq<Ev>, m: Life, l: Life, q: SpecQuicServer)
     requires
         s.is_prefix_of(h),
@@ -203,7 +202,6 @@ proof fn lemma_keys_over(q: SpecQuicServer)
 }
 
 /// The acts a view has of a life are of what came before the view's next event, and where the slot has 1-RTT keys TLS is over by them.
-#[verifier::spinoff_prover]
 proof fn lemma_over_shown(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, m: Life, l: Life, q: SpecQuicServer)
     requires
         s.cfg == cfg,
@@ -280,7 +278,6 @@ proof fn lemma_slot_shown(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// What the lives of a view say of slot `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_led_slot(s: SpecServer, w: World, c: ConnId)
     requires
         world_ok(s, w),
@@ -298,7 +295,6 @@ proof fn lemma_led_slot(s: SpecServer, w: World, c: ConnId)
 }
 
 /// The token's arm.
-#[verifier::spinoff_prover]
 proof fn lemma_token_shown(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, free: Set<ConnId>, c: ConnId, l: Life)
     requires
         tokens_led(h, cfg, s, w, free),

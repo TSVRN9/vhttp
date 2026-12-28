@@ -162,7 +162,6 @@ proof fn lemma_opened(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: Sp
 }
 
 /// A datagram delivered to its connection.
-#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_drops_known(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
     requires
         dispatch_ok(old, d, from, now, rnd, new),
@@ -240,7 +239,6 @@ proof fn lemma_dispatch_adds(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
 }
 
 /// A transmit unit's events: datagrams of its connection, each with its cause.
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_adds(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),

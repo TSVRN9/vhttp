@@ -33,7 +33,6 @@ verus! {
 // ---- TLS's codes are QUIC's --------------------------------------------------------------------------------------------
 
 /// One message's alerts are converted codes, 0x0100 to 0x01ff.
-#[verifier::spinoff_prover]
 proof fn lemma_msg_small(cfg: Seq<SpecCertChain>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>, e: u64)
     requires
         rfc_server_msg_abort(cfg, s, m, rand, e),
@@ -147,7 +146,6 @@ proof fn lemma_secrets_some(ev: Seq<SpecTlsEvent>, lv: Level, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_left_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, lv: Level)
     requires
         norm(raw(h, a)) == norm(y),
@@ -221,7 +219,6 @@ pub proof fn lemma_scid_first(h: Seq<Ev>, a: Seq<Act>, y: Seq<TlsCall>)
 // ---- both ----------------------------------------------------------------------------------------------------------------
 
 /// What TLS broke in the log is broken in the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_tls_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, c: u64)
     requires
         norm(raw(h, a)) == norm(y),
@@ -245,7 +242,6 @@ pub proof fn lemma_tls_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 }
 
 /// A packet the log refused is one the acts refused.
-#[verifier::spinoff_prover]
 pub proof fn lemma_refused_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Seq<TlsCall>, c: u64)
     requires
         norm(raw(h, a)) == norm(y),
