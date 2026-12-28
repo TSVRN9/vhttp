@@ -1186,7 +1186,7 @@ pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, 
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.cids.peer_cids.received_cids() == old.cids.peer_cids.received_cids()
         && new.cids.peer_cids.largest_rpt_spec() == old.cids.peer_cids.largest_rpt_spec()
-    // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2; cat-C10)
+    // nor does it take a path: one that is closing, draining or closed holds the paths it held (RFC 9000 §10.2)
     &&& !(old.v_phase_spec() is Open) ==> new.paths.paths.ids() == old.paths.paths.ids()
 }
 

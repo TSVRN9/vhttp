@@ -2,7 +2,7 @@
 //! - a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
 //!   ends silently (`hs_timeout_step`, ruling CONN-IF2-R6), and `next_timeout` covers it (`hs_covered`, one more term
 //!   in `open_timeout`).
-//! - bind-maxconns, cat-C10: a client Initial that matches no connection is admitted, answered with a
+//! - bind-maxconns: a client Initial that matches no connection is admitted, answered with a
 //!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
@@ -87,7 +87,7 @@ pub open spec fn retry_hs_at() -> nat {
 //# In response to processing an Initial packet containing a token that
 //# was provided in a Retry packet, a server cannot send another Retry
 //# packet; it can only refuse the connection or permit it to proceed.
-/// bind-maxconns, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `t` what the Initial's token is
+/// bind-maxconns: `live` slots in use out of `cap`, `hs` of them mid-handshake; `t` what the Initial's token is
 /// (`token_check`). Only an Initial without a token of ours gets a Retry; one of ours that is no longer good, or came
 /// from another address, is refused.
 pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, t: Token<Seq<u8>>) -> Admission {
