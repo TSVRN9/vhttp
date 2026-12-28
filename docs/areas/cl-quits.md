@@ -49,3 +49,8 @@ gone. The acts the weave adds (`Lost`, `Counted`, `Persist`) keep every other cl
 names (`acked_run::lemma_end_begins`). No premise or excuse added; no server fault found.
 
 The second `Opened` case above is not taken by this: it is the unit of a datagram, which `whole_one` still adds by `put_all`.
+
+Checked at b53cf7e7e (with `origin/phase-srv-int` 355da8165 merged in): the shell modules this branch changes and their direct users verify
+on seed 0 (1108 obligations), and `shut_ticks`, `gone_first`, `act_ok` were run again on the other seeds after their last edits;
+`cargo test -p shell -p quic -p quictls` and the cheap gates pass. The whole shell crate has not been run on the merged tree.
+`mm-quits-settled` stays open in part.

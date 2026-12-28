@@ -38,10 +38,9 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 - Step 3 (`paths_counted::lemma_counted_end`): `counts_right` of every life. Of a client that does not stay, `verdict_left` no longer
   holds a `Counted` that does not grow the window. A `Counted` that grows it still waits on `grows_met` (step 7).
 - Steps 1 and 2 are handed over (`Ready:` commits of this branch).
-- Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so of
-  a connection still open after the transmit it should hold without it (not proved). A transmit that ends the connection drops that unit's
-  recovery acts (`put_all`): a `Counted` before a HANDSHAKE_DONE or path datagram of it would be missing from the life. No such history was
-  built or checked; it would be a gap in how the acts are recorded, not a server bug.
+- Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so it
+  should (not proved). The gap this note had here, a transmit that ends the connection dropping that unit's recovery acts, was closed by
+  cl-quits: its acts are woven up to the close (`ending_home::lemma_ending_split`), and the `_end` lemmas go through that.
 
 ## Where the server and the statement differed with several paths (M1, M3; branch phase-cl-recpaths-late)
 
@@ -64,5 +63,5 @@ at every view. Not proved: round trip and window. They need `current_path(acts) 
 mm-path-act) and that `master::confirms` and recovery's `LdAct::Reset` happen at the same packets, where no path's kept list
 overflowed (row mm-past-full).
 
-- Fixed on the way: an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
+- Fixed on the way (handed over on phase-cl-recpaths): an ACK after a NEW_CONNECTION_ID that moved the connection took the new path's threshold
   (docs/rca/2026-12-28-ack-after-a-move-took-the-new-paths-threshold.md).
