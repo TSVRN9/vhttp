@@ -1339,7 +1339,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof {
@@ -1390,7 +1390,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { assert(self.paths.wf()) by { reveal(parts::wf_parts); } self.paths.lemma_wf(); }
@@ -1466,7 +1466,7 @@ impl Connection {
         let ghost s1 = *self;
         self.go_home(a);
         proof {
-            Connection::lemma_rx_quiet_trans(s0, s1, *self);
+            Connection::lemma_rx_quiet_any_trans(s0, s1, *self);
             assert forall|q: PathId| #[trigger] self.paths.has(q) == s0.paths.has(q) by {}
             assert forall|q: PathId| #[trigger] self.paths.path(q) == s0.paths.path(q) || self.paths.path(q).dcid is Some && q == a
                 && s0.paths.path(q).dcid is None by {
@@ -1527,7 +1527,7 @@ impl Connection {
         &&& Connection::rs_kept(o, c)
         &&& c.streams == o.streams
         &&& c.events == o.events
-        &&& Connection::rx_quiet(o, c)
+        &&& Connection::rx_quiet_any(o, c)
         &&& Connection::crx_kept(o, c)
     }
 
@@ -1543,7 +1543,7 @@ impl Connection {
             Connection::rs_kept(o, c),
             c.streams == o.streams,
             c.events == o.events,
-            Connection::rx_quiet(o, c),
+            Connection::rx_quiet_any(o, c),
             Connection::crx_kept(o, c),
     {
         reveal(Connection::parting);
@@ -1558,7 +1558,7 @@ impl Connection {
     {
         reveal(Connection::parting);
         c.lemma_grew_trans(b, a);
-        Connection::lemma_rx_quiet_trans(a, b, c);
+        Connection::lemma_rx_quiet_any_trans(a, b, c);
     }
 
     /// `part_paths`' split: `path` keeps the ID if it `wins`, else its best rival `g`; that one is the active path if the active one
@@ -1640,7 +1640,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
@@ -1662,7 +1662,7 @@ impl Connection {
         }
         self.repair_pairs(path, Tracked(bud));
         proof {
-            Connection::lemma_rx_quiet_trans(s0, s1, *self);
+            Connection::lemma_rx_quiet_any_trans(s0, s1, *self);
             self.lemma_yielded_from(s0, s1, path);
         }
     }
@@ -1727,7 +1727,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
-            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet_any(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
         proof { assert(self.paths.wf()) by { reveal(parts::wf_parts); } }
@@ -1756,7 +1756,7 @@ impl Connection {
                 assert(s0.pair_ok(q1, q2));
             }
             self.lemma_no_rival(path);
-            Connection::lemma_rx_quiet_trans(s0, s1, *self);
+            Connection::lemma_rx_quiet_any_trans(s0, s1, *self);
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
                 assert(s0.paths.has(q));
                 assert(s0.not_stale(q));
@@ -1840,7 +1840,6 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             Connection::none_robbed(*old(self), *final(self)),
             final(self).chal_used == old(self).chal_used,
-            final(self).paths.active_spec() == old(self).paths.active_spec(),
             Connection::probes_kept(*old(self), *final(self)),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
@@ -2588,7 +2587,7 @@ impl Connection {
         }
         let b = self.rewrite_active(a, Tracked(bud));
         proof {
-            Connection::lemma_rx_quiet_then(*old(self), h1, *self);
+            Connection::lemma_rx_quiet_any_trans(*old(self), h1, *self);
         }
         b
     }

@@ -3428,7 +3428,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
-            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i) && Connection::rx_unmoved(e),
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i) && Connection::rx_late(e, cx, i),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand),
             Connection::recv_others(*old(self), *final(self), k),
@@ -3624,7 +3624,7 @@ impl Connection {
         }
         self.packet_recorded_b(k, path, pn, dcid, eliciting, now, Ghost(rand@), Tracked(bud), Ghost(cx), Ghost(i));
         let ghost s2 = *self;
-        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i) && Connection::rx_unmoved(e);
+        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s2, e, cx, i) && Connection::rx_late(e, cx, i);
         match k {
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand, Tracked(bud));

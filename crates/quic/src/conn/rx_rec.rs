@@ -253,14 +253,16 @@ pub struct RecSt {
 }
 
 /// `Moved(i, j)` takes `o` to `n` on the datagram (`path`, `packets`): at frame `j` of packet `i`, a NEW_CONNECTION_ID
-/// that retired the active path's connection ID (RFC 9000 §5.1.2), or past the packet's record (§9.3), to the path the
-/// datagram came on.
+/// that retired the active path's connection ID (RFC 9000 §5.1.2), or past the packet's record: to the path the
+/// datagram came on (§9.3), or where the split of an ID of the peer's that two addresses shared (§9.5) left the
+/// connection, the active path having lost it with no other unused (`Connection::none_robbed`, which bounds that move;
+/// `n.active` is that path or the one the packet came on, if both happen).
 pub open spec fn rx_moved_ok(o: RecSt, n: RecSt, i: nat, j: nat, path: PathId, packets: Seq<SpecPlain>) -> bool {
     &&& n.v == o.v
     &&& n.ld == o.ld
     &&& i < packets.len()
     &&& (rx_frame(packets, i, j) matches Some(SpecFrame::NewConnectionId { .. }))
-        || (j == rx_frames_len(packets, i) + 2 && n.active == path && rx_moves(packets[i as int]))
+        || j == rx_frames_len(packets, i) + 2
 }
 
 /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
