@@ -81,7 +81,6 @@ cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
 cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
-cost-rel shell::refusal::refusal
 cost-rel shell::units_g::draw::among
 cost-rel shell::units_g::draw::clash
 cost-rel tls::flight_s::c_vec_b
@@ -894,6 +893,7 @@ none shell::handler::name_is Unresolved
 none shell::handler::precondition Unresolved
 none shell::handler::reply Unsupported
 none shell::handler::value_is Unresolved
+none shell::refusal::refusal Unresolved
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved

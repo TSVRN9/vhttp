@@ -369,6 +369,7 @@ proof fn lemma_closed_where(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p
 }
 
 /// The closing period is over at the last clock read.
+#[verifier::spinoff_prover]
 proof fn lemma_period_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, later: u64, pool: Seq<u8>, from: Addr,
     d: Seq<u8>, w: Seq<u8>)
     requires
