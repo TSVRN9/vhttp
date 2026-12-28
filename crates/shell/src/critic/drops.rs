@@ -2,7 +2,6 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-#[cfg(verus_keep_ghost)]
 use crate::excused_run::packet_answered;
 #[cfg(verus_keep_ghost)]
 use crate::heard_out::*;
