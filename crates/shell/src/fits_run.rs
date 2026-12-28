@@ -596,7 +596,7 @@ proof fn lemma_fits_light(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<
 // =====================================================================================================================
 
 /// Polls reset no path and validate none.
-proof fn lemma_polls_home(e: LdRun, r: LdRun)
+pub proof fn lemma_polls_home(e: LdRun, r: LdRun)
     requires
         homed(e, 0) && unreset(e),
         r.grew(e),

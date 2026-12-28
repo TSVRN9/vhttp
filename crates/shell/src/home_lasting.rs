@@ -1531,7 +1531,7 @@ pub open spec fn log_good(q: SpecQuicServer) -> bool {
     &&& gone_told(q)
 }
 
-proof fn lemma_good_ordered(q: SpecQuicServer)
+pub proof fn lemma_good_ordered(q: SpecQuicServer)
     requires
         log_good(q),
         q.h3s.conn.v_phase_spec() is Open,
@@ -1553,7 +1553,7 @@ pub open spec fn went_on(s: SpecSlot, n: SpecSlot, p: int) -> bool {
     &&& named_got(r.now_state(), n.q.log)
 }
 
-proof fn lemma_quiet_went(s: SpecSlot, n: SpecSlot)
+pub proof fn lemma_quiet_went(s: SpecSlot, n: SpecSlot)
     requires
         quiet_on(s, n),
         ld_ok(n.q.h3s.conn.ld),
@@ -1736,7 +1736,7 @@ proof fn lemma_calm_floors(e: LdRun, m: LdRun, r: LdRun, b: Seq<TlsCall>, i: nat
 // =====================================================================================================================
 
 /// What a connection open at view `k` has taken, in order.
-proof fn lemma_log_good(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+pub proof fn lemma_log_good(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
@@ -2256,7 +2256,7 @@ proof fn lemma_born_from(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, tx: boo
     reveal(lasting_from);
 }
 
-proof fn lemma_put_all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
+pub proof fn lemma_put_all_lasting(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, xs: Seq<Act>)
     requires
         all_lasting(h, cfg, l, b),
     ensures
