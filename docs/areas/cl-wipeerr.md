@@ -37,7 +37,7 @@ read for this change); a destructor covers every path, a call by hand has nothin
 | crypto::p256::p256_ecdh | the shared point | `ecdh_out`: both coordinates zero |
 | crypto::ecdsa::p256_ecdsa_sign | the scalar's copy, K and V, the nonce | `sign_in`: x, K, V zeroed; `attempt`: the nonce zeroed |
 | quic::pkt_ct::open_sel_ct | the selected packet keys | `open_wiped`: all three zeroed |
-| quictls::qsg::accept::accept, accept_keyed | the Initial keys (RFC 9001 §5.2: from a public value) | `accept` owns them; `accept_keyed` ensures `final(keys)@[0] is None` in every outcome |
+| quictls::qsg::accept::accept, accept_keyed | the Initial keys (RFC 9001 §5.2: from a public value) | `accept` owns them; `accept_keyed` ensures `pair_zeroed(final(keys)@[0])` in every outcome |
 
 ## Owners that cannot return with the secret in hand
 

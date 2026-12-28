@@ -34,10 +34,11 @@ d, p or q. It reads freed heap blocks only: not stacks, registers or the slot ta
 
 ## Hand-over
 
-Closed: sc-wipe-key-copy, sc-wipe-slots, sc-wipe-rsa-ints, sc-wipe-accept. Open: sc-wipe-owners, sc-wipe-padding (new).
+Closed: sc-wipe-key-copy, sc-wipe-slots, sc-wipe-accept (with cl-zeroise3, whose `accept_keyed` is the one kept: it ensures
+`pair_zeroed`). Open: sc-wipe-rsa-ints (done, but by test only), sc-wipe-owners, sc-wipe-padding (new).
 
 `requires` that are new: `drop_slot` (the slot is in the table and empty, which its one caller ensured already), and those of the new
-private fns (`accept_keyed`, `accept_made`, `prod_step`, `key_rsa_judge`, `lemma_c_mul_le`).
+private fns (`accept_keyed`, `zero_slot`, `prod_step`, `key_rsa_judge`, `lemma_c_mul_le`).
 
 `ensures` and specs that read differently:
 - every `drop_empty` borrows instead of taking the value; `QuicServerApi`'s also ensures `qs_forgotten`;

@@ -968,11 +968,12 @@ fn fe_cross(a1: [u64; 4], a2: [u64; 4], b1: [u64; 4], b2: [u64; 4], m1: [u64; 4]
 {
     hide(fe);
     hide(fe_ok);
-    let m = fe_mul(fe_add(a1, a2), fe_add(b1, b2));
+    let mut m = fe_mul(fe_add(a1, a2), fe_add(b1, b2));
     let r = fe_sub(fe_sub(m, m1), m2);
     proof {
         lemma_cross(fe(a1), fe(a2), fe(b1), fe(b2));
     }
+    wipe_u64x4(&mut m);
     r
 }
 
@@ -995,29 +996,29 @@ fn point_add_ct(a: &ProjPt, b: &ProjPt) -> (res: ProjPt)
     proof {
         lemma_b3_mont();
     }
-    let xx = fe_mul(a.x, b.x);
-    let yy = fe_mul(a.y, b.y);
-    let zz = fe_mul(a.z, b.z);
-    let t0 = fe_cross(a.x, a.z, b.x, b.z, xx, zz);
-    let s = fe_cross(a.x, a.y, b.x, b.y, xx, yy);
-    let r = fe_cross(a.y, a.z, b.y, b.z, yy, zz);
-    let bz = fe_mul(B3_MONT, zz);
-    let bt = fe_mul(B3_MONT, t0);
-    let xx3 = fe_add(fe_add(xx, xx), xx);
-    let zz3 = fe_add(fe_add(zz, zz), zz);
-    let zz9 = fe_add(fe_add(zz3, zz3), zz3);
-    let t3 = fe_add(fe_add(t0, t0), t0);
-    let d = fe_sub(t3, bz);
-    let u = fe_add(yy, d);
-    let v = fe_sub(yy, d);
-    let w = fe_sub(fe_sub(bt, xx3), zz9);
-    let q = fe_sub(xx3, zz3);
-    let su = fe_mul(s, u);
-    let rw = fe_mul(r, w);
-    let vu = fe_mul(v, u);
-    let qw = fe_mul(q, w);
-    let rv = fe_mul(r, v);
-    let sq = fe_mul(s, q);
+    let mut xx = fe_mul(a.x, b.x);
+    let mut yy = fe_mul(a.y, b.y);
+    let mut zz = fe_mul(a.z, b.z);
+    let mut t0 = fe_cross(a.x, a.z, b.x, b.z, xx, zz);
+    let mut s = fe_cross(a.x, a.y, b.x, b.y, xx, yy);
+    let mut r = fe_cross(a.y, a.z, b.y, b.z, yy, zz);
+    let mut bz = fe_mul(B3_MONT, zz);
+    let mut bt = fe_mul(B3_MONT, t0);
+    let mut xx3 = fe_add(fe_add(xx, xx), xx);
+    let mut zz3 = fe_add(fe_add(zz, zz), zz);
+    let mut zz9 = fe_add(fe_add(zz3, zz3), zz3);
+    let mut t3 = fe_add(fe_add(t0, t0), t0);
+    let mut d = fe_sub(t3, bz);
+    let mut u = fe_add(yy, d);
+    let mut v = fe_sub(yy, d);
+    let mut w = fe_sub(fe_sub(bt, xx3), zz9);
+    let mut q = fe_sub(xx3, zz3);
+    let mut su = fe_mul(s, u);
+    let mut rw = fe_mul(r, w);
+    let mut vu = fe_mul(v, u);
+    let mut qw = fe_mul(q, w);
+    let mut rv = fe_mul(r, v);
+    let mut sq = fe_mul(s, q);
     let x = fe_sub(su, rw);
     let y = fe_add(vu, qw);
     let z = fe_add(rv, sq);
@@ -1052,6 +1053,30 @@ fn point_add_ct(a: &ProjPt, b: &ProjPt) -> (res: ProjPt)
         lemma_mod_mul_cong(ri, vi, p);
         lemma_mod_mul_cong(si, qi, p);
     }
+    // every intermediate of the addition (tr-43); the sum is the caller's
+    wipe_u64x4(&mut xx);
+    wipe_u64x4(&mut yy);
+    wipe_u64x4(&mut zz);
+    wipe_u64x4(&mut t0);
+    wipe_u64x4(&mut s);
+    wipe_u64x4(&mut r);
+    wipe_u64x4(&mut bz);
+    wipe_u64x4(&mut bt);
+    wipe_u64x4(&mut xx3);
+    wipe_u64x4(&mut zz3);
+    wipe_u64x4(&mut zz9);
+    wipe_u64x4(&mut t3);
+    wipe_u64x4(&mut d);
+    wipe_u64x4(&mut u);
+    wipe_u64x4(&mut v);
+    wipe_u64x4(&mut w);
+    wipe_u64x4(&mut q);
+    wipe_u64x4(&mut su);
+    wipe_u64x4(&mut rw);
+    wipe_u64x4(&mut vu);
+    wipe_u64x4(&mut qw);
+    wipe_u64x4(&mut rv);
+    wipe_u64x4(&mut sq);
     ProjPt { x, y, z }
 }
 
@@ -1099,11 +1124,14 @@ fn to_affine(p: &ProjPt) -> (res: (AffPt, Ghost<nat>))
         res.1@ == 288,
 {
     hide(finv);
-    let (zi, Ghost(w)) = fe_inv(p.z);
+    let (mut zi, Ghost(w)) = fe_inv(p.z);
     proof {
         lemma_fe_range(p.z);
     }
-    (AffPt { x: fe_mul(p.x, zi), y: fe_mul(p.y, zi), inf: fe_is_zero(p.z) }, Ghost(w))
+    let q = AffPt { x: fe_mul(p.x, zi), y: fe_mul(p.y, zi), inf: fe_is_zero(p.z) };
+    // 1 / Z (tr-43)
+    wipe_u64x4(&mut zi);
+    (q, Ghost(w))
 }
 
 // fmod(fmod(fmod(fmod(x x) x) - fmod(3 x)) + b) is the spec's fmod(x x x - 3 x + b).
@@ -1348,6 +1376,20 @@ proof fn bv_nib_bits(n: u8) by (bit_vector)
 {
 }
 
+// A point that is secret, or says which table entry was, zeroed (tr-43).
+#[inline(never)]
+#[ct::secret(p)]
+fn wipe_pt(p: &mut ProjPt)
+    ensures
+        final(p).x@ == Seq::new(4, |i: int| 0u64),
+        final(p).y@ == Seq::new(4, |i: int| 0u64),
+        final(p).z@ == Seq::new(4, |i: int| 0u64),
+{
+    wipe_u64x4(&mut p.x);
+    wipe_u64x4(&mut p.y);
+    wipe_u64x4(&mut p.z);
+}
+
 // Entry `nib` of the table by fifteen selects, one bit of `nib` a level: every entry is read, whatever `nib`.
 #[inline(never)]
 #[ct::secret(t, nib)]
@@ -1364,20 +1406,20 @@ fn lookup_ct(t: &[ProjPt; 16], nib: u8) -> (r: ProjPt)
     let b1 = ((nib >> 1) & 1) as u64;
     let b2 = ((nib >> 2) & 1) as u64;
     let b3 = ((nib >> 3) & 1) as u64;
-    let a0 = sel_pt(b0, &t[1], &t[0]);
-    let a1 = sel_pt(b0, &t[3], &t[2]);
-    let a2 = sel_pt(b0, &t[5], &t[4]);
-    let a3 = sel_pt(b0, &t[7], &t[6]);
-    let a4 = sel_pt(b0, &t[9], &t[8]);
-    let a5 = sel_pt(b0, &t[11], &t[10]);
-    let a6 = sel_pt(b0, &t[13], &t[12]);
-    let a7 = sel_pt(b0, &t[15], &t[14]);
-    let c0 = sel_pt(b1, &a1, &a0);
-    let c1 = sel_pt(b1, &a3, &a2);
-    let c2 = sel_pt(b1, &a5, &a4);
-    let c3 = sel_pt(b1, &a7, &a6);
-    let d0 = sel_pt(b2, &c1, &c0);
-    let d1 = sel_pt(b2, &c3, &c2);
+    let mut a0 = sel_pt(b0, &t[1], &t[0]);
+    let mut a1 = sel_pt(b0, &t[3], &t[2]);
+    let mut a2 = sel_pt(b0, &t[5], &t[4]);
+    let mut a3 = sel_pt(b0, &t[7], &t[6]);
+    let mut a4 = sel_pt(b0, &t[9], &t[8]);
+    let mut a5 = sel_pt(b0, &t[11], &t[10]);
+    let mut a6 = sel_pt(b0, &t[13], &t[12]);
+    let mut a7 = sel_pt(b0, &t[15], &t[14]);
+    let mut c0 = sel_pt(b1, &a1, &a0);
+    let mut c1 = sel_pt(b1, &a3, &a2);
+    let mut c2 = sel_pt(b1, &a5, &a4);
+    let mut c3 = sel_pt(b1, &a7, &a6);
+    let mut d0 = sel_pt(b2, &c1, &c0);
+    let mut d1 = sel_pt(b2, &c3, &c2);
     let r = sel_pt(b3, &d1, &d0);
     proof {
         let j0 = 2 * (nib / 2) as int;
@@ -1390,6 +1432,21 @@ fn lookup_ct(t: &[ProjPt; 16], nib: u8) -> (r: ProjPt)
             + b0 as int]);
         assert(nib as int == b0 as int + 2 * b1 as int + 4 * b2 as int + 8 * b3 as int);
     }
+    // which entries were kept says the nibble (tr-43)
+    wipe_pt(&mut a0);
+    wipe_pt(&mut a1);
+    wipe_pt(&mut a2);
+    wipe_pt(&mut a3);
+    wipe_pt(&mut a4);
+    wipe_pt(&mut a5);
+    wipe_pt(&mut a6);
+    wipe_pt(&mut a7);
+    wipe_pt(&mut c0);
+    wipe_pt(&mut c1);
+    wipe_pt(&mut c2);
+    wipe_pt(&mut c3);
+    wipe_pt(&mut d0);
+    wipe_pt(&mut d1);
     r
 }
 
@@ -1413,28 +1470,34 @@ fn window_ct(r: &ProjPt, t: &[ProjPt; 16], nib: u8, Ghost(ev): Ghost<nat>, Ghost
     hide(dec);
     hide(fe);
     hide(fe_ok);
-    let d1 = point_add_ct(r, r);
+    let mut d1 = point_add_ct(r, r);
     proof {
         lemma_add_multiples(pj(*r), pj(*r), ev, ev, pv);
     }
-    let d2 = point_add_ct(&d1, &d1);
+    let mut d2 = point_add_ct(&d1, &d1);
     proof {
         lemma_add_multiples(pj(d1), pj(d1), ev + ev, ev + ev, pv);
     }
-    let d3 = point_add_ct(&d2, &d2);
+    let mut d3 = point_add_ct(&d2, &d2);
     proof {
         lemma_add_multiples(pj(d2), pj(d2), 4 * ev, 4 * ev, pv);
     }
-    let d4 = point_add_ct(&d3, &d3);
+    let mut d4 = point_add_ct(&d3, &d3);
     proof {
         lemma_add_multiples(pj(d3), pj(d3), 8 * ev, 8 * ev, pv);
     }
-    let e = lookup_ct(t, nib);
+    let mut e = lookup_ct(t, nib);
     let res = point_add_ct(&d4, &e);
     proof {
         assert(entry_ok(t@[nib as int], nib as nat, pv));
         lemma_add_multiples(pj(d4), pj(e), 16 * ev, nib as nat, pv);
     }
+    // the doublings and the entry read (tr-43)
+    wipe_pt(&mut d1);
+    wipe_pt(&mut d2);
+    wipe_pt(&mut d3);
+    wipe_pt(&mut d4);
+    wipe_pt(&mut e);
     res
 }
 
@@ -1506,8 +1569,9 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
             bv_nibbles(byte);
         }
         // ct: nibbles of the secret scalar, shifted and masked by public amounts; no branch, no index
-        let r1 = window_ct(&r, &t, byte >> 4, Ghost(hi), Ghost(pv));
+        let mut r1 = window_ct(&r, &t, byte >> 4, Ghost(hi), Ghost(pv));
         r = window_ct(&r1, &t, byte & 15, Ghost(16 * hi + (byte >> 4) as nat), Ghost(pv));
+        wipe_pt(&mut r1);
         proof {
             let pre = k@.take(j + 1);
             assert(pre.drop_last() =~= k@.take(j as int));
@@ -1523,9 +1587,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))
     }
     let (q, Ghost(w)) = to_affine(&r);
     // (X : Y : Z) says all that (X/Z, Y/Z) does, and only the caller may keep that (tr-43)
-    wipe_u64x4(&mut r.x);
-    wipe_u64x4(&mut r.y);
-    wipe_u64x4(&mut r.z);
+    wipe_pt(&mut r);
     assert(forall|i: int| 0 <= i < 4 ==> r.x@[i] == 0 && r.y@[i] == 0 && r.z@[i] == 0);
     (q, Ghost(wt + work + w))
 }

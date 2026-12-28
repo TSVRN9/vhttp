@@ -862,6 +862,42 @@ pub(super) fn forget_pair(k: &mut Option<KeyPair>)
     *k = None;
 }
 
+/// The slot holds a pair and every octet of it is zero.
+pub open spec fn pair_zeroed(k: Option<KeyPair>) -> bool {
+    &&& k is Some
+    &&& wiped(k->Some_0.rx.key@) && wiped(k->Some_0.rx.iv@) && wiped(k->Some_0.rx.hp@)
+    &&& wiped(k->Some_0.tx.key@) && wiped(k->Some_0.tx.iv@) && wiped(k->Some_0.tx.hp@)
+}
+
+/// A pair with one octet left in its sending key is not zeroed, and neither is an emptied slot.
+pub proof fn lemma_pair_zeroed_rejects(k: Option<KeyPair>, i: int)
+    requires
+        k is None || (0 <= i < 16 && k->Some_0.tx.key@[i] != 0),
+    ensures
+        !pair_zeroed(k),
+{
+    if k is Some {
+        lemma_wiped_rejects(k->Some_0.tx.key@, i);
+    }
+}
+
+/// A slot's pair zeroed where it lies and left there: a worker that owns it by `&mut` ensures `pair_zeroed`, which
+/// neither a path that forgets this nor one that only empties the slot gives (docs/rca/2026-12-23-key-file-on-refusal.md).
+pub(super) fn zero_slot(k: &mut Option<KeyPair>)
+    requires
+        *old(k) is Some,
+    ensures
+        pair_zeroed(*final(k)),
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        p.wipe();
+        assert(p.rx.key@ == zeroed(16) && p.rx.iv@ == zeroed(12) && p.rx.hp@ == zeroed(16));
+        assert(p.tx.key@ == zeroed(16) && p.tx.iv@ == zeroed(12) && p.tx.hp@ == zeroed(16));
+    }
+}
+
 /// The 1-RTT secrets forgotten, zeroed first.
 pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>)
     ensures

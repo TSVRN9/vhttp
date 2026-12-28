@@ -1,4 +1,4 @@
-//! Verified wipes for secret buffers (RFC 8446 §6's "forget", carryover tr-43): each overwrites every element with zero.
+//! Verified wipes for secret buffers (RFC 8446 §6's "forget"; TRUSTED.md, secret lifetime): each overwrites every element with zero.
 //! They live here, upstream of crypto, tls and quictls, and are `#[inline(never)]`, because rustc 1.98.1's LLVM deletes
 //! a call to a same-crate wipe as a dead store when the buffer is about to be dropped, even one marked `inline(never)`
 //! (it infers that the callee only writes its argument); a caller in another crate sees a declaration without that
@@ -196,6 +196,26 @@ pub fn wipe_u64x4(a: &mut [u64; 4])
 {
     *a = [0u64; 4];
     assert(a@ =~= Seq::new(4, |i: int| 0u64));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe_u64x64(a: &mut [u64; 64])
+    ensures
+        final(a)@ == Seq::new(64, |i: int| 0u64),
+{
+    *a = [0u64; 64];
+    assert(a@ =~= Seq::new(64, |i: int| 0u64));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe_u64x66(a: &mut [u64; 66])
+    ensures
+        final(a)@ == Seq::new(66, |i: int| 0u64),
+{
+    *a = [0u64; 66];
+    assert(a@ =~= Seq::new(66, |i: int| 0u64));
 }
 
 /// The first `n` octets of `v`, zeroed; one unit of work each.

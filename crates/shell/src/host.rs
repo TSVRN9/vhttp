@@ -1697,7 +1697,7 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
     assert(key@ =~= zeroed(0));
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
-    match booted {
+    let r = match booted {
         Ok(s) => {
             let mut io = Host { t: io.t.loaded(), until: io.until };
             let ghost cfg = s.cfg_spec();
@@ -1735,7 +1735,12 @@ fn serve_keyed<S: Sys>(s: S, key: &mut Vec<u8>) -> (r: (i32, Ghost<Seq<Call>>))
             }
             (1, Ghost(l))
         },
+    };
+    // the server is gone, and with it every borrow of the configuration: its keys go zeroed (tr-43)
+    if let Some(c) = cfg {
+        let _ = c.into_forgotten();
     }
+    r
 }
 
 } // verus!

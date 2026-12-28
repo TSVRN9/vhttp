@@ -14,6 +14,7 @@ use vstd::arithmetic::mul::*;
 use vstd::arithmetic::power::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
+use byteq::wipe::{wipe_u64x64, wipe_u64x66};
 use vstd::prelude::*;
 
 verus! {
@@ -626,7 +627,7 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<na
         r.1@ == 2 * nl,
 {
     let ghost n = nl as nat;
-    let (d, e, Ghost(w0)) = sub_n(t, m, nl);
+    let (mut d, e, Ghost(w0)) = sub_n(t, m, nl);
     let ghost mut work: nat = w0;
     let (_dn, en) = sbb(t[nl], 0, e);
     let mask = ct_mask(en);
@@ -662,6 +663,8 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], Ghost<na
             lemma_limbs_ext(r@, d@, n);
         }
     }
+    // t - m (tr-43)
+    wipe_u64x64(&mut d);
     (r, Ghost(work))
 }
 
@@ -729,6 +732,8 @@ pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, n
         lemma_mont_final(limbs(t@, n + 2), limbs(a@, n) * bb, qq, mm, limbs(r@, n), wp(n));
         work = work + wc;
     }
+    // the running product (tr-43)
+    wipe_u64x66(&mut t);
     (r, Ghost(work))
 }
 
@@ -1224,7 +1229,7 @@ pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: ([u64; 64]
         }
         let Ghost(w1) = addmul(&mut t, 1, &r, nl);
         let Ghost(w2) = addmul(&mut t, 1, &r, nl);
-        let (r2, Ghost(w3)) = cond_sub(&t, m, nl);
+        let (mut r2, Ghost(w3)) = cond_sub(&t, m, nl);
         r = r2;
         proof {
             lemma_cost_step(i as nat, 4 * n + 1);
@@ -1236,6 +1241,9 @@ pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: ([u64; 64]
             lemma_double_mod(pow2(i as nat) as int, rv, mm);
             lemma_pow2_unfold(i as nat + 1);
         }
+        // powers of 2 mod m: m may be a secret prime (tr-43)
+        wipe_u64x66(&mut t);
+        wipe_u64x64(&mut r2);
         i = i + 1;
     }
     (r, Ghost(work))
