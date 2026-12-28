@@ -232,7 +232,7 @@ proof fn lemma_probe_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: 
     hide(too_small);
 }
 
-/// A probe.
+/// The answer to a PATH_CHALLENGE can go: said here, where `able` is cheap to open.
 pub proof fn lemma_echo_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>)
     requires
         !spent(h, cfg, l, a),
@@ -242,6 +242,7 @@ pub proof fn lemma_echo_goes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 {
 }
 
+/// A probe.
 pub proof fn lemma_probe_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, k: PacketKind)
     requires
         !ending(h, cfg, l, a) && !no_path(h, cfg, l, a) && !lapsed(h, cfg, l, a),
