@@ -893,13 +893,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         held_first(&self.held, Tracked(b))
     }
 
-    /// The connection's `drop_empty`, h3's, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
-    /// and `H3S_PENDING_BYTES` (charged whole).
+    /// The connection's `drop_empty`, h3's, then the queue's empty slots. `drain_h3` has freed every head and queued
+    /// entry (`h3s_droppable`).
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             crate::api::conn::conn_droppable(self.view().conn),
-            h3::api::h3_droppable(self.view().h3),
+            h3s_droppable(self.view()),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             final(b).asked() <= old(b).asked(),
@@ -909,7 +909,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
-            lemma_held_values();
             self.h3.lemma_wf();
             lemma_h3_cost_values();
             crate::h3s_pump::lemma_log2_mem(self.h3.mem_len());
@@ -918,9 +917,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let H3ServerG { conn, h3, pend: _pend, held: _held, .. } = self;
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
-        // The queue and the held heads (C34: at most `H3_MAX_PEER_STREAMS`) drop at the end of this fn.
-        tick(Tracked(b), H3S_PENDING_CAP + H3S_PENDING_BYTES);
-        tick(Tracked(b), HELD_DROP);
+        // The queue's slots, each empty, and the empty held tree drop at the end of this fn.
+        tick(Tracked(b), H3S_PENDING_CAP);
     }
 
     pub fn can_send(&self) -> (r: bool)

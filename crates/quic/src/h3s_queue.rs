@@ -497,6 +497,38 @@ impl PendQ {
         }
     }
 
+    /// The last entry removed (it was queued on a connection that has left Open).
+    pub fn pop_back(&mut self)
+        requires
+            old(self).wf(),
+            old(self).view().len() > 0,
+            pq_ids_distinct(old(self).view()),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view().drop_last(),
+            pq_ids_distinct(final(self).view()),
+    {
+        let ghost v0 = self.view();
+        let ghost h = self.head as int;
+        let t = self.ix(self.len - 1);
+        let _back = self.entries.replace(t, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        self.len = self.len - 1;
+        proof {
+            assert forall|k: int| 0 <= k < self.len implies pq_ix(h, k) != t by {
+                lemma_ix(h, k, self.len as int);
+            }
+            assert(self.view() =~= v0.drop_last());
+            assert(pq_ids_distinct(self.view())) by {
+                assert forall|i: int, j: int| 0 <= i < self.view().len() && 0 <= j < self.view().len() && i != j implies
+                    !#[trigger] pq_same(self.view(), i, j) by {
+                    assert(!pq_same(v0, i, j));
+                }
+            }
+            lemma_bytes_prefix_le(v0, self.len as int);
+            assert(v0.take(self.len as int) =~= v0.drop_last());
+        }
+    }
+
     /// The front entry, written up to `off`, moved to the back (round robin).
     pub fn rotate(&mut self, off: usize)
         requires

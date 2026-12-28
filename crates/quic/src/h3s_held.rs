@@ -80,12 +80,8 @@ pub proof fn lemma_held_values()
         c_held_op() == 4358,
         held_one_max() == 39_047,
         held_max() == 3_904_700,
-        HELD_DROP as nat == H3_MAX_PEER_STREAMS as nat * c_held_op(),
 {
 }
-
-/// What dropping every held head charges (`drop_empty`, as the glue charges its queue whole: ruling QSG-G6).
-pub const HELD_DROP: u64 = 435_800;
 
 /// The empty tree: no head held.
 pub proof fn lemma_held_empty()

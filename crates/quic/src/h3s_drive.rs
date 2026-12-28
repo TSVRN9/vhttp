@@ -189,6 +189,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         !old(g).started,
         old(b).n() >= x_start(),
     ensures
+            !(old(g).conn.view().v_phase_spec() is Open) ==> final(g).pend.view() == old(g).pend.view() && final(g).held == old(g).held,
         sized() && C::capped() ==> final(b).asked() <= old(b).asked() + h3::api_spec::mem_ask::m_h3_start() + m_c_close(0),
         final(g).wf(),
         h3s_talked(old(g).emitted@.to, old(g).heard@, final(g).emitted@.to, final(g).heard@),
@@ -438,6 +439,7 @@ proof fn lemma_pump_stepped(
             &&& cp.lc == v0.conn.lc
             &&& c3.lc == v4.conn.lc
         },
+        conn_dead(v0.conn) ==> h3s_queue_kept(v0, v4),
     ensures
         h3s_step_pump(v0, v4, Seq::empty(), app),
         h3s_start_ok(v0, v4),
@@ -480,6 +482,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).started,
             old(b).n() >= x_held(event_views(old(self).conn.view().streams.events)),
         ensures
+            old(self).conn.view().streams.events.len() == 0 ==> final(self).pend.view() == old(self).pend.view() && final(self).held
+                == old(self).held,
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_feed(),
             final(self).wf(),
             final(self).started,
@@ -659,6 +663,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c4);
             lemma_unfold_v_events_spec(c3);
             self.lemma_once_facts();
+            if conn_dead(c0) {
+                crate::api_spec::conn_vocab::unfold::lemma_unfold_v_closed_retired(c0);
+                assert(self.pend.view().len() <= v0.pending.len());
+                assert(self.view().held == v0.held);
+            }
             lemma_pump_stepped(v0, self.view(), h1, m1, cp, c1, c3, app@, cl);
         }
         app

@@ -365,6 +365,8 @@ pub trait ConnApi: Sized {
         ensures
             conn_inv(self.view()),
             self.mem_len() <= conn_mem_cap(),
+            // Once it has left Open the live streams are gone (buried, freed by `backlog_step`).
+            !(self.view().v_phase_spec() is Open) ==> self.view().streams.streams is None,
     ;
 
     /// T7: until the peer's transport parameters are known, the streams' share of the memory cap is free.

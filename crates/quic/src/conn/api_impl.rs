@@ -85,6 +85,9 @@ impl ConnApi for Connection {
         lemma_conn_inv(*self);
         lemma_conn_cost_values();
         self.lemma_mem();
+        reveal(crate::conn::parts::wf_parts);
+        Connection::lemma_streams_facts(*self);
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(self.view());
     }
 
     proof fn lemma_mem_early(&self) {

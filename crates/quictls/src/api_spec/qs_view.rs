@@ -16,6 +16,8 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
+use quic::h3_server_api::{h3s_drain_due, H3S_PENDING_CAP};
+#[cfg(verus_keep_ghost)]
 use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
@@ -24,7 +26,7 @@ use quic::api_spec::conn_rx::{conn_rx_run, conn_turned};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_on::conn_on;
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_droppable, h3_load};
+use h3::api::h3_load;
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 use quic::datagram::PathId;
@@ -110,25 +112,31 @@ impl SpecQuicServer {
     }
 
     /// D13's backlog: unread CRYPTO bytes at a level TLS expects while open, a stream with bytes or its FIN left to
-    /// deliver while open, a non-empty teardown slot, or h3 still tracking a stream once the connection has left Open
-    /// (ruling QSG-R3: h3's tables drain through `H3ServerApi::drain_h3`).
+    /// deliver while open, a non-empty teardown slot, or, once the connection has left Open, h3 still tracking a
+    /// stream, or, once droppable, a head held or an entry queued (ruling QSG-R3, `h3s_drain_due`: they drain through
+    /// `H3ServerApi::drain_h3`).
     pub open spec fn v_has_backlog_spec(&self) -> bool {
         let c = self.h3s.conn;
         ||| c.v_phase_spec() is Open && self.v_crypto_pending_spec()
         ||| c.v_phase_spec() is Open && c.v_stream_backlog()
         ||| c.v_td_pending()
         ||| v_rec_backlog(c)
-        ||| !(c.v_phase_spec() is Open) && !h3_droppable(self.h3s.h3)
+        ||| !(c.v_phase_spec() is Open) && h3s_drain_due(self.h3s)
     }
 
     /// h3's part of the measure (ruling QSG-R3): its whole stream credit until the connection has left Open and h3 is
-    /// closed, then the streams it still tracks, one fewer per `drain_h3`.
+    /// closed, then the streams it still tracks; besides them the held heads and queued entries, at their bounds
+    /// until the connection is retired. Each `drain_h3` that is due lowers it.
     pub open spec fn v_h3_measure(&self) -> nat {
-        if self.h3s.conn.v_phase_spec() is Open || !self.h3s.h3.closed {
+        (if self.h3s.conn.v_phase_spec() is Open || !self.h3s.h3.closed {
             (H3_MAX_PEER_STREAMS + H3_MAX_PEER_UNI) as nat
         } else {
             h3_load(self.h3s.h3)
-        }
+        }) + (if self.h3s.conn.v_closed_retired() {
+            self.h3s.held.dom().len() + self.h3s.pending.len()
+        } else {
+            (H3_MAX_PEER_STREAMS + H3S_PENDING_CAP) as nat
+        })
     }
 
     /// Unread CRYPTO bytes at a level at or above TLS's.

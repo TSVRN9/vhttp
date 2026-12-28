@@ -61,6 +61,10 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_start_ok;
 #[cfg(verus_keep_ghost)]
+use quic::h3_server_api::{h3s_drain_due, h3s_queue_kept, h3s_step_drain, H3S_PENDING_CAP};
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_droppable;
+#[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_step_crypto_drop;
 use quic::recv_stream::SpecStreamEvent;
 use h3::api_spec::h3_view::SpecH3;
@@ -79,7 +83,9 @@ use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]
 use quic::streams::{ev_pushed, lemma_events_load_cat};
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_droppable, h3_load, h3_load_ok, h3_step_drain};
+use h3::api::{h3_load, h3_load_ok};
+#[cfg(verus_keep_ghost)]
+use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 use tls::api::TLS_SEND_MAX;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
@@ -96,6 +102,9 @@ verus! {
 /// every table stays within the stream credit, which is the whole part while open.
 pub open spec fn h3_kept(o: SpecQuicServer, n: SpecQuicServer) -> bool {
     &&& !(o.h3s.conn.v_phase_spec() is Open) && o.h3s.h3.closed ==> n.h3s.h3 == o.h3s.h3
+    &&& o.h3s.conn.v_closed_retired() ==> n.h3s.conn.v_closed_retired() && h3s_queue_kept(o.h3s, n.h3s)
+    &&& n.h3s.held.dom().finite() && n.h3s.held.dom().len() <= H3_MAX_PEER_STREAMS
+    &&& n.h3s.pending.len() <= H3S_PENDING_CAP
     &&& h3_load_ok(n.h3s.h3)
     &&& n.h3s.conn.v_phase_spec() is Open ==> o.h3s.conn.v_phase_spec() is Open
 }
@@ -147,19 +156,23 @@ pub proof fn lemma_refeed_measure(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// The drain that opens a pump of a connection no longer Open whose h3 still tracks a stream (QSG-R3): h3 closes and
-/// its load falls, the rest kept.
+/// its load falls, or a held head or queued entry goes; the rest kept.
 pub proof fn lemma_drain_measure(o: SpecQuicServer, n: SpecQuicServer)
     requires
         !(o.h3s.conn.v_phase_spec() is Open),
-        !h3_droppable(o.h3s.h3),
+        h3s_drain_due(o.h3s),
         h3_load_ok(o.h3s.h3),
-        h3_step_drain(o.h3s.h3, n.h3s.h3),
+        o.h3s.held.dom().finite(),
+        h3s_step_drain(o.h3s, n.h3s),
         n == (SpecQuicServer { h3s: n.h3s, ..o }),
-        n.h3s.conn == o.h3s.conn,
     ensures
         n.v_backlog_measure() < o.v_backlog_measure(),
-        n.h3s.h3.closed,
 {
+    let (a, b) = (o.h3s, n.h3s);
+    if conn_droppable(a.conn) && a.held.dom() != Set::<u64>::empty() {
+        let id = choose|id: u64| a.held.contains_key(id) && b.held == #[trigger] a.held.remove(id);
+        assert(b.held.dom() =~= a.held.dom().remove(id));
+    }
 }
 
 /// D13 over the pump's views: `va` after the drain (if any), `v1` after `backlog_step` and the sync, `v2` after the
@@ -175,10 +188,10 @@ pub proof fn lemma_pump_measure(
     refed: bool,
 )
     requires
-        drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3)),
+        drained == (!(v0.h3s.conn.v_phase_spec() is Open) && h3s_drain_due(v0.h3s)),
         h3_load_ok(v0.h3s.h3),
-        drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
-            && va.h3s.conn == v0.h3s.conn,
+        v0.h3s.held.dom().finite(),
+        drained ==> h3s_step_drain(v0.h3s, va.h3s) && va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
         !drained ==> va == v0,
         conn_step_backlog_step(va.h3s.conn, v1.h3s.conn),
         m_kept(va, v1),
@@ -414,8 +427,8 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
 /// `pump_drain`'s outcome from `v0`.
 #[verifier::opaque]
 pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: bool) -> bool {
-    &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
-    &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
+    &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && h3s_drain_due(v0.h3s))
+    &&& drained ==> h3s_step_drain(v0.h3s, va.h3s) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
         && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.parts == v0.h3s.parts && va.h3s.heard == v0.h3s.heard
         && va.h3s.started == v0.h3s.started && va.h3s.refused == v0.h3s.refused
     &&& !drained ==> va == v0
@@ -1142,6 +1155,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).keys == old(self).keys,
             drain_post(old(self).view(), final(self).view(), drained),
             h3_load_ok(old(self).view().h3s.h3),
+            old(self).view().h3s.held.dom().finite(),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             final(self).view().h3s.conn == old(self).view().h3s.conn,
             old(b).n() - final(b).n() <= x_pump_drain(),

@@ -487,6 +487,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).pend.view()[0].off + given <= old(self).pend.view()[0].data.len(),
             old(b).n() >= x_fstep() + x_conn(given as nat),
         ensures
+            final(self).pend.view().len() <= old(self).pend.view().len(),
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_write(given as nat) + m_c_small(),
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
@@ -583,6 +584,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_flush(),
         ensures
+            final(self).pend.view().len() <= old(self).pend.view().len(),
             sized() && C::capped() ==> final(b).asked() + H3S_PENDING_CAP * m_c_small() <= old(b).asked() + m_h3s_flush(),
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
@@ -625,6 +627,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             invariant
                 sized() && C::capped() ==> b.asked() + 4 * left + (F_CALLS - tries) * 0xA800 <= old(b).asked() + 4 * B_PUMP + F_CALLS * 0xA800,
                 self.held == old(self).held,
+                self.pend.view().len() <= old(self).pend.view().len(),
                 self.wf(),
                 pump_kept(self.conn.view(), c_init),
                 resets_new(c_init, self.conn.view(), None),
@@ -752,6 +755,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             i < old(self).pend.view().len(),
             old(b).n() >= x_sweep_one(),
         ensures
+            final(self).pend.view().len() <= old(self).pend.view().len(),
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_c_small(),
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
@@ -829,6 +833,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_sweep(),
         ensures
+            final(self).pend.view().len() <= old(self).pend.view().len(),
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + H3S_PENDING_CAP * m_c_small(),
             final(self).wf(),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
@@ -876,6 +881,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.goaways == old(self).goaways,
                 self.held == old(self).held,
                 pq_path(v0, self.pend.view(), path),
+                self.pend.view().len() <= old(self).pend.view().len(),
                 swept_to(self.conn.view(), self.pend.view(), i as int),
             decreases self.pend.view().len() - i,
         {
@@ -908,6 +914,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).wf(),
             old(b).n() >= x_sweep() + x_flush(),
         ensures
+            final(self).pend.view().len() <= old(self).pend.view().len(),
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_flush(),
             final(self).wf(),
             pend_live(final(self).conn.view(), final(self).pend.view()),
@@ -2845,6 +2852,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(app)@.len() + 7 * rest.len() <= old(app).cap(),
             old(b).n() >= x_feedall(rest),
         ensures
+            rest.len() == 0 ==> final(self).pend.view() == old(self).pend.view() && final(self).held == old(self).held,
             sized() && C::capped() ==> final(b).asked() <= old(b).asked() + rest.len() * m_h3s_event() + 16 * h3s_events_load(rest),
             final(self).wf(),
             h3s_talked(old(self).emitted@.to, old(self).heard@, final(self).emitted@.to, final(self).heard@),
@@ -2894,6 +2902,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 evs.wf(),
                 evs@.len() == m,
                 forall|j: int| k <= j < m ==> #[trigger] evs@[j]@ == rest[j],
+                k == 0 ==> *self == s0,
                 self.fed_to(s0, rest, k as int, a0, app@, path),
                 app.wf(),
                 app.cap() == old(app).cap(),

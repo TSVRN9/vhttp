@@ -46,6 +46,9 @@ use super::conn_paths::conn_paths_kept;
 use super::conn_rx::{conn_rx_run, conn_turned};
 verus! {
 
+#[cfg(verus_keep_ghost)]
+use crate::h3_server_api::{conn_dead, h3s_queue_kept};
+
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
 /// connection call `H3ServerApi` forwards for the TLS glue (`crypto_read`, `crypto_write`, `on_peer_params`,
 /// `on_handshake_complete`, `on_tls_alert`, `poll_cid_updates`, `close`) is `conn_step_<op>(old.conn, new.conn, ..)`
@@ -57,6 +60,8 @@ pub open spec fn h3s_conn_only(old: SpecH3Server, new: SpecH3Server) -> bool {
 /// `pump`: H3Server's ensures, the closes h3's errors make, and no response is refused in it.
 #[verifier::opaque]
 pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    // Once the connection is retired (no event left), nothing joins the queue or the held heads.
+    &&& conn_dead(old.conn) ==> h3s_queue_kept(old, new)
     &&& new.parts == old.parts
     &&& h3s_ensures_pump(old, new, a0, a1)
     &&& new.refused == old.refused
@@ -154,6 +159,8 @@ pub open spec fn h3s_step_send_response(
     a1: Seq<AppEvent>,
     r: Result<(), SendError>,
 ) -> bool {
+    // Once the connection has left Open, nothing joins the queue or the held heads.
+    &&& !(old.conn.v_phase_spec() is Open) ==> h3s_queue_kept(old, new)
     // A response given in parts (`send_body` goes on) is on record.
     &&& new.parts == if r is Ok && !fin { old.parts.insert(id) } else { old.parts }
     &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
@@ -258,6 +265,8 @@ pub open spec fn h3s_step_send_body(
     a1: Seq<AppEvent>,
     r: Result<usize, SendError>,
 ) -> bool {
+    // Once the connection has left Open, nothing joins the queue or the held heads.
+    &&& !(old.conn.v_phase_spec() is Open) ==> h3s_queue_kept(old, new)
     &&& parts_kept(old.parts, new.parts, id)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& new.v_started_spec() == old.v_started_spec()
@@ -334,6 +343,8 @@ pub open spec fn h3s_goaway_bytes(id: u64) -> Seq<u8> {
 /// the highest accepted request, appended to the control stream's bytes. The connection moves as for `send_body`.
 #[verifier::opaque]
 pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    // Once the connection has left Open, nothing joins the queue or the held heads.
+    &&& !(old.conn.v_phase_spec() is Open) ==> h3s_queue_kept(old, new)
     &&& new.parts == old.parts
     &&& h3s_ensures_shutdown(old, new, a0, a1)
     &&& new.refused == old.refused
