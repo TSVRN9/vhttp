@@ -706,6 +706,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     crate::api_spec::path_heard::lemma_step_same(z.paths.paths, z.paths.paths, crate::api_spec::path_heard::PathWhy::Timer(z.v_pto_spec()), z.now, Seq::empty());
     lemma_sat_rx_none(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
+    crate::api_spec::conn_paths::lemma_kept_timer(z, z, sat_rand());
     crate::conn::lemma_credits_view_same(z);
     crate::conn::lemma_judged_empty(z, z, 1, 0, None);
     crate::rfc_conn::lemma_lawful_none(z, z);
@@ -2633,6 +2634,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     reveal(SpecConn::v_read_same);
     super::unfold::lemma_unfold_v_ld_env(z);
     crate::conn::lemma_chals_kept(z.paths.paths, z.paths.paths, sat_rand(), 0);
+    crate::api_spec::conn_paths::lemma_kept_timer(z, z, sat_rand());
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {

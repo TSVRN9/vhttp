@@ -178,12 +178,30 @@ pub proof fn lemma_started_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRan
     lemma_chals_ext(a, c.paths.paths, a, paths_of(q), r.conn, c.paths.chal_used as int, 4);
 }
 
+/// A timer starts at most one, from the first slice of its draw: the second validation of a path it fell back to (RFC 9000 §8.2.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_started_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        chals_from(paths_of(old), paths_of(new), rand, 0, 1),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    reveal(h3s_step_pump);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    let (a, mp, b) = (paths_of(old), m.conn.paths.paths, paths_of(new));
+    assert(conn_timer_chals(old.h3s.conn, m.conn, rand));
+    assert(chals_same(mp, b));
+    lemma_chals_ext(a, mp, a, b, rand, 0, 1);
+}
+
 /// The other calls start none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_started_never(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger] transmit_step(old, now, new, p, o) ==> chals_same(paths_of(old), paths_of(new)),
-        forall|now: u64, rand: Seq<u8>, e: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, e) ==> chals_same(paths_of(old), paths_of(new)),
         forall|t: Seq<u8>, now: u64, e: Seq<AppEvent>| #[trigger] qs_reset_step(old, t, now, new, e) ==> chals_same(paths_of(old), paths_of(new)),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> chals_same(paths_of(old), paths_of(new)),
         qs_retire_step(old, new) ==> chals_same(paths_of(old), paths_of(new)),
@@ -201,14 +219,6 @@ pub proof fn lemma_started_never(old: SpecQuicServer, new: SpecQuicServer)
         let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
         crate::qsg::kp::lemma_aead_close_kept(i, m, now);
         lemma_same_trans(a, paths_of(m), b);
-    }
-    assert forall|now: u64, rand: Seq<u8>, e: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, e) implies chals_same(a, b) by {
-        reveal(timeout_step);
-        reveal(h3s_step_on_timeout);
-        reveal(h3s_step_pump);
-        let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
-            && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), e);
-        lemma_same_trans(a, m.conn.paths.paths, b);
     }
     assert forall|t: Seq<u8>, now: u64, e: Seq<AppEvent>| #[trigger] qs_reset_step(old, t, now, new, e) implies chals_same(a, b) by {
         reveal(qs_reset_step);

@@ -71,7 +71,7 @@ pub proof fn lemma_kept_trans(a: SpecConn, b: SpecConn, c: SpecConn)
 /// `qs_paths` of a step that kept the connection's paths and the stash.
 pub proof fn lemma_qs_paths_same(o: SpecQuicServer, n: SpecQuicServer)
     requires
-        conn_paths_kept(o.h3s.conn, n.h3s.conn),
+        forall|q: PathId| #[trigger] n.h3s.conn.paths.paths.has(q) == o.h3s.conn.paths.paths.has(q),
         n.stash == o.stash,
     ensures
         qs_paths_same(o, n),
@@ -418,7 +418,9 @@ pub proof fn lemma_paths_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, n
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
         && quic::api_spec::h3s_compose::h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     reveal(h3s_step_pump);
-    lemma_kept_trans(old.h3s.conn, m.conn, new.h3s.conn);
+    assert forall|q: PathId| #[trigger] new.h3s.conn.paths.paths.has(q) == old.h3s.conn.paths.paths.has(q) by {
+        assert(new.h3s.conn.paths.paths.has(q) == m.conn.paths.paths.has(q));
+    }
     lemma_qs_paths_same(old, new);
 }
 
