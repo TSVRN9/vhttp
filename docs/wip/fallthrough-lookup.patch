@@ -1,0 +1,87 @@
+diff --git a/crates/quic/src/api/route.rs b/crates/quic/src/api/route.rs
+index 4e63c03be..bb821cc6c 100644
+--- a/crates/quic/src/api/route.rs
++++ b/crates/quic/src/api/route.rs
+@@ -8,7 +8,7 @@ use vstd::prelude::*;
+ 
+ use super::cost::*;
+ #[cfg(verus_keep_ghost)]
+-use crate::api_spec::conn_api::route_spec;
++use crate::api_spec::conn_api::{no_tokens, route_spec};
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::mem_ask::*;
+ use crate::codes::MAX_CID_LEN;
+@@ -134,6 +134,17 @@ pub trait RouteApi: Sized {
+             Self::capped() ==> final(b).asked() <= old(b).asked() + (if r is VersionNegotiation { m_vn() } else { 0 }),
+     ;
+ 
++    /// `lookup` with no reset token compared: for a datagram that ends in a token from an address its connection has no path to.
++    fn lookup_plain(&self, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Route)
++        requires
++            self.wf(),
++            old(b).n() >= x_route_op(route_size(self.view())),
++        ensures
++            r@ == route_spec(no_tokens(self.view()), d@),
++            old(b).n() - final(b).n() <= x_route_op(route_size(self.view())),
++            Self::capped() ==> final(b).asked() <= old(b).asked() + (if r is VersionNegotiation { m_vn() } else { 0 }),
++    ;
++
+     /// Applies connection `id`'s update.
+     fn apply(&mut self, id: ConnId, u: &CidUpdate, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+         requires
+diff --git a/crates/quic/src/api_spec/conn_api.rs b/crates/quic/src/api_spec/conn_api.rs
+index 78f94bbc8..b2f8b6c40 100644
+--- a/crates/quic/src/api_spec/conn_api.rs
++++ b/crates/quic/src/api_spec/conn_api.rs
+@@ -37,6 +37,12 @@ pub open spec fn route_spec(t: SpecTable, d: Seq<u8>) -> SpecRoute {
+     rfc_route(d, t)
+ }
+ 
++/// The table with no reset token in it: where a datagram goes whose last 16 bytes count for nothing, as those from an address that is not the
++/// token owner's (RFC 9000 §10.3.1).
++pub open spec fn no_tokens(t: SpecTable) -> SpecTable {
++    SpecTable { tokens: Seq::empty(), ..t }
++}
++
+ /// RFC 9002 §5 per path (wt-6 D5).
+ pub struct SpecPathRtt {
+     pub latest: u64,
+diff --git a/crates/quic/src/route/table.rs b/crates/quic/src/route/table.rs
+index cd17768b3..51e684c3f 100644
+--- a/crates/quic/src/route/table.rs
++++ b/crates/quic/src/route/table.rs
+@@ -21,7 +21,7 @@ use crate::api::route::*;
+ #[cfg(verus_keep_ghost)]
+ use crate::api_spec::mem_ask::{lemma_sized, m_route_op, m_route_remove, m_vn, sized};
+ #[cfg(verus_keep_ghost)]
+-use crate::api_spec::conn_api::route_spec;
++use crate::api_spec::conn_api::{no_tokens, route_spec};
+ use crate::cid::LOCAL_CID_LEN;
+ use crate::codes::*;
+ use crate::header::*;
+@@ -1307,6 +1307,25 @@ impl RouteApi for RouteTable {
+         }
+     }
+ 
++    fn lookup_plain(&self, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Route) {
++        proof {
++            lemma_xop_floor(route_size(self.v@));
++        }
++        let (h, Ghost(w)) = classify(d);
++        tick(Tracked(b), 16);
++        assert(w <= 16);
++        if let Some(c) = self.hdr_owner(d, &h, Tracked(b)) {
++            return Route::Existing(c);
++        }
++        if self.opens_part(d, &h) {
++            return Route::NewInitial;
++        }
++        match vn_part(d, &h, Tracked(b)) {
++            Some(vn) => Route::VersionNegotiation(vn),
++            None => Route::Drop,
++        }
++    }
++
+     fn apply(&mut self, id: ConnId, u: &CidUpdate, Tracked(b): Tracked<&mut Budget>) -> (ok: bool) {
+         proof {
+             lemma_xop_floor(route_size(self.v@));
