@@ -26,3 +26,9 @@ bytes from tables. Two ghost types of `byteq::budget` tie those tables to the co
   needs a proof that there is room, and the bound of `EV_CAP` is proved of the state after a call (`lemma_ev_bound`, from `ev_match`), not carried to
   the push. Building the `Vec` with `vec!` and truncating it would fix the request's size and leave the memory bound resting on a push below capacity
   not reallocating, which TRUSTED.md says it does not trust.
+
+## Handover (at 430fc47c8)
+
+Ran: `scripts/quick.sh` whole on seed 0 for byteq, crypto, tls, quic, quictls and loader; the cheap gates; `cargo test --workspace`; the whole
+`ct-check.sh` at 4f35bce40 (the commits after it change proof code).
+Not run: shell's whole-crate run (not finished), seeds 1 to 4, `prepush.sh`, `ct-check.sh` after 4f35bce40.
