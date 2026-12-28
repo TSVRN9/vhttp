@@ -286,7 +286,7 @@ pub open spec fn usable(ps: Paths, q: PathId) -> bool {
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
 /// `fall_back`'s target, the most recent usable path of the validation history `hist`
-/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS).
+/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS). A path that the client came back to is its newest again: `conn_paths::went_there`.
 pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     decreases hist.len(),
 {

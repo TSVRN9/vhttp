@@ -440,7 +440,124 @@ proof fn lemma_last_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Add
     if n > i {
         lemma_last_is(h, cfg, l, a, x, (n - 1) as nat, i);
     } else {
-        assert(newly_valid(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+        assert(validated_by(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    }
+    assert forall|z: Addr| #![trigger heard_at(h, a, n, z)] #![trigger validated_by(h, a, n, z)] heard_at(h, a, n, z) || validated_by(h, a, n, z) implies z == x by {
+        lemma_valid_since(h, a, n, z);
+    }
+}
+
+/// An address validated by the first `n` acts was validated by one of them.
+proof fn lemma_valid_since(h: Seq<Ev>, a: Seq<Act>, n: nat, x: Addr) -> (i: nat)
+    requires
+        n <= a.len(),
+        validated(h, a.take(n as int), x),
+    ensures
+        i <= n,
+        newly_valid(h, a, i, x),
+    decreases n,
+{
+    if n == 0 {
+        assert(a.take(0) =~= Seq::empty());
+        0
+    } else if validated(h, a.take(n - 1), x) {
+        lemma_valid_since(h, a, (n - 1) as nat, x)
+    } else {
+        n
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# To protect the connection from failing due to such a spurious
+//# migration, an endpoint MUST revert to using the last validated peer
+//# address when validation of a new peer address fails.
+/// The client went to `y`, which act `i - 1` validated, and came back to `x`, validated before: act `n - 1` opened its packet from there. Then a copy of a packet came
+/// from `z`, and validating `z` failed (act `m` challenged it). The connection is at `x`; a server that goes on at `y`, which the client left, is refused. By the newest
+/// address validated alone, as `last_valid` had it, `y` was the one.
+pub proof fn lemma_reverts_to_the_address_left_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        0 < i < n < a.len(),
+        a.last() is Tick,
+        x != y && y != z && x != z,
+        newly_valid(h, a, i, y),
+        heard_at(h, a, n, x),
+        // nothing was validated since, and the client's packets came from `z`, which was not
+        forall|j: nat, w: Addr| n <= j <= a.len() ==> !#[trigger] validated_by(h, a, j, w),
+        forall|j: int| n <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == z),
+        current_path(h, cfg, l, a.drop_last()) == z,
+        !validated(h, a.take(n as int), z),
+        validated(h, a, x) && carried_full(h, a, x),
+        !validated(h, a, z),
+        out_of_time(h, cfg, l, a, m, z),
+        // what the server sends the client
+        ev_peer(h[at]) == y,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        last_valid(h, cfg, l, a, a.len()) == Some(x),
+        current_path(h, cfg, l, a) == x,
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    lemma_out_of_time(h, cfg, l, a, m, z);
+    lemma_failed_is_given_up(h, cfg, l, a, x);
+    assert(heard_at(h, a, n, x) && !path_failed(h, cfg, l, a, x));
+    lemma_last_heard(h, cfg, l, a, x, z, a.len(), n);
+    lemma_leaves(h, cfg, l, a, z);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// The near case: after that packet from `x` (act `n - 1`, a copy it may be) the client answered, by act `i - 1`, the challenge to `y`, the path left (§9.3.3). `y` is
+/// the last validated, though not for the first time, and a server that goes back to `x` is refused.
+pub proof fn lemma_first_validation_alone_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, y: Addr, z: Addr, i: nat, n: nat, c: int, m: int, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, k: int)
+    requires
+        0 < n < i < a.len(),
+        a.last() is Tick,
+        x != y && y != z && x != z,
+        heard_at(h, a, n, x),
+        // the answer, in a packet that only probes
+        0 <= c < i - 1 && challenged(h, a.take(i - 1), c, y, false) && challenged(h, a.take(i as int), c, y, true),
+        validated(h, a.take(i as int), y),
+        a[i - 1] matches Act::Opened { p, .. } && probing(p.frames),
+        forall|w: Addr| #[trigger] validated_by(h, a, i, w) ==> w == y,
+        forall|j: nat, w: Addr| i < j <= a.len() ==> !#[trigger] validated_by(h, a, j, w),
+        forall|j: int| i <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == z),
+        current_path(h, cfg, l, a.drop_last()) == z,
+        !validated(h, a.take(i as int), z),
+        validated(h, a, y) && carried_full(h, a, y),
+        !validated(h, a, z),
+        out_of_time(h, cfg, l, a, m, z),
+        ev_peer(h[at]) == x,
+        0 <= k < ps.len() && !probing(ps[k].frames) && !only_closes(ps),
+    ensures
+        current_path(h, cfg, l, a) == y,
+        !act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    lemma_out_of_time(h, cfg, l, a, m, z);
+    lemma_failed_is_given_up(h, cfg, l, a, y);
+    assert(validated_by(h, a, i, y) && !path_failed(h, cfg, l, a, y));
+    lemma_last_heard(h, cfg, l, a, y, z, a.len(), i);
+    lemma_leaves(h, cfg, l, a, z);
+    lemma_elsewhere_rejects(h, cfg, l, a, at, ps, gens, k);
+}
+
+/// The last address stays the last after act `n - 1`, if all that came since came from `z` and nothing was validated since.
+proof fn lemma_last_heard(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Addr, z: Addr, j: nat, n: nat)
+    requires
+        n <= j <= a.len(),
+        last_valid(h, cfg, l, a, n) == Some(x),
+        !validated(h, a.take(n as int), z),
+        forall|j: nat, w: Addr| n < j <= a.len() ==> !#[trigger] validated_by(h, a, j, w),
+        forall|j: int| n <= j < a.len() ==> ((#[trigger] a[j]) matches Act::Opened { at, .. } ==> ev_peer(h[at]) == z),
+    ensures
+        last_valid(h, cfg, l, a, j) == Some(x),
+        !validated(h, a.take(j as int), z),
+    decreases j,
+{
+    if j > n {
+        lemma_last_heard(h, cfg, l, a, x, z, (j - 1) as nat, n);
+        assert(!validated_by(h, a, j, z));
+        assert forall|w: Addr| !#[trigger] heard_at(h, a, j, w) by {
+            assert(a[j - 1] is Opened ==> ev_peer(h[a[j - 1]->Opened_at]) == z);
+        }
     }
 }
 

@@ -623,7 +623,7 @@ impl Paths {
         self.active
     }
 
-    /// The validation history: every validated usable path, the most recently validated last (RFC 9000 §9.3.2).
+    /// The validation history: every validated usable path, last the one validated, or that the peer was heard on (`follow`), most recently (RFC 9000 §9.3.2).
     pub closed spec fn hist_spec(&self) -> Seq<PathId> {
         if self.nh <= MAX_PATHS {
             self.hist@.take(self.nh as int)
