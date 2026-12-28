@@ -84,16 +84,20 @@ The ways out, each with its reason:
 - the connection was over (`was_over`), or the turn's draw was unlucky.
 
 Where the first bytes name the connection itself (cl-resets3): `own_reset::all_own_resets_heard`, also a conjunct of `accounted_by`. Of a datagram
-with a short header, no longer than a UDP payload, that names no other connection there and that no 1-RTT key of the life opens, the number read
-against the largest opened (`own_unread`), each life that was there, was not over and has the token has a `Reset { at }` act (`own_heard`; where
+no longer than a UDP payload that names no other connection there, of which no key the life may use opens any packet (`own_unread`: every packet of the
+walk, coalesced ones too, long header or short; no key of a discarded space, of 1-RTT none before the handshake is complete, of each any generation; the
+number read against the largest opened), each life that was there, was not over and has the token has a `Reset { at }` act (`own_heard`; where
 the server shuts the datagram out, the life takes none from that address and the act list has it as brought, which `reset_seen` already excuses by
-`takes_from`). quictls: `lemma_short_dropped` (the walk opens nothing and keeps the last 16 bytes) and `resets::lemma_receive_resets`. The
+`takes_from`). quictls: `lemma_unopened_dropped` (the walk opens nothing and keeps the last 16 bytes) and `resets::lemma_receive_resets`. The
 table may lead the datagram there by the ID (`receive`) or, the ID retired, by the token (`reset`); both are proved. `reset_corner` asks
-`!(names_nobody || own_unread)` now.
+`!(names_nobody || own_unread)`. `own_reset::lemma_short_unread`: the short header of before is one case of it.
 
 Not said:
-- **Names itself, another shape.** A long header, or a first packet that a key opens and that is then turned away. The second needs a narrow excuse in the statement: §10.3.1 makes the comparison
-  a MUST only where the first packet cannot be associated or decrypted. Where any packet of the datagram opened, `received_ok` already excuses it (`opened_by_one`).
+- **Names itself, a key opens a packet of it.** `own_unread` fails. Where the connection takes some packet of the datagram, `received_ok` excuses it (`opened_by_one`; not used by
+  `reset_corner`, which is wider than that). Left: the first packet does not open, a later one does and is not taken (a number seen before, another Destination Connection ID than
+  the first, a drop by the gate), and the datagram ends in the token behind it. quic's `pipeline::receive` compares the tail there too (the first packet was a drop) after the packets
+  have had their turn; no proof says that the connection still looks for the token then. And the first packet opens: the server does not compare (§10.3.1 makes it a MUST only where the
+  first packet cannot be associated or decrypted), so where it is then not taken only a narrow excuse in the statement would do.
 - **Names another.** A server gap, not a lawful silence: §10.3.1 has the comparison be made "when the first packet in an incoming datagram either cannot be associated with a connection or
   cannot be decrypted", against "all stateless reset tokens associated with the remote address". `quic::route::rfc_route` sends the datagram to the connection its DCID names, which looks for its
   own tokens only. An honest client's reset lands there only if its random bytes hit a live ID of ours (8 bytes drawn: about 2^-64 each). Two fixes: route by the token first where it is another
@@ -115,7 +119,7 @@ Not said:
 And "names another" is the server's to fix (above).
 
 **The coordinator's plan for this premise (2026-12-28), where it stands.** R0 (resets3) and corners2 are merged. No server change or proof waits on a ruling in: R1 (the token table keyed by
-remote address and token, `reset_ok` and `held_to` at `ev_peer(h[at])`, row reset-token-addr) and the long header of R2. Held for the user, because each makes `master` excuse more and the task
+remote address and token, `reset_ok` and `held_to` at `ev_peer(h[at])`, row reset-token-addr). The long header of R2 is proved (`own_unread`, above). Held for the user, because each makes `master` excuse more and the task
 forbids that: R2c (the connection the header names no longer sees the datagram), R3 (`given_elsewhere`, `contradicts`), R4a (`reset_seen` judged at the datagram, not at the clock read), R5 (`was_over`).
 
 ## What `all_opened` and `errors_seen` needed
