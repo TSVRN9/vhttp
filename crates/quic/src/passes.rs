@@ -80,10 +80,10 @@ pub(crate) proof fn lemma_pass_cost(n: nat, len: nat, load: nat)
         load <= len <= n,
         len >= 1,
     ensures
-        x_open_work(n) <= x_passes(n) - x_conn(0),
-        c_open_byte() * len + 1 + x_conn(0) + x_passes((n - len) as nat) <= x_passes(n),
+        x_open_work(n) + 2 <= x_passes(n) - x_conn(0),
+        c_open_byte() * len + 3 + x_conn(0) + x_passes((n - len) as nat) <= x_passes(n),
         240 * len + m_passes((n - len) as nat) <= m_passes(n),
-        len >= 21 ==> c_open_byte() * len + 1 + x_conn(load) + x_conn(0) + x_passes((n - len) as nat) <= x_passes(n),
+        len >= 21 ==> c_open_byte() * len + 3 + x_conn(load) + x_conn(0) + x_passes((n - len) as nat) <= x_passes(n),
         len >= 21 ==> 240 * len + 112 + m_c_load() * load + crate::ask::m_cid() + crate::ask::m_new_path() + m_passes((n - len) as nat) <= m_passes(n),
 {
     lemma_conn_cost_values();
@@ -139,7 +139,7 @@ fn open_one<'a>(w: &RxArgs<'a>, off: usize, kp: &mut Option<KeyPhase>, f: &mut u
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, w.nn@),
         !rx_over(opt_kp_view(*old(kp)), *old(f) as nat),
-        old(b).n() >= x_open_work((w.d@.len() - off) as nat),
+        old(b).n() >= x_open_work((w.d@.len() - off) as nat) + 2,
     ensures
         opt_kp_wf(*final(kp)),
         off < r.2 <= w.d@.len(),
@@ -151,7 +151,7 @@ fn open_one<'a>(w: &RxArgs<'a>, off: usize, kp: &mut Option<KeyPhase>, f: &mut u
         r.1 matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         r.0@.len() > 0 || r.1 is Some ==> r.2 - off >= 21,
         sized() ==> final(b).asked() <= old(b).asked() + 240 * (r.2 - off) + if r.0@.len() > 0 { 112nat } else { 0nat },
-        old(b).n() - final(b).n() <= c_open_byte() * (r.2 - off) + 1,
+        old(b).n() - final(b).n() <= c_open_byte() * (r.2 - off) + 3,
 {
     hide(rfc_unprotect_kp);
     proof {

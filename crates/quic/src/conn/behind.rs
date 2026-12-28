@@ -49,7 +49,7 @@ fn open_one_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u64, Tr
         packet_at(w.d@, off as nat),
         *old(kp) is None,
         !rx_over(None, *old(f) as nat),
-        old(bud).n() >= crate::protect::x_open_work((w.d@.len() - off) as nat),
+        old(bud).n() >= crate::protect::x_open_work((w.d@.len() - off) as nat) + 2,
     ensures
         off < r.2 <= w.d@.len(),
         r.2 < w.d@.len() ==> packet_at(w.d@, r.2 as nat) && *final(kp) is None,
@@ -60,7 +60,7 @@ fn open_one_b(w: &RxArgs, off: usize, kp: &mut Option<KeyPhase>, f: &mut u64, Tr
         r.1 matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         r.0@.len() > 0 || r.1 is Some ==> r.2 - off >= 21,
         sized() ==> final(bud).asked() <= old(bud).asked() + 240 * (r.2 - off) + if r.0@.len() > 0 { 112nat } else { 0nat },
-        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 1,
+        old(bud).n() - final(bud).n() <= c_open_byte() * (r.2 - off) + 3,
 {
     let ghost f0 = *f as nat;
     let r = open_next_b(w, off, kp, f, Tracked(bud));
@@ -76,18 +76,13 @@ impl Connection {
         self.paths.ever(q)
     }
 
-    pub(crate) proof fn lemma_has_ever(c: Connection, q: PathId)
-        ensures
-            c.has_path(q) ==> c.ever_path(q),
-    {
-    }
-
     /// A pass takes nothing from a path's trace.
     pub(crate) proof fn lemma_paths_grew(o: Connection, n: Connection, path: PathId, len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>,
         now: u64, rand: &[u8; RAND_LEN], first: bool, q: PathId)
         requires
             Connection::on_datagram_ensures_b(o, n, path, len, packets, error, now, rand, first),
         ensures
+            o.has_path(q) ==> o.ever_path(q),
             o.ever_path(q) ==> n.ever_path(q) && tr_grew(o.amp_trace(q), n.amp_trace(q)),
     {
         let ps = plains_view(packets@);
