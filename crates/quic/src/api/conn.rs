@@ -1044,6 +1044,13 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);
@@ -1475,6 +1482,13 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
     let ctx_i = SendStream::new(wire::varint::VARINT_MAX);
     let ctx_h = SendStream::new(wire::varint::VARINT_MAX);
     let (local_cids, _t, _w) = LocalCids::new([0u8; 8], [0u8; 16].as_slice());
+    proof {
+        let x = sat_rand().subrange(0, 8);
+        assert(local_cids.ever_spec()[0].0@ =~= x);
+        assert(sat_rand().subrange(24 * 0int, 24 * 0int + 8) =~= x);
+        assert(crate::cid::ever_has_cid(local_cids.ever_spec(), x));
+        assert(crate::cid::draw_refused(local_cids, sat_rand(), 4));
+    }
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
     let peer_cids = PeerCids::new(scid);

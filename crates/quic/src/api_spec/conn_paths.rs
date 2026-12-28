@@ -111,6 +111,11 @@ pub open spec fn v_wants_id(v: SpecConn) -> bool {
     &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
 }
 
+/// An ID still short after `rand` was drawn from: one of its draws was a repeat (`crate::cid::draw_refused`).
+pub open spec fn v_short_refused(v: SpecConn, rand: Seq<u8>) -> bool {
+    v_wants_id(v) ==> crate::cid::draw_refused(v.cids.local_cids, rand, 4)
+}
+
 /// The connection is on the same path, and could go to the same ones.
 pub open spec fn paths_stand(a: crate::path::Paths, b: crate::path::Paths) -> bool {
     &&& a.active_spec() == b.active_spec()

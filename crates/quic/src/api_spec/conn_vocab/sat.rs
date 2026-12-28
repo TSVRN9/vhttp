@@ -913,6 +913,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.now == 0
     &&& z.redraw_at == u64::MAX
     &&& z.hs.hs_path == 0
+    // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
+    &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
     &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
     &&& z.hs.hs_done is No
@@ -2383,6 +2385,8 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
+    // `sat_rand`'s first draw is the handshake's ID again: a short connection has been refused one.
+    &&& crate::cid::draw_refused(z.cids.local_cids, sat_rand(), 4)
     &&& z.redraw_at == u64::MAX
 }
 

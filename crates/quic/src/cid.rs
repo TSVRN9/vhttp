@@ -157,6 +157,42 @@ pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool
     exists|i: int| 0 <= i < v.len() && (#[trigger] v[i]).1@ == t
 }
 
+/// An ID more may be issued under the peer's limit `limit` and ours.
+pub open spec fn room_for_id(l: LocalCids, limit: u64) -> bool {
+    &&& l.active_spec().len() < limit
+    &&& l.active_spec().len() < ISSUE_CAP_ACTIVE
+    &&& l.ever_spec().len() < ISSUE_CAP_LIFETIME
+}
+
+/// One of the first `n` draws of `rand` held a connection ID issued before, or one whose reset token was (`LocalCids::issue` refuses it).
+pub open spec fn draw_refused(l: LocalCids, rand: Seq<u8>, n: int) -> bool {
+    exists|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
+        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))))
+}
+
+/// Refusals stand once more IDs are issued.
+pub proof fn lemma_refused_on(l: LocalCids, l2: LocalCids, rand: Seq<u8>, n: int)
+    requires
+        draw_refused(l, rand, n),
+        l2.reset_key_spec() == l.reset_key_spec(),
+        l2.ever_spec().len() == l.ever_spec().len() + 1,
+        l2.ever_spec().drop_last() == l.ever_spec(),
+    ensures
+        draw_refused(l2, rand, n),
+{
+    let j = choose|j: int| 0 <= j < n && (ever_has_cid(l.ever_spec(), #[trigger] rand.subrange(24 * j, 24 * j + 8))
+        || ever_has_token(l.ever_spec(), rfc_reset_token(l.reset_key_spec(), rand.subrange(24 * j, 24 * j + 8))));
+    let x = rand.subrange(24 * j, 24 * j + 8);
+    if ever_has_cid(l.ever_spec(), x) {
+        let i = choose|i: int| 0 <= i < l.ever_spec().len() && (#[trigger] l.ever_spec()[i]).0@ == x;
+        assert(l2.ever_spec()[i] == l2.ever_spec().drop_last()[i]);
+    } else {
+        let t = rfc_reset_token(l.reset_key_spec(), x);
+        let i = choose|i: int| 0 <= i < l.ever_spec().len() && (#[trigger] l.ever_spec()[i]).1@ == t;
+        assert(l2.ever_spec()[i] == l2.ever_spec().drop_last()[i]);
+    }
+}
+
 /// Every reset token of `v` is the one its CID has under the static key `key`. Opaque (rlimit): the
 /// connection's proofs carry it whole.
 #[verifier::opaque]
@@ -721,6 +757,7 @@ impl LocalCids {
                 &&& r.reset_key_spec() == key@
                 &&& r.active_spec() == seq![(0u64, cid0, o.1)]
                 &&& r.issued() == seq![cid0@]
+                &&& r.ever_spec() == seq![(cid0, o.1)]
                 &&& r.next_seq_spec() == 1
                 &&& r.max_sent_spec() == 0
                 &&& r.pending_spec().len() == 0
@@ -999,6 +1036,8 @@ impl LocalCids {
                     old(self).next_seq_spec(),
                 )
                 &&& final(self).max_sent_spec() == old(self).max_sent_spec()
+                &&& final(self).ever_spec().len() == old(self).ever_spec().len() + 1
+                &&& final(self).ever_spec().drop_last() == old(self).ever_spec()
             },
             r ==> final(self).active_spec().len() <= peer_limit,
             !r ==> *final(self) == *old(self),
