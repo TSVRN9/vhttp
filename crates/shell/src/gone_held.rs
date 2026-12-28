@@ -2,7 +2,7 @@
 //! server need not act on (`may_close`), and the limit of RFC 9000 §8.1 had no room for the CONNECTION_CLOSE (`shut_unsaid`). What the statement
 //! asks of the close is that it did not fit (`!close_fits`); what is said here of the history (`closed_held`) says nothing of the limit: the close
 //! never went, the address was never proved, and the client sent nothing after the datagram with that packet. That the bytes did not allow it is
-//! proved: the clock read that found the close held back (`gone::holds_back`) found the path short of room, the path counted as sent what the acts
+//! proved (carryover e5-deadlines): the clock read that found the close held back (`gone::holds_back`) found the path short of room, the path counted as sent what the acts
 //! sent (`amps`), and as received no less than what the statement counts (`amps_named`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -67,7 +67,8 @@ pub open spec fn held_close_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     &&& forall|x: Addr| #[trigger] one_address(h, l, x) ==> !validated(h, a, x) && silent_after(h, cfg, l, a, s, x)
 }
 
-/// A close of ours that the limit of §8.1 held back from a client that had not proved its address, and no other ground of a drop.
+/// A close of ours that the limit of §8.1 held back from a client that had not proved its address, and no other ground of a drop
+/// (carryover e5-deadlines).
 pub open spec fn closed_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     exists|s: int| #[trigger] held_close_at(h, cfg, l, a, at, s)
 }
