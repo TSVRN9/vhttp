@@ -3,6 +3,7 @@
 //! Here, of the datagrams of one unit (`lemma_fits_act`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use quic::api_spec::p4d::{integ_limit, ku_close_at};
 
 use crate::burst_run::{lemma_spent_weave, spent_by};
 use crate::decided::*;
@@ -79,17 +80,10 @@ pub open spec fn takes_reserve(ps: Seq<SpecOutPacket>) -> bool {
     asks_path(ps) || exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).frames.contains(quic::frame::SpecFrame::HandshakeDone)
 }
 
-/// The life sends nothing but CONNECTION_CLOSE at a later time than the event `h[at]`'s.
-pub open spec fn no_later_send(h: Seq<Ev>, l: Life, at: int) -> bool {
-    forall|i: int| 0 <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at: b, ps, .. } ==> (at < b && ev_now(h[b as int]) != ev_now(h[at])
-        ==> only_closes(ps)))
-}
-
 /// The packets `ps` of the datagram `h[at]`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are
-/// the probe of a PTO. Not said of the window: a datagram that `takes_reserve` at the last time its life sends (carryover mm-path-window).
+/// the probe of a PTO.
 pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps) && no_later_send(h, l, at))
-        && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
+    ||| none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
 
@@ -542,7 +536,7 @@ pub proof fn lemma_none_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// What the history was at step `i` it is in the run cut there.
-proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     requires
         ld_ok(r),
         agrees(a, r, i),
@@ -558,7 +552,7 @@ proof fn lemma_agrees_cut(a: Seq<Act>, r: LdRun, i: int)
     reveal(agrees);
 }
 
-proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
+pub proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecRecord)>, fs: Seq<Flown>, m: Map<PathId, Addr>, q: int)
     requires
         tied(xs, fs, m),
         0 <= q <= xs.len(),
@@ -572,7 +566,7 @@ proof fn lemma_tied_take(xs: Seq<(PacketKind, quic::api_spec::conn_api::SpecReco
 }
 
 /// The flights of one datagram.
-proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
+pub proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
     requires
         y is Sent,
     ensures
@@ -586,6 +580,7 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 }
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -800,7 +795,7 @@ proof fn lemma_keys_woven(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, m: Map
 
 /// No record made room between a datagram's first packet and its last: a poll makes room before it sends (`rooms::rooms_between`).
 #[verifier::spinoff_prover]
-proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
+pub proof fn lemma_no_room(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, p: int, u: int, n: int)
     requires
         crate::rooms::rooms_between(h, r, o, b, xs),
         0 <= o <= p <= u < r.steps.len(),
@@ -945,7 +940,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n < xs.len(),
-        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n) && (takes_reserve(xs[n]->Sent_ps) ==> no_later_send(h, l, xs[n]->Sent_at as int)),
+        f == weave(r, m, true, o, b, xs, n),
         homely_acts(h, f, x),
     ensures
         act_fits(h, cfg, l, x, f, xs[n]),

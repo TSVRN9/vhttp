@@ -90,6 +90,7 @@ pub mod cost;
 pub mod critic;
 pub mod crowd;
 pub mod dropped;
+#[cfg(verus_keep_ghost)]
 pub mod ended;
 pub mod fair;
 /// Proof only.
@@ -144,6 +145,10 @@ pub mod paths_home;
 #[cfg(verus_keep_ghost)]
 pub mod paths_burst;
 #[cfg(verus_keep_ghost)]
+pub mod paths_fits;
+#[cfg(verus_keep_ghost)]
+pub mod paths_fits_run;
+#[cfg(verus_keep_ghost)]
 pub mod paths_kept;
 #[cfg(verus_keep_ghost)]
 pub mod paths_rtt;
@@ -165,6 +170,8 @@ pub mod paths_lasting;
 pub mod paths_counted;
 #[cfg(verus_keep_ghost)]
 pub mod home_end;
+#[cfg(verus_keep_ghost)]
+pub mod ending_home;
 #[cfg(verus_keep_ghost)]
 pub mod rooms;
 #[cfg(verus_keep_ghost)]

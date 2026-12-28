@@ -775,7 +775,7 @@ proof fn lemma_spaced_next(h: Seq<Ev>, o: LdRun, p: LdRun, q: LdRun, xs: Seq<Act
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_spaced_chain(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, gs: Seq<Seq<nat>>, i: int)
+pub proof fn lemma_spaced_chain(h: Seq<Ev>, old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, gs: Seq<Seq<nat>>, i: int)
     requires
         sends_chain(old, c, now, new, chain, paths),
         old.slots[c].q.h3s.conn.v_phase_spec() is Open ==> rec_at(old.slots[c].q.h3s.conn, now),

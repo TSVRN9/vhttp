@@ -38,10 +38,9 @@ Each `_end` lemma is over the whole lives of a run (`exact::lives_are`, `ls`), w
 - Step 3 (`paths_counted::lemma_counted_end`): `counts_right` of every life. Of a client that does not stay, `verdict_left` no longer
   holds a `Counted` that does not grow the window. A `Counted` that grows it still waits on `grows_met` (step 7).
 - Steps 1 and 2 are handed over (`Ready:` commits of this branch).
-- Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so of
-  a connection still open after the transmit it should hold without it (not proved). A transmit that ends the connection drops that unit's
-  recovery acts (`put_all`): a `Counted` before a HANDSHAKE_DONE or path datagram of it would be missing from the life. No such history was
-  built or checked; it would be a gap in how the acts are recorded, not a server bug.
+- Left of step 2: whether the `takes_reserve` escape can go. Recovery's gate blocks every non-probe packet while a lost record waits, so it
+  should (not proved). The gap this note had here, a transmit that ends the connection dropping that unit's recovery acts, was closed by
+  cl-quits: its acts are woven up to the close (`ending_home::lemma_ending_split`), and the `_end` lemmas go through that.
 
 ## Where the server and the statement differed with several paths (M1, M3; branch phase-cl-recpaths-late)
 
@@ -151,3 +150,15 @@ Not done: the packet's steps before its frames (the other spaces' flight, `fligh
 `Persist` and `Dropped`; the unit and the run; `settled`, `all_verdicts`, `waits` and `nears` over several paths. So `paths_told` at
 every view is not proved. The run lemma is to conclude `paths_fits_run::told_views` (branch phase-cl-recpaths3), which step 7 takes. `paths_told` compares a path's window without its epoch (`paths_home::same_cwnd`: recovery starts an
 epoch at each `Reset`, the acts' window does not); the walk says nothing of the window yet, so that wording is not proved.
+
+## Step 7 (branch phase-cl-recpaths3): the datagram, where no record made room
+
+- `quic::api_spec::ld_fits_on`: the send gate on any path `q` (`lemma_fits_on`, `lemma_even_on`, `lemma_no_room_on`).
+- `paths_fits::lemma_path_fits`: under `paths_from` (the unit's start, with `paths_told` at its view), a datagram of a transmit with a packet
+  in flight that takes nothing of the records kept for probes (`!takes_reserve`), or before which no record made room, has
+  `path_fits`: `none_kept` and `flight + ps_flight <= cwnd` on its own address, or it is the probe of a PTO.
+- `paths_fits_run::lemma_data_fits_end`: of every whole life of a run, `data_fits` (every datagram of data with a packet in flight has
+  `path_fits` after the acts before it), given `told_views`: `paths_told` of each open slot at each view. `lemma_path_fits` is called there.
+- Not done: (a) a `takes_reserve` datagram after a poll of its transmit made room: needs the window and `queue_told` carried over `Pump`
+  steps per path (`home_cc::lemma_window_weave` is path 0); (b) wiring `data_fits` into `act_ok` (`paths_here`), which waits for what proves
+  `told_views` (step 4); (c) `grows_met`. `lemma_data_fits_end` has no caller until (b): `proof-callers` names it.
