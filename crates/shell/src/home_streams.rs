@@ -323,6 +323,22 @@ pub proof fn lemma_fed_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_fed_of(cfg, run[k].slots[c].q);
 }
 
+/// What quic asks of the connection for what it says, of the slot.
+pub proof fn lemma_clear_sent(q: SpecQuicServer)
+    requires
+        crate::dropped::slot_sound(q),
+        q.h3s.conn.v_phase_spec() is Open,
+        q.h3s.conn.v_owed_clear(),
+        q.tls.hs.phase is Complete,
+    ensures
+        clear(q.h3s.conn),
+{
+    lemma_slot_inv(q);
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(crate::dropped::slot_sound);
+    }
+}
+
 /// What quic asks of the connection, of the slot.
 pub proof fn lemma_clear(cfg: SpecConfig, q: SpecQuicServer) -> (c0: SpecConn)
     requires
@@ -454,8 +470,9 @@ pub proof fn lemma_kept_at(h: Seq<Ev>, a: Seq<Act>, g: RecFrame) -> (i: int)
 // At a view whose slot has sent all it could
 // =====================================================================================================================
 
-/// The slot of `c` at view `k`, the last, of a client that stayed at `x`: open, its handshake complete, and with nothing left to send.
-pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr) -> bool {
+/// The slot of `c` at view `k`, the last, of a client that stayed at `x`: open, its handshake complete, and with nothing
+/// left to send of what it says it has to.
+pub open spec fn sent_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr) -> bool {
     let w = led_of(run, units, k).0;
     let q = run[k].slots[c].q;
     &&& server_ok_run(h, cfg, run, units)
@@ -468,13 +485,17 @@ pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     &&& crate::dropped::slot_sound(q)
     &&& q.h3s.conn.v_owed_clear()
     &&& hs_complete(h, cfg, ls[w.who[c]], whole_of(run, units, k)[w.who[c]])
-    &&& fed(cfg, q)
+}
+
+/// ... and with nothing left to read.
+pub open spec fn sent_all(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr) -> bool {
+    sent_done(h, cfg, ls, run, units, k, c, x) && fed(cfg, run[k].slots[c].q)
 }
 
 /// What a connection that sent all it could says, a packet not lost says.
 pub proof fn lemma_told_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, g: RecFrame)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
         says_told(run[k].slots[c].q.h3s.conn, g),
     ensures
         kept_in(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], g),
@@ -500,7 +521,7 @@ proof fn lemma_stop_carried(h: Seq<Ev>, a: Seq<Act>, id: u64, code: u64)
 #[verifier::spinoff_prover]
 pub proof fn lemma_stops_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
-        sent_all(h, cfg, ls, run, units, k, c, x),
+        sent_done(h, cfg, ls, run, units, k, c, x),
     ensures
         !owes_stop(h, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
 {
@@ -510,7 +531,7 @@ pub proof fn lemma_stops_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     if owes_stop(h, a, id) {
         lemma_view_frames(h, cfg, run, units, k, c);
         lemma_view_phase(h, cfg, ls, run, units, k, c, x);
-        let _ = lemma_clear(cfg, q);
+        lemma_clear_sent(q);
         let i = choose|i: int| 0 <= i < s.len() && ((#[trigger] s[i]).f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id);
         assert(bare(s)[i] == s[i].f);
         crate::judged::lemma_got(g, id);
@@ -656,6 +677,7 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         !owes_data(h, cfg, whole_of(run, units, k)[led_of(run, units, k).0.who[c]], n),
 {
     hide(sent_all);
+    hide(sent_done);
     hide(max_data);
     hide(kept_out);
     hide(high_all);
@@ -668,6 +690,9 @@ pub proof fn lemma_data_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         lemma_data_room(h, cfg, ls, run, units, k, c, x);
         let (m, first) = (data_limit(logs(run[k].slots[c].q.h3s.conn).0, logs(run[k].slots[c].q.h3s.conn).2), cfg.params@.initial_max_data);
         if m > first {
+            assert(sent_done(h, cfg, ls, run, units, k, c, x)) by {
+                reveal(sent_all);
+            }
             lemma_told_out(h, cfg, ls, run, units, k, c, x, RecFrame::MaxData(m));
         }
         lemma_data_in(h, a, first, m);
