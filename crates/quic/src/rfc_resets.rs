@@ -110,6 +110,7 @@ pub proof fn lemma_held_same(a: SpecConn, b: SpecConn)
     ensures
         tokens_held(b),
 {
+    reveal(tokens_held);
     if b.v_phase_spec() is Open {
         assert forall|t: [u8; 16]| #[trigger] b.cids.tokens_registered.contains(t) implies reset_told(b, t@) by {
             assert(a.cids.tokens_registered.contains(t));
