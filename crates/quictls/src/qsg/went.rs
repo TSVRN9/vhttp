@@ -518,7 +518,7 @@ pub proof fn lemma_went_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     reveal(h3s_step_pump);
 }
 
-proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+pub(super) proof fn lemma_one_born(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
     requires
         quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures

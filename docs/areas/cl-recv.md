@@ -41,6 +41,8 @@ close, and there is a reason for it) still had when it ended (`held_to`; rows e4
 
 `packets_left::lemma_packet_heard` takes `all_heard_out` to the lives with loss recovery's acts and to the master's own reasons, a packet at a time. `assembly::packets_opened` and `errors_answered` ask for what it leaves, `packet_corner`:
 
+(Since batch 10: `packets_opened` is gone, cl-opened2; the corners for a generation left behind and for the log's offsets are closed, and `turned_oddly` is of a packet in error alone.)
+
 | Corner | Why it is not proved | To close |
 |---|---|---|
 | a 1-RTT generation left behind (`packets_left::left_behind`) | the server began a generation of its own within the turn before; or two invariants of the key phase are not stated | row e4-gen-tried |

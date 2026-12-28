@@ -15,7 +15,7 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	383916213e57d5dcc3ae92c259aa7548e193d3289aee3565a2c7e476a06641c0
-root	quic::recv_allowed_err	2d5caa6398c6b48b7b71d53fa166033cf91692a897de766489ac23566bcd27c6
+root	quic::recv_allowed_err	b71c8e498c3c25b9c9c8f27b8489a0645bf602434ed1ae640985285c13007eb2
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
 root	h3::line_allowed_err	87cecce611b021f7d9971f3f96b08b4983ea9d387d76c70ce302c3dc172f1b57
@@ -427,7 +427,7 @@ name	quic::allowed_accept_err	quic::allowed_accept_err	p.dcid	the Destination Co
 name	quic::allowed_accept_err	quic::allowed_accept_err	p.scid	the Source Connection ID field of the first packet that opened (RFC 9000 §17.2)
 name	quic::allowed_accept_err	quic::allowed_accept_err	dcid	the Destination Connection ID field of the datagram's first header (RFC 9000 §17.2)
 name	quic::allowed_accept_err	quic::allowed_accept_err	tp	the transport parameters we send (RFC 9000 §18.2)
-root	quic::allowed_accept_err	30e4a6a46c07676aba042acc0e97db05e31b2bb009d4ed4432f5b0100eaa1218
+root	quic::allowed_accept_err	468d22b9a740f8ce7fec27a5a33b7092126280c53098282aeef354bda767bcb0
 root	shell::allowed_file_err	6085b93f09b39774d5a59d5a4c4f29377305f35fc946df12901e3635fa1eafb4
 root	shell::allowed_socket_err	072e1dbc26f609b147659684503ad28ada4700159d2b8f1b97b6530445315815
 root	shell::allowed_signal_err	15ea5ce140eba45c9a4642c69364b6f823a7478a7da63e3fa24030189134cbd7

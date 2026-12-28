@@ -216,6 +216,7 @@ impl Connection {
         &&& told_same(self.peer_cids, o.peer_cids)
         &&& self.cid_updates == o.cid_updates
         &&& self.issued_g == o.issued_g
+        &&& self.redraw_at == o.redraw_at
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
         &&& self.rx_log == o.rx_log

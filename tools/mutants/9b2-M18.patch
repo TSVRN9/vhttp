@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index b3d5311ad..37c07fd89 100644
+index 20e868a66..47ca09086 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -3758,6 +3758,7 @@ impl SendStream {
+@@ -4003,6 +4003,7 @@ impl SendStream {
              }
              return (false, Ghost(work));
          }

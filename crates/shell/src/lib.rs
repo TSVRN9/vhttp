@@ -280,6 +280,8 @@ pub mod gone_closed;
 #[cfg(verus_keep_ghost)]
 pub mod gone_stop;
 #[cfg(verus_keep_ghost)]
+pub mod gone_tls;
+#[cfg(verus_keep_ghost)]
 pub mod gone_idle;
 /// "Numbers used up", of a state dropped: a connection that its numbers closed had acts that `master::spent` says so of.
 #[cfg(verus_keep_ghost)]
@@ -450,6 +452,9 @@ pub mod birthplace;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod heard_out;
+/// Proof only.
+#[cfg(verus_keep_ghost)]
+pub mod later;
 /// Proof only.
 #[cfg(verus_keep_ghost)]
 pub mod early_home;

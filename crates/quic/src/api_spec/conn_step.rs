@@ -168,6 +168,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -233,6 +234,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::close`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -293,6 +295,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_read`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -360,6 +363,7 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.out_log == old.out_log
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::crypto_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -427,6 +431,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -481,6 +486,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::free_teardown`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -605,6 +611,8 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short is drawn again at once (conn/rx.rs).
+    &&& packets.len() > 0 && new.v_phase_spec() is Open && crate::api_spec::conn_paths::v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -699,6 +707,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_peer_params`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -762,6 +771,7 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_reset_candidate`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -868,6 +878,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::on_tls_alert`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -914,6 +925,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_cid_updates`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -973,6 +985,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_stream_events`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1022,6 +1035,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.rx_log == old.rx_log
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
     &&& new.cids.local_cids.reset_key_spec() == old.cids.local_cids.reset_key_spec()
     &&& new.cids.local_cids.ever_spec() == old.cids.local_cids.ever_spec()
 }
@@ -1157,6 +1171,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1193,6 +1208,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1233,6 +1249,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_stop_sending`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
@@ -1274,6 +1291,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::stream_write`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
