@@ -615,12 +615,6 @@ none quic::payload::more_room Unsupported
 none quic::payload::next_frame Unresolved
 none quic::payload::parse_payload Unsupported
 none quic::payload::push_frame Unresolved
-none quic::pipeline::accept_datagram_b Unsupported
-none quic::pipeline::open_first_b Unsupported
-none quic::pipeline::open_for_b Unsupported
-none quic::pipeline::receive_b Unsupported
-none quic::pipeline::refeed_one_rtt_b Unsupported
-none quic::pipeline::transmit_b Unsupported
 none quic::protect::open_datagram Unsupported
 none quic::protect::open_datagram_b Unsupported
 none quic::protect::open_datagram_w Unsupported

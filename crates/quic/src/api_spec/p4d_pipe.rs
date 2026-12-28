@@ -429,7 +429,7 @@ pub open spec fn h3s_step_receive_kp(
     &&& f1 == o.2
 }
 
-/// `h3s_step_refeed` with the key phase (`H3sKpApi::refeed_kp`).
+/// The glue's refeed step with the key phase (`H3sKpApi::refeed_kp`).
 #[verifier::opaque]
 pub open spec fn h3s_step_refeed_kp(
     old: SpecH3Server,

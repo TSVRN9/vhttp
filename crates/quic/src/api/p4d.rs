@@ -369,7 +369,7 @@ pub trait H3sKpApi: H3ServerApi {
                 + crate::protect::x_open_datagram(d@.len() as nat),
     ;
 
-    /// `H3ServerApi::refeed` with the key phase.
+    /// The datagram's 1-RTT packet again, under the keys the handshake just installed, with the key phase.
     fn refeed_kp(
         &mut self,
         d: &[u8],

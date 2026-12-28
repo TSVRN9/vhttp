@@ -15,16 +15,8 @@ h3::lemma_view_send_body
 h3::lemma_wlen_send_body
 quic::lemma_ans_body
 quic::lemma_cat4
-quic::lemma_crypto_kept_g_elim
-quic::lemma_crypto_kept_g_zero
-quic::lemma_h3s_composes_refeed
-quic::lemma_held_le_backlog
 quic::lemma_long_header_out
 quic::lemma_long_header_parses
-quic::lemma_pipe_le
-quic::lemma_refeed_run
-quic::lemma_refeed_skip
-quic::lemma_room_held
 quictls::lemma_body_kept
 quictls::lemma_send_body_composes
 tls::ext::lemma_bit_zero

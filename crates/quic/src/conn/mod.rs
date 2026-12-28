@@ -279,28 +279,6 @@ proof fn lemma_frames_load_ge(fs: Seq<SpecFrame>)
     }
 }
 
-/// The receive pipeline's bound for a datagram of `n` bytes: `c_unit() + 4` per byte, `c_dgfix()`, `c_gate()`, and twice the streams
-/// a datagram may open (`c_open()`): what they cost, and the room one frame's opening needs in hand. Closed, so callers
-/// outside this module reason with `lemma_pipe_le` only (a product with `c_unit()` slows their proofs).
-pub closed spec fn c_pipe(n: nat) -> nat {
-    c_unit() * n + 4 * n + c_dgfix() + c_gate() + 2 * c_open()
-}
-
-/// `on_datagram_b`'s budget for packets of a load within `n` bytes is within `c_pipe(n)`.
-pub proof fn lemma_pipe_le(ps: Seq<SpecPlain>, n: nat)
-    requires
-        plains_load(ps) <= n,
-    ensures
-        c_dgram(ps) + c_open() <= c_pipe(n),
-{
-    lemma_dgram_load(ps);
-    let load = plains_load(ps);
-    assert(c_unit() * load + 4 * load <= c_unit() * n + 4 * n) by (nonlinear_arith)
-        requires
-            load <= n,
-    ;
-}
-
 /// `backlog_step`'s STREAM half (`Streams::deliver_some` with `B_PUMP`): the delivery, the reaping of the head's
 /// sending part's teardown slot (its own `B_PUMP`, D10 (e)), the id lookup and the entry's removal, and its buffers
 /// freed.
@@ -833,15 +811,6 @@ impl Connection {
         }
     }
 
-    /// Room from the positions held.
-    pub proof fn lemma_room_held(c: Connection, g: nat)
-        requires
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) + g <= crate::crypto_stream::MAX_CRYPTO_HELD,
-        ensures
-            c.crypto_room(g),
-    {
-    }
-
     /// Room for `g` is room for a level's frame of `g` bytes.
     pub proof fn lemma_room_level(c: Connection, k: PacketKind, g: nat)
         requires
@@ -1042,13 +1011,6 @@ impl Connection {
     {
     }
 
-    /// `crypto_kept` is `crypto_kept_g` with no growth, and no packet processed.
-    pub proof fn lemma_crypto_kept_g_zero(c: Connection, o: Connection)
-        ensures
-            c.crypto_kept(o) ==> c.crypto_kept_g(o, 0),
-    {
-    }
-
     pub proof fn lemma_crypto_kept_g_refl(c: Connection, g: nat)
         ensures
             c.crypto_kept_g(c, g),
@@ -1139,66 +1101,6 @@ impl Connection {
             }
         }
         assert forall|k: PacketKind| #[trigger] c.crypto_base_spec(k) <= c.crypto_contiguous_spec(k) by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
-    /// Each level holds at most what the levels hold with their slots.
-    pub proof fn lemma_held_le_backlog(c: Connection)
-        ensures
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= c.crypto_backlog(),
-            forall|k: PacketKind| #[trigger] c.crypto_load(k) <= c.crypto_backlog(),
-    {
-        lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
-        c.crx_i.lemma_load();
-        c.crx_h.lemma_load();
-        c.crx_1.lemma_load();
-        assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= c.crypto_backlog() by {
-            match k {
-                PacketKind::Initial => {},
-                PacketKind::Handshake => {},
-                PacketKind::OneRtt => {},
-            }
-        }
-    }
-
-    /// What `crypto_kept_g` says, in terms quictls can read: `crypto_kept_elim`'s frame, the positions held
-    /// growing by at most `g` at each level and, with the teardown slots, in all.
-    pub proof fn lemma_crypto_kept_g_elim(c: Connection, o: Connection, g: nat)
-        requires
-            c.crypto_kept_g(o, g),
-        ensures
-            forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) + (if crypto_open_level(o, k) {
-                g
-            } else {
-                0
-            }),
-            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= o.crypto_held(k) + g,
-            c.crypto_backlog() <= o.crypto_backlog() + g,
-            c.crypto_base_spec(PacketKind::Initial) >= o.crypto_base_spec(PacketKind::Initial),
-            o.live(PacketKind::OneRtt) ==> c.live(PacketKind::OneRtt),
-            c.peer_tp_known_spec() ==> o.peer_tp_known_spec(),
-            forall|p: nat| #[trigger] o.crypto_received(PacketKind::Initial, p) ==> c.crypto_received(PacketKind::Initial, p),
-            c.crypto_end_spec(PacketKind::Initial) >= o.crypto_end_spec(PacketKind::Initial),
-            c.phase_spec() is Open ==> o.phase_spec() is Open,
-            c.live(PacketKind::Initial) ==> o.live(PacketKind::Initial),
-            c.live(PacketKind::Handshake) ==> o.live(PacketKind::Handshake),
-            c.phase_spec() is Open && c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == o.crypto_base_spec(
-                PacketKind::Initial,
-            ),
-            c.phase_spec() is Open && c.live(PacketKind::Handshake) ==> c.crypto_base_spec(PacketKind::Handshake)
-                == o.crypto_base_spec(PacketKind::Handshake),
-            c.phase_spec() is Open ==> c.crypto_base_spec(PacketKind::OneRtt) == o.crypto_base_spec(PacketKind::OneRtt),
-    {
-        assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= o.crypto_load(k) + (if crypto_open_level(o, k) {
-            g
-        } else {
-            0
-        }) by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},

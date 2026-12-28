@@ -79,18 +79,6 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::receive(self, d, path, now, rand, keys, Tracked(b))
     }
 
-    fn refeed(
-        &mut self,
-        d: &[u8],
-        path: PathId,
-        now: u64,
-        rand: &[u8; RAND_LEN],
-        keys: &[Option<KeyPair>; 3],
-        Tracked(b): Tracked<&mut Budget>,
-    ) {
-        H3ServerG::<C, H>::refeed(self, d, path, now, rand, keys, Tracked(b))
-    }
-
     fn on_datagram(
         &mut self,
         path: PathId,

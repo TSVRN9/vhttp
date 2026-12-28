@@ -640,28 +640,6 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
     ;
 
-    /// `pipeline::refeed_one_rtt`: the datagram's 1-RTT packet again, under the keys the handshake just installed.
-    fn refeed(
-        &mut self,
-        d: &[u8],
-        path: PathId,
-        now: u64,
-        rand: &[u8; RAND_LEN],
-        keys: &[Option<KeyPair>; 3],
-        Tracked(b): Tracked<&mut Budget>,
-    )
-        requires
-            old(self).wf(),
-            // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
-            v_crypto_room(old(self).view().conn, crate::aead::MAX_UDP_PAYLOAD as nat),
-            old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
-        ensures
-            sized() && Self::capped() ==> final(b).asked() <= old(b).asked() + m_h3s_receive(d@.len()),
-            final(self).wf(),
-            h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
-    ;
-
     // ---- the glue's own calls ------------------------------------------------------------------------------------
 
     /// `Connection::on_datagram` on the opened packets, then `pump`.
@@ -1412,31 +1390,6 @@ pub proof fn sat_h3s_receive(
     (h3s_around(c), h3s_around(c2))
 }
 
-/// `refeed`, wherever the pipeline's refeed relation is met.
-pub proof fn sat_h3s_refeed(
-    c: SpecConn,
-    keys: Seq<Option<crate::aead::SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-    c2: SpecConn,
-) -> (r: (SpecH3Server, SpecH3Server))
-    requires
-        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, c2),
-        h3s_silent(c),
-        h3s_silent(c2),
-    ensures
-        r == (h3s_around(c), h3s_around(c2)),
-        h3s_inv(r.0) && h3s_inv(r.1),
-        h3s_step_refeed(r.0, keys, d, path, now, rand, r.1),
-{
-    reveal(h3s_step_refeed);
-    sat_h3s_fresh(c);
-    sat_h3s_fresh(c2);
-    (h3s_around(c), h3s_around(c2))
-}
-
 /// `pump` before h3 starts on a connection that cannot carry it yet: nothing moves, no event.
 pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
     requires
@@ -1636,9 +1589,6 @@ pub proof fn sat_H3ServerApi(
     datagram_len: usize,
     packets: Seq<SpecPlain>,
     error: Option<(u64, SpecPlain)>,
-    cr: SpecConn,
-    keys: Seq<Option<crate::aead::SpecKeyPair>>,
-    d: Seq<u8>,
 )
     requires
         h3s_conn_refl(c),
@@ -1663,19 +1613,13 @@ pub proof fn sat_H3ServerApi(
             Seq::empty(),
         ),
         h3s_step_shutdown(h3s_around(c), h3s_around(c), Seq::empty(), Seq::empty()),
-        // `on_datagram` and `refeed`, wherever the connection's relation is met.
+        // `on_datagram`, wherever the connection's relation is met.
         conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && h3s_silent(cd) && !h3s_can_start(cd) ==> h3s_step_on_datagram(
             h3s_around(c), h3s_around(cd), path, datagram_len, packets, error, now, rand, Seq::empty(), Seq::empty(),
-        ),
-        crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) && h3s_silent(cr) ==> h3s_step_refeed(
-            h3s_around(c), keys, d, path, now, rand, h3s_around(cr),
         ),
 {
     if conn_step_on_datagram(c, cd, path, datagram_len, packets, error, now, rand) && h3s_conn_refl(cd) && h3s_silent(cd) && !h3s_can_start(cd) {
         let _ = sat_h3s_on_datagram(c, cd, path, datagram_len, packets, error, now, rand);
-    }
-    if crate::api_spec::pipe_step::refeed_step(c, keys, d, path, now, rand, cr) && h3s_silent(cr) {
-        let _ = sat_h3s_refeed(c, keys, d, path, now, rand, cr);
     }
     sat_h3s_fresh(c);
     sat_h3s_pump(c);

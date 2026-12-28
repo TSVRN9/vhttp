@@ -22,7 +22,7 @@ use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::pipe_step::{pipe_receive_step, refeed_step};
+use crate::api_spec::pipe_step::pipe_receive_step;
 use crate::aead::SpecKeyPair;
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
 use crate::h3s_event::AppEvent;
@@ -122,25 +122,6 @@ pub proof fn lemma_h3s_composes_receive(
         h3s_step_receive(old, keys, d, path, now, rand, new),
 {
     reveal(h3s_step_receive);
-}
-
-/// `refeed`: `pipeline::refeed_one_rtt` on the connection, nothing else moves.
-pub proof fn lemma_h3s_composes_refeed(
-    old: SpecH3Server,
-    keys: Seq<Option<SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-    new: SpecH3Server,
-)
-    requires
-        refeed_step(old.conn, keys, d, path, now, rand, new.conn),
-        h3s_conn_only(old, new),
-    ensures
-        h3s_step_refeed(old, keys, d, path, now, rand, new),
-{
-    reveal(h3s_step_refeed);
 }
 
 /// `on_datagram`: `ConnApi::on_datagram` on the opened packets (only the connection moves), then `pump`. The glue's

@@ -7,26 +7,72 @@ use quic::aead::*;
 use quic::conn::Connection;
 use quic::datagram::*;
 use quic::frame::Frame;
-use quic::header::initial_dcid;
+use quic::cid::LOCAL_CID_LEN;
+use quic::header::{initial_dcid, parse_header, Header};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::pipeline::*;
 use quic::protect::*;
 use quic::tp::TransportParams;
 use vstd::prelude::Tracked;
 
-// The shipped (budgeted) pipeline, each with a fresh budget (QC-6b: the unbudgeted twins are gone).
-fn accept_datagram(d: &[u8], path: u64, now: u64, rand: &[u8; 129], tp: &TransportParams, keys: &[Option<KeyPair>; 3]) -> (Option<Connection>, ()) {
-    (accept_datagram_b(d, path, now, rand, tp, keys, Tracked::assume_new()), ())
+// The datagram glue around `Connection`, as the server's (`H3ServerG`) does it: open, gate the 1-RTT keys, hand over.
+type Keys = [Option<KeyPair>; 3];
+
+fn open_for(c: &Connection, d: &[u8], keys: [Option<&KeyPair>; 3]) -> Rx {
+    let largest = [c.largest_pn(PacketKind::Initial), c.largest_pn(PacketKind::Handshake), c.largest_pn(PacketKind::OneRtt)];
+    let one = if c.handshake_complete() && matches!(c.phase(), Phase::Open) { keys[2] } else { None };
+    open_datagram_b(d, &[keys[0], keys[1], one], &largest, Tracked::assume_new())
 }
-fn receive(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &[Option<KeyPair>; 3]) {
-    receive_b(c, d, path, now, rand, keys, Tracked::assume_new())
+
+fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
+    rx.packets.iter().all(|p| p.dcid.as_slice() == dcid) && rx.error.as_ref().is_none_or(|(_, h)| h.dcid.as_slice() == dcid)
 }
-fn refeed_one_rtt(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &[Option<KeyPair>; 3]) {
-    refeed_one_rtt_b(c, d, path, now, rand, keys, Tracked::assume_new())
+
+fn accept_datagram(d: &[u8], path: u64, now: u64, rand: &[u8; 129], tp: &TransportParams, keys: &Keys) -> (Option<Connection>, ()) {
+    let accept = || {
+        let dcid = initial_dcid(d).0?;
+        let rx = open_datagram_b(d, &[keys[0].as_ref(), keys[1].as_ref(), None], &[None, None, None], Tracked::assume_new());
+        let p = match rx.packets.first() {
+            Some(p) => p,
+            None => &rx.error.as_ref()?.1,
+        };
+        if p.dcid != dcid {
+            return None;
+        }
+        let mut c = Connection::accept_b(p, d.len(), path, now, rand, tp, Tracked::assume_new())?;
+        c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked::assume_new());
+        Some(c)
+    };
+    (accept(), ())
 }
-fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>) -> Option<u64> {
-    transmit_b(c, now, keys, out, Tracked::assume_new())
+
+fn receive(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &Keys) {
+    let rx = open_for(c, d, lend_keys(keys));
+    c.on_datagram_b(path, d.len(), rx.packets, rx.error, now, rand, Tracked::assume_new());
+    if let Some(tail) = rx.reset_tail {
+        c.on_reset_candidate(&tail, now);
+    }
+}
+
+fn refeed_one_rtt(c: &mut Connection, d: &[u8], path: u64, now: u64, rand: &[u8; 129], keys: &Keys) {
+    if !c.handshake_complete() || !matches!(c.phase(), Phase::Open) || d.len() > quic::aead::MAX_UDP_PAYLOAD {
+        return;
+    }
+    let first = match parse_header(d, LOCAL_CID_LEN).0 {
+        Some(Header::Long { dcid, .. }) | Some(Header::Short { dcid, .. }) | Some(Header::UnsupportedVersion { dcid, .. }) => dcid,
+        None => return,
+    };
+    let rx = open_for(c, d, [None, None, keys[2].as_ref()]);
+    if all_to(&rx, &first) {
+        c.on_datagram_b(path, 0, rx.packets, rx.error, now, rand, Tracked::assume_new());
+    }
+}
+
+fn transmit(c: &mut Connection, now: u64, keys: &Keys, out: &mut Vec<u8>) -> Option<u64> {
+    out.clear();
+    let d = c.poll_transmit_b(now, Tracked::assume_new())?;
+    protect_datagram(&d, keys, out);
+    Some(d.path)
 }
 
 /// Server view: Initial keys only.

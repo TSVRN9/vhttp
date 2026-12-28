@@ -394,21 +394,6 @@ pub open spec fn h3s_step_receive(
     &&& h3s_conn_only(old, new)
 }
 
-/// `pipeline::refeed_one_rtt` on the connection: only the connection moves.
-#[verifier::opaque]
-pub open spec fn h3s_step_refeed(
-    old: SpecH3Server,
-    keys: Seq<Option<SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-    new: SpecH3Server,
-) -> bool {
-    &&& refeed_step(old.conn, keys, d, path, now, rand, new.conn)
-    &&& h3s_conn_only(old, new)
-}
-
 /// The connection's view, for callers that only name the glue's.
 pub open spec fn h3s_conn(s: SpecH3Server) -> SpecConn {
     s.conn

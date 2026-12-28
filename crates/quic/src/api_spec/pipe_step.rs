@@ -114,36 +114,6 @@ pub open spec fn all_to_spec(rx: SpecRx, dcid: Seq<u8>) -> bool {
     &&& rx.error matches Some((_, h)) ==> h.dcid == dcid
 }
 
-/// `pipeline::refeed_one_rtt(c, d, path, now, rand, keys)`: only an open, complete connection is refed; only the
-/// 1-RTT packet can open; it is processed only if it, and any error, has the first header's DCID (RFC 9000 §12.2); the
-/// datagram was already counted, so it counts 0 bytes.
-#[verifier::opaque]
-pub open spec fn refeed_step(
-    c: SpecConn,
-    keys: Seq<Option<SpecKeyPair>>,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    rand: Seq<u8>,
-    n: SpecConn,
-) -> bool {
-    if !c.v_live(PacketKind::OneRtt) || !(c.v_phase_spec() is Open) {
-        n == c
-    } else {
-        match rfc_header(d, LOCAL_CID_LEN as nat) {
-            None => n == c,
-            Some(h) => {
-                let rx = rx_of(c, seq![None, None, keys[2]], d);
-                if all_to_spec(rx, header_dcid(h)) {
-                    conn_step_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand)
-                } else {
-                    n == c
-                }
-            },
-        }
-    }
-}
-
 /// `pipeline::accept_datagram(d, path, now, rand, local_tp, keys)`: a client Initial whose first packet (or error
 /// header) carries the first header's DCID, accepted by `Connection::accept`, then the whole datagram to
 /// `on_datagram`. `c0` is the accepted connection before its first datagram.
