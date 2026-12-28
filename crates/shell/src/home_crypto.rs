@@ -738,6 +738,7 @@ pub open spec fn crypto_rests(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     &&& stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x)
     &&& rec_lets(run[k].slots[c].q)
     &&& run[k].slots[c].q.h3s.conn.v_crypto_out()
+    &&& run[k].slots[c].q.h3s.conn.v_probes_out()
     &&& crate::dropped::slot_sound(run[k].slots[c].q)
     &&& crate::slot_paths::slot_on_paths(run[k].slots[c])
     &&& may_go(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]])
@@ -830,6 +831,12 @@ proof fn lemma_hs_free(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
         crate::home_first::lemma_first_view(h, cfg, ls, run, units, k, c, x);
         lemma_slot_zero();
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(q.h3s.conn, PacketKind::Handshake);
+        lemma_sent_count(h, cfg, run, units, k, c);
+        crate::home_road::lemma_early_number_left(h, w.ls[j].acts, q, PacketKind::Initial);
+        assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+            reveal(crate::dropped::slot_sound);
+        }
+        lemma_hs_kept_of(q.h3s.conn);
         quic::api_spec::road_early::lemma_early_crypto_gone(q.h3s.conn, PacketKind::Handshake);
     }
 }
