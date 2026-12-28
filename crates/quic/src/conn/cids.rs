@@ -3147,6 +3147,8 @@ proof fn lemma_part_op_le(p: SendStream)
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3193,6 +3195,8 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
+        // A live space's CRYPTO data is never reset.
+        !(old(p).state() is ResetSent),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
         old(bud).n() >= c_ack_part(),
     ensures
@@ -3641,6 +3645,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -3657,6 +3662,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_acked_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -3996,6 +4002,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_i);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_i, *offset, *len as u64, false, Tracked(bud));
                     proof {
@@ -4012,6 +4019,7 @@ impl Connection {
                     proof {
                         lemma_ctx_both(*old(self));
                         lemma_ctx_done(c, self.live_h);
+                        c.lemma_wf();
                     }
                     part_lost_b(&mut self.ctx_h, *offset, *len as u64, false, Tracked(bud));
                     proof {

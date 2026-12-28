@@ -129,7 +129,7 @@ pub open spec fn crypto_exact(m: Multiset<PieceKey>, f: Set<(u64, u64)>) -> bool
     &&& forall|k: Option<u64>, p: (u64, u64)| k is Some || p == bad_piece() ==> #[trigger] m.count((k, p)) == 0
 }
 
-/// 1-RTT: per stream not reset, its pieces, counted, are exactly its flight; none out of range; before the peer's
+/// 1-RTT: per stream not let go, its pieces, counted, are exactly its flight; none out of range; before the peer's
 /// transport parameters, no streams and no STREAM piece.
 pub open spec fn stream_exact(m: Multiset<PieceKey>, st: Option<TxView>, no_peer_tp: bool) -> bool {
     &&& forall|k: Option<u64>| #[trigger] m.count((k, bad_piece())) == 0
@@ -361,7 +361,6 @@ pub(super) proof fn lemma_pieces_poll_stream(
     requires
         pieces_ok(ri, rh, r1, fi, fh, Some(s0.tx_view()), np, pend),
         tx_gained(s0, s1, new),
-        forall|j: u64| #[trigger] s1.send_reset(j) == s0.send_reset(j),
     ensures
         pieces_ok(ri, rh, r1, fi, fh, Some(s1.tx_view()), np, PendPieces { o: pend.o.add(frame_pieces(new)), ..pend }),
 {
@@ -374,7 +373,7 @@ pub(super) proof fn lemma_pieces_poll_stream(
     let v1 = s1.tx_view();
     assert forall|id: u64, p: (u64, u64)| !v1(id).0 && p != bad_piece() implies #[trigger] m2.count((Some(id), p))
         == ind(v1(id).1, p) by {
-        assert(s1.send_reset(id) == s0.send_reset(id));
+        assert(s1.let_go(id) == s0.let_go(id));
         assert(m.count((Some(id), p)) == ind(s0.tx_flight(id), p));
         assert(frame_pieces(new).count((Some(id), p)) + ind(s0.tx_flight(id), p) == ind(s1.tx_flight(id), p));
     }
@@ -417,7 +416,7 @@ pub(super) proof fn lemma_pieces_held(
         if let SpecFrame::Stream { stream_id, offset, data, .. } = f {
             assert(offset + data.len() <= VARINT_MAX);
             if let Some(a) = s {
-                if !a.send_reset(stream_id) {
+                if !a.let_go(stream_id) {
                     assert(k is OneRtt);
                     assert(m.count(key) == ind(a.tx_flight(stream_id), key.1));
                 }
@@ -451,8 +450,7 @@ pub(super) proof fn lemma_pieces_report(
         k is Handshake && crypto_piece_of(f) is Some ==> fh2 == fh.remove(crypto_piece_of(f)->0),
         !(k is Handshake && crypto_piece_of(f) is Some) ==> fh2 == fh,
         (s0 is Some) == (s1 is Some),
-        s0 matches Some(a) ==> tx_kept_but(a, s1->0, piece_stream(f)) && piece_removed(a, s1->0, f) && forall|j: u64|
-            #[trigger] (s1->0).send_reset(j) == a.send_reset(j),
+        s0 matches Some(a) ==> tx_kept_but(a, s1->0, piece_stream(f)) && piece_removed(a, s1->0, f),
     ensures
         pieces_ok(ri, rh, r1, fi2, fh2, tx_view_of(s1), np, pend_with(pend, k, pend_of(pend, k).sub(ms_of(piece_of(f))))),
 {
@@ -476,13 +474,13 @@ pub(super) proof fn lemma_pieces_report(
             assert(k is OneRtt);
             if let Some(a) = s0 {
                 let b = s1->0;
-                if !a.send_reset(stream_id) {
+                if !a.let_go(stream_id) {
                     assert(m.count(key) == ind(a.tx_flight(stream_id), key.1));
                 }
                 assert forall|id: u64, p: (u64, u64)| !b.tx_view()(id).0 && p != bad_piece() implies #[trigger] m12.count(
                     (Some(id), p),
                 ) == ind(b.tx_view()(id).1, p) by {
-                    assert(b.send_reset(id) == a.send_reset(id));
+                    assert(b.tx_out(id).0 == false && !a.tx_out(id).0);
                     assert(m1.count((Some(id), p)) == ind(a.tx_flight(id), p));
                 }
             }
@@ -494,7 +492,7 @@ pub(super) proof fn lemma_pieces_report(
             assert forall|id: u64, p: (u64, u64)| !b.tx_view()(id).0 && p != bad_piece() implies #[trigger] m12.count(
                 (Some(id), p),
             ) == ind(b.tx_view()(id).1, p) by {
-                assert(b.send_reset(id) == a.send_reset(id));
+                assert(b.tx_out(id) == a.tx_out(id));
                 assert(m1.count((Some(id), p)) == ind(a.tx_flight(id), p));
                 if k is OneRtt {
                     if let Some(key) = piece_of(f) {
@@ -529,7 +527,7 @@ pub(super) proof fn lemma_pieces_frame(
     assert forall|id: u64, p: (u64, u64)| !s1.tx_view()(id).0 && p != bad_piece() implies #[trigger] m1.count(
         (Some(id), p),
     ) == ind(s1.tx_view()(id).1, p) by {
-        assert(s1.send_reset(id) == s0.send_reset(id));
+        assert(s1.tx_out(id) == s0.tx_out(id));
     }
 }
 
@@ -546,7 +544,7 @@ pub(super) proof fn lemma_pieces_new(
 )
     requires
         pieces_ok(ri, rh, r1, fi, fh, st, true, pend),
-        forall|id: u64| !#[trigger] s.send_reset(id),
+        forall|id: u64| !#[trigger] s.let_go(id),
         forall|id: u64| #[trigger] s.tx_flight(id) == Set::<(u64, u64)>::empty(),
     ensures
         st is None,

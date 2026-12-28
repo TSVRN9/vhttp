@@ -35,6 +35,7 @@ use quic::frame::SpecFrame;
 use quic::h3s_resets::carries;
 use quic::h3s_rxall::h3s_read;
 use quic::h3s_whyread::*;
+use h3::api_spec::h3_refused::tight;
 use quic::h3s_whyrun::bytes_why;
 use quic::reassembly::{rfc_contiguous, rfc_prefix, rfc_received};
 use quic::route::ConnId;
@@ -55,6 +56,15 @@ verus! {
 #[verifier::opaque]  // else every lemma that names it reaches QPACK's tables
 pub open spec fn read_reason(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64, code: u64) -> bool {
     read_ids(a).contains(id) && (rfc_h3_abort(h3_seen(h, l, a), id, h3_read(a, id).1, code) || code == H3_REQUEST_REJECTED && turns_away(h, l, a, id))
+}
+
+/// Of the reasons to stop reading request `id` with `code`, one to give up its answer too: its stream error; or, for H3_REQUEST_REJECTED,
+/// a GOAWAY, or a limit of the client's SETTINGS that the answer of h3's own does not fit (`master::cuts_answer`, but for the reply, which
+/// `master::resets_unreplied` has).
+#[verifier::opaque]
+pub open spec fn answer_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, code: u64) -> bool {
+    ||| rfc_request_stream(h3_seen(h, l, a).req[id], h3_read(a, id).1).1 == Some(ReqError::Stream(code))
+    ||| code == H3_REQUEST_REJECTED && (turns_away(h, l, a, id) || over_their_limit(h, cfg, l, a, id))
 }
 
 /// The application was given the request, and its response was refused: the client's SETTINGS allow no header section as large.
@@ -78,6 +88,12 @@ spec fn tells(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServ
     &&& forall|id: u64| id % 2 == 0 ==> #[trigger] h3_read(a, id) == h3s_read(q.h3s, id)
     &&& forall|y: u64| q.h3s.h3.v_goaways().len() > 0 && q.h3s.h3.v_goaways().last() <= y ==> #[trigger] turns_away(h, l, a, y)
     &&& forall|x: u64| #[trigger] cancelled_for(q, x) ==> over_there(h, cfg, l, a, x)
+    &&& no_room(q) ==> forall|x: u64| (#[trigger] owed_reply(h, cfg, a, x)) is Some ==> over_their_limit(h, cfg, l, a, x)
+}
+
+/// The client's limit, as `q` holds it, has room for no answer.
+pub open spec fn no_room(q: SpecQuicServer) -> bool {
+    tight(q.h3s.h3.v_peer_max_field_section())
 }
 
 /// Frame `f`, sent after the acts `a`.
@@ -86,7 +102,7 @@ pub open spec fn abort_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f:
     match f {
         SpecFrame::ResetStream { stream_id: id, error_code: code, .. } => {
             ||| id % 4 == 0 && crate::master::echoes_stop(g, id, code)
-            ||| id % 4 == 0 && read_reason(h, l, a, id, code)
+            ||| id % 4 == 0 && read_reason(h, l, a, id, code) && answer_given_up(h, cfg, l, a, id, code)
             ||| id % 4 == 0 && reset_by(g, id) && (code == H3_REQUEST_INCOMPLETE || code == H3_REQUEST_CANCELLED)
             ||| id % 4 == 0 && refused_late(h, cfg, l, a, id, code)
         },
@@ -166,13 +182,15 @@ proof fn lemma_read_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q:
         tells(h, cfg, l, a, q),
     ensures
         read_reason(h, l, a, id, code) || refused_late(h, cfg, l, a, id, code),
+        gives_up(q.h3s, id, code) ==> read_reason(h, l, a, id, code) && answer_given_up(h, cfg, l, a, id, code) || refused_late(h, cfg, l, a, id, code),
         id % 4 == 0 && h3_read(a, id) == h3s_read(q.h3s, id),
 {
     hide(rfc_request_stream);
     hide(rfc_contiguous);
     assert(id % 4 == 0 && id % 2 == 0);
     assert(h3_read(a, id) == h3s_read(q.h3s, id) && (cancelled_for(q, id) ==> over_there(h, cfg, l, a, id))
-        && (q.h3s.h3.v_goaways().len() > 0 && q.h3s.h3.v_goaways().last() <= id ==> turns_away(h, l, a, id))) by {
+        && (q.h3s.h3.v_goaways().len() > 0 && q.h3s.h3.v_goaways().last() <= id ==> turns_away(h, l, a, id))
+        && (no_room(q) && owed_reply(h, cfg, a, id) is Some ==> over_their_limit(h, cfg, l, a, id))) by {
         reveal(tells);
     }
     let fs = bare(frames_in(h, a));
@@ -188,6 +206,36 @@ proof fn lemma_read_reason(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q:
     if rfc_h3_abort(z, id, fin, code) && !rfc_h3_abort(t, id, fin, code) {
         assert(code == H3_REQUEST_REJECTED && gs.len() > 0 && id >= gs.last());
         assert(turns_away(h, l, a, id));
+    }
+    if gives_up(q.h3s, id, code) && rfc_h3_abort(z, id, fin, code) {
+        lemma_given_up(h, cfg, l, a, id, code, no_room(q), gs);
+    }
+}
+
+/// `answer_given_up`, from what quic has of a reset.
+#[verifier::spinoff_prover]
+proof fn lemma_given_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64, code: u64, full: bool, gs: Seq<u64>)
+    requires
+        id % 4 == 0,
+        read_ids(a).contains(id),
+        h3_seen(h, l, a).req[id] == read_bytes(h, a, id),
+        rfc_h3_abort(RfcH3Trace { req: Map::empty().insert(id, read_bytes(h, a, id)), uni: Map::empty(), goaways: gs }, id, h3_read(a, id).1, code),
+        code != H3_NO_ERROR,
+        code == H3_REQUEST_REJECTED ==> full || gs.len() > 0 && id >= gs.last(),
+        gs.len() > 0 && gs.last() <= id ==> turns_away(h, l, a, id),
+        full && owed_reply(h, cfg, a, id) is Some ==> over_their_limit(h, cfg, l, a, id),
+    ensures
+        answer_given_up(h, cfg, l, a, id, code),
+{
+    hide(rfc_request_stream);
+    hide(over_their_limit);
+    reveal(answer_given_up);
+    let b = read_bytes(h, a, id);
+    let fin = h3_read(a, id).1;
+    if rfc_request_stream(b, fin).1 != Some(ReqError::Stream(code)) && !(gs.len() > 0 && id >= gs.last()) {
+        assert(code == H3_REQUEST_REJECTED && full);
+        h3::api_spec::h3_own::lemma_answered_status(b, fin);
+        crate::theorem::lemma_reply_cases(cfg, b);
     }
 }
 
@@ -292,12 +340,52 @@ proof fn lemma_over_later(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: 
 {
     lemma_unsaid_read(a, b, id);
     reveal(over_there);
+    lemma_limit_later(h, h2, cfg, l, m, a, b, id);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_limit_later(h: Seq<Ev>, h2: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>, id: u64)
+    requires
+        over_their_limit(h, cfg, l, a, id),
+        unsaid(a, b),
+        calm_on(a, b),
+    ensures
+        over_their_limit(h2, cfg, m, b, id),
+{
     lemma_unsaid_ids(a, b);
-    lemma_calm_bytes(h, h2, a, b, id);
     assert forall|x: u64| #[trigger] read_bytes(h2, b, x) == read_bytes(h, a, x) by {
         lemma_calm_bytes(h, h2, a, b, x);
     }
     lemma_over_same(h, h2, cfg, l, m, a, b, id);
+}
+
+/// The limit of view `k`, after the acts `a` of its life and more.
+#[verifier::spinoff_prover]
+proof fn lemma_full(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: Life, a: Seq<Act>, b: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        a == led_of(run, units, k).0.ls[led_of(run, units, k).0.who[c]].acts,
+        unsaid(a, b),
+        calm_on(a, b),
+    ensures
+        no_room(run[k].slots[c].q) ==> forall|x: u64| (#[trigger] owed_reply(h, cfg, b, x)) is Some ==> over_their_limit(h, cfg, m, b, x),
+{
+    hide(server_ok_run);
+    let w = led_of(run, units, k).0;
+    lemma_slot_known(h, cfg, run, units, k, c);
+    crate::used::lemma_cfg_at(h, cfg, run, units, k);
+    let (g, l, q) = (run[k].hist, w.ls[w.who[c]], run[k].slots[c].q);
+    if no_room(q) {
+        assert forall|x: u64| (#[trigger] owed_reply(h, cfg, b, x)) is Some implies over_their_limit(h, cfg, m, b, x) by {
+            lemma_calm_bytes(g, h, a, b, x);
+            assert(owed_reply(g, cfg, l.acts, x) == owed_reply(h, cfg, b, x));
+            crate::not_cut::lemma_tight_over(g, cfg, l, q, x);
+            lemma_limit_later(g, h, cfg, l, m, l.acts, b, x);
+        }
+    }
 }
 
 proof fn lemma_unsaid_ids(a: Seq<Act>, b: Seq<Act>)
@@ -499,6 +587,7 @@ proof fn lemma_tells_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     }
     lemma_away(h, cfg, run, units, ls, k, c, i, a);
     lemma_cancels(h, cfg, run, units, k, c, l, a0, a);
+    lemma_full(h, cfg, run, units, k, c, l, a0, a);
     lemma_tells_made(h, cfg, l, a, old.slots[c].q, chain[i + 1]);
 }
 
@@ -510,6 +599,7 @@ proof fn lemma_tells_made(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
         forall|id: u64| id % 2 == 0 ==> #[trigger] h3_read(a, id) == h3s_read(q.h3s, id),
         forall|y: u64| p.h3s.h3.v_goaways().len() > 0 && p.h3s.h3.v_goaways().last() <= y ==> #[trigger] turns_away(h, l, a, y),
         forall|x: u64| #[trigger] cancelled_for(p, x) ==> over_there(h, cfg, l, a, x),
+        no_room(p) ==> forall|x: u64| (#[trigger] owed_reply(h, cfg, a, x)) is Some ==> over_their_limit(h, cfg, l, a, x),
     ensures
         tells(h, cfg, l, a, q),
 {
@@ -914,15 +1004,18 @@ proof fn lemma_let_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Ac
 {
     hide(rfc_h3_abort);
     hide(over_their_limit);
+    hide(rfc_request_stream);
     if let SpecFrame::ResetStream { stream_id: id, .. } | SpecFrame::StopSending { stream_id: id, .. } = f {
         assert(h3_read(a, id) == h3_read(b, id));
         assert(read_bytes(h, a, id) == read_bytes(h, b, id));
         assert(turns_away(h, l, a, id) ==> turns_away(h, m, b, id));
         reveal(read_reason);
         reveal(over_there);
-        if over_there(h, cfg, l, a, id) {
+        reveal(answer_given_up);
+        if over_their_limit(h, cfg, l, a, id) {
             lemma_over_same(h, h, cfg, l, m, a, b, id);
         }
+        assert(h3_seen(h, l, a).req[id] == h3_seen(h, m, b).req[id]);
     }
 }
 

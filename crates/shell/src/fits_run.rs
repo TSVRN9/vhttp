@@ -760,7 +760,7 @@ pub proof fn lemma_polls_low(e: LdRun, r: LdRun)
     lemma_low_on(e, r);
 }
 
-proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
+pub proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
     requires
         forall|v: int| 0 <= v < xs.len() ==> !((#[trigger] xs[v]) is Sent),
     ensures
@@ -778,7 +778,7 @@ proof fn lemma_unflown(h: Seq<Ev>, xs: Seq<Act>)
 
 /// A unit that sent no datagram of the life.
 #[verifier::spinoff_prover]
-proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
+pub proof fn lemma_still_low(h: Seq<Ev>, e: LdRun, r: LdRun, tx: bool, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>)
     requires
         e.steps.len() == 0 || all_low(e),
         r.grew(e),
@@ -848,7 +848,7 @@ proof fn lemma_low_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_low_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+pub proof fn lemma_low_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= i < units.len(),
@@ -974,7 +974,7 @@ proof fn lemma_weave_upto(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: S
     }
 }
 
-proof fn lemma_weave_first(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
+pub proof fn lemma_weave_first(r: LdRun, m: Map<PathId, Addr>, tx: bool, o: int, b: Seq<Act>, xs: Seq<Act>, n: int)
     requires
         0 <= n <= xs.len(),
     ensures

@@ -431,4 +431,28 @@ pub proof fn lemma_lift_unreplied(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServ
     }
 }
 
+/// ... and of a life with loss recovery's acts in it.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unreplied_whole(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
+    requires
+        crate::strip::same_life(l, m),
+        resets_unreplied(l),
+    ensures
+        resets_unreplied(m),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> unreplied(m.acts, ps)) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
+            let n = crate::blind::lemma_same_at(h, cfg, l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            assert(unreplied(l.acts, ps));
+            assert forall|y: u64| #[trigger] was_replied(m.acts, y) implies was_replied(l.acts, y) by {
+                reveal(crate::strip::same_life);
+                crate::blind::lemma_blind_replied(m.acts, l.acts, y);
+            }
+        }
+    }
+}
+
 } // verus!

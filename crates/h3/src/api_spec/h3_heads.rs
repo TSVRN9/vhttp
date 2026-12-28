@@ -44,7 +44,7 @@ pub open spec fn heads_first(s: Seq<SpecReqEvent>) -> bool {
 }
 
 /// A request stream has one header section, first.
-proof fn lemma_heads_first(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
+pub(super) proof fn lemma_heads_first(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool)
     requires
         heads_first(acc),
         (ph is AwaitHeaders) == (acc.len() == 0),

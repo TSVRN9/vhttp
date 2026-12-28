@@ -521,7 +521,7 @@ proof fn lemma_stop_ends(s0: Streams, s1: Streams, f: SpecFrame, x: u64)
         let p = s0.entries@[k].send->0;
         p.lemma_wf();
         reveal(wf_fins);
-        assert(fin_of(s0.entries@[k]) ==> ended_rec(s0.fins@.fins, s0.resets@, x));
+        assert(fin_of(s0.entries@[k]) ==> s0.fins@.fins.contains(x));
     } else if x % 4 == 0 {
         reveal(wf_entries);
         reveal(wf_fins);
