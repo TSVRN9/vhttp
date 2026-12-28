@@ -695,6 +695,15 @@ impl SpecConn {
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
+    /// The redraw of a connection ID still owed, if one is armed.
+    pub closed spec fn v_redraw_term(&self) -> Option<u64> {
+        if self.redraw_at < u64::MAX {
+            Some(self.redraw_at)
+        } else {
+            None
+        }
+    }
+
     /// When the handshake must have completed; none once it has.
     pub closed spec fn v_hs_term(&self) -> Option<u64> {
         if self.live.complete {
@@ -853,6 +862,7 @@ impl SpecConn {
         &&& later(self.v_ld_timer(), now)
         &&& later(self.v_idle_term(), now)
         &&& later(self.v_hs_term(), now)
+        &&& later(self.v_redraw_term(), now)
         &&& self.v_acks_later(now)
         &&& forall|q: PathId|
             #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q), self.v_pto_spec())
@@ -1351,6 +1361,7 @@ impl SpecConn {
             Phase::Open => {
                 &&& covers(r, self.v_idle_term())
                 &&& covers(r, self.v_hs_term())
+                &&& covers(r, self.v_redraw_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
@@ -1377,6 +1388,7 @@ impl SpecConn {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
                 &&& later(self.v_hs_term(), now)
+                &&& later(self.v_redraw_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(

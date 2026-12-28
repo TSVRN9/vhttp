@@ -209,6 +209,7 @@ impl Connection {
             cid_updates,
             tokens_registered,
             issued_g: Ghost(ig0),
+            redraw_at: u64::MAX,
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
             routed_g: Ghost(Set::empty()),

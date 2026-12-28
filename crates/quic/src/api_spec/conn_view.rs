@@ -155,6 +155,8 @@ pub struct SpecConn {
     pub rs: Option<SpecRecovery>,
     /// Every step loss recovery took (RFC 9002; `ld_run`), which led to `rs` (`conn_ld_ok`).
     pub ld: super::ld_run::LdRun,
+    /// The clock at the datagram that armed the redraw of a connection ID still owed; `u64::MAX`: none armed.
+    pub redraw_at: u64,
 }
 
 } // verus!

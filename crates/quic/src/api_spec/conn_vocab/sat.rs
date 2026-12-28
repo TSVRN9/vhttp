@@ -911,6 +911,7 @@ pub open spec fn sat_frame() -> SpecFrame {
 pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     let z = w.zp;
     &&& z.now == 0
+    &&& z.redraw_at == u64::MAX
     &&& z.hs.hs_path == 0
     &&& z.paths.paths.wf()
     &&& z.hs.hs_dl == hs_deadline(0)
@@ -1027,6 +1028,8 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         lc: SpecLifecycle { idle: IdleTimer { last: w.zo.now, eliciting_since_rx: false }, ..w.zo.lc },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
         rx_log: w.zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: w.zo.out_log.len(), p: w.pkt }),
+        // RFC 9000 §5.1.1: the connection is short of IDs, so the datagram leaves the redraw due at once.
+        redraw_at: w.zo.now,
         ..w.zo
     }
     &&& w.zs.spaces.recv_1.received_pns() == Set::<u64>::empty().insert(0)
@@ -2380,6 +2383,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
+    &&& z.redraw_at == u64::MAX
 }
 
 /// No timer on a ready view but that of the one ACK owed, `max_ack_delay` after its packet came at time 0: no idle timeout
@@ -3181,6 +3185,7 @@ proof fn lemma_sat_blocked(z: SpecConn)
         z.spaces.recv_1.eliciting_since_ack() == 0,
         z.hs.hs_dl > 0,
         z.lc.lc.phase_spec() is Open,
+        z.redraw_at == u64::MAX,
     ensures
         z.v_timers_later(0),
 {
@@ -3594,6 +3599,7 @@ proof fn lemma_timers_same(a: SpecConn, b: SpecConn, t: u64)
         a.v_idle_term() == b.v_idle_term(),
         a.v_hs_term() == b.v_hs_term(),
         a.v_pto_spec() == b.v_pto_spec(),
+        a.redraw_at == b.redraw_at,
         forall|k: PacketKind| #[trigger] a.v_rs_term(k) == b.v_rs_term(k),
         a.v_timers_later(t),
     ensures
@@ -3611,6 +3617,7 @@ proof fn lemma_sat_released_terms(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         w.zs.lc == w.zr.lc,
+        w.zs.redraw_at == w.zr.redraw_at,
         w.zs.paths == w.zr.paths,
         w.zs.v_idle_term() == w.zr.v_idle_term(),
         w.zs.v_hs_term() == w.zr.v_hs_term(),
@@ -3937,11 +3944,12 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     }
     lemma_sat_open_trace(w, p);
     lemma_sat_open_limits(w, p);
-    assert(conn_sat_open_at(w.zu, w.tp_peer)) by {
+    let zu = SpecConn { redraw_at: u64::MAX, ..w.zu };
+    assert(conn_sat_open_at(zu, w.tp_peer)) by {
         lemma_sat_open_inv(w, p);
-        assert(sat_open_ready(w.zu, w.tp_peer));
-        lemma_sat_room(w.zu);
-        lemma_sat_open_at(w.zu, w.tp_peer);
+        assert(sat_open_ready(zu, w.tp_peer));
+        lemma_sat_room(zu);
+        lemma_sat_open_at(zu, w.tp_peer);
     }
 }
 

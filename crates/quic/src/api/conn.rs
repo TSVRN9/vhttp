@@ -1121,6 +1121,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zc = SpecConn {
         lc: SpecLifecycle { lc: lc_closed, idle },
@@ -1303,7 +1304,8 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_evidence(w)
     &&& conn_sat_open_inv(w)
     &&& conn_sat_open_trace(w)
-    &&& conn_sat_open_at(w.zu, w.tp_peer)
+    // `zu` with no redraw armed: the ops that leave a view as it is, `on_timeout` among them, take one with nothing due.
+    &&& conn_sat_open_at(SpecConn { redraw_at: u64::MAX, ..w.zu }, w.tp_peer)
 }
 
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
@@ -1560,6 +1562,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(local_cids.reset_key_spec()),
         rs: Some(rec_init(0)),
         ld: sat_ld0(),
+        redraw_at: u64::MAX,
     };
     let ghost zq = SpecConn {
         hs: SpecHs { peer_tp: Some(tp_peer), ..zp.hs },
@@ -1607,6 +1610,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut byteq::budget::Budget>) -> (r
         lc: SpecLifecycle { idle: IdleTimer { last: zo.now, eliciting_since_rx: false }, ..zo.lc },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rx_log: zo.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zo.out_log.len(), p: pkt }),
+        redraw_at: zo.now,
         ..zo
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };

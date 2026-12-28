@@ -1523,6 +1523,14 @@ impl LocalCids {
     {
         self.active.len()
     }
+
+    /// The CIDs ever issued, seq 0 and those since retired among them.
+    pub fn ever_len(&self) -> (r: usize)
+        ensures
+            r == self.ever_spec().len(),
+    {
+        self.ever.len()
+    }
 }
 
 /// Removing one entry keeps the sequence numbers ascending and drops its sequence number.

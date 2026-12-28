@@ -601,6 +601,19 @@ pub open spec fn conn_step_on_datagram(
     &&& new.v_phase_spec() is Open ==> new.v_close_spec() is None
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
+    // RFC 9000 §5.1.1: an ID still short after a datagram (its draw refused, or never made) is drawn again at once.
+    &&& packets.len() > 0 && new.v_phase_spec() is Open && v_wants_id(new) ==> new.redraw_at == new.v_now_spec()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# An endpoint SHOULD ensure that its peer has a sufficient number of
+//# available and unused connection IDs.
+/// We may issue a connection ID more: the peer's limit and ours leave room for one.
+pub open spec fn v_wants_id(v: SpecConn) -> bool {
+    &&& v.live.complete
+    &&& v.hs.peer_tp matches Some(t) && v.cids.local_cids.active_spec().len() < t.active_connection_id_limit
+    &&& v.cids.local_cids.active_spec().len() < crate::cid::ISSUE_CAP_ACTIVE
+    &&& v.cids.local_cids.ever_spec().len() < crate::cid::ISSUE_CAP_LIFETIME
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -902,6 +915,7 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
+    &&& new.redraw_at == old.redraw_at
 }
 
 /// `Connection::poll_cid_updates`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,

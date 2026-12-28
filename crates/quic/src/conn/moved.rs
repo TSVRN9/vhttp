@@ -28,7 +28,7 @@ impl Connection {
     /// `issue_cids`: the local CID table and its update queue.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_cids(o: Connection, c: Connection) -> bool {
-        c == (Connection { local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, ..o })
+        c == (Connection { local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, redraw_at: c.redraw_at, ..o })
     }
 
     /// `hold_dcid`, `fresh_dcid`: the paths and the peer's CIDs.
@@ -58,7 +58,7 @@ impl Connection {
     /// `timeout_open_b`: the timers on `rs` and `issue_cids`.
     #[verifier::opaque]
     pub(super) open(super) spec fn moved_open(o: Connection, c: Connection) -> bool {
-        c == (Connection { rs: c.rs, local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, ..o })
+        c == (Connection { rs: c.rs, local_cids: c.local_cids, cid_updates: c.cid_updates, issued_g: c.issued_g, redraw_at: c.redraw_at, ..o })
     }
 
     /// `on_timeout_body_b`: every step's fields, and the stamp.
@@ -75,6 +75,7 @@ impl Connection {
             local_cids: c.local_cids,
             cid_updates: c.cid_updates,
             issued_g: c.issued_g,
+            redraw_at: c.redraw_at,
             ..o
         })
     }
@@ -103,6 +104,7 @@ impl Connection {
         &&& c.written_same(o)
         &&& c.events == o.events
         &&& c.cid_updates == o.cid_updates
+        &&& c.redraw_at == o.redraw_at
         &&& c.tokens_registered == o.tokens_registered
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()

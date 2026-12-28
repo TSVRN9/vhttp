@@ -541,6 +541,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
+            final(self).redraw_at == u64::MAX,
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -566,6 +567,8 @@ impl Connection {
             local_adds(old(self).local_cids, final(self).local_cids),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); crate::cid::lemma_stay_same(self.local_cids, self.local_cids); }
+        // This is the draw an armed redraw waited for.
+        self.redraw_at = u64::MAX;
         if !self.complete {
             return;
         }
@@ -579,7 +582,7 @@ impl Connection {
         while i < 4
             invariant
                 bud.asked() <= old(bud).asked() + 8 * i,
-                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
+                *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, redraw_at: u64::MAX, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
                 self.local_cids.reset_key_spec() == old(self).local_cids.reset_key_spec(),
@@ -1721,6 +1724,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -1825,6 +1829,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..o
             }),
             !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) ==> crate::api::recovery::rec_completed(
@@ -1919,6 +1924,7 @@ impl Connection {
                 hs_done: final(self).hs_done,
                 spin: final(self).spin,
                 local_cids: final(self).local_cids,
+                redraw_at: final(self).redraw_at,
                 ..*old(self)
             }),
             // CONN-IF (G1): no stream state moves.

@@ -98,6 +98,15 @@ impl Connection {
     }
 
     /// When the handshake must have completed; none once it has.
+    /// The redraw of a connection ID still owed, if one is armed (`redraw_at`).
+    pub(super) open(super) spec fn redraw_term(&self) -> Option<u64> {
+        if self.redraw_at < u64::MAX {
+            Some(self.redraw_at)
+        } else {
+            None
+        }
+    }
+
     pub(super) open(super) spec fn hs_term(&self) -> Option<u64> {
         if self.complete {
             None
@@ -314,6 +323,7 @@ impl Connection {
         &&& later(self.ld_timer(), now)
         &&& later(self.idle_term(), now)
         &&& later(self.hs_term(), now)
+        &&& later(self.redraw_term(), now)
         &&& self.acks_later(now)
         &&& forall|q: PathId|
             #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q), self.pto_spec())
@@ -385,6 +395,7 @@ impl Connection {
             Phase::Open => {
                 &&& covers(r, self.idle_term())
                 &&& covers(r, self.hs_term())
+                &&& covers(r, self.redraw_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.rs_term(k))
                 &&& forall|q: PathId|
@@ -436,6 +447,7 @@ impl Connection {
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
         &&& self.hs_path == o.hs_path
+        &&& self.redraw_at == o.redraw_at
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.complete == o.complete
@@ -475,6 +487,7 @@ impl Connection {
             &&& self.local_tp == o.local_tp
             &&& self.peer_tp == o.peer_tp
             &&& self.hs_path == o.hs_path
+            &&& self.redraw_at == o.redraw_at
                 &&& self.live_i == o.live_i
             &&& self.live_h == o.live_h
             &&& self.complete == o.complete
@@ -705,6 +718,7 @@ impl Connection {
             Phase::Open => {
                 &&& later(self.idle_term(), now)
                 &&& later(self.hs_term(), now)
+                &&& later(self.redraw_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
@@ -957,6 +971,7 @@ impl Connection {
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q), pto0),
+            self.redraw_at == u64::MAX,
         ensures
             self.timers_later(t),
     {
@@ -1193,8 +1208,12 @@ impl Connection {
         let ld = self.ld_deadline();
         let r8 = earlier(m3, ld);
         let pd = self.paths.deadline(self.pto());
-        let m7 = earlier(r8, pd);
+        let m6 = earlier(r8, pd);
+        // A connection ID still owed is drawn again at once.
+        let redraw = if self.redraw_at < u64::MAX { Some(self.redraw_at) } else { None };
+        let m7 = earlier(m6, redraw);
         proof {
+            lemma_covers_chain(m7, m6, r8);
             lemma_covers_chain(m7, r8, m3);
             lemma_covers_chain(m7, r8, ld);
             lemma_ld_terms(self.rs.view(), self.ld_env());
@@ -1204,6 +1223,7 @@ impl Connection {
             lemma_covers_chain(m7, m0, mi);
             assert(covers(m7, self.idle_term()));
             assert(covers(m7, self.hs_term()));
+            assert(covers(m7, self.redraw_term()));
             assert forall|k: PacketKind| covers(m7, #[trigger] self.ack_term(k)) by {
                 match k {
                     PacketKind::Initial => lemma_covers_chain(m7, m1, self.ack_term(k)),
@@ -1244,7 +1264,7 @@ impl Connection {
             }
             assert forall|now: u64|
                 #[trigger] later(self.ld_timer(), now) && later(self.idle_term(), now) && later(self.hs_term(), now)
-                    && self.acks_later(now) && (forall|q: PathId|
+                    && later(self.redraw_term(), now) && self.acks_later(now) && (forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(self.paths.path(q), self.pto_spec()))
                 implies later(m7, now) by {
                 assert(later(self.rs_term(PacketKind::Initial), now));
@@ -1319,7 +1339,8 @@ impl Connection {
                 assert(self.paths.has(q) && timed(self.paths.path(q)));
             }
         }
-        idle || hs || ld || due(pd, t)
+        let redraw = self.redraw_at < u64::MAX && self.redraw_at <= t;
+        idle || hs || ld || due(pd, t) || redraw
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
