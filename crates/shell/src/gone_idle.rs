@@ -9,7 +9,7 @@ use crate::blind_gone::{lemma_moved, lemma_rest_else, lemma_rest_failed, lemma_r
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
-use crate::gone_closed::closed_plainly;
+use crate::gone_closed::{closed_by_server, closed_plainly};
 use crate::gone::*;
 use crate::gone_lift::{lemma_lift_from, lift_from};
 use crate::gone_told::*;
@@ -34,10 +34,11 @@ use quic::route::ConnId;
 verus! {
 
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
-/// time, or its path failed with a close to send, and it was not a plain close of the client's (`closed_plainly`; carryover e5-deadlines).
+/// time, or its path failed with a close to send, and it was neither a plain close of the client's (`closed_plainly`) nor a close of ours
+/// (`closed_by_server`; carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| (gone_else(h, a, at) || failed_shut(h, cfg, l, a)) && !closed_plainly(h, cfg, l, a, at)
+    ||| (gone_else(h, a, at) || failed_shut(h, cfg, l, a)) && !closed_plainly(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -642,7 +643,7 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
     let (run, units, ts, ls) = (y.run, y.units, y.ls, y.whole());
     let m = ls[j];
     if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)
-        && closed_plainly(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+        && (closed_plainly(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) || closed_by_server(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at)) {
         let x = choose|x: Addr| #[trigger] one_address(h, m, x);
         assert(same_life(ts[j], m) && life_timed(h, m) && ticks_ok(h, ts[j])) by {
             reveal(same_lives);
@@ -651,8 +652,12 @@ pub proof fn lemma_gone_timed(h: Seq<Ev>, cfg: SpecConfig, y: Story, j: int)
             reveal(same_life);
             lemma_whole_clocked(h, ts[j], m);
         }
-        assert(gone_took(h, cfg, m));
-        crate::gone_closed::lemma_gone_closed(h, cfg, m, x);
+        assert(gone_took(h, cfg, m) && gone_kept(h, cfg, m));
+        if closed_plainly(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
+            crate::gone_closed::lemma_gone_closed(h, cfg, m, x);
+        } else {
+            crate::gone_closed::lemma_gone_ours(h, cfg, m, x);
+        }
     } else if m.acts.len() > 0 && m.acts.last() is Gone && !gone_excused(h, cfg, m, m.acts.drop_last(), m.acts.last()->Gone_at) {
         let x = choose|x: Addr| #[trigger] one_address(h, m, x);
         let n = units.len() as int;
