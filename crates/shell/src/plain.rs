@@ -238,6 +238,51 @@ proof fn lemma_filled_plain(old: SpecServer, u: Unit, new: SpecServer, at: (int,
     }
 }
 
+/// Those of one life.
+#[verifier::spinoff_prover]
+proof fn lemma_whole_tabled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+        0 <= j < ls.len(),
+    ensures
+        forall|i: int| 0 <= i < whole(run, units, ls)[j].acts.len() ==> #[trigger] crate::tabled::internal_known(
+            h, cfg, whole(run, units, ls)[j], whole(run, units, ls)[j].acts, i),
+{
+    hide(run_ok);
+    crate::tabled::lemma_tabled(h, cfg, run, units, ls, j);
+}
+
+/// Each close of INTERNAL_ERROR of the whole lives is known (`tabled`).
+#[verifier::spinoff_prover]
+proof fn lemma_whole_tabled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        lives_are(run, units, ls),
+        run_ok(h, cfg, run, units),
+        lives_told(h, cfg, ls),
+        one_clock(h),
+    ensures
+        ({
+            let ms = whole(run, units, ls);
+            forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() ==> #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i)
+        }),
+{
+    hide(server_ok_run);
+    let ms = whole(run, units, ls);
+    assert(ms.len() == ls.len()) by {
+        crate::woven::lemma_wholes_upto(h, cfg, run, units, units.len() as int, units.len() as int);
+        reveal(lives_are);
+        reveal(wholes);
+    }
+    assert forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() implies #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i) by {
+        lemma_whole_tabled_at(h, cfg, run, units, ls, j);
+    }
+}
+
 /// The whole lives of a run keep the conjuncts of the master theorem that `accounts_proved` has.
 pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
@@ -261,10 +306,7 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
         reveal(all_plain);
     }
     lemma_whole_same(h, cfg, run, units, ls);
-    let ms = whole(run, units, ls);
-    assert forall|j: int, i: int| 0 <= j < ms.len() && 0 <= i < ms[j].acts.len() implies #[trigger] crate::tabled::internal_known(h, cfg, ms[j], ms[j].acts, i) by {
-        crate::tabled::lemma_tabled(h, cfg, run, units, ls, j);
-    }
+    lemma_whole_tabled(h, cfg, run, units, ls);
     crate::blind_rest::lemma_blind_proved(h, cfg, ls, whole(run, units, ls));
 }
 

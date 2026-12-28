@@ -407,6 +407,10 @@ pub proof fn lemma_tracked_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
     lemma_flights_on(s.hist, h, b, b);
     lemma_whole_flights(h, w.ls, fs, j);
     reveal(given_too);
+    assert(forall|k: PacketKind, pn: u64| #[trigger] decided(a, k, pn) ==> !holds(q.h3s.conn.ld.now_state().fl[sp(k)], pn)) by {
+        reveal(agrees);
+        assert(q.h3s.conn.ld.at(q.h3s.conn.ld.steps.len() as int) == q.h3s.conn.ld.now_state());
+    }
     assert(held_tied(h, cfg, ls[j], a, q.h3s.conn.ld, s.slots[c].addrs));
     lemma_tracked_tied(h, cfg, ls[j], a, q.h3s.conn.ld, s.slots[c].addrs);
 }

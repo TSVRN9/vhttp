@@ -626,7 +626,7 @@ pub proof fn lemma_sent_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 /// sent once is out.
 pub open spec fn again_duty(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Duty) -> bool {
     ||| d is Settle || d is Retire || d is Stop
-    ||| d is Echo && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
+    ||| d is Echo
     ||| d is Done && tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS
     ||| d is Crypto && (under_way(h, cfg, l, a, d) || early(h, cfg, l, a, d))
     ||| d matches Duty::Stream(id, o) && o < high(frames_out(h, a), id)

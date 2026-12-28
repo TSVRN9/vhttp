@@ -243,7 +243,6 @@ pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
             &&& !ending(g, cfg, l, a) && !no_path(g, cfg, l, a) && !lapsed(g, cfg, l, a) && !spent(g, cfg, l, a)
             &&& debt(g, cfg, l, a, until, Duty::Echo(n, x))
             &&& may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at]))
-            &&& tracked(g, cfg, l, a) < quic::api::recovery::MAX_RECORDS
         }),
     ensures
         !rests(h, cfg, l),
@@ -255,8 +254,6 @@ pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
 
 /// A PATH_CHALLENGE to be answered is lifted,
 proof fn lemma_echo_lifted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, x: Seq<u8>)
-    requires
-        tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS,
     ensures
         lifted(h, cfg, l, a, Duty::Echo(n, x)),
 {
