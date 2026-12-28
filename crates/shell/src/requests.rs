@@ -38,7 +38,7 @@ pub open spec fn at_rest(s: SpecServer) -> bool {
     &&& !timer_due(s, s.last_now)
 }
 
-proof fn lemma_none_owed(q: SpecQuicServer)
+pub proof fn lemma_none_owed(q: SpecQuicServer)
     requires
         h3s_held_ok(q.h3s),
         !work_due(q),
