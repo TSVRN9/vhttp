@@ -487,7 +487,8 @@ proof fn lemma_heard_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         units[k]->Datagram_now == ev_now(h[at]),
         at == run[k].hist.len(),
         run[k].slots.contains_key(c),
-        route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Existing(c) || route_spec(run[k].route, ev_data(h[at])) == SpecRoute::Reset(c),
+        shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Existing(c)
+            || shell_route(run[k], ev_data(h[at]), ev_peer(h[at])) == SpecRoute::Reset(c),
     ensures
         run[k + 1].hist.len() == at + 1,
 {
@@ -535,6 +536,7 @@ proof fn lemma_one_own(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
                 // The table led it here, by the ID or by the token; either way the unit hears it from there.
                 lemma_table_to(h, cfg, run, units, ls, k, c, j, at);
                 if !given_elsewhere(h, ls, at, j) {
+                    crate::reset_out::lemma_token_addr(h, cfg, run, units, k, c, j, ev_data(h[at]), ev_peer(h[at]));
                     lemma_heard_on(h, cfg, run, units, k, c, at);
                     let e = lemma_shut_life(h, cfg, run, units, ls, k, c, j, at);
                     assert(brought(h, ls[j], at, m, e));

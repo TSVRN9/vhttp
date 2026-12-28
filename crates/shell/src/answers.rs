@@ -487,7 +487,7 @@ pub proof fn lemma_lift_answered(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     let (now, from, d) = (h[at]->Recv_now, h[at]->Recv_from, h[at]->Recv_bytes);
     lemma_prefix(h, cfg, run, units, k + 1);
     assert(old.hist.is_prefix_of(h));
-    if let SpecRoute::Reset(c) = shell_route(old, d, from) {
+    if let SpecRoute::Reset(c) = route_spec(old.route, d) {
         if u is Datagram {
             assert(unit_turn(old, u));
             lemma_tokens_tied(h, cfg, run, units, k);
