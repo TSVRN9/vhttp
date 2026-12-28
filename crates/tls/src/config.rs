@@ -11,6 +11,11 @@ use byteq::live::{copy, marks, octets, room, zeros, Live};
 #[cfg(verus_keep_ghost)]
 use byteq::live::within;
 use crypto::p256::*;
+use byteq::wipe::wipe_prefix;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::wiped;
+#[cfg(verus_keep_ghost)]
+use byteq::wipe::lemma_wiped_rejects;
 use crypto::rsa::*;
 use vstd::prelude::*;
 
@@ -350,6 +355,77 @@ impl ServerConfig {
     #[verifier::type_invariant]
     pub open spec fn inv(&self) -> bool {
         self.wf()
+    }
+}
+
+/// Every secret octet of the key is zero: a P-256 key's d, an RSA key's d, p and q.
+pub open spec fn key_forgotten(k: SigningKey) -> bool {
+    match k {
+        SigningKey::EcdsaP256(d) => wiped(d@),
+        SigningKey::Rsa(k) => wiped(k.0.d@) && wiped(k.0.p@) && wiped(k.0.q@),
+    }
+}
+
+/// A key with one octet of its d left is refused.
+pub proof fn lemma_key_forgotten_rejects(k: SigningKey, j: int)
+    requires
+        match k {
+            SigningKey::EcdsaP256(d) => 0 <= j < d@.len() && d@[j] != 0,
+            SigningKey::Rsa(k) => 0 <= j < k.0.d@.len() && k.0.d@[j] != 0,
+        },
+    ensures
+        !key_forgotten(k),
+{
+    match k {
+        SigningKey::EcdsaP256(d) => lemma_wiped_rejects(d@, j),
+        SigningKey::Rsa(k) => lemma_wiped_rejects(k.0.d@, j),
+    }
+}
+
+/// The key's secret octets zeroed where they lie (tr-43).
+fn forget_key(k: &mut SigningKey)
+    ensures
+        key_forgotten(*final(k)),
+{
+    match k {
+        SigningKey::EcdsaP256(d) => {
+            let n = d.len();
+            let _ = wipe_prefix(d, n);
+        },
+        SigningKey::Rsa(k) => {
+            let n = k.0.d.len();
+            let _ = wipe_prefix(&mut k.0.d, n);
+            let n = k.0.p.len();
+            let _ = wipe_prefix(&mut k.0.p, n);
+            let n = k.0.q.len();
+            let _ = wipe_prefix(&mut k.0.q, n);
+        },
+    }
+}
+
+impl ServerConfig {
+    /// The end of the configuration: its chains back, every key in them zeroed (tr-43). It takes the value, as no
+    /// `ServerConfig` with a zeroed key is `wf`, and its owner calls it when nothing borrows the configuration any more.
+    pub fn into_forgotten(self) -> (r: Vec<CertChain>)
+        ensures
+            r@.len() == self@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> key_forgotten((#[trigger] r@[i]).key),
+    {
+        let ServerConfig { chains, tab: _, cm: _, sm: _, kb: _, cert_msgs: _ } = self;
+        let mut chains = chains;
+        let n = chains.len();
+        let mut i: usize = 0;
+        while i < n
+            invariant
+                i <= n,
+                chains@.len() == n,
+                forall|j: int| 0 <= j < i ==> key_forgotten((#[trigger] chains@[j]).key),
+            decreases n - i,
+        {
+            forget_key(&mut chains[i].key);
+            i += 1;
+        }
+        chains
     }
 }
 
