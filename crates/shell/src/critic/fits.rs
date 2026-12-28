@@ -15,6 +15,7 @@ use crate::stay_sent::windows_fit;
 use crate::theorem::*;
 use quic::api::recovery::BURST;
 use quic::datagram::SpecOutPacket;
+use quic::frame::SpecFrame;
 
 verus! {
 

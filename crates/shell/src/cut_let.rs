@@ -7,6 +7,7 @@ use vstd::prelude::*;
 use crate::hushed::*;
 use crate::master::*;
 use crate::sent_order::*;
+use crate::theorem::*;
 use quic::datagram::SpecOutPacket;
 use quic::frame::SpecFrame;
 
