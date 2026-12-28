@@ -80,8 +80,8 @@ proof fn lemma_right_settled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
             Act::Lost { k, pn, est } => {
                 assert(verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)));
             },
-            Act::Counted { k, pn, .. } => {
-                assert(to_count(h, cfg, l, a.take(i), k, pn));
+            Act::Counted { k, pn, grow } => {
+                assert(to_count(h, cfg, l, a.take(i), k, pn, grow));
             },
             _ => {},
         }
@@ -243,7 +243,7 @@ proof fn lemma_verdicts_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, f: Seq<Act>, 
     assert forall|m: int| 0 <= m < g.len() implies match #[trigger] g[m] {
         Act::Acked { k, pn } => verdict_ok(h, cfg, l, g.take(m), k, pn, None),
         Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, g.take(m), k, pn, Some(est)),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, g.take(m), k, pn),
+        Act::Counted { k, pn, grow } => to_count(h, cfg, l, g.take(m), k, pn, grow),
         _ => true,
     } by {
         if m < f.len() {

@@ -1369,7 +1369,7 @@ proof fn lemma_was_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 /// What a `Counted` act needs.
 #[verifier::opaque]
 spec fn count_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool) -> bool {
-    &&& find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+    &&& find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow)
     &&& grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)
 }
 
@@ -1383,7 +1383,7 @@ proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
         count_fine(h, cfg, l, l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn, l.acts[n]->grow),
 {
     let (a, k, pn) = (l.acts.take(n), l.acts[n]->Counted_k, l.acts[n]->Counted_pn);
-    assert(to_count(h, cfg, l, a, k, pn)) by {
+    assert(to_count(h, cfg, l, a, k, pn, l.acts[n]->grow)) by {
         reveal(ruled);
     }
     assert(l.acts[n]->grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn)) by {
@@ -1395,7 +1395,7 @@ proof fn lemma_was_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: int)
 #[verifier::spinoff_prover]
 proof fn lemma_count_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool)
     requires
-        to_count(h, cfg, l, a, k, pn),
+        to_count(h, cfg, l, a, k, pn, grow),
         grow ==> is_acked(a, k, pn) && window_met(h, cfg, l, a, k, pn),
     ensures
         count_fine(h, cfg, l, a, k, pn, grow),

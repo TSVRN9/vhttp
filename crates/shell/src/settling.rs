@@ -134,26 +134,26 @@ pub open spec fn all_verdicts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     forall|m: int| 0 <= m < a.len() ==> match #[trigger] a[m] {
         Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
         Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, a.take(m), k, pn),
+        Act::Counted { k, pn, grow } => to_count(h, cfg, l, a.take(m), k, pn, grow),
         _ => true,
     }
 }
 
-/// The controller takes a packet that left, counts, was decided, and waits.
+/// The controller takes a packet that left, counts, was decided, and waits; the window grows for none of a space discarded.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64)
+proof fn lemma_taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, pn: u64, grow: bool)
     requires
         0 <= m <= a.len(),
         apart_all(pkts(h, a)),
-        judged(h, a.take(m), Act::Counted { k, pn, grow: false }),
-        crate::ruling::held(h, cfg, l, a.take(m), k),
+        judged(h, a.take(m), Act::Counted { k, pn, grow }),
+        grow ==> crate::ruling::held(h, cfg, l, a.take(m), k),
         forall|i: int| 0 <= i < m ==> match #[trigger] a[i] {
             Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
             Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
             _ => true,
         },
     ensures
-        to_count(h, cfg, l, a.take(m), k, pn),
+        to_count(h, cfg, l, a.take(m), k, pn, grow),
 {
     hide(tls::server::spec_on_crypto);
     reveal(to_count);
@@ -364,14 +364,14 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
     assert forall|m: int| 0 <= m < a.len() implies match #[trigger] a[m] {
         Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(m), k, pn, None),
         Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(m), k, pn, Some(est)),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, a.take(m), k, pn),
+        Act::Counted { k, pn, grow } => to_count(h, cfg, l, a.take(m), k, pn, grow),
         _ => true,
     } by {
         assert(ruled_as(h, cfg, l, at, a.take(m), a[m]) && judged(h, a.take(m), a[m]));
         match a[m] {
             Act::Acked { .. } => lemma_verdict_at(h, cfg, l, at, a, m),
             Act::Lost { .. } => lemma_verdict_at(h, cfg, l, at, a, m),
-            Act::Counted { k, pn, .. } => {
+            Act::Counted { k, pn, grow } => {
                 assert forall|i: int| 0 <= i < m implies match #[trigger] a[i] {
                     Act::Acked { k, pn } => verdict_ok(h, cfg, l, a.take(i), k, pn, None),
                     Act::Lost { k, pn, est } => verdict_ok(h, cfg, l, a.take(i), k, pn, Some(est)),
@@ -381,7 +381,7 @@ pub proof fn lemma_rulings_say(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a
                         lemma_verdict_at(h, cfg, l, at, a, i);
                     }
                 }
-                lemma_taken_ok(h, cfg, l, a, m, k, pn);
+                lemma_taken_ok(h, cfg, l, a, m, k, pn, grow);
             },
             _ => {},
         }

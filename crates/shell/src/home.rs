@@ -371,8 +371,9 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         }
         assert forall|m: int| 0 <= m < ys.len() implies is_rec(#[trigger] ys[m]) && !(ys[m] is Acked) && !(ys[m] is Lost) && (ys[m] matches Act::Counted {
             k,
+            grow,
             ..
-        } ==> !discarded(h, cfg, l, a, k)) by {
+        } ==> (grow ==> !discarded(h, cfg, l, a, k))) by {
             assert(is_rec(ys[m]));
             if ys[m] is Counted {
                 lemma_counted_live(h, cfg, l, a, r, i, addrs, m);
@@ -388,7 +389,7 @@ proof fn lemma_calm_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
     }
 }
 
-/// What the controller takes is of a space in use.
+/// What the controller grows its window for is of a space in use.
 #[verifier::spinoff_prover]
 proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, addrs: Map<PathId, Addr>, m: int)
     requires
@@ -397,7 +398,7 @@ proof fn lemma_counted_live(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r
         0 <= m < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs).len(),
         step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m] is Counted,
     ensures
-        !discarded(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->Counted_k),
+        step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->grow ==> !discarded(h, cfg, l, a, step_acts(r.at(i), r.steps[i].act, r.steps[i].to, addrs)[m]->Counted_k),
 {
     let (s, act, w) = (r.at(i), r.steps[i].act, r.steps[i].to);
     assert(in_time(h, cfg, l, a, s, act)) by {

@@ -180,7 +180,7 @@ pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Ac
         Act::Acked { k, pn } => find_pkt(pkts(h, a), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, a, y) && fated(h, cfg, l, a, y)
             == Some(false),
         Act::Lost { k, pn, est } => lost_ok(h, cfg, l, a, k, pn, est),
-        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y) && (grow ==> is_acked(a, k, pn)
+        Act::Counted { k, pn, grow } => find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow) && (grow ==> is_acked(a, k, pn)
             && window_met(h, cfg, l, a, k, pn)),
         Act::Dropped { to } => drop_ok(h, cfg, l, a, to),
         Act::Path { to } => path_ok(h, cfg, l, a, to),
@@ -1215,10 +1215,21 @@ pub open spec fn quits(a: Seq<Act>, i: int) -> bool {
     }
 }
 
-/// Packet `pn` of `k` left, and the congestion controller has yet to take it.
+//= https://www.rfc-editor.org/rfc/rfc9002#appendix-B.8
+//# OnPacketsLost(lost_packets):
+/// The controller may take packet `y` after the acts `a`: it was acknowledged or declared lost, and not taken. RFC 9002 B.8 answers a loss
+/// when the packet is declared lost, and a server that does so later may find the keys of its space gone (§6.4): it may still take the
+/// packet, and only must not grow the window for it. That each such packet is taken is demanded only while its space is held
+/// (`uncounted`).
+pub open spec fn takeable(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: Pkt, grow: bool) -> bool {
+    &&& y.counts && (is_acked(a, y.k, y.pn) || is_lost(a, y.k, y.pn)) && !is_counted(a, y.k, y.pn)
+    &&& grow ==> !discarded(h, cfg, l, a, y.k)
+}
+
+/// Packet `pn` of `k` left, and the congestion controller may take it.
 #[verifier::opaque]
-pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
-    find_pkt(pkts(h, a), k, pn) matches Some(y) && uncounted(h, cfg, l, a, y)
+pub open spec fn to_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, pn: u64, grow: bool) -> bool {
+    find_pkt(pkts(h, a), k, pn) matches Some(y) && takeable(h, cfg, l, a, y, grow)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
@@ -1241,7 +1252,7 @@ pub open spec fn ruled_right(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         Act::Acked { k, pn } => find_pkt(pkts(h, b), k, pn) matches Some(y) && y.counts && outstanding(h, cfg, l, b, y) && fated(h, cfg, l, b, y)
             == Some(false),
         Act::Lost { k, pn, est } => lost_ok(h, cfg, l, b, k, pn, est),
-        Act::Counted { k, pn, .. } => to_count(h, cfg, l, b, k, pn),
+        Act::Counted { k, pn, grow } => to_count(h, cfg, l, b, k, pn, grow),
         Act::Pto { k } => pto_due(h, cfg, l, b, k),
         Act::Persist { to } => lasts_anew(h, cfg, l, b, to),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => settled(h, cfg, l, b) || ending(h, cfg, l, b) || quits(a, i),

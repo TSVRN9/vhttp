@@ -344,7 +344,7 @@ pub open spec fn tallied(a: Seq<Act>, r: LdRun, i: int) -> bool {
 
 pub open spec fn begun_counted(a: Seq<Act>, v: SpecRecovery) -> bool {
     let b = v.backlog[0];
-    v.backlog.len() > 0 && b.gen == v.space_gen[b.space as int] ==> forall|y: int| 0 <= y < b.next ==> is_counted(a, space_kind(b.space), (#[trigger] b.records[y]).pn)
+    v.backlog.len() > 0 && (b.lost || b.gen == v.space_gen[b.space as int]) ==> forall|y: int| 0 <= y < b.next ==> is_counted(a, space_kind(b.space), (#[trigger] b.records[y]).pn)
 }
 
 /// The acts and the steps decided alike, and the controller took the same packets.
@@ -422,7 +422,7 @@ proof fn lemma_tallied_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     reveal(tallied);
 }
 
-/// The controller takes a packet whose keys are still there: it is counted, and the persistent congestion, if any, is of the batch it ends.
+/// The controller takes a packet, lost or with its keys still there: it is counted, and the persistent congestion, if any, is of the batch it ends.
 #[verifier::spinoff_prover]
 proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     requires
@@ -440,8 +440,8 @@ proof fn lemma_tallied_step(a: Seq<Act>, r: LdRun, i: int, m: Map<PathId, Addr>)
     lemma_front_moves(r, i);
     lemma_counted_cat(a, ys);
     lemma_drawn_grows(r, i, i + 1);
-    let live_front = takes(s, act).len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int];
-    if live_front {
+    let taken_front = takes(s, act).len() > 0 && (s.v.backlog[0].lost || s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int]);
+    if taken_front {
         let c = s.v.backlog[0];
         let f = c.records[c.next as int];
         let k = space_kind(c.space);
@@ -522,12 +522,12 @@ proof fn lemma_front_moves(r: LdRun, i: int)
     }
 }
 
-/// The acts of a step that takes a packet whose keys are there: it is counted first, and the rest are of the batch it ends.
+/// The acts of a step that hands the controller a packet: it is counted first, and the rest are of the batch it ends.
 #[verifier::spinoff_prover]
 pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
     requires
         takes(s, act).len() > 0,
-        s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int],
+        s.v.backlog[0].lost || s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int],
     ensures
         ({
             let (ys, c) = (step_acts(s, act, t, m), s.v.backlog[0]);
@@ -543,7 +543,7 @@ pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, 
 #[verifier::spinoff_prover]
 pub proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
     requires
-        !(takes(s, act).len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int]),
+        !(takes(s, act).len() > 0 && (s.v.backlog[0].lost || s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int])),
     ensures
         forall|n: int| 0 <= n < step_acts(s, act, t, m).len() ==> !((#[trigger] step_acts(s, act, t, m)[n]) is Counted || step_acts(s, act, t, m)[n] is Persist),
 {
@@ -644,7 +644,7 @@ proof fn lemma_counted_anew(a: Seq<Act>, c: Act, r: LdRun, i: int)
         0 <= i < r.steps.len(),
         tallied(a, r, i),
         ends_batch(r, i),
-        r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
+        r.at(i).v.backlog[0].lost || r.at(i).v.backlog[0].gen == r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
         c matches Act::Counted { k, pn, .. } && k == space_kind(r.at(i).v.backlog[0].space) && pn == r.at(i).v.backlog[0].records[r.at(i).v.backlog[0].next as int].pn,
     ensures
         counted_anew(a + seq![c], r.at(i).v.backlog[0]),
@@ -925,6 +925,7 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: L
         known(a, r, v),
         declares(r.at(v), r.steps[v].act, r.at(v + 1).v, 0),
         floored(r, v),
+        forall|k: PacketKind| #[trigger] stamped(r, v, k),
         ordered(r.at(v)),
         level(h, cfg, l, a, x, r.at(v + 1).v.rtt[0], r.steps[v].act->Pump_mad),
         counted_anew(a, r.at(v).v.backlog[0]),
@@ -1014,6 +1015,7 @@ pub open spec fn unpumped_from(r: LdRun, p: int) -> bool {
 pub open spec fn ripe_in(r: LdRun, i: int, j: int, e: SpecPathRtt, mad: u64) -> bool {
     forall|v: int| i <= v < j && (#[trigger] r.steps[v]).act is Pump ==> {
         &&& floored(r, v)
+        &&& forall|k: PacketKind| #[trigger] stamped(r, v, k)
         &&& ordered(r.at(v))
         &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e })
         &&& r.steps[v].act->Pump_mad == mad
@@ -1071,18 +1073,18 @@ proof fn lemma_undeclared(r: LdRun, i: int, m: Map<PathId, Addr>)
     hide(declares);
     let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
     let p = pumps(s, act);
-    if p.len() > 0 && live(s.v, p[0]) {
+    if p.len() > 0 && (p[0].lost || live(s.v, p[0])) {
         lemma_take_front(r, i);
         lemma_take_acts(s, act, t, m);
     }
 }
 
-proof fn lemma_declared_live(r: LdRun, i: int)
+proof fn lemma_declared_taken(r: LdRun, i: int)
     requires
         declares(r.at(i), r.steps[i].act, r.at(i + 1).v, 0),
     ensures
         r.steps[i].act is Pump,
-        pumps(r.at(i), r.steps[i].act).len() > 0 && live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0]),
+        pumps(r.at(i), r.steps[i].act).len() > 0 && (pumps(r.at(i), r.steps[i].act)[0].lost || live(r.at(i).v, pumps(r.at(i), r.steps[i].act)[0])),
 {
 }
 
@@ -1126,7 +1128,7 @@ pub proof fn lemma_declared_acts(r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr
     hide(cc_on_lost);
     hide(cc_on_acked);
     let (s, act, t) = (r.at(i), r.steps[i].act, r.at(i + 1));
-    lemma_declared_live(r, i);
+    lemma_declared_taken(r, i);
     lemma_take_front(r, i);
     lemma_take_acts(s, act, t, m);
     let f = pumps(s, act)[0];
@@ -1157,7 +1159,7 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     assert(ld_ok(r) && homed(r, 0) && unreset(r)) by {
         reveal(beside);
     }
-    lemma_declared_live(r, i);
+    lemma_declared_taken(r, i);
     let c = lemma_declared_acts(r, i, m, x);
     let d = Act::Persist { to: x };
     let cs = seq![c];
@@ -1171,7 +1173,7 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
         lemma_counted_anew(a, c, r, i);
     }
     lemma_level_add(h, cfg, l, a, cs, x, e, mad);
-    assert(floored(r, i) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
+    assert(floored(r, i) && (forall|k: PacketKind| #[trigger] stamped(r, i, k)) && ordered(r.at(i)) && level(h, cfg, l, b, x, t.v.rtt[0], act->Pump_mad)) by {
         reveal(ripe_in);
         reveal(level);
     }
@@ -1497,6 +1499,7 @@ proof fn lemma_ripe_in(e: LdRun, r: LdRun, p: int, mad: u64)
     reveal(ripe_in);
     assert forall|v: int| o <= v < r.steps.len() && (#[trigger] r.steps[v]).act is Pump implies {
         &&& floored(r, v)
+        &&& forall|k: PacketKind| #[trigger] stamped(r, v, k)
         &&& ordered(r.at(v))
         &&& r.at(v + 1).v.rtt[0] == (SpecPathRtt { min: r.at(v + 1).v.rtt[0].min, ..e.now_state().v.rtt[0] })
         &&& r.steps[v].act->Pump_mad == mad

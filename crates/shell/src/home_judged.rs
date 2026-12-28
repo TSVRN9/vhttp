@@ -289,7 +289,49 @@ proof fn lemma_front_kept(r: LdRun, i: int)
     }
 }
 
-/// Acts that count nothing, with a step that takes nothing of a space in use, or none.
+/// The controller judges a pair by a packet of the two's space.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_by(h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Seq<Act>, ys: Seq<Act>, to: Addr, p: int, q: int)
+    requires
+        judged_in_run(h, cfg, l, c, to, p, q),
+    ensures
+        0 <= p < q < pkts(h, c + ys).len(),
+        c.len() > 0 && (c.last() matches Act::Counted { k, .. } && k == pkts(h, c + ys)[p].k),
+{
+    hide(judged_in_run);
+    lemma_judged_facts(h, cfg, l, c, to, p, q);
+    crate::judged_run::lemma_pkts_cat(h, c, ys);
+}
+
+/// A pair that the controller judges by a packet of a space given up is excepted: its keys went.
+#[verifier::spinoff_prover]
+proof fn lemma_judged_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, to: Addr, p: int, q: int)
+    requires
+        ld_ok(r),
+        0 <= i <= j <= i + 1,
+        j <= r.steps.len(),
+        forall|n: int| 0 <= n < ys.len() ==> ((#[trigger] ys[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
+        seen_in_run(h, cfg, l, a + ys, to, p, q),
+        !seen_in_run(h, cfg, l, a, to, p, q),
+    ensures
+        excepted(h, cfg, l, a + ys, r, j, p, q),
+{
+    hide(seen_in_run);
+    hide(judged_in_run);
+    hide(tls);
+    hide(mad_anew);
+    hide(pkts);
+    lemma_seen_split(h, cfg, l, a, ys, to, p, q);
+    let e = choose|e: int| 0 <= e < ys.len() && (#[trigger] ys[e]) is Counted && judged_in_run(h, cfg, l, a + ys.take(e + 1), to, p, q);
+    let c = a + ys.take(e + 1);
+    let rest = ys.skip(e + 1);
+    lemma_judged_by(h, cfg, l, c, rest, to, p, q);
+    assert(c + rest =~= a + ys);
+    assert(c.last() == ys[e]);
+    lemma_gone_range(r, i, j, pkts(h, a + ys)[p].k);
+}
+
+/// Acts that count nothing of a space in use, with a step that takes nothing of one, or none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int, j: int, x: Addr)
     requires
@@ -300,7 +342,7 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         j <= r.steps.len(),
         i < j ==> !takes_live(r.at(i), r.steps[i].act),
         judged_all(h, cfg, l, a, r, i, x),
-        forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Counted),
+        forall|n: int| 0 <= n < ys.len() ==> ((#[trigger] ys[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
     ensures
         judged_all(h, cfg, l, a + ys, r, j, x),
 {
@@ -313,36 +355,56 @@ pub proof fn lemma_judged_more(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     reveal(judged_all);
     let b = a + ys;
     assert forall|to: Addr, p: int, q: int| #[trigger] seen_in_run(h, cfg, l, b, to, p, q) implies fated(h, cfg, l, b, r, j, to, p, q, x) by {
-        lemma_seen_split(h, cfg, l, a, ys, to, p, q);
-        assert(seen_in_run(h, cfg, l, a, to, p, q));
-        lemma_seen_lost(h, cfg, l, a, to, p, q);
-        crate::judged_run::lemma_pkts_cat(h, a, ys);
-        assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
-        if persisted(h, a, to, p, q) {
-            lemma_persisted_more(h, a, ys, to, p, q);
-        } else if excepted(h, cfg, l, a, r, i, p, q) {
-            lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
-        } else if their_mad(tls(h, cfg, l, a).1) != their_mad(tls(h, cfg, l, b).1) {
-            lemma_mad_more(h, cfg, l, a, ys, q);
-            assert(excepted(h, cfg, l, b, r, j, p, q)) by {
-                reveal(excepted);
-            }
-        } else if i < j {
-            let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
-            let mad = their_mad(tls(h, cfg, l, a).1);
-            let c = r.at(i).v.backlog[0];
-            if takes(r.at(i), r.steps[i].act).len() > 0 {
-                lemma_front_gone(r, i, y, z, mad);
-                assert(excepted(h, cfg, l, a, r, i, p, q)) by {
+        if !seen_in_run(h, cfg, l, a, to, p, q) {
+            lemma_judged_gone(h, cfg, l, a, ys, r, i, j, to, p, q);
+        } else {
+            lemma_seen_lost(h, cfg, l, a, to, p, q);
+            crate::judged_run::lemma_pkts_cat(h, a, ys);
+            assert(pkts(h, b)[p] == pkts(h, a)[p] && pkts(h, b)[q] == pkts(h, a)[q]);
+            if persisted(h, a, to, p, q) {
+                lemma_persisted_more(h, a, ys, to, p, q);
+            } else if excepted(h, cfg, l, a, r, i, p, q) {
+                lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
+            } else if their_mad(tls(h, cfg, l, a).1) != their_mad(tls(h, cfg, l, b).1) {
+                lemma_mad_more(h, cfg, l, a, ys, q);
+                assert(excepted(h, cfg, l, b, r, j, p, q)) by {
                     reveal(excepted);
                 }
-                lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
-            } else {
-                lemma_front_kept(r, i);
-                lemma_first_kept(r, i, 0);
+            } else if i < j {
+                let (y, z) = (pkts(h, a)[p], pkts(h, a)[q]);
+                let mad = their_mad(tls(h, cfg, l, a).1);
+                let c = r.at(i).v.backlog[0];
+                if takes(r.at(i), r.steps[i].act).len() > 0 {
+                    lemma_front_gone(r, i, y, z, mad);
+                    assert(excepted(h, cfg, l, a, r, i, p, q)) by {
+                        reveal(excepted);
+                    }
+                    lemma_excepted_more(h, cfg, l, a, ys, r, i, j, p, q);
+                } else {
+                    lemma_front_kept(r, i);
+                    lemma_first_kept(r, i, 0);
+                }
             }
         }
     }
+}
+
+/// A batch whose keys went is of a space given up.
+proof fn lemma_stale_gone(r: LdRun, i: int)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        r.at(i).v.backlog.len() > 0,
+        r.at(i).v.backlog[0].gen != r.at(i).v.space_gen[r.at(i).v.backlog[0].space as int],
+    ensures
+        given_up(r.at(i), space_kind(r.at(i).v.backlog[0].space)),
+{
+    let c = r.at(i).v.backlog[0];
+    lemma_fit(r, i);
+    assert(c.space < 3 && c.gen <= r.at(i).v.space_gen[c.space as int]) by {
+        reveal(rec_inv);
+    }
+    assert(sp(space_kind(c.space)) == c.space);
 }
 
 /// A batch whose keys went is of a space given up.
@@ -357,11 +419,31 @@ proof fn lemma_front_gone(r: LdRun, i: int, y: Pkt, z: Pkt, mad: u64)
 {
     let c = r.at(i).v.backlog[0];
     let (u, v) = choose|u: int, v: int| #[trigger] shown_in(c, y, z, mad, u, v);
-    let (g, k) = lemma_batch_whole(r, i, 0);
-    assert(loses_at(r, g, k, 0));
-    quic::api_spec::ld_late::lemma_flight_live(r, g, k);
-    assert(r.steps[g].act is Lost);
-    assert(c.gen == 0);
+    lemma_stale_gone(r, i);
+    assert(sp(space_kind(c.space)) == sp(y.k));
+}
+
+/// A step that takes no packet of a space in use counts only packets of spaces given up.
+proof fn lemma_counts_gone(r: LdRun, i: int, m: Map<PathId, Addr>)
+    requires
+        ld_ok(r),
+        0 <= i < r.steps.len(),
+        !takes_live(r.at(i), r.steps[i].act),
+    ensures
+        forall|n: int| 0 <= n < step_acts(r.at(i), r.steps[i].act, r.steps[i].to, m).len() ==> ((#[trigger] step_acts(
+            r.at(i),
+            r.steps[i].act,
+            r.steps[i].to,
+            m,
+        )[n]) matches Act::Counted { k, .. } ==> given_up(r.at(i), k)),
+{
+    let (s, act, t) = (r.at(i), r.steps[i].act, r.steps[i].to);
+    if takes(s, act).len() > 0 && s.v.backlog[0].lost && s.v.backlog[0].gen != s.v.space_gen[s.v.backlog[0].space as int] {
+        lemma_taken_act(s, act, t, m);
+        lemma_stale_gone(r, i);
+    } else {
+        lemma_untaken_acts(s, act, t, m);
+    }
 }
 
 /// Two packets of `k` that one step lost, as the acts have them: the earlier is the earlier record.
@@ -956,7 +1038,7 @@ pub proof fn lemma_judged_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     if takes_live(r.at(i), r.steps[i].act) {
         lemma_judged_taken(h, cfg, l, a, r, i, fs, m, x, e, mad);
     } else {
-        lemma_untaken_acts(r.at(i), r.steps[i].act, r.steps[i].to, m);
+        lemma_counts_gone(r, i, m);
         lemma_judged_more(h, cfg, l, a, ys, r, i, i + 1, x);
     }
 }

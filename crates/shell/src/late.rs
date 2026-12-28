@@ -139,8 +139,8 @@ pub proof fn lemma_rulings_lose(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
 pub proof fn lemma_rulings_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, ys: Seq<Act>)
     requires
         rulings(h, cfg, l, at, a),
-        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) && !(ys[i] is Acked) && !(ys[i] is Lost) && (ys[i] matches Act::Counted { k, .. }
-            ==> !discarded(h, cfg, l, a, k)),
+        forall|i: int| 0 <= i < ys.len() ==> is_rec(#[trigger] ys[i]) && !(ys[i] is Acked) && !(ys[i] is Lost) && (ys[i] matches Act::Counted { k, grow, .. }
+            ==> (grow ==> !discarded(h, cfg, l, a, k))),
     ensures
         rulings(h, cfg, l, at, a + ys),
     decreases ys.len(),
@@ -151,16 +151,19 @@ pub proof fn lemma_rulings_take(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         let zs = ys.drop_last();
         assert forall|i: int| 0 <= i < zs.len() implies is_rec(#[trigger] zs[i]) && !(zs[i] is Acked) && !(zs[i] is Lost) && (zs[i] matches Act::Counted {
             k,
+            grow,
             ..
-        } ==> !discarded(h, cfg, l, a, k)) by {
+        } ==> (grow ==> !discarded(h, cfg, l, a, k))) by {
             assert(zs[i] == ys[i]);
         }
         lemma_rulings_take(h, cfg, l, at, a, zs);
         let y = ys[ys.len() - 1];
         assert(is_rec(y));
-        if let Act::Counted { k, .. } = y {
-            lemma_rec_keep(h, cfg, l, a, zs, k);
-            reveal(held);
+        if let Act::Counted { k, grow, .. } = y {
+            if grow {
+                lemma_rec_keep(h, cfg, l, a, zs, k);
+                reveal(held);
+            }
         }
         assert(a + ys =~= (a + zs).push(y));
         lemma_rulings_push(h, cfg, l, at, a + zs, y);

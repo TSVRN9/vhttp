@@ -38,7 +38,7 @@ pub open spec fn held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: Pack
 
 /// The act `y` after `a` acknowledges or loses what the last packet opened did; and before it is a packet or a clock's reading, nothing
 /// that the last one decided is left (`over`). Only acts of recovery came since that packet (`fresh`). A loss that it did not decide has
-/// another reason (`late::slack`), by the round trip to `at`. The controller takes no packet of a space discarded.
+/// another reason (`late::slack`), by the round trip to `at`. The window grows for no packet of a space discarded.
 pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq<Act>, y: Act) -> bool {
     match y {
         Act::Acked { k, pn } => !decided(a, k, pn) ==> fresh(a) && forall|j: int| #[trigger] known(h, a, k, pn, j) ==> fated(h, cfg, l, a, pkts(h, a)[j])
@@ -55,7 +55,7 @@ pub open spec fn ruled_as(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, a: Seq
             pn,
         )),
         Act::Tick { .. } | Act::Opened { .. } | Act::Sent { .. } => over(h, cfg, l, a),
-        Act::Counted { k, .. } => held(h, cfg, l, a, k),
+        Act::Counted { k, grow, .. } => grow ==> held(h, cfg, l, a, k),
         _ => true,
     }
 }
@@ -134,7 +134,7 @@ pub proof fn lemma_rulings_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: Addr, 
         rulings(h, cfg, l, at, a),
         !(y is Opened) && !(y is Acked) && !(y is Sent),
         y matches Act::Lost { k, pn, est } ==> slack(h, cfg, l, at, a, k, pn) && est == rtt(h, cfg, l, a, at),
-        y matches Act::Counted { k, .. } ==> held(h, cfg, l, a, k),
+        y matches Act::Counted { k, grow, .. } ==> grow ==> held(h, cfg, l, a, k),
     ensures
         rulings(h, cfg, l, at, a.push(y)),
 {
