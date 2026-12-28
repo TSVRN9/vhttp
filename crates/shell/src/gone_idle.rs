@@ -5,7 +5,7 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
-use crate::blind_gone::{lemma_moved, lemma_rest_else, lemma_rest_failed, lemma_rest_last};
+use crate::blind_gone::{lemma_moved, lemma_rest_failed, lemma_rest_last, lemma_rest_said};
 use crate::blind_rest::{alike, lemma_folds};
 use crate::calm::{deaf_on, lemma_led_deaf, lemma_unit_deaf};
 use crate::exact::*;
@@ -34,11 +34,11 @@ use quic::route::ConnId;
 verus! {
 
 /// The ways a state may go that is not proved: the client used several addresses, or the acts have a reason to end the connection that is no
-/// time, or its path failed with a close to send, and it was neither a plain close of the client's (`closed_plainly`) nor a close of ours
-/// (`closed_by_server`; carryover e5-deadlines).
+/// time, or a close that may not have gone (to a client that never proved its address, or on a path that failed), and it was neither a plain close
+/// of the client's (`closed_plainly`) nor a close of ours (`closed_by_server`; carryover e5-deadlines).
 pub open spec fn gone_excused(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| !(exists|x: Addr| #[trigger] one_address(h, l, x))
-    ||| (gone_else(h, a, at) || failed_shut(h, cfg, l, a)) && !closed_plainly(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
+    ||| (gone_else_said(h, cfg, l, a, at) || failed_shut(h, cfg, l, a)) && !closed_plainly(h, cfg, l, a, at) && !closed_by_server(h, cfg, l, a, at)
 }
 
 /// What the clock facts of a life need: it began with a packet, and its clock reads are reads, after that datagram and in order.
@@ -600,7 +600,7 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
         stayed(h, led_of(run, units, units.len() as int).0, j, x),
         one_address(h, ls[j], x),
         ls[j].acts.len() > 0 && ls[j].acts.last() is Gone,
-        !gone_else(h, ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
+        !gone_else_said(h, cfg, ls[j], ls[j].acts.drop_last(), ls[j].acts.last()->Gone_at),
         !failed_shut(h, cfg, ls[j], ls[j].acts.drop_last()),
     ensures
         gone_ok(h, cfg, ls[j], ls[j].acts.drop_last()),
@@ -611,9 +611,9 @@ proof fn lemma_lift_timed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     lemma_rest_last(l, m);
     let (a, g) = (l.acts.drop_last(), m.acts.drop_last());
     let at = run[i].hist.len() as int;
-    lemma_gone_how(h, cfg, run, units, ts, i, c);
-    if gone_else(h, a, at) {
-        lemma_rest_else(h, a, g, at);
+    lemma_gone_how_said(h, cfg, run, units, ts, i, c);
+    if gone_else_said(h, cfg, l, a, at) {
+        lemma_rest_said(h, cfg, l, m, a, g, at);
         assert(false);
     } else if failed_shut(h, cfg, l, a) {
         lemma_rest_failed(h, cfg, l, m, a, g);
