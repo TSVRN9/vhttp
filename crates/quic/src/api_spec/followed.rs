@@ -159,7 +159,7 @@ pub proof fn lemma_dgram_followed(o: SpecConn, n: SpecConn, path: PathId, len: u
         }
         lemma_marks_followed(o.rx_log, now, sent, v0, path, len, ps[0].dcid, ps.take(i), took.take(i), v);
         lemma_marked_prefix(path, now, sent, ps, took, i);
-        assert(reaches(n.paths.paths, path) == reaches(v.paths.paths, path));
+        assert(reaches(n.paths.paths, path) ==> reaches(v.paths.paths, path));
         assert(has_dcid(n.paths.paths, path) == has_dcid(v.paths.paths, path));
     }
 }

@@ -8,7 +8,7 @@ use super::conn_on::of_send;
 use super::conn_step::*;
 use super::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
-use super::conn_paths::conn_paths_within;
+use super::conn_paths::{conn_paths_within, small_noted};
 #[cfg(verus_keep_ghost)]
 use super::path_by::path_held;
 use super::path_heard::{lemma_grew_quiet, path_ev_ok, path_frames, frame_out, paths_heard, paths_sent, paths_step, tr, tr_grew, why_ok};
@@ -388,6 +388,115 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
     }
     reveal(paths_heard);
     reveal(conn_fed);
+}
+
+/// A mark that came since `t` came with its event: of the events after `t`, all of them `Small` that set one are at `now` by `pto_us`.
+proof fn lemma_mark_noted(t: Seq<AmpEv>, u: Seq<AmpEv>, now: u64, pto_us: u64)
+    requires
+        tr_grew(t, u),
+        val_run(u).mtu_failed,
+        !val_run(t).mtu_failed,
+        forall|i: int| t.len() <= i < u.len() ==> !((#[trigger] u[i]) is Expired) && (u[i] is Small ==> u[i] == (AmpEv::Small { now, pto_us })),
+    ensures
+        small_noted(t, u, now, pto_us),
+    decreases u.len(),
+{
+    if u.len() == t.len() {
+        assert(u =~= t);
+    } else {
+        let (d, n) = (u.drop_last(), u.len() - 1);
+        assert(u[n] == u.last());
+        if !(u[n] is Small) {
+            assert(val_run(d).mtu_failed);
+            assert forall|i: int| t.len() <= i < d.len() implies !((#[trigger] d[i]) is Expired) && (d[i] is Small ==> d[i] == (AmpEv::Small { now, pto_us })) by {
+                assert(d[i] == u[i]);
+            }
+            assert forall|i: int| 0 <= i < t.len() implies #[trigger] d[i] == t[i] by {
+                assert(u[i] == t[i]);
+            }
+            lemma_mark_noted(t, d, now, pto_us);
+            let i = choose|i: int| t.len() <= i < d.len() && #[trigger] d[i] == (AmpEv::Small { now, pto_us });
+            assert(u[i] == d[i]);
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+//# If a QUIC endpoint determines that the PMTU between any pair of local
+//# and remote IP addresses cannot support the smallest allowed maximum
+//# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+//# packets, except for those in PMTU probes or those containing
+//# CONNECTION_CLOSE frames, on the affected path.
+/// Every mark a received datagram leaves is a determination made in the call, at its time, by the PTO its packets left.
+pub proof fn lemma_small_heard(a: SpecConn, b: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>,
+    now: u64, rand: Seq<u8>)
+    requires
+        a.paths.paths.wf(),
+        b.paths.paths.wf(),
+        conn_step_on_datagram(a, b, path, len, packets, error, now, rand),
+    ensures
+        super::conn_paths::conn_small_heard(a, b),
+{
+    super::conn_on::lemma_on_heard(a, b, path, len, packets, error, now, rand);
+    let w = b.v_rx_paths(a, len as nat, rand);
+    let evs = choose|evs: Seq<crate::conn::RxRecEv>| #[trigger] crate::conn::rx_paths_ok(w, evs, path, packets, b.v_now_spec(), a.v_peer_ack_tp_spec());
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_paths(b, a, len as nat, rand);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_now_spec(b);
+    let cx = crate::conn::RxCx { path, packets, now: b.v_now_spec(), tp: a.v_peer_ack_tp_spec(), len: len as nat, rand, pto: Some(b.v_pto_spec()) };
+    reveal(paths_heard);
+    let (p, q) = (a.paths.paths, b.paths.paths);
+    assert forall|i: PathId| #[trigger] q.has(i) && q.path(i).mtu_failed && !p.path(i).mtu_failed implies small_noted(tr(p, i), tr(q, i), b.now, b.v_pto_spec()) by {
+        let (t, u) = (tr(p, i), tr(q, i));
+        q.lemma_val_run(i);
+        if p.has(i) {
+            p.lemma_val_run(i);
+        } else {
+            assert(!p.ever(i)) by {
+                assert(super::conn_paths::conn_paths_fresh(a, b));
+            }
+            assert(t.len() == 0);
+        }
+        assert forall|n: int| t.len() <= n < u.len() implies !((#[trigger] u[n]) is Expired) && (u[n] is Small ==> u[n] == (AmpEv::Small { now: b.now, pto_us: b.v_pto_spec() })) by {
+            assert(path_ev_ok(tr(q, i)[n], i, evs, w.hs, cx));
+        }
+        lemma_mark_noted(t, u, b.now, b.v_pto_spec());
+    }
+}
+
+/// ... and every mark the timer leaves was due as it was served.
+pub proof fn lemma_small_timed(a: SpecConn, b: SpecConn)
+    requires
+        a.paths.paths.wf(),
+        b.paths.paths.wf(),
+        super::conn_paths::conn_paths_kept(a, b),
+        super::conn_paths::conn_paths_timed(a, b),
+    ensures
+        super::conn_paths::conn_small_timed(a, b),
+{
+    reveal(super::conn_paths::conn_paths_timed);
+    reveal(paths_step);
+    let (p, q) = (a.paths.paths, b.paths.paths);
+    let w = super::path_heard::PathWhy::Timer(a.v_pto_spec());
+    assert forall|i: PathId| #[trigger] q.has(i) && q.path(i).mtu_failed && !p.path(i).mtu_failed implies crate::path::small_due(p.path(i), b.now, a.v_pto_spec()) by {
+        assert(p.has(i));
+        let (t, u) = (tr(p, i), tr(q, i));
+        q.lemma_val_run(i);
+        p.lemma_val_run(i);
+        q.lemma_run_may(i);
+        assert(tr_grew(t, u));
+        assert(u.take(t.len() as int) =~= t);
+        if u.len() == t.len() {
+            assert(u =~= t);
+        }
+        let n = t.len() as int;
+        assert(why_ok(w, tr(q, i)[n], b.now, Seq::empty()));
+        super::path_run::lemma_run_prefix(u, n);
+        if n + 1 < u.len() {
+            assert(why_ok(w, tr(q, i)[n + 1], b.now, Seq::empty()));
+            super::path_run::lemma_run_prefix(u, n + 1);
+        }
+        assert(u.take(n + 1) =~= u);
+    }
 }
 
 /// The whole of a received datagram's work (`pipeline::receive`).

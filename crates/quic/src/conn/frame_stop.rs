@@ -999,7 +999,7 @@ pub proof fn lemma_last_followed(old: SpecConn, new: SpecConn, path: PathId, len
     reveal(packet_runs);
     reveal(gate_moves);
     assert(new.v_recv(PacketKind::OneRtt) == v.v_recv(PacketKind::OneRtt));
-    assert(reaches(new.paths.paths, path) == reaches(v.paths.paths, path));
+    assert(reaches(new.paths.paths, path) ==> reaches(v.paths.paths, path));
 }
 
 proof fn lemma_marks_first(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, v2: SpecConn)
@@ -1834,6 +1834,9 @@ impl Connection {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
                 && #[trigger] packets_from(v0, path, len, ps, n, v, m.view_spec(), err);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
+            if c.phase_spec() is Open {
+                crate::api_spec::conn_paths::lemma_stand(m.paths, c.paths, v.paths.paths);
+            }
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
         }
     }
@@ -1866,6 +1869,9 @@ impl Connection {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(o.view_spec(), path, len, v0)
                 && #[trigger] marks_from(v0, path, len, ps, n, v, m.view_spec(), err, took) && err_new(o.view_spec(), m.view_spec(), len, ps, n, err, took);
             lemma_pns_chain(c.view_spec(), m.view_spec(), v);
+            if c.phase_spec() is Open {
+                crate::api_spec::conn_paths::lemma_stand(m.paths, c.paths, v.paths.paths);
+            }
             assert(packets_from(v0, path, len, ps, n, v, c.view_spec(), err));
             assert(marks_from(v0, path, len, ps, n, v, c.view_spec(), err, took));
             assert(err_new(o.view_spec(), c.view_spec(), len, ps, n, err, took)) by {

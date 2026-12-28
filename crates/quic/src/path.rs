@@ -1526,6 +1526,20 @@ impl Paths {
         assert(path_wf(self.paths@[i]));
     }
 
+    /// ... and each was allowed when it happened.
+    pub proof fn lemma_run_may(&self, id: PathId)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            crate::api_spec::path_run::run_may(self.path(id).amp_trace),
+    {
+        reveal(path_ran);
+        let i = self.index_spec(id)->0 as int;
+        assert(self.ids()[i] == id);
+        assert(path_wf(self.paths@[i]));
+    }
+
     /// A validated path's budget holds nothing back, however much went to it (§8.1 limits what goes "Prior to validating").
     pub proof fn lemma_free(&self, id: PathId)
         requires

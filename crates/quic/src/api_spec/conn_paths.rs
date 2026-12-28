@@ -255,6 +255,24 @@ pub open spec fn conn_small_polled(old: SpecConn, new: SpecConn, r: Option<SpecO
     &&& r matches Some(d) ==> new.paths.paths.path(d.path).mtu_failed ==> crate::conn::mtu_failed_frames(d)
 }
 
+/// The mark a datagram leaves on a path: its history holds the determination (`AmpEv::Small`), made at the call's time by the PTO that the
+/// datagram's packets left. A path that a datagram moved the connection away from is marked so before it is asked anew (`ask_moved`).
+pub open spec fn conn_small_heard(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] new.paths.paths.has(q) && new.paths.paths.path(q).mtu_failed && !(old.paths.paths.path(q).mtu_failed)
+        ==> small_noted(tr(old.paths.paths, q), tr(new.paths.paths, q), new.now, new.v_pto_spec())
+}
+
+/// From the history `t` to `u` a path was found too small at `now`, by the PTO `pto_us`.
+pub open spec fn small_noted(t: Seq<AmpEv>, u: Seq<AmpEv>, now: u64, pto_us: u64) -> bool {
+    exists|i: int| t.len() <= i < u.len() && #[trigger] u[i] == (AmpEv::Small { now, pto_us })
+}
+
+/// The marks the timer leaves: on the paths marked before, and on those whose check for 1200 bytes was due as it was served.
+pub open spec fn conn_small_timed(old: SpecConn, new: SpecConn) -> bool {
+    forall|q: PathId| #[trigger] new.paths.paths.has(q) && new.paths.paths.path(q).mtu_failed ==> old.paths.paths.path(q).mtu_failed
+        || crate::path::small_due(old.paths.paths.path(q), new.now, old.v_pto_spec())
+}
+
 /// `conn_small_polled` refuses a poll that sends a STREAM frame where the check was due, and one that leaves the path unmarked.
 pub proof fn lemma_small_polled_rejects(old: SpecConn, new: SpecConn, d: SpecOutDatagram, j: int)
     requires

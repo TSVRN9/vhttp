@@ -1593,6 +1593,7 @@ impl Connection {
         requires
             o.wf(),
             cx.len == len,
+            cx.pto == Some(c.pto_spec()),
             sc == (Connection { now: sc.now, chal_used: sc.chal_used, paths: sc.paths, ..o }),
             sc.paths.has(cx.path) == o.paths.has(cx.path),
             !o.paths.has(cx.path) ==> sc.paths == o.paths,

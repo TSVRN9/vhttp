@@ -248,6 +248,7 @@ impl Connection {
         requires
             Connection::rx_work(a, b, e, cx),
             crate::api_spec::path_heard::paths_heard(a.paths, b.paths, e, a.hs_path, cx, true),
+            cx.pto == Some(b.pto_spec()),
         ensures
             b.crypto_came(a, cx.packets),
             Connection::rx_steps(a, b, cx),
@@ -282,6 +283,7 @@ impl Connection {
             b.amp_grew(a),
             b.hs_path == a.hs_path,
             Connection::counted(a.paths, b.paths, cx.path, cx.len),
+            cx.pto == Some(c.pto_spec()),
         ensures
             c.crypto_came(a, cx.packets),
             Connection::rx_steps(a, c, cx),
@@ -351,6 +353,7 @@ impl Connection {
             b.amp_grew(a),
             b.hs_path == a.hs_path,
             crate::api_spec::path_heard::paths_heard(a.paths, c.paths, e, a.hs_path, cx, true),
+            cx.pto == Some(c.pto_spec()),
         ensures
             Connection::rx_steps(a, c, cx),
     {
@@ -942,7 +945,8 @@ impl Connection {
     {
         reveal(Connection::rx_work);
         crate::api_spec::path_heard::lemma_heard_pto(a.paths, b.paths, e, a.hs_path, cx, cx2, false);
-        assert forall|t: Seq<RecSt>| rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx) implies #[trigger] rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx2) by {}
+        let t = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx);
+        assert(rx_sound_t(a.rec_st(), b.rec_st(), e, t, cx2));
     }
 
     /// The validations a datagram starts, after its packets.
