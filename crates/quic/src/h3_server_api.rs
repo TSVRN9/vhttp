@@ -121,9 +121,9 @@ pub const H3S_PENDING_CAP: u64 = MAX_LOCAL_STREAMS + 4;
 /// what `h3_server_compose::lemma_h3s_mem_parts` charges to the glue's queue, whatever response size the
 /// application brings. `send_response` takes a response of at most `H3S_PIECE_CAP` and `send_body` at most
 /// `H3S_BODY_CHUNK` bytes a call; the rest of this is h3's own small answers and control-stream writes.
-pub const H3S_PENDING_BYTES: u64 = 0xF_D000;
+pub const H3S_PENDING_BYTES: u64 = 0xF_CB00;
 
-/// The most a response (its encoded head and first piece) the glue accepts at once may be; the 52 KiB above it are for our own small answers.
+/// The most a response (its encoded head and first piece) the glue accepts at once may be; the 0xCB00 bytes above it are for our own small answers.
 pub const H3S_PIECE_CAP: u64 = 0xF_0000;
 
 /// The most body bytes one `send_body` call takes (quiche's `send_body` and quinn's `write` return how many bytes

@@ -353,7 +353,7 @@ pub open spec fn asked_with(e: AmpEv, x: [u8; 8]) -> bool {
 }
 
 /// The data of a kept challenge was sent.
-proof fn lemma_past_asked(t: Seq<AmpEv>, x: [u8; 8]) -> (i: int)
+pub proof fn lemma_past_asked(t: Seq<AmpEv>, x: [u8; 8]) -> (i: int)
     requires
         run_may(t),
         past_has(val_run(t).past, x),
