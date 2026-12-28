@@ -97,10 +97,10 @@ pub trait Io {
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
             // it asked once, and says so; the operator may have asked for the stop, before the datagram was taken from the socket
-            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().told(final(self).seen().rang(old(self).seen())).came(
+            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().signalled(final(self).seen().rang(old(self).seen())).came(
                 came(from, final(buf)@.take(len as int)),
             ).asked(final(self).seen().asks.last()),
-            r is None ==> final(self).seen() == old(self).seen().told(final(self).seen().rang(old(self).seen())).asked(final(self).seen().asks.last()),
+            r is None ==> final(self).seen() == old(self).seen().signalled(final(self).seen().rang(old(self).seen())).asked(final(self).seen().asks.last()),
             final(self).seen().asks.last().got == (r is Some),
             final(self).seen().asks.last().after == old(self).seen().reads.len(),
             wait_until matches Some(t) ==> final(self).seen().asks.last().by_time(t),

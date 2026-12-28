@@ -500,7 +500,7 @@ impl Seen {
     }
 
     /// The operator asked for the stop now, if `t`.
-    pub open spec fn told(self, t: bool) -> Seen {
+    pub open spec fn signalled(self, t: bool) -> Seen {
         if t {
             Seen { acts: self.acts.push(Did::Told), ..self }
         } else {
@@ -583,7 +583,7 @@ pub proof fn lemma_tally_seen(a: Seen, h: Seq<Ev>, e: Ev, b: Seen)
     lemma_reads_push(h, e);
     lemma_pools_push(h, e);
     assert forall|w: Seq<Came>| #[trigger] tallies(a, h, w) implies tallies(b, h.push(e), w) by {
-        if listed(e) is Some {
+        if as_did(e) is Some {
             lemma_follows_both(a.acts, h, w, e);
         } else {
             lemma_follows_event(a.acts, h, w, e);
@@ -596,8 +596,8 @@ pub proof fn lemma_tally_asked(a: Seen, h: Seq<Ev>, t: bool, x: Option<Came>, q:
     requires
         tallies(a, h, Seq::empty()),
     ensures
-        x matches Some(x) ==> tallies(a.told(t).came(x).asked(q), h, seq![x]),
-        x is None ==> tallies(a.told(t).asked(q), h, Seq::empty()),
+        x matches Some(x) ==> tallies(a.signalled(t).came(x).asked(q), h, seq![x]),
+        x is None ==> tallies(a.signalled(t).asked(q), h, Seq::empty()),
 {
     reveal(tallies);
     let none = Seq::<Came>::empty();
@@ -605,7 +605,7 @@ pub proof fn lemma_tally_asked(a: Seen, h: Seq<Ev>, t: bool, x: Option<Came>, q:
         lemma_follows_told(a.acts, h, none);
     }
     if let Some(x) = x {
-        lemma_follows_came(a.told(t).acts, h, x);
+        lemma_follows_came(a.signalled(t).acts, h, x);
         assert(a.got.push(x) =~= got_of(h) + seq![x]);
     }
 }

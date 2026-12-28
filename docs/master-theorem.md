@@ -13,7 +13,8 @@ history is accounted for.
 
 **Not proved yet, but put together.** `Server::boot` ensures `master` as it stands. `turn`, `part` and `stop` ensure `unproved(..) ==> master(..)`
 (`mastered`, crates/shell/src/assembly.rs), of the server's own history, account and measurements. `shell::run` ensures it when the server ends, and
-`host::served` has it of the whole process. `assembly::unproved` is the one place that names what is missing: see "What is left" below. Until it is
+`host::served` has it of the whole process. A server need not end, so the same is a `requires` of each call every turn makes: at every wait it holds of all calls made before, at every datagram sent of those up to the end of the last turn
+(`course::on_course`, `course::underway`), with the history in the order of the calls (`order::follows`). `assembly::unproved` is the one place that names what is missing: see "What is left" below. Until it is
 empty the statement stands as written, and what is not proved is listed here, never weakened there.
 
 ## What is left

@@ -1373,7 +1373,7 @@ impl<S: Sys> Io for Host<S> {
             }
             assert(before_wait(l1, timeout) == l0);
         }
-        let w = self.t.wait(timeout);
+        let w = self.t.wait_on_course(timeout);
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
             assert(waited(l0, self.t.log(), want));
@@ -1390,7 +1390,7 @@ impl<S: Sys> Io for Host<S> {
                 lemma_acts_wait(l0, l1.last()->Clock_r, self.t.log().last(), self.t.sig());
             }
             assert(acts(self.t.log(), self.t.sig()) == told_by(acts(l0, self.t.sig()), self.t.log().last(), self.t.sig()));
-            assert(seen_by(self.t.log(), self.t.sig()) == seen_by(l0, self.t.sig()).told(rung).asked(aq));
+            assert(seen_by(self.t.log(), self.t.sig()) == seen_by(l0, self.t.sig()).signalled(rung).asked(aq));
         }
         if w.0 <= 0 {
             return None;
@@ -1441,7 +1441,7 @@ impl<S: Sys> Io for Host<S> {
         let ghost l0 = self.t.log();
         let (sa, len) = sockaddr_of(&to.b, &to.link);
         let (ctl, cl) = ctl_of(to.b[0] == 4, &to.local);
-        let r = self.t.sendmsg(d, &sa, len, &ctl, cl);
+        let r = self.t.send_underway(d, &sa, len, &ctl, cl);
         proof {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), send_call(self.t.sock(), to, d@, r));
@@ -1467,6 +1467,7 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), clock_call((s, ns)));
             lemma_reads_clock(l0, (s, ns));
+            crate::order::lemma_acts_push(l0, Call::Clock { r: (s, ns) }, self.t.sig());
         }
         micros_x(s, ns)
     }
