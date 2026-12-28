@@ -56,6 +56,9 @@ Branch `phase-cl-gone`, on `phase-cl-acts2`.
   largest acknowledged*, or `PN_MAX`). The proof that makes the excuse (quic `numbered::lemma_end_count`) knows more, `v_no_pn(k)`: it would have to
   hand on that, and a shell lemma would have to turn it into `master::spent` (quic's largest acknowledged against `top_named(frames_in)`, and
   for the Initial and Handshake keys packets against `sealed`). Then the excuse goes altogether.
+  The shell has only the other direction (`sent_from::lemma_told_next`: `!v_no_pn` gives `!untold`, from `lemma_acked_named`: the largest
+  acknowledged is named by a frame). The converse needs every number named to be at most quic's largest acknowledged, which an ACK frame behind
+  the error that stopped its packet would break, so that packet's end has to be taken from `end_at` instead.
 - **`told_retire`.** `on_new_cid_frame` closes only if the connection is `stranded()`. After a NEW_CONNECTION_ID that breaks no rule one ID at or
   past the floor should always be left, so at one address this looks unreachable; needed is that invariant of `PeerCids` and of `settle_ids` in
   quic, and `gone.rs`'s `retire_end` would then have to say "stranded", not only "the last packet retires".
