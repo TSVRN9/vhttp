@@ -90,7 +90,9 @@ round trip, the largest acknowledged, `waits`, `nears` and the rulings as one in
 
 `Pto` and `Persist` sit on the same invariant (`home_fired` reads `home_run::home_slot` at the view; `Persist` of several paths has no
 proof on phase-cl-persist either, which proves it of a client that stayed). **None of `rulings`, `pto_due` or `lasts_anew` is proved of a
-client with several addresses; `verdict_left` and `order_left` are unchanged.**
+client with several addresses; `order_left` is unchanged.** Of `verdict_left`, `decided_once` (proved of every life) is taken out: a
+moved client's `Acked` asks only `acked_rest` (space in use, `fated == Some(false)`), its `Lost` only `lost_rest` (space in use, the
+estimate, the reason); no longer that the packet was sent, counts and was not decided before.
 
 **Proved** (`paths_calm`): a step of recovery that no ACK frame makes and that starts no estimator or path keeps the round trip of every
 path of the table as the acts have it, persistent congestion included (`lemma_paths_calm`, over a stretch of a run
