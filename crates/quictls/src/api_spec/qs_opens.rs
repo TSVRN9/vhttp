@@ -447,6 +447,147 @@ proof fn lemma_shut_one(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, 
     reveal(shut_at);
 }
 
+// ---- no packet in error ----------------------------------------------------------------------------------------------------
+
+/// No key that the log installed, and that is in use, makes a connection error of the packet at `off` of `d` (RFC 9000 §12.4), and none of 1-RTT
+/// opens it: it may open as an Initial or a Handshake packet, a repeated one say, or not at all.
+#[verifier::opaque]
+pub open spec fn errless_at(v: SpecQuicServer, d: Seq<u8>, off: nat) -> bool {
+    forall|k: PacketKind, g: nat, key: SpecKeyPair| #[trigger] key_is(v.log, k, g, key) && !gone(v.tls.cfg, v.tls.tp, v.log, k) && (k is OneRtt
+        ==> done_at(v.tls.cfg, v.tls.tp, v.log)) ==> (unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((q, _)) && (k is OneRtt
+        ==> q is None))
+}
+
+/// The walk of an open connection finds no error in such a datagram, and keeps its last 16 bytes (RFC 9000 §10.3.1).
+#[verifier::spinoff_prover]
+pub proof fn lemma_errless_dropped(v: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        !quic::api_spec::p4d_pipe::rx_over(v.kp, v.failed_lh),
+        quic::codes::MIN_SHORT_PACKET <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        forall|off: nat| packet_at(d, off) ==> #[trigger] errless_at(v, d, off),
+    ensures
+        ({
+            let rx = quic::api_spec::p4d_pipe::rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0;
+            &&& rx.error is None
+            &&& rx.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int))
+        }),
+{
+    lemma_errless_clean(v, d, now);
+    lemma_tail_kept(v, d, now);
+}
+
+proof fn lemma_tail_kept(v: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        !quic::api_spec::p4d_pipe::rx_over(v.kp, v.failed_lh),
+        quic::codes::MIN_SHORT_PACKET <= d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+    ensures
+        quic::api_spec::p4d_pipe::rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0.reset_tail == Some(
+            d.subrange(d.len() - 16, d.len() as int)),
+{
+    hide(quic::api_spec::p4d_pipe::open_from_kp);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_errless_clean(v: SpecQuicServer, d: Seq<u8>, now: u64)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        forall|off: nat| packet_at(d, off) ==> #[trigger] errless_at(v, d, off),
+    ensures
+        quic::api_spec::p4d_pipe::rx_of_kp(v.h3s.conn, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0.error is None,
+{
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(refused_at);
+    hide(packet_at);
+    hide(rx_keys);
+    let c = v.h3s.conn;
+    let (ks, lg) = (rx_keys(v.keys, opens_1rtt(c)), largest3(c));
+    let rx = quic::api_spec::p4d_pipe::rx_of_kp(c, v.keys, v.kp, v.failed_lh, qs_nn(v), d, now).0;
+    assert(rx_ready(v)) by {
+        reveal(opens_ready);
+    }
+    assert(v.keys.len() == 3) by {
+        reveal(rx_ready);
+    }
+    assert(ks.len() == 3 && lg.len() == 3) by {
+        reveal(rx_keys);
+    }
+    lemma_walk_opened(d, ks, v.kp, v.failed_lh, lg, qs_nn(v), now, c.v_pto_spec());
+    if rx.error is Some {
+        let (code, p) = rx.error->0;
+        assert(refused_in(d, ks, v.kp, lg, code, p)) by {
+            reveal(walk_ok);
+        }
+        let off = choose|off: nat| refused_at(d, off, ks, v.kp, lg, code, p);
+        assert(packet_at(d, off)) by {
+            reveal(refused_at);
+        }
+        assert(errless_at(v, d, off));
+        lemma_not_refused(v, d, off, code, p);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_not_refused(v: SpecQuicServer, d: Seq<u8>, off: nat, code: u64, p: SpecPlain)
+    requires
+        opens_ready(v),
+        qs_keys_discarded(v),
+        errless_at(v, d, off),
+    ensures
+        !refused_at(d, off, rx_keys(v.keys, opens_1rtt(v.h3s.conn)), v.kp, largest3(v.h3s.conn), code, p),
+{
+    hide(key_is);
+    hide(unprotected_at);
+    let c = v.h3s.conn;
+    let ks = rx_keys(v.keys, opens_1rtt(c));
+    let (k, x) = (p.kind, space_idx(p.kind) as int);
+    assert(rx_ready(v)) by {
+        reveal(opens_ready);
+    }
+    assert(v.keys.len() == 3) by {
+        reveal(rx_ready);
+    }
+    if ks[x] is Some {
+        assert(ks[x] == v.keys[x]);
+        let lg = largest3(c)[x];
+        let used = keys_at(ks, v.kp, d, off, k, lg);
+        if k is OneRtt {
+            assert(c.v_live(k) && v.kp is Some && done_at(v.tls.cfg, v.tls.tp, v.log)) by {
+                reveal(rx_ready);
+                lemma_ran_done(v);
+            }
+            lemma_largest(v, k);
+            let y = v.kp->0;
+            let sel = sel_at(y, d, off, lg);
+            let key = lemma_sel_logged(v, sel);
+            lemma_not_gone(v, k);
+            lemma_one_errless(v, d, off, k, gen_sel(y.gen, sel), key);
+            lemma_unprotected_rx(d, off, k, key, used, lg);
+        } else {
+            lemma_held_long(v, k);
+            lemma_largest(v, k);
+            lemma_one_errless(v, d, off, k, 0, v.keys[x]->Some_0);
+        }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_one_errless(v: SpecQuicServer, d: Seq<u8>, off: nat, k: PacketKind, g: nat, key: SpecKeyPair)
+    requires
+        errless_at(v, d, off),
+        key_is(v.log, k, g, key),
+        !gone(v.tls.cfg, v.tls.tp, v.log, k),
+        k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log),
+    ensures
+        unprotected_at(d, off, k, key, largest_got(v.log, k)) matches Ok((q, _)) && (k is OneRtt ==> q is None),
+{
+    hide(key_is);
+    hide(unprotected_at);
+    reveal(errless_at);
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
 //# An endpoint detects a potential Stateless Reset using the trailing 16
 //# bytes of the UDP datagram.
