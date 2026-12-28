@@ -1,0 +1,24 @@
+# cl-gone: `gone_ok` of every `Act::Gone` (row e5-deadlines, premise `acts_left`)
+
+Branch `phase-cl-gone`, on `phase-cl-acts2`.
+
+## Proved
+
+| Step | What | Where |
+|---|---|---|
+| 1 | of a connection to one address that its client closed: the CONNECTION_CLOSE was in the first packet of its datagram, nothing had ended the connection before it, the packet asked for no retirement, and there is no other ground (reset token, numbers used up, path asked). It is kept three PTOs from that packet on (RFC 9000 §10.2), the period `end_at` names | `gone_closed::lemma_gone_closed`, from `gone_took` |
+
+`gone_idle::gone_excused` is what `act_ok::gone_left` still assumes: several addresses, or a ground of `gone_else` or `failed_shut` and not
+`gone_closed::closed_plainly`. No statement changed and the server did not change.
+
+## Left
+
+- **A close of ours** (application or protocol error): `lasted_at` of `gone_kept` gives the time once `closed_by_us` is known to come from a close that went out.
+- **A client that never proved its address** (`unproved`, every abandoned handshake) is excused although no close may have been held back. `lemma_gone_how` must
+  say of its held branch which reason the close had.
+- A client's close that is not plain: behind another packet of its datagram, or the first datagram of all.
+- `told_retire`, a reset token, numbers used up, a path that failed.
+- **Several addresses** (row mm-rec-paths). Needed from recovery's paths, of every open connection and every view `a` of its life and each address `x` it sends to:
+  `rtt(h, cfg, l, a, x)` has the `smoothed` and `var` of the recovery's path of `x` (what `home_rtt::lemma_home_rtt` says of `stayed` lives), and
+  `current_path(h, cfg, l, a)` is the address of the recovery's active path. From these `home_pto::lemma_pto_is` gives the probe timeout that `gone_idle`,
+  `gone_waited` and `gone_closed` read through `three_ptos`.
