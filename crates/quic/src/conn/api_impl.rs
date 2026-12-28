@@ -427,7 +427,7 @@ impl ConnApi for Connection {
         let ghost o = *self;
         proof { if sized() { lemma_conn_asks(); } }
         self.count_record_b(Tracked(b));
-        proof { o.lemma_rec_view(); self.lemma_rec_view(); o.lemma_has_records_view(); Connection::lemma_crypto_step(o, *self); lemma_step_counted(o, *self); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_same_pns_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); lemma_conn_ld_ok(o); lemma_bridge_phase_spec(); lemma_bridge_done_state(); lemma_held_pumped(o.view_spec(), self.view_spec()); }
+        proof { o.lemma_rec_view(); self.lemma_rec_view(); o.lemma_has_records_view(); assert(crate::conn::v_has_records(o.view_spec()) ==> crate::conn::v_rec_measure(self.view_spec()) < crate::conn::v_rec_measure(o.view_spec())); Connection::lemma_crypto_step(o, *self); lemma_step_counted(o, *self); self.lemma_conn_peer_inv(); self.lemma_rx_ok(); crate::api_spec::acks::lemma_kept_pns(o.view_spec(), self.view_spec()); crate::api_spec::owed::lemma_debts_kept(o.view_spec(), self.view_spec()); lemma_same_pns_tied(o.view_spec(), self.view_spec()); lemma_told_kept(o.view_spec(), self.view_spec()); lemma_numbered_kept(o.view_spec(), self.view_spec()); lemma_hs_kept(o.view_spec(), self.view_spec()); lemma_conn_ld_ok(o); lemma_bridge_phase_spec(); lemma_bridge_done_state(); lemma_held_pumped(o.view_spec(), self.view_spec()); }
     }
 
     fn backlog_step(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {

@@ -763,6 +763,7 @@ impl Connection {
             old(self).rec_measure_spec() <= 2 * crate::api::recovery::MAX_RECORDS,
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
             old(self).rec_pump_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
+            (final(self).view_spec().streams.streams is Some) == (old(self).view_spec().streams.streams is Some),
             frame_backlog_step(old(self).view_spec(), final(self).view_spec()),
             final(self).view_spec().now == old(self).view_spec().now,
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),

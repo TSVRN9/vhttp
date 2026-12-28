@@ -578,6 +578,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).live() ==> final(self).live(),
             conn_step_counted(old(self).view().conn, final(self).view().conn),
             crate::conn::v_rec_measure(old(self).view().conn) <= 2 * crate::api::recovery::MAX_RECORDS,
+            crate::conn::v_has_records(old(self).view().conn) ==> crate::conn::v_rec_measure(final(self).view().conn)
+                < crate::conn::v_rec_measure(old(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_bstep(),
     {

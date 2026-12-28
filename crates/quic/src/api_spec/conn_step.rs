@@ -238,6 +238,7 @@ pub open spec fn conn_step_counted(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_peer_ids().zero_len_spec() == old.v_peer_ids().zero_len_spec()
     &&& new.v_rx_measure() <= old.v_rx_measure()
     &&& new.streams.events == old.streams.events
+    &&& (new.streams.streams is Some) == (old.streams.streams is Some)
     // RFC 9000 §13.3: the record's report, as `conn_step_backlog_step` has it.
     &&& done_kept(old.v_done_state(), new.v_done_state())
     &&& old.rs matches Some(v) ==> new.v_done_state() == done_report(old.v_done_state(), crate::api::recovery::pump_report(v))

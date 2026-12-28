@@ -608,6 +608,8 @@ pub trait QuicServerApi<'a>: Sized {
             final(self).wf(),
             qs_count_step(old(self).view(), final(self).view()),
             quic::conn::v_rec_measure(old(self).view().v_conn_spec()) <= 2 * quic::api::recovery::MAX_RECORDS,
+            quic::conn::v_has_records(old(self).view().v_conn_spec()) ==> quic::conn::v_rec_measure(
+                final(self).view().v_conn_spec()) < quic::conn::v_rec_measure(old(self).view().v_conn_spec()),
             old(b).n() - final(b).n() <= x_qs_count(),
             Self::capped() ==> final(b).asked() + quic::api_spec::mem_ask::m_c_weight() * quic::conn::v_rec_measure(
                 final(self).view().v_conn_spec()) <= old(b).asked() + quic::api_spec::mem_ask::m_c_weight()

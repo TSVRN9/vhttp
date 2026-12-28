@@ -1406,6 +1406,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).wf(),
             crate::api::qs_count_step(old(self).view(), final(self).view()),
             v_rec_measure(old(self).view().v_conn_spec()) <= 2 * quic::api::recovery::MAX_RECORDS,
+            quic::conn::v_has_records(old(self).view().v_conn_spec()) ==> v_rec_measure(final(self).view().v_conn_spec())
+                < v_rec_measure(old(self).view().v_conn_spec()),
             old(b).n() - final(b).n() <= crate::api::x_qs_count(),
             sized() && S::capped() ==> final(b).asked() + quic::api_spec::mem_ask::m_c_weight() * v_rec_measure(
                 final(self).view().v_conn_spec()) <= old(b).asked() + quic::api_spec::mem_ask::m_c_weight() * v_rec_measure(

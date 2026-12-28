@@ -1017,6 +1017,8 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             conn_step_counted(old(self).view().conn, final(self).view().conn),
             crate::conn::v_rec_measure(old(self).view().conn) <= 2 * crate::api::recovery::MAX_RECORDS,
+            crate::conn::v_has_records(old(self).view().conn) ==> crate::conn::v_rec_measure(final(self).view().conn)
+                < crate::conn::v_rec_measure(old(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= crate::api::cost::x_bstep(),
     ;

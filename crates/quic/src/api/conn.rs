@@ -726,6 +726,8 @@ pub trait ConnApi: Sized {
             final(self).wf(),
             conn_step_counted(old(self).view(), final(self).view()),
             v_rec_measure(old(self).view()) <= 2 * crate::api::recovery::MAX_RECORDS,
+            // each call with a record to process is one step nearer the queue's end
+            v_has_records(old(self).view()) ==> v_rec_measure(final(self).view()) < v_rec_measure(old(self).view()),
             old(b).n() - final(b).n() <= x_bstep(),
     ;
 

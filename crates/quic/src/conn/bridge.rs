@@ -1913,6 +1913,7 @@ pub(super) proof fn lemma_step_counted(old: Connection, new: Connection)
         new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec(),
         new.rx_measure() <= old.rx_measure(),
         new.events == old.events,
+        (new.view_spec().streams.streams is Some) == (old.view_spec().streams.streams is Some),
         done_kept(old.done_state(), new.done_state()),
         old.rs_view() matches Some(v) ==> new.done_state() == done_report(old.done_state(), crate::api::recovery::pump_report(v)),
         old.rs_view() matches Some(v) ==> ids_report(old.peer_ids(), old.local_ids(), crate::api::recovery::pump_report(v), new.peer_ids(), new.local_ids()),
