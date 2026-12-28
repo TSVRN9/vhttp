@@ -664,6 +664,16 @@ impl Recovery {
         (self.loss_time[x], self.last_sent[x], self.probes_owed[x] > 0, d)
     }
 
+    /// Space `k`'s loss time, on no budget.
+    pub fn loss_time_core(&self, k: PacketKind) -> (r: Option<u64>)
+        requires
+            self.wf_r(),
+        ensures
+            r == self.v().loss_time[sp(k)],
+    {
+        self.loss_time[Self::idx(k)]
+    }
+
     /// Path `q`'s slot epoch (RFC 9000 §9.4: the controller reset count a record is stamped with), on no budget.
     /// O(`MAX_PATHS`).
     pub fn epoch_core(&self, q: PathId) -> (r: u32)

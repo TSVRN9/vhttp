@@ -649,6 +649,7 @@ fn rs_ack_after(
     proof {
         r.lemma_did_by(rm, LdAct::Newly { k, now }, r2.ld(), c);
         r.lemma_did_one(rm, LdAct::Newly { k, now });
+        r.lemma_did_facts(rm, LdAct::Newly { k, now });
         r.lemma_wf();
         assert(r3.view().cc.dom() == r2.view().cc.dom());
     }
@@ -1451,6 +1452,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
     requires
         old(r).wf(),
         ack_cause(c, k) && c->Ack_now == t && c->q == q,
+        newly(old(r).ld().steps, k),
         old(r).view().rtt.contains_key(q),
         delay == crate::api::recovery::loss_delay_spec(old(r).view().rtt[q]),
         old(r).store(k).largest_acked_spec() is Some,
@@ -1487,6 +1489,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
     }
     r.on_lost_b(k, t, delay, Ghost(q), Tracked(bud));
     let ghost r1 = *r;
+    let ghost mut act = LdAct::Burst;
     proof {
         lemma_same_sp_others(r1, r0, k);
         let la = r0.store(k).largest_acked_spec()->0;
@@ -1501,9 +1504,8 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
                     r1.view() == r0.view()
                 }
             };
-        lemma_by_refl(r0.ld(), c);
-        r1.lemma_did_by(r0, LdAct::Lost { k, now: t, q, n }, r0.ld(), c);
-        r1.lemma_did_one(r0, LdAct::Lost { k, now: t, q, n });
+        act = LdAct::Lost { k, now: t, q, n };
+        r1.lemma_did_one(r0, act);
         lemma_lost_moved(r0, r1, k, n);
         if n > 0 {
             assert(crate::sent_store::recs_view(r0.store(k).ents().take(n)).len() > 0);
@@ -1512,7 +1514,7 @@ fn rs_ack_loss(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Ghost(q): G
     }
     r.loss_time_b(k, delay, Ghost(q), Tracked(bud));
     proof {
-        r.lemma_did_by(r1, LdAct::LossTime { k, q }, r0.ld(), c);
+        r.lemma_did_passed(r1, r0, act, LdAct::LossTime { k, q }, c);
         r.lemma_did_one(r1, LdAct::LossTime { k, q });
         assert(r.ld().steps.take(r0.ld().steps.len() as int) =~= r0.ld().steps);
         assert(r.store(k) == r1.store(k));

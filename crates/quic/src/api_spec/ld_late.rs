@@ -14,33 +14,42 @@ use crate::payload::PacketKind;
 
 verus! {
 
-/// The steps of `n` from the `i`th on declare nothing lost at a time after `t`.
+/// The steps of `n` from the `i`th on declare nothing lost at a time other than `t`.
 #[verifier::opaque]
 pub open spec fn lost_by(n: LdRun, i: int, t: u64) -> bool {
-    forall|v: int| i <= v < n.steps.len() ==> ((#[trigger] n.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t)
+    forall|v: int| i <= v < n.steps.len() ==> ((#[trigger] n.steps[v]).act matches LdAct::Lost { now, .. } ==> now == t)
+}
+
+/// ... each loss pass sets its space's loss time next, and the controller takes each packet given up next.
+pub open spec fn lost_right(n: LdRun, i: int, t: u64) -> bool {
+    lost_by(n, i, t) && timed_anew(n, i) && paid(n, i)
 }
 
 pub proof fn lemma_late_none(n: LdRun, i: int, t: u64)
     requires
         n.steps.len() <= i,
     ensures
-        lost_by(n, i, t),
+        lost_right(n, i, t),
 {
     reveal(lost_by);
+    lemma_timed_none(n, i);
+    lemma_paid_none(n, i);
 }
 
 pub proof fn lemma_late_trans(a: LdRun, b: LdRun, c: LdRun, t: u64)
     requires
         b.grew(a),
         c.grew(b),
-        lost_by(b, a.steps.len() as int, t),
-        lost_by(c, b.steps.len() as int, t),
+        lost_right(b, a.steps.len() as int, t),
+        lost_right(c, b.steps.len() as int, t),
     ensures
-        lost_by(c, a.steps.len() as int, t),
+        lost_right(c, a.steps.len() as int, t),
 {
     reveal(lost_by);
     lemma_steps_kept(a, b, c);
-    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies ((#[trigger] c.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t) by {
+    lemma_anew_on(b, c, a.steps.len() as int);
+    lemma_paid_on(b, c, a.steps.len() as int);
+    assert forall|v: int| a.steps.len() <= v < c.steps.len() implies ((#[trigger] c.steps[v]).act matches LdAct::Lost { now, .. } ==> now == t) by {
         if v < b.steps.len() {
             assert(c.steps[v] == b.steps[v]);
         }
@@ -51,23 +60,28 @@ pub proof fn lemma_late_timed(o: LdRun, n: LdRun, e: LdEnv, t: u64)
     requires
         ld_by(o, n, LdCause::Timer { e, t }),
     ensures
-        lost_by(n, o.steps.len() as int, t),
+        lost_right(n, o.steps.len() as int, t),
 {
     reveal(lost_by);
     reveal(ld_by);
-    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Lost { now, .. } ==> now <= t) by {
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies ((#[trigger] n.steps[v]).act matches LdAct::Lost { now, .. } ==> now == t) by {
         assert(caused(LdCause::Timer { e, t }, n.steps[v].act));
     }
+    assert forall|v: int| o.steps.len() <= v < n.steps.len() implies !((#[trigger] n.steps[v]).act is Evicted) by {
+        assert(caused(LdCause::Timer { e, t }, n.steps[v].act));
+    }
+    lemma_paid_none(n, o.steps.len() as int);
 }
 
 pub proof fn lemma_late_sent(o: LdRun, n: LdRun, mad: u64, t: u64, none: bool)
     requires
         ld_polled(o, n, mad, none),
     ensures
-        lost_by(n, o.steps.len() as int, t),
+        lost_right(n, o.steps.len() as int, t),
 {
     reveal(lost_by);
     reveal(ld_polled);
+    lemma_timed_none(n, o.steps.len() as int);
 }
 
 /// The steps of `n` from the `i`th on declare nothing lost, give nothing up and mark no window.

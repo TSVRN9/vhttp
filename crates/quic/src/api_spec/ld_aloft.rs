@@ -517,7 +517,7 @@ pub proof fn lemma_not_aboard(r: LdRun, i: int, k: PacketKind)
 }
 
 /// Of a connection with one path, whose estimator never started again, every packet is on it and of its first epoch.
-proof fn lemma_sents_home(r: LdRun, i: int, z: PathId, x: int)
+pub proof fn lemma_sents_home(r: LdRun, i: int, z: PathId, x: int)
     requires
         ld_ok(r),
         homed(r, z),

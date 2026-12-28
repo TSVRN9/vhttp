@@ -158,6 +158,12 @@ pub mod probe_at;
 #[cfg(verus_keep_ghost)]
 pub mod home_lasting;
 #[cfg(verus_keep_ghost)]
+pub mod home_lots;
+#[cfg(verus_keep_ghost)]
+pub mod home_timed;
+#[cfg(verus_keep_ghost)]
+pub mod home_judged;
+#[cfg(verus_keep_ghost)]
 pub mod home_room;
 #[cfg(verus_keep_ghost)]
 pub mod home_full;

@@ -744,7 +744,7 @@ proof fn lemma_quiet_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, addrs
     }
 }
 
-proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_time_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         a.len() > 0,
         forall|v: int| 0 <= v < ys.len() ==> is_rec(#[trigger] ys[v]),

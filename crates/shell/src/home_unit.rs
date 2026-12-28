@@ -92,7 +92,7 @@ pub open spec fn quiet_on(a: SpecSlot, b: SpecSlot) -> bool {
     &&& calm(a.q.h3s.conn.ld, b.q.h3s.conn.ld)
     &&& b.q.h3s.conn.ld.grew(a.q.h3s.conn.ld)
     &&& hushed(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int)
-    &&& lost_by(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, b.q.h3s.conn.now)
+    &&& lost_right(b.q.h3s.conn.ld, a.q.h3s.conn.ld.steps.len() as int, b.q.h3s.conn.now)
     &&& b.q.log == a.q.log && b.q.tls == a.q.tls
     &&& lone(a.q, 0) ==> lone(b.q, 0)
     &&& b.addrs == a.addrs
@@ -175,7 +175,7 @@ proof fn lemma_part_quiet(a: SpecSlot, b: SpecSlot, end: bool, now: u64)
 
 /// A transmit's datagrams.
 #[verifier::spinoff_prover]
-proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
+pub proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, i: int, t: u64)
     requires
         sends_chain(old, c, now, new, chain, paths),
         0 <= i <= new.hist.len() - old.hist.len(),
@@ -184,7 +184,7 @@ proof fn lemma_chain_quiet(old: SpecServer, c: ConnId, now: u64, new: SpecServer
             let (a, b) = (old.slots[c].q, chain[i]);
             &&& lone(a, 0) ==> lone(b, 0)
             &&& b.log == a.log && b.tls == a.tls
-            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
+            &&& b.h3s.conn.v_phase_spec() is Open ==> calm(a.h3s.conn.ld, b.h3s.conn.ld) && lost_right(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, t)
                 && unfired(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && !renewed(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int) && mads_by(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int, ack_tp_in(a.log).mad)
                 && unmarked(b.h3s.conn.ld, a.h3s.conn.ld.steps.len() as int)
         }),

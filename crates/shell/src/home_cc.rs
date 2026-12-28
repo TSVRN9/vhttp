@@ -623,7 +623,7 @@ pub proof fn lemma_beside_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>, r: LdRun, f
     lemma_pkts_rec(h, a, ys);
 }
 
-proof fn lemma_pkts_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
+pub proof fn lemma_pkts_rec(h: Seq<Ev>, a: Seq<Act>, ys: Seq<Act>)
     requires
         forall|n: int| 0 <= n < ys.len() ==> is_rec(#[trigger] ys[n]),
     ensures

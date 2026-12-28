@@ -187,9 +187,20 @@ pub proof fn lemma_three(r: LdRun, i: int)
 {
     if i > 0 {
         lemma_three(r, i - 1);
+        lemma_step_at(r, i - 1);
+        lemma_three_step(r.at(i - 1), r.steps[i - 1].act, r.at(i));
+    } else {
         reveal(ld_ok);
-        assert(ld_step(r.at(i - 1), r.steps[i - 1].act, r.steps[i - 1].to));
     }
+}
+
+proof fn lemma_three_step(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        a.fl.len() == 3 && a.la.len() == 3 && a.next.len() == 3 && a.mark.len() == 3,
+    ensures
+        b.fl.len() == 3 && b.la.len() == 3 && b.next.len() == 3 && b.mark.len() == 3,
+{
 }
 
 /// A frame that acknowledges nothing in flight only names its Largest Acknowledged.

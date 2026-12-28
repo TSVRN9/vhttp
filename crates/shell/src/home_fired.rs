@@ -927,7 +927,7 @@ proof fn lemma_ran_sampled(o: LdRun, n: LdRun, b: Seq<TlsCall>, i: nat, now: u64
 }
 
 /// The history that one went on from is allowed too, and its clock is no later.
-proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
+pub proof fn lemma_prefix_ok(m: LdRun, n: LdRun)
     requires
         ld_ok(n),
         n.grew(m),
@@ -1139,7 +1139,7 @@ proof fn lemma_clock_later(old: SpecServer, u: Unit, new: SpecServer)
 {
 }
 
-proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
+pub proof fn lemma_view_clock(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
         w.who.contains_key(c) && w2.who.contains_key(c),

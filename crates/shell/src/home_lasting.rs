@@ -103,7 +103,7 @@ verus! {
 // =====================================================================================================================
 
 /// What is lost stays so, by the round trip it was lost by.
-proof fn lemma_lost_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
+pub proof fn lemma_lost_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
     requires
         is_lost(a, k, pn),
     ensures
@@ -152,7 +152,7 @@ proof fn lemma_lost_first(a: Seq<Act>, ys: Seq<Act>, y: int, k: PacketKind, pn: 
 }
 
 /// Only a loss gives `Lost` acts.
-proof fn lemma_only_lost(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, e: int)
+pub proof fn lemma_only_lost(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, e: int)
     requires
         0 <= e < step_acts(s, act, t, m).len(),
         step_acts(s, act, t, m)[e] is Lost,
@@ -274,7 +274,7 @@ proof fn lemma_acked_on(a: Seq<Act>, ys: Seq<Act>, k: PacketKind, pn: u64)
 }
 
 /// Only an acknowledgement's step gives `Acked` acts.
-proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, e: int)
+pub proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>, e: int)
     requires
         0 <= e < step_acts(s, act, t, m).len(),
         step_acts(s, act, t, m)[e] is Acked,
@@ -289,7 +289,7 @@ proof fn lemma_only_acked(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Add
 }
 
 /// Acts that acknowledge and lose nothing.
-proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
+pub proof fn lemma_known_more(a: Seq<Act>, ys: Seq<Act>, r: LdRun, i: int)
     requires
         known(a, r, i),
         forall|n: int| 0 <= n < ys.len() ==> !((#[trigger] ys[n]) is Acked) && !(ys[n] is Lost),
@@ -524,7 +524,7 @@ proof fn lemma_front_moves(r: LdRun, i: int)
 
 /// The acts of a step that takes a packet whose keys are there: it is counted first, and the rest are of the batch it ends.
 #[verifier::spinoff_prover]
-proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
+pub proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
     requires
         takes(s, act).len() > 0,
         s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int],
@@ -541,7 +541,7 @@ proof fn lemma_taken_act(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
+pub proof fn lemma_untaken_acts(s: LdState, act: LdAct, t: LdState, m: Map<PathId, Addr>)
     requires
         !(takes(s, act).len() > 0 && s.v.backlog[0].gen == s.v.space_gen[s.v.backlog[0].space as int]),
     ensures
@@ -776,7 +776,7 @@ pub open spec fn placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int) -> bool {
 }
 
 /// The order of the one is that of the other.
-proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
+pub proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
     requires
         apart_all(pkts(h, a)),
         elic(flights(h, a)[m].p) && elic(flights(h, a)[n].p),
@@ -797,7 +797,7 @@ proof fn lemma_placed(h: Seq<Ev>, a: Seq<Act>, m: int, i: int, n: int, j: int)
     }
 }
 
-proof fn lemma_apart_at(xs: Seq<Pkt>, i: int, j: int)
+pub proof fn lemma_apart_at(xs: Seq<Pkt>, i: int, j: int)
     requires
         apart_all(xs),
         0 <= i < xs.len(),
@@ -824,7 +824,7 @@ pub open spec fn found_at(h: Seq<Ev>, a: Seq<Act>, r: LdRun, x: Addr, k: PacketK
     &&& y.k == k && y.pn == q.pn && y.time == q.time && y.to == x && y.probe == q.path_datagram && y.eliciting
 }
 
-proof fn lemma_found_at(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, v: int, u: int, k: PacketKind, y: int) -> (o: (int, int))
+pub proof fn lemma_found_at(h: Seq<Ev>, a: Seq<Act>, r: LdRun, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, v: int, u: int, k: PacketKind, y: int) -> (o: (int, int))
     requires
         beside(h, a, r, fs, m, x),
         0 <= u <= v <= r.steps.len(),
@@ -1025,7 +1025,7 @@ pub open spec fn even_act(y: Act) -> bool {
     !(y is Opened) && !(y is Dropped) && !(y is Tls)
 }
 
-proof fn lemma_level_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, x: Addr, e: SpecPathRtt, mad: u64)
+pub proof fn lemma_level_add(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ys: Seq<Act>, x: Addr, e: SpecPathRtt, mad: u64)
     requires
         level(h, cfg, l, a, x, e, mad),
         forall|n: int| 0 <= n < ys.len() ==> even_act(#[trigger] ys[n]),
@@ -1107,7 +1107,7 @@ proof fn lemma_lasting_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, x
 
 /// The acts of a step that declares persistent congestion: the packet taken, and that.
 #[verifier::spinoff_prover]
-proof fn lemma_declared_acts(r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr) -> (c: Act)
+pub proof fn lemma_declared_acts(r: LdRun, i: int, m: Map<PathId, Addr>, x: Addr) -> (c: Act)
     requires
         ld_ok(r),
         homed(r, 0),
@@ -1182,7 +1182,7 @@ proof fn lemma_lasting_declared(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 }
 
 /// Step `i`.
-proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, e: SpecPathRtt,
+pub proof fn lemma_lasting_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, fs: Seq<Flown>, m: Map<PathId, Addr>, x: Addr, e: SpecPathRtt,
     mad: u64)
     requires
         beside(h, a, r, fs, m, x),
@@ -1896,7 +1896,7 @@ pub proof fn lemma_linked_on(a: Seq<Act>, e: LdRun, r: LdRun)
     }
 }
 
-proof fn lemma_same_step(e: LdRun, r: LdRun, v: int)
+pub proof fn lemma_same_step(e: LdRun, r: LdRun, v: int)
     requires
         r.grew(e),
         0 <= v < e.steps.len(),

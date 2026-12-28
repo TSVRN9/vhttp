@@ -206,6 +206,7 @@ pub open spec fn named_step(a: LdState, b: LdState, k: PacketKind, largest: u64)
 
 pub open spec fn acked_step(a: LdState, b: LdState, k: PacketKind, lo: u64, hi: u64, i: int, j: int) -> bool {
     let s = a.fl[sp(k)];
+    &&& lo <= hi
     // Its frame's Largest Acknowledged came first, and no range is above it.
     &&& a.la[sp(k)] matches Some(l) && hi <= l < a.next[sp(k)]
     &&& in_range(s, lo, hi, i, j)
@@ -233,10 +234,12 @@ pub open spec fn lost_step(a: LdState, b: LdState, k: PacketKind, now: u64, q: P
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
 //# Alternatively, instead of sending an ack-eliciting packet, the sender
 //# MAY mark any packets still in flight as lost.
-/// One packet given up while a PTO owes a probe, and only when the records are nearly all in use: a probe needs one.
+/// One packet given up while a PTO owes a probe, and only when the records are nearly all in use: a probe needs one. The controller has
+/// taken every packet detected before it.
 pub open spec fn evicted_step(a: LdState, b: LdState, k: PacketKind) -> bool {
     let s = a.fl[sp(k)];
     &&& s.len() > 0
+    &&& !rec_has_backlog(a.v)
     &&& probe_owed(a.v)
     &&& a.v.records_total + 3 > MAX_RECORDS
     &&& rec_step_push(a.v, b.v, k, true, s.take(1))
@@ -332,11 +335,12 @@ pub open spec fn numbered_by(act: LdAct, k: PacketKind, was: bool) -> bool {
     }
 }
 
-/// After `act`: the latest ACK frame of space `k` newly acknowledged a packet in flight (`was`: before it).
+/// After `act`: the latest ACK frame of space `k` newly acknowledged a packet in flight, and no loss pass came since (`was`: before it).
 pub open spec fn newly_by(act: LdAct, k: PacketKind, was: bool) -> bool {
     match act {
         LdAct::Named { k: k2, .. } => was && sp(k2) != sp(k),
         LdAct::Acked { k: k2, i, j, .. } => was || sp(k2) == sp(k) && i < j,
+        LdAct::Lost { .. } => false,
         _ => was,
     }
 }
@@ -358,14 +362,33 @@ pub open spec fn newly(s: Seq<LdStep>, k: PacketKind) -> bool
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
 //# A QUIC endpoint MUST NOT reuse a packet number within the same packet
 //# number space in one connection.
-/// What `act` needs of the steps `s` before it: a packet goes out under a number no packet had, and the PTO backoff is
-/// reset for an ACK that newly acknowledged a packet (RFC 9002 A.7).
+/// What `act` needs of the steps `s` before it: a packet goes out under a number no packet had; the PTO backoff is reset for an ACK
+/// that newly acknowledged a packet (RFC 9002 A.7); packets are declared lost by such an ACK, or once their space's loss time is
+/// reached (A.9); and a loss time is set by the loss pass before it, or put off.
 pub open spec fn ready(s: Seq<LdStep>, act: LdAct) -> bool {
     match act {
         LdAct::Sent { k, .. } => numbered(s, k),
         LdAct::Newly { k, .. } => newly(s, k),
+        LdAct::Lost { k, now, .. } => newly(s, k) || s.len() > 0 && loss_due(s.last().to, k, now),
+        LdAct::LossTime { k, q } => s.len() > 0 && (put_off(s.last().to, k, q) || (s.last().act matches LdAct::Lost { k: k2, q: q2, .. } && k2 == k && q2 == q)),
         _ => true,
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-a.9
+//# OnLossDetectionTimeout():
+//#   earliest_loss_time, pn_space = GetLossTimeAndSpace()
+//#   if (earliest_loss_time != 0):
+//#     // Time threshold loss Detection
+//#     lost_packets = DetectAndRemoveLostPackets(pn_space)
+/// Space `k`'s loss time is reached at `now`.
+pub open spec fn loss_due(s: LdState, k: PacketKind, now: u64) -> bool {
+    s.v.loss_time[sp(k)] matches Some(x) && x <= now && x < u64::MAX
+}
+
+/// Space `k` has a loss time, and the one its oldest packet has now by path `q`, if any, is no earlier.
+pub open spec fn put_off(s: LdState, k: PacketKind, q: PathId) -> bool {
+    s.v.loss_time[sp(k)] matches Some(was) && (rfc_loss_at(s.fl[sp(k)], s.la[sp(k)], loss_delay_spec(s.v.rtt[q])) matches Some(x) ==> was <= x)
 }
 
 /// The recovery's counters are of the packets in flight and of those detected and not processed yet: a path's bytes in
@@ -459,6 +482,75 @@ pub open spec fn ld_by(o: LdRun, n: LdRun, c: LdCause) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> caused(c, (#[trigger] n.steps[i]).act)
+    &&& timed_anew(n, o.steps.len() as int)
+}
+
+/// Each loss pass of `n` from the `i`th step on is followed by its space's new loss time.
+#[verifier::opaque]
+pub open spec fn timed_anew(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() ==> timed_at(n, #[trigger] n.steps[v].act, v + 1)
+}
+
+/// If `act` is a loss pass, step `v` sets its space's loss time.
+pub open spec fn timed_at(n: LdRun, act: LdAct, v: int) -> bool {
+    act matches LdAct::Lost { k, q, .. } ==> v < n.steps.len() && n.steps[v].act == LdAct::LossTime { k, q }
+}
+
+/// Steps without a loss pass.
+pub proof fn lemma_timed_none(n: LdRun, i: int)
+    requires
+        forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Lost),
+    ensures
+        timed_anew(n, i),
+{
+    reveal(timed_anew);
+}
+
+/// Two parts of a history.
+pub proof fn lemma_anew_on(m: LdRun, n: LdRun, i: int)
+    requires
+        n.grew(m),
+        0 <= i,
+        timed_anew(m, i),
+        timed_anew(n, m.steps.len() as int),
+    ensures
+        timed_anew(n, i),
+{
+    reveal(timed_anew);
+    reveal(LdRun::grew);
+    assert forall|v: int| 0 <= v < m.steps.len() implies n.steps[v] == #[trigger] m.steps[v] by {
+        assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
+    }
+    assert forall|v: int| i <= v < n.steps.len() implies timed_at(n, #[trigger] n.steps[v].act, v + 1) by {
+        if v < m.steps.len() {
+            assert(timed_at(m, m.steps[v].act, v + 1));
+            if v + 1 < m.steps.len() {
+                assert(n.steps[v + 1] == m.steps[v + 1]);
+            }
+        }
+    }
+}
+
+/// A loss pass and the loss time it leaves: two steps of `c`.
+pub proof fn lemma_by_pass(o: LdRun, act: LdAct, a: LdState, act2: LdAct, b: LdState, c: LdCause)
+    requires
+        act matches LdAct::Lost { k, q, .. } && act2 == (LdAct::LossTime { k, q }),
+        caused(c, act),
+        caused(c, act2),
+        ok_kept(o, o.then(act, a)),
+        ok_kept(o.then(act, a), o.then(act, a).then(act2, b)),
+    ensures
+        ld_by(o, o.then(act, a).then(act2, b), c),
+{
+    reveal(ld_by);
+    reveal(LdRun::grew);
+    let n = o.then(act, a).then(act2, b);
+    let l = o.steps.len() as int;
+    assert(n.steps.subrange(0, l) =~= o.steps);
+    assert(n.steps[l].act == act && n.steps[l + 1].act == act2);
+    assert(timed_anew(n, l)) by {
+        reveal(timed_anew);
+    }
 }
 
 pub broadcast proof fn lemma_by_refl(o: LdRun, c: LdCause)
@@ -468,12 +560,14 @@ pub broadcast proof fn lemma_by_refl(o: LdRun, c: LdCause)
     reveal(ld_by);
     reveal(LdRun::grew);
     assert(o.steps.subrange(0, o.steps.len() as int) =~= o.steps);
+    lemma_timed_none(o, o.steps.len() as int);
 }
 
 pub proof fn lemma_by_then(o: LdRun, n: LdRun, act: LdAct, to: LdState, c: LdCause)
     requires
         ld_by(o, n, c),
         caused(c, act),
+        !(act is Lost),
         ok_kept(n, n.then(act, to)),
     ensures
         ld_by(o, n.then(act, to), c),
@@ -483,6 +577,8 @@ pub proof fn lemma_by_then(o: LdRun, n: LdRun, act: LdAct, to: LdState, c: LdCau
     let m = n.then(act, to);
     assert(m.steps.subrange(0, n.steps.len() as int) =~= n.steps);
     lemma_grew_trans(o, n, m);
+    lemma_timed_none(m, n.steps.len() as int);
+    lemma_anew_on(n, m, o.steps.len() as int);
     assert forall|i: int| o.steps.len() <= i < m.steps.len() implies caused(c, (#[trigger] m.steps[i]).act) by {
         if i < n.steps.len() {
             assert(m.steps[i] == n.steps[i]);
@@ -499,6 +595,7 @@ pub proof fn lemma_by_trans(o: LdRun, m: LdRun, n: LdRun, c: LdCause)
 {
     reveal(ld_by);
     reveal(LdRun::grew);
+    lemma_anew_on(m, n, o.steps.len() as int);
     lemma_grew_trans(o, m, n);
     assert forall|i: int| o.steps.len() <= i < n.steps.len() implies caused(c, (#[trigger] n.steps[i]).act) by {
         if i < m.steps.len() {
@@ -595,11 +692,118 @@ pub open spec fn ld_sent(o: LdRun, n: LdRun, mad: u64) -> bool {
 
 /// ... by the steps that make room.
 #[verifier::opaque]
-pub open spec fn ld_room(o: LdRun, n: LdRun, mad: u64) -> bool {
+pub open spec fn ld_making(o: LdRun, n: LdRun, mad: u64) -> bool {
     &&& n.grew(o)
     &&& ok_kept(o, n)
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> room_act((#[trigger] n.steps[i]).act, mad)
     &&& room_scarce(n, o.steps.len() as int)
+}
+
+/// ... and the controller has taken each packet given up.
+#[verifier::opaque]
+pub open spec fn ld_room(o: LdRun, n: LdRun, mad: u64) -> bool {
+    ld_making(o, n, mad) && paid(n, o.steps.len() as int)
+}
+
+/// The controller takes the packet that step `v` gave up next, once the loss time is set anew if it is.
+pub open spec fn paid_at(n: LdRun, v: int) -> bool {
+    ||| v + 1 < n.steps.len() && n.steps[v + 1].act is Pump
+    ||| v + 2 < n.steps.len() && n.steps[v + 1].act is LossTime && n.steps[v + 2].act is Pump
+}
+
+/// So it is of each step of `n` from the `i`th on that gives one up.
+#[verifier::opaque]
+pub open spec fn paid(n: LdRun, i: int) -> bool {
+    forall|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted ==> paid_at(n, v)
+}
+
+/// From `o` to `n` one packet was given up, and the loss time set anew or not.
+pub open spec fn gave_up(o: LdRun, n: LdRun) -> bool {
+    let i = o.steps.len() as int;
+    &&& i < n.steps.len() <= i + 2
+    &&& n.steps[i].act is Evicted
+    &&& n.steps.len() == i + 2 ==> n.steps[i + 1].act is LossTime
+}
+
+pub proof fn lemma_gave_up(o: LdRun, m: LdRun, n: LdRun)
+    requires
+        m.steps.len() == o.steps.len() + 1,
+        m.steps.last().act is Evicted,
+        n.grew(m),
+        n == m || n.steps.len() == m.steps.len() + 1 && n.steps.last().act is LossTime,
+    ensures
+        gave_up(o, n),
+{
+    reveal(LdRun::grew);
+    assert(n.steps.subrange(0, m.steps.len() as int)[o.steps.len() as int] == m.steps[o.steps.len() as int]);
+}
+
+/// The controller then takes it.
+pub proof fn lemma_paid(o: LdRun, m: LdRun, n: LdRun, act: LdAct, mad: u64)
+    requires
+        ld_making(o, m, mad),
+        ld_making(m, n, mad),
+        gave_up(o, m),
+        act is Pump,
+        n.steps.len() == m.steps.len() + 1,
+        n.steps.last().act == act,
+    ensures
+        ld_room(o, n, mad),
+{
+    lemma_making_chain(o, m, n, mad);
+    reveal(ld_room);
+    reveal(paid);
+    let i = o.steps.len() as int;
+    assert(n.steps[i] == m.steps[i] && (m.steps.len() == i + 2 ==> n.steps[i + 1] == m.steps[i + 1])) by {
+        reveal(ld_making);
+        reveal(LdRun::grew);
+        assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+        if m.steps.len() == i + 2 {
+            assert(n.steps.subrange(0, m.steps.len() as int)[i + 1] == m.steps[i + 1]);
+        }
+    }
+    assert forall|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted implies paid_at(n, v) by {
+        assert(v == i);
+    }
+}
+
+/// Steps that give up nothing are none that owe.
+pub proof fn lemma_paid_none(n: LdRun, i: int)
+    requires
+        forall|v: int| i <= v < n.steps.len() ==> !((#[trigger] n.steps[v]).act is Evicted),
+    ensures
+        paid(n, i),
+{
+    reveal(paid);
+}
+
+/// Two parts of a history.
+pub proof fn lemma_paid_on(m: LdRun, n: LdRun, i: int)
+    requires
+        n.grew(m),
+        0 <= i,
+        paid(m, i),
+        paid(n, m.steps.len() as int),
+    ensures
+        paid(n, i),
+{
+    reveal(paid);
+    reveal(LdRun::grew);
+    assert forall|v: int| 0 <= v < m.steps.len() implies n.steps[v] == #[trigger] m.steps[v] by {
+        assert(n.steps.subrange(0, m.steps.len() as int)[v] == m.steps[v]);
+    }
+    assert forall|v: int| i <= v < n.steps.len() && (#[trigger] n.steps[v]).act is Evicted implies paid_at(n, v) by {
+        if v < m.steps.len() {
+            assert(m.steps[v].act is Evicted);
+            assert(paid_at(m, v));
+            if v + 1 < m.steps.len() {
+                assert(n.steps[v + 1] == m.steps[v + 1]);
+            }
+            if v + 2 < m.steps.len() {
+                assert(n.steps[v + 2] == m.steps[v + 2]);
+            }
+        }
+    }
 }
 
 /// Such a step, by any `mad`.
@@ -634,6 +838,7 @@ pub open spec fn ld_polled(o: LdRun, n: LdRun, mad: u64, none: bool) -> bool {
     &&& room_scarce(n, o.steps.len() as int)
     // RFC 9002 §6.2.4: so a packet is given up only to make room, before the poll sends any.
     &&& forall|i: int| o.steps.len() <= i < n.steps.len() && (#[trigger] n.steps[i]).act is Evicted ==> sents(n.steps.take(i)) == sents(o.steps)
+    &&& paid(n, o.steps.len() as int)
 }
 
 /// Where no room is made once a packet was sent, a packet given up is so before any is.
@@ -694,10 +899,14 @@ proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
         ld_sent(o, n, mad),
         room_first(n, o.steps.len() as int),
         room_scarce(n, o.steps.len() as int),
+        paid(n, o.steps.len() as int),
 {
     reveal(ld_room);
+    reveal(ld_making);
     reveal(ld_dry);
     reveal(ld_sent);
+    lemma_paid_none(n, m.steps.len() as int);
+    lemma_paid_on(m, n, o.steps.len() as int);
     lemma_grew_trans(o, m, n);
     reveal(LdRun::grew);
     assert forall|i: int| o.steps.len() <= i < m.steps.len() implies (#[trigger] n.steps[i]) == m.steps[i] by {
@@ -710,6 +919,19 @@ proof fn lemma_room_dry(o: LdRun, m: LdRun, n: LdRun, mad: u64)
 }
 
 /// ... and one that did not marks last.
+proof fn lemma_paid_marked(m: LdRun, n: LdRun, i: int)
+    requires
+        ld_marked(m, n),
+        0 <= i,
+        paid(m, i),
+    ensures
+        paid(n, i),
+{
+    reveal(ld_marked);
+    lemma_paid_none(n, m.steps.len() as int);
+    lemma_paid_on(m, n, i);
+}
+
 pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
     requires
         ld_room(o, b, mad),
@@ -719,6 +941,9 @@ pub proof fn lemma_polled_none(o: LdRun, b: LdRun, m: LdRun, n: LdRun, mad: u64)
         ld_polled(o, n, mad, true),
 {
     lemma_room_dry(o, b, m, mad);
+    assert(paid(n, o.steps.len() as int)) by {
+        lemma_paid_marked(m, n, o.steps.len() as int);
+    }
     reveal(ld_sent);
     reveal(ld_marked);
     reveal(ld_polled);
@@ -775,7 +1000,8 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
         ok_kept(o, o.then(act, to)),
     ensures
         forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o, o.then(act, to), mad),
-        forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_room(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_making(o, o.then(act, to), mad),
+        forall|mad: u64| room_act(act, mad) && !(act is Evicted) && (makes_room(act) ==> crowded(o.now_state())) ==> #[trigger] ld_room(o, o.then(act, to), mad),
         dry_act(act) ==> ld_dry(o, o.then(act, to)),
         mute_act(act) ==> ld_unloaded(o, o.then(act, to)),
         quiet_act(act) ==> ld_quiet(o, o.then(act, to)),
@@ -783,6 +1009,8 @@ pub proof fn lemma_kind_then(o: LdRun, act: LdAct, to: LdState)
 {
     reveal(ld_sent);
     reveal(ld_room);
+    reveal(ld_making);
+    reveal(paid);
     reveal(ld_marked);
     reveal(ld_dry);
     reveal(ld_unloaded);
@@ -799,22 +1027,22 @@ pub broadcast proof fn lemma_sent_refl(o: LdRun, mad: u64)
     lemma_grew_refl(o);
 }
 
-pub broadcast proof fn lemma_room_refl(o: LdRun, mad: u64)
+pub proof fn lemma_making_refl(o: LdRun, mad: u64)
     ensures
-        #[trigger] ld_room(o, o, mad),
+        ld_making(o, o, mad),
 {
-    reveal(ld_room);
+    reveal(ld_making);
     lemma_grew_refl(o);
 }
 
-pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+pub proof fn lemma_making_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
     requires
-        ld_room(o, m, mad),
-        ld_room(m, n, mad),
+        ld_making(o, m, mad),
+        ld_making(m, n, mad),
     ensures
-        ld_room(o, n, mad),
+        ld_making(o, n, mad),
 {
-    reveal(ld_room);
+    reveal(ld_making);
     reveal(LdRun::grew);
     lemma_grew_trans(o, m, n);
     assert forall|i: int| o.steps.len() <= i < n.steps.len() implies room_act((#[trigger] n.steps[i]).act, mad) by {
@@ -829,6 +1057,30 @@ pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
             assert(n.at(v) == m.at(v));
         }
     }
+}
+
+pub broadcast proof fn lemma_room_refl(o: LdRun, mad: u64)
+    ensures
+        #[trigger] ld_room(o, o, mad),
+{
+    reveal(ld_room);
+    lemma_making_refl(o, mad);
+    lemma_paid_none(o, o.steps.len() as int);
+}
+
+pub proof fn lemma_room_chain(o: LdRun, m: LdRun, n: LdRun, mad: u64)
+    requires
+        ld_room(o, m, mad),
+        ld_room(m, n, mad),
+    ensures
+        ld_room(o, n, mad),
+{
+    reveal(ld_room);
+    lemma_making_chain(o, m, n, mad);
+    assert(n.grew(m)) by {
+        reveal(ld_making);
+    }
+    lemma_paid_on(m, n, o.steps.len() as int);
 }
 
 pub proof fn lemma_unloaded_refl(o: LdRun)

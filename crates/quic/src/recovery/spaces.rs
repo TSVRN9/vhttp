@@ -1567,6 +1567,16 @@ impl RecSpaces {
         self.rec.has_backlog_core()
     }
 
+    /// Space `k`'s loss time, on no budget.
+    pub fn loss_time_core(&self, k: PacketKind) -> (r: Option<u64>)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().loss_time[sp(k)],
+    {
+        self.rec.loss_time_core(k)
+    }
+
     /// How many batches of packets acknowledged or lost wait for the pump, on no budget.
     pub fn batches_core(&self) -> (r: usize)
         requires
@@ -1720,7 +1730,7 @@ impl RecSpaces {
             self.ld@ == o.ld@.then(LdAct::Acked { k, lo, hi, i, j }, self.ld_state()),
             self.others_same(o, k),
             self.clock() == o.clock(),
-            hi < o.store(k).next_pn_spec(),
+            lo <= hi < o.store(k).next_pn_spec(),
             o.store(k).largest_acked_spec() matches Some(l) && hi <= l < o.store(k).next_pn_spec(),
             range_cut(o.store(k).ents(), lo, hi, i, j),
             self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(o.store(k).ents().subrange(j, o.store(k).ents().len() as int)),
@@ -1756,6 +1766,7 @@ impl RecSpaces {
             self.others_same(o, k),
             self.clock() == o.clock(),
             0 <= n <= o.store(k).ents().len(),
+            ready(o.ld@.steps, act),
             match act {
                 LdAct::Lost { k: k2, now, q, n: n2 } => {
                     &&& k2 == k && n2 == n
@@ -1763,7 +1774,7 @@ impl RecSpaces {
                     &&& o.view().rtt.contains_key(q)
                     &&& lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n)
                 },
-                LdAct::Evicted { k: k2 } => k2 == k && n == 1 && probe_owed(o.view()) && o.view().records_total + 3 > MAX_RECORDS,
+                LdAct::Evicted { k: k2 } => k2 == k && n == 1 && !rec_has_backlog(o.view()) && probe_owed(o.view()) && o.view().records_total + 3 > MAX_RECORDS,
                 _ => false,
             },
             self.store(k).ents() == o.store(k).ents().skip(n),
@@ -1828,6 +1839,7 @@ impl RecSpaces {
             self.ld@ == o.ld@.then(LdAct::Lost { k, now, q, n }, self.ld_state()),
             self.others_same(o, k),
             self.clock() == o.clock(),
+            newly(o.ld().steps, k) || (o.view().loss_time[sp(k)] matches Some(x) && x <= now && x < u64::MAX),
             o.store(k).largest_acked_spec() is Some,
             o.view().rtt.contains_key(q),
             lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, loss_delay_spec(o.view().rtt[q]), n),
@@ -1845,6 +1857,7 @@ impl RecSpaces {
             self.ld_did(o, LdAct::Lost { k, now, q, n }),
     {
         o.lemma_wf();
+        o.lemma_loss_due(k, now);
         self.lemma_did_lost(o, k, LdAct::Lost { k, now, q, n }, n);
     }
 
@@ -1859,6 +1872,7 @@ impl RecSpaces {
             self.st_h == o.st_h,
             self.st_1 == o.st_1,
             self.clock == o.clock,
+            ready(o.ld@.steps, LdAct::LossTime { k, q }),
             o.view().rtt.contains_key(q),
             rec_step_loss_time(o.view(), self.view(), k, loss_time_of(o.store(k), loss_delay_spec(o.view().rtt[q]))),
         ensures
@@ -1916,7 +1930,8 @@ impl RecSpaces {
             #[trigger] self.ld_did(o, act),
         ensures
             forall|mad: u64| send_act(act, mad) ==> #[trigger] ld_sent(o.ld(), self.ld(), mad),
-            forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.ld().now_state())) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && (makes_room(act) ==> crowded(o.ld().now_state())) ==> #[trigger] ld_making(o.ld(), self.ld(), mad),
+            forall|mad: u64| room_act(act, mad) && !(act is Evicted) && (makes_room(act) ==> crowded(o.ld().now_state())) ==> #[trigger] ld_room(o.ld(), self.ld(), mad),
             dry_act(act) ==> ld_dry(o.ld(), self.ld()),
             crate::api_spec::ld_run::mute_act(act) ==> crate::api_spec::ld_run::ld_unloaded(o.ld(), self.ld()),
             quiet_act(act) ==> ld_quiet(o.ld(), self.ld()),
@@ -1939,6 +1954,35 @@ impl RecSpaces {
         self.store(k).lemma_wf();
     }
 
+    /// A loss time in the state is in the history's last step.
+    pub proof fn lemma_loss_due(&self, k: PacketKind, now: u64)
+        requires
+            self.wf(),
+        ensures
+            self.view().loss_time[sp(k)] is Some ==> self.ld().steps.len() > 0 && self.ld().steps.last().to == self.ld().now_state(),
+            self.ld().now_state().v == self.view(),
+    {
+        self.lemma_wf();
+        self.lemma_ld_state();
+    }
+
+    /// The loss time set anew puts the old one off.
+    pub proof fn lemma_put_off(&self, k: PacketKind, q: PathId)
+        requires
+            self.wf(),
+            self.view().rtt.contains_key(q),
+            self.view().loss_time[sp(k)] matches Some(was) && (loss_time_of(self.store(k), loss_delay_spec(self.view().rtt[q])) matches Some(x)
+                ==> was <= x),
+        ensures
+            ready(self.ld().steps, LdAct::LossTime { k, q }),
+    {
+        self.lemma_loss_due(k, 0);
+        self.lemma_wf();
+        self.lemma_ld_state();
+        lemma_view_pns(self.store(k));
+        assert(self.store(k).ents() == self.store(k).ents());
+    }
+
     /// `act` alone led here.
     pub proof fn lemma_did_one(&self, o: RecSpaces, act: LdAct)
         requires
@@ -1956,12 +2000,28 @@ impl RecSpaces {
         requires
             self.ld_did(o, act),
             ld_by(a, o.ld(), c),
+            !(act is Lost),
             caused(c, act),
         ensures
             ld_by(a, self.ld(), c),
     {
         reveal(RecSpaces::ld_did);
         lemma_by_then(a, o.ld(), act, self.ld_state(), c);
+    }
+
+    /// A loss pass, then its space's loss time: two steps of `c`.
+    pub proof fn lemma_did_passed(&self, m: RecSpaces, o: RecSpaces, act: LdAct, act2: LdAct, c: LdCause)
+        requires
+            m.ld_did(o, act),
+            self.ld_did(m, act2),
+            act matches LdAct::Lost { k, q, .. } && act2 == (LdAct::LossTime { k, q }),
+            caused(c, act),
+            caused(c, act2),
+        ensures
+            ld_by(o.ld(), self.ld(), c),
+    {
+        reveal(RecSpaces::ld_did);
+        crate::api_spec::ld_run::lemma_by_pass(o.ld(), act, m.ld_state(), act2, self.ld_state(), c);
     }
 
     /// The run's state, by space.
@@ -2556,6 +2616,8 @@ impl RecSpaces {
             // The time threshold is a path's (§6.1.2).
             old(self).view().rtt.contains_key(q),
             delay == loss_delay_spec(old(self).view().rtt[q]),
+            // A loss pass has a cause: an ACK's news, or the space's loss time reached (A.7, A.9).
+            newly(old(self).ld().steps, k) || (old(self).view().loss_time[sp(k)] matches Some(x) && x <= now && x < u64::MAX),
             old(bud).n() >= c_st_lost() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
@@ -2629,6 +2691,7 @@ impl RecSpaces {
         requires
             old(self).wf(),
             old(self).store(k).ents().len() > 0,
+            !rec_has_backlog(old(self).view()),
             probe_owed(old(self).view()),
             old(self).view().records_total + 3 > MAX_RECORDS,
             old(bud).n() >= c_st_pop() + x_rec(0),
@@ -3279,6 +3342,7 @@ impl RecSpaces {
             old(self).wf(),
             old(self).view().rtt.contains_key(q),
             delay == loss_delay_spec(old(self).view().rtt[q]),
+            ready(old(self).ld().steps, LdAct::LossTime { k, q }),
             old(bud).n() >= c_st_first() + x_rec(0),
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
