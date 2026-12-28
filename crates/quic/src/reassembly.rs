@@ -452,6 +452,11 @@ impl Reassembly {
         hide(from);
     }
 
+    /// What `new(w)` returns, as a value.
+    pub closed spec fn fresh(w: u64) -> Reassembly {
+        Reassembly { r: Ring::fresh(w), end: 0, cnt: 0, ins: Ghost(Seq::empty()) }
+    }
+
     /// An empty buffer for window `w`: no ring memory until the first byte.
     pub fn new(w: u64) -> (r: Reassembly)
         requires
@@ -463,6 +468,7 @@ impl Reassembly {
             r.buf_len_spec() == 0,
             r.window() == w,
             r.pages() == 0,
+            r == Self::fresh(w),
     {
         let r = Reassembly { r: Ring::new(w), end: 0, cnt: 0, ins: Ghost(Seq::empty()) };
         proof {
