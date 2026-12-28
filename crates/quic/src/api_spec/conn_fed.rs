@@ -385,7 +385,9 @@ proof fn lemma_fed_heard(a: SpecConn, b: SpecConn, len: usize, error: Option<(u6
             let s = lb.skip(la.len() as int);
             let z = k - la.len();
             assert(s[z] == lb[k] && lb[k].path == cx.path);
+            assert(0 <= z < s.len());
             assert(hs_on(s[z], i) || (e matches AmpEv::Answered(x) && answers(s[z], x@)));
+            assert(backed(s, i, e));
         }
     }
     assert forall|i: PathId| #[trigger] q.ever(i) implies p.ever(i) || i == cx.path by {
