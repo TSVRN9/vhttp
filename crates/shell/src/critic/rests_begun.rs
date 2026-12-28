@@ -30,6 +30,7 @@ pub proof fn lemma_waited_unsettled_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
     lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Control);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_control_due(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>)
     requires
         free(h, cfg, l, a),
