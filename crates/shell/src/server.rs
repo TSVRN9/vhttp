@@ -2927,7 +2927,26 @@ proof fn lemma_drain_quiet(v3: SpecServer, c: ConnId, vd: SpecServer, v4: SpecSe
     reveal(crate::units_g::transmit::ready_kept);
 }
 
+/// Once loss recovery's queue is empty no packet acknowledged waits in it (RFC 9000 §13.3): what a transmit asks (`theorem::unit_turn`).
+proof fn lemma_drained_counted(v: SpecServer, slot: ConnId)
+    requires
+        slots_sound(v),
+        v.slots.contains_key(slot),
+        !quic::conn::v_has_records(v.slots[slot].q.v_conn_spec()),
+    ensures
+        queue_counted(v.slots[slot].q),
+{
+    let q = v.slots[slot].q;
+    assert(quic::api::conn::conn_inv(q.h3s.conn)) by {
+        reveal(crate::dropped::slot_sound);
+        reveal(slots_sound);
+    }
+    reveal(quic::conn::conn_ld_ok);
+    assert(quic::api_spec::ld_fold::waiting(q.h3s.conn.ld.now_state().v.backlog) =~= Seq::empty());
+}
+
 /// `transmit` on the slot the unit touched, if any.
+#[verifier::spinoff_prover]
 fn transmit_touched<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     touched: Option<ConnId>,
@@ -3017,6 +3036,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
                 assert(rd.len() > 0) by {
                     reveal(explained);
                 }
+                lemma_drained_counted(vd, slot);
                 let (a, c) = lemma_unit_preserves_transmit(vd, rd, ud, slot, now, m, v4);
                 reveal(sent_polled);
                 assert(sent_polled(vd, slot, now, v4));
