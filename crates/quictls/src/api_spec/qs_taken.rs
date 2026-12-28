@@ -436,10 +436,13 @@ pub proof fn lemma_came_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, g: nat
     assert(came_at(b, d, g, pn, off, seen, key));
 }
 
-/// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one.
+/// The first number received in a phase that the client's update began is below those of the phase's other packets, until we acknowledge one; and no
+/// packet recorded is of a phase after the one held.
 pub open spec fn kp_low(kp: Option<SpecKeyPhase>) -> bool {
-    kp matches Some(k) ==> k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen
-        ==> f <= z.0)
+    kp matches Some(k) ==> {
+        &&& k.unacked_update is Some ==> (k.first_rx matches Some(f) && forall|z: (u64, nat)| #[trigger] k.rx.contains(z) && z.1 == k.gen ==> f <= z.0)
+        &&& forall|z: (u64, nat)| #[trigger] k.rx.contains(z) ==> z.1 <= k.gen
+    }
 }
 
 /// The key phase's record `y` of the packets that opened is `x`, or that and one more, `d`'s.

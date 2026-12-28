@@ -7,12 +7,14 @@ Found by two audits reading the code; reproduced by a test.
   connection instead of answering them or opening a connection for them.
 - **Fixed in part** (the shell, per connection): a datagram that the table gives to a connection by its token, from an address that is none of that connection's paths', is now dropped from it and
   answered as one that names nobody (`theorem::shell_route`, `UnitsG::by_token`). That every address a life sent to is a path's (`amps::sent_held`) keeps `reset_heard` proved.
+- **Fixed since** (the shell): an Initial, or a packet of an unsupported version, from another address that ends in such a token was neither taken up nor answered with Version Negotiation
+  (`shell_route` made it `Drop`). It now goes on to those two rules (`quic::route::rfc_past_token`, `past_token`); `respond_g`
+  `a_reset_token_of_another_address_takes_no_initial_and_no_unknown_version` failed with "no Version Negotiation" and passes. The proofs that asked `route_spec` whether a unit opens a connection now ask
+  `shell_route`. Of the two units that are no datagram's but take one (`answers::lemma_lift_answered`), a starved one can now sit at a token route: it took an Initial, which is owed no answer.
 - **Not fixed** (row reset-token-addr):
   - the table is still keyed by the token alone: of two connections given one token, one is found (`given_elsewhere`);
   - the check is by connection, not by connection ID: a token counts at every path of its connection, not only where its ID was sent;
   - `Connection::on_reset_candidate`, on a datagram that names the connection and does not open, still scans every used ID's token, whatever the address;
-  - an Initial, or a packet of an unsupported version, from another address that ends in such a token is still neither taken up nor answered with Version Negotiation (the table's rule for a token
-    comes before those two, and `shell_route` makes it `Drop`); a route that falls through to them is needed.
 - **Escape**: the master statement has the same gap. `reset_ok` and `held_to` bind the address with `exists|to: Addr|`: they ask that the ID was sent to *some* address, not to the one the datagram came
   from. So the proof of the server's `Reset` acts held of the wrong behaviour. `quic::rfc_resets` states `reset_told` of the send log without an address too.
 - **Class**: C6 (an `ensures` that restates the code), and a free witness (docs/rca/2026-12-23-free-witness-closes.md): the address was a bound variable where the history names it.

@@ -886,7 +886,7 @@ pub proof fn lemma_ks_push(t: SpecTable, ks: Seq<Seq<u8>>, o: Seq<u8>)
 /// 1 CID's length, and holds 1200 bytes (`rfc_route`'s `opens_connection`).
 pub proof fn lemma_od_fresh(d: Seq<u8>, t: SpecTable)
     requires
-        quic::route::rfc_route(d, t) is NewInitial,
+        crate::theorem::fresh_initial(d, t),
     ensures
         initial_od(d) is Some,
         find_key(t.cids, initial_od(d)->Some_0) is None,
@@ -1008,12 +1008,12 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
         slots_inv_held(v),
     ensures
         (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
-        route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
+        crate::theorem::fresh_initial(d, v.route) ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
 {
     if (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some {
         lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
     }
-    if route_spec(v.route, d) is NewInitial {
+    if crate::theorem::fresh_initial(d, v.route) {
         if let Some(i) = quic::api_spec::p10a::initial_of(d) {
             lemma_unrouted::<S>(v, i.0);
         }

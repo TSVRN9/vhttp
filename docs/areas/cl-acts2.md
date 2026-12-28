@@ -13,7 +13,7 @@ phase-srv-int already. `acts-lives` asks both `still_up` (in `act_ok`) and `refu
 | `Duty::Done` under `lifted` | `tracked < MAX_RECORDS` (phase-srv-int), not `< N_DATA` | the stronger of the two |
 | `lifted` | `d is Retire` restored | docs/rca/2026-12-28-merge-dropped-retire.md |
 | `life_ok` | now also asks `refused_live` | phase-srv-int proved "`act_ok` asks no less than `refused_live`" (`critic::refused`); acts-lives' `still_up` asks less. `accounts` asked both of every life already, so the theorem says the same |
-| `ld_fits`, `home_fits` | a datagram with HANDSHAKE_DONE is left with a path datagram in what is not said of the window (`window_left`, `takes_reserve`) | since lift2 the server takes of the probes' records for HANDSHAKE_DONE (`cc_gated`, RFC 9001 §4.1.2), so it may follow, in one transmit, a poll that made room. The proof of cl-close-acts assumed no datagram but a path one could. The premise is wider than on that branch by those datagrams, and narrower than on phase-srv-int, which assumed the clause whole. The burst limit is proved of them. Closes with mm-path-window |
+| `ld_fits`, `home_fits` | a datagram with HANDSHAKE_DONE is left with a path datagram in what is not said of the window (`window_left`, `takes_reserve`) | since lift2 the server takes of the probes' records for HANDSHAKE_DONE (`cc_gated`, RFC 9001 §4.1.2), so it may follow, in one transmit, a poll that made room. The proof of cl-close-acts assumed no datagram but a path one could. The premise is wider than on that branch by those datagrams, and narrower than on phase-srv-int, which assumed the clause whole. The burst limit is proved of them. cl-quits-window (2026-12-28): the window is proved of them too, but at the last time the life sends (`no_later_send`): row mm-path-window says what is left |
 
 ## Merged with phase-srv-int 24f43e318
 
@@ -26,6 +26,20 @@ Both had moved the same functions. `rewrite_ids`/`rewrite_walk` stay split, with
   H3_REQUEST_CANCELLED, so `h3s_whyread::heard_reason` and `aborted::abort_let` now say the echoed code (`stop_echoed`, `echoes_stop`).
 - `rec_room_for` (no new packet while a probe is owed) made `road_early::lemma_early_crypto_gone` ask that probes are sent out; `home_crypto` has it from the run.
 
+## Merged with phase-srv-int bc339165f
 
-mm-reset-through, mm-path-room, mm-persist-all, mm-path-window (patches in docs/areas/cl-close-acts-wip/), then cl-actok's rest (MM-203, MM-198 second half,
-mm-resent-acked). `assembly::unproved` still has `acts_left`.
+- `qsg/logrx.rs`: phase-srv-int added the walk's offsets (`placed_told`) to the lemmas one of our branches had split. The split is kept; `lemma_rx_bad` goes
+  through their `lemma_cut_refused`.
+- `rec_room_for` (no new packet while a probe is owed) and `lemma_early_crypto_gone` together need the Initial space to have a packet number left. No server
+  change: the poll closes a connection one of whose spaces cannot number a packet, so a drained open one has numbers in both (`settled::hs_numbers_left`, in
+  `owes_none` and `home_road::slot_waits`). For that the step spec of `poll_transmit` now also says that a send opens no space anew
+  (`crypto_log::spaces_unrevived`).
+
+## Left
+
+Handed on: mm-reset-through and mm-resent-acked (resent), mm-rec-paths (recpaths), mm-path-act and mm-path-room (pathact), mm-quits-settled and mm-path-window
+(quits), mm-persist-all (rec2). Saved patches are in docs/areas/cl-close-acts-wip/. `assembly::unproved` still has `acts_left`.
+
+## Batch 8
+
+phase-srv-int d07faac3b, then quits 586b5a44b, gone 823f0e264, recpaths bf845598b, persist 96d1111d1, on 07aa678ea.
