@@ -673,7 +673,13 @@ pub proof fn lemma_answer_asked(t: Seq<AmpEv>, n: int) -> (i: int)
     super::path_run::lemma_run_prefix(t, n + 1);
     let (u, v) = (t.take(n), t.take(n + 1));
     assert(v.drop_last() =~= u && v.last() == t[n]);
-    let i = lemma_asked(u);
+    let x = t[n]->Answered_0;
+    let w = val_run(u);
+    let i = if !w.owed && (w.challenge matches Some(c) && c.0 == x) {
+        lemma_asked(u)
+    } else {
+        super::path_run::lemma_past_asked(u, x)
+    };
     assert(u[i] == t[i]);
     i
 }

@@ -88,11 +88,18 @@ impl Client {
 }
 
 fn open() -> Client {
+    open_holding(2)
+}
+
+/// `open`, the server taking `ids` connection IDs of the client's.
+fn open_holding(ids: u64) -> Client {
     let first = || PlainPacket {
         kind: PacketKind::Initial, dcid: S1.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0,
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
-    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
+    let mut tp = ltp();
+    tp.active_connection_id_limit = ids;
+    let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &tp, Tracked::assume_new()).unwrap();
     c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
@@ -237,4 +244,50 @@ fn only_the_first_path_datagram_is_small() {
     t.send(1, &id, vec![Frame::Ping], late + MS);
     assert!(echoed(&t));
     assert_eq!(small(&t, from).len(), 1, "{:?}", t.lens);
+}
+
+/// The answer to a challenge whose time was over (§8.2.4) is one to "a previous PATH_CHALLENGE frame" (§8.2.3) all the same, whether
+/// a new challenge replaced it or not (docs/rca/2026-12-28-abandoned-challenge-answer.md).
+#[test]
+fn an_answer_after_the_time_is_over_validates() {
+    for replaced in [false, true] {
+        let mut t = open();
+        let id = t.ids[0].clone();
+        t.send(1, &id, vec![Frame::Ping], 100 * MS);
+        let (_, _, x) = t.asked(1);
+        t.send(0, &L0, vec![t.all_acked()], 140 * MS);
+        t.wait(100 * MS + THREE);
+        let mut now = 100 * MS + THREE + MS;
+        if replaced {
+            // a few times over: each new challenge ends unanswered too
+            for _ in 0..3 {
+                t.send(1, &id, vec![Frame::Ping], now);
+                assert_ne!(t.asked(1).2, x);
+                t.send(0, &L0, vec![t.all_acked()], now + MS);
+                t.wait(now + 2 * THREE);
+                now += 2 * THREE + MS;
+            }
+        }
+        assert_ne!(t.c.path_state(1), Some(PathState::Validated), "{replaced}");
+        t.send(0, &L0, vec![Frame::PathResponse(x)], now);
+        assert_eq!(t.c.path_state(1), Some(PathState::Validated), "{replaced}");
+    }
+}
+
+/// The client goes to path 1, which answers; then path 0 answers the challenge it got when it was left. That second validation of path 0
+/// does not make it the address to go back to (§9.3.2): when path 2 fails, the server is on path 1 again (`master::last_valid`).
+#[test]
+fn a_second_validation_does_not_take_the_last_validated_place() {
+    let mut t = open_holding(3);
+    let more = Frame::NewConnectionId { seq: 2, retire_prior_to: 0, cid: vec![0xd2; 8], reset_token: [2; 16] };
+    t.send(0, &L0, vec![more], 40 * MS);
+    let (one, two) = (t.ids[0].clone(), t.ids[1].clone());
+    t.send(1, &one, vec![Frame::Ping], 100 * MS);
+    let ((_, _, left), (_, _, x)) = (t.asked(0), t.asked(1));
+    t.send(1, &one, vec![Frame::PathResponse(x)], 150 * MS);
+    t.send(1, &one, vec![Frame::PathResponse(left)], 160 * MS);
+    t.send(2, &two, vec![Frame::Ping], 1_000 * MS);
+    assert_eq!(t.c.active_path(), 2);
+    t.wait(1_000 * MS + 2 * THREE);
+    assert_eq!((t.c.active_path(), t.c.phase()), (1, Phase::Open));
 }
