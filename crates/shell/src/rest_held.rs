@@ -177,6 +177,7 @@ pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId)
     ensures
         slot_done(q),
         q.h3s.conn.v_crypto_out(),
+        q.h3s.conn.v_probes_out(),
         !quic::h3_server_api::h3s_flush_due(q.h3s),
         !quic::h3_server_api::h3s_req_due(q.h3s),
 {

@@ -85,7 +85,7 @@ pub open spec fn abort_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, f:
     let g = frames_in(h, a);
     match f {
         SpecFrame::ResetStream { stream_id: id, error_code: code, .. } => {
-            ||| id % 4 == 0 && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: code }) > 0
+            ||| id % 4 == 0 && crate::master::echoes_stop(g, id, code)
             ||| id % 4 == 0 && read_reason(h, l, a, id, code)
             ||| id % 4 == 0 && reset_by(g, id) && (code == H3_REQUEST_INCOMPLETE || code == H3_REQUEST_CANCELLED)
             ||| id % 4 == 0 && refused_late(h, cfg, l, a, id, code)
@@ -203,9 +203,10 @@ proof fn lemma_let_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: Spec
     let g = frames_in(h, a);
     match f {
         SpecFrame::ResetStream { stream_id: id, error_code: code, .. } => {
-            let s = SpecFrame::StopSending { stream_id: id, error_code: code };
-            if frame_set(bare(g)).contains(s) {
-                lemma_stop_asked(g, id, code);
+            if quic::streams::stop_echoed(frame_set(bare(g)), id, code) {
+                let e = choose|e: u64| #[trigger] frame_set(bare(g)).contains(SpecFrame::StopSending { stream_id: id, error_code: e }) && code
+                    == quic::send_stream::echo_code(e);
+                lemma_stop_asked(g, id, e);
             } else if id % 4 == 0 && rst_in(bare(g), id) && (code == H3_REQUEST_INCOMPLETE || code == H3_REQUEST_CANCELLED) {
                 lemma_reset_told(g, id);
             } else {
