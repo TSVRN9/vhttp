@@ -55,7 +55,7 @@ fn refused_params_kept_three_pto_of_their_ack_delay() {
         frames: vec![Frame::Crypto { offset: 0, data: vec![1; 100] }],
     };
     let mut c = Connection::accept_b(&first(), 1200, 0, 0, &rnd(1), &ltp(), Tracked::assume_new()).unwrap();
-    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), Tracked::assume_new());
+    c.on_datagram_b(0, 1200, vec![first()], None, 0, &rnd(1), true, Tracked::assume_new());
     let mut tp = ptp();
     tp.max_ack_delay = 1000;
     tp.initial_source_connection_id = Some(vec![0x55; 8]);

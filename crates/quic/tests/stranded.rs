@@ -146,7 +146,7 @@ fn an_ack_after_the_move_keeps_the_threshold_of_the_path_it_arrived_under() {
     let ack = Frame::Ack(AckFrame { largest: second[0].0, delay: 0, first_range: 0, ranges: vec![].into(), ecn: None });
     let p = PlainPacket { kind: PacketKind::OneRtt, dcid: L0.to_vec(), scid: vec![], token: vec![], pn: t.pn, frames: vec![new_cid(2, 2, D2), ack] };
     let now = 1_011_000;
-    t.c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(99), Tracked::assume_new());
+    t.c.on_datagram_b(0, 1200, vec![p], None, now, &rnd(99), true, Tracked::assume_new());
     assert_eq!(t.c.phase(), Phase::Open);
     assert_eq!(t.c.active_path(), 1, "the NEW_CONNECTION_ID moved the connection");
     assert!(sends(&mut t, now).iter().all(|&(_, again)| !again), "the first packet was declared lost by the other path's threshold");
