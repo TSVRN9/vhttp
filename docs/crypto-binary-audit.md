@@ -835,6 +835,15 @@ F crypto::sha256::sha256_work insns=5 jcc=0
   - The other fns whose digest changed are the same text but for the crate's mangled hash and which unit `ct_mask`, `mont_mul_n` and `select_n` are called from (the relocation's name), by a diff of the normalised text with the hash masked.
   - Read here again, whole: `lookup_ct` (all 15 `sel_pt` calls run, their addresses constant offsets of the table), `window_ct`, `scalar_mult_ct` (the scalar's byte is loaded at the public counter, its nibbles go to `window_ct` in `%ecx` only). By instruction class: `gmul`, `table_ct`, `point_add_ct`, `sel_pt` (no conditional jump, cmov, set, div or indexed operand); `mont_mul_n`, `select_n`, `ghash_padded`, `gcm_tag_exec` (jumps, cmovs and indices on lengths and counters; `mont_mul_n`'s two sets are carries). **Clean.** The rest rests on the reading above.
 
+## Leak checks (cl-ctbin)
+
+`scripts/ct-leak.sh`, run by `verify.sh` and by `quick.sh` where crypto's binary can change. Unlike the digest gate above, it looks for leaks. It builds the shipped `crates/crypto` twice, plain and with `-Csave-temps -Cdebuginfo=line-tables-only`, and fails unless every function of the two disassembles alike, so what it reads is what ships. `tools/ct_leak.py` judges both checks; a finding passes only at a source line listed, with its reason, in `tools/ct-leak-allow.txt`, and a listed line with no finding fails.
+
+- **LLVM IR (catalog C14).** In the optimised IR, taint starts at each result of `crypto::bignum::ct_mask` and follows values, memory and calls. It reports a `br`, `switch`, `indirectbr`, load or store address, division or unknown callee that takes a tainted value. A `select` on one is counted and not reported: the object code is what says whether it became a jump, which the next check reads. The number of `ct_mask` calls per function is pinned in the allow file.
+- **Memory check.** `tools/ct-memcheck/main.rs` calls the secret entry points under valgrind with keys, secrets and plaintexts marked undefined; memcheck reports each conditional jump, conditional move or address of the object code that depends on one. Every `root crypto::` line of `tools/ct-driver/manifest.txt` must be named by the harness. A control run with a deliberate secret jump and secret index must report both. The reports allowed today are the declassified outcomes.
+
+**What they do not show.** The IR check follows `ct_mask` only: a secret that never passed through it is the memory check's to find. The memory check sees only the paths its inputs run (the public shapes in the harness, one CPU's dispatch), and nothing about an instruction whose own latency depends on its operands (premise P-CPU). Neither covers the secret paths outside `crates/crypto`. Both are unverified scripts, and no TRUSTED row rests on them.
+
 ## Timing tests (Phase 7a)
 
 `crates/crypto/tests/dudect.rs`, dudect-style, std only. Every target test is `#[ignore]`d: the tests run by hand and are not in `verify.sh`. crypto has no `libc` dev-dependency, so `taskset` does the pinning, and every result line prints the allowed CPUs and the load average. Pick a P-core (CPUs 0-3 on this machine):
