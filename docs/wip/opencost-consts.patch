@@ -1,0 +1,346 @@
+diff --git a/crates/quic/src/api/cost.rs b/crates/quic/src/api/cost.rs
+index 75f83e071..70008352e 100644
+--- a/crates/quic/src/api/cost.rs
++++ b/crates/quic/src/api/cost.rs
+@@ -30,10 +30,10 @@ pub closed spec fn c_conn_byte() -> nat {
+ 
+ /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
+ /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
+-/// constants folded in here. Today's largest proved per-call constants are the streams a datagram may open, twice
+-/// (`2 * c_open()` = 193,800), and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
++/// constants folded in here. The largest is a CRYPTO send queue's allocation, `2 * CRYPTO_SEND_CAP + 1` = 0x2_1001 (`crypto_write`);
++/// the next, the streams a datagram may open, twice (`2 * c_open()` = 106,400).
+ pub closed spec fn c_conn_call() -> nat {
+-    0x4_0000
++    0x2_2000
+ }
+ 
+ /// `ConnApi::stream_room`: one lookup and one read of the stream map.
+@@ -147,7 +147,7 @@ pub proof fn lemma_rec_mem_value()
+ pub proof fn lemma_conn_cost_values()
+     ensures
+         c_conn_byte() == 0x1_6000,
+-        c_conn_call() == 0x4_0000,
++        c_conn_call() == 0x2_2000,
+         x_bstep() == 0x15_0000,
+         conn_mem_cap() == 0x42_0000,
+         c_route_level() == 0x400,
+diff --git a/crates/quic/src/conn/api_lemmas.rs b/crates/quic/src/conn/api_lemmas.rs
+index 8650588e3..a228f3757 100644
+--- a/crates/quic/src/conn/api_lemmas.rs
++++ b/crates/quic/src/conn/api_lemmas.rs
+@@ -223,11 +223,11 @@ pub proof fn lemma_api_costs()
+     crate::api::cost::lemma_conn_cost_values();
+     crate::api::cost::lemma_rec_cost_values();
+     crate::sent_store::lemma_st_costs();
+-    assert(c_timeout() <= 0x4_0000) by (compute);
+-    assert(2 * c_disc() <= 0x4_0000) by (compute);
+-    assert(c_complete() <= 0x4_0000) by (compute);
+-    assert(crate::streams::c_release() <= 0x4_0000) by (compute);
+-    assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x4_0000) by (compute);
++    assert(c_timeout() <= 0x2_2000) by (compute);
++    assert(2 * c_disc() <= 0x2_2000) by (compute);
++    assert(c_complete() <= 0x2_2000) by (compute);
++    assert(crate::streams::c_release() <= 0x2_2000) by (compute);
++    assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x2_2000) by (compute);
+     assert forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat)
+         + 1 + super::app::c_wmap() && d <= crate::api::cost::x_conn(d) by {
+         assert(0x1_6000 * d >= 2 * d) by (nonlinear_arith);
+diff --git a/crates/quic/src/conn/helpers.rs b/crates/quic/src/conn/helpers.rs
+index 3b525f1de..1191cd35f 100644
+--- a/crates/quic/src/conn/helpers.rs
++++ b/crates/quic/src/conn/helpers.rs
+@@ -843,7 +843,7 @@ pub proof fn lemma_tx_fits()
+     crate::api::cost::lemma_rec_cost_values();
+     lemma_tx_com();
+     assert(c_free() <= 0x40_0000) by (compute);
+-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x1_6000 * 1200 + 0x4_0000) by (compute);
++    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 5 * 0x1000 + 0x40_0000 <= 0x1_6000 * 1200 + 0x2_2000) by (compute);
+ }
+ 
+ } // verus!
+diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
+index 794581bd5..5c1ea68b7 100644
+--- a/crates/quic/src/h3_server_api.rs
++++ b/crates/quic/src/h3_server_api.rs
+@@ -501,11 +501,11 @@ pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
+ /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one glue call makes of the connection's and h3's calls
+ /// (`h3_server_compose::lemma_h3s_cost_covers`).
+ pub closed spec fn c_h3s_byte() -> nat {
+-    0x10_0000
++    0x6_C000
+ }
+ 
+ pub closed spec fn c_h3s_unit() -> nat {
+-    0x80_0000
++    0x2E_0000
+ }
+ 
+ pub closed spec fn c_h3s_level() -> nat {
+@@ -524,8 +524,8 @@ pub closed spec fn mem_h3s() -> nat {
+ /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+ pub proof fn lemma_h3s_cost_values()
+     ensures
+-        c_h3s_byte() == 0x10_0000,
+-        c_h3s_unit() == 0x80_0000,
++        c_h3s_byte() == 0x6_C000,
++        c_h3s_unit() == 0x2E_0000,
+         c_h3s_level() == 0x1000,
+         mem_h3s() == 0xce_0000,
+ {
+diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
+index 7bb626091..b1baf64a9 100644
+--- a/crates/quic/src/h3s_drive.rs
++++ b/crates/quic/src/h3s_drive.rs
+@@ -345,7 +345,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+ /// `pump`'s bound at any state size: per unit of the held events' load its share of the poll, the feed and the
+ /// application buffer, and a constant for the start and the flush (`x_flush`).
+ pub open spec fn x_pump_core(l: nat) -> nat {
+-    0x50_0000 * l + 0xA000_0000
++    0x20_0000 * l + 0x3000_0000
+ }
+ 
+ /// The core bound is within the trait's `pump` share at every size `n` (`x_h3s_call(n)` is at least the unit).
+@@ -356,30 +356,30 @@ pub proof fn lemma_pump_core_le(l: nat, n: nat)
+     lemma_h3s_cost_values();
+     assert(B_PUMP == 8192);
+     let k = x_h3s_call(n);
+-    assert(k >= 0x80_0000);
+-    assert((l + 1) * k >= (l + 1) * 0x80_0000) by (nonlinear_arith)
+-        requires k >= 0x80_0000;
+-    assert(x_h3s_pump(l, n) == 0x10_0000 * (l + 8193) + (l + 1) * k);
++    assert(k >= 0x2E_0000);
++    assert((l + 1) * k >= (l + 1) * 0x2E_0000) by (nonlinear_arith)
++        requires k >= 0x2E_0000;
++    assert(x_h3s_pump(l, n) == 0x6_C000 * (l + 8193) + (l + 1) * k);
+ }
+ 
+ /// The pieces of one pump fit its bound: start, poll, buffer, feed, flush.
+ proof fn lemma_pump_parts(l: nat, m: nat, fl: nat)
+     requires
+         m <= l,
+-        fl <= 0x1_0000 * l + 0x45_0000 * m,
++        fl <= 0x1_0000 * l + 0x1D_8000 * m,
+     ensures
+         x_start() + x_conn(m) + (7 * m + 1) + fl + x_sweep() + x_flush() + 1 <= x_pump_core(l),
+ {
+     lemma_conn_cost_values();
+     assert(B_PUMP == 8192);
+-    assert(x_fstep() == 0x5_0070);
+-    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x9_0070);
+-    assert(x_conn(m) == 0x1_6000 * m + 0x4_0000);
+-    assert(0x1_6000 * m + 7 * m + 0x45_0000 * m + 0x1_0000 * l <= 0x50_0000 * l) by (nonlinear_arith)
++    assert(x_fstep() == 0x2_8070);
++    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x4_A070);
++    assert(x_conn(m) == 0x1_6000 * m + 0x2_2000);
++    assert(0x1_6000 * m + 7 * m + 0x1D_8000 * m + 0x1_0000 * l <= 0x20_0000 * l) by (nonlinear_arith)
+         requires m <= l;
+-    assert(0x1_6000 * 8192 + 16 * 0x9_0070 == 0x2C90_0700nat) by (compute_only);
+-    assert(x_sweep() == 104 * 0x9_0070);
+-    assert(x_start() + x_sweep() + x_flush() + 0x4_0000 + 2 <= 0xA000_0000);
++    assert(0x1_6000 * 8192 + 16 * 0x4_A070 == 0x2c4a0700nat) by (compute_only);
++    assert(x_sweep() == 104 * 0x4_A070);
++    assert(x_start() + x_sweep() + x_flush() + 0x2_2000 + 2 <= 0x3000_0000);
+ }
+ 
+ /// `feed_held`'s bound on the events `ev`: the poll, the list's slots and the feed.
+@@ -598,7 +598,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+             lemma_unfold_v_events_spec(c0);
+             lemma_load_ge_len(ev0);
+             assert(ev0.len() == c0.streams.events.len());
+-            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x45_0000 * ev0.len());
++            lemma_pump_parts(l, ev0.len(), 0x1_0000 * l + 0x1D_8000 * ev0.len());
+             lemma_pump_kept_refl(c0);
+             lemma_talked_refl(v0.emitted, v0.heard);
+             lemma_path_refl(v0.pending);
+@@ -696,7 +696,7 @@ proof fn lemma_core_mono(l0: nat, l1: nat, n: nat)
+         x_pump_core(l1) <= x_h3s_pump(l0, n),
+ {
+     lemma_pump_core_le(l0, n);
+-    assert(0x50_0000 * l1 <= 0x50_0000 * l0) by (nonlinear_arith)
++    assert(0x20_0000 * l1 <= 0x20_0000 * l0) by (nonlinear_arith)
+         requires l1 <= l0;
+ }
+ 
+diff --git a/crates/quic/src/h3s_glue.rs b/crates/quic/src/h3s_glue.rs
+index 54e8fc46b..34d3fa2c7 100644
+--- a/crates/quic/src/h3s_glue.rs
++++ b/crates/quic/src/h3s_glue.rs
+@@ -349,9 +349,9 @@ pub proof fn lemma_conn_le_glue(d: nat, n: nat)
+ {
+     lemma_conn_cost_values();
+     lemma_h3s_cost_values();
+-    assert(0x1_6000 * d + 0x4_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith);
++    assert(0x1_6000 * d + 0x2_2000 <= 0x6_C000 * (d + 1)) by (nonlinear_arith);
+     if d >= 1 {
+-        assert(0x15_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith)
++        assert(0x15_0000 <= 0x6_C000 * (d + 1)) by (nonlinear_arith)
+             requires d >= 1;
+     }
+ }
+@@ -963,8 +963,8 @@ pub proof fn lemma_cid_poll_le_glue(u: nat, n: nat)
+     assert(crate::cid::PEER_CID_CAP == 8);
+     assert(MAX_CID_LEN == 20);
+     assert(0x1000 * (cost_log2(n) + 1) >= 0) by (nonlinear_arith);
+-    assert(x_h3s_call(n) >= 0x80_0000);
+-    assert(0x1_6000 * (u + 16) + 0x4_0000 <= 0x10_0000 * (u * 36 + 1) + 0x80_0000) by (nonlinear_arith);
++    assert(x_h3s_call(n) >= 0x2E_0000);
++    assert(0x1_6000 * (u + 16) + 0x2_2000 <= 0x6_C000 * (u * 36 + 1) + 0x2E_0000) by (nonlinear_arith);
+ }
+ 
+ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -1024,7 +1024,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+             lemma_conn_le_glue(d, old(self).mem_len());
+             lemma_conn_cost_values();
+             lemma_h3s_cost_values();
+-            assert(0x1_6000 * d + 0x4_0000 + 0x4_0000 + 0x1_6000 * 0 + (d + 1) <= 0x10_0000 * (d + 1) + 0x80_0000) by (nonlinear_arith);
++            assert(0x1_6000 * d + 0x2_2000 + 0x2_2000 + 0x1_6000 * 0 + (d + 1) <= 0x6_C000 * (d + 1) + 0x2E_0000) by (nonlinear_arith);
+         }
+         let unread = self.conn.crypto_unread(level, Tracked(b));
+         let cap: u64 = if max <= unread { max } else { unread };
+@@ -1118,8 +1118,8 @@ pub fn accept_conn<C: ConnApi>(
+         assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
+             requires
+                 plains_load(plains_view(packets@)) <= d@.len(),
+-                x_conn(plains_load(plains_view(packets@))) == 0x1_6000 * plains_load(plains_view(packets@)) + 0x4_0000,
+-                x_conn(d@.len() as nat) == 0x1_6000 * d@.len() + 0x4_0000;
++                x_conn(plains_load(plains_view(packets@))) == 0x1_6000 * plains_load(plains_view(packets@)) + 0x2_2000,
++                x_conn(d@.len() as nat) == 0x1_6000 * d@.len() + 0x2_2000;
+         // FLOOR-R3: a fresh connection holds nothing.
+         lemma_v_room_fresh(c0v, plains_crypto(plains_view(packets@)));
+     }
+@@ -1347,8 +1347,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+             assert(x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+                 requires
+                     x_open_datagram(d@.len()) == 0x4_0000 * d@.len() + 1,
+-                    x_conn(d@.len() as nat) == 0x1_6000 * d@.len() + 0x4_0000,
+-                    x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
++                    x_conn(d@.len() as nat) == 0x1_6000 * d@.len() + 0x2_2000,
++                    x_h3s_bytes(d@.len() as nat, 0) == 0x6_C000 * (d@.len() + 1) + x_h3s_call(0),
+                     x_h3s_call(0) >= 0;
+         }
+         let (conn, failed) = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
+diff --git a/crates/quic/src/h3s_kp.rs b/crates/quic/src/h3s_kp.rs
+index a65a9430a..3cd5a4dcb 100644
+--- a/crates/quic/src/h3s_kp.rs
++++ b/crates/quic/src/h3s_kp.rs
+@@ -231,9 +231,9 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
+         proof {
+             lemma_conn_cost_values();
+             lemma_h3s_cost_values();
+-            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
++            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x6_C000 * d@.len() + 0x6_C000) by (nonlinear_arith)
+                 requires
+-                    c_h3s_byte() == 0x10_0000,
++                    c_h3s_byte() == 0x6_C000,
+             ;
+         }
+         let ghost c0 = self.conn.view();
+diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
+index fb3158915..5b808f47c 100644
+--- a/crates/quic/src/h3s_pump.rs
++++ b/crates/quic/src/h3s_pump.rs
+@@ -374,7 +374,7 @@ pub open spec fn x_fstep() -> nat {
+ /// `flush`'s bound: at most `B_PUMP` bytes handed to `stream_write` over at most `F_CALLS` calls (each `x_conn(given)`),
+ /// and per call `x_fstep`.
+ pub open spec fn x_flush() -> nat {
+-    0x1_6000 * (B_PUMP as nat) + F_CALLS as nat * (0x4_0000 + x_fstep())
++    0x1_6000 * (B_PUMP as nat) + F_CALLS as nat * (0x2_2000 + x_fstep())
+ }
+ 
+ /// `flush`'s budget over one try, `t` tries left (stated apart for the rlimit): the try's cost is there, and what it
+@@ -384,17 +384,17 @@ proof fn lemma_flush_cost(left: nat, given: nat, t: nat)
+         given <= left,
+         t >= 1,
+     ensures
+-        x_conn(given) + x_fstep() <= 0x1_6000 * left + t * (0x4_0000 + x_fstep()),
+-        0x1_6000 * ((left - given) as nat) + (t - 1) as nat * (0x4_0000 + x_fstep()) + x_conn(given) + x_fstep()
+-            == 0x1_6000 * left + t * (0x4_0000 + x_fstep()),
++        x_conn(given) + x_fstep() <= 0x1_6000 * left + t * (0x2_2000 + x_fstep()),
++        0x1_6000 * ((left - given) as nat) + (t - 1) as nat * (0x2_2000 + x_fstep()) + x_conn(given) + x_fstep()
++            == 0x1_6000 * left + t * (0x2_2000 + x_fstep()),
+ {
+     lemma_conn_cost_values();
+-    assert(x_conn(given) == 0x1_6000 * given + 0x4_0000);
+-    assert((t - 1) as nat * (0x4_0000 + x_fstep()) == t * (0x4_0000 + x_fstep()) - (0x4_0000 + x_fstep())) by (nonlinear_arith)
++    assert(x_conn(given) == 0x1_6000 * given + 0x2_2000);
++    assert((t - 1) as nat * (0x2_2000 + x_fstep()) == t * (0x2_2000 + x_fstep()) - (0x2_2000 + x_fstep())) by (nonlinear_arith)
+         requires
+             t >= 1,
+     ;
+-    assert((t - 1) as nat * (0x4_0000 + x_fstep()) >= 0) by (nonlinear_arith);
++    assert((t - 1) as nat * (0x2_2000 + x_fstep()) >= 0) by (nonlinear_arith);
+ }
+ 
+ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+@@ -640,8 +640,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+                 left <= B_PUMP,
+                 tries <= F_CALLS,
+                 x_fstep() == 0x5_0070,
+-                b.n() >= 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep()),
+-                n0 + 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x4_0000 + x_fstep())
++                b.n() >= 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x2_2000 + x_fstep()),
++                n0 + 0x1_6000 * (left as nat) + (F_CALLS - tries) as nat * (0x2_2000 + x_fstep())
+                     <= b.n() + x_flush(),
+                 att.len() == tries,
+                 forall|j: int| 0 <= j < tries && j < v_init.len() ==> #[trigger] att[j] == v_init[j].id,
+@@ -710,7 +710,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+ 
+ /// `sweep`'s cost per entry: the queue scans, the question to the transport, and a release.
+ pub open spec fn x_sweep_one() -> nat {
+-    F_STEP as nat + 0x4_0000 + x_rel()
++    F_STEP as nat + 0x2_2000 + x_rel()
+ }
+ 
+ /// `sweep`'s bound, at most `H3S_PENDING_CAP` entries.
+diff --git a/crates/quic/src/h3s_rx.rs b/crates/quic/src/h3s_rx.rs
+index c18deacd8..da3ce3561 100644
+--- a/crates/quic/src/h3s_rx.rs
++++ b/crates/quic/src/h3s_rx.rs
+@@ -467,9 +467,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+         proof {
+             lemma_conn_cost_values();
+             lemma_h3s_cost_values();
+-            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
++            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x6_C000 * d@.len() + 0x6_C000) by (nonlinear_arith)
+                 requires
+-                    c_h3s_byte() == 0x10_0000,
++                    c_h3s_byte() == 0x6_C000,
+             ;
+         }
+         let ghost v0 = self.view();
+diff --git a/crates/quic/src/h3s_send.rs b/crates/quic/src/h3s_send.rs
+index 86fa3d7f6..cb2e41bf2 100644
+--- a/crates/quic/src/h3s_send.rs
++++ b/crates/quic/src/h3s_send.rs
+@@ -730,13 +730,13 @@ proof fn lemma_send_budget(n: nat)
+     h3::api::lemma_h3_cost_values();
+     lemma_h3s_cost_values();
+     assert(B_PUMP == 8192);
+-    assert(x_fstep() == 0x5_0070);
+-    assert(x_sweep() == 104 * 0x9_0070);
+-    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x9_0070);
++    assert(x_fstep() == 0x2_8070);
++    assert(x_sweep() == 104 * 0x4_A070);
++    assert(x_flush() == 0x1_6000 * 8192 + 16 * 0x4_A070);
+     let k = x_h3s_call(n);
+     assert(x_h3s_pump(0, n) == c_h3s_byte() * (0 + B_PUMP as nat + 1) + (0 + 1) * k);
+     assert((0 + 1) * k == k) by (nonlinear_arith);
+-    assert(x_h3s_pump(0, n) >= 0x10_0000 * 8193 + x_h3s_call(n));
++    assert(x_h3s_pump(0, n) >= 0x6_C000 * 8193 + x_h3s_call(n));
+     assert(0x100 * (cost_log2(n) + 1) <= 0x1000 * (cost_log2(n) + 1)) by (nonlinear_arith);
+ }
+ 
+diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
+index 61df47867..7b4076d04 100644
+--- a/crates/quic/src/protect_kp.rs
++++ b/crates/quic/src/protect_kp.rs
+@@ -883,7 +883,7 @@ fn protect_kept_kp_c(
+             start.len() + packets_len(ps) <= cap,
+             out@ == start + protect_keyed_kp(ps.take(i as int), kd, k0).0,
+             packets_len(ps) <= MAX_DATAGRAM,
+-            crate::api::cost::c_conn_call() == 0x4_0000,
++            crate::api::cost::c_conn_call() == 0x2_2000,
+             crate::api::cost::c_conn_byte() == 0x1_6000,
+             n0 >= c_protect_byte() * packets_len(ps) + (c_protect_pkt() - 2) * ps.len(),
+             n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_protect_pkt() - 2) * i,
