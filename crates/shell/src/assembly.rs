@@ -65,8 +65,7 @@ pub open spec fn unproved(r: Run, h: Seq<Ev>, cfg: SpecConfig, y: Story) -> bool
     // E1, E3 and E7: `life_ok`, each wait (`asleep_ok`); and E6, `moves`. What an open connection does with what it received is proved
     // (`uses_rest::lemma_lives_asleep`)
     &&& lives_asleep_rest(t, h, cfg, ls)
-    // E4: `received_ok`, in four parts
-    &&& packets_opened(h, cfg, y.ls, ls)
+    // E4: `received_ok`; of packets in error and of the client's reset
     &&& errors_answered(h, cfg, y.ls, ls)
     &&& resets_answered(h, cfg, y.ls, ls)
 }
@@ -93,16 +92,8 @@ pub open spec fn then(h: Seq<Ev>, l: Life, at: int) -> Seq<Act> {
     until_tick(l, tick_of(h, at))->0.push(Act::Tick { at: tick_of(h, at) })
 }
 
-/// The packets of each datagram that open are opened (`all_opened`), by each life that was there. Asked of the corners alone (`packet_corner`, by the lives
-/// `ys` without loss recovery's acts), for of every other packet it is proved (`packets_left::lemma_packet_heard`); the life that the datagram began has no
-/// corner for a packet that opens (`first_met::lemma_first_met`).
-#[verifier::opaque]
-pub open spec fn packets_opened(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
-    forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, false) ==> packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false)
-}
-
-/// A packet in error ends the connection (`errors_seen`), of the same lives and in the same corners.
+/// A packet in error ends the connection (`errors_seen`), of the lives that were there and of the one the datagram began, in the corners (`packet_corner`, `first_corner`, by the lives
+/// `ys` without loss recovery's acts): of every other packet it is proved. Of a packet that opens nothing is asked: it is opened (`lemma_packets_all`).
 #[verifier::opaque]
 pub open spec fn errors_answered(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     &&& forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
@@ -259,17 +250,21 @@ proof fn lemma_met_there(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
     requires
         both_lives(h, ys, ms),
         crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
-        if bad { errors_answered(h, cfg, ys, ms) } else { packets_opened(h, cfg, ys, ms) },
+        bad ==> errors_answered(h, cfg, ys, ms),
         came_well(h, ms, at) && 0 <= j < ms.len() && there_for(h, ms[j], at),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad),
 {
     lemma_not_first(h, ys, ms, at, j);
     assert forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], then(h, ms[j], at), in_turn(h, ms[j], at), at, off, g, p, bad) by {
-        if packet_corner(h, cfg, ys[j], at, off, g, p, bad) {
+        if bad && packet_corner(h, cfg, ys[j], at, off, g, p, bad) {
             reveal(errors_answered);
-            reveal(packets_opened);
         } else {
+            assert(!packet_corner(h, cfg, ys[j], at, off, g, p, bad)) by {
+                if !bad {
+                    crate::packets_left::lemma_no_packet_corner(h, cfg, ys[j], at, off, g, p);
+                }
+            }
             assert(ys.len() == ms.len() && ticks_ok(h, ys[j])) by {
                 reveal(both_lives);
                 reveal(same_lives);
@@ -287,7 +282,7 @@ proof fn lemma_met_first(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<Lif
     requires
         both_lives(h, ys, ms),
         crate::first_out::all_first_heard(h, cfg, ys),
-        if bad { errors_answered(h, cfg, ys, ms) } else { packets_opened(h, cfg, ys, ms) },
+        bad ==> errors_answered(h, cfg, ys, ms),
         0 <= j < ms.len() && ms[j].acts.len() > 0 && came_well(h, ms, born(ms[j])),
     ensures
         forall|off: nat, g: nat, p: SpecPlain| #[trigger] packet_met(h, cfg, ms[j], ms[j].acts.take(1), in_turn(h, ms[j], born(ms[j])), born(ms[j]), off, g, p, bad),
@@ -317,7 +312,6 @@ proof fn lemma_packets_all(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ms: Seq<L
         both_lives(h, ys, ms),
         crate::heard_out::all_heard_out(h, cfg, ys) && crate::early_home::all_early(h, cfg, ys, ms),
         crate::first_out::all_first_heard(h, cfg, ys),
-        packets_opened(h, cfg, ys, ms),
     ensures
         packets_all(h, cfg, ms),
 {
@@ -794,7 +788,6 @@ pub proof fn lemma_unproved_boot(r: Run, v: SpecServer, y: Story, led: Led)
     assert(ls.len() == 0);
     reveal(acts_allowed);
     reveal(lives_asleep_rest);
-    reveal(packets_opened);
     reveal(errors_answered);
     reveal(resets_answered);
 }

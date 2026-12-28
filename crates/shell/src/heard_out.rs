@@ -33,6 +33,8 @@ use crate::taken::{lemma_added, lemma_prefix, took};
 #[cfg(verus_keep_ghost)]
 use crate::gone_told::run_told;
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::gen_held::held_kp;
 use crate::why_run::{all_led, first_rx, led_ok, lemma_led_known};
 use crate::wrote::*;
 use quic::aead::SpecKeyPair;
@@ -71,22 +73,27 @@ pub open spec fn brought(h: Seq<Ev>, l: Life, at: int, m: int, e: int) -> bool {
     &&& forall|i: int| m <= i < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Sent { at: b, .. } ==> at < b)
 }
 
-/// While no packet of the generation in use came, the key phase's record has no number of it.
+/// While no packet of a generation came, but the first, the key phase's record has no number of it.
 pub open spec fn old_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, kp: Option<SpecKeyPhase>) -> bool {
-    kp matches Some(x) ==> (!none_app(l.acts) && x.gen == gen_used(l.acts) && x.gen >= 1 && !shown_before(h, cfg, l, l.acts, at, x.gen)) ==> forall|j: int|
-        0 <= j < x.rx.len() ==> (#[trigger] x.rx[j]).1 != x.gen
+    kp matches Some(x) ==> forall|g: nat|
+        g >= 1 && !#[trigger] shown_before(h, cfg, l, l.acts, at, g) ==> forall|j: int| 0 <= j < x.rx.len() ==> (#[trigger] x.rx[j]).1 != g
 }
 
 /// A generation that a server has to try on the packet at `off` of `h[at]`, by the acts `a` before it (RFC 9001 §6.1 to §6.5): the packet has its Key
 /// Phase bit, and it is the last one used, no packet of the next having come; or the next one, if a client may have sent the packet `pn` under it
 /// (`master::may_update`). How long the last one is tried once a packet of the next came is open: docs/carryovers.tsv, e4-gen-tried.
+/// And with a generation that the server began since the turn's clock read, when it had `u` last used: the next after `u`, and `u` and the one
+/// before it while no packet of the one after came.
 #[verifier::opaque]
 pub open spec fn must_try(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, g: nat, k: PacketKind, pn: u64) -> bool {
     k is OneRtt ==> {
         &&& kp_bit(ev_data(h[at]).skip(off as int), 1 + quic::cid::LOCAL_CID_LEN as nat, keys_of(h, cfg, l, a, k, g)->0.rx.hp) == (g % 2 == 1)
         &&& (g == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1)) || (g == gen_used(a) + 1 && may_update(a, gen_used(a), pn))
-            // the one before the last used, while no packet of that or of a newer one came, once the client sent a 1-RTT packet at all
-            || (g + 1 == gen_used(a) && !none_app(a) && !shown_before(h, cfg, l, a, at, g + 1) && !shown_before(h, cfg, l, a, at, g + 2))
+            // the one before the last used, while no packet of that came
+            || (g + 1 == gen_used(a) && !shown_before(h, cfg, l, a, at, g + 1))
+            // the server began a generation within the turn: what had to be tried at its clock read still has to
+            || (until_tick(l, tick_of(h, at)) is Some && gen_used(at_read(h, l, at)) < gen_used(a) && (g == gen_used(at_read(h, l, at)) + 1 || ((g
+            == gen_used(at_read(h, l, at)) || g + 1 == gen_used(at_read(h, l, at))) && !shown_before(h, cfg, l, a, at, g + 1))))
     }
 }
 
@@ -162,30 +169,30 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
     (off, s)
 }
 
-/// No packet of the key phase's generation came, so the record has no number of it.
+/// No packet of the generation `g` came, so the record has no number of it.
 #[verifier::spinoff_prover]
-proof fn lemma_old_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, h0: Seq<Ev>, log: Seq<TlsCall>, x: SpecKeyPhase, at: int)
+pub(crate) proof fn lemma_old_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, h0: Seq<Ev>, log: Seq<TlsCall>, x: SpecKeyPhase, at: int, g: nat)
     requires
         told_by(h, cfg.chains, l, log),
         log.len() > 0,
         all_rx_came(h0, log, x.rx),
         h0.is_prefix_of(h),
         at == h0.len(),
-        !shown_before(h, cfg, l, l.acts, at, x.gen),
+        !shown_before(h, cfg, l, l.acts, at, g),
     ensures
-        forall|j: int| 0 <= j < x.rx.len() ==> (#[trigger] x.rx[j]).1 != x.gen,
+        forall|j: int| 0 <= j < x.rx.len() ==> (#[trigger] x.rx[j]).1 != g,
 {
-    assert forall|j: int| 0 <= j < x.rx.len() implies (#[trigger] x.rx[j]).1 != x.gen by {
-        if x.rx[j].1 == x.gen {
+    assert forall|j: int| 0 <= j < x.rx.len() implies (#[trigger] x.rx[j]).1 != g by {
+        if x.rx[j].1 == g {
             let z = x.rx[j];
             assert(x.rx.contains(z));
             assert(came_in(h0, log, z.1, z.0));
             let i = choose|i: int| 0 <= i < h0.len() && (#[trigger] h0[i]) is Recv && came_as(log, ev_data(h0[i]), z.1, z.0);
             assert(h[i] == h0[i]);
             lemma_came_began(log, ev_data(h[i]), z.1, z.0);
-            let r = lemma_shown(h, cfg, l, log, ev_data(h[i]), x.gen);
-            assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), x.gen, r.0, largest_opened(l.acts.take(r.1), PacketKind::OneRtt)));
-            assert(shown_before(h, cfg, l, l.acts, at, x.gen));
+            let r = lemma_shown(h, cfg, l, log, ev_data(h[i]), g);
+            assert(shows_gen(h, cfg, l, l.acts, ev_data(h[i]), g, r.0, largest_opened(l.acts.take(r.1), PacketKind::OneRtt)));
+            assert(shown_before(h, cfg, l, l.acts, at, g));
         }
     }
 }
@@ -246,11 +253,12 @@ proof fn lemma_phase_there(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig,
     reveal(gens_told);
     let x = q.kp->0;
     assert(early_told(s.hist, l.acts, q));
-    if !none_app(l.acts) && x.gen == gen_used(l.acts) && x.gen >= 1 && !shown_before(h, cfg, l, l.acts, at, x.gen) {
+    assert forall|g: nat| g >= 1 && !#[trigger] shown_before(h, cfg, l, l.acts, at, g) implies forall|j: int| 0 <= j < x.rx.len() ==> (#[trigger] x.rx[j]).1
+        != g by {
         assert(all_rx_came(s.hist, q.log, x.rx)) by {
             reveal(early_told);
         }
-        lemma_old_kept(h, cfg, l, s.hist, q.log, x, at);
+        lemma_old_kept(h, cfg, l, s.hist, q.log, x, at, g);
     }
     if x.gen == gen_used(l.acts) + 1 {
         let i = choose|i: int| 0 <= i < s.hist.len() && (#[trigger] s.hist[i]) is Recv && began(q.log, ev_data(s.hist[i]), x.gen);
@@ -329,6 +337,7 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
         old_held(h, cfg, l, at, q.kp),
+        held_kp(gen_used(at_read(h, z, at)), l.acts, q.kp),
         opens_under(h, cfg, z, l.acts, ev_data(h[at]), off, g, p, bad),
         must_try(h, cfg, z, l.acts, at, off, g, p.kind, p.pn),
     ensures
@@ -338,7 +347,6 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
     hide(kp_bit);
     hide(kp_pn);
     hide(shown_before);
-    hide(none_app);
     hide(may_update);
     reveal(must_try);
     reveal(tries_it_here);
@@ -350,14 +358,54 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
                 reveal(opens_ready);
                 reveal(rx_ready);
             }
-            if x.gen == gen_used(l.acts) + 1 {
+            let (n, u) = (gen_used(l.acts), gen_used(at_read(h, z, at)));
+            if x.gen == n + 1 {
                 lemma_shown_life(h, cfg, l, z, l.acts, at, x.gen);
-            } else if g + 1 == x.gen {
-                if shown_before(h, cfg, l, l.acts, at, x.gen) {
-                    lemma_shown_life(h, cfg, l, z, l.acts, at, x.gen);
+            }
+            if u < n && (g == u + 1 || ((g == u || g + 1 == u) && !shown_before(h, cfg, z, l.acts, at, g + 1))) {
+                // begun within the turn: no packet came under keys past the next after `u`
+                assert(x.gen == n);
+                if x.gen > u + 2 {
+                    assert(phase_opened(x.rx, (x.gen - 1) as nat)) by {
+                        reveal(kp_history);
+                    }
+                    let j = choose|j: int| 0 <= j < x.rx.len() && (#[trigger] x.rx[j]).1 == x.gen - 1;
+                    assert(x.rx.contains(x.rx[j]));
+                }
+                if g == u + 1 {
+                    if g + 1 == x.gen {
+                        assert forall|j: int| 0 <= j < x.rx.len() implies (#[trigger] x.rx[j]).1 != x.gen by {
+                            assert(x.rx.contains(x.rx[j]));
+                        }
+                        lemma_prev_tried(x, p.pn);
+                    }
+                } else {
+                    let i = g + 1;
+                    if shown_before(h, cfg, l, l.acts, at, i) {
+                        lemma_shown_life(h, cfg, l, z, l.acts, at, i);
+                    }
+                    if i < x.gen {
+                        assert(phase_opened(x.rx, i)) by {
+                            reveal(kp_history);
+                        }
+                        let j = choose|j: int| 0 <= j < x.rx.len() && (#[trigger] x.rx[j]).1 == i;
+                        assert(false);
+                    }
+                    assert(i == x.gen);
+                    lemma_prev_tried(x, p.pn);
+                }
+            } else if g + 1 == n {
+                // the one before the last used: no packet of the last came, so the next was not begun, and its keys are held
+                if shown_before(h, cfg, l, l.acts, at, n) {
+                    lemma_shown_life(h, cfg, l, z, l.acts, at, n);
+                }
+                if x.gen == n + 1 {
+                    assert(phase_opened(x.rx, n)) by {
+                        reveal(kp_history);
+                    }
                 }
                 lemma_prev_tried(x, p.pn);
-            } else if g == x.gen + 1 {
+            } else if x.gen != n + 1 && g == x.gen + 1 {
                 lemma_next_tried(l.acts, x, p.pn);
             }
         }
@@ -429,6 +477,7 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
         l.odcid == z.odcid && l.tp == z.tp,
         q.kp matches Some(x) ==> gen_used(l.acts) <= x.gen <= gen_used(l.acts) + 1 && (x.gen == gen_used(l.acts) + 1 ==> shown_before(h, cfg, l, l.acts, at, x.gen)),
         old_held(h, cfg, l, at, q.kp),
+        held_kp(gen_used(at_read(h, z, at)), l.acts, q.kp),
     ensures
         each_answered(h, cfg, z, at, l.acts.len() as int, m.acts.len() as int),
 {
@@ -692,6 +741,10 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         reveal(packets_answered);
     }
     lemma_slots_upto(h, cfg, run, units, k);
+    assert(at_read(h, z, at).is_prefix_of(l.acts)) by {
+        reveal(led_here);
+    }
+    crate::gen_held::lemma_held_here(h, cfg, run, units, k, c, z, at);
     lemma_open_out(h, cfg, s, w, c, l, m, z, at, d, from);
 }
 
@@ -708,6 +761,7 @@ proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c:
         z.acts.take(l.acts.len() as int) == l.acts,
         d == ev_data(h[at]) && from == ev_peer(h[at]),
         datagram_answered(h, cfg, s.slots[c].q, z, l.acts.len(), m.acts.len(), at, d, from),
+        held_kp(gen_used(at_read(h, z, at)), l.acts, s.slots[c].q.kp),
     ensures
         each_answered(h, cfg, z, at, l.acts.len() as int, m.acts.len() as int),
 {

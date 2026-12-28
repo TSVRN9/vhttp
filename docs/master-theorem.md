@@ -18,11 +18,11 @@ empty the statement stands as written, and what is not proved is listed here, ne
 
 ## What is left
 
-`assembly::unproved` is a conjunction of five premises. Each is a named spec fn; when one is proved, its conjunct is deleted there and its lemma is called in
+`assembly::unproved` is a conjunction of four premises. Each is a named spec fn; when one is proved, its conjunct is deleted there and its lemma is called in
 `assembly::lemma_accounts`. Where a premise is false of a run, the server ensures nothing of `accounts` as a whole for that run, only the parts listed under "Ensured today".
 
-Five of them are conjuncts of `accounts` or parts of one, word for word, so they ask no more than the statement does. `lives_asleep_rest` asks more: it is
-what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty`, `uses_hs::hs_settled` and `queued_duty` of an open one, and `rested_duty` of an open one not queued, proved), and what
+Three of them are conjuncts of `accounts` or parts of one, word for word, so they ask no more than the statement does. `lives_asleep_rest` asks more: it is
+what `moves::theorem_moves` needs of the server's own schedule: at every clock read, slept or not, what a connection sends is not owed (but for `uses_rest::settled_duty`, `uses_hs::hs_settled` and `queued_duty` and `again_owed` of an open one, and `rested_duty` of an open one not queued, proved), and what
 waits for time is owed only if its timer is due; and a connection no longer open, which shows no end (`shut_owes::end_shown`) and is over for a reason of `shut_silent::unshown`, owes no `Tls`, `Read`, `Fin` or
 `Reply` duty (row moves-lift). That an open connection owes none of those four but while the backlog has it queued is proved (`uses_rest::lemma_lives_asleep`); so is, of an open connection
 not queued whose client had not moved, every duty that `master::lifted` names, at every clock read and not only at a wait (`rested_duty`).
@@ -31,12 +31,11 @@ not queued whose client had not moved, every duty that `master::lifted` names, a
 |---|---|---|---|
 | `acts_allowed` | `life_ok`: `act_ok` of every act | B, C, D, E5 | cl-lift, mm-rec-acts, mm-rec-paths, mm-path-act, cl-spent-ack, cl-reset-corners, e5-deadlines, the mm-close and mm-end rows |
 | `lives_asleep_rest` | `life_ok`: `asleep_ok` at every wait; and `moves` | E1, E2, E3, E6, E7 | owes-lift, moves-lift, moves-lost-queue, cl-fed-duties, mm-loss-time-kept, echo-held-records |
-| `packets_opened` | `received_ok`: `all_opened`, of the packets of `packets_left::packet_corner` alone: a 1-RTT generation left behind (`packets_left::left_behind`: the server began a generation of its own within the turn before the datagram; or it is the one before the last used, and a packet of the one after the last used came or no 1-RTT packet was opened); turned away out of its order in the datagram; and for the life that the datagram began, of `first_met::first_corner` alone: turned away out of its order | E4 | cl-recv, e4-gen-tried, gate-log-offsets |
-| `errors_answered` | `received_ok`: `errors_seen`, of the same corners, and of a packet in error in front of another | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |
+| `errors_answered` | `received_ok`: `errors_seen`, of the packets of `packets_left::packet_corner` and `first_met::first_corner` alone: in error and turned away out of its order, or in front of another in error | E4, D2 | cl-recv, e4-end-wide, e4-gen-tried, gate-walk-errors |
 | `resets_answered` | `received_ok`: `reset_seen` of the datagrams of `resets_left::reset_corner` alone: the first bytes name a connection there (other than the token's connection alone, no packet of the datagram opened by a key it may use: `own_reset`), another life was given the token too, or the token's ID was contradicted, or retired between the turn's clock read and the datagram (`had_by`; a life that was over is no corner) | E4 | cl-recv, cl-reset-corners |
 
 What is no premise, because it follows: `lives_asleep`, from `lives_asleep_rest` (`uses_rest::lemma_lives_asleep`); `asleep_ok` at a wait, from `lives_asleep` at the clock read that ended it (`assembly::lemma_slept`: nothing was queued and no timer was due,
-and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`.
+and the wait ended no later than the connection's own timer); `born_turns`, for the server takes one datagram a turn (`once::lemma_born_apart`); `moves`, from `lives_asleep` (`moves::theorem_moves`; that an owed response goes out is proved, docs/areas/cl-replies.md); the rest of `received_ok`, from `answered_ok` and `begun_ok`; `all_opened`, every packet of a datagram that opens (`assembly::lemma_packets_all`).
 
 **Known to be false of some runs of our server**, so that `unproved` does not hold there: `lives_asleep_rest`. It refuses the wait
 of a connection that keeps a PATH_RESPONSE or a lost HANDSHAKE_DONE back while all 1024 places of its table of packets sent are in use (echo-held-records: that is a fault of the server). It refuses too a clock read, no wait, at which loss
@@ -57,7 +56,7 @@ No longer among them: the idle timeout of a client that vanishes with a packet o
 Two faults of the server that kept `acts_allowed` from being provable of a client with several addresses are mended: it took the answer to its newest challenge alone (row mm-earlier-answer), and to a silent client its validation of a path never failed (row mm-validation-endless).
 
 `asides_few`, the other condition in `mastered`, is not left to prove: it is that `stop` and `part` were called as `shell::run` calls them, and `run` proves it of a server fresh from `boot`.
-That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its five premises on the history and the lives hold also of a served GET, and of every history
+That `unproved` can be met as a whole is proved of a server just booted alone (`assembly::lemma_unproved_boot`). Its three premises on the history and the lives hold also of a served GET, and of every history
 that `accounts` takes (`critic::premises`); of `lives_asleep_rest` nothing is known past boot (row audit-schedule-met).
 
 ## Ensured today

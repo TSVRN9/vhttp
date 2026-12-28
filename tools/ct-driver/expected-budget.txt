@@ -765,7 +765,7 @@ none quic::route::table::RouteTable::reset_part Unsupported
 none quic::route::table::RouteTable::tok_owner Unsupported
 none quic::route::table::drain_cids Unsupported
 none quic::route::table::drain_toks Unsupported
-none quic::route::table::vn_part UnpaidCycle
+none quic::route::table::past_token UnpaidCycle
 none quic::send_stream::SendStream::ack_piece_b Unsupported
 none quic::send_stream::SendStream::close_slots_b Unsupported
 none quic::send_stream::SendStream::drop_prefix_b Unsupported

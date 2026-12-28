@@ -130,6 +130,7 @@ pub proof fn lemma_hist_rx(
     requires
         hist_ok(v),
         r matches Some((pn, _, sel)) ==> sel_of(v, sel, pn),
+        v.gen > 0 && v.first_rx is None ==> v.prev_rx is Some,
     ensures
         hist_ok(kp_rx_next(v, r, nn, now, pto)),
 {
@@ -145,6 +146,18 @@ pub proof fn lemma_hist_rx(
             };
             lemma_hist_tops(v, sel, pn, g, n);
             let l = v.rx.len() as int;
+            assert forall|i: nat| 1 <= i < n.gen implies #[trigger] phase_opened(n.rx, i) by {
+                if i < v.gen {
+                    assert(phase_opened(v.rx, i));
+                } else {
+                    // the next keys are tried past the first phase only once a packet of the current ones was opened
+                    let (bit, x) = (choose|bit: bool| sel == #[trigger] key_sel(v, bit, pn), v.gen);
+                    assert(v.first_rx is Some);
+                    assert(phase_opened(v.rx, x));
+                }
+                let j = choose|j: int| 0 <= j < v.rx.len() && (#[trigger] v.rx[j]).1 == i;
+                assert(n.rx[j] == v.rx[j]);
+            }
             assert(n.rx[l] == n.rx.last() && n.rx.last().0 == pn);
             assert forall|i: int| 0 <= i < l implies n.rx[i] == v.rx[i] by {}
             assert forall|i: nat| i <= n.gen && !#[trigger] rx_held(n.gen, n.prev_rx is Some, i) implies rx_after(n.rx, i) by {
@@ -179,12 +192,20 @@ pub proof fn lemma_hist_rotate(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: 
     requires
         hist_ok(v),
         v.prev_rx is None || v.first_rx is Some,
+        v.gen > 0 && v.first_rx is None ==> v.prev_rx is Some,
     ensures
         hist_ok(rotated(v, nn, now, pto)),
 {
     reveal(kp_history);
     let n = rotated(v, nn, now, pto);
     lemma_top_up(v.rx, v.top, v.gen as int + 1);
+    assert forall|i: nat| 1 <= i < n.gen implies #[trigger] phase_opened(n.rx, i) by {
+        if i == v.gen {
+            assert(v.first_rx is Some);
+        } else {
+            assert(phase_opened(v.rx, i));
+        }
+    }
     assert forall|i: nat| i <= n.gen && !#[trigger] rx_held(n.gen, true, i) implies rx_after(n.rx, i) by {
         if rx_held(v.gen, v.prev_rx is Some, i) {
             let j = choose|j: int| 0 <= j < v.rx.len() && (#[trigger] v.rx[j]).1 == v.gen;

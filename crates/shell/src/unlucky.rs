@@ -237,8 +237,12 @@ pub proof fn lemma_dropped_unlucky(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
         unlucky(h, ls, r),
 {
     hide(server_ok_run);
+    hide(run_ok);
     let s = run[k];
     let p = units[k]->Dropped_pool;
+    assert(crate::draws::draws_once(run, units)) by {
+        reveal(run_ok);
+    }
     lemma_place_of(run, units, k);
     let r = place_of(run, units, k).0;
     assert(half_at(s.hist, r, false, p));
@@ -253,12 +257,40 @@ pub proof fn lemma_dropped_unlucky(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
     lemma_tick_run(h, r, at);
     if !pools_clash(first_of(h[r]->Rand_bytes), p) {
-        assert forall|a: int| 0 <= a < n_cands() && find_key(s.route.cids, cand(p, a)) is Some implies id_known(h, ls, r, #[trigger] cand(p, a)) by {
-            lemma_held_known(h, cfg, run, units, ls, k, r, a);
-        }
-        lemma_few(h, ls, r, at, p, s.route);
+        lemma_few_known(h, cfg, run, units, ls, k, at, r);
     }
     r
+}
+
+/// Too few candidates were fresh when the turn began, if the two pools do not clash (`lemma_dropped_unlucky`, apart for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_few_known(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int, r: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        run_ok(h, cfg, run, units),
+        lives_are(run, units, ls),
+        forall|j: int| 0 <= j < ls.len() ==> ticks_ok(h, #[trigger] ls[j]),
+        0 <= k < units.len(),
+        units[k] is Dropped,
+        run[k].hist.is_prefix_of(h),
+        half_at(run[k].hist, r, false, units[k]->Dropped_pool),
+        drawn_to(run, units, k) <= rank((r, 1)),
+        tick_of(h, r) == r - 1,
+        !pools_clash(first_of(h[r]->Rand_bytes), units[k]->Dropped_pool),
+        0 <= at < h.len() && h[at] is Recv,
+        tick_of(h, at) == tick_of(h, r),
+        starved(units[k]->Dropped_pool, run[k].route, draw_od(run[k].route, ev_data(h[at]))),
+    ensures
+        few_fresh(h, ls, r, units[k]->Dropped_pool),
+{
+    hide(server_ok_run);
+    hide(run_ok);
+    hide(ticks_ok);
+    let (s, p) = (run[k], units[k]->Dropped_pool);
+    assert forall|a: int| 0 <= a < n_cands() && find_key(s.route.cids, cand(p, a)) is Some implies id_known(h, ls, r, #[trigger] cand(p, a)) by {
+        lemma_held_known(h, cfg, run, units, ls, k, r, a);
+    }
+    lemma_few(h, ls, r, at, p, s.route);
 }
 
 /// Too few candidates fresh to the table are too few fresh to the history.

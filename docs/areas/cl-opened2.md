@@ -34,11 +34,12 @@ opens (`first_met::lemma_no_first_corner`): `packets_opened` no longer asks of o
   the datagram's short header (`later::opens_here_alone`, `walk_gen::lemma_short_is_last`);
 - of later units of the turn there are none: a turn runs at most one unit that opens (`fair::one_opener_a_turn`), so whatever opens later does
   so after a clock read (`later::opens_after_clock`, `later::rest_quiet`).
+## Done: the premise is gone
 
-## Left
-
-`packets_opened` asks only of `packet_corner` at `bad = false`, which is `left_behind` (row e4-gen-tried): given to the session gentried on
-2026-12-28. When that goes, the premise goes.
+The last corner for a packet that opens, the keys left behind, went with cl-gentried (docs/areas/cl-gentried.md). So a packet that opens is in no
+corner (`packets_left::lemma_no_packet_corner`, `first_met::lemma_no_first_corner`), and `packets_opened` is deleted from `assembly::unproved`:
+`assembly::lemma_packets_all` proves `all_opened` of every life with no premise. `errors_answered` keeps its corners. Row gate-log-offsets and the
+premise's part of e4-gen-tried are for the merge.
 
 ## Checked, at 2776fddd4 (with srv-int 24f43e318)
 

@@ -839,7 +839,7 @@ proof fn lemma_new_slot_at(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
     quictls::api::lemma_accept_kept(new.slots[c].q, new.slots[c].q);
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            if route_spec(old.route, d) is NewInitial && old.cfg.reset_key.len() == 16 {
+            if shell_route(old, d, from) is NewInitial && old.cfg.reset_key.len() == 16 {
                 lemma_rand_keyed(rnd, old.cfg.reset_key);
             }
             assert(dispatch_ok(old, d, from, now, rnd, new));

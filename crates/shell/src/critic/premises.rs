@@ -1,10 +1,10 @@
-//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Four of its five premises ask
+//! Whether `assembly::unproved` can hold of a run past boot, and not for want of anything to judge. Three of its four premises ask
 //! no more than `accounts` does, so every history that the account takes meets them: the GET of `critic::get` for one, served, with a key update, behind a Retry
-//! or with its response lost and sent again. The fifth, `lives_asleep_rest`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
+//! or with its response lost and sent again. The fourth, `lives_asleep_rest`, is about the server's own schedule: docs/carryovers.tsv, audit-schedule-met.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::assembly::{acts_allowed, came_well, errors_answered, packets_opened, resets_answered, then, there_for};
+use crate::assembly::{acts_allowed, came_well, errors_answered, resets_answered, then, there_for};
 #[cfg(verus_keep_ghost)]
 use crate::critic::alert::act_fine;
 #[cfg(verus_keep_ghost)]
@@ -34,11 +34,10 @@ use quic::datagram::SpecPlain;
 
 verus! {
 
-/// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which three of
+/// The premises of `unproved` that are said of the history and the lives alone: `ls`, and `ys`, the same without loss recovery's acts, by which two of
 /// them name their corners.
 pub open spec fn of_history(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>) -> bool {
     &&& acts_allowed(h, cfg, ls)
-    &&& packets_opened(h, cfg, ys, ls)
     &&& errors_answered(h, cfg, ys, ls)
     &&& resets_answered(h, cfg, ys, ls)
 }
@@ -180,20 +179,6 @@ proof fn lemma_first_corner_so(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: in
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_opened_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
-    requires
-        all_received(h, cfg, ls),
-    ensures
-        packets_opened(h, cfg, ys, ls),
-{
-    reveal(packets_opened);
-    assert forall|at: int, j: int, off: nat, g: nat, p: SpecPlain| came_well(h, ls, at) && 0 <= j < ls.len() && there_for(h, ls[j], at) && #[trigger] packet_corner(
-        h, cfg, ys[j], at, off, g, p, false) implies packet_met(h, cfg, ls[j], then(h, ls[j], at), in_turn(h, ls[j], at), at, off, g, p, false) by {
-        lemma_corner_so(h, cfg, ls, at, j, off, g, p, false);
-    }
-}
-
-#[verifier::spinoff_prover]
 proof fn lemma_errors_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
     requires
         all_received(h, cfg, ls),
@@ -231,19 +216,17 @@ proof fn lemma_received_met(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<
     requires
         forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at),
     ensures
-        packets_opened(h, cfg, ys, ls),
         errors_answered(h, cfg, ys, ls),
         resets_answered(h, cfg, ys, ls),
 {
     assert(all_received(h, cfg, ls)) by {
         reveal(all_received);
     }
-    lemma_opened_met(h, cfg, ys, ls);
     lemma_errors_met(h, cfg, ys, ls);
     lemma_resets_met(h, cfg, ys, ls);
 }
 
-/// The five ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.
+/// The three ask no more than the statement they are premises of, whatever lives `ys` the corners are read from.
 pub proof fn lemma_no_more_than_accounts(h: Seq<Ev>, cfg: SpecConfig, ys: Seq<Life>, ls: Seq<Life>)
     requires
         accounts(h, cfg, ls),
