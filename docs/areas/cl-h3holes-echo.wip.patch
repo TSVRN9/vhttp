@@ -1,0 +1,547 @@
+diff --git a/crates/quic/src/api_spec/conn_vocab/critic.rs b/crates/quic/src/api_spec/conn_vocab/critic.rs
+index f55b1787e..cdd047cb8 100644
+--- a/crates/quic/src/api_spec/conn_vocab/critic.rs
++++ b/crates/quic/src/api_spec/conn_vocab/critic.rs
+@@ -283,11 +283,11 @@ pub proof fn lemma_retire_left_out_rejects(p: PeerCids, p2: PeerCids, limit: u64
+     }
+ }
+ 
+-/// A STOP_SENDING that leaves our sending part running, or resets it with another code (RFC 9000 §3.5): refused.
++/// A STOP_SENDING that leaves our sending part running, or resets it with a code that does not answer it (`stop_code`, RFC 9000 §3.5): refused.
+ pub proof fn lemma_stop_ignored_rejects(s: Streams, s2: Streams, id: u64, code: u64)
+     requires
+         s.tx_part(id) matches Some(p) && p.state() is Send || id % 4 == 0 && s.tx_part(id) is None && !s.ids_spec().peer_created_spec(id),
+-        s2.reset_code(id) != Some(code),
++        s2.reset_code(id) != Some(crate::stop_code::stop_code(code)),
+     ensures
+         !crate::conn::streams_move(s, SpecFrame::StopSending { stream_id: id, error_code: code }, s2),
+ {
+diff --git a/crates/quic/src/h3s_cut_off.rs b/crates/quic/src/h3s_cut_off.rs
+index d97c7630e..a740c015e 100644
+--- a/crates/quic/src/h3s_cut_off.rs
++++ b/crates/quic/src/h3s_cut_off.rs
+@@ -107,8 +107,10 @@ pub proof fn lemma_cut_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x:
+         }
+         let r = s.reset_rec(x)->0;
+         let c = r.0;
+-        assert(frame_set(fs).contains(stop_of(x, c)));
+-        assert(fs.contains(stop_of(x, c)));
++        assert(crate::stop_code::stop_told(frame_set(fs), x, c));
++        let d = if fs.contains(stop_of(x, c)) { c } else { h3::codes::H3_REQUEST_REJECTED };
++        assert(frame_set(fs).contains(stop_of(x, d)));
++        assert(fs.contains(stop_of(x, d)));
+     }
+ }
+ 
+diff --git a/crates/quic/src/h3s_fed.rs b/crates/quic/src/h3s_fed.rs
+index 01d68056d..e5e8cfe96 100644
+--- a/crates/quic/src/h3s_fed.rs
++++ b/crates/quic/src/h3s_fed.rs
+@@ -359,8 +359,10 @@ pub proof fn lemma_cut_read(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, k
+             assert(evs[i] == all[i]);
+             crate::streams::lemma_stop_count_has(all, i, 3);
+             let c = conn_rst(v.conn, 3)->0;
+-            assert(frame_set(fs).contains(SpecFrame::StopSending { stream_id: 3, error_code: c.0 }));
+-            assert(fs.contains(SpecFrame::StopSending { stream_id: 3, error_code: c.0 }));
++            assert(crate::stop_code::stop_told(frame_set(fs), 3, c.0));
++            let d = if fs.contains(SpecFrame::StopSending { stream_id: 3, error_code: c.0 }) { c.0 } else { h3::codes::H3_REQUEST_REJECTED };
++            assert(frame_set(fs).contains(SpecFrame::StopSending { stream_id: 3, error_code: d }));
++            assert(fs.contains(SpecFrame::StopSending { stream_id: 3, error_code: d }));
+         }
+     }
+ }
+diff --git a/crates/quic/src/h3s_whyrun.rs b/crates/quic/src/h3s_whyrun.rs
+index c9f27b863..00c96377e 100644
+--- a/crates/quic/src/h3s_whyrun.rs
++++ b/crates/quic/src/h3s_whyrun.rs
+@@ -23,6 +23,8 @@ use crate::reassembly::{rfc_contiguous, rfc_prefix, rfc_received};
+ #[cfg(verus_keep_ghost)]
+ use crate::recv_stream::{data_of, lemma_recv_inv};
+ #[cfg(verus_keep_ghost)]
++use crate::stop_code::stop_told;
++#[cfg(verus_keep_ghost)]
+ use crate::streams::{chunks_in, fin_in, frame_set, rst_in};
+ #[cfg(verus_keep_ghost)]
+ use h3::api_spec::h3_refused::{rfc_h3_abort, tight, RfcH3Trace};
+@@ -55,11 +57,11 @@ pub open spec fn bytes_why(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64, c: u64, n:
+ //# the RESET_STREAM frame it sends, but it can use any application error
+ //# code.
+ /// A RESET_STREAM of stream `x` with code `c` has a reason in the frames `fs` the connection took and the GOAWAYs `gs` h3
+-/// sent: the client's STOP_SENDING with that code, its own reset of the stream (before its request was whole, or once the
++/// sent: the client's STOP_SENDING, which that code answers (`stop_told`: a copy, but never of H3_REQUEST_REJECTED), its own reset of the stream (before its request was whole, or once the
+ /// application had it), or its request (`bytes_why`). H3_NO_ERROR is no code to give up a response with; and H3_REQUEST_REJECTED
+ /// says a GOAWAY excluded the request, or that the client's limit (`tight`) has no room for h3's own answer to it (RFC 9110 §5.4).
+ pub open spec fn reset_reason(fs: Seq<SpecFrame>, gs: Seq<u64>, tight: bool, x: u64, c: u64) -> bool {
+-    ||| frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: c })
++    ||| stop_told(frame_set(fs), x, c)
+     ||| x % 4 == 0 && rst_in(fs, x) && (c == H3_REQUEST_INCOMPLETE || c == H3_REQUEST_CANCELLED)
+     ||| {
+         &&& stop_reason(fs, gs, x, c)
+@@ -162,11 +164,10 @@ proof fn lemma_one_why(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, x: u64
+ //= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+ //# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+ //# process MUST respond with an appropriate 4xx (Client Error) status code.
+-/// The old clause took both: h3's answer to such a head given up with H3_NO_ERROR, and with H3_REQUEST_REJECTED although the client's SETTINGS allow it.
++/// The old clause took both, the second also as the copy of the client's STOP_SENDING (row rt4-rejected-echo), so no premise speaks of that one: h3's answer to such a head given up with H3_NO_ERROR, and with H3_REQUEST_REJECTED although the client's SETTINGS allow it.
+ pub proof fn lemma_reset_reason_rejects(fs: Seq<SpecFrame>, gs: Seq<u64>, x: u64)
+     requires
+         !frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: H3_NO_ERROR }),
+-        !frame_set(fs).contains(SpecFrame::StopSending { stream_id: x, error_code: H3_REQUEST_REJECTED }),
+         gs.len() == 0 || x < gs.last(),
+     ensures
+         !reset_reason(fs, gs, false, x, H3_NO_ERROR),
+diff --git a/crates/quic/src/lib.rs b/crates/quic/src/lib.rs
+index 364c60f92..c27f25800 100644
+--- a/crates/quic/src/lib.rs
++++ b/crates/quic/src/lib.rs
+@@ -144,6 +144,7 @@ pub mod sent_store;
+ pub mod rec_link;
+ pub mod rec_frames;
+ pub mod stateless;
++pub mod stop_code;
+ pub mod stream_id;
+ pub mod streams;
+ pub mod tp;
+diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
+index c20dafdc6..b247113e2 100644
+--- a/crates/quic/src/send_stream.rs
++++ b/crates/quic/src/send_stream.rs
+@@ -3105,7 +3105,7 @@ impl SendStream {
+     //# An endpoint that receives a STOP_SENDING frame
+     //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+     //# "Send" state.
+-    /// The peer's STOP_SENDING with `code`: reset at once, copying the code, in Ready, Send and
++    /// The peer's STOP_SENDING, answered with `code` (`crate::stop_code`): reset at once, in Ready, Send and
+     /// Data Sent alike; with whether it was fresh, the reset's cost.
+     pub fn on_stop_sending(&mut self, code: u64) -> (r: (bool, Ghost<nat>))
+         requires
+diff --git a/crates/quic/src/stop_code.rs b/crates/quic/src/stop_code.rs
+new file mode 100644
+index 000000000..f5be21af7
+--- /dev/null
++++ b/crates/quic/src/stop_code.rs
+@@ -0,0 +1,55 @@
++//! The code of the RESET_STREAM that answers a STOP_SENDING. RFC 9000 §3.5 leaves it to the application protocol, and HTTP/3 is the only one this
++//! crate carries, so the choice is made here, once: `SendStream` resets with whatever code it is given.
++use vstd::prelude::*;
++
++use crate::frame::SpecFrame;
++use h3::codes::{H3_REQUEST_CANCELLED, H3_REQUEST_REJECTED};
++
++verus! {
++
++//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
++//# An endpoint SHOULD copy the error code from the STOP_SENDING frame to
++//# the RESET_STREAM frame it sends, but it can use any application error
++//# code.
++//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
++//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
++//# that were partially or fully processed.
++/// The code we reset with for a STOP_SENDING with `code`: a copy, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED, which from a server says that the
++/// request was not processed.
++pub open spec fn stop_code(code: u64) -> u64 {
++    if code == H3_REQUEST_REJECTED {
++        H3_REQUEST_CANCELLED
++    } else {
++        code
++    }
++}
++
++pub fn stop_code_of(code: u64) -> (r: u64)
++    ensures
++        r == stop_code(code),
++{
++    if code == H3_REQUEST_REJECTED {
++        H3_REQUEST_CANCELLED
++    } else {
++        code
++    }
++}
++
++/// A STOP_SENDING of stream `x` in `src` is answered by a reset with `c`: it has that code, not H3_REQUEST_REJECTED, or it has H3_REQUEST_REJECTED and
++/// `c` is H3_REQUEST_CANCELLED.
++pub open spec fn stop_told(src: ISet<SpecFrame>, x: u64, c: u64) -> bool {
++    ||| c != H3_REQUEST_REJECTED && src.contains(SpecFrame::StopSending { stream_id: x, error_code: c })
++    ||| c == H3_REQUEST_CANCELLED && src.contains(SpecFrame::StopSending { stream_id: x, error_code: H3_REQUEST_REJECTED })
++}
++
++/// The copied H3_REQUEST_REJECTED is refused, whatever the client sent; so is H3_REQUEST_CANCELLED for a STOP_SENDING with a third code.
++pub proof fn lemma_stop_told_rejects(src: ISet<SpecFrame>, x: u64)
++    ensures
++        !stop_told(src, x, H3_REQUEST_REJECTED),
++        !src.contains(SpecFrame::StopSending { stream_id: x, error_code: H3_REQUEST_CANCELLED }) && !src.contains(
++            SpecFrame::StopSending { stream_id: x, error_code: H3_REQUEST_REJECTED },
++        ) ==> !stop_told(src, x, H3_REQUEST_CANCELLED),
++{
++}
++
++} // verus!
+diff --git a/crates/quic/src/streams/hist.rs b/crates/quic/src/streams/hist.rs
+index 963871aa9..73bfa90d7 100644
+--- a/crates/quic/src/streams/hist.rs
++++ b/crates/quic/src/streams/hist.rs
+@@ -28,9 +28,9 @@ pub open spec fn ins_from(i0: Seq<(nat, Seq<u8>)>, i1: Seq<(nat, Seq<u8>)>, id:
+     forall|k: int| 0 <= k < i1.len() ==> i0.contains(#[trigger] i1[k]) || frame_in(src, id, i1[k])
+ }
+ 
+-/// The record `r` of stream `x`'s reset, if the application's word did not make it, is of a STOP_SENDING in `src`.
++/// The record `r` of stream `x`'s reset, if the application's word did not make it, answers a STOP_SENDING in `src`.
+ pub open spec fn stop_rec(r: Option<(u64, bool)>, x: u64, src: ISet<SpecFrame>) -> bool {
+-    r matches Some(c) ==> !c.1 ==> src.contains(SpecFrame::StopSending { stream_id: x, error_code: c.0 })
++    r matches Some(c) ==> !c.1 ==> stop_told(src, x, c.0)
+ }
+ 
+ /// The bytes `w` writes on stream `x`.
+diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
+index ec4d28e2e..d119ab69b 100644
+--- a/crates/quic/src/streams/mod.rs
++++ b/crates/quic/src/streams/mod.rs
+@@ -72,6 +72,7 @@ use crate::ring::*;
+ #[allow(unused_imports)]
+ use crate::reassembly::*;
+ use crate::send_stream::*;
++use crate::stop_code::*;
+ use crate::stream_id::*;
+ use crate::tp::*;
+ // Used only in ghost code, which a plain `cargo build` erases.
+@@ -477,15 +478,15 @@ pub open spec fn frame_post(
+ }
+ 
+ /// §3.5: an accepted STOP_SENDING for a sending part in Ready, Send or Data Sent resets it with
+-/// the peer's code; one for a stream that is not there yet opens it, then resets it.
++/// the code that answers the peer's (`stop_code`); one for a stream that is not there yet opens it, then resets it.
+ pub open spec fn stop_resets(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(), u64>) -> bool {
+     match f {
+         SpecFrame::StopSending { stream_id, error_code } => r is Ok ==> match s0.tx_part(
+             stream_id,
+         ) {
+             Some(p) => (p.state() is Ready || p.state() is Send || p.state() is DataSent)
+-                ==> s1.reset_code(stream_id) == Some(error_code),
+-            None => stream_id % 4 == 0 && !s0.ids_spec().peer_created_spec(stream_id) ==> s1.reset_code(stream_id) == Some(error_code),
++                ==> s1.reset_code(stream_id) == Some(stop_code(error_code)),
++            None => stream_id % 4 == 0 && !s0.ids_spec().peer_created_spec(stream_id) ==> s1.reset_code(stream_id) == Some(stop_code(error_code)),
+         },
+         _ => true,
+     }
+diff --git a/crates/quic/src/streams/recv.rs b/crates/quic/src/streams/recv.rs
+index 42601e22a..32e2272f5 100644
+--- a/crates/quic/src/streams/recv.rs
++++ b/crates/quic/src/streams/recv.rs
+@@ -439,7 +439,7 @@ impl Streams {
+                     SpecFrame::StopSending { stream_id, error_code } => (e.send is Some && (
+                     e.send->0.state() is Ready || e.send->0.state() is Send
+                         || e.send->0.state() is DataSent)) ==> final(self).reset_code(stream_id)
+-                        == Some(error_code),
++                        == Some(stop_code(error_code)),
+                     _ => true,
+                 }
+             }),
+@@ -477,7 +477,7 @@ impl Streams {
+                 assert(!s0.resets@.contains_key(id)) by {
+                     assert(e0.send->0.reset_spec() is None);
+                 }
+-                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
++                self.resets = Ghost(self.resets@.insert(id, (stop_code(f@->StopSending_error_code), false)));
+             }
+         }
+         if let Frame::MaxStreamData { .. } = f {
+@@ -1341,7 +1341,7 @@ impl Streams {
+                     SpecFrame::StopSending { stream_id, error_code } => (e.send is Some && (
+                     e.send->0.state() is Ready || e.send->0.state() is Send
+                         || e.send->0.state() is DataSent)) ==> final(self).reset_code(stream_id)
+-                        == Some(error_code),
++                        == Some(stop_code(error_code)),
+                     _ => true,
+                 }
+             }),
+@@ -1377,7 +1377,7 @@ impl Streams {
+                 assert(!s0.resets@.contains_key(id)) by {
+                     assert(e0.send->0.reset_spec() is None);
+                 }
+-                self.resets = Ghost(self.resets@.insert(id, (f@->StopSending_error_code, false)));
++                self.resets = Ghost(self.resets@.insert(id, (stop_code(f@->StopSending_error_code), false)));
+             }
+         }
+         if let Frame::MaxStreamData { .. } = f {
+@@ -1946,7 +1946,7 @@ fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Gh
+         },
+         r.0 ==> {
+             &&& old(e).send->0.reset_spec() is None
+-            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
++            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == stop_code(f@->StopSending_error_code)
+             &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
+             &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
+         },
+@@ -1972,7 +1972,7 @@ fn send_ctl(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi): Gh
+                 //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+                 //# "Send" state.
+                 // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
+-                let (fresh, Ghost(c)) = p.on_stop_sending(*error_code);
++                let (fresh, Ghost(c)) = p.on_stop_sending(stop_code_of(*error_code));
+                 proof {
+                     work = c;
+                 }
+@@ -2046,7 +2046,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi):
+         },
+         stop ==> {
+             &&& old(e).send->0.reset_spec() is None
+-            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == f@->StopSending_error_code
++            &&& final(e).send->0.reset_spec() matches Some(c) && c.0 == stop_code(f@->StopSending_error_code)
+             &&& final(ev)@ == old(ev)@.push(StreamEvent::StopSending { id: old(e).id, code: f@->StopSending_error_code })
+             &&& old(e).recv matches Some(r0) ==> final(e).recv->0.trace() == r0.trace().push(SpecRecvIn::PeerStop)
+         },
+@@ -2071,7 +2071,7 @@ fn send_ctl_b(e: &mut Entry, f: &Frame, ev: &mut Vec<StreamEvent>, Ghost(bidi):
+                 //# MUST send a RESET_STREAM frame if the stream is in the "Ready" or
+                 //# "Send" state.
+                 // We reset in Data Sent too; `poll_frames` sends the RESET_STREAM.
+-                stop = p.on_stop_sending_b(*error_code, Tracked(bud));
++                stop = p.on_stop_sending_b(stop_code_of(*error_code), Tracked(bud));
+                 if stop {
+                     ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
+                     // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the entry until
+diff --git a/crates/quic/tests/h3_server_g.rs b/crates/quic/tests/h3_server_g.rs
+index ec68cf050..359678d12 100644
+--- a/crates/quic/tests/h3_server_g.rs
++++ b/crates/quic/tests/h3_server_g.rs
+@@ -559,6 +559,26 @@ fn stop_sending_forwarded() {
+     assert!(!polled_frames(&v).iter().any(|g| matches!(g, Frame::Stream { stream_id: 0, .. })));
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
++//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
++//# that were partially or fully processed.
++/// rt4-rejected-echo: the request was answered; the client's STOP_SENDING(H3_REQUEST_REJECTED) is not copied into the reset, another code is.
++#[test]
++fn rejected_not_echoed() {
++    for (asked, told) in [(0x10b, 0x10c), (0x10c, 0x10c), (0x100, 0x100), (0x77, 0x77)] {
++        let mut s = est();
++        poll_all(&mut s, 20);
++        let mut app = Vec::new();
++        dgram(&mut s, 0, vec![stream(0, 0, &get(), true)], 40, &mut app);
++        assert_eq!(s.send_response(0, &resp(b"x"), &mut app), Ok(()));
++        let mut w = Vec::new();
++        assert!(collect(&poll_all(&mut s, 41), 0, &mut w));
++        dgram(&mut s, 1, vec![Frame::StopSending { stream_id: 0, error_code: asked }], 42, &mut app);
++        let v = poll_all(&mut s, 43);
++        assert!(any_frame(&v, &Frame::ResetStream { stream_id: 0, error_code: told, final_size: w.len() as u64 }), "asked {asked:#x}");
++    }
++}
++
+ /// sc-rejected-response: content in a HEAD response is refused (RFC 9110 §9.3.2) and the glue cancels the request
+ /// (RFC 9114 §4.1.1): RESET_STREAM with H3_REQUEST_CANCELLED, no response bytes.
+ #[test]
+diff --git a/crates/shell/src/critic/asked.rs b/crates/shell/src/critic/asked.rs
+index 085c6e191..dc19e76a7 100644
+--- a/crates/shell/src/critic/asked.rs
++++ b/crates/shell/src/critic/asked.rs
+@@ -14,6 +14,10 @@ use quic::frame::SpecFrame;
+ use quic::payload::PacketKind;
+ #[cfg(verus_keep_ghost)]
+ use quic::protect::protect_ok;
++#[cfg(verus_keep_ghost)]
++use h3::api_spec::h3_refused::rfc_h3_abort;
++#[cfg(verus_keep_ghost)]
++use h3::request::{rfc_request_stream, ReqError};
+ 
+ verus! {
+ 
+@@ -31,16 +35,34 @@ pub proof fn lemma_fragmenting_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
+ //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+ //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+ //# that were partially or fully processed.
+-/// RT4-2 (open, `rt4-rejected-echo`): the request was answered; the client's STOP_SENDING says H3_REQUEST_REJECTED and the
+-/// reset copies it, which a client reads as "not processed, send it again".
+-pub proof fn lemma_rejected_after_reply(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
++/// RT4-2 (fixed): the request was answered; the client's STOP_SENDING says H3_REQUEST_REJECTED and the reset copied it, which a client reads as "not
++/// processed, send it again". Its two other grounds, a GOAWAY that excludes the request and a stream error of that code, are absent.
++pub proof fn lemma_rejected_echo_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, fs: u64)
++    requires
++        was_replied(a, id),
++        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0,
++        !turns_away(h, l, a, id),
++        h3_seen(h, l, a).goaways.len() == 0 || id < h3_seen(h, l, a).goaways.last(),
++        rfc_request_stream(h3_seen(h, l, a).req[id], h3_read(a, id).1).1 != Some(ReqError::Stream(h3::codes::H3_REQUEST_REJECTED)),
++    ensures
++        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: fs }),
++{
++}
++
++/// The near cases. Such a STOP_SENDING still has its reset (RFC 9000 §3.5), with H3_REQUEST_CANCELLED; and with no other code, if the client sent none,
++/// nor reset the stream, and nothing is wrong with the request.
++pub proof fn lemma_rejected_stop_answer_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, id: u64, c: u64)
+     requires
+         was_replied(a, id),
+-        id % 4 == 0 && fs == high(s, id) && !all_through(h, a, id),
+-        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).f is ResetStream),
++        id % 4 == 0 && !all_through(h, a, id) && !reset_by(s, id) && !reset_by(frames_in(h, a), id),
++        high(s, id) <= u64::MAX,
+         times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0,
++        c != h3::codes::H3_REQUEST_CANCELLED && c != h3::codes::H3_REQUEST_REJECTED,
++        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id: id, error_code: c }) == 0,
++        !rfc_h3_abort(h3_seen(h, l, a), id, h3_read(a, id).1, c),
+     ensures
+-        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED, final_size: fs }),
++        frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: h3::codes::H3_REQUEST_CANCELLED, final_size: high(s, id) as u64 }),
++        !frame_ok(h, cfg, l, a, s, k, pn, to, SpecFrame::ResetStream { stream_id: id, error_code: c, final_size: high(s, id) as u64 }),
+ {
+ }
+ 
+diff --git a/crates/shell/src/critic/clauses.rs b/crates/shell/src/critic/clauses.rs
+index b82d5679d..9a44d2d9e 100644
+--- a/crates/shell/src/critic/clauses.rs
++++ b/crates/shell/src/critic/clauses.rs
+@@ -513,7 +513,7 @@ pub proof fn lemma_final_size_wrong_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
+ /// A response is given up with no reason: no error in the request, no stop, and room for it.
+ pub proof fn lemma_reset_groundless_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
+     requires
+-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
++        !stop_answered(frames_in(h, a), stream_id, error_code),
+         !(error_code == h3::codes::H3_REQUEST_REJECTED && turns_away(h, l, a, stream_id)),
+         !rfc_h3_abort(h3_seen(h, l, a), stream_id, h3_read(a, stream_id).1, error_code),
+         !reset_by(frames_in(h, a), stream_id),
+@@ -541,12 +541,11 @@ pub proof fn lemma_owed_answer_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
+ //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
+ //# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
+ //# that were partially or fully processed.
+-/// So was H3_REQUEST_REJECTED for such a head, when the answer was written, or the client's SETTINGS allow it: without the client's own STOP_SENDING
+-/// of that code (row rt4-rejected-echo) or a GOAWAY that excluded the request, neither is taken now.
++/// So was H3_REQUEST_REJECTED for such a head, when the answer was written, or the client's SETTINGS allow it: without a GOAWAY that excluded the
++/// request, neither is taken now, whatever code a STOP_SENDING of the client's has.
+ pub proof fn lemma_answer_rejected_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, final_size: u64)
+     requires
+         was_replied(a, stream_id) || !over_their_limit(h, cfg, l, a, stream_id),
+-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code: h3::codes::H3_REQUEST_REJECTED }) == 0,
+         !turns_away(h, l, a, stream_id),
+         h3_seen(h, l, a).goaways.len() == 0 || stream_id < h3_seen(h, l, a).goaways.last(),
+         rfc_request_stream(h3_seen(h, l, a).req[stream_id], h3_read(a, stream_id).1).1 != Some(ReqError::Stream(h3::codes::H3_REQUEST_REJECTED)),
+diff --git a/crates/shell/src/critic/mod.rs b/crates/shell/src/critic/mod.rs
+index eac0add06..9ad111f99 100644
+--- a/crates/shell/src/critic/mod.rs
++++ b/crates/shell/src/critic/mod.rs
+@@ -176,11 +176,6 @@ pub proof fn lemma_open_findings(
+         get::built::lemma_good_get_page(r);
+     }
+     // redteam4's open rows (`rt4-*`)
+-    let id = w.3.0;
+-    let rejected = SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED };
+-    if was_replied(w.1, id) && id % 4 == 0 && !all_through(h, w.1, id) && times_in(frames_in(h, w.1), rejected) > 0 && high(Seq::empty(), id) == 0 {
+-        asked::lemma_rejected_after_reply(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from, id, 0u64);
+-    }
+     asked::lemma_any_spin(h, cfg, w.0, w.1, w.4, 0);
+     if too_small(h, cfg, w.0, w.1, from) {
+         asked::lemma_small_path_ping(h, cfg, w.0, w.1, Seq::empty(), y.6, w.3.1, from);
+diff --git a/crates/shell/src/critic/refusals.rs b/crates/shell/src/critic/refusals.rs
+index 20623a251..7d8cb4e8a 100644
+--- a/crates/shell/src/critic/refusals.rs
++++ b/crates/shell/src/critic/refusals.rs
+@@ -217,7 +217,7 @@ pub proof fn lemma_reset_ahead_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
+ pub proof fn lemma_unread_reset_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr, stream_id: u64, error_code: u64, final_size: u64)
+     requires
+         !read_ids(a).contains(stream_id),
+-        times_in(frames_in(h, a), SpecFrame::StopSending { stream_id, error_code }) == 0,
++        !stop_answered(frames_in(h, a), stream_id, error_code),
+         !reset_by(frames_in(h, a), stream_id),
+         !over_their_limit(h, cfg, l, a, stream_id),
+     ensures
+diff --git a/crates/shell/src/master/sent.rs b/crates/shell/src/master/sent.rs
+index 1e999208d..b381c3373 100644
+--- a/crates/shell/src/master/sent.rs
++++ b/crates/shell/src/master/sent.rs
+@@ -130,7 +130,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
+             //# complete response, the server SHOULD abort its response stream with
+             //# the error code H3_REQUEST_INCOMPLETE.
+             // (HTTP/3 judges what it has read of: a stream it read nothing of has no request to abort or to turn away)
+-            &&& times_in(g, SpecFrame::StopSending { stream_id, error_code }) > 0 || read_ids(a).contains(stream_id) && (rfc_h3_abort(
++            &&& stop_answered(g, stream_id, error_code) || read_ids(a).contains(stream_id) && (rfc_h3_abort(
+                 h3_seen(h, l, a),
+                 stream_id,
+                 h3_read(a, stream_id).1,
+@@ -278,6 +278,20 @@ pub open spec fn byte_reached(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool
+     reached_them(h, a, |x: Fr| covers(x, id, o))
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9000#section-3.5
++//# An endpoint SHOULD copy the error code from the STOP_SENDING frame to
++//# the RESET_STREAM frame it sends, but it can use any application error
++//# code.
++//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
++//# Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests
++//# that were partially or fully processed.
++/// A STOP_SENDING of stream `id` among the client's frames `g` is answered by a reset with `c`: `c` copies its code, which is not H3_REQUEST_REJECTED; or
++/// that is its code, and `c` is H3_REQUEST_CANCELLED. A request may still be turned away with H3_REQUEST_REJECTED, for its own reasons.
++pub open spec fn stop_answered(g: Seq<Fr>, id: u64, c: u64) -> bool {
++    ||| c != h3::codes::H3_REQUEST_REJECTED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: c }) > 0
++    ||| c == h3::codes::H3_REQUEST_CANCELLED && times_in(g, SpecFrame::StopSending { stream_id: id, error_code: h3::codes::H3_REQUEST_REJECTED }) > 0
++}
++
+ pub open spec fn times_in(fs: Seq<Fr>, f: SpecFrame) -> nat
+     decreases fs.len(),
+ {
+diff --git a/docs/areas/cl-h3holes.md b/docs/areas/cl-h3holes.md
+index aeccaeed2..d1c55dae9 100644
+--- a/docs/areas/cl-h3holes.md
++++ b/docs/areas/cl-h3holes.md
+@@ -6,7 +6,7 @@
+ Open: row h3holes-rejected-unwritten. What a proof needs: an invariant of the glue beside `quic::h3s_why::h3s_why`, that a stream we reset with H3_REQUEST_REJECTED and no GOAWAY
+ excluded has `v_emitted` empty. HTTP/3 rejects only a request whose head it has not handed on (`h3s_ans::ans_one` has `send_open && !resp_open ==> em.len() == 0`; a trailer
+ section over the limit is a stream error, `rfc_too_large`), so the behaviour holds; every step that writes must be shown to write on no such stream.
+-The client's own STOP_SENDING(H3_REQUEST_REJECTED) echoed on an answered request is row rt4-rejected-echo, not touched here.
++The client's own STOP_SENDING(H3_REQUEST_REJECTED) echoed on an answered request was row rt4-rejected-echo: closed, docs/rca/2026-12-28-rejected-code-echoed.md.
+ 
+ Handover at daf2c5401: seed 0 of quic/h3s_whyrun, quictls/qsg::reads, shell/{master::sent, reads, critic::clauses}; cargo test of quic, quictls, shell; the cheap gates. Not run: whole crates, seeds 1-4.
+ 
+diff --git a/docs/areas/cl-redteam4.md b/docs/areas/cl-redteam4.md
+index dbb80e57a..247dacfe0 100644
+--- a/docs/areas/cl-redteam4.md
++++ b/docs/areas/cl-redteam4.md
+@@ -3,7 +3,7 @@
+ | Finding | State | Where |
+ |---|---|---|
+ | RT4-1 a server that asks for no DF bit, or is refused one and serves (RFC 9000 §14) | fixed: `master::df_asked`, a conjunct of `master` | `critic::asked::lemma_fragmenting_rejects`; docs/rca/2026-12-27-df-asked-only-of-boot.md |
+-| RT4-2 RESET_STREAM with H3_REQUEST_REJECTED for an answered request (RFC 9114 §4.1.1); the server does it | open | row rt4-rejected-echo |
++| RT4-2 RESET_STREAM with H3_REQUEST_REJECTED for an answered request (RFC 9114 §4.1.1); the server did it | fixed: `quic::stop_code`, `master::stop_answered` | `critic::asked::lemma_rejected_echo_rejects`; docs/rca/2026-12-28-rejected-code-echoed.md |
+ | RT4-3 the spin bit may follow the client's (RFC 9000 §17.4) | open | row rt4-spin-free |
+ | RT4-4 sending on a path that carries no 1200 bytes (RFC 9000 §14.2) | open | row rt4-small-path |
+ | RT4-5 any number of turns that do nothing (no RFC; cost) | open | row rt4-turns-free |
+diff --git a/docs/carryovers.tsv b/docs/carryovers.tsv
+index 475ee923d..ce9aea259 100644
+--- a/docs/carryovers.tsv
++++ b/docs/carryovers.tsv
+@@ -465,7 +465,7 @@ mm-validation-endless	12	closed	test:a_validation_fails_though_probes_go_out	doc
+ mm-idle-endless	12	closed	test:clients_that_vanish_free_the_table	docs/rca/2026-12-26-idle-timeout-that-never-comes.md	Closed: three times the PTO is reckoned without the backoff of the probes, in the server (`quic::conn::pto_max` over `rtt_base`) and in both bounds of the statement (`kept_for`, `kept_cut`, `idle_end`), as quinn, quiche and ngtcp2 do. A client that vanishes is forgotten after its idle timeout, though probes go out (crates/quic/tests/idle_gone.rs), and `critic::acts::lemma_silence_moves_no_end` has it that they move no end. The proved lower bounds `gone_waited`, `gone_kept` and `gone_took` are three PTOs where they were three with the backoff. Was: a client that finishes the handshake and vanishes with a packet of ours unacknowledged kept its slot for ever, and MAX_CONNS = 102 of them shut the server. RFC 9000 §10.1: "the connection is silently closed and its state is discarded when it remains idle for longer than" the timeout. Each probe was due before the end and moved it past the next.
+ ct-binary-cargo-home	9c	open	-	docs/crypto-binary-audit.md (2026-12-27, phase-main-full2)	Seven digest lines of docs/crypto-binary-digests.txt depend on the cargo home of the machine that writes them: its path is in the panic locations of vstd, so two `I anon` constants hash differently, and objdump names five calls to `_Unwind_Resume` by an offset from the string constant after them. A cloud machine (/root/.cargo) and a local one fail each other's scripts/ct-binary.sh with no instruction changed. Close: the cargo home left out of what is hashed, in `splitfns` of scripts/ct-binary.sh (an unrelocated call target by its relocation, not by the nearest symbol) and in tools/ct_anon.py (the path in a constant, and the length that counts it).
+ clsp-copies	12	open	-	docs/areas/cl-speed.md	`memcpy` is 31% of the instructions of a loaded server (1.40 G of 4.46 G, callgrind, 2026-12-27), about 10 kB a call, from `shell::units_g`'s `UnitsG`: `transmit` (812 M in 75,000 calls), `finish`, `on_datagram`, `pump`, `timer_unit` move large values by copy. No cost bound sees it: a unit is a loop iteration.
+-rt4-rejected-echo	12	open	-	docs/areas/cl-redteam4.md	RFC 9114 §4.1.1 "Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests that were partially or fully processed": the server breaks it. `quic::send_stream::SendStream::on_stop_sending` copies the client's STOP_SENDING code into RESET_STREAM in Ready, Send and Data Sent, so a STOP_SENDING(H3_REQUEST_REJECTED) for an answered request is echoed, and `frame_ok` accepts it (its `times_in(g, StopSending ..) > 0` disjunct takes any code): `critic::asked::lemma_rejected_after_reply`. Close: reset with H3_REQUEST_CANCELLED where the client's code is H3_REQUEST_REJECTED (RFC 9000 §3.5 lets the code differ), and `frame_ok` takes the copy only of other codes.
++rt4-rejected-echo	12	closed	fn:lemma_rejected_echo_rejects	docs/areas/cl-redteam4.md	RFC 9114 §4.1.1 "Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests that were partially or fully processed": the server copied the client's STOP_SENDING code into RESET_STREAM, this one too, and `frame_ok` took it. Closed: it answers that code with H3_REQUEST_CANCELLED (`quic::stop_code::stop_code`; RFC 9000 §3.5 lets the code differ); `master::stop_answered` (in `frame_ok`) and `quic::h3s_whyrun::reset_reason` take the copy only of other codes. RCA docs/rca/2026-12-28-rejected-code-echoed.md.
+ rt4-spin-free	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §17.4 "MUST disable their use of the spin bit for a random selection of at least one in every 16 network paths, or for one in every 16 connection IDs": `packet_allowed` reads no spin bit, so a server that follows the client's on every path is accepted (`critic::asked::lemma_any_spin`). Ours is lawful: its bit is a draw, kept per connection ID (`conn_spin_by`, row dq-spin). Close: the 1-RTT packets sent with one destination connection ID have one spin bit, which `conn_spin_by` gives of a connection and the lives need lifted.
+ rt4-small-path	12	open	-	docs/areas/cl-redteam4.md	RFC 9000 §14.2 "MUST immediately cease sending QUIC packets, except for those in PMTU probes or those containing CONNECTION_CLOSE frames, on the affected path": `too_small` only excuses (`owing`, `may_fly`, `ack_room`, `path_ok`); neither `sent_allowed` nor `frame_ok` names it, so data sent there is accepted (`critic::asked::lemma_small_path_ping`). Ours returns no datagram once the path failed (`paths.mtu_failed` in `quic::conn` transmit). Close: `sent_allowed` asks that where `too_small(.., to)` the datagram is a close or a probe; needs quic's `mtu_failed` flag tied to `too_small` of the life.
+ rt4-turns-free	12	open	-	docs/areas/cl-redteam4.md	No RFC sentence, a cost the statement does not bound: `cost_ok` bounds the steps and bytes of each turn and nothing bounds the number of turns, so a server that turns without sleeping and does nothing is within it (`critic::asked::lemma_idle_turns`). Close: a clause on consecutive turns, such as that a turn which took no datagram and sent none is followed by a sleep (`Clock { slept }`) unless a deadline is due.
+diff --git a/docs/rca/2026-12-28-rejected-code-echoed.md b/docs/rca/2026-12-28-rejected-code-echoed.md
+new file mode 100644
+index 000000000..cf651c433
+--- /dev/null
++++ b/docs/rca/2026-12-28-rejected-code-echoed.md
+@@ -0,0 +1,23 @@
++# H3_REQUEST_REJECTED copied from the client's STOP_SENDING (C12)
++
++**Defect.** RFC 9114 §4.1.1: "Servers MUST NOT use the H3_REQUEST_REJECTED error code for requests that were partially or fully processed". `quic::streams::recv` reset our sending part
++with the client's own STOP_SENDING code, so a STOP_SENDING(H3_REQUEST_REJECTED) on an answered request came back as RESET_STREAM(H3_REQUEST_REJECTED): to the client, "not processed, send it
++again". Any client could draw it. Found by reading (cl-redteam4, RT4-2).
++
++**Escape.** The transport followed RFC 9000 §3.5's SHOULD, "copy the error code from the STOP_SENDING frame", proved it (`streams::stop_resets`), and named no HTTP/3 code. The HTTP/3 rule was
++asked only of the resets HTTP/3 makes (`h3s_why::reset_why`). The master and the run clause each took a copy of any code before they looked at the request, and the critics of the reset clause had
++"the client sent no such STOP_SENDING" as a premise.
++
++**Class.** C12: a rule of one layer broken by another layer's act, which the statement lets through because the lower RFC allows it.
++
++**Fix.** `quic::stop_code::stop_code`: the code that answers a STOP_SENDING is a copy, but H3_REQUEST_CANCELLED for H3_REQUEST_REJECTED. RFC 9000 §3.5 lets the application choose ("it can use any
++application error code") and HTTP/3 is the one this crate carries, so the choice is one fn beside the glue; `SendStream::on_stop_sending` still resets with the code it is given.
++It holds for a request not yet processed too: H3_REQUEST_CANCELLED is lawful for any request.
++
++**Catch.** `streams::stop_resets` and `streams::hist::stop_rec` (proved) name `stop_code` and `stop_told`; `critic::asked::lemma_rejected_echo_rejects`, and the near cases in
++`lemma_rejected_stop_answer_rejects`: the reset is still taken, with H3_REQUEST_CANCELLED and no third code. `quic::stop_code::lemma_stop_told_rejects`; `quic::h3s_whyrun::lemma_reset_reason_rejects`
++lost its premise about the client's STOP_SENDING. For the class: a critic of a clause with several grounds has no premise that a ground is absent where the RFC sentence has none.
++
++**Statement.** `master::frame_ok`'s ResetStream arm (`master::stop_answered`) and `quic::h3s_whyrun::reset_reason` (in `shell::reads::slot_reads`) refuse the bug's history.
++
++**Evidence.** `quic/tests/h3_server_g.rs::rejected_not_echoed` failed before the fix ("asked 0x10b") and passes with it.
