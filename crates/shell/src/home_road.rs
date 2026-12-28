@@ -163,6 +163,61 @@ proof fn lemma_plain_there(ps: Seq<SpecPlain>, n: int, f: SpecFrame)
     }
 }
 
+/// Nobody answered a challenge on the one path of such a slot, if no PATH_RESPONSE came.
+pub proof fn lemma_slot_unanswered(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, s: SpecSlot, x: Addr)
+    requires
+        crate::dropped::slot_sound(s.q),
+        crate::slot_paths::slot_on_paths(s),
+        s.q.h3s.conn.v_phase_spec() is Open,
+        amp_told(h, o, j, n, a, s.q, s.addrs),
+        one_addr(s.addrs, 0, x),
+        homebody(h, a, x),
+    ensures
+        ({
+            let ps = s.q.h3s.conn.paths.paths;
+            &&& ps.active_spec() == 0 && s.q.h3s.conn.hs.hs_path == 0
+            &&& forall|e: int| 0 <= e < tr(ps, 0).len() ==> !(#[trigger] tr(ps, 0)[e] is Answered)
+        }),
+{
+    let c = s.q.h3s.conn;
+    let ps = c.paths.paths;
+    assert(rx_told(s.q) && bare(frames_in(h, a)) == plain_frames(rx_pkts(c))) by {
+        reveal(amp_told);
+    }
+    lemma_slot_inv(s.q);
+    assert(ps.has(ps.active_spec())) by {
+        reveal(road_ok);
+    }
+    assert(ps.has(c.hs.hs_path)) by {
+        reveal(crate::dropped::slot_sound);
+        assert(quic::api::conn::conn_inv(c));
+    }
+    quic::api_spec::conn_paths::lemma_conn_paths(c);
+    assert(s.addrs.dom() == quic::api_spec::conn_paths::conn_paths(c));
+    assert(s.addrs.dom().contains(ps.active_spec()) && s.addrs.dom().contains(c.hs.hs_path));
+    let t = tr(ps, ps.active_spec());
+    assert forall|e: int| 0 <= e < t.len() implies !(#[trigger] t[e] is Answered) by {
+        assert(ev_at(h, a, c.rx_log, ps.active_spec(), t[e], s.addrs)) by {
+            reveal(amp_told);
+        }
+        if t[e] is Answered {
+            assert(backed(c.rx_log, ps.active_spec(), t[e]));
+            let d = t[e]->Answered_0@;
+            let f = SpecFrame::PathResponse(d);
+            let v = choose|v: int| 0 <= v < c.rx_log.len() && #[trigger] answers_to(c.rx_log[v], d);
+            assert(rx_pkts(c)[v].frames.contains(f));
+            lemma_plain_there(rx_pkts(c), v, f);
+            let u = choose|u: int| 0 <= u < plain_frames(rx_pkts(c)).len() && plain_frames(rx_pkts(c))[u] == f;
+            assert(bare(frames_in(h, a))[u] == f);
+            let y = crate::answers::lemma_frame_from(h, a, u);
+            assert(home_act(h, a[y.0], x)) by {
+                reveal(homebody);
+            }
+            assert(false);
+        }
+    }
+}
+
 /// The connection of a slot whose log took a Handshake packet is on an open road, if it has one path and no PATH_RESPONSE came.
 proof fn lemma_slot_road(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, s: SpecSlot, x: Addr)
     requires
@@ -194,31 +249,7 @@ proof fn lemma_slot_road(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Ac
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(c, PacketKind::Handshake);
     assert(c.spaces.recv_h.received_pns().contains(c.rx_log[m].p.pn));
     reveal(road_ok);
-    // the one path
-    quic::api_spec::conn_paths::lemma_conn_paths(c);
-    assert(s.addrs.dom() == quic::api_spec::conn_paths::conn_paths(c));
-    assert(s.addrs.dom().contains(ps.active_spec()) && s.addrs.dom().contains(c.hs.hs_path));
-    let t = tr(ps, ps.active_spec());
-    assert forall|e: int| 0 <= e < t.len() implies !(#[trigger] t[e] is Answered) by {
-        assert(ev_at(h, a, c.rx_log, ps.active_spec(), t[e], s.addrs)) by {
-            reveal(amp_told);
-        }
-        if t[e] is Answered {
-            assert(backed(c.rx_log, ps.active_spec(), t[e]));
-            let d = t[e]->Answered_0@;
-            let f = SpecFrame::PathResponse(d);
-            let v = choose|v: int| 0 <= v < c.rx_log.len() && #[trigger] answers_to(c.rx_log[v], d);
-            assert(rx_pkts(c)[v].frames.contains(f));
-            lemma_plain_there(rx_pkts(c), v, f);
-            let u = choose|u: int| 0 <= u < plain_frames(rx_pkts(c)).len() && plain_frames(rx_pkts(c))[u] == f;
-            assert(bare(frames_in(h, a))[u] == f);
-            let y = crate::answers::lemma_frame_from(h, a, u);
-            assert(home_act(h, a[y.0], x)) by {
-                reveal(homebody);
-            }
-            assert(false);
-        }
-    }
+    lemma_slot_unanswered(h, o, j, n, a, s, x);
 }
 
 pub proof fn lemma_slot_inv(q: SpecQuicServer)
@@ -258,6 +289,29 @@ pub proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     lemma_acts_nums(h, a, k);
     lemma_log_nums(c.out_log, k);
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    assert(quic::conn::pns_built(quic::conn::log_pns(c.out_log, k), 0, quic::conn::rxq_of(c).next_pn(k))) by {
+        reveal(quic::rfc_conn::q_tied);
+    }
+}
+
+/// So in each space of the handshake.
+pub proof fn lemma_early_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, k: PacketKind)
+    requires
+        crate::dropped::slot_sound(q),
+        q.h3s.conn.v_phase_spec() is Open,
+        crate::outs::sents(a) == sent_log(q),
+        !(k is OneRtt),
+        count_of(pkts(h, a), k) < quic::codes::AEAD_CONF_LIMIT,
+    ensures
+        q.h3s.conn.v_sent(k).next_pn_spec() < quic::codes::AEAD_CONF_LIMIT,
+{
+    let c = q.h3s.conn;
+    lemma_slot_inv(q);
+    lemma_count_nums(pkts(h, a), k);
+    lemma_acts_nums(h, a, k);
+    lemma_log_nums(c.out_log, k);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(c, k);
     assert(quic::conn::pns_built(quic::conn::log_pns(c.out_log, k), 0, quic::conn::rxq_of(c).next_pn(k))) by {
         reveal(quic::rfc_conn::q_tied);
     }

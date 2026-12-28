@@ -1169,6 +1169,17 @@ pub trait H3ServerApi: Sized {
             r <= MAX_CID_LEN,
     ;
 
+    /// The first connection ID the connection drew (RFC 9000 §5.1), the one its long headers carry: always one of its own.
+    fn first_cid(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 8])
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            final(b).asked() <= old(b).asked(),
+            self.view().conn.cids.issued_g.len() > 0 && r@ == self.view().conn.cids.issued_g[0],
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+    ;
+
     /// The connection's own transport parameters (`ConnApi::local_params`), which TLS carries (RFC 9000 §7.4,
     /// ruling QSG-R9).
     fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)

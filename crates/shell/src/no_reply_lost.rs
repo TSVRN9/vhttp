@@ -222,6 +222,36 @@ pub proof fn lemma_replies_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
     reveal(replies_at);
 }
 
+/// So at any clock read of a slot with no work left (`settled::slot_flushed`), of an open connection.
+pub proof fn lemma_replies_flushed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        crate::settled::slot_flushed(run[k], c),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        replies_at(cfg, run, units, k, c),
+{
+    hide(server_ok_run);
+    hide(led_of);
+    hide(none_owed);
+    let (s, w) = (run[k], led_of(run, units, k).0);
+    lemma_slot_known(h, cfg, run, units, k, c);
+    lemma_cfg_at(h, cfg, run, units, k);
+    let (l, q) = (w.ls[w.who[c]], s.slots[c].q);
+    assert(quic::h3_server_api::h3s_held_ok(q.h3s)) by {
+        reveal(known);
+        reveal(held);
+    }
+    assert(!crate::units::work_due(q)) by {
+        reveal(crate::settled::slot_flushed);
+    }
+    crate::requests::lemma_none_owed(q);
+    lemma_replies_kept(s.hist, cfg, l, q);
+    reveal(replies_at);
+}
+
 pub proof fn lemma_replies_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),

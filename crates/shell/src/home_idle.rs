@@ -157,7 +157,7 @@ pub proof fn lemma_view_idle(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
         stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
-        crate::settled::clocked_ok(run[k], Some(until)),
+        crate::settled::slot_waited(run[k], c, until),
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
