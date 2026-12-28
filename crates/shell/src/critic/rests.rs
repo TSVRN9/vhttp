@@ -247,10 +247,20 @@ pub proof fn lemma_waited_unechoed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
     ensures
         !rests(h, cfg, l),
 {
-    hide(debt);
-    let (g, a, d) = (h.take(at), l.acts.take(i), Duty::Echo(n, x));
-    assert(owes(g, cfg, l, a, until, d));
-    lemma_waited_owing_rejects(h, cfg, l, at, i, until, d);
+    lemma_echo_owes(h.take(at), cfg, l, l.acts.take(i), until, n, x);
+    lemma_waited_owing_rejects(h, cfg, l, at, i, until, Duty::Echo(n, x));
+}
+
+proof fn lemma_echo_owes(g: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, n: int, x: Seq<u8>)
+    requires
+        !spent(g, cfg, l, a),
+        debt(g, cfg, l, a, until, Duty::Echo(n, x)),
+        may_reach(g, cfg, l, a, ev_peer(g[a[n]->Opened_at])),
+        tracked(g, cfg, l, a) < quic::api::recovery::MAX_RECORDS,
+    ensures
+        owes(g, cfg, l, a, until, Duty::Echo(n, x)),
+        lifted(g, cfg, l, a, Duty::Echo(n, x)),
+{
 }
 
 /// The state in which each of the next three waits: open, its handshake complete, with room for a full datagram.

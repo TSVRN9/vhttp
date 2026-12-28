@@ -684,6 +684,21 @@ pub proof fn lemma_first_pto(r: Run)
     assert(pto_count(h, r.cfg, life(r), upto(r, 15)) == 0);
 }
 
+/// The probe timeout with no backoff: one PTO after the last packet out that elicits an acknowledgement.
+proof fn lemma_pto_plain(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Pkt, y: Addr)
+    requires
+        last_eliciting(h, cfg, l, a, pkts(h, a), PacketKind::OneRtt) == Some(x),
+        current_path(h, cfg, l, a) == y,
+        pto_count(h, cfg, l, a) == 0,
+    ensures
+        pto_at(h, cfg, l, a, PacketKind::OneRtt) matches Some(t) ==> t == x.time + rtt_base(rtt(h, cfg, l, a, y), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt),
+{
+    let b = rtt_base(rtt(h, cfg, l, a, y), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
+    vstd::arithmetic::power2::lemma2_to64();
+    assert(pow2(0) == 1);
+    assert(b * 1 == b);
+}
+
 proof fn lemma_due(r: Run)
     requires
         good_run(r),
@@ -698,12 +713,9 @@ proof fn lemma_due(r: Run)
     lemma_path(r, 16);
     lemma_rtt_low(r, 16);
     lemma_limits_theirs(r, 16);
-    vstd::arithmetic::power2::lemma2_to64();
     let mad = their_mad(tls(h, r.cfg, l, a).1);
     lemma_base_low(rtt(h, r.cfg, l, a, r.from), mad, slowest(r));
-    let b = rtt_base(rtt(h, r.cfg, l, a, r.from), mad, PacketKind::OneRtt);
-    assert(pow2(0) == 1);
-    assert(b * 1 == b);
+    lemma_pto_plain(h, r.cfg, l, a, pkt_of(r.t3, r.from, o_resp(r)), r.from);
 }
 
 proof fn lemma_pto_act(r: Run)
