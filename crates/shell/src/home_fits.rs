@@ -3,6 +3,7 @@
 //! Here, of the datagrams of one unit (`lemma_fits_act`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
+use quic::api_spec::p4d::{integ_limit, ku_close_at};
 
 use crate::burst_run::{lemma_spent_weave, spent_by};
 use crate::decided::*;
@@ -85,10 +86,22 @@ pub open spec fn no_later_send(h: Seq<Ev>, l: Life, at: int) -> bool {
         ==> only_closes(ps)))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# Endpoints MUST initiate a key update
+//# before sending more protected packets than the confidentiality limit
+//# for the selected AEAD permits.
+/// The life `l` came near a limit that ends a connection while it sends: some space has sent as many packets as a key update is begun at, or more
+/// packets came for it than may fail to open.
+pub open spec fn ran_out(h: Seq<Ev>, l: Life) -> bool {
+    ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, l.acts), k) >= ku_close_at()
+    ||| packets_for(h, l, h.len()) > integ_limit()
+}
+
 /// The packets `ps` of the datagram `h[at]`, sent after the acts `a`, fit in the window to `x` and in the burst limit (RFC 9002 §7.7), or are
-/// the probe of a PTO. Not said of the window: a datagram that `takes_reserve` at the last time its life sends (carryover mm-path-window).
+/// the probe of a PTO. Not said of the window: a datagram that `takes_reserve` at the last time its life sends,
+/// if that life `ran_out` (carryover mm-path-window).
 pub open spec fn fits_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Addr, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>) -> bool {
-    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps) && no_later_send(h, l, at))
+    ||| (none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, x) + ps_flight(ps) <= cc(h, a, x).cwnd || takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l))
         && burst(h, cfg, l, a, false) + ps_flight(ps) <= BURST
     ||| probes(h, a) > 0 && can_probe(ps)
 }
@@ -586,6 +599,7 @@ proof fn lemma_one_flown(h: Seq<Ev>, y: Act)
 }
 
 /// The packets that datagram `n` sent, by recovery's steps up to the last of them, `u`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sent_flight(h: Seq<Ev>, r: LdRun, o: int, b: Seq<Act>, xs: Seq<Act>, m: Map<PathId, Addr>, n: int) -> (u: int)
     requires
         starts_at(h, r, true, o, b, xs, m),
@@ -945,7 +959,7 @@ pub proof fn lemma_fits_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, r: LdRun, o: i
     requires
         sends_from(h, cfg, l, r, o, b, xs, m, x),
         0 <= n < xs.len(),
-        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n) && (takes_reserve(xs[n]->Sent_ps) ==> no_later_send(h, l, xs[n]->Sent_at as int)),
+        f == weave(r, m, true, o, b, xs, n) || f == b + xs.take(n) && (takes_reserve(xs[n]->Sent_ps) ==> no_later_send(h, l, xs[n]->Sent_at as int) && ran_out(h, l)),
         homely_acts(h, f, x),
     ensures
         act_fits(h, cfg, l, x, f, xs[n]),

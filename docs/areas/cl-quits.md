@@ -1,6 +1,6 @@
 # cl-quits: rows mm-quits-settled and mm-path-window of the master theorem (premise acts_allowed)
 
-On phase-cl-acts2 (dcd0f7d1e).
+On phase-cl-acts2 (a52547ee7).
 
 ## mm-quits-settled
 Step 1: a datagram of a connection that only closes is allowed (`quits_told`), so `act_ok::order_left` no longer assumes anything of
@@ -23,3 +23,20 @@ Ruling to make for the silent end by Retire Prior To: quic closes at the NEW_CON
 (RFC 9000 §10 "MAY discard"), and an ACK frame behind it in that packet is then not taken; a clock read before the slot is dropped is
 refused by `act_ok`. It needs an ID we retired with its path, sent again with a higher Retire Prior To, so two paths: of a client that
 stays at one address it should not happen, and proving that is a quic invariant (no path removed, so no ID evicted).
+
+## mm-path-window
+Step 1: `act_ok::window_left` now assumes the window only of a datagram that takes of the probes' records at the LAST time its life
+sends anything but CONNECTION_CLOSE (`home_fits::no_later_send`). A transmit's polls make room among the records only between
+datagrams (`rooms::lemma_unit_rooms`). Narrower; no premise or excuse added; no server fault found.
+
+Step 2: and only of a life that `home_fits::ran_out`: as many 1-RTT or other packets sealed as `ku_close_at`, or more received than
+`integ_limit`. A poll of an open connection that gives a datagram leaves it open (RFC 9000 §10), so a transmit that sent such a datagram
+and left the connection not open closed it for a limit (RFC 9001 §6.6), in a later poll of the same transmit (`ran_out::lemma_data_cut`).
+Narrower; no premise or excuse added.
+
+Left: the transmit that ends its connection that way. `woven::whole_one` adds its acts without recovery's steps, so a packet given up
+in it still counts in the acts' flight. The same gap as the second `Opened` case above: weaving the ending unit would take both.
+
+Checked on the tree with phase-cl-acts2 a52547ee7: the changed modules and their users verify on seeds 0-4. Highest:
+`recovered::lemma_recs_life` 90.2% of the rlimit (seed 4).
+

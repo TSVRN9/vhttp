@@ -45,7 +45,7 @@ use crate::story::{accounted_by, Story};
 use crate::shut_ticks::*;
 use crate::strip::{same_life, same_lives};
 #[allow(unused_imports)]
-use crate::home_fits::{no_later_send, none_kept, takes_reserve, weighs_any};
+use crate::home_fits::{no_later_send, none_kept, ran_out, takes_reserve, weighs_any};
 #[allow(unused_imports)]
 use crate::stay_sent::{window_had, windows_fit};
 #[allow(unused_imports)]
@@ -164,7 +164,7 @@ pub open spec fn window_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         // mm-persist-all
         &&& weighs_any(h, at, ps) ==> persists_counted(h, cfg, l, a) || probes(h, a) > 0 && can_probe(ps)
         // mm-path-window
-        &&& weighs_any(h, at, ps) && takes_reserve(ps) && no_later_send(h, l, at) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd
+        &&& weighs_any(h, at, ps) && takes_reserve(ps) && no_later_send(h, l, at) && ran_out(h, l) ==> none_kept(h, cfg, l, a) && flight_bytes(h, cfg, l, a, to) + ps_flight(ps) <= cc(h, a, to).cwnd
             || probes(h, a) > 0 && can_probe(ps)
     } else {
         // mm-rec-paths

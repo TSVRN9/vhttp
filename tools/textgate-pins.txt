@@ -1508,6 +1508,7 @@ mod crates/shell/src/lib.rs pub paths_kept ;
 mod crates/shell/src/lib.rs pub paths_counted ;
 mod crates/shell/src/lib.rs pub home_end ;
 mod crates/shell/src/lib.rs pub rooms ;
+mod crates/shell/src/lib.rs pub ran_out ;
 mod crates/shell/src/lib.rs pub home_fits ;
 mod crates/shell/src/lib.rs pub fits_run ;
 mod crates/shell/src/lib.rs pub hushed ;
