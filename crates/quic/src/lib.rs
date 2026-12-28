@@ -62,6 +62,8 @@ pub mod h3s_kp;
 pub mod h3s_held;
 pub mod h3s_ans;
 pub mod h3s_quits;
+pub mod h3s_rejects;
+pub mod h3s_unsaid;
 /// Proof only.
 pub mod h3s_live;
 /// Proof only.
