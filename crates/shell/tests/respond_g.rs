@@ -212,6 +212,12 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
             }),
             Frame::RetireConnectionId(s) => Frame::RetireConnectionId(*s),
             Frame::PathResponse(d) => Frame::PathResponse(*d),
+            Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => Frame::NewConnectionId {
+                seq: *seq,
+                retire_prior_to: *retire_prior_to,
+                cid: cid.clone(),
+                reset_token: *reset_token,
+            },
             _ => panic!("dup"),
         })
         .collect()
@@ -1690,4 +1696,31 @@ fn clients_that_are_gone_free_their_slots() {
 #[test]
 fn clients_that_vanish_free_the_table() {
     assert_eq!(after_a_day(quic::route::MAX_CONNS as u16, false), (0, true));
+}
+
+/// RFC 9000 §10.3.1: a reset token is compared with those of the remote address the datagram came from, and no other. A client
+/// that gives sixteen zero bytes as a token must not take the datagrams of another address that end so: they are answered as if it
+/// had not (here with a Stateless Reset, §10.3), and the connection goes on.
+#[test]
+#[ignore = "row reset-token-addr: the server matches a reset token from any address"]
+fn a_reset_token_counts_at_its_own_address_only() {
+    let mut r = Rig::new();
+    let (a, b) = (addr(50001), addr(50002));
+    let mut c = Client::new();
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &a, &mut got);
+    let ds = c.datagrams(None);
+    step(&mut r, &mut c, a.clone(), ds, &mut got);
+    // Retire Prior To 1 makes the server send with the new ID, so that its token counts (§10.3.1).
+    let new_id = Frame::NewConnectionId { seq: 1, retire_prior_to: 1, cid: vec![0xcc; 8], reset_token: [0; 16] };
+    let ds = c.datagrams(Some(vec![new_id]));
+    let out = r.exchange(a.clone(), ds);
+    assert!(out.iter().any(|d| d[0] & 0x80 == 0 && d[1..9] == [0xcc; 8]), "nothing went under the new ID");
+    let mut junk = vec![0x40; 100];
+    junk[1..9].copy_from_slice(&[0x5b; 8]);
+    junk[84..].fill(0);
+    let out = r.answers(b, vec![junk]);
+    assert_eq!(out.len(), 1, "the other address's datagram was swallowed");
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    assert!(!r.answers(a, ds).is_empty(), "the connection was drained from another address");
 }
