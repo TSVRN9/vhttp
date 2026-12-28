@@ -214,6 +214,8 @@ pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& crate::h3s_resets::resets_ok(v.conn)
     // RFC 9114 §4.1, §4.1.1: each stream we reset, we had a reason to.
     &&& crate::h3s_why::h3s_why(v.conn, crate::h3s_why::grounds(v.h3, v.refused))
+    // RFC 9114 §4.1.1: nothing was written on a request stream reset with H3_REQUEST_REJECTED.
+    &&& crate::h3s_rejects::rejects_held(v.conn, v.emitted)
     // RFC 9114 §6.2.1: a STOP_SENDING for our control stream closed h3, or its event is held for it.
     &&& crate::h3s_relall::stop_waits(v.conn, v.h3, Seq::empty())
 }
@@ -1294,7 +1296,7 @@ pub open spec fn h3s_silent(c: SpecConn) -> bool {
         &&& !s.send_reset(3)
     }
     &&& crate::h3s_resets::resets_ok(c)
-    &&& crate::h3s_why::h3s_why(c, crate::h3s_why::Grounds { gs: Seq::empty(), tight: false, refused: Set::empty() })
+    &&& crate::h3s_why::h3s_why(c, crate::h3s_why::Grounds { gs: Seq::empty(), tight: false, refused: Set::empty(), rejected: ISet::full() })
 }
 
 /// A glue view around connection `c`: h3 fresh, not started, nothing pending.
@@ -1330,6 +1332,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
     crate::h3s_over::lemma_left_unread(h3s_around(c));
     crate::h3s_heard::lemma_heard_unread(h3s_around(c));
     crate::h3s_quits::lemma_quits_view_init(h3s_around(c));
+    crate::h3s_rejects::lemma_rejects_none_yet(c, h3s_around(c).emitted);
     crate::h3s_once::lemma_roomed_none(h3s_around(c));
     h3s_around(c)
 }
@@ -1393,9 +1396,9 @@ pub proof fn sat_h3s_transmit(c: SpecConn, c2: SpecConn, now: u64, d: Option<Spe
         h3s_inv(r.0) && h3s_inv(r.1),
         h3s_step_transmit(r.0, r.1, now, d),
 {
-    reveal(h3s_step_transmit);
     sat_h3s_fresh(c);
     sat_h3s_fresh(c2);
+    crate::h3_server_compose::lemma_h3s_composes_transmit(h3s_around(c), h3s_around(c2), now, d);
     (h3s_around(c), h3s_around(c2))
 }
 
@@ -1567,6 +1570,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
+    crate::h3s_rejects::lemma_rejects_none_yet(c, r.emitted);
     crate::h3s_once::lemma_roomed_none(r);
     r
 }
@@ -1607,6 +1611,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     crate::h3s_over::lemma_left_unread(r);
     crate::h3s_heard::lemma_heard_unread(r);
     crate::h3s_quits::lemma_quits_view_init(r);
+    crate::h3s_rejects::lemma_rejects_none_yet(c, r.emitted);
     crate::h3s_once::lemma_roomed_none(r);
     r
 }
