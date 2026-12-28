@@ -2,12 +2,12 @@
 
 | Patch | Base | State | Left |
 |---|---|---|---|
-| arm-e-quic.patch | 27be5fa5d | E1 (the walk stops at the first packet in error and says where), `conn_step_pass` and `ConnApi::on_more` | callers do not run the further passes; quictls (E5, E6) does not follow; shell E7, E8; E2-E4 not reported finished |
+| arm-e-quic.patch | 27be5fa5d | E1 (walk stops at the first packet in error), `conn_step_pass`, `ConnApi::on_more`, `api_spec/passes.rs` (E2 spec, E3, E4), `open_next_b`, the passes loop, `pipe_mid`/`accept_mid` over passes (seed 0 dev.sh for passes.rs only) | `h3s_rx`, `h3s_kp` do not verify; `h3s_glue`, `pipeline`, `conn_on`, `conn_fed`, `compose`, witnesses, tests, RCA, seeds; then quictls (E5, E6), shell (E7, E8) |
 | offsets.patch | a73c42967 | exact offsets in quictls (close-opened's O steps) | stopped midway |
 | gen-tried.patch | a73c42967 | old key generations (close-opened's G) | stopped early |
 | walk-types.patch | 911bd42de | option T in quic | superseded by option R |
 
-E9 (461b6db8f) is merged into the branch, not on patches: its agent's verification report is still to come.
+E9 (461b6db8f, 6b2a242fb) is merged into the branch. It removes no reachable run from the premise.
 
 The critic (69199e366, `shell::critic::second_error`) is merged; arm-e-critic.patch is superseded by it.
 

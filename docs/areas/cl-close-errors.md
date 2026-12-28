@@ -53,3 +53,26 @@ Not done. A smaller cut of the parent's design (all errors handed over, one chos
 - To watch: `on_counted_all_b` asks `old(bud)` and memory per pass (`m_new_path`, `c_gate`); it runs `ask_moved` per pass.
 - `gate_spec` reads the length, so a pass may not be run through `on_datagram_b` with length 0, as `receive_mid_kp`'s refeed is.
 - Plan items already done: arm F (b238682cf, merged). Arms W, G, O belong to close-opened.
+
+## Handover at the usage limit (2026-12-28; WIP, nothing here is Ready)
+
+`errors_answered` is still in `assembly::unproved`.
+
+**Done, merged into the branch**
+- Arm F: corners2 b238682cf.
+- E0: option R ("re-run": the walk stops at the first packet in error; if the gate drops it, a further pass runs from behind it). Read, not proved.
+- E9: `whys::before_error` counts only a packet in error behind. Removes no reachable run from the premise.
+- Critic: `shell::critic::second_error` (seeds 0-4).
+- After merging E9 and the critic only `critic::second_error` and `packets_left` were checked again (dev.sh, seed 0). Whole shell seed 0 and
+  `cargo test` were not run on the merged tree.
+
+**WIP, patches in `cl-close-errors-wip/`, not in the tree:** arm E in quic (E1-E4 and some callers). Its `h3s_rx` and `h3s_kp` do not verify.
+
+**Left**
+1. quic: `h3s_rx`, `h3s_kp`, `h3s_glue`, `pipeline`, `conn_on`, `conn_fed`, `compose`, witnesses; the two tests in `crates/quic/tests/pipeline.rs`
+   that expect the old behaviour; extend `docs/rca/2026-12-26-walk-before-the-gate.md`.
+2. quictls follows the passes (E5, E6); shell (E7, E8). quic, quictls and shell move in one commit.
+3. Delete `errors_answered` (`lemma_errors_all`, `lemma_unproved_boot`, `critic/premises.rs`, docs). Arms W, G and O are close-opened's and are
+   needed first too.
+
+**Next step:** `git apply --3way docs/areas/cl-close-errors-wip/arm-e-quic.patch`, then make `quic/h3s_rx` and `quic/h3s_kp` verify.
