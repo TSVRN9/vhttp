@@ -231,7 +231,7 @@ impl Connection {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
         &&& p.dcid == self.space_dcid(k)
-        &&& k is OneRtt ==> p.spin == self.spin
+        &&& k is OneRtt ==> p.spin == spin_for(self.spin, p.dcid)
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= room + self.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3
         &&& ack_ok(p.frames, self.recv(k))
@@ -1035,7 +1035,7 @@ impl Connection {
             p@.dcid == self.space_dcid(k),
             p@.frames == frames_view(fs@),
             p@.kind is OneRtt || p@.scid == self.issued_g@[0],
-            k is OneRtt ==> p@.spin == self.spin,
+            k is OneRtt ==> p@.spin == spin_for(self.spin, p@.dcid),
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
             // An ACK alone spans the sample (RFC 9001 §5.4.2) unpadded, so it stays out of flight (RFC 9002 §2).
@@ -1058,7 +1058,8 @@ impl Connection {
                         Vec::new()
                     },
                 };
-                (d, Vec::new(), self.spin)
+                let spin = spin_of(self.spin, d.as_slice());
+                (d, Vec::new(), spin)
             },
             _ => {
                 let l = self.ids.local_scid();
@@ -1835,7 +1836,7 @@ impl Connection {
             p.pn == c.sent(k).next_pn_spec(),
             p.dcid == c.space_dcid(k),
             p.kind is OneRtt || p.scid == c.issued_g@[0],
-            k is OneRtt ==> p.spin == c.spin,
+            k is OneRtt ==> p.spin == spin_for(c.spin, p.dcid),
             out_packet_wf(p, c.sent(k).largest_acked_spec()),
             out_packet_len(p) <= room + c.header_bytes_spec(k) + p.pn_len + AEAD_TAG_LEN + 3,
             tx_frames(p.frames, k, base, 0, room),

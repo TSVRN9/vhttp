@@ -248,6 +248,7 @@ mod crates/h3/src/api_spec/mod.rs pub h3_limit ;
 mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_req_ends ;
 mod crates/h3/src/api_spec/mod.rs pub h3_spoken ;
+mod crates/h3/src/api_spec/mod.rs pub h3_unsaid ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
 mod crates/h3/src/api_spec/mod.rs pub h3_height ;
@@ -676,6 +677,7 @@ mod crates/quic/src/api_spec/mod.rs pub ld_fate ;
 mod crates/quic/src/api_spec/mod.rs pub ld_fold ;
 mod crates/quic/src/api_spec/mod.rs pub path_run ;
 mod crates/quic/src/api_spec/mod.rs pub road ;
+mod crates/quic/src/api_spec/mod.rs pub road_early ;
 mod crates/quic/src/api_spec/mod.rs pub ack_due ;
 mod crates/quic/src/api_spec/mod.rs pub path_by ;
 mod crates/quic/src/api_spec/mod.rs pub path_heard ;
@@ -920,6 +922,8 @@ mod crates/quic/src/lib.rs pub h3s_kp ;
 mod crates/quic/src/lib.rs pub h3s_held ;
 mod crates/quic/src/lib.rs pub h3s_ans ;
 mod crates/quic/src/lib.rs pub h3s_quits ;
+mod crates/quic/src/lib.rs pub h3s_rejects ;
+mod crates/quic/src/lib.rs pub h3s_unsaid ;
 mod crates/quic/src/lib.rs pub h3s_live ;
 mod crates/quic/src/lib.rs pub h3s_waits ;
 mod crates/quic/src/lib.rs pub h3s_heard ;
@@ -963,6 +967,7 @@ mod crates/quic/src/lib.rs pub pkt_ct ;
 mod crates/quic/src/lib.rs pub pn ;
 mod crates/quic/src/lib.rs pub protect ;
 mod crates/quic/src/lib.rs pub protect_b ;
+mod crates/quic/src/lib.rs pub refusal ;
 mod crates/quic/src/lib.rs pub protect_kp ;
 mod crates/quic/src/lib.rs pub protect_token ;
 mod crates/quic/src/lib.rs pub ranges ;
@@ -1048,6 +1053,7 @@ ask crates/quic/src/recv_stream.rs push
 ask crates/quic/src/recv_stream.rs push
 ask crates/quic/src/recv_stream.rs push
 attr crates/quic/src/recv_stream.rs # [ cfg ( feature = "test-support" ) ]
+ask crates/quic/src/refusal.rs push
 ask crates/quic/src/ring.rs CapVec
 ask crates/quic/src/ring.rs Box
 ask crates/quic/src/ring.rs CapVec
@@ -1405,6 +1411,7 @@ ask crates/shell/src/host.rs extend_from_slice
 ask crates/shell/src/host.rs push
 attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/shell/src/lib.rs pub amps ;
+mod crates/shell/src/lib.rs pub amps_low ;
 mod crates/shell/src/lib.rs pub attributed ;
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub blind ;
@@ -1485,6 +1492,8 @@ mod crates/shell/src/lib.rs pub home_idle ;
 mod crates/shell/src/lib.rs pub home_wake ;
 mod crates/shell/src/lib.rs pub home_new ;
 mod crates/shell/src/lib.rs pub home_early ;
+mod crates/shell/src/lib.rs pub home_first ;
+mod crates/shell/src/lib.rs pub home_first_wake ;
 mod crates/shell/src/lib.rs pub home_crypto ;
 mod crates/shell/src/lib.rs pub home_over ;
 mod crates/shell/src/lib.rs pub home_replies ;
@@ -1538,6 +1547,7 @@ mod crates/shell/src/lib.rs pub turn_lives ;
 mod crates/shell/src/lib.rs pub moves ;
 mod crates/shell/src/lib.rs pub assembly ;
 mod crates/shell/src/lib.rs pub shut_owes ;
+mod crates/shell/src/lib.rs pub rest_credit ;
 mod crates/shell/src/lib.rs pub uses_rest ;
 mod crates/shell/src/lib.rs pub uses_hs ;
 mod crates/shell/src/lib.rs pub drain_told ;
@@ -1571,6 +1581,7 @@ mod crates/shell/src/lib.rs pub sealed ;
 mod crates/shell/src/lib.rs pub spent ;
 mod crates/shell/src/lib.rs rfc9110 ;
 mod crates/shell/src/lib.rs pub reads ;
+mod crates/shell/src/lib.rs pub refusal ;
 mod crates/shell/src/lib.rs pub requests ;
 mod crates/shell/src/lib.rs pub given ;
 mod crates/shell/src/lib.rs pub parted ;
@@ -1641,6 +1652,7 @@ mod crates/shell/src/lib.rs pub ran ;
 mod crates/shell/src/lib.rs pub recs ;
 mod crates/shell/src/lib.rs pub pathed ;
 mod crates/shell/src/lib.rs pub roads ;
+mod crates/shell/src/lib.rs pub unreplied ;
 mod crates/shell/src/lib.rs pub woven ;
 mod crates/shell/src/lib.rs pub worn ;
 mod crates/shell/src/lib.rs pub wrote ;
@@ -1656,6 +1668,7 @@ mod crates/shell/src/master.rs pub recovery ;
 mod crates/shell/src/master.rs pub rests ;
 mod crates/shell/src/master.rs pub sent ;
 mod crates/shell/src/master.rs pub slept ;
+ask crates/shell/src/refusal.rs CapVec
 ask crates/shell/src/server.rs Box
 mod crates/shell/src/units.rs pub(..) private {
 ask crates/shell/src/units_g/dgram.rs slice_to_vec

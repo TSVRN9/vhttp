@@ -649,7 +649,7 @@ impl Connection {
             p@.kind is OneRtt,
             p@.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
             Some(p@.dcid) == self.paths.path(q).dcid,
-            p@.spin == self.spin,
+            p@.spin == spin_for(self.spin, p@.dcid),
             p@.frames == frames_view(fs@),
             p@.pn_len == pn_len,
             p@.padding == 0,
@@ -671,6 +671,7 @@ impl Connection {
             },
         };
         let ghost frames = frames_view(fs@);
+        let spin = spin_of(self.spin, dcid.as_slice());
         let p = OutPacket {
             kind: PacketKind::OneRtt,
             dcid,
@@ -679,7 +680,7 @@ impl Connection {
             pn_len,
             frames: fs,
             padding: 0,
-            spin: self.spin,
+            spin,
         };
         proof {
             assert(p@.frames == frames);
@@ -781,7 +782,7 @@ impl Connection {
             self.paths.path(q).responses.len() == 0,
             self.paths.path(q).responses_taken == o.paths.path(q).responses_taken + o.paths.path(q).responses,
             self.dcid_held(q, w.dcid),
-            w.spin == self.spin,
+            w.spin == spin_for(self.spin, w.dcid),
         ensures
             only_path_frames(d),
             o.challenges_recorded(d),
@@ -813,7 +814,7 @@ impl Connection {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
                 d.packets[i].dcid,
-            ) && d.packets[i].spin == self.spin by {
+            ) && d.packets[i].spin == spin_for(self.spin, d.packets[i].dcid) by {
                 assert(d.packets[i] == w);
             }
         }
@@ -885,7 +886,7 @@ impl Connection {
             s1.paths.path(d.path).responses_taken == s0.paths.path(d.path).responses_taken + s0.paths.path(d.path).responses,
             self.paths_charged(s1, d.path, out_datagram_len(d)),
             Some(w.dcid) == s1.paths.path(d.path).dcid,
-            w.spin == self.spin,
+            w.spin == spin_for(self.spin, w.dcid),
             d.packets == seq![w],
             w.kind is OneRtt,
             w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
@@ -991,6 +992,7 @@ impl Connection {
                 &&& w.kind is OneRtt
                 &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
                 &&& w.pn < PN_MAX
+                &&& w.spin == spin_for(old(self).spin, w.dcid)
                 &&& 0 < w.frames.len() <= MAX_REC_FRAMES
                 &&& out_packet_sized(w)
                 &&& forall|j: int|
@@ -1055,6 +1057,7 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, c, c1);
             assert(c1.pend@ == pend_empty());
             Connection::lemma_tx_levels(s0, c1);
+            assert(c1.spin == s0.spin) by { reveal(Connection::tx_frame); }
         }
         self.commit_datagram(q, d, Tracked(bud));
         proof {

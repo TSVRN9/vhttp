@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
-index c1199f914..97cf62c21 100644
+index e76b94c5e..14e84d1de 100644
 --- a/crates/quic/src/protect_kp.rs
 +++ b/crates/quic/src/protect_kp.rs
-@@ -590,7 +590,7 @@ pub fn open_datagram_kp_b(
+@@ -591,7 +591,7 @@ pub fn open_datagram_kp_b(
          w.lemma_start();
          assert(plains_view(packets@) =~= Seq::<SpecPlain>::empty());
      }

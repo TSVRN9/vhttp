@@ -44,7 +44,7 @@ pub open spec fn closed_in_send(old: SpecServer, slot: ConnId, now: u64, new: Sp
 pub open spec fn closed_by_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer, c: ConnId) -> bool {
     let q = new.slots[c].q;
     if old.slots.contains_key(c) {
-        conn_open(old.slots[c].q) && match route_spec(old.route, d) {
+        conn_open(old.slots[c].q) && match shell_route(old, d, from) {
             SpecRoute::Existing(r) => r == c && exists|path: PathId| #[trigger]
                 receive_why(old.slots[c].q, d, path, now, rnd, q) && path_of(old.slots[c], from, path, new.slots[c]),
             // of the datagram nothing but its last 16 bytes was read: h3 was pumped after it
@@ -130,7 +130,7 @@ proof fn lemma_datagram_closed(old: SpecServer, d: Seq<u8>, from: Addr, now: u64
         closed_by_datagram(old, d, from, now, rnd, new, c),
 {
     let (a, b) = (old.slots[c].q, new.slots[c].q);
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(r) => {
             assert(old.slots.contains_key(r) && delivered(old, r, d, from, now, rnd, new));
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|

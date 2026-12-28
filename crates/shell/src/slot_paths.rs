@@ -137,7 +137,7 @@ proof fn lemma_slots_datagram(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,
         reveal(slots_on_paths);
         return;
     }
-    match route_spec(old.route, d) {
+    match shell_route(old, d, from) {
         SpecRoute::Existing(c) => {
             let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                 path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);

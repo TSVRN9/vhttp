@@ -651,7 +651,8 @@ pub proof fn lemma_pre_slot<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: Spe
     lemma_room::<S>(v, c);
 }
 
-/// `tail_pre` for a connection new to the view: it routes nothing yet (N11), and the table has room (`opens_connection`).
+/// `tail_pre` for a connection new to the view: it routes nothing yet (N11), and the table has room (`lemma_room`: the
+/// admission took it, so a slot was free).
 pub proof fn lemma_pre_new<'a, S: QsNeeds<'a>>(v: SpecServer, c: ConnId, q: SpecQuicServer, ks: Seq<Seq<u8>>)
     requires
         routes_ok::<S>(v.slots, v.route),
@@ -882,7 +883,7 @@ pub proof fn lemma_ks_push(t: SpecTable, ks: Seq<Seq<u8>>, o: Seq<u8>)
 }
 
 /// A datagram the table routes as a new connection carries an Initial whose DCID the table does not hold, of a version
-/// 1 CID's length, and the table has room (`rfc_route`'s `opens_connection`).
+/// 1 CID's length, and holds 1200 bytes (`rfc_route`'s `opens_connection`).
 pub proof fn lemma_od_fresh(d: Seq<u8>, t: SpecTable)
     requires
         quic::route::rfc_route(d, t) is NewInitial,
@@ -890,7 +891,7 @@ pub proof fn lemma_od_fresh(d: Seq<u8>, t: SpecTable)
         initial_od(d) is Some,
         find_key(t.cids, initial_od(d)->Some_0) is None,
         initial_od(d)->Some_0.len() <= MAX_CID_LEN,
-        quic::route::table_room(t),
+        d.len() >= quic::codes::MIN_INITIAL_DATAGRAM,
 {
     let h = quic::header::rfc_header(d, quic::cid::LOCAL_CID_LEN as nat);
     assert(d.len() > 0 && d[0] & 0x80u8 != 0);
@@ -1006,10 +1007,10 @@ pub proof fn lemma_unissued<'a, S: QsNeeds<'a>>(v: SpecServer, d: Seq<u8>)
         slots_at(v),
         slots_inv_held(v),
     ensures
-        route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
+        (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some ==> unissued(v, rfc_reset_dcid(d)->Some_0),
         route_spec(v.route, d) is NewInitial ==> (quic::api_spec::p10a::initial_of(d) matches Some(i) ==> unissued(v, i.0)),
 {
-    if route_spec(v.route, d) is Drop && rfc_reset_dcid(d) is Some {
+    if (route_spec(v.route, d) is Drop || route_spec(v.route, d) is Reset) && rfc_reset_dcid(d) is Some {
         lemma_unrouted::<S>(v, rfc_reset_dcid(d)->Some_0);
     }
     if route_spec(v.route, d) is NewInitial {

@@ -228,6 +228,46 @@ pub proof fn lemma_rest_reset(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life)
     }
 }
 
+/// The packets sent are the same.
+pub proof fn lemma_rest_spun(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        dgrams_spun(l),
+    ensures
+        dgrams_spun(m),
+{
+    reveal(dgrams_spun);
+    assert forall|i: int, k: int, j: int, n: int|
+        #[trigger] one_rtt_at(m.acts, i, k) && #[trigger] one_rtt_at(m.acts, j, n) && m.acts[i]->Sent_ps[k].dcid == m.acts[j]->Sent_ps[n].dcid implies m.acts[i]->Sent_ps[k].spin
+        == m.acts[j]->Sent_ps[n].spin by {
+        let x = lemma_at(l, m, i);
+        let y = lemma_at(l, m, j);
+        assert(one_rtt_at(l.acts, x, k) && one_rtt_at(l.acts, y, n));
+    }
+}
+
+/// The replies are the same.
+pub proof fn lemma_rest_unreplied(l: Life, m: Life)
+    requires
+        same_life(l, m),
+        resets_unreplied(l),
+    ensures
+        resets_unreplied(m),
+{
+    reveal(resets_unreplied);
+    reveal(unreplied);
+    assert forall|i: int| 0 <= i < m.acts.len() implies ((#[trigger] m.acts[i]) matches Act::Sent { ps, .. } ==> unreplied(m.acts, ps)) by {
+        if let Act::Sent { ps, .. } = m.acts[i] {
+            let n = lemma_at(l, m, i);
+            assert(l.acts[n] == m.acts[i]);
+            assert(strip(m.acts) == strip(l.acts)) by { reveal(same_life) }
+            assert forall|x: u64| was_replied(m.acts, x) implies #[trigger] was_replied(l.acts, x) by {
+                crate::blind::lemma_blind_replied(m.acts, l.acts, x);
+            }
+        }
+    }
+}
+
 /// What is left to send with.
 proof fn lemma_unspent(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, b: Seq<Act>)
     requires

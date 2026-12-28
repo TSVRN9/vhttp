@@ -126,6 +126,7 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
         ({
             let u = Unit::Datagram { d, from, now, rnd: work_rand(h) };
             &&& exists|at: (int, int)| #[trigger] drew_at(h, u, at)
+            &&& exists|q: int| #[trigger] work_drew(h, q, work_rand(h))
             &&& draws_once(run.push(new), units.push(u))
         }),
 {
@@ -134,6 +135,11 @@ pub proof fn lemma_as_drawn(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, 
     assert(h[h.len() - 2] is Clock);
     assert(p + m =~= bytes);
     lemma_draw_start(h, run, units, p, m);
+    assert(work_drew(h, h.len() - 1, work_rand(h))) by {
+        lemma_drawn_refl(m);
+        assert(half_at(h, h.len() - 1, false, m));
+        assert(drawn_pool(m, m));
+    }
     lemma_drawn_refl(p);
     lemma_drawn_refl(m);
     assert(quiet_on(h, h)) by {
@@ -174,6 +180,7 @@ proof fn lemma_idle_datagram(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq
     lemma_as_drawn(h, run, units, bytes, from, now, new);
     let rnd = work_rand(h);
     if route_spec(t, bytes) is NewInitial {
+        lemma_initial_ids(bytes, v.route);
         super::frames::lemma_no_load(v, bytes, from, now);
         super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
     }
@@ -383,12 +390,12 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
         Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
             v.last_now,
             g.take(i),
-        ) && drew(g, i - 1) && turn_drew(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && !(initial_adm(
+        ) && drew(g, i - 1) && turn_drew(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && initial_adm(
             v,
             bytes,
             from,
             now,
-        ) is Retry),
+        ) is New && !v.stop,
         Ev::Clock { read, now, slept } => read < u64::MAX && now == (if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {

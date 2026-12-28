@@ -205,6 +205,37 @@ pub proof fn lemma_one_unnamed(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecCon
     }
 }
 
+/// Where the unit that takes a datagram took its turn, and the clock read before it. Apart from `lemma_first_unnamed`, which is at
+/// the cap with it in the whole crate.
+#[verifier::spinoff_prover]
+proof fn lemma_turn_tick(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] is Datagram,
+        run[k].hist.is_prefix_of(h),
+        run[k].hist.len() < h.len(),
+        !(h[run[k].hist.len() as int] is Clock),
+    ensures
+        turn_at(run[k].hist, place_of(run, units, k).0),
+        tick_of(h, run[k].hist.len() as int) == place_of(run, units, k).0 - 1,
+{
+    hide(server_ok_run);
+    let s = run[k];
+    let n = s.hist.len() as int;
+    let p = place_of(run, units, k);
+    lemma_led_step(h, cfg, run, units, k);
+    lemma_turn_at(s.hist, units[k], p);
+    let r = p.0;
+    assert forall|i: int| r - 1 < i <= n implies !(#[trigger] h[i] is Clock) by {
+        if i < n {
+            assert(s.hist[i] == h[i]);
+        }
+    }
+    assert(s.hist[r - 1] == h[r - 1]);
+    lemma_tick_at(h, r - 1, n);
+}
+
 /// A connection ID that no connection has when a datagram comes is no life's first one.
 #[verifier::spinoff_prover]
 pub proof fn lemma_first_unnamed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, ls: Seq<Life>, x: Seq<u8>)
@@ -230,15 +261,8 @@ pub proof fn lemma_first_unnamed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServe
     lemma_led_step(h, cfg, run, units, k);
     lemma_led_heard(h, cfg, run, units, k);
     lemma_later(h, cfg, run, units, k, units.len() as int);
-    lemma_turn_at(s.hist, units[k], p);
+    lemma_turn_tick(h, cfg, run, units, k);
     let r = p.0;
-    assert forall|i: int| r - 1 < i <= n implies !(#[trigger] h[i] is Clock) by {
-        if i < n {
-            assert(s.hist[i] == h[i]);
-        }
-    }
-    assert(s.hist[r - 1] == h[r - 1]);
-    lemma_tick_at(h, r - 1, n);
     reveal(lives_are);
     assert forall|j: int| 0 <= j < ls.len() implies !names_first(h, cfg, #[trigger] ls[j], n, x) by {
         lemma_unheld(s, w, j, x);
