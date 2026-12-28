@@ -23,3 +23,21 @@
 - Every close of INTERNAL_ERROR in a datagram of every life is known from the acts: `tabled::lemma_tabled` (induction over the run;
   `tabled_chain` is one transmit's chain of states). A closing connection with no close sent: `over_why::lemma_table_why`.
 - No full table with an echo owed at a wait: `settled::owes_none`, `rest_echo::lemma_echo_records`.
+
+## Open (2026-12-29): not proved, do not merge
+
+The table-full ground is the only ground of `close_known` that loss recovery's acts change. The proof says why a connection is over of the
+plain lives (no `Acked`, `Lost`) and carries it to the whole ones (`blind_rest::lemma_known`). For this ground that is false: a plain life counts
+every packet sent as outstanding, so its table may be "full" where the whole life's is not, and an existential (`end_known`, `shut_from`,
+`end_shown`) may pick just that reason.
+
+Failing on the merged tree (changed modules and users, rlimit 4): `blind_gone` (`lemma_rest_shown` precondition, `lemma_rest_said` rlimit),
+`shut_ticks::lemma_reason_fine` (precondition), `ran_out::lemma_cut_call` and `sent_ids::lemma_step_logs` (name `qs_aead_close` where the glue's
+poll is now `qs_poll_close`; `lemma_cut_call` also needs a fourth way to be cut). `blind_gone`'s failure is not the merge's: 6fc92cb45 was
+checked without it. Behind these, `master::was_over` of plain lives is carried over in many more modules (`tokens_here::lemma_blind_given` and its
+callers), which no run has reported because they pass the premise on.
+
+Ways out, none built:
+1. Carry the whole life's full table with every such reason, as `shut_silent::over_moves` does for one chain. Many modules, two lives in each spec.
+2. An act the account writes into both kinds of life where the glue closed for a full table: the ground reads the act, so it carries over as the
+   others do, and a proved clause (not `acts_allowed`, which is a premise) says the table was full there. Changes the statement's `Act`: needs a ruling.
