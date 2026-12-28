@@ -427,7 +427,7 @@ name	quic::allowed_accept_err	quic::allowed_accept_err	p.dcid	the Destination Co
 name	quic::allowed_accept_err	quic::allowed_accept_err	p.scid	the Source Connection ID field of the first packet that opened (RFC 9000 §17.2)
 name	quic::allowed_accept_err	quic::allowed_accept_err	dcid	the Destination Connection ID field of the datagram's first header (RFC 9000 §17.2)
 name	quic::allowed_accept_err	quic::allowed_accept_err	tp	the transport parameters we send (RFC 9000 §18.2)
-root	quic::allowed_accept_err	30e4a6a46c07676aba042acc0e97db05e31b2bb009d4ed4432f5b0100eaa1218
+root	quic::allowed_accept_err	468d22b9a740f8ce7fec27a5a33b7092126280c53098282aeef354bda767bcb0
 root	shell::allowed_file_err	6085b93f09b39774d5a59d5a4c4f29377305f35fc946df12901e3635fa1eafb4
 root	shell::allowed_socket_err	072e1dbc26f609b147659684503ad28ada4700159d2b8f1b97b6530445315815
 root	shell::allowed_signal_err	15ea5ce140eba45c9a4642c69364b6f823a7478a7da63e3fa24030189134cbd7
