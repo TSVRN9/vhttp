@@ -41,6 +41,12 @@ The case is one datagram: a packet of it has the server close (Open to Closing, 
 client's. `on_reset_candidate` then drains it. That no CONNECTION_CLOSE goes out is right (RFC 9000 §10.3.1 MUST), so this is no server fault. But the
 connection is not `quictls::resets::quiet` (it records a close), so `exact::reset_now` is false, the life says no `Reset`, and no view shows why it ended.
 To close it: `reset_now` asks Draining and not `peer_closed`, and quictls gives `reset_told` there too. quic's `lemma_reset_told` asks Open, as `q_tied` is
-kept only of an open connection (`rfc_conn.rs`), so it needs the token followed from the state before the datagram. Those are close-resets' files.
+kept only of an open connection (`rfc_conn.rs`), so it needs the token followed from the state before the datagram. close-resets has none of it (2026-12-28, its tip 2f8e7aac9).
+
+What the proof needs: the drained connection `n` is `reset_told` of the token `t`. The state `o` before the datagram is open, so `lemma_reset_told` holds there if `o`
+matches `t`. Then (a) an ID marked used after the datagram was marked in `o` (nothing is sent in between, and a new ID is unmarked), and (b) no
+`NEW_CONNECTION_ID` processed before the close retires it past what the record holds (`largest_rpt_spec() == told_prior` is part of `q_tied`, which a closing
+connection need not keep). Neither is stated of the receive path today. Merge phase-cl-close-resets first: it changes `resets.rs` and uses `reset_now` in
+ensures (conflicts in `conn_vocab/sat.rs`, `conn/tx_went.rs`, `carryovers.tsv`).
 
 The rest of `mm-quits-settled` (`Opened` with only closes behind it) is being done on phase-cl-quits.
