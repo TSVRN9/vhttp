@@ -52,5 +52,9 @@ The second `Opened` case above is not taken by this: it is the unit of a datagra
 
 Checked at b53cf7e7e (with `origin/phase-srv-int` 355da8165 merged in): the shell modules this branch changes and their direct users verify
 on seed 0 (1108 obligations), and `shut_ticks`, `gone_first`, `act_ok` were run again on the other seeds after their last edits;
-`cargo test -p shell -p quic -p quictls` and the cheap gates pass. The whole shell crate has not been run on the merged tree.
+`cargo test -p shell -p quic -p quictls` and the cheap gates pass.
 `mm-quits-settled` stays open in part.
+
+b53cf7e7e is withdrawn (docs/rca/2026-12-28-ready-without-the-users-of-whole-one.md). Checked at 72762ab81: `scripts/quick.sh shell` whole on seed
+0 (largest 7.89M), `cargo test -p shell -p quic -p quictls` (541 passed) and the cheap gates. The branch head also has `origin/phase-cl-pathact`
+at a0c3ac1a5 (WIP), which that check does not cover.
