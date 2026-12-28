@@ -335,6 +335,32 @@ pub proof fn lemma_lost_path_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
 {
 }
 
+/// A server need not have left the address a Handshake packet came from (act `i`): it was validated there, with 1200 bytes (RFC 9000 §14.1).
+pub proof fn lemma_shaken_not_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int)
+    requires
+        0 <= i < a.len(),
+        a[i] matches Act::Opened { at, p, .. } && p.kind is Handshake && ev_peer(h[at]) == to,
+    ensures
+        !must_leave(h, cfg, l, a, to),
+{
+    assert(validated(h, a, to));
+    assert(carried_full(h, a, to));
+}
+
+/// Nor any, before it has sent anything.
+pub proof fn lemma_unsent_not_left(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+    requires
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Sent),
+    ensures
+        !must_leave(h, cfg, l, a, to),
+{
+    assert forall|n: int| !#[trigger] out_of_time(h, cfg, l, a, n, to) by {
+        if 0 <= n < a.len() {
+            assert(!(a[n] is Sent));
+        }
+    }
+}
+
 /// A datagram goes past the congestion window, with no probe due (RFC 9002 §7).
 pub proof fn lemma_past_window_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, i: int)
     requires
