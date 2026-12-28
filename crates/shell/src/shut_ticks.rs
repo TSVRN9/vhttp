@@ -272,55 +272,6 @@ proof fn lemma_idle_other(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
     }
 }
 
-/// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
-#[verifier::spinoff_prover]
-proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
-    requires
-        run_told(h, cfg, run, units, ls),
-        0 <= i < units.len(),
-        led_of(run, units, i).0.who.contains_key(c),
-        led_of(run, units, i + 1).0.who.contains_key(c),
-        led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
-        no_more(run[i].slots[c].q) || times_out(run[i], units[i], run[i + 1], c),
-    ensures
-        ({
-            let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
-            let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
-            forall|v: int| 0 <= v < xs.len() ==> idle_act(#[trigger] xs[v])
-        }),
-{
-    hide(server_ok_run);
-    let (old, u, new) = (run[i], units[i], run[i + 1]);
-    let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
-    assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
-        reveal(run_told);
-    }
-    lemma_unit_at(h, cfg, run, units, i);
-    reveal(unit_at);
-    let j = w.who[c];
-    let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
-    assert(life_grows(w.ls[j], w2.ls[j]));
-    let xs = b.skip(a.len() as int);
-    lemma_plain_upto(h, cfg, run, units, i + 1);
-    assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
-        reveal(all_plain);
-        assert(plain_acts(w2.ls[j].acts));
-        reveal(plain_acts);
-        assert(xs[v] == b[a.len() + v]);
-    }
-    assert(old.slots.dom().contains(c));
-    if u is Transmit {
-        lemma_idle_transmit(h, cfg, run, units, i, c);
-        assert(xs.len() == 0);
-    } else {
-        lemma_idle_other(h, cfg, run, units, ls, i, c, j);
-        assert(forall|v: int| 0 <= v < xs.len() ==> #[trigger] xs[v] == b[a.len() + v]);
-        assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
-            assert(xs[v] == b[a.len() + v]);
-        }
-    }
-}
-
 /// The timer's unit.
 #[verifier::spinoff_prover]
 proof fn lemma_timer_idle(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, j: int)
@@ -408,7 +359,7 @@ proof fn lemma_timed_settled(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
     assert(stays(run, c, i, k));
     lemma_who_back(h, cfg, run, units, i, k, c);
     lemma_whole_put(h, cfg, run, units, i, c);
-    lemma_idle_unit(h, cfg, run, units, ls, i, c);
+    idle_unit::lemma_idle_unit(h, cfg, run, units, ls, i, c);
     let j = led_of(run, units, i).0.who[c];
     lemma_settled_put(h, cfg, l, whole_of(run, units, i)[j], led_of(run, units, k).0.ls[j].acts.skip(led_of(run, units, i).0.ls[j].acts.len() as int));
 }
@@ -1185,6 +1136,76 @@ pub proof fn lemma_ticks_shut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>,
             reveal(ran_so);
         }
         lemma_ticks_upto(h, cfg, run, units, ls, ms, n, j, x);
+    }
+}
+
+/// Alone in its module: in `shut_ticks`'s the lemma runs out of the limit.
+pub mod idle_unit {
+    use super::*;
+
+    /// Unit `i` of a connection that was closed for good, or that it closed so by a timer: its acts.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_idle_unit(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, i: int, c: ConnId)
+        requires
+            run_told(h, cfg, run, units, ls),
+            0 <= i < units.len(),
+            led_of(run, units, i).0.who.contains_key(c),
+            led_of(run, units, i + 1).0.who.contains_key(c),
+            led_of(run, units, i + 1).0.who[c] == led_of(run, units, i).0.who[c],
+            no_more(run[i].slots[c].q) || times_out(run[i], units[i], run[i + 1], c),
+        ensures
+            ({
+                let (w, w2, j) = (led_of(run, units, i).0, led_of(run, units, i + 1).0, led_of(run, units, i).0.who[c]);
+                let xs = w2.ls[j].acts.skip(w.ls[j].acts.len() as int);
+                forall|v: int| 0 <= v < xs.len() ==> idle_act(#[trigger] xs[v])
+            }),
+    {
+        hide(server_ok_run);
+        let (old, u, new) = (run[i], units[i], run[i + 1]);
+        let (w, w2) = (led_of(run, units, i).0, led_of(run, units, i + 1).0);
+        assert(server_ok_run(h, cfg, run, units) && lives_are(run, units, ls)) by {
+            reveal(run_told);
+        }
+        let j = w.who[c];
+        let (a, b) = (w.ls[j].acts, w2.ls[j].acts);
+        super::idle_had::lemma_idle_had(h, cfg, run, units, i, c);
+        let xs = b.skip(a.len() as int);
+        lemma_plain_upto(h, cfg, run, units, i + 1);
+        assert forall|v: int| 0 <= v < xs.len() implies !is_rec(#[trigger] xs[v]) by {
+            reveal(all_plain);
+            assert(plain_acts(w2.ls[j].acts));
+            reveal(plain_acts);
+            assert(xs[v] == b[a.len() + v]);
+        }
+        if u is Transmit {
+            lemma_idle_transmit(h, cfg, run, units, i, c);
+            assert(xs.len() == 0);
+        } else {
+            lemma_idle_other(h, cfg, run, units, ls, i, c, j);
+            assert(forall|v: int| 0 <= v < xs.len() ==> #[trigger] xs[v] == b[a.len() + v]);
+            assert forall|v: int| 0 <= v < xs.len() implies !is_rx(#[trigger] xs[v]) by {
+                assert(xs[v] == b[a.len() + v]);
+            }
+        }
+    }
+}
+
+/// What `lemma_idle_unit` takes of its unit, alone in its module: the unit's facts, unfolded, run that lemma out of the limit.
+pub mod idle_had {
+    use super::*;
+
+    pub proof fn lemma_idle_had(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId)
+        requires
+            server_ok_run(h, cfg, run, units),
+            0 <= i < units.len(),
+            led_of(run, units, i).0.who.contains_key(c),
+        ensures
+            run[i].slots.dom().contains(c),
+            0 <= led_of(run, units, i).0.who[c] < led_of(run, units, i).0.ls.len() <= led_of(run, units, i + 1).0.ls.len(),
+            life_grows(led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], led_of(run, units, i + 1).0.ls[led_of(run, units, i).0.who[c]]),
+    {
+        lemma_unit_at(h, cfg, run, units, i);
+        reveal(unit_at);
     }
 }
 

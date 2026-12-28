@@ -191,60 +191,6 @@ proof fn lemma_slot_fed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_fed_of(cfg, q);
 }
 
-/// Of a slot that sent all it could, by the run cut at its view: no credit is owed.
-#[verifier::spinoff_prover]
-proof fn lemma_credit_sent(
-    g: Seq<Ev>,
-    cfg: SpecConfig,
-    ls: Seq<Life>,
-    run: Seq<SpecServer>,
-    units: Seq<Unit>,
-    i: int,
-    c: ConnId,
-    x: Addr,
-    until: Option<u64>,
-    d: Duty,
-)
-    requires
-        server_ok_run(g, cfg, run, units),
-        polls_end(run, units, 0, units.len() as int),
-        i == units.len(),
-        tps_as(led_of(run, units, i).0, ls),
-        outs_as(led_of(run, units, i).0, ls),
-        led_of(run, units, i).0.who.contains_key(c),
-        run[i].hist == g,
-        run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(g, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
-        slot_done(run[i].slots[c].q),
-        crate::dropped::slot_sound(run[i].slots[c].q),
-        crate::slot_paths::slot_on_paths(run[i].slots[c]),
-        fed(cfg, run[i].slots[c].q),
-        !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
-        !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
-        d is Data || d is StreamData || d is Streams,
-        params_ok(cfg),
-    ensures
-        !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, d),
-{
-    hide(server_ok_run);
-    let j = led_of(run, units, i).0.who[c];
-    let (l, a) = (ls[j], whole_of(run, units, i)[j]);
-    if owes(g, cfg, l, a, until, d) {
-        assert(hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a));
-        lemma_home_owed(g, cfg, ls, run, units, i, c, x);
-        assert(sent_all(g, cfg, ls, run, units, i, c, x));
-        match d {
-            Duty::Data(m) => lemma_data_kept(g, cfg, ls, run, units, i, c, x, m),
-            Duty::StreamData(id, m) => lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m),
-            Duty::Streams(m) => {
-                crate::home_over::lemma_opens_quiet(g, cfg, ls, run, units, i, c, x);
-                reveal(crate::home_over::opens_quiet);
-            },
-            _ => {},
-        }
-    }
-}
-
 /// The client of `m` had not moved by view `i`, by the lives the run has.
 #[verifier::spinoff_prover]
 proof fn lemma_had_stayed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, m: Life, j: int, i: int, x: Addr)
@@ -324,8 +270,103 @@ pub proof fn lemma_credit_done(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
     let (r2, u2) = cut(run, units, i);
     let g = run[i].hist;
     assert(g == h.take(n));
-    lemma_credit_sent(g, cfg, ms, r2, u2, i, c, x, timer_of(v, c), d);
+    credit_sent::lemma_credit_sent(g, cfg, ms, r2, u2, i, c, x, timer_of(v, c), d);
     reveal(owing);
+}
+
+/// Alone in its module: in `rest_credit`'s the lemma runs out of the limit.
+pub mod credit_sent {
+    use super::*;
+
+    /// Of a slot that sent all it could, by the run cut at its view: no credit is owed.
+    #[verifier::spinoff_prover]
+    pub proof fn lemma_credit_sent(
+        g: Seq<Ev>,
+        cfg: SpecConfig,
+        ls: Seq<Life>,
+        run: Seq<SpecServer>,
+        units: Seq<Unit>,
+        i: int,
+        c: ConnId,
+        x: Addr,
+        until: Option<u64>,
+        d: Duty,
+    )
+        requires
+            server_ok_run(g, cfg, run, units),
+            polls_end(run, units, 0, units.len() as int),
+            i == units.len(),
+            tps_as(led_of(run, units, i).0, ls),
+            outs_as(led_of(run, units, i).0, ls),
+            led_of(run, units, i).0.who.contains_key(c),
+            run[i].hist == g,
+            run[i].slots[c].q.h3s.conn.v_phase_spec() is Open,
+            stayed(g, led_of(run, units, i).0, led_of(run, units, i).0.who[c], x),
+            slot_done(run[i].slots[c].q),
+            crate::dropped::slot_sound(run[i].slots[c].q),
+            crate::slot_paths::slot_on_paths(run[i].slots[c]),
+            fed(cfg, run[i].slots[c].q),
+            !quic::h3_server_api::h3s_flush_due(run[i].slots[c].q.h3s),
+            !quic::h3_server_api::h3s_req_due(run[i].slots[c].q.h3s),
+            d is Data || d is StreamData || d is Streams,
+            params_ok(cfg),
+        ensures
+            !owes(g, cfg, ls[led_of(run, units, i).0.who[c]], whole_of(run, units, i)[led_of(run, units, i).0.who[c]], until, d),
+    {
+        hide(server_ok_run);
+        hide(owes);
+        hide(sent_all);
+        hide(tps_as);
+        hide(slot_done);
+        hide(outs_as);
+        hide(hs_complete);
+        hide(may_go);
+        hide(spent);
+        let j = led_of(run, units, i).0.who[c];
+        let (l, a) = (ls[j], whole_of(run, units, i)[j]);
+        if owes(g, cfg, l, a, until, d) {
+            super::flow_owed::lemma_flow_owed(g, cfg, l, a, until, d);
+            lemma_home_owed(g, cfg, ls, run, units, i, c, x);
+            crate::home_streams::lemma_all_sent(g, cfg, ls, run, units, i, c, x);
+            match d {
+                Duty::Data(m) => lemma_data_kept(g, cfg, ls, run, units, i, c, x, m),
+                Duty::StreamData(id, m) => lemma_windows_kept(g, cfg, ls, run, units, i, c, x, id, m),
+                Duty::Streams(m) => {
+                    crate::home_over::lemma_opens_quiet(g, cfg, ls, run, units, i, c, x);
+                    reveal(crate::home_over::opens_quiet);
+                },
+                _ => {},
+            }
+        }
+    }
+}
+
+/// Credit is owed only once the handshake is complete, where output may go and a number is left. Alone in its module: `owes`, unfolded in
+/// `lemma_credit_sent`, runs it out of the limit.
+pub mod flow_owed {
+    use super::*;
+
+    pub proof fn lemma_flow_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+        requires
+            owes(h, cfg, l, a, until, d),
+            d is Data || d is StreamData || d is Streams,
+        ensures
+            hs_complete(h, cfg, l, a),
+            may_go(h, cfg, l, a),
+            may_fly(h, cfg, l, a),
+            tracked(h, cfg, l, a) < quic::api::recovery::MAX_RECORDS,
+            !spent(h, cfg, l, a),
+            d matches Duty::Data(n) ==> owes_data(h, cfg, a, n),
+            d matches Duty::StreamData(id, n) ==> owes_stream_data(h, cfg, a, id, n),
+            d matches Duty::Streams(n) ==> owes_streams(h, cfg, l, a, n),
+    {
+        match d {
+            Duty::Data(n) => assert(owes(h, cfg, l, a, until, Duty::Data(n))),
+            Duty::StreamData(id, n) => assert(owes(h, cfg, l, a, until, Duty::StreamData(id, n))),
+            Duty::Streams(n) => assert(owes(h, cfg, l, a, until, Duty::Streams(n))),
+            _ => {},
+        }
+    }
 }
 
 } // verus!
