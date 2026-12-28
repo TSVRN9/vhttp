@@ -256,9 +256,10 @@ pub open spec fn has_credit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
     ||| o == l.out[id].len() && o == high(s, id)
 }
 
-/// Byte `o` of stream `id` is on its way: a packet not `missing` carries it, and none that does is acknowledged.
+/// Byte `o` of stream `id` is on its way: a packet neither acknowledged nor lost carries it, and none that does is acknowledged. So an
+/// acknowledgement or a loss is still to come (not of a packet lost, though the client acknowledged it since).
 pub open spec fn on_way(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
-    carried_by(h, a, |x: Fr| covers(x, id, o)) && !byte_reached(h, a, id, o)
+    flies_with(h, a, |x: Fr| covers(x, id, o)) && !byte_reached(h, a, id, o)
 }
 
 /// `x` is a STREAM frame of `id` with fewer than `FLOOR` bytes, and with some.
@@ -584,14 +585,34 @@ pub open spec fn streams_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 //# sending part of the stream enters the "Reset Recvd" state, which is a
 //# terminal state.
 /// Request stream `id` is over, in both directions (RFC 9000 §3.1, §3.2): the client reset it or all it sent there is here, and it
-/// acknowledged our end, or, of one we reset, the reset. (One we reset is not counted while bytes of another response wait to be sent: its
+/// has our end and all before it, or, of one we reset, the reset (`they_have`). (One we reset is not counted while bytes of another response wait to be sent: its
 /// own response may wait behind them, `clogged`, or behind ten busy streams, `all_busy`.)
 pub open spec fn stream_over(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let g = frames_in(h, a);
     &&& reset_by(g, id) || exists|n: nat| #[trigger] ended_at(g, id, n) && bytes_in(g, id).len() == n
-    &&& all_through(h, a, id)
-    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && !all_busy(h, cfg, l, a) && reached_them(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
+    &&& they_have(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id) || exists|n: nat| #[trigger] ended_at(
+        frames_out(h, a),
+        id,
+        n,
+    ) && forall|o: nat| o <= n ==> #[trigger] byte_there(h, a, id, o)
+    &&& reset_by(frames_out(h, a), id) ==> !clogged(h, l, a) && !all_busy(h, cfg, l, a) && they_have(h, a, |x: Fr| x.f matches SpecFrame::ResetStream { stream_id, .. }
         && stream_id == id)
+}
+
+/// The client has what `carries` looks for, and the server knows it: a packet with it is acknowledged; or an ACK named one after it was
+/// declared lost (`missing`), and no other packet with it, sent again before that ACK came, is still on its way.
+pub open spec fn they_have(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> bool) -> bool {
+    reached_them(h, a, carries) || acked_late(h, a, carries) && !flies_with(h, a, carries)
+}
+
+/// An ACK frame received names a packet that carries what `carries` looks for.
+pub open spec fn acked_late(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> bool) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && carries(#[trigger] frames_out(h, a)[i]) && ack_got(h, a, frames_out(h, a)[i].k, frames_out(h, a)[i].pn)
+}
+
+/// ... byte `o` of stream `id`, or its end there.
+pub open spec fn byte_there(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    they_have(h, a, |x: Fr| covers(x, id, o))
 }
 
 /// The ack-eliciting packet opened by act `i` is in no ACK frame sent, though the server must remember it.

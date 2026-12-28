@@ -129,9 +129,35 @@ pub proof fn lemma_left_unread(v: SpecH3Server)
     }
 }
 
-/// The client acknowledged our reset of stream `id`; or, of one we did not reset, its end and each byte sent.
+/// A RESET_STREAM for stream `id` was sent, and is neither in flight nor acknowledged: the client had acknowledged the stream before.
+pub open spec fn cut_past(c: SpecConn, id: u64) -> bool {
+    rst_in(logs(c).2, id) && !cut_told(c, id)
+}
+
+/// The client was told of our reset of stream `id`, in a packet in flight or in one acknowledged.
+pub proof fn lemma_cut_stays(c: SpecConn, id: u64) -> (g: RecFrame)
+    requires
+        clear(c),
+        c.ld.now_state().v.space_gen[2] == 0,
+        cut_told(c, id),
+    ensures
+        stays(c.ld, g),
+        g matches RecFrame::ResetStream { id: d, .. } && d == id,
+{
+    let (code, final_size) = choose|code: u64, final_size: u64| #[trigger] says_told(c, RecFrame::ResetStream { id, code, final_size });
+    let g = RecFrame::ResetStream { id, code, final_size };
+    let q = Claim::Is(g);
+    assert(conn_out(c)(q) || conn_got(c)(q));
+    assert(crate::api_spec::ld_set::set_held(c.ld, conn_out(c), conn_got(c)));
+    reveal(crate::api_spec::ld_set::set_held);
+    g
+}
+
+/// The client acknowledged our reset of stream `id`, or had acknowledged the stream before it; or, of one we did not reset, its end and each
+/// byte sent.
 pub open spec fn sent_over(c: SpecConn, id: u64) -> bool {
     ||| exists|code: u64, final_size: u64| #[trigger] got_once(c, RecFrame::ResetStream { id, code, final_size })
+    ||| cut_past(c, id)
     ||| {
         &&& !rst_in(logs(c).2, id)
         &&& exists|g: RecFrame| #[trigger] got_once(c, g) && has_end(g, id)
@@ -156,6 +182,12 @@ proof fn lemma_sent_over(c: SpecConn, t: Streams, id: u64)
         let q = Claim::Is(RecFrame::ResetStream { id, code, final_size });
         lemma_caught_all(r, Some(t), q);
         lemma_cut_over(t, id, code, final_size);
+    } else if cut_past(c, id) {
+        crate::h3s_queued::lemma_logged_cut(c, t, id);
+        if reset_said(id, t.marks_spec()) {
+            lemma_cut(c, t, id);
+        }
+        lemma_uncut(t, id);
     } else {
         lemma_not_cut(c, t, id);
         let g = choose|g: RecFrame| #[trigger] got_once(c, g) && has_end(g, id);

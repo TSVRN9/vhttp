@@ -23,11 +23,15 @@ pub open spec fn airborne(h: Seq<Ev>, a: Seq<Act>, id: u64) -> bool {
         } && stream_id == id && data.len() > 0)
 }
 
-/// The client's credit has no room for the next byte of stream `id`, or no full piece is left of the connection's (RFC 9000 §4.1).
+/// The client's credit has no room for the next byte of stream `id` (RFC 9000 §4.1): the stream's is used up, or the connection's; or what is
+/// left of the connection's makes no full piece and a stream is `stuck` behind its short ones, for which an acknowledgement or a loss is to
+/// come. A few bytes of credit left are no reason by themselves: they may go.
 pub open spec fn unfunded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     let ev = tls(h, cfg, l, a).1;
     let (s, g) = (frames_out(h, a), frames_in(h, a));
-    may_send(ev, g, id) <= high(s, id) || may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR
+    ||| may_send(ev, g, id) <= high(s, id)
+    ||| may_send_all(ev, g) <= high_all(s)
+    ||| may_send_all(ev, g) - high_all(s) < quic::ranges::FLOOR && exists|j: u64| #[trigger] stuck(h, l, a, j)
 }
 
 /// Stream `id` has bytes that the client has yet to acknowledge: a packet in flight has some, or they are not sent, for want of its credit.

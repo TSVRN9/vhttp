@@ -55,6 +55,7 @@ pub mod master_runs;
 pub mod causes;
 pub mod credit;
 pub mod held_bytes;
+pub mod late_ack;
 pub mod id_nums;
 pub mod numbers;
 #[cfg(verus_keep_ghost)]
