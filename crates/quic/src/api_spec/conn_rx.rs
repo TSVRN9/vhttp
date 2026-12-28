@@ -102,6 +102,22 @@ pub proof fn lemma_still_refl(c: SpecConn)
     reveal(conn_read_still);
 }
 
+/// The same receive events, and the same of them unpolled: nothing more was read.
+pub proof fn lemma_still_events(o: SpecConn, c: SpecConn)
+    requires
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && forall|x: u64| (#[trigger] conn_rx(c, x)).events == conn_rx(o, x).events,
+        c.streams.events == o.streams.events,
+    ensures
+        conn_read_still(o, c),
+{
+    reveal(conn_read_still);
+    if c.v_phase_spec() is Open {
+        assert forall|x: u64| #[trigger] still_one(o, c, x) by {
+            assert(conn_rx(c, x).events == conn_rx(o, x).events);
+        }
+    }
+}
+
 pub proof fn lemma_still_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     requires
         conn_read_still(a, b),
@@ -458,6 +474,7 @@ pub proof fn lemma_rx_run_poll(o: SpecConn, c: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
     ensures
         conn_rx_run(o, c, Seq::empty()),
+        o.streams.events.len() == 0 ==> conn_read_still(o, c),
 {
     reveal(conn_rx_run);
     reveal(hist_core);
@@ -472,6 +489,17 @@ pub proof fn lemma_rx_run_poll(o: SpecConn, c: SpecConn)
             lemma_part_quiet(conn_rx(o, x), conn_rx(c, x), x);
         }
     }
+    if o.streams.events.len() == 0 {
+        if c.v_phase_spec() is Open {
+            assert forall|x: u64| (#[trigger] conn_rx(c, x)).events == conn_rx(o, x).events by {
+                if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {
+                    assert(crate::streams::rx_same_but_take(s0.rx_spec(x), s1.rx_spec(x)));
+                }
+            }
+        }
+        assert(c.streams.events =~= o.streams.events);
+        lemma_still_events(o, c);
+    }
 }
 
 /// The application's release of stream `id`.
@@ -482,10 +510,17 @@ pub proof fn lemma_rx_run_release(o: SpecConn, c: SpecConn, id: u64)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
     ensures
         conn_rx_run(o, c, Seq::empty()),
+        conn_read_still(o, c),
 {
     reveal(conn_rx_run);
     reveal(hist_core);
     if c.v_phase_spec() is Open {
+        assert forall|x: u64| (#[trigger] conn_rx(c, x)).events == conn_rx(o, x).events by {
+            if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {
+                assert(release_step(s0, s1, id));
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+            }
+        }
         assert forall|x: u64| #[trigger] rx_run_one(o, c, Seq::empty(), x) by {
             if let (Some(s0), Some(s1)) = (o.streams.streams, c.streams.streams) {
                 assert(release_step(s0, s1, id));
@@ -496,6 +531,7 @@ pub proof fn lemma_rx_run_release(o: SpecConn, c: SpecConn, id: u64)
             lemma_part_quiet(conn_rx(o, x), conn_rx(c, x), x);
         }
     }
+    lemma_still_events(o, c);
 }
 
 /// `on_datagram`: the frames of the packets it processed, in order.
