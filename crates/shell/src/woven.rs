@@ -81,15 +81,16 @@ pub open spec fn persist_acts(v: SpecRecovery, b: SpecRecBatch, mad: u64, addrs:
     }
 }
 
-/// The controller takes the backlog's next record; after a lost batch's last, persistent congestion is judged.
+/// The controller takes the backlog's next record, a lost one also of a space discarded since; after a lost batch's last,
+/// persistent congestion is judged (`quic::api::recovery::pc_due`).
 pub open spec fn pump_acts(v: SpecRecovery, w: SpecRecovery, mad: u64, addrs: Map<PathId, Addr>) -> Seq<Act> {
-    if v.teardown > 0 || v.backlog.len() == 0 || v.backlog[0].gen != v.space_gen[v.backlog[0].space as int] {
+    if controller_takes(v) is None {
         Seq::empty()
     } else {
         let b = v.backlog[0];
         let r = b.records[b.next as int];
         let grow = !b.lost && v.cc.contains_key(r.path) && !v.cc[r.path].app_limited;
-        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && b.next + 1 >= b.records.len() {
+        seq![Act::Counted { k: space_kind(b.space), pn: r.pn, grow }] + if b.lost && pc_due(v, b) && b.next + 1 >= b.records.len() {
             persist_acts(w, b, mad, addrs, b.records.len() as int)
         } else {
             Seq::empty()
