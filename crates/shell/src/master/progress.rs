@@ -991,7 +991,8 @@ pub open spec fn gen_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g:
 
 /// The packet at `off` of the datagram `h[i]`, which came by `a`, has the number `q` and opens under the keys of generation `g` (`came_there`). It need not be
 /// an act: a server that dropped it once its keys had opened it (`passed_over`) has unprotected it all the same, and may count from it. One
-/// that was opened with other keys shows nothing of `g`.
+/// that was opened with other keys shows nothing of `g`. (Nothing in the acts tells a packet that the server never looked at, to an ID it has forgotten
+/// say, from one it opened and dropped: both count.)
 pub open spec fn shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, off: nat, seen: nat, g: nat, q: u64) -> bool {
     &&& came_there(h, cfg, l, a, i, off, seen, g, q)
     &&& came_by(a, i)
