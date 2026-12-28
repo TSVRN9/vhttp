@@ -159,6 +159,8 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
     &&& forall|s: u64| s >= p2.largest_rpt_spec() ==> #[trigger] p2.evicted(s) == p.evicted(s)
     // One sent with stays marked so, until it is to be retired (RFC 9000 §10.3.1).
     &&& forall|s: u64| s >= p2.largest_rpt_spec() && crate::cid_went::went(p.entries(), s) ==> #[trigger] crate::cid_went::went(p2.entries(), s)
+    &&& forall|s: u64, x: u64| #![trigger crate::cid_went::went_on(p2.entries(), s, x)] s >= p2.largest_rpt_spec() && crate::cid_went::went_on(p.entries(), s, x)
+        ==> crate::cid_went::went_on(p2.entries(), s, x)
     &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() || p.evicted(seq) {
         m2 == m
     } else {

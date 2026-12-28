@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::cid_went::marked_sent;
+#[cfg(verus_keep_ghost)]
+use crate::cid::sent_on;
 
 verus! {
 
@@ -13,15 +15,15 @@ verus! {
 /// A datagram that went out leaves the client's ID it went under marked, if that has a reset token, so the token counts from now on.
 pub open spec fn sent_marked(n: crate::api_spec::conn_view::SpecConn, r: Option<SpecOutDatagram>) -> bool {
     r matches Some(d) ==> d.packets.len() > 0 && forall|i: int| 0 <= i < n.cids.peer_cids.entries().len()
-        && (#[trigger] n.cids.peer_cids.entries()[i]).1@ == d.packets[0].dcid && n.cids.peer_cids.entries()[i].2 is Some ==> n.cids.peer_cids.entries()[i].4
+        && (#[trigger] n.cids.peer_cids.entries()[i]).1@ == d.packets[0].dcid && n.cids.peer_cids.entries()[i].2 is Some ==> sent_on(n.cids.peer_cids.entries()[i].4, d.path)
 }
 
 impl Connection {
-    /// `n` is `m` but for the mark on the ID `c`.
-    pub open(super) spec fn went(m: Connection, n: Connection, c: Seq<u8>) -> bool {
+    /// `n` is `m` but for the mark on the ID `c`, of path `p`.
+    pub open(super) spec fn went(m: Connection, n: Connection, c: Seq<u8>, p: u64) -> bool {
         &&& n == (Connection { peer_cids: n.peer_cids, ..m })
         &&& PeerCids::but_marks(m.peer_cids, n.peer_cids)
-        &&& marked_sent(m.peer_cids.entries(), n.peer_cids.entries(), c)
+        &&& marked_sent(m.peer_cids.entries(), n.peer_cids.entries(), c, p)
     }
 
     /// `d` went out.
@@ -36,12 +38,12 @@ impl Connection {
         ensures
             final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
-            Connection::went(*old(self), *final(self), d@.packets[0].dcid),
+            Connection::went(*old(self), *final(self), d@.packets[0].dcid, d@.path),
             final(self).wf(),
             final(self).settled(),
     {
         assert(self.peer_cids.wf()) by { reveal(parts::wf_parts); }
-        self.peer_cids.mark_sent(d.packets[0].dcid.as_slice(), Tracked(bud));
+        self.peer_cids.mark_sent(d.packets[0].dcid.as_slice(), d.path, Tracked(bud));
         proof {
             Connection::lemma_went_wf(*old(self), *self, d@);
         }
@@ -53,14 +55,14 @@ impl Connection {
             m.out_log().len() > 0,
             m.out_log().last() == d,
             d.packets.len() > 0,
-            Connection::went(m, n, d.packets[0].dcid),
+            Connection::went(m, n, d.packets[0].dcid, d.path),
             n.peer_cids.wf(),
         ensures
             n.wf(),
     {
         let c = d.packets[0].dcid;
         let (e0, e1) = (m.peer_cids.entries(), n.peer_cids.entries());
-        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c);
+        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c, d.path);
         assert(n.wf_parts()) by { reveal(parts::wf_parts); }
         assert(n.wf_dcids()) by {
             reveal(parts::wf_dcids);
@@ -77,9 +79,18 @@ impl Connection {
             reveal(parts::wf_went);
             let l = m.out_log@;
             assert(l[l.len() - 1] == d);
-            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(l, e1[i].1@) by {
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 != 0 implies crate::cid_went::gone_under(l, e1[i].1@) by {
                 assert(e1[i].1 == e0[i].1);
-                assert(e0[i].4 ==> crate::cid_went::gone_under(l, e0[i].1@));
+                assert(e0[i].4 != 0 ==> crate::cid_went::gone_under(l, e0[i].1@));
+                assert(l[l.len() - 1].packets[0].dcid == c);
+            }
+            assert forall|i: int, p: u64| 0 <= i < e1.len() && #[trigger] crate::cid::sent_on(e1[i].4, p) implies crate::cid_went::gone_on(l, e1[i].1@, p) by {
+                assert(e1[i].1 == e0[i].1);
+                crate::cid_went::lemma_slot_bit(e0[i].4, d.path, p);
+                if !crate::cid::sent_on(e0[i].4, p) {
+                    assert(e0[i].1@ == c && d.path % 16 == p % 16);
+                    assert(l[l.len() - 1] == d);
+                }
             }
         }
         assert(n.wf_pieces()) by { reveal(parts::wf_pieces); }
@@ -206,13 +217,13 @@ impl Connection {
         Connection::lemma_retired_same(m, n);
     }
 
-    proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>)
+    proof fn lemma_went_held(m: Connection, n: Connection, c: Seq<u8>, p: u64)
         requires
-            Connection::went(m, n, c),
+            Connection::went(m, n, c, p),
         ensures
             crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
-        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c);
+        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, c, p);
         crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(m.view_spec());
         crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(n.view_spec());
         if crate::api_spec::conn_held::held(m.view_spec()) {
@@ -227,7 +238,7 @@ impl Connection {
             m.wf(),
             n.wf(),
             n.settled(),
-            Connection::went(m, n, d@.packets[0].dcid),
+            Connection::went(m, n, d@.packets[0].dcid, d@.path),
             conn_ids_sent(o.view_spec(), m.view_spec(), Some(d@)),
             Connection::poll_transmit_ensures(o, m, now, Some(d)),
             Connection::streams_tx(Connection::unpolled(o), m),
@@ -261,9 +272,13 @@ impl Connection {
             sent_marked(n.view_spec(), Some(d@)),
             crate::api_spec::conn_held::held(m.view_spec()) ==> crate::api_spec::conn_held::held(n.view_spec()),
     {
-        Connection::lemma_went_held(m, n, d@.packets[0].dcid);
-        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid);
-        crate::cid_went::lemma_went_marked(m.peer_cids.entries(), n.peer_cids.entries(), d@.packets[0].dcid);
+        Connection::lemma_went_held(m, n, d@.packets[0].dcid, d@.path);
+        PeerCids::lemma_but_marks(m.peer_cids, n.peer_cids, d@.packets[0].dcid, d@.path);
+        crate::cid_went::lemma_went_marked(m.peer_cids.entries(), n.peer_cids.entries(), d@.packets[0].dcid, d@.path);
+        assert forall|i: int| 0 <= i < n.peer_cids.entries().len() && (#[trigger] n.peer_cids.entries()[i]).1@ == d@.packets[0].dcid implies
+            crate::cid::sent_on(n.peer_cids.entries()[i].4, d@.path) by {
+            crate::cid_went::lemma_slot_bit(m.peer_cids.entries()[i].4, d@.path, d@.path);
+        }
         assert(rets_acked(o.rs_view(), o.peer_cids, n.peer_cids)) by { reveal(rets_acked); }
         Connection::lemma_went_ensures(o, m, n, now, d);
         Connection::lemma_went_ended(Connection::unpolled(o), m, n);

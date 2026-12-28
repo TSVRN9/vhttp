@@ -14,9 +14,9 @@ use crate::api_spec::conn_vocab::unfold;
 #[allow(unused_imports)]
 use crate::cid::PeerCids;
 #[cfg(verus_keep_ghost)]
-use crate::cid::tok_is;
+use crate::cid::{sent_on, tok_is};
 #[cfg(verus_keep_ghost)]
-use crate::cid_went::{gone_under, log_marked, went};
+use crate::cid_went::{gone_on, gone_under, log_marked, went};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::cid_hist::cid_once;
 #[cfg(verus_keep_ghost)]
@@ -36,7 +36,8 @@ verus! {
 #[verifier::opaque]
 pub open spec fn used_sent(v: SpecConn) -> bool {
     let e = v.cids.peer_cids.entries();
-    forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 ==> gone_under(v.out_log, e[i].1@)
+    &&& forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 ==> gone_under(v.out_log, e[i].1@)
+    &&& forall|i: int, p: u64| 0 <= i < e.len() && #[trigger] sent_on(e[i].4, p) ==> gone_on(v.out_log, e[i].1@, p)
 }
 
 /// Frame `i` of those received, `g`, gave the connection ID numbered `s` with the token `t`; a datagram of `log` went under it; and
@@ -75,7 +76,7 @@ pub proof fn lemma_reset_told(v: SpecConn, t: Seq<u8>)
     let (q, g, l) = (v.cids.peer_cids, frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
     let e = q.entries();
     unfold::lemma_unfold_v_reset_matches(v, t);
-    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 && tok_is(e[k].2, t);
+    let k = choose|k: int| 0 <= k < e.len() && (#[trigger] e[k]).4 != 0 && tok_is(e[k].2, t);
     let (s, c) = (e[k].0, e[k].1@);
     let cs = ends_of(v).cs;
     assert(rxq_of(v).peer_cids == q);
@@ -229,7 +230,7 @@ pub proof fn lemma_told_matches(v: SpecConn, t: Seq<u8>)
     }
     q.lemma_wf();
     reveal(went);
-    let k = choose|k: int| 0 <= k < q.entries().len() && (#[trigger] q.entries()[k]).0 == s && q.entries()[k].4;
+    let k = choose|k: int| 0 <= k < q.entries().len() && (#[trigger] q.entries()[k]).0 == s && q.entries()[k].4 != 0;
     assert(rc[q.entries()[k].0] == (q.entries()[k].1@, q.entries()[k].2));
     assert(tok_is(q.entries()[k].2, t));
     unfold::lemma_unfold_v_reset_matches(v, t);

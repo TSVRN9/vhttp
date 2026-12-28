@@ -546,6 +546,7 @@ impl Connection {
             self.wf_hist(),
             self.wf_went(),
             forall|s: u64| crate::cid_went::went(o.peer_cids.entries(), s) ==> #[trigger] crate::cid_went::went(self.peer_cids.entries(), s),
+            forall|s: u64, p: u64| #![trigger crate::cid_went::went_on(self.peer_cids.entries(), s, p)] crate::cid_went::went_on(o.peer_cids.entries(), s, p) ==> crate::cid_went::went_on(self.peer_cids.entries(), s, p),
     {
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
@@ -557,8 +558,11 @@ impl Connection {
         let rc = o.peer_cids.received_cids();
         assert(self.wf_went()) by {
             reveal(parts::wf_went);
-            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
-                assert(e0[i].4);
+            assert forall|i: int| 0 <= i < e1.len() && (#[trigger] e1[i]).4 != 0 implies crate::cid_went::gone_under(o.out_log@, e1[i].1@) by {
+                assert(e0[i].4 != 0);
+            }
+            assert forall|i: int, p: u64| 0 <= i < e1.len() && #[trigger] crate::cid::sent_on(e1[i].4, p) implies crate::cid_went::gone_on(o.out_log@, e1[i].1@, p) by {
+                assert(crate::cid::sent_on(e0[i].4, p));
             }
         }
         self.peer_cids.lemma_wf();

@@ -223,8 +223,11 @@ pub(super) proof fn lemma_went_push(e: Seq<PeerEntry>, log: Seq<SpecOutDatagram>
 {
     reveal(parts::wf_went);
     super::lemma_spun_push(log, spin, d);
-    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 implies crate::cid_went::gone_under(log.push(d), e[i].1@) by {
+    assert forall|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 implies crate::cid_went::gone_under(log.push(d), e[i].1@) by {
         crate::cid_went::lemma_gone_more(log, d, e[i].1@);
+    }
+    assert forall|i: int, p: u64| 0 <= i < e.len() && #[trigger] crate::cid::sent_on(e[i].4, p) implies crate::cid_went::gone_on(log.push(d), e[i].1@, p) by {
+        crate::cid_went::lemma_gone_on_more(log, d, e[i].1@, p);
     }
 }
 
@@ -238,11 +241,19 @@ pub(super) proof fn lemma_went_step(e0: Seq<PeerEntry>, rc0: CidRec, e1: Seq<Pee
 {
     reveal(parts::wf_went);
     reveal(cids_step);
-    assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).4 implies crate::cid_went::gone_under(log, e1[j].1@) by {
+    assert forall|j: int| 0 <= j < e1.len() && (#[trigger] e1[j]).4 != 0 implies crate::cid_went::gone_under(log, e1[j].1@) by {
         assert(entry_from(e0, e1[j]));
         let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == e1[j].0 && e0[i].1@ == e1[j].1@ && (e0[i].3 ==> e1[j].3)
             && e1[j].4 == e0[i].4;
-        assert(e0[i].4);
+        assert(e0[i].4 != 0);
+    }
+    assert forall|j: int, p: u64| 0 <= j < e1.len() && #[trigger] crate::cid::sent_on(e1[j].4, p) implies crate::cid_went::gone_on(log, e1[j].1@, p) by {
+        crate::cid_went::lemma_slot_bit(0, p, p);
+        assert(e1[j].4 != 0);
+        assert(entry_from(e0, e1[j]));
+        let i = choose|i: int| 0 <= i < e0.len() && (#[trigger] e0[i]).0 == e1[j].0 && e0[i].1@ == e1[j].1@ && (e0[i].3 ==> e1[j].3)
+            && e1[j].4 == e0[i].4;
+        assert(crate::cid::sent_on(e0[i].4, p));
     }
 }
 

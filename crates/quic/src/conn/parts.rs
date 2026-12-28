@@ -244,7 +244,8 @@ pub(crate) open spec fn wf_hist(
 /// Each ID marked as sent with has a datagram in the log (cid_went.rs): only its reset token is looked for (RFC 9000 §10.3.1).
 #[verifier::opaque]
 pub(crate) open spec fn wf_went(entries: Seq<crate::cid::PeerEntry>, log: Seq<SpecOutDatagram>, spin: bool) -> bool {
-    &&& forall|i: int| 0 <= i < entries.len() && (#[trigger] entries[i]).4 ==> crate::cid_went::gone_under(log, entries[i].1@)
+    &&& forall|i: int| 0 <= i < entries.len() && (#[trigger] entries[i]).4 != 0 ==> crate::cid_went::gone_under(log, entries[i].1@)
+    &&& forall|i: int, p: u64| 0 <= i < entries.len() && #[trigger] crate::cid::sent_on(entries[i].4, p) ==> crate::cid_went::gone_on(log, entries[i].1@, p)
     &&& super::log_spun(log, spin)
 }
 

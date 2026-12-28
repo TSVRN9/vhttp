@@ -128,7 +128,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.local_cids.sent_spec().len() == 0
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.cids.peer_cids.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (z.hs.ids@.client_scid, None))
     &&& z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.next_pn_spec() == 0
@@ -762,7 +762,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -838,6 +838,7 @@ pub proof fn lemma_sat_conn(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
         crate::api_spec::conn_flown::lemma_flown_none(zc);
         crate::api_spec::conn_crypt::lemma_crypt_none(zc.crypto.ctx_i, zc.crypto.ctx_h, zc.ld);
+        crate::cid_went::lemma_unsent();
         reveal(crate::rfc_resets::used_sent);
         lemma_sat_held(z);
         lemma_sat_held(zc);
@@ -958,7 +959,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& crate::rfc_conn::levels_fresh(crate::conn::rxq_of(z))
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.out_log.len() == 0
     &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none(z.tls_out.key)
     &&& z.rx_log.len() == 0
@@ -1490,7 +1491,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.paths.paths.wf(),
         z.hs.hs_path == 0,
         z.rx_log.len() <= 1,
-        z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4,
+        z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0,
         sat_unsent(z.lc.lc),
         !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending),
         z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z),
@@ -1503,6 +1504,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     }
     crate::api_spec::conn_flown::lemma_flown_none(z);
     crate::api_spec::conn_crypt::lemma_crypt_none(z.crypto.ctx_i, z.crypto.ctx_h, z.ld);
+    crate::cid_went::lemma_unsent();
     reveal(crate::rfc_resets::used_sent);
     lemma_sat_held(z);
     lemma_sat_quiet(z);
@@ -1582,7 +1584,7 @@ spec fn sat_half_b(z: SpecConn) -> bool {
     &&& z.paths.paths.wf()
     &&& z.hs.hs_path == 0
     &&& z.rx_log.len() <= 1
-    &&& z.cids.peer_cids.entries().len() == 1 && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries().len() == 1 && z.cids.peer_cids.entries()[0].4 == 0
     &&& sat_unsent(z.lc.lc)
     &&& !(z.hs.hs_done is Sent) && !(z.hs.hs_done is Acked) && (z.live.complete ==> z.hs.hs_done is Pending)
     &&& z.lc.lc.phase_spec() is Open ==> crate::api_spec::conn_held::none_marked(z)
@@ -2376,7 +2378,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
-    &&& z.cids.peer_cids.entries()[0].2 is None && !z.cids.peer_cids.entries()[0].4
+    &&& z.cids.peer_cids.entries()[0].2 is None && z.cids.peer_cids.entries()[0].4 == 0
     &&& z.streams.streams matches Some(s) && s.wf()
     &&& z.streams.dead is None
     &&& z.polled.len() == 0
@@ -2637,7 +2639,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }
@@ -2702,7 +2704,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
         let e = z.cids.peer_cids.entries();
-        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 || !crate::cid::tok_is(e[i].2, t@) by {
+        assert forall|i: int| 0 <= i < e.len() implies !(#[trigger] e[i]).4 == 0 || !crate::cid::tok_is(e[i].2, t@) by {
             assert(i == 0);
         }
     }

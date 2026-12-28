@@ -1581,9 +1581,20 @@ proof fn lemma_distinct_below(s: Seq<u64>, n: u64, a: Seq<LocalEntry>)
 // =============================================================================
 
 /// One of the peer's active CIDs: (sequence number, CID, stateless reset token, given to a path of ours, sent with). The last
-/// is what RFC 9000 §10.3.1 calls used: a path may hold a CID for a while before anything goes to it.
+/// is what RFC 9000 §10.3.1 calls used, path by path (`sent_on`, a bit for each path slot; zero: nothing went under it): a path may
+/// hold a CID for a while before anything goes to it, and a token counts for the addresses its ID was sent to.
 /// Seq 0 (the peer's handshake Source Connection ID) has no token.
-pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool, bool);
+pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool, u16);
+
+/// The bit of path `p`'s slot (`api_spec::evict::path_slot`, of `MAX_PATHS` = 16).
+pub open spec fn slot_bit(p: u64) -> u16 {
+    1u16 << ((p % 16) as u16)
+}
+
+/// The mark `m` has it that a datagram went on path `p`'s slot.
+pub open spec fn sent_on(m: u16, p: u64) -> bool {
+    m & slot_bit(p) != 0
+}
 
 /// What dropping an entry frees past its slot: the CID's buffer.
 pub open spec fn peer_entry_drop(e: PeerEntry) -> nat {
@@ -1632,7 +1643,7 @@ pub open spec fn peer_used(e: Seq<PeerEntry>, s: u64) -> bool {
 
 /// Some active CID we have sent a packet with carries reset token `t` (§10.3.1).
 pub open spec fn reset_match(e: Seq<PeerEntry>, t: Seq<u8>) -> bool {
-    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 && tok_is(e[i].2, t)
+    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).4 != 0 && tok_is(e[i].2, t)
 }
 
 /// How many entries have a sequence number below `rpt`.
@@ -1713,7 +1724,7 @@ pub open spec fn cids_step(
     rc1: Map<u64, (Seq<u8>, Option<[u8; 16]>)>,
 ) -> bool {
     &&& forall|s: u64| #[trigger] rc0.dom().contains(s) ==> rc1.dom().contains(s) && rc1[s].0 == rc0[s].0
-    &&& forall|j: int| 0 <= j < e1.len() ==> entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0) && !e1[j].4
+    &&& forall|j: int| 0 <= j < e1.len() ==> entry_from(e0, #[trigger] e1[j]) || !rc0.dom().contains(e1[j].0) && e1[j].4 == 0
 }
 
 /// The sequence numbers `a, a + 1, ..., b - 1` (empty when `b <= a`).
@@ -2196,7 +2207,7 @@ impl PeerCids {
             r.zero_len_spec() == (scid0@.len() == 0),
             r.entries().len() == 1,
             r.entries()[0].0 == 0 && r.entries()[0].1@ == scid0@ && r.entries()[0].2 is None
-                && r.entries()[0].3 && !r.entries()[0].4,
+                && r.entries()[0].3 && r.entries()[0].4 == 0,
             r.received_cids() == Map::<u64, (Seq<u8>, Option<[u8; 16]>)>::empty().insert(0u64, (scid0@, None)),
             r.current_spec() == 0,
             r.largest_rpt_spec() == 0,
@@ -2208,7 +2219,7 @@ impl PeerCids {
     {
         proof { reveal(rings_of); reveal(ev_ok); reveal(crate::api_spec::conn_held::unmarked); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
-        active.push((0u64, exact_copy(scid0), None, true, false));
+        active.push((0u64, exact_copy(scid0), None, true, 0));
         let r = PeerCids {
             zero_len: scid0.len() == 0,
             active,
@@ -2373,7 +2384,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             pos = pos + 1;
         }
-        let x: PeerEntry = (seq, crate::mem::exact_copy_in(cid, Tracked(Budget::room(bud, m_cid()))), Some(token), false, false);
+        let x: PeerEntry = (seq, crate::mem::exact_copy_in(cid, Tracked(Budget::room(bud, m_cid()))), Some(token), false, 0);
         let ghost xv = x;
         self.active.insert(pos, x, Tracked(bud));
         self.received = Ghost(self.received@.insert(seq, (cid@, Some(token))));
@@ -2469,7 +2480,7 @@ impl PeerCids {
             if self.active.get(i).0 == self.current {
                 if !self.active.get(i).3 {
                     // `wf_parts` alone does not say `current` is used; mark it.
-                    let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
+                    let e = self.active.replace(i, (0u64, Vec::new(), None, false, 0));
                     self.active.set(i, (e.0, e.1, e.2, true, e.4));
                     proof {
                         let e1 = self.active@;
@@ -2497,7 +2508,7 @@ impl PeerCids {
             i = i + 1;
         }
         tick(Tracked(bud), 1);
-        let e = self.active.replace(0, (0u64, Vec::new(), None, false, false));
+        let e = self.active.replace(0, (0u64, Vec::new(), None, false, 0));
         let s = e.0;
         self.active.set(0, (e.0, e.1, e.2, true, e.4));
         self.current = s;
@@ -3672,7 +3683,7 @@ impl PeerCids {
                 toks@.len() == 16 * i,
                 live@.len() == i,
                 forall|j: int|
-                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].4 && e[j].2 is Some { 1u8 } else { 0u8 }),
+                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].4 != 0 && e[j].2 is Some { 1u8 } else { 0u8 }),
                 forall|j: int|
                     0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
                         == e[j].2->0@,
@@ -3683,7 +3694,7 @@ impl PeerCids {
             match &self.active.get(i).2 {
                 Some(t) => {
                     toks.extend_from_slice(t.as_slice());
-                    live.push(if self.active.get(i).4 { 1u8 } else { 0u8 });
+                    live.push(if self.active.get(i).4 != 0 { 1u8 } else { 0u8 });
                 },
                 None => {
                     toks.extend_from_slice(z.as_slice());
@@ -3710,10 +3721,10 @@ impl PeerCids {
                 let j = choose|j: int|
                     0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16)
                         == tail@;
-                assert(e[j].4 && tok_is(e[j].2, tail@));
+                assert(e[j].4 != 0 && tok_is(e[j].2, tail@));
             }
             if reset_match(e, tail@) {
-                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).4 && tok_is(e[j].2, tail@);
+                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).4 != 0 && tok_is(e[j].2, tail@);
                 assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
             }
         }
@@ -3730,7 +3741,7 @@ impl PeerCids {
             r@.len() <= self.entries().len(),
             forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
-                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).4
+                0 <= i < self.entries().len() && (#[trigger] self.entries()[i]).4 != 0
                     && self.entries()[i].2 is Some ==> r@.contains(self.entries()[i].2->0),
     {
         proof { reveal(rings_of); }
@@ -3748,13 +3759,13 @@ impl PeerCids {
                 out@.len() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
                 forall|m: int|
-                    0 <= m < i && (#[trigger] e[m]).4 && e[m].2 is Some ==> out@.contains(
+                    0 <= m < i && (#[trigger] e[m]).4 != 0 && e[m].2 is Some ==> out@.contains(
                         e[m].2->0,
                     ),
             decreases e.len() - i,
         {
             proof { reveal(rings_of); }
-            if self.active.get(i).4 {
+            if self.active.get(i).4 != 0 {
                 if let Some(t) = self.active.get(i).2 {
                     let ghost o0 = out@;
                     out.push(t);
@@ -3762,7 +3773,7 @@ impl PeerCids {
                         assert(tok_is(e[i as int].2, t@));
                         assert(out@[o0.len() as int] == t);
                         assert forall|m: int|
-                            0 <= m < i + 1 && (#[trigger] e[m]).4 && e[m].2 is Some implies out@.contains(
+                            0 <= m < i + 1 && (#[trigger] e[m]).4 != 0 && e[m].2 is Some implies out@.contains(
                             e[m].2->0,
                         ) by {
                             if m < i {
@@ -3859,7 +3870,7 @@ impl PeerCids {
             tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
-                let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
+                let e = self.active.replace(i, (0u64, Vec::new(), None, false, 0));
                 let c = byteq::room::copy_in(e.1.as_slice(), Tracked(Budget::room(bud, m_cid())));
                 self.active.set(i, (e.0, e.1, e.2, true, e.4));
                 proof {
@@ -3891,8 +3902,8 @@ impl PeerCids {
     //# An endpoint MUST NOT check for any stateless reset tokens associated
     //# with connection IDs it has not used or for connection IDs that have
     //# been retired.
-    /// A datagram went out under `cid`: from now on its reset token counts.
-    pub fn mark_sent(&mut self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>)
+    /// A datagram went out under `cid` on path `path`: from now on its reset token counts from there.
+    pub fn mark_sent(&mut self, cid: &[u8], path: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(bud).n() >= c_pc_walk(),
@@ -3900,11 +3911,12 @@ impl PeerCids {
             final(bud).asked() <= old(bud).asked(),
             old(bud).n() - final(bud).n() <= c_pc_walk(),
             final(self).wf(),
-            marked_sent(old(self).entries(), final(self).entries(), cid@),
+            marked_sent(old(self).entries(), final(self).entries(), cid@, path),
             Self::but_marks(*old(self), *final(self)),
     {
         proof { reveal(rings_of); }
         let ghost e0 = self.active@;
+        let bit = 1u16 << ((path % 16) as u16);
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
@@ -3915,22 +3927,23 @@ impl PeerCids {
                 self.active@.len() == e0.len() <= PEER_CID_CAP,
                 i <= e0.len(),
                 *self == (PeerCids { active: self.active, ..*old(self) }),
+                bit == slot_bit(path),
                 forall|j: int| 0 <= j < e0.len() ==> #[trigger] self.active@[j] == (
-                    e0[j].0, e0[j].1, e0[j].2, e0[j].3, e0[j].4 || j < i && e0[j].1@ == cid@),
+                    e0[j].0, e0[j].1, e0[j].2, e0[j].3, if j < i && e0[j].1@ == cid@ { e0[j].4 | bit } else { e0[j].4 }),
                 old(bud).n() >= c_pc_walk(),
                 old(bud).n() - bud.n() == i,
             decreases e0.len() - i,
         {
             tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
-            if !self.active.get(i).4 && eq_bytes(self.active.get(i).1.as_slice(), cid) {
+            if eq_bytes(self.active.get(i).1.as_slice(), cid) {
                 let ghost s0 = *self;
-                let e = self.active.replace(i, (0u64, Vec::new(), None, false, false));
-                self.active.set(i, (e.0, e.1, e.2, e.3, true));
+                let e = self.active.replace(i, (0u64, Vec::new(), None, false, 0));
+                self.active.set(i, (e.0, e.1, e.2, e.3, e.4 | bit));
                 proof {
-                    assert(self.active@ =~= s0.active@.update(i as int, (e.0, e.1, e.2, e.3, true)));
+                    assert(self.active@ =~= s0.active@.update(i as int, (e.0, e.1, e.2, e.3, e.4 | bit)));
                     assert(self.rings_ok());
-                    lemma_sent_wf(s0, *self, i as int);
+                    lemma_sent_wf(s0, *self, i as int, e.4 | bit);
                 }
             }
             i = i + 1;
@@ -3942,10 +3955,10 @@ impl PeerCids {
         n == (PeerCids { active: n.active, ..o })
     }
 
-    pub proof fn lemma_but_marks(o: PeerCids, n: PeerCids, c: Seq<u8>)
+    pub proof fn lemma_but_marks(o: PeerCids, n: PeerCids, c: Seq<u8>, p: u64)
         requires
             Self::but_marks(o, n),
-            marked_sent(o.entries(), n.entries(), c),
+            marked_sent(o.entries(), n.entries(), c, p),
         ensures
             n.zero_len_spec() == o.zero_len_spec(),
             n.current_spec() == o.current_spec(),
@@ -4011,12 +4024,12 @@ proof fn lemma_same_ids(a: Seq<PeerEntry>, b: Seq<PeerEntry>)
 }
 
 /// Marking entry `i` as sent with keeps `wf`.
-proof fn lemma_sent_wf(a: PeerCids, b: PeerCids, i: int)
+proof fn lemma_sent_wf(a: PeerCids, b: PeerCids, i: int, m: u16)
     requires
         a.wf(),
         0 <= i < a.active@.len(),
         b == (PeerCids { active: b.active, ..a }),
-        b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, a.active@[i].3, true)),
+        b.active@ == a.active@.update(i, (a.active@[i].0, a.active@[i].1, a.active@[i].2, a.active@[i].3, m)),
         b.rings_ok(),
     ensures
         b.wf(),
@@ -4096,7 +4109,7 @@ proof fn lemma_cids_step(o: PeerCids, n: PeerCids, seq: u64)
             }
         }
     }
-    assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) || !o.received@.dom().contains(e1[j].0) && !e1[j].4 by {
+    assert forall|j: int| 0 <= j < e1.len() implies entry_from(e0, #[trigger] e1[j]) || !o.received@.dom().contains(e1[j].0) && e1[j].4 == 0 by {
         let s = e1[j].0;
         assert(peer_has_seq(e1, s));
         lemma_went_at(e0, e1, j);
@@ -4650,9 +4663,9 @@ pub fn sat_peer_cids(cid: &[u8; 1]) -> (r: PeerCids)
     let c0 = [0u8; 1];
     let c2 = [2u8; 1];
     let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
-    active.push((0u64, slice_to_vec(c0.as_slice()), None, true, false));
-    active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true, true));
-    active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false, false));
+    active.push((0u64, slice_to_vec(c0.as_slice()), None, true, 0));
+    active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true, 1));
+    active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false, 0));
     let ghost e = active@;
     let r = PeerCids {
         zero_len: false,
