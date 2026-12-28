@@ -96,19 +96,21 @@ fn moves_to_the_validated_path_that_has_an_id() {
     assert_eq!(t.c.path_dcid(0), None, "the retired ID is used no more (§5.1.2)");
 }
 
-/// RFC 9000 §9.3.3: the client leaves path 1 before it was validated, and path 1 is challenged all the same.
+/// RFC 9000 §9.3.3: the client leaves path 1 before it was validated, and path 1 is validated all the same. The challenge out there is the one: none
+/// replaces it (§9.3), and its answer is taken (§8.2.3).
 #[test]
 fn the_path_left_is_challenged_though_never_validated() {
     let mut t = open();
     t.send(0, L0.to_vec(), vec![new_cid(1, 1, D1)], 1_000);
     t.send(0, L0.to_vec(), vec![new_cid(2, 1, D2)], 2_000);
     let other = t.ids[0].clone();
-    t.send(1, other, vec![Frame::Ping], 3_000);
+    t.send(1, other.clone(), vec![Frame::Ping], 3_000);
     assert_eq!(t.c.active_path(), 1);
     assert_ne!(t.c.path_state(1), Some(PathState::Validated));
     let first = t.challenge[1].take().expect("the new path is challenged");
     t.send(0, L0.to_vec(), vec![Frame::Ping], 4_000);
     assert_eq!(t.c.active_path(), 0);
-    let again = t.challenge[1].expect("the path left is challenged");
-    assert_ne!(first, again);
+    assert_eq!(t.challenge[1], None);
+    t.send(1, other, vec![Frame::PathResponse(first)], 5_000);
+    assert_eq!(t.c.path_state(1), Some(PathState::Validated));
 }

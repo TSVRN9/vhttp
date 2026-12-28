@@ -48,7 +48,6 @@ proof fn lemma_close_at(fs: Seq<Fr>) -> (i: int)
 }
 
 /// No RFC lets a frame end the connection with NO_ERROR, nor with the code that stands for an application's.
-#[verifier::spinoff_prover]
 proof fn lemma_may_code(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x: RxFr, c: u64)
     requires
         frame_may(p, g, log, x, c),
@@ -58,7 +57,6 @@ proof fn lemma_may_code(p: Ends, g: Seq<RxFr>, log: Seq<SpecOutDatagram>, x: RxF
 }
 
 /// The close of a connection that took in the client's.
-#[verifier::spinoff_prover]
 proof fn lemma_their_end(v: SpecConn, app: bool, c: u64)
     requires
         conn_lawful(v),
@@ -130,7 +128,6 @@ proof fn lemma_ground_theirs(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 }
 
 /// A life with a connection behind each datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int, l: Life)
     requires
         life_grounded(h, cfg, o, j, l),
@@ -158,7 +155,6 @@ proof fn lemma_life_theirs(h: Seq<Ev>, cfg: SpecConfig, o: Map<int, int>, j: int
 }
 
 /// `theirs_last` of every life of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_theirs(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, j: int)
     requires
         server_ok_run(h, cfg, run, units),

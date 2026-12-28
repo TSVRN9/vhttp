@@ -194,7 +194,6 @@ proof fn lemma_chain_same(chain: Seq<SpecQuicServer>, k: int)
 }
 
 /// The transmit unit.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_transmit(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         slots_on_paths(old),

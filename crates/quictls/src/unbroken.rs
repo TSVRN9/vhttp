@@ -74,7 +74,6 @@ pub proof fn lemma_none_past(v: SpecQuicServer, l: Level)
 }
 
 /// TLS left nothing unread at `l`.
-#[verifier::spinoff_prover]
 proof fn lemma_none_left(v: SpecQuicServer, l: Level)
     requires
         !(l is OneRtt),
@@ -106,7 +105,6 @@ proof fn lemma_none_left(v: SpecQuicServer, l: Level)
 }
 
 /// TLS gave no parameters with neither secrets nor an alert.
-#[verifier::spinoff_prover]
 proof fn lemma_no_params(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, w: SpecHsWire)
     requires
         rfc8446_server(cfg, tp, w),
@@ -143,7 +141,6 @@ proof fn lemma_params_good(v: SpecQuicServer, c: u64)
 }
 
 /// The glue's invariant gives it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unbroken(v: SpecQuicServer)
     requires
         qsg_inv(v),
@@ -198,7 +195,6 @@ pub proof fn lemma_unbroken_same(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// A call that takes no packet and does not call TLS keeps it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_clean_kept(o: SpecQuicServer, n: SpecQuicServer)
     requires
         clean(o),
@@ -236,7 +232,6 @@ proof fn lemma_lawful_on(o: SpecQuicServer, n: SpecQuicServer)
 }
 
 /// A `transmit` processes no packet.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_so(false, true, old),
@@ -257,7 +252,6 @@ proof fn lemma_sent_rx(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Op
 }
 
 /// A `transmit`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_clean_sent(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
     requires
         why_told(old),
@@ -335,7 +329,6 @@ pub proof fn lemma_unbroken_step(old: SpecQuicServer, new: SpecQuicServer)
 }
 
 /// `h3_on` is a conjunct of each of these calls.
-#[verifier::spinoff_prover]
 proof fn lemma_on_step(old: SpecQuicServer, new: SpecQuicServer)
     requires
         one_call(old, new),

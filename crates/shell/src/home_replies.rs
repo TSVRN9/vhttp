@@ -69,6 +69,8 @@ use quic::api_spec::conn_api::route_spec;
 use quic::api_spec::rec_at::rec_at;
 use quic::route::{CidUpdate, ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
 use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::*;
@@ -198,6 +200,24 @@ use quic::h3s_new::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::grants::{end_on as end_of, rfc_high, rfc_high_all};
 #[cfg(verus_keep_ghost)]
+use quic::h3s_resets::{carries as dg_carries, most_sent, resets_sized};
+#[cfg(verus_keep_ghost)]
+use quic::streams::ends_at;
+#[cfg(verus_keep_ghost)]
+use quic::h3s_cuts::lemma_left_rejected;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_held_ok;
+#[cfg(verus_keep_ghost)]
+use crate::goaway::{past, past_answered};
+#[cfg(verus_keep_ghost)]
+use crate::parted::{lemma_ctrl_varints, lemma_first_goaways, lemma_goaways_in};
+#[cfg(verus_keep_ghost)]
+use h3::api::h3_ctrl_ok;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_vocab::v_rejected_id;
+#[cfg(verus_keep_ghost)]
+use h3::conn::spec_control::nonincreasing;
+#[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::tp_told;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_bytes_ok;
@@ -263,6 +283,12 @@ pub open spec fn drop_heeded(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
     ) || clogged(h, l, a) || all_busy(h, cfg, l, a)
 }
 
+/// Or which a GOAWAY of ours that was sent turned away: so too.
+#[verifier::opaque]
+pub open spec fn turned_heeded(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+    id % 4 == 0 && h3_read(a, id).0 > 0 && turned_away(h, l, a, id) ==> cut_out(h, a, id)
+}
+
 /// Of each stream.
 #[verifier::opaque]
 pub open spec fn replies_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
@@ -270,10 +296,10 @@ pub open spec fn replies_quiet(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     &&& forall|id: u64| #[trigger] stop_heeded(h, a, id)
     &&& forall|id: u64| #[trigger] error_heeded(h, cfg, l, a, id)
     &&& forall|id: u64| #[trigger] drop_heeded(h, cfg, l, a, id)
+    &&& forall|id: u64| #[trigger] turned_heeded(h, l, a, id)
 }
 
 /// What the client was told of our reset, the acts have.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -289,7 +315,6 @@ proof fn lemma_cut_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// ... and the end of a stream it acknowledged.
-#[verifier::spinoff_prover]
 proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64) -> (n: nat)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -307,7 +332,6 @@ proof fn lemma_end_out(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
 }
 
 /// The connection's part: what it did where the client asked it to stop, or where we reset the stream.
-#[verifier::spinoff_prover]
 proof fn lemma_conn_stops(cfg: SpecConfig, q: SpecQuicServer, id: u64)
     requires
         fed(cfg, q),
@@ -332,7 +356,6 @@ proof fn lemma_conn_stops(cfg: SpecConfig, q: SpecQuicServer, id: u64)
 }
 
 /// The client asked us to stop on stream `id`, by the log.
-#[verifier::spinoff_prover]
 proof fn lemma_stop_logged(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, id: u64)
     requires
         server_ok_run(h, cfg, run, units),
@@ -374,7 +397,6 @@ proof fn lemma_view_stops(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// The view is one of the run.
-#[verifier::spinoff_prover]
 proof fn lemma_at_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -387,7 +409,6 @@ proof fn lemma_at_view(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spec
     hide(server_ok_run);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stop_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -410,7 +431,6 @@ proof fn lemma_stop_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
 }
 
 /// The acts `a` read and answered what `b` did, the same but for recovery's.
-#[verifier::spinoff_prover]
 proof fn lemma_same_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<Act>, id: u64)
     requires
         strip(a) == strip(m.acts),
@@ -427,7 +447,6 @@ proof fn lemma_same_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: Seq<A
 }
 
 /// A connection that wrote on request stream `i` answered it.
-#[verifier::spinoff_prover]
 proof fn lemma_wrote_replied(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, i: u64)
     requires
         known(h, cfg, m, q),
@@ -445,7 +464,6 @@ proof fn lemma_wrote_replied(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicSe
 }
 
 /// The connection's part of why an answer waits.
-#[verifier::spinoff_prover]
 proof fn lemma_queued(cfg: SpecConfig, q: SpecQuicServer, m: Life, l: Life, h: Seq<Ev>)
     requires
         fed(cfg, q),
@@ -561,7 +579,6 @@ pub proof fn lemma_pending_clogs(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
 }
 
 /// A stream the connection was to reset, with nothing written there: it did.
-#[verifier::spinoff_prover]
 proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -590,8 +607,356 @@ proof fn lemma_was_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, 
     lemma_left_cut(q.h3s, id);
 }
 
-/// The client reset a stream, all of which HTTP/3 has read with no error: a request, then, that is owed its response.
+/// What we sent on our control stream is no more than we wrote there: its STREAM frames are pieces of that, and a RESET_STREAM names the most they sent.
 #[verifier::spinoff_prover]
+proof fn lemma_ctrl_high(out: Map<u64, Seq<u8>>, log: Seq<SpecOutDatagram>)
+    requires
+        all_from(out, log.map_values(|l: SpecOutDatagram| l.packets)),
+        resets_sized(log),
+        out.contains_key(3),
+    ensures
+        rfc_high(log_frames(log), 3) <= out[3].len(),
+{
+    let fs = log_frames(log);
+    let ps = log.map_values(|l: SpecOutDatagram| l.packets);
+    assert forall|i: int| 0 <= i < fs.len() implies end_of(#[trigger] fs[i], 3) <= out[3].len() by {
+        lemma_log_piece(out, log, i);
+        if fs[i] is ResetStream && fs[i]->ResetStream_stream_id == 3 && fs[i]->ResetStream_final_size != 0 {
+            let final_size = fs[i]->ResetStream_final_size;
+            let m = lemma_frame_carried(log, i);
+            assert(most_sent(log, 3, final_size)) by {
+                reveal(resets_sized);
+            }
+            reveal(most_sent);
+            let (n, f) = choose|n: int, f: SpecFrame| 0 <= n < log.len() && #[trigger] dg_carries(log[n], f) && ends_at(f, 3, final_size);
+            let (x, y) = choose|x: int, y: int| 0 <= x < log[n].packets.len() && 0 <= y < log[n].packets[x].frames.len()
+                && #[trigger] log[n].packets[x].frames[y] == f;
+            assert(crate::wrote::packets_from(out, ps[n]));
+            assert(frame_from(out, ps[n][x].frames[y]));
+        }
+    }
+    quic::api_spec::grants::lemma_high_le(fs, 3, out[3].len());
+}
+
+/// A frame of the log is in one of its datagrams.
+proof fn lemma_frame_carried(log: Seq<SpecOutDatagram>, i: int) -> (m: int)
+    requires
+        0 <= i < log_frames(log).len(),
+    ensures
+        0 <= m < log.len(),
+        dg_carries(log[m], log_frames(log)[i]),
+    decreases log.len(),
+{
+    let d = log.drop_last();
+    if i < log_frames(d).len() {
+        lemma_frame_carried(d, i)
+    } else {
+        let k = i - log_frames(d).len();
+        lemma_in_packets(log.last().packets, k);
+        log.len() - 1
+    }
+}
+
+proof fn lemma_in_packets(ps: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < sent_frames(ps).len(),
+    ensures
+        exists|x: int, y: int| 0 <= x < ps.len() && 0 <= y < ps[x].frames.len() && #[trigger] ps[x].frames[y] == sent_frames(ps)[i],
+    decreases ps.len(),
+{
+    let d = ps.drop_last();
+    if i < sent_frames(d).len() {
+        lemma_in_packets(d, i);
+        let (x, y) = choose|x: int, y: int| 0 <= x < d.len() && 0 <= y < d[x].frames.len() && #[trigger] d[x].frames[y] == sent_frames(d)[i];
+        assert(ps[x].frames[y] == sent_frames(ps)[i]);
+    } else {
+        assert(ps[ps.len() - 1].frames[i - sent_frames(d).len()] == sent_frames(ps)[i]);
+    }
+}
+
+/// The GOAWAY that turns it away was among the bytes sent.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_sent(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> (gs: Seq<u64>)
+    requires
+        turned_away(h, l, a, id),
+    ensures
+        gs.len() > 0 && id >= gs.last(),
+        l.out.contains_key(3),
+        goaways_by(l.out[3], high(frames_out(h, a), 3), gs),
+{
+    hide(ctrl_preamble);
+    let n = high(frames_out(h, a), 3);
+    assert(l.out.contains_key(3));
+    let gs = goaways_in(l.out[3], n);
+    assert(h3_seen(h, l, a).goaways == gs);
+    assert(goaways_by(l.out[3], n, Seq::empty()));
+    lemma_goaways_in(l.out[3], n);
+    gs
+}
+
+/// GOAWAYs sent are among those HTTP/3 has.
+#[verifier::spinoff_prover]
+proof fn lemma_sent_had(out: Seq<u8>, mine: Seq<u8>, gs: Seq<u64>, g: Seq<u64>)
+    requires
+        varints(gs),
+        varints(g),
+        mine == ctrl_preamble() + goaway_frames(g),
+        mine.is_prefix_of(out),
+        (ctrl_preamble() + goaway_frames(gs)).is_prefix_of(out),
+        (ctrl_preamble() + goaway_frames(gs)).len() <= mine.len(),
+    ensures
+        gs.is_prefix_of(g),
+{
+    hide(ctrl_preamble);
+    let (p, x, y) = (ctrl_preamble(), goaway_frames(gs), goaway_frames(g));
+    assert(x =~= y.take(x.len() as int)) by {
+        assert forall|i: int| 0 <= i < x.len() implies x[i] == y[i] by {
+            assert((p + x)[p.len() + i] == out[p.len() + i]);
+            assert((p + y)[p.len() + i] == out[p.len() + i]);
+        }
+    }
+    lemma_first_goaways(gs, g);
+}
+
+/// A request that a GOAWAY we sent turns away is one HTTP/3 rejects.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_rejected(h: Seq<Ev>, l: Life, a: Seq<Act>, v: SpecH3Server, id: u64)
+    requires
+        h3_ctrl_ok(v.h3),
+        v.h3.v_ctrl_bytes().len() >= ctrl_preamble().len(),
+        l.out.contains_key(3) && v.h3.v_ctrl_bytes().is_prefix_of(l.out[3]),
+        high(frames_out(h, a), 3) <= v.h3.v_ctrl_bytes().len(),
+        turned_away(h, l, a, id),
+    ensures
+        v_rejected_id(v.h3, id),
+{
+    hide(ctrl_preamble);
+    let gs = lemma_turned_sent(h, l, a, id);
+    lemma_ctrl_varints(v.h3);
+    let g = v.h3.v_goaways();
+    assert(v.h3.v_ctrl_bytes() == ctrl_preamble() + goaway_frames(g) && nonincreasing(g)) by {
+        reveal(h3_ctrl_ok);
+        assert(ctrl_preamble().len() > 0) by {
+            reveal(ctrl_preamble);
+        }
+    }
+    lemma_sent_had(l.out[3], v.h3.v_ctrl_bytes(), gs, g);
+    assert(gs.last() == g[gs.len() - 1]);
+    assert(g.last() <= g[gs.len() - 1]);
+}
+
+/// Our control stream as the slot has it: its life wrote the GOAWAYs HTTP/3 has, and sent no more of it than that.
+pub open spec fn ctrl_as(m: Life, q: SpecQuicServer) -> bool {
+    &&& h3_ctrl_ok(q.h3s.h3)
+    &&& m.out.contains_key(3) && m.out[3] == q.h3s.h3.v_ctrl_bytes()
+    &&& q.h3s.h3.v_ctrl_bytes().len() >= ctrl_preamble().len()
+    &&& high_in(q.h3s.conn, 3) <= q.h3s.h3.v_ctrl_bytes().len()
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ctrl_as(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, l: Life, a: Seq<Act>)
+    requires
+        known(h, cfg, m, q),
+        all_wrote(q, l, a),
+        q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        ctrl_as(m, q),
+{
+    let v = q.h3s;
+    assert(h3s_held_ok(v) && m.out == out_of(q) && conn_replied(cfg, v)) by {
+        reveal(known);
+        reveal(crate::h3_run::held);
+    }
+    assert(v.v_emitted(3).len() >= ctrl_preamble().len() && all_from(out_of(q), sent_log(q))) by {
+        reveal(all_wrote);
+    }
+    lemma_ctrl_wrote(cfg, q);
+    lemma_ctrl_bound(q);
+}
+
+/// What was emitted on it.
+#[verifier::spinoff_prover]
+proof fn lemma_ctrl_wrote(cfg: SpecConfig, q: SpecQuicServer)
+    requires
+        conn_replied(cfg, q.h3s),
+        q.h3s.conn.v_phase_spec() is Open,
+        q.h3s.v_emitted(3).len() >= ctrl_preamble().len(),
+    ensures
+        out_of(q).contains_key(3),
+        out_of(q)[3] == q.h3s.v_emitted(3),
+        q.h3s.v_emitted(3) == q.h3s.h3.v_ctrl_bytes(),
+{
+    let v = q.h3s;
+    assert(ctrl_preamble().len() > 0) by {
+        reveal(ctrl_preamble);
+    }
+    assert((v.emitted)(3) == v.h3.v_ctrl_bytes()) by {
+        reveal(conn_replied);
+        reveal(quic::api_spec::h3s_ensures::h3s_own_at);
+        assert(v.v_emitted(3) == (v.emitted)(3));
+    }
+    lemma_out_of(q);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ctrl_bound(q: SpecQuicServer)
+    requires
+        h3s_held_ok(q.h3s),
+        all_from(out_of(q), sent_log(q)),
+        out_of(q).contains_key(3),
+    ensures
+        high_in(q.h3s.conn, 3) <= out_of(q)[3].len(),
+{
+    let v = q.h3s.conn;
+    assert(resets_sized(v.v_out_log()) && v.v_out_log() == v.out_log) by {
+        reveal(quic::h3s_resets::resets_ok);
+        quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+    }
+    lemma_ctrl_high(out_of(q), v.out_log);
+}
+
+/// A heard request that HTTP/3 rejects, and has not answered, is reset.
+#[verifier::spinoff_prover]
+proof fn lemma_rejected_cut(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, a: Seq<Act>, m: Life, id: u64)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < run.len(),
+        run[k].slots.contains_key(c),
+        known(h, cfg, m, run[k].slots[c].q),
+        strip(a) == strip(m.acts),
+        starts(a),
+        starts(m.acts),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        run[k].slots[c].q.h3s.conn.streams.streams is Some,
+        id % 4 == 0,
+        h3_read(a, id).0 > 0,
+        v_rejected_id(run[k].slots[c].q.h3s.h3, id),
+    ensures
+        run[k].slots[c].q.h3s.conn.streams.streams->0.send_reset(id),
+{
+    hide(server_ok_run);
+    let q = run[k].slots[c].q;
+    let v = q.h3s;
+    assert(past_answered(v)) by {
+        crate::parted::lemma_view(h, cfg, run, units, k);
+    }
+    assert(h3s_held_ok(v)) by {
+        reveal(known);
+        reveal(crate::h3_run::held);
+    }
+    lemma_same_read(h, a, m.acts, id);
+    reveal(known);
+    lemma_open_heard(h, cfg, m, q, id);
+    assert(says_of(m.acts, q, id)) by {
+        reveal(h3_at);
+    }
+    assert(quic::h3s_heard::heard_read(v, id)) by {
+        reveal(quic::h3s_heard::h3s_heard_ok);
+    }
+    assert(v.v_heard(id).len() > 0);
+    assert(v.v_emitted(id).len() == 0) by {
+        if v.v_emitted(id).len() > 0 {
+            assert(past(v, id));
+            assert(id < v.h3.v_goaways()[v.h3.v_goaways().len() - 1]);
+        }
+    }
+    lemma_left_rejected(v, id);
+}
+
+/// One such, at the view.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_one(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        0 <= k < run.len(),
+        run[k].slots.contains_key(c),
+        turned_from(h, cfg, m, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
+    ensures
+        turned_heeded(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    hide(server_ok_run);
+    reveal(turned_heeded);
+    let (l, a, q) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q);
+    if id % 4 == 0 && h3_read(a, id).0 > 0 && turned_away(h, l, a, id) {
+        lemma_stop_logged(h, cfg, run, units, k, c, 3);
+        lemma_turned_rejected(h, l, a, q.h3s, id);
+        lemma_rejected_cut(h, cfg, run, units, k, c, a, m, id);
+        lemma_cut_seen(h, cfg, ls, run, units, k, c, x, id);
+    }
+}
+
+/// What `lemma_turned_one` goes from.
+pub open spec fn turned_from(h: Seq<Ev>, cfg: SpecConfig, m: Life, l: Life, a: Seq<Act>, q: SpecQuicServer) -> bool {
+    &&& leads(h, cfg, m, l, a, q)
+    &&& ctrl_as(m, q)
+    &&& m.out.contains_key(3) ==> l.out.contains_key(3) && m.out[3].is_prefix_of(l.out[3])
+    &&& q.h3s.conn.v_phase_spec() is Open
+    &&& q.h3s.conn.streams.streams is Some
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ctrl_prefix(w: World, ls: Seq<Life>, j: int)
+    requires
+        outs_as(w, ls),
+        0 <= j < w.ls.len(),
+    ensures
+        w.ls[j].out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].is_prefix_of(ls[j].out[3]),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_turned_ground(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr) -> (m: Life)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].hist == h,
+        outs_as(led_of(run, units, k).0, ls),
+    ensures
+        0 <= k < run.len(),
+        run[k].slots.contains_key(c),
+        turned_from(h, cfg, m, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], run[k].slots[c].q),
+{
+    hide(server_ok_run);
+    lemma_at_view(h, cfg, ls, run, units, k, c, x);
+    assert(run.len() == units.len() + 1) by {
+        reveal(server_ok_run);
+    }
+    let w = led_of(run, units, k).0;
+    let j = w.who[c];
+    let (l, a, m, q) = (ls[j], whole_of(run, units, k)[j], w.ls[j], run[k].slots[c].q);
+    lemma_slot_wrote(h, cfg, ls, run, units, k, c, x);
+    lemma_leads(h, cfg, ls, run, units, k, c, x);
+    lemma_there(cfg, q, l, a);
+    lemma_view_in(h, cfg, run, units, k);
+    assert(run[k].slots.contains_key(c)) by {
+        assert(w.who.dom().contains(c));
+    }
+    lemma_ctrl_as(h, cfg, m, q, l, a);
+    assert(0 <= j < w.ls.len()) by {
+        assert(w.who.contains_key(c));
+    }
+    lemma_ctrl_prefix(w, ls, j);
+    m
+}
+
+/// So each request that a GOAWAY we sent turns away, we reset.
+#[verifier::spinoff_prover]
+proof fn lemma_turned_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        sent_all(h, cfg, ls, run, units, k, c, x),
+        run[k].hist == h,
+        outs_as(led_of(run, units, k).0, ls),
+    ensures
+        forall|id: u64| #[trigger] turned_heeded(h, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], id),
+{
+    hide(server_ok_run);
+    let m = lemma_turned_ground(h, cfg, ls, run, units, k, c, x);
+    let (l, a) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
+    assert forall|id: u64| #[trigger] turned_heeded(h, l, a, id) by {
+        lemma_turned_one(h, cfg, ls, run, units, k, c, x, m, id);
+    }
+}
+
+/// The client reset a stream, all of which HTTP/3 has read with no error: a request, then, that is owed its response.
 proof fn lemma_whole_owed(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -609,7 +974,6 @@ proof fn lemma_whole_owed(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServe
 }
 
 /// So of the acts, once the connection did.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -628,7 +992,6 @@ proof fn lemma_cut_seen(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Spe
 }
 
 /// What HTTP/3 had read there, the acts `a` say as those of `m` do.
-#[verifier::spinoff_prover]
 proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
@@ -647,7 +1010,6 @@ proof fn lemma_same_read(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
 }
 
 /// The client reset the stream: at rest HTTP/3 knows, or has read it to its end; so the connection reset it, or it is owed its response.
-#[verifier::spinoff_prover]
 proof fn lemma_gone_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -669,7 +1031,6 @@ proof fn lemma_gone_cut(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer,
     lemma_gone_read(h, cfg, m, q, id);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_gone_read(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -717,7 +1078,6 @@ proof fn lemma_view_gone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_view_error(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -735,7 +1095,6 @@ proof fn lemma_view_error(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     lemma_cut_seen(h, cfg, ls, run, units, k, c, x, id);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_errors_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -765,7 +1124,6 @@ proof fn lemma_errors_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// We stopped a stream with nothing written: the acts have it; or the client had its end, so there was something.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, m: Life, id: u64)
     requires
         sent_all(h, cfg, ls, run, units, k, c, x),
@@ -788,7 +1146,6 @@ proof fn lemma_cut_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 }
 
 /// The client had the end of a stream: it was written.
-#[verifier::spinoff_prover]
 proof fn lemma_end_wrote(h: Seq<Ev>, cfg: SpecConfig, m: Life, q: SpecQuicServer, id: u64)
     requires
         known(h, cfg, m, q),
@@ -847,7 +1204,6 @@ proof fn lemma_reply_there(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<
 }
 
 /// `replies_at` of the run cut at unit `k`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_replies(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, r2: Seq<SpecServer>, u2: Seq<Unit>, k: int, c: ConnId)
     requires
         replies_at(cfg, run, units, k, c),
@@ -923,6 +1279,7 @@ pub proof fn lemma_replies_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
     assert(replies_kept(h, cfg, m, q)) by {
         reveal(replies_at);
     }
+    lemma_turned_quiet(h, cfg, ls, run, units, k, c, x);
     reveal(replies_quiet);
     assert forall|id: u64| #[trigger] stop_heeded(h, a, id) by {
         lemma_stop_quiet(h, cfg, ls, run, units, k, c, x, id);
@@ -944,7 +1301,6 @@ pub proof fn lemma_replies_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run
 }
 
 /// A connection with HTTP/3 begun has its streams.
-#[verifier::spinoff_prover]
 pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act>)
     requires
         all_wrote(q, l, a),
@@ -959,7 +1315,6 @@ pub proof fn lemma_there(cfg: SpecConfig, q: SpecQuicServer, l: Life, a: Seq<Act
 }
 
 /// So no response is owed, and no reset the client asked for that is not one we sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_reply_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, id: u64)
     requires
         replies_quiet(h, cfg, l, a),
@@ -971,16 +1326,20 @@ pub proof fn lemma_reply_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     assert(reply_there(h, cfg, l, a, id));
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_paid(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64)
     requires
         replies_quiet(h, cfg, l, a),
         crate::home_reset::cuts_quiet(h, a),
-        reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id),
+        reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(h, l, a, id) && h3_read(
+            a,
+            id,
+        ).0 > 0,
     ensures
         !owes_reset(h, cfg, l, a, id),
 {
     reveal(replies_quiet);
+    assert(turned_heeded(h, l, a, id));
+    reveal(turned_heeded);
     reveal(cut_ground);
     assert(stop_heeded(h, a, id));
     assert(reply_there(h, cfg, l, a, id));

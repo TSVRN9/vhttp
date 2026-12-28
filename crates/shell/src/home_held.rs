@@ -228,7 +228,6 @@ pub proof fn lemma_flown_told(h: Seq<Ev>, a: Seq<Act>, n: int, g: RecFrame)
 }
 
 /// What record `y` in flight at step `m` carries, the acts sent in its packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_record_told(h: Seq<Ev>, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, k: PacketKind, i: int, y: int, g: RecFrame)
     requires
         stands(h, a, r, r.steps.len() as int, m, 0, x),
@@ -279,7 +278,6 @@ pub proof fn lemma_told_kept(h: Seq<Ev>, a: Seq<Act>, k: PacketKind, pn: u64, g:
 }
 
 /// With nothing in recovery's queue, what a record waits to report is in flight.
-#[verifier::spinoff_prover]
 pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, g: RecFrame)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -288,6 +286,7 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         carry(r.now_state(), Claim::Is(g)),
     ensures
         kept_in(h, a, g),
+        flies_with(h, a, |x: Fr| desc_spec(x.f) == Some(g)),
 {
     let (k, n) = (PacketKind::OneRtt, r.steps.len() as int);
     let f = r.now_state().fl[2];
@@ -306,6 +305,14 @@ pub proof fn lemma_carry_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         reveal(stays_out);
     }
     lemma_told_kept(h, a, k, f[y].pn, g);
+    assert(!is_acked(a, k, f[y].pn) && !is_lost(a, k, f[y].pn)) by {
+        reveal(stays_out);
+    }
+    reveal(told_in);
+    let fs = frames_out(h, a);
+    let i = choose|i: int| 0 <= i < fs.len() && (#[trigger] fs[i]).k == k && fs[i].pn == f[y].pn && desc_spec(fs[i].f) == Some(g);
+    let p = |x: Fr| desc_spec(x.f) == Some(g);
+    assert(p(fs[i]));
 }
 
 /// What the client acknowledged once is not missing.
@@ -337,7 +344,6 @@ pub proof fn lemma_acked_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life, run: Seq<Spe
 }
 
 /// A connection with nothing it owes to send has a HANDSHAKE_DONE in flight or waiting for its report, or one was acknowledged.
-#[verifier::spinoff_prover]
 proof fn lemma_done_begun(q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
@@ -373,7 +379,6 @@ proof fn lemma_done_carried(h: Seq<Ev>, a: Seq<Act>)
 }
 
 /// At a view whose slot has sent all it could: HANDSHAKE_DONE is not owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_done_kept(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),

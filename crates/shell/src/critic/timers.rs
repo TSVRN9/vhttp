@@ -17,7 +17,6 @@ use vstd::arithmetic::power2::pow2;
 verus! {
 
 /// Before the handshake is confirmed the 1-RTT probe timer has no time.
-#[verifier::spinoff_prover]
 proof fn lemma_pto_unset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !hs_complete(h, cfg, l, a),
@@ -27,7 +26,6 @@ proof fn lemma_pto_unset(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 }
 
 /// A probe timeout is only at a time its timer has.
-#[verifier::spinoff_prover]
 proof fn lemma_pto_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind)
     requires
         act_ok(h, cfg, l, a, Act::Pto { k }),
@@ -43,7 +41,6 @@ proof fn lemma_pto_timed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
 }
 
 /// MM-24 (fixed): the 1-RTT probe timeout expires before the handshake is confirmed (RFC 9002 §6.2.1).
-#[verifier::spinoff_prover]
 pub proof fn lemma_pto_unconfirmed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         !hs_complete(h, cfg, l, a),
@@ -64,6 +61,15 @@ pub proof fn lemma_pto_beside_loss_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life,
         lost_at(h, cfg, l, a, t),
     ensures
         !act_ok(h, cfg, l, a, Act::Pto { k }),
+{
+}
+
+/// A time the clock cannot read is no loss time (`rfc_loss_time`): no timer stands there that would bar the probe timeout.
+pub proof fn lemma_loss_time_unread_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int)
+    requires
+        t >= u64::MAX,
+    ensures
+        !lost_at(h, cfg, l, a, t),
 {
 }
 

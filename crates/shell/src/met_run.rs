@@ -150,7 +150,6 @@ proof fn lemma_unit_acts(old: SpecServer, u: Unit, new: SpecServer, at: (int, in
 }
 
 /// So a packet entered is an act of the life.
-#[verifier::spinoff_prover]
 pub proof fn lemma_entered_act(l: Life, a: Seq<TlsCall>, b: Seq<TlsCall>, m: Life, z: Life, at: int, r: int, p: SpecPlain)
     requires
         a.is_prefix_of(b),
@@ -186,7 +185,6 @@ pub open spec fn given_known(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Un
     &&& m.acts.is_prefix_of(z.acts) && l.odcid == z.odcid && l.tp == z.tp
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unprotect_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, d: Seq<u8>, off: nat, k: PacketKind, g: nat, lg: Option<u64>)
     requires
         keys_of(h, cfg, l, a, k, g) == keys_of(h, cfg, z, a, k, g),
@@ -235,7 +233,6 @@ pub open spec fn tries_it_here(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l
     k is OneRtt ==> tries_here(q, d, off, g, keys_of(h, cfg, l, a, k, g)->0, largest_opened(a, k))
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_met_act(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, l: Life, m: Life, z: Life, at: int, r: int, off: nat, p: SpecPlain, bad: bool)
     requires
         met(q, n, d, path, now, off, p, bad),
@@ -250,7 +247,6 @@ pub proof fn lemma_met_act(q: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     lemma_entered_act(l, q.log, n.log, m, z, at, r, p);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_packet_or(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         given_known(h, cfg, old, u, new, c, l, m, z),
@@ -286,7 +282,6 @@ pub proof fn lemma_first_acts(a: Seq<Act>, xs: Seq<Act>, m: Seq<Act>, z: Seq<Act
     assert(z.take(a.len() as int) =~= a);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_acts_first(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life)
     requires
         given_known(h, cfg, old, u, new, c, l, m, z),
@@ -299,7 +294,6 @@ proof fn lemma_acts_first(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit,
     lemma_first_acts(l.acts, heard_more(l, old.slots[c].q.log, new.slots[c].q.log, old.hist.len() as int, draw_ix(old.hist)), m.acts, z.acts);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_packet_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         given_known(h, cfg, old, u, new, c, l, m, z),
@@ -408,7 +402,6 @@ proof fn lemma_log_prefix(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, rt: Seq<
 }
 
 /// Every datagram.
-#[verifier::spinoff_prover]
 pub proof fn lemma_packets_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -434,7 +427,6 @@ pub proof fn lemma_packets_met(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_datagram_ok(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, c: ConnId, l: Life, m: Life, z: Life)
     requires
         given_known(h, cfg, old, u, new, c, l, m, z),

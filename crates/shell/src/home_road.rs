@@ -164,7 +164,6 @@ proof fn lemma_plain_there(ps: Seq<SpecPlain>, n: int, f: SpecFrame)
 }
 
 /// The connection of a slot whose log took a Handshake packet is on an open road, if it has one path and no PATH_RESPONSE came.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_road(h: Seq<Ev>, o: Map<int, int>, j: int, n: int, a: Seq<Act>, s: SpecSlot, x: Addr)
     requires
         crate::dropped::slot_sound(s.q),
@@ -243,7 +242,6 @@ pub proof fn lemma_slot_inv(q: SpecQuicServer)
 }
 
 /// While a packet number is left by the count of the packets sent, quic has one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
@@ -266,7 +264,6 @@ pub proof fn lemma_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
 }
 
 /// So in the Handshake space.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
     requires
         crate::dropped::slot_sound(q),
@@ -293,7 +290,6 @@ pub proof fn lemma_hs_number_left(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer)
 // =====================================================================================================================
 
 /// A 1-RTT probe timeout expired only once the handshake was complete.
-#[verifier::spinoff_prover]
 proof fn lemma_probe_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
     requires
         0 <= n <= a.len(),
@@ -324,7 +320,6 @@ proof fn lemma_probe_done(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 }
 
 /// The log of an open slot whose handshake is complete took a Handshake packet.
-#[verifier::spinoff_prover]
 pub proof fn lemma_log_got(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, fs: Seq<Seq<Act>>, c: ConnId)
     requires
         seen_at(h, cfg, s, w, fs),
@@ -360,16 +355,15 @@ pub open spec fn slot_waits(q: SpecQuicServer) -> bool {
     &&& q.h3s.conn.rs == Some(q.h3s.conn.ld.now_state().v)
 }
 
-/// The whole acts of slot `c`'s life: TLS is where the slot's is, and stopped at no error; 1-RTT is not discarded.
+/// `lemma_view_phase`, wherever the client was.
 #[verifier::spinoff_prover]
-pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+pub proof fn lemma_view_phase_any(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),
         0 <= k <= units.len(),
         tps_as(led_of(run, units, k).0, ls),
         led_of(run, units, k).0.who.contains_key(c),
         run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
-        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
     ensures
         ({
             let j = led_of(run, units, k).0.who[c];
@@ -394,6 +388,31 @@ pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: S
     }
     assert(w.ls[j].tp == ls[j].tp);
     lemma_app_told(h, cfg, ls[j], s, w, fs, c);
+}
+
+/// The whole acts of slot `c`'s life: TLS is where the slot's is, and stopped at no error; 1-RTT is not discarded.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_phase(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        tps_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        stayed(h, led_of(run, units, k).0, led_of(run, units, k).0.who[c], x),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let (a, q) = (whole_of(run, units, k)[j], run[k].slots[c].q);
+            &&& 0 <= j < led_of(run, units, k).0.ls.len()
+            &&& hs_complete(h, cfg, ls[j], a) == (q.tls.hs.phase is Complete)
+            &&& !(tls(h, cfg, ls[j], a).0.phase is Failed)
+            &&& !given_up(q.h3s.conn.ld.now_state(), PacketKind::OneRtt)
+            &&& view_good(h, cfg, run[k], led_of(run, units, k).0, whole_of(run, units, k))
+        }),
+{
+    hide(server_ok_run);
+    lemma_view_phase_any(h, cfg, ls, run, units, k, c);
 }
 
 /// A slot whose log took a Handshake packet is on an open road.
@@ -438,7 +457,6 @@ pub proof fn lemma_got_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
 }
 
 /// A slot whose handshake is complete is on an open road.
-#[verifier::spinoff_prover]
 pub proof fn lemma_view_road(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),
@@ -492,7 +510,6 @@ proof fn lemma_view_done(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<Sp
 }
 
 /// At a view whose slot has sent the probes it could: the acts owe no 1-RTT probe, or no packet number is left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probe_spent(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr)
     requires
         server_ok_run(h, cfg, run, units),

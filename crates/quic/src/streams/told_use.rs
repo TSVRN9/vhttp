@@ -473,7 +473,6 @@ pub open spec fn left_of(s: Streams, p: SendStream) -> int {
 /// RFC 9000 §4.1: why bytes written and never sent, on a stream with credit, wait for the client: fewer than `FLOOR` may go, behind
 /// `MAX_FLUSH` short pieces, or its record of ranges acknowledged is full (`r.0`); or the connection has credit for fewer than `FLOOR`, and
 /// stream `r.1` waits behind its short pieces.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_waits(s: Streams, id: u64) -> (r: (Seq<nat>, u64))
     requires
         s.wf(),
@@ -615,7 +614,6 @@ spec fn ent_at(s: Streams, id: u64) -> int {
 }
 
 /// An entry reserves no more than a whole queue's, and something only if it holds a buffer.
-#[verifier::spinoff_prover]
 proof fn lemma_reserved(s: Streams, k: int)
     requires
         s.wf(),

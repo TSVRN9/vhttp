@@ -98,7 +98,6 @@ pub proof fn lemma_open_quiet(s: SpecServer, w: World, c: ConnId)
 }
 
 /// It stays while the log and the reads do.
-#[verifier::spinoff_prover]
 pub proof fn lemma_quiet_kept(log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>)
     requires
         quiet(log, a),
@@ -142,7 +141,6 @@ pub proof fn lemma_quiet_sends(log: Seq<TlsCall>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// Then no unidirectional stream must end the life.
-#[verifier::spinoff_prover]
 pub proof fn lemma_quiet_judged(h: Seq<Ev>, l: Life, a: Seq<Act>, log: Seq<TlsCall>)
     requires
         quiet(log, a),

@@ -239,7 +239,6 @@ proof fn lemma_filled_plain(old: SpecServer, u: Unit, new: SpecServer, at: (int,
 }
 
 /// The whole lives of a run keep the conjuncts of the master theorem that `accounts_proved` has.
-#[verifier::spinoff_prover]
 pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -263,7 +262,6 @@ pub proof fn lemma_whole_proved(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer
 }
 
 /// The whole lives of a longer run go on from those of a shorter.
-#[verifier::spinoff_prover]
 pub proof fn lemma_whole_grows(h: Seq<Ev>, cfg: SpecConfig, run0: Seq<SpecServer>, units0: Seq<Unit>, ls0: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>,
     ls: Seq<Life>)
     requires

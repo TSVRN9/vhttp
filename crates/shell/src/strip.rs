@@ -74,7 +74,6 @@ pub proof fn lemma_strip_len(a: Seq<Act>)
 }
 
 /// None of these reads what `strip` drops.
-#[verifier::spinoff_prover]
 pub proof fn lemma_blind(h: Seq<Ev>, a: Seq<Act>)
     requires
         starts(a),
@@ -122,7 +121,6 @@ pub proof fn lemma_blind_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, m: Life, a: S
 // =====================================================================================================================
 
 /// Where act `i` of `b` stands in `a`, which is `b` once both are stripped.
-#[verifier::spinoff_prover]
 pub proof fn lemma_place(a: Seq<Act>, b: Seq<Act>, i: int) -> (n: int)
     requires
         strip(a) == strip(b),

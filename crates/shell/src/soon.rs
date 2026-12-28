@@ -17,7 +17,7 @@ use crate::heard_step::*;
 use crate::lives::*;
 use crate::master::*;
 use crate::moves::*;
-use crate::shut_owes::close_seen;
+use crate::shut_owes::end_shown;
 use crate::named::{lemma_later, later};
 use crate::owed::*;
 use crate::strip::*;
@@ -312,7 +312,6 @@ proof fn lemma_chain_fell(h: Seq<Ev>, n0: int, s0: SpecSlot, now: u64, paths: Se
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_sent_fell(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
@@ -426,7 +425,6 @@ pub proof fn lemma_span_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// Its last unit.
-#[verifier::spinoff_prover]
 proof fn lemma_last_fell(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, a: int, b: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -482,7 +480,6 @@ proof fn lemma_in_step(at: Seq<int>, i: int, k: int) -> (s: int)
 }
 
 /// The pumps between two steps of the schedule are named.
-#[verifier::spinoff_prover]
 proof fn lemma_named_in(t: Told, x: int, y: int, i: int)
     requires
         woven_at_ok(t),
@@ -502,7 +499,6 @@ proof fn lemma_named_in(t: Told, x: int, y: int, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_named(t: Told, x: int, y: int)
     requires
         woven_at_ok(t),
@@ -524,7 +520,6 @@ pub proof fn lemma_all_named(t: Told, x: int, y: int)
 }
 
 /// A step labelled with a pump of `c` has one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_step_pumps(t: Told, k: int, c: ConnId)
     requires
         woven_at_ok(t),
@@ -544,7 +539,6 @@ pub proof fn lemma_step_pumps(t: Told, k: int, c: ConnId)
 }
 
 /// The master's tries are pumps.
-#[verifier::spinoff_prover]
 proof fn lemma_tries_pumps(t: Told, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int, w: bool)
     requires
         woven_at_ok(t),
@@ -586,7 +580,6 @@ pub open spec fn unread(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat) -> bool {
 }
 
 /// Both duties say so.
-#[verifier::spinoff_prover]
 proof fn lemma_debt_unread(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         debt(h, cfg, l, a, until, d),
@@ -601,7 +594,6 @@ pub open spec fn one_end(q: SpecQuicServer, g: Seq<Fr>, id: u64) -> bool {
     forall|m: nat| #[trigger] ended_at(g, id, m) ==> conn_rx(q.h3s.conn, id).final_size == Some(m)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unread_stuck(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, id: u64, n: nat)
     requires
         known(h, cfg, l, q),
@@ -669,7 +661,6 @@ pub open spec fn acts_at(t: Told, j: int, k: int) -> Seq<Act> {
 }
 
 /// Acts that differ in loss recovery's alone read the same.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unread_same(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>, id: u64)
     requires
         strip(a) == strip(b),
@@ -801,7 +792,7 @@ proof fn lemma_owes_open(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
         reveal(owing);
         reveal(owed_at);
     }
-    if close_seen(v.slots[c].q.h3s.conn) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) {
+    if end_shown(v.slots[c].q.h3s.conn) && !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) {
         assert(over_all(t.r, h) && woven_at_ok(t) && server_ok_run(h, cfg, t.run, t.units)) by {
             reveal(told_ok);
         }
@@ -899,7 +890,6 @@ pub open spec fn held_back(q: SpecQuicServer, lv: Level, n: nat) -> bool {
     &&& got_to(q.log, lv, n)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_debt_held(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, l0: Life, q: SpecQuicServer, lv: Level, n: nat)
     requires
         debt(h, cfg, l, a, until, Duty::Tls(lv, n)),
@@ -979,7 +969,6 @@ proof fn lemma_held_fell(a: SpecQuicServer, b: SpecQuicServer, lv: Level, n: nat
 }
 
 /// The slot from step `x` to step `y`, its pumps counted.
-#[verifier::spinoff_prover]
 proof fn lemma_pumps_fell(t: Told, h: Seq<Ev>, cfg: SpecConfig, x: int, y: int, c: ConnId, j: int)
     requires
         server_ok_run(h, cfg, t.run, t.units),
@@ -1012,7 +1001,6 @@ proof fn lemma_stuck_fell(a: SpecQuicServer, b: SpecQuicServer, id: u64, n: nat,
 }
 
 /// **`moves::done_soon`**.
-#[verifier::spinoff_prover]
 pub proof fn lemma_done_soon(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>)
     requires
         told_ok(t, h, cfg, ls, ms),

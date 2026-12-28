@@ -195,7 +195,6 @@ pub proof fn lemma_gone_more(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, c: S
 }
 
 /// `PeerCids::on_new_cid` took a frame: what was marked and is not told to retire is marked still.
-#[verifier::spinoff_prover]
 pub proof fn lemma_new_went(p: PeerCids, q: PeerCids)
     requires
         p.wf(),
@@ -283,7 +282,6 @@ pub proof fn lemma_marked_kept(log: Seq<SpecOutDatagram>, q: PeerCids, q2: PeerC
 }
 
 /// A NEW_CONNECTION_ID taken. Its ID is new and nothing went under it, or the client gave the ID before under another number.
-#[verifier::spinoff_prover]
 pub proof fn lemma_marked_ran(log: Seq<SpecOutDatagram>, q: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, q2: PeerCids)
     requires
         q.wf(),
@@ -321,7 +319,6 @@ pub proof fn lemma_marked_ran(log: Seq<SpecOutDatagram>, q: PeerCids, limit: u64
 }
 
 /// A datagram sent, and the ID it went under marked.
-#[verifier::spinoff_prover]
 pub proof fn lemma_marked_sent(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, q: PeerCids, q2: PeerCids)
     requires
         q2.wf(),

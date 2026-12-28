@@ -124,7 +124,6 @@ proof fn lemma_sampled_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u
 }
 
 /// A packet's frames, processed by `t`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sampled_frames(o: LdRun, n: LdRun, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp, t: u64)
     requires
         ld_ok(n),

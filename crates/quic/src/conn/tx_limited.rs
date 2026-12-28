@@ -17,7 +17,6 @@ broadcast use {crate::api_spec::ld_run::group_ld_grew, crate::recovery::spaces::
 
 impl Connection {
     /// The active path's mark, in an open connection.
-    #[verifier::spinoff_prover]
     pub(super) fn mark_limited_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

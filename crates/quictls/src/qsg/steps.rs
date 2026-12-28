@@ -132,7 +132,6 @@ pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEv
 
 /// `transmit`'s step: the CRYPTO state kept, only the connection moved, and a returned datagram protectable and within
 /// `MAX_DATAGRAM`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_transmit_facts(o: SpecH3Server, n: SpecH3Server, now: u64, r: Option<SpecOutDatagram>)
     requires
         h3s_step_transmit(o, n, now, r),

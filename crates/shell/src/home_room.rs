@@ -204,7 +204,6 @@ proof fn lemma_next_clock(h: Seq<Ev>, t: int, n: int)
 }
 
 /// The turn that a life of a view is in has not ended.
-#[verifier::spinoff_prover]
 pub proof fn lemma_turn_on(h: Seq<Ev>, s: SpecServer, w: World, j: int)
     requires
         world_ok(s, w),
@@ -261,7 +260,6 @@ proof fn lemma_run_is(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: 
 }
 
 /// Where a path with room by its history leads, the acts have room.
-#[verifier::spinoff_prover]
 proof fn lemma_path_roomy(h: Seq<Ev>, o: Map<int, int>, o2: Map<int, int>, j: int, n: int, a: Seq<Act>, q: SpecQuicServer, m: Map<PathId, Addr>, x: Addr, e: LdEnv)
     requires
         amp_told(h, o, j, n, a, q, m),
@@ -366,7 +364,6 @@ proof fn lemma_timer_roomy(h: Seq<Ev>, o: Map<int, int>, j: int, s: SpecQuicServ
 }
 
 /// What the timer of a unit went by.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_roomy(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, o: Map<int, int>, e: LdEnv)
     requires
         server_ok_run(h, cfg, run, units),
@@ -424,7 +421,6 @@ proof fn lemma_told_rs(h: Seq<Ev>, s: SpecServer, w: World, c: ConnId)
 }
 
 /// What the timer's steps start from.
-#[verifier::spinoff_prover]
 proof fn lemma_before_roomy(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, x: Addr, o: Map<int, int>, e: LdEnv)
     requires
         server_ok_run(h, cfg, run, units),
@@ -462,7 +458,6 @@ proof fn lemma_sub_trans(a: Map<int, int>, b: Map<int, int>, c: Map<int, int>)
 }
 
 /// What a life's owner has it keeps.
-#[verifier::spinoff_prover]
 pub proof fn lemma_owner_up(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -693,7 +688,6 @@ proof fn lemma_recv_came(h: Seq<Ev>, o: Map<int, int>, l: Life, j: int, n: int, 
 }
 
 /// `probes_let` of a life whose acts are these.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probes_let(h: Seq<Ev>, cfg: SpecConfig, l: Life, o: Map<int, int>, j: int, x: Addr)
     requires
         all_roomy(h, o, j, l.acts, x),

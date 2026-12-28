@@ -278,7 +278,6 @@ proof fn lemma_heard_quiet(old: SpecServer, new: SpecServer, w: World)
 }
 
 /// A slot's step by which its connection sent nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_told_slot(old: SpecServer, new: SpecServer, w: World, c: ConnId) -> (w2: World)
     requires
         sends_told(old, w),
@@ -463,7 +462,6 @@ proof fn lemma_sents_sent(n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int
 }
 
 /// A life that sent what `q0` had logged has, with the acts of a transmit unit, sent what `q1` has.
-#[verifier::spinoff_prover]
 proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuicServer, k: int, gs: Seq<Seq<nat>>)
     requires
         0 <= k,
@@ -486,7 +484,6 @@ proof fn lemma_sents_on(acts: Seq<Act>, n: int, q0: SpecQuicServer, q1: SpecQuic
 }
 
 /// Each act of a transmit unit is a datagram that the connection logged in it.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w: World, w2: World)
     requires
         acts_sent(old, c, now, new, w, w2),
@@ -513,7 +510,6 @@ proof fn lemma_sent_new(old: SpecServer, c: ConnId, now: u64, new: SpecServer, w
 }
 
 /// What a transmit unit's chain of sends comes to: a datagram in the log for each event, and nothing received.
-#[verifier::spinoff_prover]
 pub proof fn lemma_chain_ends(old: SpecServer, c: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, c, now, new),
@@ -597,7 +593,6 @@ proof fn lemma_told_sent(old: SpecServer, c: ConnId, now: u64, new: SpecServer, 
 }
 
 /// `heard_ok` when one life did `xs`, which received nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_heard_sent(old: SpecServer, new: SpecServer, w: World, w2: World, c: ConnId, xs: Seq<Act>)
     requires
         world_ok(old, w),
@@ -626,7 +621,6 @@ proof fn lemma_heard_sent(old: SpecServer, new: SpecServer, w: World, w2: World,
 }
 
 /// The datagram a connection is accepted for goes to an ID of 8 bytes or more (RFC 9000 §7.2).
-#[verifier::spinoff_prover]
 proof fn lemma_od_long(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: quic::tp::TransportParams, q: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
@@ -848,7 +842,6 @@ proof fn lemma_told_rx(old: SpecServer, new: SpecServer, w: World, c: ConnId, d:
 }
 
 /// The step's acts came in the turn, or were held back.
-#[verifier::spinoff_prover]
 proof fn lemma_came_step(old: SpecServer, new: SpecServer, w: World, c: ConnId, xs: Seq<Act>, at: int, r: int)
     requires
         world_ok(old, w),
@@ -1433,7 +1426,6 @@ pub open spec fn logged_in(run: Seq<SpecServer>, at: int, ps: Seq<SpecOutPacket>
 }
 
 /// One step of the run keeps `acts_logged`: the acts there were stay, and the new ones are what the step logged.
-#[verifier::spinoff_prover]
 pub proof fn lemma_acts_logged(run: Seq<SpecServer>, k: int, w: World, w2: World)
     requires
         0 <= k < run.len() - 1,
@@ -1504,7 +1496,6 @@ pub proof fn lemma_conns_boot(run: Seq<SpecServer>, w: World)
 }
 
 /// One step of the run keeps `leads_told`.
-#[verifier::spinoff_prover]
 proof fn lemma_leads_next(run: Seq<SpecServer>, m: int, w: World, w2: World)
     requires
         0 <= m < run.len() - 1,

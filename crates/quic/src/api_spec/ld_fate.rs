@@ -1,11 +1,11 @@
 //! What one step of loss recovery (`ld_run`) does to the packets' fates: which leave the packets in flight, which join and leave the
 //! detected ones that the congestion controller has yet to take, and that no packet is sent under a number already spent. The
 //! layers above read a connection's history through these facts (the shell's `woven`, `judged`), not through `ld_step`.
-use super::ld_fold::{detects, fates, lemma_queue_step, lemma_waiting_in, takes, waiting, Fate};
+use super::ld_fold::{detects, fates, lemma_pump_queue, lemma_queue_kept, lemma_queue_step, lemma_waiting_front, lemma_waiting_in, takes, waiting, Fate};
 use super::ld_run::*;
 use super::ld_thm::*;
 use crate::api::recovery::*;
-use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+use crate::api_spec::conn_api::{SpecRecBatch, SpecRecord, SpecRecovery};
 use crate::payload::PacketKind;
 use vstd::prelude::*;
 
@@ -39,7 +39,6 @@ pub open spec fn live_kept(a: LdState, b: LdState) -> bool {
 }
 
 /// Step `i` of `r`, by the packets' fates.
-#[verifier::spinoff_prover]
 pub proof fn lemma_fate_step(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -75,7 +74,6 @@ pub proof fn lemma_fit(r: LdRun, i: int)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_live_kept(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -91,6 +89,55 @@ proof fn lemma_live_kept(a: LdState, act: LdAct, b: LdState)
         let i = choose|i: int| 0 <= i < b.v.backlog.len() && (#[trigger] b.v.backlog[i]).lost == w[n].lost && b.v.backlog[i].space == w[n].space
             && b.v.backlog[i].gen == w[n].gen;
         lemma_gens(a, act, b, i);
+    }
+}
+
+/// The queue's front after a step. Only the front batch has packets taken: one more by a pump step, and none of a batch that steps up to the
+/// front; a batch of the space's present generation was of it before. The oldest waiting packet is the front batch's next.
+#[verifier::spinoff_prover]
+pub proof fn lemma_queue_front(a: LdState, act: LdAct, b: LdState)
+    requires
+        ld_step(a, act, b),
+        rec_inv(a.v),
+        rec_inv(b.v),
+        forall|m: int| 0 < m < a.v.backlog.len() ==> (#[trigger] a.v.backlog[m]).next == 0,
+    ensures
+        forall|m: int| 0 < m < b.v.backlog.len() ==> (#[trigger] b.v.backlog[m]).next == 0,
+        a.v.backlog.len() > 0 ==> a.v.backlog[0].next < a.v.backlog[0].records.len() && waiting(a.v.backlog)[0] == (Fate {
+            lost: a.v.backlog[0].lost,
+            space: a.v.backlog[0].space,
+            gen: a.v.backlog[0].gen,
+            r: a.v.backlog[0].records[a.v.backlog[0].next as int],
+        }),
+        b.v.backlog.len() > 0 && b.v.backlog[0].next > 0 && b.v.backlog[0].gen == b.v.space_gen[b.v.backlog[0].space as int] ==> {
+            &&& a.v.backlog.len() > 0
+            &&& a.v.backlog[0].gen == a.v.space_gen[a.v.backlog[0].space as int]
+            &&& b.v.backlog[0] == a.v.backlog[0] || (act is Pump && a.v.teardown == 0 && b.v.backlog[0] == (SpecRecBatch {
+                next: a.v.backlog[0].next + 1,
+                ..a.v.backlog[0]
+            }))
+        },
+{
+    let (p, q) = (a.v.backlog, b.v.backlog);
+    if p.len() > 0 {
+        assert(p[0].next < p[0].records.len()) by {
+            reveal(rec_inv);
+        }
+        lemma_waiting_front(p);
+    }
+    if q.len() > 0 {
+        lemma_gens(a, act, b, 0);
+    }
+    if act is Pump {
+        match act {
+            LdAct::Pump { mad, now, .. } => {
+                lemma_pump_queue(a.v, b.v, mad, now);
+            },
+            _ => {},
+        }
+    } else if act is Acked || act is Lost || act is Evicted {
+    } else {
+        lemma_queue_kept(a, act, b);
     }
 }
 
@@ -133,7 +180,6 @@ pub open spec fn picks(act: LdAct) -> Option<(PacketKind, int, int)> {
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -155,7 +201,6 @@ proof fn lemma_picks_lost(a: LdState, act: LdAct, b: LdState)
     assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, n)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -177,7 +222,6 @@ proof fn lemma_picks_evicted(a: LdState, act: LdAct, b: LdState)
     assert(detects(a, act) == fates(true, sp(k) as nat, a.v.space_gen[sp(k)], a.fl[sp(k)].subrange(0, 1)));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_picks_acked(a: LdState, act: LdAct, b: LdState)
     requires
         ld_step(a, act, b),
@@ -222,7 +266,6 @@ pub proof fn lemma_picks(a: LdState, act: LdAct, b: LdState)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_detects(r: LdRun, i: int)
     requires
         ld_ok(r),
@@ -347,7 +390,6 @@ pub open spec fn sent_in(r: LdRun, i: int, k: PacketKind, pn: u64) -> bool {
 }
 
 /// What was sent and is not in flight after step `i`, its keys still there, was not before it either, or the step detected it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_step(r: LdRun, i: int, k: PacketKind, pn: u64)
     requires
         ld_ok(r),

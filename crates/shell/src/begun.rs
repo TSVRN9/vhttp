@@ -72,7 +72,6 @@ pub proof fn lemma_into(a: Set<ConnId>, b: Set<int>, f: spec_fn(ConnId) -> int)
 }
 
 /// The slots are no more than the connections there.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_alive(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -154,7 +153,6 @@ pub proof fn lemma_sends_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// The acts of a life before a clock read of a view's history are among those it had in that view.
-#[verifier::spinoff_prover]
 proof fn lemma_until_led(h: Seq<Ev>, s: Seq<Ev>, l: Life, m: Life, t: int)
     requires
         s.is_prefix_of(h),
@@ -180,7 +178,6 @@ proof fn lemma_until_led(h: Seq<Ev>, s: Seq<Ev>, l: Life, m: Life, t: int)
 }
 
 /// A connection whose client was told that the handshake is complete is past it.
-#[verifier::spinoff_prover]
 proof fn lemma_done_ended(h: Seq<Ev>, acts: Seq<Act>, a: Seq<Act>, q: quictls::api_spec::qs_view::SpecQuicServer)
     requires
         a.is_prefix_of(acts),
@@ -349,7 +346,6 @@ proof fn lemma_first_accepted(d: Seq<u8>, c: Seq<u8>, ks: Seq<Option<quic::aead:
 }
 
 /// The same, of `opens_conn`.
-#[verifier::spinoff_prover]
 proof fn lemma_opens_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, d: Seq<u8>) -> (x: Seq<u8>)
     requires
         opens_conn(h, cfg, ls, at),
@@ -369,7 +365,6 @@ proof fn lemma_opens_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int, d: 
 }
 
 /// Where the datagram goes: nowhere but to a new connection, or the table is full.
-#[verifier::spinoff_prover]
 proof fn lemma_begun_route(t: quic::route::SpecTable, d: Seq<u8>, x: Seq<u8>)
     requires
         initial_of(d) is Some,
@@ -416,7 +411,6 @@ proof fn lemma_begun_born(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// `begun_ok`, from the unit that took the datagram up.
-#[verifier::spinoff_prover]
 pub proof fn lemma_lift_begun(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, at: int)
     requires
         run_told(h, cfg, run, units, ls),
@@ -470,7 +464,6 @@ proof fn lemma_begun_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_begun_is(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         opens_conn(h, cfg, ls, at) && !ends_in_given(h, cfg, ls, at) ==> unlucky_turn(h, ls, at) || client_met(h, cfg, ls, at),
@@ -674,7 +667,6 @@ proof fn lemma_begun_new(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// What the unit did.
-#[verifier::spinoff_prover]
 proof fn lemma_met_how(old: SpecServer, u: Unit, new: SpecServer, d: Seq<u8>, from: Addr, now: u64)
     requires
         took(old, u, new, d, from, now),
@@ -724,7 +716,6 @@ proof fn lemma_begun_retry(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit
 }
 
 /// Where the Retry is in the history: right behind the datagram.
-#[verifier::spinoff_prover]
 proof fn lemma_retry_next(h: Seq<Ev>, old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: quictls::api_spec::qs_view::SpecRand, new: SpecServer,
     at: int)
     requires

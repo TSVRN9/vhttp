@@ -58,7 +58,6 @@ proof fn lemma_long_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: n
 }
 
 /// The longest of the addresses' is that of any one of them, or longer.
-#[verifier::spinoff_prover]
 proof fn lemma_long_has(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat, x: Addr)
     requires
         0 < n <= a.len(),
@@ -150,7 +149,6 @@ proof fn lemma_view_theirs(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World,
 }
 
 /// At view `k`, where a wait until `until` began.
-#[verifier::spinoff_prover]
 pub proof fn lemma_view_idle(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, until: Option<u64>, t: int)
     requires
         server_ok_run(h, cfg, run, units),

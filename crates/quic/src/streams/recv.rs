@@ -989,7 +989,6 @@ impl Streams {
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 /// The entry `i` at the queue's head: queued and in order (split from `deliver_at_head_b` for the rlimit).
-#[verifier::spinoff_prover]
 proof fn lemma_head_at(s0: Streams, i: int)
     requires
         s0.wf(),

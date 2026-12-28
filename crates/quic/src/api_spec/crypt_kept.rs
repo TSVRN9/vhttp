@@ -55,7 +55,6 @@ proof fn lemma_flies(r: LdRun, p: (u64, u64)) -> (y: int)
 }
 
 /// A step acknowledged byte `o`, or a packet in flight has CRYPTO data.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_got(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
     requires
         conn_crypt(v),
@@ -91,6 +90,55 @@ pub proof fn lemma_hs_got(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
         let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
         assert(fs.contains(fs[i]));
         (t, y, fs[i])
+    }
+}
+
+/// Byte `o` is in the frame `g` of record `y`, which is in flight in the Handshake space.
+pub open spec fn flies_low(r: LdRun, y: int, g: RecFrame, o: nat) -> bool {
+    &&& 0 <= y < r.now_state().fl[1].len() && r.now_state().fl[1][y].frames.contains(g)
+    &&& g matches RecFrame::Crypto { off, len } && off <= o < off + len
+}
+
+/// RFC 9000 §13.3: a byte already sent, with nothing due to send again, was acknowledged or is in a packet in flight.
+#[verifier::spinoff_prover]
+pub proof fn lemma_hs_sent(v: SpecConn, o: nat) -> (r: (int, int, RecFrame))
+    requires
+        conn_crypt(v),
+        ctx_sound(v),
+        flown(v),
+        v.live.live_h,
+        !v.v_crypto_due(PacketKind::Handshake),
+        o < v.crypto.ctx_h.sent_end_spec(),
+        !rec_has_backlog(v.ld.now_state().v),
+    ensures
+        flies_low(v.ld, r.1, r.2, o) || got_low(v.ld, r.0, r.1, r.2, o),
+{
+    let (c, r, k) = (v.crypto.ctx_h, v.ld, PacketKind::Handshake);
+    super::conn_vocab::unfold::lemma_unfold_v_crypto_due(v, k);
+    c.lemma_wf();
+    c.lemma_byte_at(o);
+    if c.ackd(o) {
+        assert(took_low(r, r.steps.len() as int, 1, o)) by {
+            reveal(crypt);
+        }
+        reveal(took_low);
+        let (t, y) = choose|t: int, y: int| 0 <= t < r.steps.len() && #[trigger] acks_low(r, t, 1, y) && bears(r.at(t).fl[1][y].frames, Claim::Crypto { at: o as int });
+        let fs = r.at(t).fl[1][y].frames;
+        let i = choose|i: int| 0 <= i < fs.len() && ((#[trigger] fs[i]) matches RecFrame::Crypto { off, len } && off <= o < off + len);
+        assert(fs.contains(fs[i]));
+        (t, y, fs[i])
+    } else {
+        let p = choose|p: (u64, u64)| #[trigger] c.flight_spec().contains(p) && p.0 <= o < p.1;
+        assert(rides(r.now_state(), 1, (None, p))) by {
+            reveal(flown);
+        }
+        reveal(rides);
+        let s = r.now_state();
+        let y = choose|y: int| 0 <= y < s.fl[1].len() && piece_in(#[trigger] s.fl[1][y], (None, p));
+        let fs = s.fl[1][y].frames;
+        let i = choose|i: int| 0 <= i < fs.len() && desc_piece(#[trigger] fs[i]) == Some((None::<u64>, p));
+        assert(fs.contains(fs[i]));
+        (0, y, fs[i])
     }
 }
 

@@ -27,7 +27,6 @@ pub open spec fn sent_as(a: Seq<Act>, out: Seq<SpecOutDatagram>) -> bool {
 }
 
 /// A number processed is one opened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_got_opened(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: PacketKind, n: u64)
     requires
         took(h, a, rx),
@@ -64,7 +63,6 @@ pub proof fn lemma_got_opened(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: Packet
 }
 
 /// The acts by which the first `i` packets were taken.
-#[verifier::spinoff_prover]
 pub proof fn lemma_acts_cut(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, i: int) -> (m: int)
     requires
         took(h, a, rx),
@@ -96,7 +94,6 @@ pub proof fn lemma_acts_cut(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, i: int) -> 
 }
 
 /// And the packets that the first `m` acts took.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pkts_cut(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, m: int) -> (i: int)
     requires
         took(h, a, rx),
@@ -140,7 +137,6 @@ proof fn lemma_below(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: PacketKind, n: 
 }
 
 /// The minimum rose past it: it may be forgotten.
-#[verifier::spinoff_prover]
 proof fn lemma_rose(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: PacketKind, i: int, m: u64, n: u64)
     requires
         took(h, a, rx),
@@ -155,7 +151,6 @@ proof fn lemma_rose(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: PacketKind, i: i
 }
 
 /// What the acts let go of, the logs did.
-#[verifier::spinoff_prover]
 proof fn lemma_let_go(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, k: PacketKind, n: u64)
     requires
         took(h, a, rx),
@@ -204,7 +199,6 @@ proof fn lemma_acks_in(now: u64, to: Addr, ps: Seq<SpecOutPacket>, k: PacketKind
 }
 
 /// What the acts acknowledged, the log did.
-#[verifier::spinoff_prover]
 proof fn lemma_acked(h: Seq<Ev>, a: Seq<Act>, out: Seq<SpecOutDatagram>, k: PacketKind, n: u64)
     requires
         sent_as(a, out),
@@ -278,7 +272,6 @@ proof fn lemma_act_at(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, j: int) -> (i: in
 }
 
 /// The record is full, and the lowest run holds a number that waits for its one ACK.
-#[verifier::spinoff_prover]
 proof fn lemma_awaited(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, out: Seq<SpecOutDatagram>, k: PacketKind, lows: Seq<u64>, u: u64) -> (i: int)
     requires
         took(h, a, rx),
@@ -307,7 +300,6 @@ proof fn lemma_awaited(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, out: Seq<SpecOut
 }
 
 /// A number that the connection refuses, with the logs `rx` and `out`, was opened, or the record that the acts give has no room for it.
-#[verifier::spinoff_prover]
 pub proof fn lemma_refused_acts(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, out: Seq<SpecOutDatagram>, k: PacketKind, n: u64)
     requires
         took(h, a, rx),

@@ -127,7 +127,6 @@ proof fn lemma_key_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>,
     crate::heard_fold::lemma_keys(h, cfg, l, l.acts, log, log.len() as int, PacketKind::OneRtt, g, key);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq<TlsCall>, d: Seq<u8>, g: nat, off: nat, seen: nat, key: SpecKeyPair)
     requires
         packet_at(d, off),
@@ -143,7 +142,6 @@ proof fn lemma_shows(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, log: Seq
 }
 
 /// A packet that showed a generation, by the log, showed it by the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>, d: Seq<u8>, g: nat) -> (r: (nat, Option<u64>))
     requires
         told_by(h, cfg.chains, l, log),
@@ -161,7 +159,6 @@ pub proof fn lemma_shown(h: Seq<Ev>, cfg: SpecConfig, l: Life, log: Seq<TlsCall>
 }
 
 /// The key phase of an open connection: the last generation used, or the next, begun by the client.
-#[verifier::spinoff_prover]
 proof fn lemma_phase_there(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig, c: ConnId, at: int)
     requires
         slots_led(s, w),
@@ -192,7 +189,6 @@ proof fn lemma_phase_there(s: SpecServer, w: World, h: Seq<Ev>, cfg: SpecConfig,
 }
 
 /// The packets opened in the generation in use bar the one before it from a packet with a higher number, or there is none before it.
-#[verifier::spinoff_prover]
 proof fn lemma_next_tried(a: Seq<Act>, x: SpecKeyPhase, pn: u64)
     requires
         kp_inv(x),
@@ -212,7 +208,6 @@ proof fn lemma_next_tried(a: Seq<Act>, x: SpecKeyPhase, pn: u64)
 }
 
 /// The number of a 1-RTT packet that opens is the one its header protection gives.
-#[verifier::spinoff_prover]
 proof fn lemma_opens_pn(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, d: Seq<u8>, off: nat, g: nat, p: SpecPlain, bad: bool)
     requires
         opens_under(h, cfg, z, a, d, off, g, p, bad),
@@ -231,7 +226,6 @@ proof fn lemma_opens_pn(h: Seq<Ev>, cfg: SpecConfig, z: Life, a: Seq<Act>, d: Se
     );
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_number(b: Seq<u8>, ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>, p: SpecPlain)
     requires
         ks.len() == 3 && lg.len() == 3 && ks[2] is Some,
@@ -290,7 +284,6 @@ pub proof fn lemma_must_tries(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, q: 
 }
 
 /// `shown_before` reads of a life its ID and its transport parameters.
-#[verifier::spinoff_prover]
 proof fn lemma_shown_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, z: Life, a: Seq<Act>, at: int, g: nat)
     requires
         l.odcid == z.odcid && l.tp == z.tp,
@@ -322,7 +315,6 @@ pub open spec fn led_here(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId,
     &&& forall|i: int| at_read(h, z, at).len() <= i < l.acts.len() ==> !is_rx(#[trigger] l.acts[i]) && !(l.acts[i] is Tick) && !(l.acts[i] is Dropped)
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId, l: Life, m: Life, z: Life, at: int)
     requires
         led_here(h, cfg, s, c, l, m, z, at),
@@ -344,7 +336,6 @@ pub proof fn lemma_brought(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, c: ConnId
 }
 
 /// The datagram went to the connection, which was open and had room.
-#[verifier::spinoff_prover]
 proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: Life, z: Life, at: int, d: Seq<u8>, from: Addr)
     requires
         datagram_answered(h, cfg, q, z, l.acts.len(), m.acts.len(), at, d, from),
@@ -366,7 +357,6 @@ proof fn lemma_each(h: Seq<Ev>, cfg: SpecConfig, q: SpecQuicServer, l: Life, m: 
 }
 
 /// The slot's addresses and the acts.
-#[verifier::spinoff_prover]
 pub proof fn lemma_shut_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, from: Addr)
     requires
         amps_told(h, s, w),
@@ -593,7 +583,6 @@ proof fn lemma_given_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// It was open and had room.
-#[verifier::spinoff_prover]
 proof fn lemma_open_out(h: Seq<Ev>, cfg: SpecConfig, s: SpecServer, w: World, c: ConnId, l: Life, m: Life, z: Life, at: int, d: Seq<u8>, from: Addr)
     requires
         view_known(h, cfg, l, s.slots[c]),
@@ -644,7 +633,6 @@ pub proof fn lemma_paths_there(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
 }
 
 /// What a unit that took a datagram up leaves of the history.
-#[verifier::spinoff_prover]
 pub proof fn lemma_unit_took(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int)
     requires
         run_ok(h, cfg, run, units),
@@ -701,7 +689,6 @@ proof fn lemma_one_heard(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// Every one.
-#[verifier::spinoff_prover]
 pub proof fn lemma_all_heard_out(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>)
     requires
         run_told(h, cfg, run, units, ls),

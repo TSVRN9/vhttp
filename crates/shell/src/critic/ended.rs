@@ -50,7 +50,6 @@ proof fn lemma_cut_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int)
 }
 
 /// The end that begins with `a`.
-#[verifier::spinoff_prover]
 proof fn lemma_end_begins(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
     requires
         a.len() > 0 && a.last() is Opened,

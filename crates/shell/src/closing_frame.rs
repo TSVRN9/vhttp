@@ -229,7 +229,6 @@ pub open spec fn acts_so(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: u
 }
 
 /// Frame `j` of act `n`'s packet retires the ID that the packet went to.
-#[verifier::spinoff_prover]
 proof fn lemma_retire_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, j: int)
     requires
         0 <= n < a.len(),
@@ -279,7 +278,6 @@ proof fn lemma_clash_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: 
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_buffer_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m: int, k: PacketKind, i: int)
     requires
         0 <= m <= frames_in(h, a).len(),
@@ -291,7 +289,6 @@ proof fn lemma_buffer_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, m:
     assert(may_close(h, cfg, l, a, false, CRYPTO_BUFFER_EXCEEDED));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_broken_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, c: u64)
     requires
         act_broken(h, cfg, a, n, c),
@@ -321,7 +318,6 @@ pub proof fn lemma_frame_place(h: Seq<Ev>, a: Seq<Act>, n: int)
 }
 
 /// Frame `j` of the packet that act `n`, the last to open one, took in: what `lemma_frame_judged` says of it is said of the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_frame_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: int, j: int, c: u64)
     requires
         0 <= n < a.len(),
@@ -355,7 +351,6 @@ proof fn lemma_frame_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: 
 }
 
 /// `a` had sent `out` when it took in its last packet, act `n`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sent_then(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, log: Seq<SpecOutDatagram>, n: int, out: Seq<SpecOutDatagram>)
     requires
         placed(a, rx),
@@ -385,7 +380,6 @@ pub proof fn lemma_sent_then(h: Seq<Ev>, a: Seq<Act>, rx: Seq<RxPkt>, log: Seq<S
 }
 
 /// The frames before the `j`th of the last packet, as quic and the acts have them.
-#[verifier::spinoff_prover]
 pub proof fn lemma_before(h: Seq<Ev>, a: Seq<Act>, n: int, l0: Seq<RxPkt>, x: RxPkt, j: int)
     requires
         0 <= n < a.len(),
@@ -436,7 +430,6 @@ proof fn lemma_ended_by(v: SpecConn, c: u64) -> (j: int)
 }
 
 /// The frame that ended the connection `v`, whose packets `a` took in, is a violation or a permission in `a`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, v: SpecConn, c: u64)
     requires
         frame_ended(v),

@@ -49,10 +49,12 @@ verus! {
 // The clause
 // =====================================================================================================================
 
-/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes.
+/// The slot has a path to `x`, and none that can be sent on: it has no connection ID of the client's, or carries no 1200 bytes. A client
+/// whose connection ID is zero-length is short of none (RFC 9000 §9): for it only the second is left.
 pub open spec fn shut(s: SpecSlot, x: Addr) -> bool {
     &&& exists|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x
-    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p)
+    &&& forall|p: PathId| #[trigger] s.addrs.contains_key(p) && s.addrs[p] == x ==> !reaches(s.q.h3s.conn.paths.paths, p) && (
+    s.q.h3s.conn.cids.peer_cids.zero_len_spec() ==> has_dcid(s.q.h3s.conn.paths.paths, p))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3
@@ -534,7 +536,7 @@ proof fn lemma_there(p: SpecConn, s: SpecSlot, path: PathId, a: Seq<Act>, n: int
             assert(plains(b)[i].kind == PacketKind::OneRtt);
         }
     }
-    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames)) by {
+    assert(path_followed(q.paths.paths, path, a[m - 1]->Opened_p.frames, q.cids.peer_cids.zero_len_spec())) by {
         reveal(rx_followed);
     }
     assert(probing(a[m - 1]->Opened_p.frames) == frames_probe(a[m - 1]->Opened_p.frames));
@@ -625,7 +627,6 @@ proof fn lemma_road_all(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, n
 // =====================================================================================================================
 
 /// What unit `k` goes by: the lives and their connections at both of its views.
-#[verifier::spinoff_prover]
 proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -651,7 +652,6 @@ proof fn lemma_road_facts(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// One more unit, of the lives and of the whole ones.
-#[verifier::spinoff_prover]
 proof fn lemma_next_of(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         0 <= k < units.len(),
@@ -705,7 +705,6 @@ proof fn lemma_road_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// The connections of a run follow their clients.
-#[verifier::spinoff_prover]
 pub proof fn lemma_roads_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
         server_ok_run(h, cfg, run, units),

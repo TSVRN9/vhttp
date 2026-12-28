@@ -181,7 +181,10 @@ pub open spec fn is_bad(r: Result<(Option<SpecPlain>, nat), (u64, SpecPlain)>, g
 #[verifier::opaque]
 pub open spec fn bad_ok(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, off: nat, gen: nat, seen: nat, code: u64,
     p: SpecPlain) -> bool {
-    exists|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && is_bad(removed(a, d, off, seen, p.kind, key), gen, code, p)
+    &&& exists|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, seen, p, key) && is_bad(removed(a, d, off, seen, p.kind, key), gen, code, p)
+    // an Initial packet is refused only while its keys are there when its turn comes: no packet before it, of its datagram either,
+    // took them (RFC 9001 §4.9.1)
+    &&& p.kind is Initial ==> !gone(cfg, tp, a, p.kind)
 }
 
 /// The bytes TLS is given are the next of the client's stream at that level, as the packets taken carried it.

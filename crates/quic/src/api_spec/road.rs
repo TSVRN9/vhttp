@@ -17,7 +17,7 @@ use crate::codes::{AEAD_CONF_LIMIT, MAX_CID_LEN, PN_MAX};
 use crate::datagram::PathId;
 use crate::path::{PathState, SpecPath};
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_has_backlog, stale_left, BURST, N_DATA};
+use crate::api::recovery::{rec_has_backlog, stale_left, BURST, MAX_RECORDS, N_DATA};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::evict::path_slot;
 #[cfg(verus_keep_ghost)]
@@ -106,7 +106,6 @@ pub open spec fn on_open_road(v: SpecConn) -> bool {
 //# When a PTO timer expires, a sender MUST send at least one ack-
 //# eliciting packet in the packet number space as a probe.
 /// There a 1-RTT probe always fits, while a packet number is left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_probe_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -133,7 +132,6 @@ pub proof fn lemma_probe_fits(v: SpecConn)
 
 /// Before the handshake is complete, once a Handshake packet came: a Handshake probe always fits, and a poll that left none it could send
 /// left none owed.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_probe_gone(v: SpecConn)
     requires
         road_ok(v),
@@ -172,7 +170,6 @@ pub proof fn lemma_hs_probe_gone(v: SpecConn)
 }
 
 /// Nor does anything keep that probe's timer from being set.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_pto_free(v: SpecConn)
     requires
         road_ok(v),
@@ -248,7 +245,6 @@ pub open spec fn unheld(r: SpecRecovery, q: PathId) -> bool {
 }
 
 /// On an open road a full 1-RTT datagram goes, unless loss recovery holds it back or no packet number is left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_full_fits(v: SpecConn)
     requires
         road_ok(v),
@@ -281,7 +277,6 @@ pub proof fn lemma_full_fits(v: SpecConn)
 
 /// Before the handshake is complete, once a Handshake packet came: a poll that found nothing more to send left no CRYPTO data of the Handshake
 /// space that could go.
-#[verifier::spinoff_prover]
 pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     requires
         road_ok(v),
@@ -320,6 +315,48 @@ pub proof fn lemma_hs_crypto_gone(v: SpecConn)
     lemma_unfold_v_crypto_fits(v, k);
     lemma_unfold_v_crypto_out(v);
     assert(v.v_crypto_fits(k));
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+//# An endpoint MUST NOT delay transmission of a
+//# packet containing a PATH_RESPONSE frame unless constrained by
+//# congestion control.
+/// On an open road a poll that found nothing more to send left the active path no PATH_RESPONSE owed, while congestion control leaves
+/// room for a full datagram and a record is left.
+#[verifier::spinoff_prover]
+pub proof fn lemma_echoes_gone(v: SpecConn)
+    requires
+        road_ok(v),
+        on_open_road(v),
+        v.v_live(PacketKind::OneRtt),
+        v.v_phase_spec() is Open,
+        v.v_paths_out(),
+        v.rs matches Some(r) && {
+            let q = path_slot(v.paths.paths.active_spec());
+            &&& !rec_has_backlog(r)
+            &&& r.space_gen[2] == 0
+            &&& r.space_count[0] + r.space_count[1] + r.space_count[2] < MAX_RECORDS
+            &&& r.cc[q].bytes_in_flight + MAX_DATAGRAM <= r.cc[q].cwnd
+            &&& r.burst_sent + MAX_DATAGRAM <= BURST
+        },
+    ensures
+        v.paths.paths.path(v.paths.paths.active_spec()).responses.len() == 0,
+{
+    reveal(road_ok);
+    let (ps, r) = (v.paths.paths, v.rs->0);
+    let id = ps.active_spec();
+    let p = ps.path(id);
+    assert(free_path(p));
+    assert(ps.ever(id) ==> tr(ps, id) == p.amp_trace);
+    lemma_never_small(p.amp_trace);
+    assert(val_of(p).mtu_failed == p.mtu_failed);
+    assert(r.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(r) == 0);
+    lemma_unfold_v_phase_spec(v);
+    lemma_unfold_v_live(v, PacketKind::OneRtt);
+    lemma_unfold_v_paths_out(v);
+    lemma_unfold_v_path_owes(v, id);
+    lemma_unfold_v_path_fits(v, id);
 }
 
 /// So a poll that found nothing more to send left no frame owed that may go in a 1-RTT packet.

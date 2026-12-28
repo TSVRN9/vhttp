@@ -10,7 +10,7 @@ use crate::pathed::*;
 use crate::roads::*;
 use crate::theorem::*;
 use crate::woven::*;
-use quic::api_spec::conn_paths::reaches;
+use quic::api_spec::conn_paths::{has_dcid, reaches};
 use quic::datagram::PathId;
 use quic::route::ConnId;
 
@@ -30,14 +30,16 @@ pub open spec fn mover(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId
     whole_of(run, units, k + 1)[led_of(run, units, k).0.who[c]][m - 1]
 }
 
-/// It stayed at another address, with path `p` to the new one there to send on.
+/// It stayed at another address, with path `p` to the new one there to send on, or with `p` there and a client whose connection ID is
+/// zero-length, so that no ID was missing (the server before docs/rca/2026-12-27-moved-client-without-a-cid.md).
 pub proof fn lemma_left_behind_rejects(run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, m: int, p: PathId)
     requires
         moving(run, units, k, c, m),
         road(run[k + 1], c) != ev_peer(run[k + 1].hist[mover(run, units, k, c, m)->Opened_at]),
         run[k + 1].slots[c].addrs.contains_key(p),
         run[k + 1].slots[c].addrs[p] == ev_peer(run[k + 1].hist[mover(run, units, k, c, m)->Opened_at]),
-        reaches(run[k + 1].slots[c].q.h3s.conn.paths.paths, p),
+        reaches(run[k + 1].slots[c].q.h3s.conn.paths.paths, p) || run[k + 1].slots[c].q.h3s.conn.cids.peer_cids.zero_len_spec()
+            && !run[k + 1].slots[c].q.h3s.conn.paths.paths.path(p).mtu_failed,
     ensures
         !roads_told(run, units),
 {

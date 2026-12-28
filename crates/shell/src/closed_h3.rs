@@ -112,7 +112,6 @@ pub proof fn lemma_stop_kept(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// The last clock read is no earlier than any, so it came after the request too.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_last(h: Seq<Ev>, a: Seq<Act>)
     requires
         stop_ticked(h, a),
@@ -150,7 +149,6 @@ proof fn lemma_born_recv(s: SpecServer, w: World, j: int)
 }
 
 /// A stopping server's step on the connection of `w`'s life `j`: that life has ticked at the turn's clock.
-#[verifier::spinoff_prover]
 pub proof fn lemma_part_ticked(s: SpecServer, w: World, j: int)
     requires
         world_ok(s, w),
@@ -202,7 +200,6 @@ pub open spec fn ended_so(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer) -> bool {
 }
 
 /// Only the client's streams are read, so what is read of the others does not count.
-#[verifier::spinoff_prover]
 proof fn lemma_ends_even(fs: Seq<SpecFrame>, r: ReadTo, r2: ReadTo, c: u64)
     requires
         ends_with(fs, r, c),
@@ -277,7 +274,6 @@ proof fn lemma_used_same(a: Seq<Act>, b: Seq<Act>)
 }
 
 /// A reason stays while what was taken in and read does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_so_kept(h: Seq<Ev>, h2: Seq<Ev>, p: SpecQuicServer, q: SpecQuicServer, a: Seq<Act>, b: Seq<Act>, c: u64)
     requires
         app_so(h, p, a, c),
@@ -344,7 +340,6 @@ proof fn lemma_goaway_longer(q: SpecQuicServer)
 }
 
 /// A stopping server ends an open connection after it said so.
-#[verifier::spinoff_prover]
 proof fn lemma_parted_with(p: SpecQuicServer, q: SpecQuicServer, now: u64)
     requires
         part_step(p, true, now, q) || !p.h3s.started,
@@ -499,7 +494,6 @@ proof fn lemma_parted_bye(a: Seq<Act>, b: Seq<Act>, p: SpecQuicServer, q: SpecQu
 }
 
 /// The connection that made the close says so of the life, which did `b` and then read what it had not said yet.
-#[verifier::spinoff_prover]
 proof fn lemma_app_now(h: Seq<Ev>, u: Unit, a: Seq<Act>, b: Seq<Act>, p: Option<SpecQuicServer>, q: SpecQuicServer, c: u64, at: Option<int>)
     requires
         unit_app(u, p, q, c),
@@ -603,7 +597,6 @@ pub open spec fn slots_owned(s: SpecServer) -> bool {
 }
 
 /// At each view of a run.
-#[verifier::spinoff_prover]
 proof fn lemma_slots_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -618,7 +611,6 @@ proof fn lemma_slots_owned(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The life of the connection that a stopping server parts with.
-#[verifier::spinoff_prover]
 proof fn lemma_part_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         app_step(old, u, new, w, w2),
@@ -636,7 +628,6 @@ proof fn lemma_part_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2:
 }
 
 /// What `slots_owned` says of slot `c`.
-#[verifier::spinoff_prover]
 proof fn lemma_own_at(old: SpecServer, new: SpecServer, c: ConnId)
     requires
         slots_owned(old),
@@ -653,7 +644,6 @@ proof fn lemma_own_at(old: SpecServer, new: SpecServer, c: ConnId)
 }
 
 /// The life of an open connection had read what its HTTP/3 had.
-#[verifier::spinoff_prover]
 proof fn lemma_read_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId, y: u64)
     requires
         app_step(old, u, new, w, w2),
@@ -728,7 +718,6 @@ proof fn lemma_app_fresh(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 }
 
 /// Slot `c` over a unit.
-#[verifier::spinoff_prover]
 proof fn lemma_app_slot(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         app_step(old, u, new, w, w2),
@@ -803,7 +792,6 @@ proof fn lemma_app_stale(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 }
 
 /// Every slot over a unit.
-#[verifier::spinoff_prover]
 proof fn lemma_apps_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         app_step(old, u, new, w, w2),
@@ -819,7 +807,6 @@ proof fn lemma_apps_unit(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 }
 
 /// At every view of a run.
-#[verifier::spinoff_prover]
 pub proof fn lemma_apps_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -837,7 +824,6 @@ pub proof fn lemma_apps_upto(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, 
 }
 
 /// A step of a run adds to the history, and a stopping server's comes after the request to stop.
-#[verifier::spinoff_prover]
 proof fn lemma_part_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -851,7 +837,6 @@ proof fn lemma_part_read(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 }
 
 /// The step of a run is one.
-#[verifier::spinoff_prover]
 proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -880,7 +865,6 @@ proof fn lemma_app_step(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
 }
 
 /// The lives after a unit have the acts it gave them.
-#[verifier::spinoff_prover]
 proof fn lemma_led_same(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         0 <= i < units.len(),
@@ -894,7 +878,6 @@ proof fn lemma_led_same(run: Seq<SpecServer>, units: Seq<Unit>, i: int)
 }
 
 /// Lives with the same acts.
-#[verifier::spinoff_prover]
 proof fn lemma_apps_filled(s: SpecServer, w: World, f: World)
     requires
         apps_told(s, w),
@@ -908,7 +891,6 @@ proof fn lemma_apps_filled(s: SpecServer, w: World, f: World)
     reveal(apps_told);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_apps_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, i: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -928,7 +910,6 @@ proof fn lemma_apps_on(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
     lemma_apps_filled(new, w2, led_of(run, units, i + 1).0);
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_apps_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World)
     requires
         app_step(old, u, new, w, w2),
@@ -951,7 +932,6 @@ proof fn lemma_apps_next(old: SpecServer, u: Unit, new: SpecServer, w: World, w2
 }
 
 /// The slot was there and led the same life.
-#[verifier::spinoff_prover]
 proof fn lemma_slot_was(old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         worlds_on(old, u, new, w, w2),
@@ -994,7 +974,6 @@ proof fn lemma_quiet_app(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// A connection that a transmit unit leaves closed with an application error was so before.
-#[verifier::spinoff_prover]
 proof fn lemma_transmit_app(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
     requires
         sent_ok(old, slot, now, new),
@@ -1014,7 +993,6 @@ proof fn lemma_transmit_app(old: SpecServer, slot: ConnId, now: u64, new: SpecSe
 }
 
 /// One call.
-#[verifier::spinoff_prover]
 proof fn lemma_one_app(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Option<PathId>, out: Seq<u8>)
     requires
         transmit_step(a, now, b, r, out),
@@ -1036,7 +1014,6 @@ proof fn lemma_one_app(a: SpecQuicServer, now: u64, b: SpecQuicServer, r: Option
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_chain_app(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, chain: Seq<SpecQuicServer>, paths: Seq<PathId>, j: int)
     requires
         sends_chain(old, slot, now, new, chain, paths),
@@ -1073,7 +1050,6 @@ proof fn lemma_new_unsent(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
 }
 
 /// Only the client's streams are read.
-#[verifier::spinoff_prover]
 pub proof fn lemma_odd_unread(s: SpecServer, w: World, j: int, x: u64)
     requires
         h3_told(s, w),
@@ -1114,7 +1090,6 @@ proof fn lemma_odd_acts(h: Seq<Ev>, a: Seq<Act>, n: int, x: u64)
 // =====================================================================================================================
 
 /// The bytes read of stream `x`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_read_same(h: Seq<Ev>, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64)
     requires
         fs == bare(frames_in(h, a)),
@@ -1129,7 +1104,6 @@ pub proof fn lemma_read_same(h: Seq<Ev>, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64
 }
 
 /// The client's critical streams are the same ones.
-#[verifier::spinoff_prover]
 pub proof fn lemma_opened_same(h: Seq<Ev>, l: Life, a: Seq<Act>, hd: spec_fn(u64) -> Seq<u8>, x: u64, k: UniKind)
     requires
         forall|y: u64| #[trigger] hd(y) == read_bytes(h, a, y),
@@ -1154,7 +1128,6 @@ pub proof fn lemma_opened_same(h: Seq<Ev>, l: Life, a: Seq<Act>, hd: spec_fn(u64
 }
 
 /// Bytes read that end the connection are `rfc_h3_close`'s, and are some.
-#[verifier::spinoff_prover]
 proof fn lemma_bytes_judged(h: Seq<Ev>, l: Life, a: Seq<Act>, fs: Seq<SpecFrame>, x: u64, c: u64)
     requires
         fs == bare(frames_in(h, a)),
@@ -1189,7 +1162,6 @@ pub open spec fn quic_none(b: Seq<u8>) -> bool {
 }
 
 /// Up to act `i` the life gives the reason too, if it only sent since act `n`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ended_till(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, n: int, i: int)
     requires
         ended_so(h, a, q),
@@ -1238,7 +1210,6 @@ pub proof fn lemma_ended_later(h: Seq<Ev>, h2: Seq<Ev>, a: Seq<Act>, q: SpecQuic
 }
 
 /// The streams that the client allows us by the log are those that it does by the acts.
-#[verifier::spinoff_prover]
 proof fn lemma_few_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
     requires
         too_few_uni(q),
@@ -1267,7 +1238,6 @@ pub open spec fn out_in(q: SpecQuicServer, l: Life) -> bool {
 }
 
 /// The handshake is complete by the acts if it is by the log.
-#[verifier::spinoff_prover]
 proof fn lemma_done_judged(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, q: SpecQuicServer)
     requires
         q.tls.cfg == cfg.chains && q.tls.tp == l.tp,

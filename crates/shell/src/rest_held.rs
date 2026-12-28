@@ -45,7 +45,7 @@ use crate::home_begun::{begun_as, lemma_begun, settled_in};
 
 verus! {
 
-/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, no RETIRE_CONNECTION_ID (but for `retires_said`) and no STOP_SENDING, and by a
+/// While the handshake is complete and a full datagram may go: no HANDSHAKE_DONE is owed, no RETIRE_CONNECTION_ID and no STOP_SENDING, and by a
 /// server whose configuration lets a client speak HTTP/3 no credit, for the connection or a stream.
 #[verifier::opaque]
 pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
@@ -53,7 +53,7 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
     &&& may_go(h, cfg, l, a) ==> crate::home_crypto::hs_crypto_quiet(h, cfg, l, a)
     &&& hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) ==> {
         &&& !owes_done(h, cfg, l, a)
-        &&& !retires_said(h, cfg, a) ==> forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
+        &&& forall|seq: u64| !#[trigger] owes_retire(h, cfg, a, seq)
         &&& streams_quiet(h, cfg, a)
         &&& bytes_quiet(h, a)
         &&& ends_quiet(h, l, a)
@@ -65,7 +65,6 @@ pub open spec fn none_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) ->
 }
 
 /// What the shell called on a connection it moved before unit `k`, itself no such call, ended before it.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_work(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
     requires
         run.len() == units.len() + 1,
@@ -88,8 +87,7 @@ proof fn lemma_cut_work(run: Seq<SpecServer>, units: Seq<Unit>, k: int, i: int)
 }
 
 /// The polls before unit `k`, itself no transmit, ended before it.
-#[verifier::spinoff_prover]
-proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+pub proof fn lemma_cut_polls(run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
         run.len() == units.len() + 1,
         0 <= k < units.len(),
@@ -151,7 +149,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     if hs_complete(g, cfg, l, a) && may_go(g, cfg, l, a) && !spent(g, cfg, l, a) {
         lemma_home_owed(g, cfg, ls, r2, u2, k, c, x);
         lemma_done_kept(g, cfg, ls, r2, u2, k, c, x);
-        assert forall|seq: u64| !retires_said(g, cfg, a) implies !#[trigger] owes_retire(g, cfg, a, seq) by {
+        assert forall|seq: u64| !#[trigger] owes_retire(g, cfg, a, seq) by {
             crate::home_retires::lemma_retires_kept(g, cfg, ls, r2, u2, k, c, x, seq);
         }
         lemma_streams_quiet(g, cfg, ls, r2, u2, k, c, x);
@@ -166,8 +164,7 @@ pub proof fn lemma_held_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
     }
 }
 
-#[verifier::spinoff_prover]
-proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
+pub proof fn lemma_done_at(q: SpecQuicServer, s: SpecServer, c: ConnId, until: Option<u64>)
     requires
         crate::settled::clocked_ok(s, Some(until)),
         s.slots.contains_key(c) && s.slots[c].q == q,

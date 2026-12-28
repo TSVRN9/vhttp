@@ -185,7 +185,6 @@ pub open spec fn read_by(v: SpecH3Server, evs: Seq<SpecStreamEvent>) -> spec_fn(
 }
 
 /// One stream of `lemma_cut_ended`.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_upto(c0: SpecConn, o: SpecH3Server, v: SpecH3Server, fs: Seq<SpecFrame>, gs: Seq<SpecFrame>, k: int, x: u64)
     requires
         c0.streams.streams is None,
@@ -208,7 +207,6 @@ proof fn lemma_cut_upto(c0: SpecConn, o: SpecH3Server, v: SpecH3Server, fs: Seq<
 }
 
 /// The event that ended it ends it by the frames.
-#[verifier::spinoff_prover]
 proof fn lemma_cut_with(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, k: int, c: u64)
     requires
         c0.streams.streams is None,
@@ -246,7 +244,6 @@ proof fn lemma_cut_with(c0: SpecConn, v: SpecH3Server, fs: Seq<SpecFrame>, k: in
 
 /// What HTTP/3 had read when the events up to `k`, a reason to close with `c` (`cut_why`), were given to it, `o` being the server before
 /// the call, whose streams took the frames `gs` since.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_ended(
     c0: SpecConn,
     o: SpecH3Server,

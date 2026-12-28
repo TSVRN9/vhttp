@@ -180,11 +180,20 @@ pub open spec fn turns_away(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
     (last_tick(a) matches Some(t) && stopped(h, t)) && kept_out_by(l, id)
 }
 
-/// The GOAWAY identifiers our control stream has carried up to `n` bytes.
-pub open spec fn goaways_in(l: Life, n: nat) -> Seq<u64> {
-    choose|gs: Seq<u64>| (ctrl_preamble() + goaway_frames(gs)).is_prefix_of(l.out[3]) && (ctrl_preamble() + goaway_frames(gs)).len() <= n
-        && forall|g2: Seq<u64>| (#[trigger] goaway_frames(g2)).len() > goaway_frames(gs).len() && (ctrl_preamble()
-            + goaway_frames(g2)).is_prefix_of(l.out[3]) ==> (ctrl_preamble() + goaway_frames(g2)).len() > n
+/// Our SETTINGS and then GOAWAYs of the identifiers `gs` are in the first `n` bytes of `out`, what our control stream carries. (Varints, as in `goaways_ok`: the bytes of a
+/// number no GOAWAY can carry are those of 0.)
+pub open spec fn goaways_by(out: Seq<u8>, n: nat, gs: Seq<u64>) -> bool {
+    varints(gs) && (ctrl_preamble() + goaway_frames(gs)).is_prefix_of(out) && (ctrl_preamble() + goaway_frames(gs)).len() <= n
+}
+
+/// Every GOAWAY identifier in the first `n` of them: none before our SETTINGS went whole.
+pub open spec fn goaways_in(out: Seq<u8>, n: nat) -> Seq<u64> {
+    if goaways_by(out, n, Seq::empty()) {
+        choose|gs: Seq<u64>| #[trigger] goaways_by(out, n, gs) && forall|g2: Seq<u64>| #[trigger] goaways_by(out, n, g2) ==> goaway_frames(g2).len()
+            <= goaway_frames(gs).len()
+    } else {
+        Seq::empty()
+    }
 }
 
 /// What HTTP/3 has read, for the RFC 9114 and 9204 errors (`rfc_h3_close`, `rfc_h3_abort`).
@@ -192,7 +201,7 @@ pub open spec fn h3_seen(h: Seq<Ev>, l: Life, a: Seq<Act>) -> RfcH3Trace {
     RfcH3Trace {
         req: Map::new(read_ids(a).filter(|id: u64| id % 4 == 0), |id: u64| read_bytes(h, a, id)),
         uni: Map::new(read_ids(a).filter(|id: u64| id % 4 == 2), |id: u64| read_bytes(h, a, id)),
-        goaways: if l.out.contains_key(3) { goaways_in(l, high(frames_out(h, a), 3)) } else { Seq::empty() },
+        goaways: if l.out.contains_key(3) { goaways_in(l.out[3], high(frames_out(h, a), 3)) } else { Seq::empty() },
     }
 }
 

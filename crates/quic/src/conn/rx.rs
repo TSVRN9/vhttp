@@ -144,7 +144,6 @@ impl Connection {
 
     /// Frame `x` of `fs`, from `b` to `c`, after those before it, from `a`: what the datagram's frame, the streams, the CIDs and
     /// the CRYPTO bytes of the prefix come to.
-    #[verifier::spinoff_prover]
     proof fn lemma_frame_onto(a: Connection, b: Connection, c: Connection, fs: Seq<SpecFrame>, x: int, rand: Seq<u8>, src: ISet<SpecFrame>)
         requires
             0 <= x < fs.len(),
@@ -225,7 +224,6 @@ impl Connection {
 
     /// The clock moves to `now` (never back) and the challenge slices drawn so far are released (split from
     /// `arrive` for the rlimit).
-    #[verifier::spinoff_prover]
     pub(super) fn stamp(&mut self, now: u64)
         requires
             old(self).wf(),
@@ -758,7 +756,6 @@ impl Connection {
     //# count all of the payload bytes received in datagrams that are
     //# uniquely attributed to a single connection.
     /// §8.1: the bytes of a datagram received on `path`.
-    #[verifier::spinoff_prover]
     pub(super) fn count_recv(&mut self, path: PathId, n: u64)
         requires
             old(self).wf(),
@@ -954,7 +951,7 @@ impl Connection {
             }
             assert forall|q1: PathId, q2: PathId|
                 #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != q2
-                    && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid
+                    && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid->0.len() > 0 && self.paths.path(q1).dcid
                     == self.paths.path(q2).dcid implies self.paths.path(q1).peer_used
                 == self.paths.path(q2).peer_used by {
                 assert(o.paths.has(q1));
@@ -999,7 +996,6 @@ impl Connection {
     /// many PATH_CHALLENGEs drop the whole packet unacknowledged, which the peer sees as loss
     /// (§21.9 "dropping packets", at `MAX_RESPONSES`), and no challenge is lost inside an
     /// acknowledged packet. `challenges`: the packet's PATH_CHALLENGE frames, counted by the caller.
-    #[verifier::spinoff_prover]
     pub(super) fn gate_packet(&self, path: PathId, len: usize, p: &PlainPacket, challenges: usize, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
         requires
             self.wf(),
@@ -1212,7 +1208,6 @@ impl Connection {
     }
 
     /// A connection that is not open logs no packet.
-    #[verifier::spinoff_prover]
     proof fn lemma_shut_logs_none(o: Connection, c: Connection, path: PathId, len: usize, now: u64, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>)
         requires
             crate::rfc_conn::conn_rx_logged(o.view_spec(), c.view_spec(), path, len, now, ps, e),
@@ -1250,7 +1245,6 @@ impl Connection {
     }
 
     /// What the recovery's events of a datagram say of the burst and of the Handshake packets.
-    #[verifier::spinoff_prover]
     proof fn lemma_dgram_recs(o: Connection, c: Connection, cx: RxCx)
         requires
             Connection::dgram_out(o, c),
@@ -1267,7 +1261,6 @@ impl Connection {
     }
 
     /// What a datagram's frame gives over the views.
-    #[verifier::spinoff_prover]
     proof fn lemma_dgram_views(o: Connection, c: Connection, src: ISet<SpecFrame>, rand: Seq<u8>)
         requires
             o.wf(),
@@ -1276,6 +1269,7 @@ impl Connection {
             Connection::rs_left(o, c),
             Connection::dgram_out(o, c),
             Connection::n9_op(o, c, rand),
+            Connection::moved_asked(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
@@ -1286,11 +1280,26 @@ impl Connection {
             conn_issued_by(o.view_spec(), c.view_spec(), rand_cids(rand)),
             conn_chals_drawn(o.view_spec(), c.view_spec(), rand),
             conn_spin_by(o.view_spec(), c.view_spec(), rand_spin(rand)),
+            crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
     {
         Connection::lemma_conn_rx(o, c, src);
         Connection::lemma_conn_rx_ended(o, c);
         lemma_rs_kept_view(o, c);
         Connection::lemma_op_fields(o, c, rand);
+        Connection::lemma_moved_asked_view(o, c);
+    }
+
+    /// What `moved_asked` says, over the views.
+    #[verifier::spinoff_prover]
+    proof fn lemma_moved_asked_view(o: Connection, c: Connection)
+        requires
+            Connection::moved_asked(o, c),
+        ensures
+            crate::api_spec::conn_paths::conn_moved_asked(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_pto_spec();
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_now_spec();
     }
 
     /// The packets processed, logged: `m` is the connection before `on_datagram_b` logs them.
@@ -1325,7 +1334,6 @@ impl Connection {
     }
 
     /// `lemma_relogged` for the streams and the ground of a silent end.
-    #[verifier::spinoff_prover]
     proof fn lemma_relogged_rx(o: Connection, m: Connection, c: Connection)
         requires
             c == (Connection { rx_log: c.rx_log, ..m }),
@@ -1357,7 +1365,6 @@ impl Connection {
     }
 
     /// `lemma_relogged` for the packets processed.
-    #[verifier::spinoff_prover]
     proof fn lemma_relogged_took(o: Connection, m: Connection, c: Connection, path: PathId)
         requires
             c == (Connection { rx_log: c.rx_log, ..m }),
@@ -1506,7 +1513,6 @@ impl Connection {
     }
 
     /// `on_arrived_b` on a connection that takes no datagram (split from it for the rlimit): only the clock moved.
-    #[verifier::spinoff_prover]
     proof fn lemma_arrived_none(o: Connection, c: Connection, path: PathId, len: usize, pv: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, rand: Seq<u8>)
         requires
             o.wf(),
@@ -1582,7 +1588,6 @@ impl Connection {
     }
 
     /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of what they took, or recovery's events.
-    #[verifier::spinoff_prover]
     proof fn lemma_arrived_all(o: Connection, sc: Connection, c: Connection, len: usize, e: Option<(u64, SpecPlain)>, cx: RxCx)
         requires
             o.wf(),
@@ -1616,7 +1621,6 @@ impl Connection {
 
     /// `on_arrived_b`: the count (`o` to `sc`) before the packets (`sc` to `c`) changes nothing of the streams, the CRYPTO bytes, the bytes
     /// counted and the IDs drawn.
-    #[verifier::spinoff_prover]
     proof fn lemma_arrived_rest(o: Connection, sc: Connection, c: Connection, known: bool, cx: RxCx)
         requires
             sc.wf(),
@@ -2169,7 +2173,6 @@ impl Connection {
     }
 
     /// One turn of `on_counted_pkts_b`: packets `0..i` took `o` to `b`, packet `i` took `b` to `c` (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_counted_step(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, g: nat, rand: Seq<u8>, r: Option<bool>)
         requires
             0 <= i < cx.packets.len(),
@@ -2503,7 +2506,6 @@ impl Connection {
     }
 
     /// What `on_gated_one_b` keeps of a connection whose path table is full: it drops the packet and changes nothing.
-    #[verifier::spinoff_prover]
     proof fn lemma_gated_dropped(o: Connection, path: PathId, first: Seq<u8>, len: usize, cx: RxCx, i: int, g: nat, rand: Seq<u8>)
         requires
             o.wf(),
@@ -2544,7 +2546,6 @@ impl Connection {
     }
 
     /// `on_gated_one_b`'s two steps in one: the path's admission (`o` to `b`), then the packet (`b` to `c`) (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_gated_chain(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>, k: PacketKind, pn: u64)
         requires
             o.wf(),
@@ -2595,7 +2596,6 @@ impl Connection {
     }
 
     /// The end of `on_gated_one_b` for a packet that ran and left the connection open, from the path's admission `b` to `c` (split for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_gated_ran(o: Connection, b: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, r: Result<(), u64>, e: Seq<RxRecEv>, cx: RxCx, i: int)
         requires
             cx.packets[i] == p@,
@@ -2649,7 +2649,6 @@ impl Connection {
 
     /// A packet's refusal, from `o` to `b`, then the close it makes (`close_internal`, from `b` to `c`): what `on_gated_one_b`
     /// keeps, kept.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_gated_shut(o: Connection, b: Connection, c: Connection, path: PathId, g: nat, e: Seq<RxRecEv>, cx: RxCx, i: int, rand: Seq<u8>)
         requires
             b.wf(),
@@ -2701,7 +2700,6 @@ impl Connection {
     }
 
     /// `on_gated_one_b`: the packet ran (`m`) and failed, and the connection closed (`c`); split for the rlimit.
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_gated_err(o: Connection, b: Connection, m: Connection, x: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
         requires
             r is Err,
@@ -2742,7 +2740,6 @@ impl Connection {
     }
 
     /// `on_gated_one_b`: the packet's frames ended the connection (`m`), which then lost its Initial space to a Handshake packet (`c`).
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_gated_ended(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, cx: RxCx, i: int, p: PlainPacket, r: Result<(), u64>)
         requires
             r is Ok,
@@ -3299,7 +3296,6 @@ impl Connection {
     //# Senders MUST either use pacing or limit such bursts.
     /// A new burst allowance on `rs` (docs/design/burst-allowance.md): `on_datagram` calls it for a packet recorded,
     /// `on_timeout` for a due timer. O(1).
-    #[verifier::spinoff_prover]
     pub(super) fn burst_reset_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -3550,6 +3546,8 @@ impl Connection {
             // RFC 9000 §9.3: it went where the newest non-probing packet came from, or could not.
             k is OneRtt && non_probing && final(self).recv(k).largest_spec() == Some(pn) ==> final(self).paths.active_spec() == path
                 || !crate::api_spec::conn_paths::reaches(final(self).paths, path),
+            // A client with a zero-length CID has one for the path it is heard on (`path_followed`).
+            k is OneRtt && final(self).peer_cids.zero_len_spec() ==> crate::api_spec::conn_paths::has_dcid(final(self).paths, path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).crypto_kept_g(*old(self), 0),
@@ -3775,7 +3773,6 @@ impl Connection {
     }
 
     /// `on_frame_b`'s PATH_CHALLENGE arm (split from it for the rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_arm_challenge(o: Connection, c: Connection, cx: RxCx, i: int, j: int, d: [u8; 8])
         requires
             o.wf(),

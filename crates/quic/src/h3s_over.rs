@@ -49,7 +49,6 @@ pub open spec fn h3s_left_ok(v: SpecH3Server) -> bool {
     !v.h3.v_closed() ==> (v.conn.streams.streams matches Some(s) ==> forall|x: u64| #[trigger] let_go_of(v, s, x))
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_left_view(v: SpecH3Server, es: Option<Streams>)
     requires
         h3s_tx_all(v.conn, v.h3, es, v.pending, v.em(), Seq::empty(), None),
@@ -79,7 +78,6 @@ pub proof fn lemma_left_view(v: SpecH3Server, es: Option<Streams>)
 }
 
 /// HTTP/3 forgot it.
-#[verifier::spinoff_prover]
 proof fn lemma_untracked(v: SpecH3Server, es: Option<Streams>, s: Streams, x: u64)
     requires
         h3s_tx_all(v.conn, v.h3, es, v.pending, v.em(), Seq::empty(), None),
@@ -142,7 +140,6 @@ pub open spec fn sent_over(c: SpecConn, id: u64) -> bool {
 }
 
 /// Then our sending part is at its end.
-#[verifier::spinoff_prover]
 proof fn lemma_sent_over(c: SpecConn, t: Streams, id: u64)
     requires
         told_all(c, t),
@@ -251,7 +248,6 @@ pub open spec fn out_done(v: SpecH3Server, x: u64) -> bool {
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_unqueued(v: SpecH3Server, t: Streams, x: u64)
     requires
         clear(v.conn),
@@ -293,7 +289,6 @@ pub open spec fn read_over(v: SpecH3Server, x: u64) -> bool {
 }
 
 /// A request stream over in both directions has left.
-#[verifier::spinoff_prover]
 pub proof fn lemma_req_gone(v: SpecH3Server, t: Streams, x: u64)
     requires
         told_all(v.conn, t),
@@ -338,7 +333,6 @@ pub proof fn lemma_req_gone(v: SpecH3Server, t: Streams, x: u64)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_read_over(v: SpecH3Server, t: Streams, x: u64)
     requires
         clear(v.conn),
@@ -381,7 +375,6 @@ proof fn lemma_chunk_there(fs: Seq<SpecFrame>, i: int, x: u64)
 }
 
 /// The client opened a stream it sent data or a reset on.
-#[verifier::spinoff_prover]
 pub proof fn lemma_req_opened(c0: SpecConn, c: SpecConn, t: Streams, i: int, x: u64)
     requires
         clear(c),
@@ -426,7 +419,6 @@ pub proof fn lemma_req_opened(c0: SpecConn, c: SpecConn, t: Streams, i: int, x: 
 }
 
 /// The limit on request streams was told, and is a full window past what was given back at least by half (RFC 9000 §4.6).
-#[verifier::spinoff_prover]
 pub proof fn lemma_streams_left(c: SpecConn, t: Streams)
     requires
         clear(c),

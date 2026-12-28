@@ -1439,7 +1439,7 @@ impl Connection {
     /// RFC 9001 §4.9: the send contexts hold what TLS wrote, and the log only that.
     closed spec fn wf_written(&self) -> bool {
         parts::wf_written(self.out_log@, self.tls_out@, self.ctx_i.all_written(), self.ctx_h.all_written(),
-            self.local_cids.reset_key_spec(), self.complete)
+            self.local_cids.reset_key_spec(), self.complete, self.ctx_h.sent_end_spec())
     }
 
     closed spec fn wf_solo(&self) -> bool {
@@ -1517,7 +1517,6 @@ impl Connection {
     /// QC6CUT2 L5a: the recovery pump stepped `rs` only (`RecSpaces::pump_b`: its stores, space generations and path
     /// slots as they were), and `pend` is to take the pieces the pump's report moved out of it: every part but `pend`
     /// holds, and `pieces_with` the new `pend` (the sum of the two pend sets is the same).
-    #[verifier::spinoff_prover]
     proof fn lemma_pop_conn(c0: Connection, c1: Connection, np: PendPieces)
         requires
             c0.wf(),
@@ -1550,7 +1549,6 @@ impl Connection {
     /// QC6-CUT4: a step of `rs` that keeps its pieces, its stores' next numbers, its space generations and its path
     /// slots (an ACK, a loss pass, a loss time, a PTO), with the mirrors' largest acknowledged moved along with the
     /// stores' (QC6CUT4-R5): `wf` holds after.
-    #[verifier::spinoff_prover]
     proof fn lemma_rs_conn(c0: Connection, c1: Connection)
         requires
             c0.wf(),
@@ -1594,7 +1592,6 @@ impl Connection {
     }
 
     /// Nothing polled waits for its record: each piece in flight is in one (`conn_flown::flown`).
-    #[verifier::spinoff_prover]
     pub(super) proof fn lemma_flown(&self)
         requires
             self.wf(),
@@ -1647,7 +1644,6 @@ impl Connection {
 
     /// QC6CUT6-R7: `rs` reset validated path `q`'s slot (RFC 9000 §9.4, `rec_step_validated`) and nothing else: `wf`
     /// holds after (`wf_epoch`: only a validated path's slot leaves its first epoch).
-    #[verifier::spinoff_prover]
     proof fn lemma_validated_conn(c0: Connection, c1: Connection, q: PathId)
         requires
             c0.wf(),
@@ -1704,7 +1700,6 @@ impl Connection {
     /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
     /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
     /// after, with `pend`'s space `k` empty.
-    #[verifier::spinoff_prover]
     proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf(),
@@ -1780,7 +1775,6 @@ impl Connection {
     }
 
     /// Sets `pend`, a step of a window: nothing else changes (split for the rlimit).
-    #[verifier::spinoff_prover]
     fn set_pend(&mut self, Ghost(p): Ghost<PendPieces>)
         requires
             old(self).wf_core(),
@@ -1793,7 +1787,6 @@ impl Connection {
     }
 
 /// `crypto_frame`'s poll of space `k`: the context's flight and `pend` gained frame `g`'s piece.
-    #[verifier::spinoff_prover]
     proof fn lemma_crypto_poll(c0: Connection, c1: Connection, k: PacketKind, g: SpecFrame, np: PendPieces)
         requires
             c0.wf_pieces(),
@@ -1859,7 +1852,6 @@ impl Connection {
     }
 
 /// `stream_frames`' poll: the streams' flights and `pend` gained the pieces of `out1` past `out0`.
-    #[verifier::spinoff_prover]
     proof fn lemma_stream_poll(c0: Connection, c1: Connection, out0: Seq<Frame>, out1: Seq<Frame>, np: PendPieces)
         requires
             c0.wf_pieces(),
@@ -1907,7 +1899,6 @@ impl Connection {
 /// `commit_record`: space `k`'s record of a packet whose frames' pieces were all of `pend`; nothing pending after.
 
 /// Before reporting frame `f` of space `k`, which `pend` holds: its target's `requires`.
-    #[verifier::spinoff_prover]
     proof fn lemma_report_held(c0: Connection, k: PacketKind, f: SpecFrame)
         requires
             c0.wf_parts(),
@@ -1947,7 +1938,6 @@ impl Connection {
     }
 
     /// A reported frame `f` of space `k` left `pend`: `pieces_ok` with `np` (re-review F5's orphans included).
-    #[verifier::spinoff_prover]
     proof fn lemma_report_conn(c0: Connection, c1: Connection, k: PacketKind, f: SpecFrame, np: PendPieces)
         requires
             c0.wf_pieces(),
@@ -2001,7 +1991,6 @@ impl Connection {
     }
 
 /// `discard` of space `k` at a settled point: its records and its context's flight both empty.
-    #[verifier::spinoff_prover]
     /// N8: a Closed connection's 1-RTT recovery pieces dropped (`rs_dropped`): its streams are gone, so the 1-RTT
     /// pieces need only be no more than before.
     proof fn lemma_drop_one_rtt(c0: Connection, c1: Connection)
@@ -2121,7 +2110,6 @@ impl Connection {
 
 /// `streams` dropped, or changed by a Streams call outside any window (`tx_kept_but(.., None)`); every other view
     /// equal (re-review F1).
-    #[verifier::spinoff_prover]
     proof fn lemma_streams_conn(c0: Connection, c1: Connection)
         requires
             c0.wf_pieces(),
@@ -2152,7 +2140,6 @@ impl Connection {
     }
 
     /// `on_peer_params`: `streams` is a fresh `Streams` and `peer_tp` known, where both were `None` (re-review F3).
-    #[verifier::spinoff_prover]
     proof fn lemma_new_conn(c0: Connection, c1: Connection)
         requires
             c0.wf_pieces(),
@@ -2279,7 +2266,6 @@ impl Connection {
 
     /// `close`, `on_reset_candidate` and `poll_transmit`'s silent close: the phase leaves Open (or stays out of it),
     /// the streams go to `dead`.
-    #[verifier::spinoff_prover]
     proof fn close_preserves_wf_parts(o: Connection, n: Connection)
         requires
             o.wf_parts(),
@@ -2294,7 +2280,6 @@ impl Connection {
         reveal(parts::wf_parts);
     }
 
-    #[verifier::spinoff_prover]
     proof fn close_preserves_wf_streams(o: Connection, n: Connection)
         requires
             o.wf_streams(),
@@ -2308,7 +2293,6 @@ impl Connection {
     }
 
     /// A path edited (`take_path_frames`): `paths` still well formed and holding the handshake path.
-    #[verifier::spinoff_prover]
     proof fn paths_edit_preserves_wf_parts(o: Connection, n: Connection)
         requires
             o.wf_parts(),
@@ -2589,6 +2573,7 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
         &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.peer_ids().zero_len_spec() == old.peer_ids().zero_len_spec()
         &&& new.rx_measure() <= old.rx_measure()
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.

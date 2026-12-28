@@ -23,7 +23,7 @@ use crate::fair::*;
 use crate::flushed::polls_end;
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
-use crate::shut_owes::close_seen;
+use crate::shut_owes::end_shown;
 #[cfg(verus_keep_ghost)]
 use crate::story::{accounted_by, Story};
 #[cfg(verus_keep_ghost)]
@@ -160,8 +160,8 @@ proof fn lemma_asleep_rests(h: Seq<Ev>, cfg: SpecConfig, l: Life, v: SpecServer,
 
 /// **What the clause rests on**, `asleep_ok` of the lives: at every clock read, slept or not, every connection owes nothing before its own
 /// timer; or it is queued or its timer is due, and then what it owes is of the kind that these serve (`keeps`). One that is not open any more
-/// owes nothing of what it received, whether queued or not: what ended it, its acts show. Said here only of one that neither sent a
-/// CONNECTION_CLOSE nor took the client's: of those two it is proved (`shut_owes::lemma_shut_ending`).
+/// owes nothing of what it received, whether queued or not: what ended it, its acts show. Said here only of one that shows none of its end
+/// (`shut_owes::end_shown`): of the others it is proved (`shut_owes::lemma_shut_ending`).
 #[verifier::opaque]
 pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
     forall|k: int, c: ConnId, j: int| reads_at(t.r, k) && #[trigger] leads(t.run, t.units, t.at[k], c, j) ==> {
@@ -171,7 +171,7 @@ pub open spec fn lives_asleep(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life
             ||| asleep_ok(h.take(n), cfg, l, until_tick(l, n)->0, timer_of(v, c))
             ||| (v.backlog.contains(c) || slot_due(v, c, v.last_now)) && rests(h, cfg, l, v, c)
         }
-        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !close_seen(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
+        &&& !(v.slots[c].q.h3s.conn.v_phase_spec() is Open) && !end_shown(v.slots[c].q.h3s.conn) ==> forall|d: Duty| uses(d) ==> !#[trigger] owing(
             h, cfg, l, n, timer_of(v, c), d)
     }
 }
@@ -491,7 +491,6 @@ proof fn lemma_next_read(r: Run, h: Seq<Ev>, k: int, y: int) -> (s: int)
 
 /// While the connection has `d` to do at every clock read from step `x` to step `y`, and waits for it only while its timer is due, no more
 /// than so many turns with a good draw pass.
-#[verifier::spinoff_prover]
 proof fn lemma_timed(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int)
     requires
         over_all(r, h),
@@ -532,7 +531,6 @@ proof fn lemma_timed(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d:
 }
 
 /// A deadline that had passed at step `x`'s clock is not still to come at view `s` for a slot whose timer is later.
-#[verifier::spinoff_prover]
 proof fn lemma_not_owed(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, s: int)
     requires
         by_time(d),
@@ -583,7 +581,6 @@ proof fn lemma_window(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d
 }
 
 /// The ring holds each slot once, so no place in it is further back than the slots there are.
-#[verifier::spinoff_prover]
 proof fn lemma_place(v: SpecServer, c: ConnId) -> (i: int)
     requires
         view_sound(v),
@@ -621,7 +618,6 @@ proof fn lemma_one_more(p: nat, q: nat)
 }
 
 /// Each pump of `c` that found it owing `d` stands for a wait of 204 turns at most, and one more wait may be under way.
-#[verifier::spinoff_prover]
 proof fn lemma_queued(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int)
     requires
         over_all(r, h),
@@ -664,7 +660,6 @@ proof fn lemma_one_round(cfg: SpecConfig, d: Duty)
 }
 
 /// The slot of life `j` at a clock read at which the master finds it there.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, k: int) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -694,7 +689,6 @@ pub proof fn lemma_slot_one(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     c
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_slot_small(v: SpecServer, c: ConnId)
     requires
         view_sound(v),
@@ -714,7 +708,6 @@ pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// It is one slot from clock read to clock read.
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_there(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty) -> (c: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -746,7 +739,6 @@ pub proof fn lemma_in_debt(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty
     reveal(debt_all);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_slot_stays(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, k: int, c: ConnId, e: ConnId)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -823,7 +815,6 @@ proof fn lemma_bad_known(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
 }
 
 /// What a slot owes that is no deadline it owes queued: nothing else is owed.
-#[verifier::spinoff_prover]
 proof fn lemma_owed_queued(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, x: int, y: int)
     requires
         !by_time(d),
@@ -845,7 +836,6 @@ proof fn lemma_owed_queued(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: Conn
 }
 
 /// The turns with a good draw that a slot waits between two clock reads, for a duty it has at every one between them.
-#[verifier::spinoff_prover]
 proof fn lemma_few_turns(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j: int, c: ConnId, x: int, y: int, d: Duty, b: nat)
     requires
         over_all(t.r, h),
@@ -881,7 +871,6 @@ proof fn lemma_few_turns(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, j:
 }
 
 /// The same, from the slot's own premises to the lives'.
-#[verifier::spinoff_prover]
 proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, x: int, y: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -912,7 +901,6 @@ proof fn lemma_few_of(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
 
 /// **E6 of one duty.** From clock read `m` to clock read `n` life `j` has `d` to do; then the turns between in which it could have done
 /// it are few. (At the clock's last value, 2^64 - 1 microseconds, no timer could be moved past it; it is never read: `lemma_clock_ends`.)
-#[verifier::spinoff_prover]
 pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -930,7 +918,6 @@ pub proof fn lemma_moves(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_moves_in(t: Told, h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: Seq<Life>, j: int, m: int, n: int, d: Duty)
     requires
         told_ok(t, h, cfg, ls, ms),
@@ -986,7 +973,6 @@ proof fn lemma_never(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, d: Duty, x: i
 }
 
 /// What is owed at a clock read and is no deadline was owed before it, whatever the timer.
-#[verifier::spinoff_prover]
 proof fn lemma_owed_kept(r: Run, h: Seq<Ev>, cfg: SpecConfig, l: Life, c: ConnId, d: Duty, k: int)
     requires
         owed_at(r, h, cfg, l, d, k),
@@ -1117,7 +1103,6 @@ pub proof fn lemma_told_ok(r: Run, v: SpecServer, next: bool, y: Story)
 }
 
 /// Of the account, the lives and their clock reads.
-#[verifier::spinoff_prover]
 proof fn lemma_account_lives(h: Seq<Ev>, cfg: SpecConfig, y: Story)
     requires
         accounted_by(h, cfg, y),

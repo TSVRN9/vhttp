@@ -40,7 +40,6 @@ pub open spec fn rests(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>) -> bool {
 }
 
 /// Every byte of stream `x` that is there in order is read, and once all it sent is, or it was reset, all its credit is given back.
-#[verifier::spinoff_prover]
 pub proof fn lemma_part_back(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64)
     requires
         rests(c0, c, fs),
@@ -68,7 +67,6 @@ pub proof fn lemma_part_back(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u
 }
 
 /// The client has not used up the connection's credit, if nothing it sent is missing, unless there is no more to give.
-#[verifier::spinoff_prover]
 pub proof fn lemma_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
     requires
         rests(c0, c, fs),
@@ -96,7 +94,6 @@ pub proof fn lemma_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>)
 }
 
 /// Nor that of stream `x`, whose end is not known and which we did not stop, if all it may send is here in order.
-#[verifier::spinoff_prover]
 pub proof fn lemma_window_not_full(c0: SpecConn, c: SpecConn, fs: Seq<SpecFrame>, x: u64)
     requires
         rests(c0, c, fs),
@@ -144,7 +141,6 @@ pub open spec fn logs(c: SpecConn) -> (crate::tp::SpecTp, Seq<SpecFrame>, Seq<Sp
     (ends_of(c).us, frames_of(rx_frames(c.rx_log)), log_frames(c.out_log))
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_tied(c: SpecConn)
     requires
         clear(c),
@@ -183,7 +179,6 @@ proof fn lemma_none_got(g: Seq<SpecFrame>, id: u64)
 }
 
 /// A STOP_SENDING sent on a stream whose end is not known still counts as sent, or was acknowledged.
-#[verifier::spinoff_prover]
 pub proof fn lemma_stop_stands(c: SpecConn, id: u64, i: int) -> (code: u64)
     requires
         clear(c),
@@ -216,7 +211,6 @@ pub proof fn lemma_stop_stands(c: SpecConn, id: u64, i: int) -> (code: u64)
 }
 
 /// `lemma_not_full` by the frames: `fs` are those received, and of each stream they carry all bytes up to the largest offset, or a reset.
-#[verifier::spinoff_prover]
 pub proof fn lemma_data_left(c0: SpecConn, c: SpecConn)
     requires
         clear(c),
@@ -277,7 +271,6 @@ proof fn lemma_none_given(s: Seq<SpecFrame>, id: u64, m: u64, n: nat)
 }
 
 /// And `lemma_window_not_full`: of a stream the client sent on and did not end, unless we asked it to stop, which it was told.
-#[verifier::spinoff_prover]
 pub proof fn lemma_window_left(c0: SpecConn, c: SpecConn, x: u64) -> (code: Option<u64>)
     requires
         clear(c),

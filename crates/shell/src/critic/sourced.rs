@@ -14,7 +14,6 @@ use quic::tp::rfc_transport_params;
 verus! {
 
 /// A life that is `life_ok` has `params_told`.
-#[verifier::spinoff_prover]
 pub proof fn lemma_life_params(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         life_ok(h, cfg, l),

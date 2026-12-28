@@ -43,7 +43,6 @@ verus! {
 // The client stayed, by the history a view has
 // =====================================================================================================================
 
-#[verifier::spinoff_prover]
 proof fn lemma_stayed_then(h: Seq<Ev>, g: Seq<Ev>, s: SpecServer, w: World, j: int, x: Addr)
     requires
         world_ok(s, w),
@@ -74,7 +73,6 @@ proof fn lemma_stayed_then(h: Seq<Ev>, g: Seq<Ev>, s: SpecServer, w: World, j: i
 // =====================================================================================================================
 
 /// What a life left nothing of, it left nothing of with recovery's acts among its own.
-#[verifier::spinoff_prover]
 proof fn lemma_blind_taken(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
     requires
         all_taken(h, a),
@@ -102,7 +100,6 @@ proof fn lemma_blind_taken(h: Seq<Ev>, a: Seq<Act>, b: Seq<Act>)
 }
 
 /// With nothing in recovery's queue, the controller has taken every packet the acts decide.
-#[verifier::spinoff_prover]
 proof fn lemma_none_uncounted(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, m: Map<PathId, Addr>, x: Addr, i: int)
     requires
         seen_all(h, cfg, l, a, r, m, x),
@@ -191,7 +188,6 @@ pub proof fn lemma_run_len(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// The controller has taken all, by the history as it was at the wait.
-#[verifier::spinoff_prover]
 proof fn lemma_settled_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -308,6 +304,7 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
         hs_probed(h, cfg, l, a),
         crate::rest_held::none_owed(h, cfg, l, a),
         crate::home_wake::woken(h, cfg, l, a, until),
+        crate::rest_echo::echoes_quiet(h, cfg, l, a),
     ensures
         rested_ok(h, cfg, l, a, until),
 {
@@ -331,6 +328,10 @@ proof fn lemma_duties(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: 
             },
             Duty::Wake(t) => crate::home_wake::lemma_wake_paid(h, cfg, l, a, until, t),
             Duty::Fin(id) => assert(!owes(h, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Echo(n, y) => {
+                reveal(crate::rest_echo::echoes_quiet);
+                assert(!owes(h, cfg, l, a, until, Duty::Echo(n, y)));
+            },
             Duty::Crypto(k, o) if under_way(h, cfg, l, a, d) => {
                 reveal(crate::rest_held::none_owed);
                 crate::home_crypto::lemma_hs_paid(h, cfg, l, a, until, k, o);
@@ -364,7 +365,7 @@ proof fn lemma_early_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, unt
 proof fn lemma_owed_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         crate::rest_held::none_owed(h, cfg, l, a),
-        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire && !retires_said(h, cfg, a) || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id))) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
+        d is Control || (d matches Duty::Challenge(x) && !owes_wide(h, cfg, l, a, x)) || past_handshake(h, cfg, l, a, d) || d is Done && tracked(h, cfg, l, a) < quic::api::recovery::N_DATA || d is Retire || d is Stop || params_ok(cfg) && (d is Data || d is StreamData || d is Streams) || d is Stream || (d matches Duty::Reset(id) && (reset_by(frames_out(h, a), id) || stopped_by(frames_in(h, a), id) || cut_ground(h, cfg, l, a, id) || turned_away(h, l, a, id) && h3_read(a, id).0 > 0)) || (d is Reply && hs_complete(h, cfg, l, a) && may_go(h, cfg, l, a) && !spent(h, cfg, l, a) && !all_busy(h, cfg, l, a)),
     ensures
         !owes(h, cfg, l, a, until, d),
 {
@@ -404,7 +405,6 @@ proof fn lemma_settle_debt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
 }
 
 /// At the wait of unit `k`, by the acts the life of slot `c` had then.
-#[verifier::spinoff_prover]
 proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -428,11 +428,11 @@ proof fn lemma_rested_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     lemma_probed_at(h, cfg, run, units, ls, k, c, x, until);
     crate::rest_held::lemma_held_at(h, cfg, run, units, ls, k, c, x, until);
     crate::home_wake::lemma_woken_at(h, cfg, run, units, ls, k, c, x, until);
+    crate::rest_echo::lemma_echo_quiet_at(h, cfg, run, units, ls, k, c, x, until);
     lemma_duties(run[k].hist, cfg, ls[j], whole_of(run, units, k)[j], until);
 }
 
 /// ... `ts` are lives whose beginnings the history tells.
-#[verifier::spinoff_prover]
 proof fn lemma_rested_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, k: int, c: ConnId, x: Addr, until: Option<u64>)
     requires
         server_ok_run(h, cfg, run, units),
@@ -508,6 +508,203 @@ pub proof fn lemma_rests(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
         }
     }
     reveal(rests);
+}
+
+
+// =====================================================================================================================
+// A client that moved
+// =====================================================================================================================
+
+/// The lives of an earlier view have the same transport parameters.
+#[verifier::spinoff_prover]
+proof fn lemma_tps_back(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= m <= units.len(),
+        crate::home_rtt::tps_as(led_of(run, units, m).0, ls),
+    ensures
+        crate::home_rtt::tps_as(led_of(run, units, k).0, ls),
+    decreases m - k,
+{
+    hide(server_ok_run);
+    if k < m {
+        let (w, g) = (led_of(run, units, m - 1).0, led_of(run, units, m).0);
+        crate::owed::lemma_step_known(h, cfg, run, units, m - 1);
+        crate::slept::lemma_led_lens(h, cfg, run, units, m - 1, m);
+        assert forall|j: int| 0 <= j < w.ls.len() implies (#[trigger] w.ls[j]).tp == ls[j].tp by {
+            assert(life_grows(w.ls[j], g.ls[j]));
+            assert(g.ls[j].tp == ls[j].tp);
+        }
+        lemma_tps_back(h, cfg, run, units, ls, k, m - 1);
+    }
+}
+
+/// Once the handshake is complete: HTTP/3's control stream is written, and the keys of the handshake are gone.
+#[verifier::spinoff_prover]
+proof fn lemma_control_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k <= units.len(),
+        crate::home_rtt::tps_as(led_of(run, units, k).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+        crate::used::idle(run[k].slots[c].q),
+        crate::dropped::slot_sound(run[k].slots[c].q),
+    ensures
+        ({
+            let j = led_of(run, units, k).0.who[c];
+            let a = whole_of(run, units, k)[j];
+            hs_complete(h, cfg, ls[j], a) ==> crate::home_begun::control_begun(ls[j]) && forall|kd: PacketKind| !(kd is OneRtt)
+                ==> #[trigger] discarded(h, cfg, ls[j], a, kd)
+        }),
+{
+    hide(server_ok_run);
+    let (w, s) = (led_of(run, units, k).0, run[k]);
+    let (j, q) = (w.who[c], s.slots[c].q);
+    crate::home_road::lemma_view_phase_any(h, cfg, ls, run, units, k, c);
+    if hs_complete(h, cfg, ls[j], whole_of(run, units, k)[j]) {
+        crate::owed::lemma_slot_known(h, cfg, run, units, k, c);
+        assert(q.h3s.started) by {
+            reveal(crate::used::idle);
+            reveal(crate::dropped::slot_sound);
+            quictls::rested::lemma_runs(q);
+        }
+        crate::home_begun::lemma_control_out(s.hist, s.cfg, w.ls[j], q);
+        let a = whole_of(run, units, k)[j];
+        lemma_wholes_upto(h, cfg, run, units, k, k);
+        assert(strip(a) == strip(w.ls[j].acts)) by {
+            reveal(wholes);
+        }
+        assert(quictls::api_spec::qs_gone::hs_got(q.log)) by {
+            reveal(crate::home_fired::view_good);
+            crate::home_road::lemma_log_got(h, cfg, s, w, whole_of(run, units, k), c);
+        }
+        assert(crate::heard_step::slot_told(s.hist, s.cfg, w.ls[j], q)) by {
+            reveal(crate::owed::known);
+        }
+        crate::home_tally::lemma_hs_told(s.hist, s.cfg.chains, w.ls[j], q.log, a);
+        assert(discarded(h, cfg, ls[j], a, PacketKind::Initial));
+    }
+}
+
+/// At the wait of unit `k`, by the acts the life of slot `c` had then.
+#[verifier::spinoff_prover]
+proof fn lemma_anywhere_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, c: ConnId, until: Option<u64>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        0 <= k < units.len(),
+        units[k] matches Unit::Observe { e } && (e matches Ev::Clock { slept, .. } && slept == Some(until)),
+        crate::home_rtt::tps_as(led_of(run, units, k).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, k).0, ls),
+        led_of(run, units, k).0.who.contains_key(c),
+        run[k].slots[c].q.h3s.conn.v_phase_spec() is Open,
+    ensures
+        anywhere_ok(run[k].hist, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], until),
+{
+    hide(server_ok_run);
+    let j = led_of(run, units, k).0.who[c];
+    let (g, a, l) = (run[k].hist, whole_of(run, units, k)[j], ls[j]);
+    lemma_read_state(h, cfg, run, units, k, c, until);
+    lemma_idle_at(h, cfg, run, units, k, c);
+    lemma_view_in(h, cfg, run, units, k);
+    lemma_run_len(h, cfg, run, units);
+    lemma_cut(h, cfg, run, units, k);
+    lemma_cut_lives(run, units, k, k);
+    let (r2, u2) = cut(run, units, k);
+    lemma_control_at(g, cfg, r2, u2, ls, k, c);
+    assert(slept_at(units, k) is Some);
+    lemma_taken_at(h, cfg, run, units, k, c);
+    lemma_taken_unused(g, cfg, l, a, until);
+    reveal(none_unused);
+    reveal(anywhere_ok);
+    assert forall|d: Duty| anywhere(g, cfg, l, a, d) implies !#[trigger] owes(g, cfg, l, a, until, d) by {
+        match d {
+            Duty::Tls(lv, n) => assert(!owes(g, cfg, l, a, until, Duty::Tls(lv, n))),
+            Duty::Read(id, n) => assert(!owes(g, cfg, l, a, until, Duty::Read(id, n))),
+            Duty::Fin(id) => assert(!owes(g, cfg, l, a, until, Duty::Fin(id))),
+            Duty::Control => {
+                assert(hs_complete(g, cfg, l, a) ==> crate::home_begun::control_begun(l));
+                assert(!owes(g, cfg, l, a, until, Duty::Control));
+            },
+            Duty::Probe(..) | Duty::Crypto(..) => {
+                crate::home_begun::lemma_crypto_free(g, cfg, l, a, until, d);
+            },
+            _ => {},
+        }
+    }
+}
+
+/// At each view, a client that had not moved by then had stayed as `lemma_rested_told` asks it.
+#[verifier::opaque]
+pub open spec fn stays_till_all(h: Seq<Ev>, run: Seq<SpecServer>, units: Seq<Unit>, l: Life, j: int) -> bool {
+    forall|k: int, x: Addr| 0 <= k <= units.len() && j < led_of(run, units, k).0.ls.len() && #[trigger] stayed_till(
+        h,
+        l,
+        whole_of(run, units, k)[j],
+        run[k].hist.len() as int,
+        x,
+    ) ==> stayed(h, led_of(run, units, k).0, j, x)
+}
+
+/// Of every life of the server, wherever its client was.
+#[verifier::spinoff_prover]
+pub proof fn lemma_rests_everywhere(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ts: Seq<Life>, ls: Seq<Life>, j: int)
+    requires
+        server_ok_run(h, cfg, run, units),
+        one_clock(h),
+        crate::gone_told::run_told(h, cfg, run, units, ts),
+        ts == led_of(run, units, units.len() as int).0.ls,
+        0 <= j < led_of(run, units, units.len() as int).0.ls.len(),
+        same_life(ts[j], ls[j]),
+        life_timed(h, ts[j]),
+        life_timed(h, ls[j]),
+        ls[j].acts == whole_of(run, units, units.len() as int)[j],
+        crate::home_rtt::tps_as(led_of(run, units, units.len() as int).0, ls),
+        crate::home_begun::begun_as(led_of(run, units, units.len() as int).0, ls),
+        crate::flushed::polls_end(run, units, 0, units.len() as int),
+        lives_told(h, cfg, ts),
+        tps_as(led_of(run, units, units.len() as int).0, ts),
+        crate::home_sent::outs_as(led_of(run, units, units.len() as int).0, ls),
+        stays_till_all(h, run, units, ls[j], j),
+    ensures
+        rests_anywhere(h, cfg, ls[j]),
+{
+    hide(server_ok_run);
+    let n = units.len() as int;
+    let l = ls[j];
+    assert forall|at: int| 0 <= at < h.len() implies ((#[trigger] h[at]) matches Ev::Clock { slept: Some(until), .. } ==> anywhere_by(h, cfg, l, at, until)) by {
+        if let Ev::Clock { slept: Some(until), .. } = h[at] {
+            if until_tick(l, at) is Some && (works_on(l.acts, until_tick(l, at)->0.len() as int) || !end_known(h, cfg, l, until_tick(l, at)->0, at)) {
+                let i = choose|i: int| 0 <= i < l.acts.len() && l.acts[i] == (Act::Tick { at });
+                let a = l.acts.take(i);
+                assert(until_tick(l, at) == Some(a));
+                let k = lemma_read_unit(h, cfg, run, units, n, j, i, at);
+                let w = led_of(run, units, k).0;
+                if works_on(l.acts, a.len() as int) {
+                    lemma_open_then(h, cfg, run, units, k, j);
+                } else {
+                    crate::open_until::lemma_open_unended(h, cfg, run, units, ts, ls, k, j);
+                }
+                let c = choose|c: ConnId| #[trigger] w.who.contains_key(c) && w.who[c] == j && run[k].slots[c].q.h3s.conn.v_phase_spec() is Open;
+                lemma_tps_back(h, cfg, run, units, ls, k, n);
+                crate::home_begun::lemma_begun_at(h, cfg, run, units, ls, k, n);
+                lemma_anywhere_at(h, cfg, run, units, ls, k, c, until);
+                crate::home_tally::lemma_hist_in(h, cfg, run, units, k);
+                assert(h.take(at) =~= run[k].hist);
+                assert forall|x: Addr| #[trigger] stayed_till(h, l, a, at, x) implies rested_ok(h.take(at), cfg, l, a, until) by {
+                    assert(stayed(h, w, j, x)) by {
+                        reveal(stays_till_all);
+                    }
+                    lemma_tps_back(h, cfg, run, units, ts, k, n);
+                    crate::home_sent::lemma_outs_at(h, cfg, run, units, ls, k, n);
+                    lemma_rested_told(h, cfg, run, units, ts, ls, k, c, x, until);
+                }
+            }
+        }
+    }
+    reveal(rests_anywhere);
 }
 
 } // verus!

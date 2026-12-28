@@ -179,7 +179,6 @@ impl Words {
     }
 
     /// `push`'s step from `o` to `c`: the last chunk gained `x`, or is new and holds only `x`.
-    #[verifier::spinoff_prover]
     proof fn lemma_pushed(o: Self, c: Self, x: u64)
         requires
             o.wf(),
@@ -547,7 +546,6 @@ pub open spec fn keys(s: Seq<SNode>) -> Seq<u64> {
 }
 
 /// `attach`'s three word writes are `with_leaf`.
-#[verifier::spinoff_prover]
 proof fn lemma_attached(w: Seq<u64>, cur: int, b: bool, k: u64, l2: u64)
     requires
         w.len() % 2 == 0,
@@ -654,7 +652,6 @@ impl IdSet {
     }
 
     /// The new leaf `k` under node `cur`, on the side its bit `t` turns to.
-    #[verifier::spinoff_prover]
     fn attach(&mut self, k: u64, cur: usize, t: u64, b: bool, link: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -697,7 +694,6 @@ impl IdSet {
     }
 
     /// Adds `k` unless it is held; whether it was new.
-    #[verifier::spinoff_prover]
     pub fn insert(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (fresh: bool)
         requires
             old(self).wf(),

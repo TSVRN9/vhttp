@@ -36,7 +36,7 @@ use quic::stateless::{rfc_reset_answer, rfc_reset_dcid, rfc_version_negotiation}
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_credit::plain_frames;
 #[cfg(verus_keep_ghost)]
-use quictls::drawn::{draws_of, lemma_token_given, token_given};
+use quictls::drawn::{draws_of, token_given};
 
 verus! {
 
@@ -106,7 +106,6 @@ proof fn lemma_gone_unit(old: SpecServer, u: Unit, new: SpecServer, p: (int, int
 }
 
 /// One unit keeps `gone_later`.
-#[verifier::spinoff_prover]
 proof fn lemma_gone_step(n: int, a: Seq<Life>, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         gone_later(n, a, r.0.ls),
@@ -167,7 +166,6 @@ proof fn lemma_gone_unit_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 }
 
 /// From view `k0` on.
-#[verifier::spinoff_prover]
 pub proof fn lemma_gone_later(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, k: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -301,27 +299,7 @@ pub proof fn lemma_frame_from(h: Seq<Ev>, a: Seq<Act>, i: int) -> (x: (int, int)
     }
 }
 
-/// And the other way.
-pub proof fn lemma_frame_there(h: Seq<Ev>, a: Seq<Act>, m: int, n: int) -> (i: int)
-    requires
-        0 <= m < a.len(),
-        a[m] matches Act::Opened { p, .. } && 0 <= n < p.frames.len(),
-    ensures
-        0 <= i < frames_in(h, a).len(),
-        frames_in(h, a)[i].f == a[m]->Opened_p.frames[n],
-    decreases a.len(),
-{
-    let b = a.drop_last();
-    if m == a.len() - 1 {
-        frames_in(h, b).len() + n
-    } else {
-        assert(b[m] == a[m]);
-        lemma_frame_there(h, b, m, n)
-    }
-}
-
 /// A token the connection's log has is in one of the packets its life opened.
-#[verifier::spinoff_prover]
 pub proof fn lemma_token_act(h: Seq<Ev>, chains: Seq<tls::config::SpecCertChain>, l: Life, log: Seq<quictls::glue::TlsCall>, t: Seq<u8>) -> (x: (int, int))
     requires
         told_by(h, chains, l, log),
@@ -389,13 +367,18 @@ pub proof fn lemma_given(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
     assert(slot_sound(q)) by {
         reveal(slots_sound);
     }
+    assert(q.v_conn_spec().v_tokens_in_sync()) by {
+        assert(unit_ok(s, units[k], run[k + 1]) && unit_turn(s, units[k]));
+        reveal(slots_sound);
+        reveal(crate::theorem::tokens_synced);
+    }
     crate::tokens_here::lemma_held_here(h, cfg, l, s.slots[c], d);
     if q.h3s.conn.v_phase_spec() is Open {
         assert(reset_ok(h, m.acts.take(e), n));
         assert(ends_in_token(h, ls, n));
     } else {
         crate::over_why::lemma_was_over(h, cfg, run, units, ls, k, c, j);
-        assert(had_by(ls[j], n, e) && token_given_by(h, ls[j].acts.take(e), d));
+        assert(had_by(ls[j], n, e) && held_to(h, ls[j].acts.take(e), d));
     }
 }
 
@@ -427,7 +410,6 @@ proof fn lemma_eights(g: Seq<Seq<u8>>)
     vstd::set_lib::lemma_len_subset(v.to_set(), r);
 }
 
-#[verifier::spinoff_prover]
 pub proof fn lemma_draw_place(h: Seq<Ev>, tk: IdPlaces, j: int, g: Seq<Seq<u8>>, l: Life, i: int)
     requires
         conn_ids(h, tk, j, g),
@@ -549,7 +531,6 @@ proof fn lemma_version(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units:
 }
 
 /// A Stateless Reset.
-#[verifier::spinoff_prover]
 proof fn lemma_reset(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, at: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -605,7 +586,6 @@ proof fn lemma_reset_owed(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, uni
 }
 
 /// Its datagram, and that no connection has the ID.
-#[verifier::spinoff_prover]
 proof fn lemma_reset_left(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, at: int, x: Seq<u8>)
     requires
         server_ok_run(h, cfg, run, units),

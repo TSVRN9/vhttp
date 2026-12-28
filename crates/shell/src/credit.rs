@@ -310,7 +310,6 @@ pub open spec fn sends_from(a: Seq<Act>, n: int) -> bool {
 }
 
 /// One datagram sent: nothing received, and more sent.
-#[verifier::spinoff_prover]
 proof fn lemma_sends_one(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
         a.len() > 0,
@@ -553,7 +552,6 @@ pub proof fn lemma_slot_credit(old: SpecServer, slot: ConnId, now: u64, new: Spe
 }
 
 /// The same of the life that the slot leads.
-#[verifier::spinoff_prover]
 pub proof fn lemma_led_within(h: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, h1: Seq<Ev>)
     requires
         slot_told(h1, cfg, l, q),
@@ -690,7 +688,6 @@ pub proof fn lemma_step_of(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
 }
 
 /// One unit.
-#[verifier::spinoff_prover]
 proof fn lemma_unit_within(h: Seq<Ev>, cfg: SpecConfig, old: SpecServer, u: Unit, new: SpecServer, p: (int, int), r: Led)
     requires
         step_of(h, cfg, old, u, new, r, led_next(old, u, new, p, r)),

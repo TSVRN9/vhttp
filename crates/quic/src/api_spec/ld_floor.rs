@@ -126,7 +126,6 @@ pub open spec fn step_of(s: LdState, act: LdAct, kc: Option<PacketKind>) -> bool
     &&& act is Lost && kc is Some ==> kc == Some(act->Lost_k)
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_stamped_step(r: LdRun, i: int, k: PacketKind)
     requires
         ld_ok(r),
@@ -146,7 +145,6 @@ proof fn lemma_stamped_step(r: LdRun, i: int, k: PacketKind)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_floored_step(r: LdRun, i: int, kc: Option<PacketKind>)
     requires
         ld_ok(r),
@@ -244,7 +242,6 @@ proof fn lemma_floor_new(r: LdRun, i: int, c: SpecRecBatch, kc: Option<PacketKin
 }
 
 /// Steps `i` to `j`, of `kc`'s frame or of none.
-#[verifier::spinoff_prover]
 proof fn lemma_floored_range(r: LdRun, i: int, j: int, kc: Option<PacketKind>)
     requires
         ld_ok(r),
@@ -368,7 +365,6 @@ proof fn lemma_floors_in(o: LdRun, n: LdRun)
 // =====================================================================================================================
 
 /// While nothing is sent, what is in flight was.
-#[verifier::spinoff_prover]
 proof fn lemma_drawn_range(r: LdRun, i: int, j: int, k: PacketKind)
     requires
         ld_ok(r),
@@ -433,7 +429,6 @@ proof fn lemma_drawn_step(a: LdState, act: LdAct, b: LdState, k: PacketKind)
 }
 
 /// An ACK frame of `k`.
-#[verifier::spinoff_prover]
 proof fn lemma_floors_ack(o: LdRun, n: LdRun, k: PacketKind, a: SpecAck, now: u64, tp: AckTp)
     requires
         ld_ok(n),
@@ -594,7 +589,6 @@ proof fn lemma_stamped_quiet(r: LdRun, i: int, j: int, k: PacketKind)
 }
 
 /// A packet of `k`, no later space's having come with an ACK frame.
-#[verifier::spinoff_prover]
 pub proof fn lemma_floors_frames(o: LdRun, n: LdRun, k: PacketKind, xs: Seq<(PacketKind, SpecFrame)>, now: u64, tp: AckTp)
     requires
         ld_ok(n),

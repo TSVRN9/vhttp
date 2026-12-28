@@ -12,7 +12,6 @@ use quic::payload::PacketKind;
 verus! {
 
 /// What `packet_allowed` says of packet `j`'s keys.
-#[verifier::spinoff_prover]
 proof fn lemma_packet_keyed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -26,7 +25,6 @@ proof fn lemma_packet_keyed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
     assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_bytes_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -35,7 +33,6 @@ proof fn lemma_bytes_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, a
 {
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -49,7 +46,6 @@ proof fn lemma_all_led(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: in
 }
 
 /// `packet_allowed` asks of a datagram's last packet that no 1-RTT packet is before it.
-#[verifier::spinoff_prover]
 proof fn lemma_act_shaped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),
@@ -61,7 +57,6 @@ proof fn lemma_act_shaped(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     assert(packet_allowed(h, cfg, l, a, ev_now(h[at]), ev_peer(h[at]), ps, gens_at(gens, j), j));
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_act_sealed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         act_ok(h, cfg, l, a, Act::Sent { at, ps, gens }),

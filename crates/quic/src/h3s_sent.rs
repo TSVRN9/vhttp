@@ -192,7 +192,6 @@ proof fn lemma_sender(c: SpecConn, id: u64, i: int) -> (t: Streams)
 }
 
 /// RFC 9000 §13.3: byte `o` of a stream, up to the end of a frame sent (the `i`-th), is in a packet not lost, or the stream was reset.
-#[verifier::spinoff_prover]
 pub proof fn lemma_byte_kept(c: SpecConn, id: u64, i: int, o: nat) -> (g: RecFrame)
     requires
         clear(c),
@@ -257,7 +256,6 @@ pub(crate) proof fn lemma_got_frame(c: SpecConn, t: Streams, q: Claim) -> (g: Re
 }
 
 /// RFC 9000 §13.3: a RESET_STREAM sent (the `i`-th frame) is one the client was told, or the client acknowledged all of the stream.
-#[verifier::spinoff_prover]
 pub proof fn lemma_cut_kept(c: SpecConn, id: u64, i: int)
     requires
         clear(c),
@@ -292,7 +290,6 @@ pub proof fn lemma_cut_kept(c: SpecConn, id: u64, i: int)
 }
 
 /// So is the end, once all was sent.
-#[verifier::spinoff_prover]
 pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
     requires
         clear(c),
@@ -315,7 +312,6 @@ pub proof fn lemma_end_kept(c: SpecConn, id: u64, t: Streams) -> (g: RecFrame)
 
 /// The end of a response that h3 gave whole and of which all was sent (the `i`-th frame ends where it does), where nothing that waits in the
 /// glue's queue could go on: it is in a packet not lost, or the stream was reset.
-#[verifier::spinoff_prover]
 pub proof fn lemma_last_kept(v: SpecH3Server, id: u64, i: int) -> (g: RecFrame)
     requires
         clear(v.conn),

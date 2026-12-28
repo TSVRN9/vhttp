@@ -182,7 +182,6 @@ proof fn lemma_sum_flight(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, xs:
 }
 
 /// What the acts have in flight counts in flight in recovery's state.
-#[verifier::spinoff_prover]
 proof fn lemma_flies(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, r: LdRun, i: int, y: Pkt)
     requires
         ld_ok(r),

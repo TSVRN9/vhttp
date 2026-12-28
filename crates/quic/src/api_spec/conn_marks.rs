@@ -75,6 +75,7 @@ pub open spec fn conn_got(v: SpecConn) -> spec_fn(Claim) -> bool {
 pub open spec fn peer_marks(p: PeerCids, p2: PeerCids) -> bool {
     &&& forall|s: u64| #[trigger] retire_out(p2, s) ==> retire_out(p, s)
     &&& forall|s: u64| #[trigger] p2.acked().contains(s) ==> p.acked().contains(s)
+    &&& forall|s: u64| #[trigger] p2.retire_unacked_spec().contains(s) ==> p.retire_unacked_spec().contains(s)
 }
 
 /// Nothing more counts.

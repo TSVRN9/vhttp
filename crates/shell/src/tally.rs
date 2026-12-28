@@ -123,7 +123,6 @@ proof fn lemma_pump_acts(a: LdState, b: LdState, mad: u64, addrs: Map<PathId, Ad
 }
 
 /// The acts of one step.
-#[verifier::spinoff_prover]
 proof fn lemma_tallied_step(a: LdState, act: LdAct, b: LdState, addrs: Map<PathId, Addr>)
     requires
         quic::api_spec::ld_run::ld_step(a, act, b),

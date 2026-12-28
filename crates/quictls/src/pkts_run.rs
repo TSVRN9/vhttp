@@ -165,7 +165,6 @@ pub proof fn lemma_accept_pkts(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
 }
 
 /// A call that receives nothing processes nothing.
-#[verifier::spinoff_prover]
 proof fn lemma_app_pkts(old: SpecQuicServer, new: SpecQuicServer)
     requires
         app_call(old, new),
@@ -191,7 +190,6 @@ proof fn lemma_app_pkts(old: SpecQuicServer, new: SpecQuicServer)
     }
 }
 
-#[verifier::spinoff_prover]
 proof fn lemma_pumped_pkts(a: SpecConn, m: SpecH3Server, n: SpecH3Server, ev: Seq<AppEvent>)
     requires
         m.conn.rx_log == a.rx_log,
@@ -204,7 +202,6 @@ proof fn lemma_pumped_pkts(a: SpecConn, m: SpecH3Server, n: SpecH3Server, ev: Se
 }
 
 /// Every call.
-#[verifier::spinoff_prover]
 pub proof fn lemma_pkts_step(old: SpecQuicServer, new: SpecQuicServer)
     requires
         pkts_told(old),

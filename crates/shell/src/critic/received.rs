@@ -108,11 +108,11 @@ pub proof fn lemma_other_turn_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: i
 
 /// MM-97 (fixed): the datagram that began the connection was refused, and it then takes a packet of another one before its first clock
 /// read: `this_turns` compared a datagram with those of packets that opened alone.
-pub proof fn lemma_other_than_the_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, at: int)
+pub proof fn lemma_other_than_the_refused_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
         last_tick(a) is None,
-        0 <= i < a.len(),
-        a[i] matches Act::Refused { at: b, .. } && b != at,
+        a.len() > 0,
+        a[0] matches Act::Refused { at: b, .. } && tick_of(h, b) != tick_of(h, at),
     ensures
         !this_turns(h, a, at),
 {
@@ -165,6 +165,21 @@ pub proof fn lemma_skipped_crypto_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, 
         !acts_heard(h, cfg, l),
 {
     reveal(acts_heard);
+}
+
+/// An Initial packet refused after a Handshake packet of the life was opened: its keys were gone, and it may not be processed (RFC 9001
+/// §4.9.1).
+pub proof fn lemma_refused_initial_late_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, i: int, m: int)
+    requires
+        0 <= m < i < l.acts.len(),
+        l.acts[i] matches Act::Refused { p, .. } && p.kind is Initial,
+        l.acts[m] matches Act::Opened { p, .. } && p.kind is Handshake,
+    ensures
+        !acts_heard(h, cfg, l),
+{
+    reveal(acts_heard);
+    reveal(keys_gone);
+    assert(l.acts.take(i)[m] == l.acts[m]);
 }
 
 /// A life whose first packet went to another ID than the one it goes by, or was no Initial.

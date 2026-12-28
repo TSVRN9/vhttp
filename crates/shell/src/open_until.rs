@@ -22,7 +22,6 @@ use quic::route::ConnId;
 verus! {
 
 /// Unit `m` found the connection of slot `c` open: so did every view before.
-#[verifier::spinoff_prover]
 proof fn lemma_open_before(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int, m: int, c: ConnId)
     requires
         server_ok_run(h, cfg, run, units),

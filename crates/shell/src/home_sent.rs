@@ -314,13 +314,12 @@ pub proof fn lemma_bytes_quiet(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: 
 
 /// The responses of `w`'s lives are those `ls` have, and `ls` wrote no less on the control stream.
 pub open spec fn outs_as(w: World, ls: Seq<Life>) -> bool {
-    &&& forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].len() <= ls[j].out[3].len()
+    &&& forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) ==> ls[j].out.contains_key(3) && w.ls[j].out[3].is_prefix_of(ls[j].out[3])
     &&& forall|j: int, id: u64| 0 <= j < w.ls.len() && id % 4 == 0 && #[trigger] w.ls[j].out.contains_key(id) ==> ls[j].out.contains_key(id)
         && ls[j].out[id] == w.ls[j].out[id]
 }
 
 /// What the lives had answered at a view stays.
-#[verifier::spinoff_prover]
 pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, ls: Seq<Life>, k: int, m: int)
     requires
         server_ok_run(h, cfg, run, units),
@@ -340,8 +339,8 @@ pub proof fn lemma_outs_at(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, un
             lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
             assert(g.ls[j].out.contains_key(id));
         }
-        assert forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) implies ls[j].out.contains_key(3) && w.ls[j].out[3].len()
-            <= ls[j].out[3].len() by {
+        assert forall|j: int| 0 <= j < w.ls.len() && (#[trigger] w.ls[j]).out.contains_key(3) implies ls[j].out.contains_key(3) && w.ls[j].out[3].is_prefix_of(
+            ls[j].out[3]) by {
             assert(life_grows(w.ls[j], g.ls[j]));
             lemma_life_on(run[m - 1], units[m - 1], run[m], w, g, j);
             assert(g.ls[j].out.contains_key(3));
@@ -432,7 +431,6 @@ pub open spec fn ends_quiet(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
 }
 
 /// A frame with the end of stream `id`, in a packet not lost: it is the end of what was written.
-#[verifier::spinoff_prover]
 proof fn lemma_end_covers(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, id: u64, g: RecFrame)
     requires
         kept_in(h, a, g),

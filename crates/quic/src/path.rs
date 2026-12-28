@@ -1283,7 +1283,6 @@ impl Paths {
 
     /// `b` is `a` without entry `n`: entry `k` was entry `k`, or `k + 1` past the gap (split from `lemma_removed` for the
     /// rlimit).
-    #[verifier::spinoff_prover]
     proof fn lemma_removed_at(a: Paths, b: Paths, n: int)
         requires
             a.wf(),
@@ -2101,7 +2100,6 @@ impl Paths {
     }
 
     /// Entry `i` is expired and no lower entry is: no path below it in the table is expired.
-    #[verifier::spinoff_prover]
     proof fn lemma_lowest_expired(a: Paths, i: int, now: u64, pto_us: u64)
         requires
             a.wf(),
@@ -2498,6 +2496,22 @@ impl Paths {
     {
         let i = self.find(id);
         self.paths.index(i).challenge_owed
+    }
+
+    /// Path `id` has a challenge that is owed, or one sent whose time is not over (§8.2.4: `3·pto_us`): no new one goes
+    /// there (§9.3).
+    pub fn challenge_waits(&self, id: PathId, now: u64, pto_us: u64) -> (r: bool)
+        requires
+            self.wf(),
+            self.has(id),
+        ensures
+            r == (self.path(id).challenge is Some && !expired(self.path(id), now, pto_us)),
+    {
+        let i = self.find(id);
+        match self.paths.index(i).challenge {
+            Some((_, t, _)) => self.paths.index(i).challenge_owed || now < sat_add(t, sat3(pto_us)),
+            None => false,
+        }
     }
 
     /// How many paths there are.

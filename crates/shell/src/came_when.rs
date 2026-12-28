@@ -61,7 +61,6 @@ pub open spec fn dated_at(h: Seq<Ev>, s: SpecServer, w: World) -> bool {
 }
 
 /// More acts: those that opened a packet did so at `t`, as `y`'s new ones came.
-#[verifier::spinoff_prover]
 proof fn lemma_dated_on(h: Seq<Ev>, a: Seq<Act>, x: Seq<RxPkt>, b: Seq<Act>, y: Seq<RxPkt>, t: u64)
     requires
         dated(h, a, x),
@@ -220,7 +219,6 @@ proof fn lemma_new_heard(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, 
 }
 
 /// A slot that the datagram made.
-#[verifier::spinoff_prover]
 proof fn lemma_dated_born(h: Seq<Ev>, old: SpecServer, u: Unit, new: SpecServer, w: World, w2: World, c: ConnId)
     requires
         unit_at(h, old, u, new, w, w2),
@@ -326,7 +324,6 @@ proof fn lemma_nth_opened(h: Seq<Ev>, a: Seq<Act>, n: int)
 }
 
 /// The packet that act `n` of a life opened is in the log of its connection, as of when it came.
-#[verifier::spinoff_prover]
 pub proof fn lemma_in_rx(h: Seq<Ev>, s: Seq<Ev>, cfg: SpecConfig, l: Life, q: SpecQuicServer, n: int) -> (m: int)
     requires
         slot_told(s, cfg, l, q),
@@ -399,7 +396,6 @@ pub proof fn lemma_in_out(h: Seq<Ev>, a: Seq<Act>, d: int, x: int, y: int) -> (i
 }
 
 /// What the connection's datagrams acknowledge, a frame the life sent does.
-#[verifier::spinoff_prover]
 pub proof fn lemma_ack_out(h: Seq<Ev>, a: Seq<Act>, q: SpecQuicServer, from: nat, k: PacketKind, pn: u64)
     requires
         sents(a) == sent_log(q),
