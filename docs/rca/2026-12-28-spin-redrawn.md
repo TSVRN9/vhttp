@@ -15,8 +15,3 @@ reflected the client's met it.
 **Statement.** `accounts_proved`'s `dgrams_spun`, proved of the server's own lives.
 
 **Evidence.** `lemma_any_spin` verified before the change: a packet with the other bit passed every clause.
-
-# Also: the small path was only excused (C6)
-
-`master::too_small` (a path that carries no 1200 bytes) let duties lapse and asked nothing of what is sent there (RFC 9000 §14.2 "MUST immediately cease sending QUIC packets"). `sent_allowed` now asks it (`found_small`,
-`spares_small`; `critic::asked::lemma_small_path_ping_rejects`). That our lives meet it is not proved: row rt4-small-path.
