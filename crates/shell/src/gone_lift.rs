@@ -9,6 +9,7 @@ use crate::exact::*;
 use crate::gone::*;
 use crate::gone_kept::*;
 use crate::gone_tied::*;
+use crate::gone_reset::lemma_reset_drains;
 use crate::gone_told::*;
 use crate::gone_waited::*;
 use crate::h3_told::is_said;
@@ -50,11 +51,11 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         run[i].slots.contains_key(c),
         run[i].slots[c].q.h3s.conn.v_phase_spec() is Closed,
         a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
-        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+        state_told(run[i].hist, run[i].last_now, why_state(run, units, i, c, m, a), run[i].slots[c].q.h3s.conn),
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int)
+            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -64,7 +65,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         reveal(run_told);
     }
     let q = run[i].slots[c].q.h3s.conn;
-    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
+    let x = why_state(run, units, i, c, m, a);
     assert(kept_till(run[i].hist, run[i].last_now, x, q, end_of(run, m, c))) by {
         reveal(state_told);
     }
@@ -73,7 +74,7 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
     lemma_who_back(h, cfg, run, units, i, i, c);
     lemma_view_told(h, cfg, run, units, i, c);
     lemma_logs_as(h, run[i], led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]], run[i].slots[c].q);
-    if token_end(run[i].hist, q) {
+    if token_end(run[i].hist, q) && !x.drains {
         lemma_token_told(h, a, run[i].hist.len() as int, q);
     } else if spent_all(q.out_log) {
         assert(sents(a) == q.out_log.map_values(|l: SpecOutDatagram| l.packets)) by {
@@ -86,6 +87,37 @@ pub proof fn lemma_why_told(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
         if !timed_slot(run, units, k, i, c) {
             lemma_ever_told(h, cfg, run, units, ls, k, i, c);
         }
+    }
+}
+
+/// What the connection is kept with: a reset made it drain from open.
+pub open spec fn why_state(run: Seq<SpecServer>, units: Seq<Unit>, i: int, c: ConnId, m: int, a: Seq<Act>) -> Else {
+    let x = since_to(run, units, i, c, Some(end_of(run, m, c)), None);
+    if was_reset(a) {
+        drained(x)
+    } else {
+        x
+    }
+}
+
+/// The state that unit `m` left is told so at view `i`.
+pub proof fn lemma_why_state(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, m: int, i: int, c: ConnId, a: Seq<Act>)
+    requires
+        server_ok_run(h, cfg, run, units),
+        i < units.len(),
+        ends_unit(run, m, i, c),
+        run[m].slots.contains_key(c),
+        run[i].slots.contains_key(c),
+        led_of(run, units, i).0.who.contains_key(c),
+        a == led_of(run, units, i).0.ls[led_of(run, units, i).0.who[c]].acts,
+        state_told(run[i].hist, run[i].last_now, since_to(run, units, i, c, Some(end_of(run, m, c)), None), run[i].slots[c].q.h3s.conn),
+        run[m + 1].slots[c].q.h3s.conn.v_phase_spec() is Draining ==> state_told(run[i].hist, run[i].last_now,
+            drained(since_to(run, units, i, c, Some(end_of(run, m, c)), None)), run[i].slots[c].q.h3s.conn),
+    ensures
+        state_told(run[i].hist, run[i].last_now, why_state(run, units, i, c, m, a), run[i].slots[c].q.h3s.conn),
+{
+    if was_reset(a) {
+        lemma_reset_drains(h, cfg, run, units, m, i, c);
     }
 }
 
@@ -103,7 +135,7 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     ensures
         ({
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, a, run[i].hist.len() as int)
+            ||| token_came(h, a, run[i].hist.len() as int) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -113,6 +145,8 @@ proof fn lemma_kept_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         reveal(run_told);
     }
     lemma_kept_view(h, cfg, run, units, m, i, c, v);
+    lemma_who_back(h, cfg, run, units, i, i, c);
+    lemma_why_state(h, cfg, run, units, m, i, c, a);
     lemma_why_told(h, cfg, run, units, ls, m, i, c, a);
 }
 
@@ -126,9 +160,57 @@ pub proof fn lemma_why_blind(h: Seq<Ev>, a: Seq<Act>, g: Seq<Act>, at: int)
         asked_ever(h, a) ==> asked_ever(h, g),
         pkts(h, a) == pkts(h, g),
         time_of(h, a) == time_of(h, g),
+        was_reset(a) == was_reset(g),
 {
     lemma_blind(h, a);
     lemma_blind(h, g);
+    lemma_strip_reset(a);
+    lemma_strip_reset(g);
+}
+
+/// Loss recovery's acts are no reset.
+proof fn lemma_strip_reset(a: Seq<Act>)
+    ensures
+        was_reset(strip(a)) == was_reset(a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let b = a.drop_last();
+        lemma_strip_reset(b);
+        assert(was_reset(a) == (was_reset(b) || a.last() is Reset)) by {
+            if was_reset(a) {
+                let i = choose|i: int| 0 <= i < a.len() && #[trigger] a[i] is Reset;
+                if i < b.len() {
+                    assert(b[i] is Reset);
+                }
+            }
+            if was_reset(b) {
+                let i = choose|i: int| 0 <= i < b.len() && #[trigger] b[i] is Reset;
+                assert(a[i] is Reset);
+            }
+            if a.last() is Reset {
+                assert(a[a.len() - 1] is Reset);
+            }
+        }
+        if !is_rec(a.last()) {
+            let (s, t) = (strip(b), strip(b).push(blank(a.last())));
+            assert(was_reset(t) == (was_reset(s) || blank(a.last()) is Reset)) by {
+                if was_reset(t) {
+                    let i = choose|i: int| 0 <= i < t.len() && #[trigger] t[i] is Reset;
+                    if i < s.len() {
+                        assert(s[i] is Reset);
+                    }
+                }
+                if was_reset(s) {
+                    let i = choose|i: int| 0 <= i < s.len() && #[trigger] s[i] is Reset;
+                    assert(t[i] is Reset);
+                }
+                if blank(a.last()) is Reset {
+                    assert(t[s.len() as int] is Reset);
+                }
+            }
+        }
+    }
 }
 
 /// The whole acts of the life at view `m`, where its connection was not open: the first of `g`, all but the last of its acts, and the rest are
@@ -343,7 +425,7 @@ proof fn lemma_ender_now(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, unit
 pub open spec fn kept_or_why(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int) -> bool {
     ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
     ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-    ||| token_came(h, a, at)
+    ||| token_came(h, a, at) && !was_reset(a)
     ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
     ||| asked_ever(h, a)
 }

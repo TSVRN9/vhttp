@@ -232,7 +232,7 @@ pub open spec fn gone_kept(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
         (exists|s: int| #[trigger] spoke_last(a, s)) ==> {
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-            ||| token_came(h, a, at)
+            ||| token_came(h, a, at) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
         }
@@ -276,7 +276,7 @@ pub open spec fn gone_took(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
             ||| asks_retire(a[s])
             ||| exists|n: int| #[trigger] waited_at(h, cfg, l, a, n)
             ||| exists|n: int| #[trigger] lasted_at(h, cfg, l, a, n)
-            ||| token_came(h, a, at)
+            ||| token_came(h, a, at) && !was_reset(a)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, a), k) >= spent_count(k)
             ||| asked_ever(h, a)
         }

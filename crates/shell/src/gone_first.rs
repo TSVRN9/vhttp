@@ -1127,7 +1127,7 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
         ({
             let g = ls[j].acts.drop_last();
             ||| end_of(run, m, c) <= run[i].last_now
-            ||| token_came(h, g, run[i].hist.len() as int)
+            ||| token_came(h, g, run[i].hist.len() as int) && !was_reset(g)
             ||| exists|k: PacketKind| #[trigger] count_of(pkts(h, g), k) >= spent_count(k)
             ||| asked_ever(h, g)
             ||| exists|k: int| #[trigger] timed_slot(run, units, k, i, c)
@@ -1137,6 +1137,11 @@ proof fn lemma_took_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     lemma_told_run(h, cfg, run, units, ts);
     let (a, g) = (ts[j].acts.drop_last(), ls[j].acts.drop_last());
     lemma_first_kept(h, cfg, run, units, ls[j], m, i, c, j, a[v]);
+    assert(run[i].slots.contains_key(c) && server_ok_run(h, cfg, run, units)) by {
+        reveal(run_told);
+    }
+    crate::gone_told::lemma_who_back(h, cfg, run, units, i, i, c);
+    crate::gone_lift::lemma_why_state(h, cfg, run, units, m, i, c, a);
     lemma_why_told(h, cfg, run, units, ts, m, i, c, a);
     lemma_why_blind(h, a, g, run[i].hist.len() as int);
 }
