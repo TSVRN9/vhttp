@@ -840,7 +840,7 @@ pub proof fn lemma_shut_why(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, u
 
 /// What is ending, or lapsed, has nothing left to do but close, and wake for it.
 #[verifier::spinoff_prover]
-proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
+pub proof fn lemma_over_owes_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty)
     requires
         ending(h, cfg, l, a) || lapsed(h, cfg, l, a),
         !(d is Wake || d is Close),
