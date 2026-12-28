@@ -731,6 +731,25 @@ pub proof fn lemma_initial_cases(old: SpecServer, d: Seq<u8>, from: Addr, now: u
     reveal(refused_close);
 }
 
+/// An Initial that the connection does not refuse is answered: a new connection, a close (with its reason), or a Retry.
+#[verifier::spinoff_prover]
+pub proof fn lemma_initial_answered(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        initial_ok(old, d, from, now, rnd, new),
+        !accept_refused(old, d, from, now, rnd),
+    ensures
+        accepted(old, d, from, now, rnd, new) && !(token_of(old, d, from, now) is Stale)
+            || refused_sent(old, d, from, now, new) && (old.stop || allowed_refuse_err(old) || token_of(old, d, from, now) is Stale)
+            || retry_sent(old, d, from, now, rnd, new),
+{
+    hide(accept_refused);
+    hide(accepted);
+    hide(retry_sent);
+    hide(refused_sent);
+    hide(token_of);
+    hide(allowed_refuse_err);
+}
+
 /// No slot made: `admitted_ok`.
 proof fn lemma_refused_admitted(v0: SpecServer, s1: SpecServer)
     requires
