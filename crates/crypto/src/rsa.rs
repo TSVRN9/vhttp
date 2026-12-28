@@ -673,12 +673,12 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
 {
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
-    let (s, Ghost(w1)) = mont_mul_n(r, r, m, mp, nl);
+    let (mut s, Ghost(w1)) = mont_mul_n(r, r, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(s@, n), limbs(r@, n), limbs(r@, n), mm, wp(n), ri);
         lemma_pow_step(xd, ev, mm);
     }
-    let (t, Ghost(w2)) = mont_mul_n(&s, x, m, mp, nl);
+    let (mut t, Ghost(w2)) = mont_mul_n(&s, x, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(t@, n), limbs(s@, n), limbs(x@, n), mm, wp(n), ri);
         // xd is already reduced
@@ -687,6 +687,9 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         lemma_mul_mod_noop_left(pow(xd, 2 * ev), xd, mm);
     }
     let (o, Ghost(w3)) = select_n(bit, &t, &s, nl);
+    // the square and the product not chosen say the bit (tr-43)
+    wipe_u64x64(&mut s);
+    wipe_u64x64(&mut t);
     (o, Ghost(w1 + w2 + w3))
 }
 
@@ -1005,8 +1008,8 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
     let (n_be, Ghost(w1)) = pad_be(n, 8 * nl);
     let (mut d_be, Ghost(w2)) = pad_be(d, k);
     let (em_be, Ghost(w3)) = pad_be(em, 8 * nl);
-    let (m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
-    let (a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
+    let (mut m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
+    let (mut a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
     let ghost nn = nl as nat;
     let ghost mm = limbs(m@, nn);
     let ghost aa = os2ip(em@) as int;
@@ -1022,33 +1025,42 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
     proof {
         lemma_limbs_one(unit@, nn);
     }
-    let (_rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
+    let (mut _rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
     let ghost ri = limbs(_rinv@, nn);
     proof { lemma_ri(ri, rr, mm); }
     // About 0.3 ms at 2048 bits, recomputed per signature (the key caches no R^2).
-    let (r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
+    let (mut r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
     proof {
         lemma_rsq(nn);
         assert(limbs(r2@, nn) == (rr * rr) % mm);
     }
-    let (one, Ghost(w9)) = mont_mul_n(&unit, &r2, &m, mp, nl);
-    let (x, Ghost(w10)) = mont_mul_n(&a, &r2, &m, mp, nl);
+    let (mut one, Ghost(w9)) = mont_mul_n(&unit, &r2, &m, mp, nl);
+    let (mut x, Ghost(w10)) = mont_mul_n(&a, &r2, &m, mp, nl);
     proof {
         lemma_to_mont(limbs(one@, nn), 1, limbs(r2@, nn), rr, ri, mm);
         lemma_small_mod(1, mm as nat);
         lemma_to_mont(limbs(x@, nn), aa, limbs(r2@, nn), rr, ri, mm);
     }
-    let (rp, Ghost(w11)) = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
+    let (mut rp, Ghost(w11)) = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
     // the padded copy of d (tr-43); the caller owns d
     let Ghost(wz) = wipe_prefix(&mut d_be, k);
     assert(d_be@ == zeroed(k as nat));
-    let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
+    let (mut s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
     proof {
         lemma_limbs_bound(s@, nn);
         lemma_from_mont(limbs(s@, nn), limbs(rp@, nn), rr, ri, mm);
         lemma_pow_mod_noop(aa, dd, mm);
     }
     let (out, Ghost(w13)) = limbs_to_be_n(&s, nl, k);
+    // n is a secret prime in the loader's primality checks, so every integer mod n here goes zeroed (tr-43)
+    wipe_u64x64(&mut m);
+    wipe_u64x64(&mut a);
+    wipe_u64x64(&mut _rinv);
+    wipe_u64x64(&mut r2);
+    wipe_u64x64(&mut one);
+    wipe_u64x64(&mut x);
+    wipe_u64x64(&mut rp);
+    wipe_u64x64(&mut s);
     (out, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13 + wz))
 }
 

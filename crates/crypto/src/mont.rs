@@ -2,6 +2,7 @@
 //! GF(p) and the scalars mod n; limbs are little-endian and saturated.
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::wipe::{wipe_u64x4, wipe_u64x5};
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -610,10 +611,10 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
         lemma_v5_zero();
         lemma_v4_bound(*b);
     }
-    let (t1, q0) = mont_step([0u64; 5], a[0], *b, *m, mp);
-    let (t2, q1) = mont_step(t1, a[1], *b, *m, mp);
-    let (t3, q2) = mont_step(t2, a[2], *b, *m, mp);
-    let (t, q3) = mont_step(t3, a[3], *b, *m, mp);
+    let (mut t1, q0) = mont_step([0u64; 5], a[0], *b, *m, mp);
+    let (mut t2, q1) = mont_step(t1, a[1], *b, *m, mp);
+    let (mut t3, q2) = mont_step(t2, a[2], *b, *m, mp);
+    let (mut t, q3) = mont_step(t3, a[3], *b, *m, mp);
     let ghost qq = q0@ + q1@ * 0x1_0000_0000_0000_0000 + q2@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
     proof {
         lemma_mont_rows(*a, v4(*b), v4(*m), q0@, q1@, q2@, q3@, v5(t1), v5(t2), v5(t3), v5(t));
@@ -635,6 +636,11 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
         lemma_mont_sel(t, *m, [d0, d1, d2, d3, d4], [e0, e1, e2, e3, e4], r);
         lemma_mont_final(v5(t), v4(*a) * v4(*b), qq, v4(*m), v4(r));
     }
+    // the four rows (tr-43); `r` is the caller's
+    wipe_u64x5(&mut t1);
+    wipe_u64x5(&mut t2);
+    wipe_u64x5(&mut t3);
+    wipe_u64x5(&mut t);
     r
 }
 
@@ -842,8 +848,8 @@ pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     ensures
         v4(r) == (v4(*a) + v4(*b)) % v4(*m),
 {
-    let (s, c) = add4(a, b);
-    let (d, bo) = sub4(&s, m);
+    let (mut s, c) = add4(a, b);
+    let (mut d, bo) = sub4(&s, m);
     // keep s iff the 5-limb sum (c, s) is below m: c == 0 and the subtract borrowed
     let (_, keep) = sbb(c, 0, bo);
     let r = select4(keep, &s, &d);
@@ -859,6 +865,8 @@ pub(crate) fn add_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
             lemma_fundamental_div_mod_converse_mod(t, mm, 1, t - mm);
         }
     }
+    wipe_u64x4(&mut s);
+    wipe_u64x4(&mut d);
     r
 }
 
@@ -871,8 +879,8 @@ pub(crate) fn sub_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
     ensures
         v4(r) == (v4(*a) - v4(*b)) % v4(*m),
 {
-    let (d, bo) = sub4(a, b);
-    let (e, _) = add4(&d, m);
+    let (mut d, bo) = sub4(a, b);
+    let (mut e, _) = add4(&d, m);
     let r = select4(bo, &e, &d);
     proof {
         let t = v4(*a) - v4(*b);
@@ -886,6 +894,8 @@ pub(crate) fn sub_mod(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4]) -> (r: [u64; 4])
             lemma_fundamental_div_mod_converse_mod(t, mm, 0, t);
         }
     }
+    wipe_u64x4(&mut d);
+    wipe_u64x4(&mut e);
     r
 }
 

@@ -198,6 +198,36 @@ pub fn wipe_u64x4(a: &mut [u64; 4])
     assert(a@ =~= Seq::new(4, |i: int| 0u64));
 }
 
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe_u64x5(a: &mut [u64; 5])
+    ensures
+        final(a)@ == Seq::new(5, |i: int| 0u64),
+{
+    *a = [0u64; 5];
+    assert(a@ =~= Seq::new(5, |i: int| 0u64));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe_u64x64(a: &mut [u64; 64])
+    ensures
+        final(a)@ == Seq::new(64, |i: int| 0u64),
+{
+    *a = [0u64; 64];
+    assert(a@ =~= Seq::new(64, |i: int| 0u64));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe_u64x66(a: &mut [u64; 66])
+    ensures
+        final(a)@ == Seq::new(66, |i: int| 0u64),
+{
+    *a = [0u64; 66];
+    assert(a@ =~= Seq::new(66, |i: int| 0u64));
+}
+
 /// The first `n` octets of `v`, zeroed; one unit of work each.
 #[inline(never)]
 #[ct::secret(v)] #[ct::public(n)]
