@@ -24,6 +24,8 @@ use quic::datagram::{PathId, SpecPlain};
 use quic::payload::PacketKind;
 use quic::pipeline::rx_keys;
 use quic::rfc_conn::rx_time;
+#[cfg(verus_keep_ghost)]
+use super::qs_taken::marked_off;
 
 verus! {
 
@@ -49,6 +51,17 @@ pub open spec fn lies_before(v: SpecQuicServer, d: Seq<u8>, off: nat, p: SpecPla
     exists|x: nat| x < off && #[trigger] lies_at(v, d, x, p, false)
 }
 
+/// While the handshake's keys are there: the log went on by entries at the places of the marked packets (`places_by`), those before packet `i` in
+/// front of `off` and those after it not.
+pub open spec fn turn_places(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, now: u64, off: nat, took: Seq<bool>, i: int) -> bool {
+    let offs = walk_offs(o, d, now);
+    d.len() <= quic::aead::MAX_UDP_PAYLOAD && (o.keys[0] is Some || o.keys[1] is Some) ==> {
+        &&& (got_places(o.log) + marked_off(offs, took)).is_prefix_of(got_places(n.log))
+        &&& forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < off
+        &&& forall|j: int| i < j < took.len() ==> off <= #[trigger] offs[j]
+    }
+}
+
 /// Packet `i` of `ps`, `p`, lies at `off` of `d`, all to the connection ID of the first packet of `d`; those before it in `ps` lie in front of it, `took` marks the ones the log took, and `p` was left out for
 /// one of the reasons that `dropped_for` knows.
 #[verifier::opaque]
@@ -59,6 +72,7 @@ pub open spec fn turn_lost(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, pat
     &&& dropped_for(c, n.h3s.conn, path, d.len() as usize, rx_time(c, now), ps, took, i)
     &&& forall|j: int| 0 <= j < i ==> lies_before(o, d, off, #[trigger] ps[j])
     &&& forall|j: int| 0 <= j <= i ==> first_id(d, (#[trigger] ps[j]).dcid)
+    &&& turn_places(o, n, d, now, off, took, i)
 }
 
 /// The packet at `off` is in error, or breaks the rules of key updates (RFC 9001 §6.2, §6.4), which only a 1-RTT packet can.
@@ -268,6 +282,30 @@ proof fn lemma_in_front(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>,
     }
 }
 
+/// The places the walk gives its packets rise: those before packet `i` lie in front of `y`, those after it do not.
+#[verifier::spinoff_prover]
+proof fn lemma_offs_order(o: SpecQuicServer, d: Seq<u8>, now: u64, offs: Seq<nat>, stop: nat, i: int, y: nat)
+    requires
+        walked(o, d, now, offs, stop),
+        0 <= i <= opened_by(o, d, now).len(),
+        i < opened_by(o, d, now).len() ==> y == offs[i],
+        i == opened_by(o, d, now).len() ==> y == d.len() || y == stop && (error_by(o, d, now) matches Some((_, h)) && h.kind is OneRtt),
+    ensures
+        forall|j: int| 0 <= j < i ==> #[trigger] offs[j] < y,
+        forall|j: int| i < j < opened_by(o, d, now).len() ==> y <= #[trigger] offs[j],
+{
+    hide(opened_at);
+    hide(refused_at);
+    let (ks, lg) = (rx_keys(o.keys, opens_1rtt(o.h3s.conn)), largest3(o.h3s.conn));
+    let (ps, e) = (opened_by(o, d, now), error_by(o, d, now));
+    reveal(walked);
+    lemma_offs_before(d, ks, o.kp, lg, ps, e, past_limit(o, d, now), offs, stop, i, y);
+    assert forall|j: int| i < j < ps.len() implies y <= #[trigger] offs[j] by {
+        lemma_offs_before(d, ks, o.kp, lg, ps, e, past_limit(o, d, now), offs, stop, j, offs[j]);
+        assert(offs[i] < offs[j]);
+    }
+}
+
 proof fn lemma_three(o: SpecQuicServer)
     requires
         opens_ready(o),
@@ -313,6 +351,10 @@ proof fn lemma_left_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path:
     assert(offs[i] == off);
     lemma_in_front(o, d, now, offs, stop, i, off);
     lemma_all_first(o, d, now);
+    lemma_offs_order(o, d, now, offs, stop, i, off);
+    assert(turn_places(o, n, d, now, off, took, i)) by {
+        reveal(places_by);
+    }
     reveal(turn_lost);
 }
 
@@ -359,6 +401,18 @@ proof fn lemma_error_turn(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>, path
     lemma_marked_more(ps, took, h);
     lemma_error_bare(o, d, now, offs, stop);
     lemma_all_first(o, d, now);
+    lemma_offs_order(o, d, now, offs, stop, i, d.len());
+    if h.kind is OneRtt {
+        lemma_offs_order(o, d, now, offs, stop, i, stop);
+    }
+    assert(took.push(false).drop_last() =~= took);
+    assert(marked_off(offs, took.push(false)) == marked_off(offs, took));
+    assert(turn_places(o, n, d, now, d.len(), took.push(false), i)) by {
+        reveal(places_by);
+    }
+    assert(h.kind is OneRtt ==> turn_places(o, n, d, now, stop, took.push(false), i)) by {
+        reveal(places_by);
+    }
     assert forall|j: int| 0 <= j <= i implies first_id(d, (#[trigger] ps.push(h)[j]).dcid) by {
         if j < i {
             assert(ps.push(h)[j] == ps[j]);
