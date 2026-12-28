@@ -141,6 +141,34 @@ proof fn lemma_first_calm(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<S
     }
 }
 
+/// `first_pto_at`, of the space `k`.
+#[verifier::opaque]
+spec fn first_of(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, k: PacketKind) -> bool {
+    &&& pto_at(h, cfg, l, a, k) == Some(t) && early(h, cfg, l, a, Duty::Probe(k, 0))
+    &&& top_named(frames_in(h, a), PacketKind::Initial) is None || aged_by(h, cfg, l, a, PacketKind::Initial, t)
+}
+
+proof fn lemma_first_pick(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> (k: PacketKind)
+    requires
+        first_pto_at(h, cfg, l, a, t),
+    ensures
+        first_of(h, cfg, l, a, t, k),
+{
+    reveal(first_of);
+    choose|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && early(h, cfg, l, a, Duty::Probe(k, 0))
+}
+
+proof fn lemma_first_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, k: PacketKind)
+    requires
+        first_of(h, cfg, l, a, t, k),
+    ensures
+        early(h, cfg, l, a, Duty::Probe(k, 0)),
+        !(k is OneRtt),
+        !hs_complete(h, cfg, l, a) && !discarded(h, cfg, l, a, PacketKind::Initial),
+{
+    reveal(first_of);
+}
+
 /// The wait ended by the probe timeout of `kd`.
 #[verifier::spinoff_prover]
 proof fn lemma_first_pto_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq<SpecServer>, units: Seq<Unit>, k: int, c: ConnId, x: Addr, until: Option<u64>, t: int, kd: PacketKind)
@@ -156,29 +184,24 @@ proof fn lemma_first_pto_of(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Seq
         run[k].slots.contains_key(c),
         crate::dropped::slot_sound(run[k].slots[c].q),
         crate::slot_paths::slot_on_paths(run[k].slots[c]),
-        ({
-            let (l, a) = (ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]]);
-            &&& pto_at(h, cfg, l, a, kd) == Some(t) && early(h, cfg, l, a, Duty::Probe(kd, 0))
-            &&& top_named(frames_in(h, a), PacketKind::Initial) is None || aged_by(h, cfg, l, a, PacketKind::Initial, t)
-        }),
+        first_of(h, cfg, ls[led_of(run, units, k).0.who[c]], whole_of(run, units, k)[led_of(run, units, k).0.who[c]], t, kd),
         t < u64::MAX,
     ensures
         until matches Some(u) && u <= t,
 {
     hide(server_ok_run);
-    hide(pto_at);
-    hide(aged_by);
-    hide(top_named);
-    hide(heard_room);
     let (w, s) = (led_of(run, units, k).0, run[k]);
     let j = w.who[c];
     let (l, a, q) = (ls[j], whole_of(run, units, k)[j], s.slots[c].q);
+    lemma_first_is(h, cfg, l, a, t, kd);
     lemma_waits(s, c, until);
     lemma_first_free(h, cfg, ls, run, units, k, c, x, kd);
     lemma_first_calm(h, cfg, ls, run, units, k, c, x);
     lemma_seen_all(h, cfg, ls, run, units, k, c, x);
     lemma_view_phase(h, cfg, ls, run, units, k, c, x);
     assert(q.h3s.conn.v_peer_mad_spec() == their_mad(tls(h, cfg, l, a).1)) by {
+        lemma_read_seen(h, cfg, run, units, k);
+        lemma_view_in(h, cfg, run, units, k);
         lemma_view_mad(h, cfg, s, w, whole_of(run, units, k), ls, c, x);
     }
     lemma_first_timer(h, cfg, l, a, s, c, until, x, kd, t);
@@ -205,18 +228,8 @@ pub proof fn lemma_first_pto(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, run: Se
         until matches Some(u) && u <= t,
 {
     hide(server_ok_run);
-    hide(pto_at);
-    hide(aged_by);
-    hide(top_named);
-    hide(early);
     let j = led_of(run, units, k).0.who[c];
-    let kd = choose|kd: PacketKind| #[trigger] pto_at(h, cfg, ls[j], whole_of(run, units, k)[j], kd) == Some(t) && early(
-        h,
-        cfg,
-        ls[j],
-        whole_of(run, units, k)[j],
-        Duty::Probe(kd, 0),
-    );
+    let kd = lemma_first_pick(h, cfg, ls[j], whole_of(run, units, k)[j], t);
     lemma_first_pto_of(h, cfg, ls, run, units, k, c, x, until, t, kd);
 }
 
@@ -227,10 +240,8 @@ proof fn lemma_first_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
         s.slots.contains_key(c),
         crate::dropped::slot_sound(s.slots[c].q),
         seen_all(h, cfg, l, a, s.slots[c].q.h3s.conn.ld, s.slots[c].addrs, x),
-        pto_at(h, cfg, l, a, k) == Some(t),
+        first_of(h, cfg, l, a, t, k),
         t < u64::MAX,
-        !(k is OneRtt),
-        top_named(frames_in(h, a), PacketKind::Initial) is None || aged_by(h, cfg, l, a, PacketKind::Initial, t),
         ({
             let (v, r) = (s.slots[c].q.h3s.conn, s.slots[c].q.h3s.conn.ld.now_state());
             &&& v.v_phase_spec() is Open && v.paths.paths.active_spec() == 0
@@ -242,6 +253,8 @@ proof fn lemma_first_timer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s:
     ensures
         until matches Some(u) && u <= t,
 {
+    lemma_first_is(h, cfg, l, a, t, k);
+    reveal(first_of);
     let i = PacketKind::Initial;
     let v = s.slots[c].q.h3s.conn;
     crate::home_run::lemma_slot_zero();
