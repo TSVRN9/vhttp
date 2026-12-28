@@ -26,6 +26,7 @@ pub proof fn lemma_move_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Lif
         !gone_by(ls[j], at),
         addrs(h, a).len() < quic::path::MAX_PATHS && at_home(h, a, ev_peer(h[at])),
         !all_opened(h, cfg, ls[j], a.push(Act::Tick { at: tick_of(h, at) }), in_turn(h, ls[j], at), at),
+        !ends_in_ended_token(h, cfg, ls, at),
         forall|r: int| tick_of(h, at) < r < at ==> !#[trigger] unlucky(h, ls, r),
     ensures
         !received_ok(h, cfg, ls, at),

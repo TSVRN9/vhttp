@@ -257,7 +257,7 @@ pub proof fn lemma_reset_heard(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, ms: S
         ticks_ok(h, ls[j]),
         !reset_corner(h, cfg, ls, at, j),
     ensures
-        opened_by_one(ms, at) || forall|a: Seq<Act>| #[trigger] reset_seen(h, cfg, ms[j], a, in_turn(h, ms[j], at), at),
+        opened_by_one(ms, at) || reset_seen(h, cfg, ms[j], in_turn(h, ms[j], at), at),
 {
     assert(ls.len() == ms.len() && same_life(ls[j], ms[j])) by {
         reveal(same_lives);

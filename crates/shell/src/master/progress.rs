@@ -1156,10 +1156,22 @@ pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
 //# However, the comparison MUST be performed
 //# when the first packet in an incoming datagram either cannot be
 //# associated with a connection or cannot be decrypted.
-/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`).
-pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    is_reset_to(h, a, ev_data(h[at]), ev_peer(h[at])) ==> over_by(h, cfg, l, b, at) || ending(h, cfg, l, b) || exists|i: int|
-        0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+//# An endpoint MUST NOT check for any stateless reset tokens associated
+//# with connection IDs it has not used or for connection IDs that have
+//# been retired.
+/// A stateless reset ends the connection, unless a packet of its datagram opened, or it was over already (`over_by`), or the client
+/// contradicted the frame that gave the token (`is_reset_uncontradicted`). The token is judged by what the connection had done when the datagram
+/// came (`had_all_by`): one of an ID in use then is asked, though first used within the turn; one of an ID retired by then is not.
+pub open spec fn reset_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>, at: int) -> bool {
+    (exists|m: int| #[trigger] had_all_by(l, at, m) && is_reset_uncontradicted(h, l.acts.take(m), ev_data(h[at]), ev_peer(h[at]))) ==> over_by(
+        h,
+        cfg,
+        l,
+        b,
+        at,
+    ) || ending(h, cfg, l, b) || exists|i: int| 0 <= i < b.len() && ((#[trigger] b[i]) matches Act::Opened { at: n, .. } && n == at)
 }
 
 /// The amplification limit lets a datagram go to the client, and there is a connection ID to send it with.
