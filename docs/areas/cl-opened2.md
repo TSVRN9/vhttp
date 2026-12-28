@@ -41,9 +41,9 @@ corner (`packets_left::lemma_no_packet_corner`, `first_met::lemma_no_first_corne
 `assembly::lemma_packets_all` proves `all_opened` of every life with no premise. `errors_answered` keeps its corners. Row gate-log-offsets and the
 premise's part of e4-gen-tried are for the merge.
 
-## Checked, at 2776fddd4 (with srv-int 24f43e318)
+## Checked, at d0e43ab6b (with srv-int d07faac3b)
 
-quic, quictls and shell whole, seed 0 (max `new_cid_frames` 7,340,354, `pump_front` 6,748,198, `UnitsG::existing` 7,177,711); seeds 1-4 of
-quic `walk_gen`, quictls `qs_where`, `qs_drops`, `qs_met`, `qs_late`, `qs_second`, `qs_kp`, `receive`, and shell `whys`, `left`, `excused`,
-`excused_run`, `packets_left`, `second_out`; `cargo test` of quic, h3, quictls, shell; the cheap gates of `prepush.sh` but `carryovers`, red on
-`docs/roadmap.md`'s cl-asleep2 row, which this branch does not change. Not run: verify.sh, ct-check, ct-binary, interop, mutants.
+Seeds 0-4 of shell `assembly`, `critic::premises`, `critic::met`, `critic::received`, `packets_left`, `heard_out`, `timely`, `later`, `first_met`,
+`first_out`, `whys` (273 verified) and quictls `api_spec::{qs_taken,qs_second,qs_first,qs_drops,qs_met,qs_where}`, `updates` (172), rlimit 4;
+`cargo check` of all targets, `cargo test --workspace`, the cheap gates. Before the last merge, at 50774f582: seeds 0-4 of 21 quictls and 31 shell
+modules (560 and 744 verified). Not run: whole crates, verify.sh, ct-check, ct-binary, interop, mutants.
