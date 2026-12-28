@@ -1297,7 +1297,7 @@ sed -i "${rl}s/Ghost(work)/Ghost(0)/" "$ccq/ring.rs"
 expect_fail "cost-charge: insert_bytes's cost returned as Ghost(0) (I6)" "crates/quic/src/ring.rs:$rl: Ring::insert_bytes builds the literal cost Ghost(0)" cc
 cfresh
 # (QC-6b: the Ghost-cost conn fns and pipeline's unbudgeted chain are deleted, so these demos target ring.rs's
-# Ring::insert_bytes and pipeline.rs's transmit_b; refeed_one_rtt's and on_acked_stream's dropped-cost demos
+# Ring::insert_bytes; refeed_one_rtt's and on_acked_stream's dropped-cost demos
 # went with their class: no conn or pipeline fn calls a Ghost-cost fn now)
 il=$(awk '/fn insert_bytes\(/ { f = 1 } f && /^                work = work \+ c;$/ { print NR; exit }' "$ccq/ring.rs")
 [ -n "$il" ] || die "cost-charge demo: insert_bytes's alloc_slots charge not found in the copy"
@@ -1307,10 +1307,6 @@ cfresh
 once '^            let Ghost\(c\) = self\.fill_page\(pos, nxt, off, data\);$' "$ccq/ring.rs"
 sed -i 's/^            let Ghost(c) = self\.fill_page(pos, nxt, off, data);$/            self.fill_page(pos, nxt, off, data);\n            let ghost c: nat = 0;/' "$ccq/ring.rs"
 expect_fail "cost-charge: insert_bytes drops fill_page's cost (Task 10d item 2)" "Ring::insert_bytes drops the cost fill_page returns" cc
-cfresh
-once '^    out\.clear\(\);  // std' "$ccq/pipeline.rs"
-sed -i 's/^    out\.clear();  \/\/ std.*$/    out.truncate(0);/' "$ccq/pipeline.rs"
-expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit_b matches no call" cc
 cfresh
 once '^use super::\*;$' "$ccq/conn/rx.rs"
 sed -i 's/^use super::\*;$/&\nuse byteq::avl::join as join_any;/' "$ccq/conn/rx.rs"

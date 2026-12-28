@@ -96,9 +96,7 @@ LITERAL_OK = {
 # fn, which must exist and return no Ghost<nat> (fail-closed: if it ever returns a cost, its calls are cost calls and the
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
 # (cat-C15-semantic-cost). An entry no call matches fails.
-NOT_COSTS = {
-    ('crates/quic/src/pipeline.rs', 'transmit_b', 'clear'): ('std', 'Vec::clear'),
-}
+NOT_COSTS: dict = {}
 
 # Budgeted fns that still call an unbudgeted cost fn, by (file, fn, callee): the P1 rule's only exemption (coordinator
 # ruling L-QC-1, 2026-12-03). Empty since QC6-CUT5 moved `on_frame_b`'s ACK branch onto `rs`. An entry no call matches

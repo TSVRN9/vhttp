@@ -1062,22 +1062,8 @@ mod crates/quic/src/route/mod.rs pub seqs ;
 mod crates/quic/src/route/mod.rs pub inv ;
 mod crates/quic/src/route/mod.rs pub table ;
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
-attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
 attr crates/quic/src/route/mod.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/route/mod.rs enum Route
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs slice_to_vec
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs slice_to_vec
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
-ask crates/quic/src/route/mod.rs push
-attr crates/quic/src/route/mod.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/route/mod.rs # [ cfg ( test ) ]
 mod crates/quic/src/route/mod.rs ct_eq_token_test {
 ask crates/quic/src/send_stream.rs slice_to_vec
