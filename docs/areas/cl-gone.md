@@ -77,3 +77,13 @@ that ended from open, `gone_kept::lemma_pto_left` ties the two through the slot 
 2. shell: `home_slot`'s `sync` (or just `rtt` and `their_mad`) for that slot, whatever its phase (`home_new.rs` does it for one born open).
 3. shell: born-closed forms of `lemma_ender_who`, `lemma_ender_read`, `lemma_ender_like`, `lemma_end_late`, from `lemma_born_shut`.
 4. shell: the relation of the server's own lives for act 0, beside `gone_took` (which asks `0 < s`).
+
+Done so far (proved, seeds 0-4; none of it narrows `gone_excused` yet):
+
+- 1: `quictls::qsg::born::lemma_born_rtt` (on `quic::api_spec::ld_born::lemma_unsent_rtt`): an accepted connection's recovery has sent nothing
+  and has the initial round trip, open or closed.
+- 2, the statement's half: `shell::born_rtt::lemma_mute_rtt`: so has `master::rtt` of acts that sent nothing ack-eliciting.
+
+Left of 2: that the slot's `v_peer_mad_spec` is `their_mad(tls(h, cfg, l, g).1)` for a slot born closed. `qs_gone::timer_told` says it of open
+connections only, so TLS's step on accept has to be followed for a closed one. Then `conn_ld_ok` and `gone_kept::lemma_pto_tail` give
+`3 * v_pto_spec() >= kept_for`. Then 3 and 4.
