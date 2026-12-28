@@ -141,7 +141,9 @@ again. That counts whole commits; a single edit of a proof body does better. `sc
 by this, except as the crates' seed runs can go to three machines.
 
 A spec fn that no item of its own crate mentions is not exported to a dependent (`lasts` had to move to the critic, its one reader).
-A lemma can need its own solver in its new crate (`critic::get::state::lemma_tls`).
+A lemma can need its own solver in its new crate (`critic::get::state::lemma_tls`), and four were over 8,000,000 there until fixed. The
+script does not make those proof edits: on a branch that replays it, take them from the split's commits or see what
+`tools/rl.py --gate` names.
 
 ### Other things tried or seen
 
