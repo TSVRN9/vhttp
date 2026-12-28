@@ -255,6 +255,13 @@ pub proof fn lemma_walk_end(o: SpecQuicServer, d: Seq<u8>, now: u64)
     }
 }
 
+/// The connection `n` logged the marked packets of the listed datagram.
+#[verifier::opaque]
+spec fn marked_log(o: SpecQuicServer, n: SpecConn, d: Seq<u8>, path: PathId, now: u64, took: Seq<bool>) -> bool {
+    n.rx_log == o.h3s.conn.rx_log + marked_pkts(path, rx_time(o.h3s.conn, now), o.h3s.conn.out_log.len(), heads(listed_by(o, d, now)).take(
+        took.len() as int), took)
+}
+
 /// What `rx_logged` says of the server the datagram came to.
 proof fn lemma_logged_facts(o: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>)
     requires
@@ -281,7 +288,9 @@ pub proof fn lemma_pass_drops(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         o.keys.len() == 3,
 {
     lemma_logged_facts(o, s1, d);
-    lemma_pass_body(o, d, path, now, rand, s1)
+    let took = lemma_pass_body(o, d, path, now, rand, s1);
+    reveal(marked_log);
+    took
 }
 
 /// The same, of what `rx_logged` says of the server.
@@ -293,8 +302,7 @@ proof fn lemma_pass_body(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
         h3s_step_receive_kp(o.h3s, o.keys, o.kp, o.failed_lh, qs_nn(o), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
     ensures
         judged_by(o, s1.h3s.conn, d, path, now, took),
-        s1.h3s.conn.rx_log == o.h3s.conn.rx_log + marked_pkts(path, rx_time(o.h3s.conn, now), o.h3s.conn.out_log.len(), heads(listed_by(o, d, now)).take(
-            took.len() as int), took),
+        marked_log(o, s1.h3s.conn, d, path, now, took),
         o.keys.len() == 3,
 {
     hide(rfc_open_datagram_kp);
@@ -305,15 +313,13 @@ proof fn lemma_pass_body(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, 
     let (m, c1, kp1, f1) = lemma_pass_mid(o, d, path, now, rand, s1);
     lemma_walk_by(o, d, now);
     lemma_walk_end(o, d, now);
-    let took = lemma_told(o, d, path, now, rand, m, c1, kp1, f1);
-    lemma_mid_quiet(w, c0, r.0, r.1, r.2, m, c1, c2, kp1, f1);
-    lemma_judged_later(o, c1, c2, d, path, now, took);
+    let took = lemma_told(o, d, path, now, rand, m, c1, c2, kp1, f1);
     took
 }
 
 /// What the passes of `receive` did with the listed datagram, judged.
 #[verifier::spinoff_prover]
-proof fn lemma_told(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>,
+proof fn lemma_told(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecConn, c1: SpecConn, c2: SpecConn, kp1: Option<quic::api_spec::p4d::SpecKeyPhase>,
     f1: nat) -> (took: Seq<bool>)
     requires
         o.h3s.conn.v_phase_spec() is Open,
@@ -329,23 +335,26 @@ proof fn lemma_told(o: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand:
         ({
             let r = rx_of_kp(o.h3s.conn, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
             let w = pass_cx(o.h3s.conn, o.keys, qs_nn(o), d, path, now, rand);
-            exists|c2: SpecConn| #[trigger] pipe_mid(w, o.h3s.conn, r.0, r.1, r.2, m, c1, c2, kp1, f1)
+            pipe_mid(w, o.h3s.conn, r.0, r.1, r.2, m, c1, c2, kp1, f1)
         }),
     ensures
-        judged_by(o, c1, d, path, now, took),
-        c1.rx_log == o.h3s.conn.rx_log + marked_pkts(path, rx_time(o.h3s.conn, now), o.h3s.conn.out_log.len(), heads(listed_by(o, d, now)).take(
-            took.len() as int), took),
+        judged_by(o, c2, d, path, now, took),
+        marked_log(o, c2, d, path, now, took),
 {
     hide(rfc_open_datagram_kp);
     hide(conn_step_on_datagram);
     let c0 = o.h3s.conn;
     let r = rx_of_kp(c0, o.keys, o.kp, o.failed_lh, qs_nn(o), d, now);
     let w = pass_cx(c0, o.keys, qs_nn(o), d, path, now, rand);
-    let c2 = choose|c2: SpecConn| #[trigger] pipe_mid(w, c0, r.0, r.1, r.2, m, c1, c2, kp1, f1);
     let took = lemma_pipe_told(w, c0, m, c1, r.0, o.kp, r.1, r.2, kp1, f1);
     let cx = cx_of(o, d, now);
     lemma_all_same(w, cx, r.0.end, r.1, r.2);
     assert(in_turns(w, r.0, r.1, r.2) == listed_by(o, d, now));
+    lemma_mid_quiet(w, c0, r.0, r.1, r.2, m, c1, c2, kp1, f1);
+    lemma_judged_later(o, c1, c2, d, path, now, took);
+    assert(marked_log(o, c2, d, path, now, took)) by {
+        reveal(marked_log);
+    }
     took
 }
 
