@@ -1,0 +1,574 @@
+diff --git a/crates/quic/src/api_spec/p4d_pipe.rs b/crates/quic/src/api_spec/p4d_pipe.rs
+index a94722e59..dd5b27c2a 100644
+--- a/crates/quic/src/api_spec/p4d_pipe.rs
++++ b/crates/quic/src/api_spec/p4d_pipe.rs
+@@ -295,8 +295,7 @@ pub open spec fn open_from_kp(
+ }
+ 
+ /// `rfc_open_datagram` with the key phase: the opened datagram, then the key phase and count after it. The reset tail
+-/// is today's (the first packet a drop), read off the walk's first step; past the integrity limit nothing is opened,
+-/// so no tail either.
++/// is its last 16 bytes, of every datagram long enough (RFC 9000 §10.3.1).
+ pub open spec fn rfc_open_datagram_kp(
+     d: Seq<u8>,
+     keys: Seq<Option<SpecKeyPair>>,
+@@ -315,16 +314,7 @@ pub open spec fn rfc_open_datagram_kp(
+             SpecRx {
+                 packets: r.0,
+                 error: r.1,
+-                reset_tail: if !rx_over(kp, f) && d.len() >= MIN_SHORT_PACKET && rfc_unprotect_kp(
+-                    d,
+-                    keys,
+-                    kp,
+-                    f,
+-                    largest,
+-                    nn,
+-                    now,
+-                    pto,
+-                ).0 matches Ok((None, _)) {
++                reset_tail: if d.len() >= MIN_SHORT_PACKET {
+                     Some(d.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int))
+                 } else {
+                     None
+diff --git a/crates/quic/src/api_spec/pipe_step.rs b/crates/quic/src/api_spec/pipe_step.rs
+index d48e19464..772ca6bf8 100644
+--- a/crates/quic/src/api_spec/pipe_step.rs
++++ b/crates/quic/src/api_spec/pipe_step.rs
+@@ -7,6 +7,8 @@ use vstd::prelude::*;
+ 
+ use super::conn_step::*;
+ use super::conn_view::SpecConn;
++#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
++use crate::api::conn::conn_inv;
+ #[allow(unused_imports)]
+ use super::conn_vocab::*;
+ use crate::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+@@ -67,7 +69,8 @@ pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>)
+     rfc_open_datagram(d, rx_keys(keys, opens_1rtt(c)), largest3(c))
+ }
+ 
+-/// `pipeline::receive`'s middle state `c1`: after `on_datagram`, before the reset tail.
++/// `pipeline::receive`'s middle state `c1`: after `on_datagram`, before the reset tail. The view's invariants hold of it, so that
++/// every token it has to take is one it looks for (`rfc_resets::lemma_told_matches`).
+ pub open spec fn pipe_mid(
+     c0: SpecConn,
+     rx: SpecRx,
+@@ -79,6 +82,7 @@ pub open spec fn pipe_mid(
+     c2: SpecConn,
+ ) -> bool {
+     &&& conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand)
++    &&& conn_inv(c1)
+     &&& match rx.reset_tail {
+         Some(t) => conn_step_on_reset_candidate(c1, c2, t, now),
+         None => c2 == c1,
+diff --git a/crates/quic/src/h3s_rx.rs b/crates/quic/src/h3s_rx.rs
+index 27a3f3c05..54ccfb6db 100644
+--- a/crates/quic/src/h3s_rx.rs
++++ b/crates/quic/src/h3s_rx.rs
+@@ -320,6 +320,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+         }
+         self.rx_packets(packets, error, d.len(), path, now, rand, Tracked(b));
+         let ghost c1 = self.conn.view();
++        proof {
++            self.conn.lemma_wf();
++        }
+         if let Some(tail) = reset_tail {
+             self.reset_rx(&tail, now, Tracked(b));
+         }
+diff --git a/crates/quic/src/protect.rs b/crates/quic/src/protect.rs
+index b852356f5..5b7400273 100644
+--- a/crates/quic/src/protect.rs
++++ b/crates/quic/src/protect.rs
+@@ -625,8 +625,8 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
+ // =============================================================================
+ 
+ /// The packets of one received datagram, in order: those that decrypted and parsed, the first
+-/// connection error (which stops the datagram), and the last 16 bytes when the first packet
+-/// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
++/// connection error (which stops the datagram), and the last 16 bytes of one long enough
++/// to be a stateless reset (RFC 9000 §10.3.1).
+ #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
+ pub struct Rx {
+     pub packets: Vec<PlainPacket>,
+@@ -932,8 +932,7 @@ pub open spec fn rfc_open_datagram(
+         SpecRx {
+             packets: r.0,
+             error: r.1,
+-            reset_tail: if d.len() >= MIN_SHORT_PACKET && rfc_unprotect(d, keys, largest)
+-                matches Ok((None, _)) {
++            reset_tail: if d.len() >= MIN_SHORT_PACKET {
+                 Some(d.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int))
+             } else {
+                 None
+@@ -1915,18 +1914,20 @@ pub fn unprotect(b: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option<u64>;
+     }
+ }
+ 
++//= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
++//# This comparison can be performed for every inbound datagram.
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+ //# However, the comparison MUST be performed
+ //# when the first packet in an incoming datagram either cannot be
+ //# associated with a connection or cannot be decrypted.
+-/// The last 16 bytes of `d` when its first packet did not decrypt and `d` could be a stateless
+-/// reset (at least 21 bytes).
+-fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
++/// The last 16 bytes of `d`, if it could be a stateless reset (at least 21 bytes): compared for every datagram. To skip the comparison is
++/// allowed only where a packet was processed, which is not known here (docs/rca/2026-12-28-reset-behind-a-duplicate.md).
++fn reset_candidate(d: &[u8]) -> (t: Option<[u8; 16]>)
+     ensures
+         t matches Some(x) ==> x@ == d@.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int),
+-        t is Some <==> first_dropped && d.len() >= MIN_SHORT_PACKET,
++        t is Some <==> d.len() >= MIN_SHORT_PACKET,
+ {
+-    if !first_dropped || d.len() < MIN_SHORT_PACKET {
++    if d.len() < MIN_SHORT_PACKET {
+         return None;
+     }
+     let s = d.len() - 16;
+@@ -1989,7 +1990,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+         bud.ask((d.len() / 21 + 1) as nat * byteq::capvec::slot_bytes::<PlainPacket>());
+         lemma_packet_slots((d.len() / 21 + 1) as nat);
+     }
+-    let mut first_dropped = false;
+     let mut error: Option<(u64, PlainPacket)> = None;
+     let mut off: usize = 0;
+     assert(d@.skip(0) =~= d@);
+@@ -2010,9 +2010,8 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+                 last_error(error_view(error), open_from(d@, off as nat, kd, lv).1),
+             ),
+             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+-            off == 0 ==> !first_dropped && packets@.len() == 0,
++            off == 0 ==> packets@.len() == 0,
+             0 < off < d.len() ==> goes_on(d@),
+-            off > 0 ==> first_dropped == (rfc_unprotect(d@, kd, lv) matches Ok((None, _))),
+             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+             forall|i: int|
+                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i
+@@ -2032,9 +2031,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+             lemma_unprotect_id(b@, kd, lv);
+             lemma_goes_on(b@);
+         }
+-        if off == 0 && matches!(res, Ok((None, _))) {
+-            first_dropped = true;
+-        }
+         keep_own(d, off, Ghost(b@), res, &mut packets, &mut error);
+         proof {
+             lemma_open_ct_per_byte(len as nat);
+@@ -2051,7 +2047,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<&KeyPair>; 3], largest: &[Option
+             assert(plains_view(packets@) + r.0 =~= acc + r0);
+         }
+     }
+-    let reset_tail = reset_candidate(d, first_dropped);
++    let reset_tail = reset_candidate(d);
+     let packets = packets.into_vec();
+     let r = Rx { packets, error, reset_tail };
+     assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
+diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
+index c1199f914..354b4ffc0 100644
+--- a/crates/quic/src/protect_kp.rs
++++ b/crates/quic/src/protect_kp.rs
+@@ -379,13 +379,13 @@ fn unprotect_kp(
+     }
+ }
+ 
+-/// The last 16 bytes of `d` when its first packet did not decrypt (`open_datagram_w`'s).
+-fn reset_tail_of(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
++/// The last 16 bytes of `d`, if it is long enough to be a stateless reset (`open_datagram_w`'s).
++fn reset_tail_of(d: &[u8]) -> (t: Option<[u8; 16]>)
+     ensures
+         t matches Some(x) ==> x@ == d@.subrange(d.len() - RESET_TOKEN_LEN, d.len() as int),
+-        t is Some <==> first_dropped && d.len() >= MIN_SHORT_PACKET,
++        t is Some <==> d.len() >= MIN_SHORT_PACKET,
+ {
+-    if !first_dropped || d.len() < MIN_SHORT_PACKET {
++    if d.len() < MIN_SHORT_PACKET {
+         return None;
+     }
+     let s = d.len() - 16;
+@@ -432,9 +432,9 @@ impl KpWalk {
+         rfc_unprotect_kp(self.d.skip(off as int), self.keys, kp, f, self.largest, self.nn, self.now, self.pto)
+     }
+ 
+-    /// The reset candidate, `dropped` saying whether the first packet did not decrypt.
+-    spec fn tail(self, dropped: bool) -> Option<Seq<u8>> {
+-        if dropped && self.d.len() >= MIN_SHORT_PACKET {
++    /// The reset candidate.
++    spec fn tail(self) -> Option<Seq<u8>> {
++        if self.d.len() >= MIN_SHORT_PACKET {
+             Some(self.d.subrange(self.d.len() - RESET_TOKEN_LEN, self.d.len() as int))
+         } else {
+             None
+@@ -443,19 +443,19 @@ impl KpWalk {
+ 
+     /// The walk is at `off` with the packets `ps`, the error `e` so far, the key phase `kp` and the count `f`: what is left of it is the walk from there.
+     #[verifier::opaque]
+-    spec fn at(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool) -> bool {
++    spec fn at(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat) -> bool {
+         let r = self.from(off, kp, f);
+         &&& self.d.len() <= MAX_UDP_PAYLOAD
+         &&& self.from(0, self.kp, self.f) == (ps + r.0, last_error(e, r.1), r.2, r.3)
+-        &&& off == 0 ==> !dropped && kp == self.kp && f == self.f
+-        &&& off > 0 ==> !rx_over(self.kp, self.f) && dropped == (self.one(0, self.kp, self.f).0 matches Ok((None, _)))
++        &&& off == 0 ==> kp == self.kp && f == self.f
++        &&& off > 0 ==> !rx_over(self.kp, self.f)
+     }
+ 
+     proof fn lemma_start(self)
+         requires
+             self.d.len() <= MAX_UDP_PAYLOAD,
+         ensures
+-            self.at(Seq::empty(), None, 0, self.kp, self.f, false),
++            self.at(Seq::empty(), None, 0, self.kp, self.f),
+     {
+         hide(open_from_kp);
+         reveal(KpWalk::at);
+@@ -463,9 +463,9 @@ impl KpWalk {
+         assert(Seq::<SpecPlain>::empty() + r.0 =~= r.0);
+     }
+ 
+-    proof fn lemma_step(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
++    proof fn lemma_step(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+         requires
+-            self.at(ps, e, off, kp, f, dropped),
++            self.at(ps, e, off, kp, f),
+             off < self.d.len(),
+             !rx_over(kp, f),
+         ensures
+@@ -481,11 +481,6 @@ impl KpWalk {
+                     off + n,
+                     u.1,
+                     u.2,
+-                    if off == 0 {
+-                        u.0 matches Ok((None, _))
+-                    } else {
+-                        dropped
+-                    },
+                 )
+             }),
+     {
+@@ -500,12 +495,12 @@ impl KpWalk {
+         }
+     }
+ 
+-    proof fn lemma_end(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat, dropped: bool)
++    proof fn lemma_end(self, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>, off: nat, kp: Option<SpecKeyPhase>, f: nat)
+         requires
+-            self.at(ps, e, off, kp, f, dropped),
++            self.at(ps, e, off, kp, f),
+             off >= self.d.len() || rx_over(kp, f),
+         ensures
+-            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail(dropped) }, kp, f),
++            self.result() == (SpecRx { packets: ps, error: e, reset_tail: self.tail() }, kp, f),
+     {
+         hide(rfc_unprotect_kp);
+         reveal(KpWalk::at);
+@@ -583,7 +578,6 @@ pub fn open_datagram_kp_b(
+         bud.ask((d.len() / 21 + 1) as nat * byteq::capvec::slot_bytes::<PlainPacket>());
+         lemma_packet_slots((d.len() / 21 + 1) as nat);
+     }
+-    let mut first_dropped = false;
+     let mut error: Option<(u64, PlainPacket)> = None;
+     let mut off: usize = 0;
+     proof {
+@@ -609,9 +603,8 @@ pub fn open_datagram_kp_b(
+                 None => 0nat,
+             },
+             w == (KpWalk { d: d@, keys: kd, kp: kv0, f: f0, largest: lv, nn: nn@, now, pto }),
+-            off == 0 ==> !first_dropped,
+             0 < off < d.len() ==> goes_on(d@),
+-            w.at(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped),
++            w.at(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat),
+             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+             forall|i: int|
+@@ -626,7 +619,7 @@ pub fn open_datagram_kp_b(
+     {
+         proof {
+             lemma_rx_over_sat(kv0, *f as nat, kpf);
+-            w.lemma_step(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
++            w.lemma_step(plains_view(packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat);
+         }
+         let rest = slice_subrange(d, off, d.len());
+         assert(rest@ =~= d@.skip(off as int));
+@@ -650,20 +643,17 @@ pub fn open_datagram_kp_b(
+             lemma_goes_on(rest@);
+             lemma_unprotect_kp_id(rest@, kd, opt_kp_view(kpe), fe, lv, nn@, now, pto);
+         }
+-        if off == 0 && matches!(res, Ok((None, _))) {
+-            first_dropped = true;
+-        }
+         keep_own(d, off, Ghost(rest@), res, &mut packets, &mut error);
+         assert(len < rest@.len() ==> *kp == kpe);
+         assert(off + len < d.len() ==> *kp == k0);
+         off = off + len;
+     }
+-    let reset_tail = reset_tail_of(d, first_dropped);
++    let reset_tail = reset_tail_of(d);
+     let packets = packets.into_vec();
+     let r = Rx { packets, error, reset_tail };
+     proof {
+         lemma_rx_over_sat(kv0, *f as nat, kpf);
+-        w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat, first_dropped);
++        w.lemma_end(plains_view(r.packets@), error_view(error), off as nat, opt_kp_view(*kp), *f as nat);
+         assert(r@ == w.result().0);
+     }
+     r
+diff --git a/crates/quic/tests/unprotect.rs b/crates/quic/tests/unprotect.rs
+index 9cf043284..e876a5f59 100644
+--- a/crates/quic/tests/unprotect.rs
++++ b/crates/quic/tests/unprotect.rs
+@@ -136,7 +136,7 @@ fn coalesced_skip_unkeyed() {
+     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
+     assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
+     assert_eq!(rx.error, None);
+-    assert_eq!(rx.reset_tail, None);
++    assert_eq!(rx.reset_tail, Some(d[d.len() - 16..].try_into().unwrap()));
+ }
+ 
+ #[test]
+@@ -155,7 +155,6 @@ fn zero_rtt_skipped() {
+     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
+     assert_eq!(rx.packets, vec![a2_plain()]);
+     assert_eq!(rx.error, None);
+-    // The first packet (0-RTT) is not decrypted, so the tail is a reset candidate.
+     assert_eq!(rx.reset_tail, Some(A2[1184..].try_into().unwrap()));
+ }
+ 
+@@ -166,7 +165,7 @@ fn error_is_passed() {
+     let rx = open_datagram(&d, &lend_keys(&KR), &NL, Tracked::assume_new());
+     assert_eq!(rx.packets, vec![initial_plain(3), initial_plain(4)]);
+     assert!(matches!(rx.error, Some((0x0a, _))), "{:?}", rx.error);
+-    assert_eq!(rx.reset_tail, None);
++    assert_eq!(rx.reset_tail, Some(d[d.len() - 16..].try_into().unwrap()));
+ }
+ 
+ #[test]
+@@ -175,7 +174,9 @@ fn reset_tail() {
+     let rx = open_datagram(&d, &[None; 3], &NL, Tracked::assume_new());
+     assert_eq!(rx.packets, vec![]);
+     assert_eq!(rx.reset_tail, Some([0x77; 16]));
+-    assert_eq!(open_datagram(&A2, &lend_keys(&KR), &NL, Tracked::assume_new()).reset_tail, None);
++    // Of a datagram that opens, too: a copy of an earlier packet opens and is not processed (RFC 9000 §10.3.1).
++    assert_eq!(open_datagram(&A2, &lend_keys(&KR), &NL, Tracked::assume_new()).reset_tail, Some(A2[1184..].try_into().unwrap()));
++    assert_eq!(open_datagram(&[0x40; 20], &[None; 3], &NL, Tracked::assume_new()).reset_tail, None);
+ }
+ 
+ #[test]
+diff --git a/crates/quictls/src/resets.rs b/crates/quictls/src/resets.rs
+index a5fada9e7..d645b29bb 100644
+--- a/crates/quictls/src/resets.rs
++++ b/crates/quictls/src/resets.rs
+@@ -26,6 +26,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
+ use quic::api_spec::p4d_pipe::*;
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+ use quic::api_spec::pipe_step::pipe_mid;
++use quic::aead::MAX_UDP_PAYLOAD;
+ #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+ use quic::conn::{conn_close_kept, conn_cids_by, conn_ended_less, conn_rx_ended, conn_why_kept};
+ use quic::datagram::PathId;
+@@ -259,20 +260,20 @@ pub proof fn lemma_drained_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, n
+     }
+ }
+ 
+-/// `receive`: whatever ended the connection, it drains only for the peer's close or a token to take.
++/// `receive` behind the pipeline's pass: no packet drains it, and no token.
+ #[verifier::spinoff_prover]
+-pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
++proof fn lemma_drained_rest(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
++    -> (s1: SpecQuicServer)
+     requires
+         receive_step(old, d, path, now, r, new, ev),
+     ensures
+-        drained_by(old.h3s.conn, new.h3s.conn, tail_of(d)),
++        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, r.conn, s1.h3s, s1.kp, s1.failed_lh),
++        drained_by(s1.h3s.conn, new.h3s.conn, None),
+ {
+     reveal(receive_step);
+     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+         s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+-    let t = tail_of(d);
+-    let (a, b) = (old.h3s.conn, s1.h3s.conn);
+-    lemma_drained_pass(old, d, path, now, r.conn, s1);
++    let b = s1.h3s.conn;
+     lemma_drained_tls(s1, s2, now, r, feed_max(d));
+     if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+         lemma_drained_refed(s2, d, path, now, r, s2b, s3, feed_max(d));
+@@ -282,10 +283,150 @@ pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId
+     lemma_drained_trans(b, s3.h3s.conn, s3c.h3s.conn, None);
+     lemma_drained_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+     lemma_drained_trans(b, s3c.h3s.conn, new.h3s.conn, None);
++    s1
++}
++
++/// `receive`: whatever ended the connection, it drains only for the peer's close or a token to take.
++#[verifier::spinoff_prover]
++pub proof fn lemma_receive_drained(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
++    requires
++        receive_step(old, d, path, now, r, new, ev),
++    ensures
++        drained_by(old.h3s.conn, new.h3s.conn, tail_of(d)),
++{
++    let t = tail_of(d);
++    let s1 = lemma_drained_rest(old, d, path, now, r, new, ev);
++    let (a, b) = (old.h3s.conn, s1.h3s.conn);
++    lemma_drained_pass(old, d, path, now, r.conn, s1);
+     lemma_drained_more(b, new.h3s.conn, t);
+     lemma_drained_trans(a, b, new.h3s.conn, t);
+ }
+ 
++/// A datagram that ends in a token the connection has to take, and leaves it open, had a packet processed: else the connection looked for the token
++/// still when the tail was compared, and drained (RFC 9000 §10.3.1).
++#[verifier::spinoff_prover]
++pub proof fn lemma_receive_reset(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
++    requires
++        receive_step(old, d, path, now, r, new, ev),
++        conn_inv(old.h3s.conn),
++        old.h3s.conn.v_phase_spec() is Open,
++        21 <= d.len() <= MAX_UDP_PAYLOAD,
++        told_alone(old.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
++        new.h3s.conn.v_phase_spec() is Open,
++    ensures
++        new.h3s.conn.rx_log.len() > old.h3s.conn.rx_log.len(),
++{
++    let s1 = lemma_drained_rest(old, d, path, now, r, new, ev);
++    lemma_reset_pass(old, d, path, now, r.conn, s1);
++}
++
++/// What `on_datagram` leaves where it processes no packet.
++#[verifier::spinoff_prover]
++proof fn lemma_none_taken(a: SpecConn, c1: SpecConn, path: PathId, len: usize, rx: quic::protect::SpecRx, now: u64, rand: Seq<u8>)
++    requires
++        conn_step_on_datagram(a, c1, path, len, rx.packets, rx.error, now, rand),
++    ensures
++        c1.hs == a.hs,
++        c1.out_log == a.out_log,
++        a.rx_log.len() <= c1.rx_log.len(),
++        c1.rx_log.len() == a.rx_log.len() ==> c1.rx_log == a.rx_log,
++{
++    lemma_unfold_v_out_log(a);
++    lemma_unfold_v_out_log(c1);
++    let took = choose|took: Seq<bool>| took.len() == rx.packets.len() && #[trigger] c1.v_dgram_in(a, rx.packets, took, rx.error) && (c1.v_phase_spec() is Open
++        ==> c1.v_dgram_took(a, path, rx.packets, took)) && quic::rfc_conn::conn_took_logged(a, c1, path, len, now, rx.packets, rx.error, took);
++    reveal(quic::rfc_conn::conn_took_logged);
++    if c1.rx_log.len() == a.rx_log.len() {
++        assert(c1.rx_log =~= a.rx_log);
++    }
++}
++
++/// An open connection that has to take the token `t`, and still looks for it after no packet: the comparison drains it.
++#[verifier::spinoff_prover]
++proof fn lemma_reset_after(a: SpecConn, c1: SpecConn, b: SpecConn, t: Seq<u8>, now: u64)
++    requires
++        conn_inv(a),
++        conn_inv(c1),
++        a.v_phase_spec() is Open,
++        told_alone(a, t),
++        conn_step_on_reset_candidate(c1, b, t, now),
++        c1.hs == a.hs,
++        c1.out_log == a.out_log,
++        c1.rx_log == a.rx_log,
++    ensures
++        !(b.v_phase_spec() is Open),
++{
++    if c1.v_phase_spec() is Open {
++        assert(told_alone(c1, t));
++        quic::rfc_resets::lemma_told_matches(c1, t);
++    }
++}
++
++/// The tail of every datagram long enough is compared.
++#[verifier::spinoff_prover]
++proof fn lemma_tail_there(old: SpecQuicServer, d: Seq<u8>, now: u64)
++    requires
++        21 <= d.len() <= MAX_UDP_PAYLOAD,
++    ensures
++        rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0.reset_tail == Some(d.subrange(d.len() - 16, d.len() as int)),
++{
++    hide(open_from_kp);
++    hide(rfc_unprotect_kp);
++}
++
++/// The pipeline's two steps.
++#[verifier::spinoff_prover]
++proof fn lemma_reset_mid(a: SpecConn, rx: quic::protect::SpecRx, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, b: SpecConn, t: Seq<u8>) -> (c1: SpecConn)
++    requires
++        exists|c: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c, b),
++        rx.reset_tail == Some(t),
++    ensures
++        conn_step_on_datagram(a, c1, path, d.len() as usize, rx.packets, rx.error, now, rand),
++        conn_inv(c1),
++        conn_step_on_reset_candidate(c1, b, t, now),
++        b.rx_log == c1.rx_log,
++{
++    hide(conn_step_on_datagram);
++    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c1, b);
++    lemma_unfold_v_out_log(c1);
++    c1
++}
++
++/// `lemma_receive_reset` of the pipeline's pass.
++#[verifier::spinoff_prover]
++proof fn lemma_reset_pass(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, s1: SpecQuicServer)
++    requires
++        h3s_step_receive_kp(old.h3s, old.keys, old.kp, old.failed_lh, qs_nn(old), d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
++        conn_inv(old.h3s.conn),
++        old.h3s.conn.v_phase_spec() is Open,
++        21 <= d.len() <= MAX_UDP_PAYLOAD,
++        told_alone(old.h3s.conn, d.subrange(d.len() - 16, d.len() as int)),
++        s1.h3s.conn.v_phase_spec() is Open,
++    ensures
++        s1.h3s.conn.rx_log.len() > old.h3s.conn.rx_log.len(),
++{
++    hide(conn_step_on_datagram);
++    hide(conn_step_on_reset_candidate);
++    hide(told_alone);
++    hide(rfc_open_datagram_kp);
++    hide(pipe_mid);
++    hide(conn_inv);
++    hide(rx_of_kp);
++    hide(SpecConn::v_phase_spec);
++    let (a, b) = (old.h3s.conn, s1.h3s.conn);
++    let t = d.subrange(d.len() - 16, d.len() as int);
++    let rx = rx_of_kp(a, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0;
++    lemma_tail_there(old, d, now);
++    assert(exists|c: SpecConn| #[trigger] pipe_mid(a, rx, d, path, now, rand, c, b)) by {
++        reveal(h3s_step_receive_kp);
++    }
++    let c1 = lemma_reset_mid(a, rx, d, path, now, rand, b, t);
++    lemma_none_taken(a, c1, path, d.len() as usize, rx, now, rand);
++    if c1.rx_log.len() == a.rx_log.len() {
++        lemma_reset_after(a, c1, b, t, now);
++    }
++}
++
+ /// An open connection that is given a token it looks for is reset: it drains with no close, its own or the client's (RFC 9000 §10.3.1).
+ #[verifier::spinoff_prover]
+ pub proof fn lemma_reset_quiet(old: SpecQuicServer, tail: Seq<u8>, now: u64, new: SpecQuicServer, ev: Seq<AppEvent>)
+diff --git a/docs/rca/2026-12-28-reset-behind-a-duplicate.md b/docs/rca/2026-12-28-reset-behind-a-duplicate.md
+new file mode 100644
+index 000000000..9018c2b90
+--- /dev/null
++++ b/docs/rca/2026-12-28-reset-behind-a-duplicate.md
+@@ -0,0 +1,21 @@
++# A Stateless Reset behind a packet that opened and was not processed (C6)
++
++**Defect.** RFC 9000 §10.3.1: "Endpoints MAY skip this check if any packet from a datagram is successfully processed. However, the comparison MUST be performed when the first packet
++in an incoming datagram either cannot be associated with a connection or cannot be decrypted." `quic::protect` compared the tail only when the first packet did not open, was dropped
++for the unprocessed input, or ended the walk. A packet that opens is not yet processed: `Connection::on_datagram` drops a duplicate, or one too old to tell (RFC 9000 §12.3), and
++processes no packet of a connection that is closing. A datagram that began with such a packet and ended in a token was not compared. The RFC's "MAY skip" asks for a packet
++*processed*, so the skip was wider than the RFC's.
++
++**Escape.** The statement of the pipeline (`rfc_open_datagram`'s `reset_tail`) was written from the same reading as the code, "did not open". The premise that asked a reset
++(`assembly::resets_answered`) left out every datagram naming the connection itself.
++
++**Class.** C6, statement form: a skip that the RFC grants for one condition was stated for a weaker one, at the layer that could not see the condition. Opening is protect's; processing
++is the connection's.
++
++**Fix.** The tail of every datagram of `MIN_SHORT_PACKET` bytes or more is compared (§10.3.1: "This comparison can be performed for every inbound datagram"), in both key paths
++(`protect`, `protect_kp`). `Connection::on_reset_candidate` already compares only against a token it looks for.
++
++**Catch.** `quictls::resets::lemma_receive_reset`: an open connection that is given a datagram ending in a token it has to take, and stays open, has processed a packet of it. It reads
++the whole pipeline, so a tail withheld for any reason short of that fails it. For the class: a MAY that skips a MUST is stated where its condition is known.
++
++**Evidence.** `tests/unprotect.rs::reset_tail`: the datagram whose first packet opens now yields its tail.

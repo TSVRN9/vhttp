@@ -32,3 +32,13 @@ cap. It is an opaque predicate now (`resting::wrote_last`).
 
 `quic` whole on seed 0; the changed `shell` modules by `scripts/quick.sh`; the cheap gates. Not run: `shell` whole after the last
 two critic fixes, seeds 1-4, `cargo test`.
+
+## WIP (not applied, not merged; saved 05:23 UTC in case the session ends)
+
+Each `cl-lift2-wip-*.patch` is one agent's work so far against 006253b54, committed and uncommitted; apply with `git apply -3`.
+None of it has been checked by this branch: the branch head's code is still 1ed33aedab67's.
+
+- `self`: `resets_answered`, a Stateless Reset naming its own connection (quic protect, quictls resets, an RCA). Unfinished.
+- `over`: `resets_answered`, a reset of a connection over and ending (`reset_corner` keeps the ones not ending). One commit.
+- `token`: `resets_answered`, the token of an ID given again (quic matching, `reset_corner` drops the token disjunct). Committed by its agent.
+- `shut`: row moves-lift, what a connection not open owes (`shut_owes.rs`). Unfinished.
